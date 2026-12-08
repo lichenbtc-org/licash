@@ -418,6 +418,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             leaf: SIGNET_LEAF,
             two_claims: SIGNET_TWO_CLAIMS,
             disclose_by: SIGNET_DISCLOSE_BY,
+            slim: SIGNET_SLIM,
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -492,6 +493,13 @@ pub const SIGNET_TWO_CLAIMS: bool = true;
 /// quote a graph of id [`licash::recovery::DISCLOSE_BY_FROM`] only when it
 /// is; contracts opened before keep their graph and its rule.
 pub const SIGNET_DISCLOSE_BY: bool = true;
+
+/// Whether [`SIGNET`] reads a Base of the slim graph, of no reserve of hers
+/// and no default close ([`licash::recovery::reserve_free`]). It was built
+/// before: false until the guest is rebuilt with `licash::base`'s rule and
+/// its id is kept here, so that no quote of a graph of id
+/// [`licash::recovery::SLIM_FROM`] opens under it.
+pub const SIGNET_SLIM: bool = false;
 
 /// The chain program (`sp1/chain-guest`) whose proofs [`SIGNET`]'s statement
 /// verifies: the id kept in `sp1/hp-guest/chain.id` (its verifying key's
