@@ -266,17 +266,18 @@ async fn open_once<T: Transport, C: Chain>(
     if let Some(why) = fees::abusive(&now.fees).filter(|_| sane) {
         bail!("{hub} charges more than is sane, {why}: no contract opens there unless asked all the same");
     }
-    // Her reserve returns at the close to a deposit of the hub's that swaps
-    // it for notes, not to a coin of hers that the close would link to her
-    // wallet: no contract opens where the hub takes none.
-    ensure!(
-        now.deposits.is_some(),
-        "{hub} takes no deposits, which her reserve returns to: no contract opens there"
-    );
     let store = Store::open(wallet_file)?;
     // Its quote of the least it offers tells the notes her part is
     // funded in, and the dust her coin may leave.
     let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
+    // Her reserve returns at the close to a deposit of the hub's that swaps
+    // it for notes, not to a coin of hers that the close would link to her
+    // wallet: no contract opens where the hub takes none. From the slim graph
+    // she has no reserve to return, and needs none.
+    ensure!(
+        now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
+        "{hub} takes no deposits, which her reserve returns to: no contract opens there"
+    );
     let (denominations, notes) = funding_notes(&least_offer.quote);
     // Under her own setup, priced as the hub prices one.
     let range = match &ask.setup {

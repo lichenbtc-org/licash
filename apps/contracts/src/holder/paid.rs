@@ -143,11 +143,12 @@ async fn sized<T: Transport>(
     if let Some(why) = fees::abusive(&now.fees) {
         bail!("{hub} charges more than is sane, {why}: no contract opens there");
     }
+    let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
+    // From the slim graph she has no reserve to return, and needs no deposit.
     ensure!(
-        now.deposits.is_some(),
+        now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
         "{hub} takes no deposits, which her reserve returns to: no contract opens there"
     );
-    let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
     let (denominations, notes) = funding_notes(&least_offer.quote);
     let pricing = Pricing::of(&contracts);
     let dust = least_offer.quote.graph.dust;
