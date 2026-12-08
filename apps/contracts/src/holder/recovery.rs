@@ -38,6 +38,10 @@ const FORMAT: i64 = 2;
 const TIMEOUT_FEE_MARGIN: u64 = 2;
 const OVERLAP: u32 = 3;
 const DUST: Amount = Amount::from_sat(330);
+/// An upper bound of her commitment's virtual size in a contract without a
+/// reserve of hers ([`Run::slim_budget`]): a few coins of hers, and its two
+/// outputs.
+const COMMITMENT_VSIZE: u64 = 400;
 /// About a challenge's virtual size, its revealed secrets among it (20,717
 /// vB measured), and its fee child's.
 const CHALLENGE_VB: u64 = 21_000;
@@ -113,6 +117,60 @@ pub fn challenge_shortfall<T: Transport>(
     let enough = coins.iter().filter(|c| c.value >= need.to_sat()).count();
     let held = enough >= 2 || (enough == 1 && coins.len() >= 2);
     Ok((!held).then_some(need))
+}
+
+/// The coins of hers to commit her filing from (her commitment's inputs),
+/// in a contract without a reserve of hers
+/// ([`licash::recovery::reserve_free`]), which holds `need` sat at least:
+/// the smallest one that does, else the largest joined, so that no more of
+/// her coins than it takes are tied to her close. Each time one coin of
+/// `keep` sat at least is left her besides, if asked: the coin set aside for
+/// a challenge ([`challenge_reserve`]). None if her coins do not afford it.
+fn commit_coins(
+    coins: &[(OutPoint, u64)],
+    need: Amount,
+    keep: Option<Amount>,
+) -> Option<Vec<OutPoint>> {
+    let (need, keep) = (need.to_sat(), keep.map(Amount::to_sat));
+    let mut ascending = coins.to_vec();
+    ascending.sort_by_key(|c| c.1);
+    let left = |chosen: &[OutPoint]| {
+        keep.is_none_or(|keep| (ascending.iter()).any(|c| c.1 >= keep && !chosen.contains(&c.0)))
+    };
+    if let Some(one) = ascending.iter().find(|c| c.1 >= need && left(&[c.0])) {
+        return Some(vec![one.0]);
+    }
+    // Joined: the coin to keep set aside first, the largest of the rest
+    // until they hold it.
+    let kept = keep.and_then(|keep| ascending.iter().position(|c| c.1 >= keep));
+    let mut chosen = Vec::new();
+    let mut held = 0u64;
+    for (i, coin) in ascending.iter().enumerate().rev() {
+        if Some(i) == kept {
+            continue;
+        }
+        chosen.push(coin.0);
+        held = held.saturating_add(coin.1);
+        if held >= need {
+            return Some(chosen);
+        }
+    }
+    None
+}
+
+/// What her commitment pays of its own fee in a contract without a
+/// reserve of hers: 1 sat/vB, its relay minimum, her publication paying for
+/// the package it and her request are parents of ([`Run::build_p`]).
+fn commitment_fee(c: &Transaction) -> Amount {
+    FeeRate::from_sat_per_vb_u32(1)
+        .fee_vb(c.vsize() as u64)
+        .unwrap_or(Amount::MAX)
+}
+
+/// Whether `witness` is the placeholder a transaction of hers is weighed
+/// with before her wallet signs the input.
+fn unsigned(witness: &Witness) -> bool {
+    witness.len() == 1 && witness.nth(0) == Some(&[0u8; 64][..])
 }
 
 /// Blocks before the request's deadline her request is no longer held
@@ -812,6 +870,11 @@ pub async fn force_close_with<T: Transport, C: Chain>(
             "its protection ended at block {}",
             contract.assert_height
         );
+        // From the slim graph her fees are paid from coins of her own, no
+        // reserve of hers paying them: not started without them.
+        Run::load(wallet, chain, &store, wallet_file, id, rate)
+            .await?
+            .coins_afford_close()?;
         let state = State {
             trial,
             ..State::default()
@@ -1909,6 +1972,176 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         state.prevouts = prevouts;
         Ok(Next::To(Stage::Signing))
     }
+    /// Whether her contract has no reserve of hers
+    /// ([`licash::recovery::reserve_free`]): no purse pays her forced close,
+    /// her coins on Bitcoin do.
+    fn slim(&self) -> bool {
+        licash::recovery::reserve_free(self.o.base.parts().graph.id)
+    }
+
+    /// What her commitment's coins must hold in a contract without a
+    /// reserve of hers, for her close of a filing of `notes` notes: the
+    /// coin that carries the filing, the commitment's own fee, her
+    /// terminals' fee coin, and twice the fee of the package of R, C and P
+    /// at her rate, room for P to be bumped. R's slot and anchor, which P
+    /// spends too, are not counted on.
+    fn slim_budget(&self, notes: u32) -> Result<Amount> {
+        let package = licash_contract::reserve::R_VSIZE
+            + licash_contract::reserve::leaf_publication_vsize(notes);
+        let fee = self.rate.fee_vb(package).context("package fee")?;
+        let commitment = FeeRate::from_sat_per_vb_u32(1)
+            .fee_vb(COMMITMENT_VSIZE)
+            .context("commitment fee")?;
+        [DUST, commitment, self.terminal_fee()?, fee, fee]
+            .into_iter()
+            .try_fold(Amount::ZERO, Amount::checked_add)
+            .context("her close's budget overflows")
+    }
+
+    /// The coin to set aside for a challenge's fee in a contract without a
+    /// reserve of hers: what a challenge may win bounds it.
+    fn slim_challenge(&self) -> Amount {
+        let parts = self.o.base.parts();
+        let bound = u64::from(parts.cap) * parts.graph.unit_sats + parts.graph.reserve_hub;
+        challenge_reserve(self.rate, Some(Amount::from_sat(bound)))
+    }
+
+    /// In a contract without a reserve of hers, whether her coins on
+    /// Bitcoin pay for forcing it closed, before anything of it is made or
+    /// kept: her commitment's coins at the most notes a claim files (the
+    /// notes she holds are not taken yet), and, besides them, a coin for a
+    /// challenge's fee, set aside while the hub's assertion may be false
+    /// ([`challenge_reserve`]). Her forced close here is not paid out of her
+    /// notes (no [`FeeNeed`]): with no coin, she is refused and told what
+    /// she needs.
+    fn coins_afford_close(&self) -> Result<()> {
+        if !self.slim() {
+            return Ok(());
+        }
+        let parts = self.o.base.parts();
+        let most = parts
+            .limits
+            .max_authorizations
+            .min(licash::claim::MAX_ITEMS as u32);
+        let need = self.slim_budget(most)?;
+        let challenge = self.slim_challenge();
+        let coins = super::coins(self.wallet, self.wallet_file)?;
+        let held: Vec<_> = coins.iter().map(|c| (c.outpoint, c.value)).collect();
+        if commit_coins(&held, need, Some(challenge)).is_some() {
+            return Ok(());
+        }
+        bail!(
+            "no forced close without coins of hers on Bitcoin: this contract has no reserve of \
+             hers to pay it, and it takes about {} sat for its fees and a coin of {} sat \
+             besides, set aside for a challenge, at {} sat/vB, where she holds {} sat in {} \
+             coin(s): nothing was started",
+            need.to_sat(),
+            challenge.to_sat(),
+            self.rate.to_sat_per_vb_ceil(),
+            coins.iter().map(|c| c.value).sum::<u64>(),
+            coins.len()
+        )
+    }
+
+    /// Her commitment to the filing `bytes` of a contract without a reserve
+    /// of hers: it spends coins of her wallet ([`commit_coins`], a coin of
+    /// the challenge's left her if she holds one), signed by it as P is
+    /// ([`Self::sign`]): here it holds placeholder signatures, and her
+    /// wallet sets nothing aside.
+    fn slim_commitment(&self, bytes: &[u8], filing: &Filing) -> Result<Transaction> {
+        let notes = filing.publication().claim().parts().items.len() as u32;
+        let need = self.slim_budget(notes)?;
+        let coins = super::coins(self.wallet, self.wallet_file)?;
+        let held: Vec<_> = coins.iter().map(|c| (c.outpoint, c.value)).collect();
+        let chosen = commit_coins(&held, need, Some(self.slim_challenge()))
+            // The coin for a challenge is not what stops her close (she was
+            // told): it takes what pays this one.
+            .or_else(|| commit_coins(&held, need, None))
+            .with_context(|| {
+                format!(
+                    "no coins of hers on Bitcoin to pay her forced close: it takes about {} sat, \
+                     and she holds {} sat",
+                    need.to_sat(),
+                    held.iter().map(|c| c.1).sum::<u64>()
+                )
+            })?;
+        let inputs = chosen
+            .into_iter()
+            .map(|op| {
+                let out = (self.wallet.silent_coin_output(&op)?).context("a coin of hers gone")?;
+                Ok((op, out))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let weighed = |tx: &mut Transaction, _: &[TxOut]| {
+            for input in &mut tx.input {
+                input.witness = Witness::from_slice(&[[0u8; 64]]);
+            }
+            Ok(())
+        };
+        let vsize = self
+            .o
+            .commitment_from(&self.keys, &inputs, bytes, Amount::ZERO, weighed)?;
+        self.o
+            .commitment_from(&self.keys, &inputs, bytes, commitment_fee(&vsize), weighed)
+    }
+
+    /// Her commitment `c`, of coins of her wallet's, signed by it, which sets
+    /// them aside for it. One already signed (or in a block, its coins no
+    /// longer hers to sign) is as it was.
+    fn sign_commitment(&self, c: &mut Transaction) -> Result<()> {
+        if !c.input.iter().any(|i| unsigned(&i.witness)) {
+            return Ok(());
+        }
+        let prevouts = c
+            .input
+            .iter()
+            .map(|i| {
+                (self.wallet.silent_coin_output(&i.previous_output)?)
+                    .context("a coin of her commitment gone")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let unsigned = c.clone();
+        for i in 0..c.input.len() {
+            c.input[i].witness = self.wallet.sign_input(&unsigned, &prevouts, i)?.input[i]
+                .witness
+                .clone();
+        }
+        Ok(())
+    }
+
+    /// Her commitment's coins set aside again as it is posted: a
+    /// reorganization frees them.
+    fn keep_commitment(&self, c: &Transaction) {
+        let weighed = |i: &TxIn| unsigned(&i.witness);
+        if c.input.iter().any(weighed) {
+            return;
+        }
+        let prevouts: Option<Vec<TxOut>> = c
+            .input
+            .iter()
+            .map(|i| {
+                self.wallet
+                    .silent_coin_output(&i.previous_output)
+                    .ok()
+                    .flatten()
+            })
+            .collect();
+        let Some(prevouts) = prevouts else { return };
+        for i in 0..c.input.len() {
+            if let Err(e) = self.wallet.sign_input(c, &prevouts, i) {
+                tracing::debug!(id = %crate::hex_id(&self.id), "a commitment's coin not reserved again: {e}");
+            }
+        }
+    }
+
+    /// Her commitment's coins freed, her close lost to another transaction:
+    /// no commitment of hers is going to confirm.
+    fn abandon_commitment(&self, state: &State) {
+        if let (true, Some(c)) = (self.slim(), &state.c) {
+            let _ = self.wallet.abandon_silent(&c.compute_txid());
+        }
+    }
+
     fn terminal_fee(&self) -> Result<Amount> {
         let dummy = OutPoint::null();
         let coin = TxOut {
@@ -1988,29 +2221,43 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             anchor.script_pubkey == fee_script,
             "request anchor is not hers"
         );
+        let slim = self.slim();
         let c = match (leaf, &state.c) {
             (false, _) => None,
             (true, Some(c)) => Some(c.clone()),
+            (true, None) if slim => Some(self.slim_commitment(&bytes, filing)?),
             (true, None) => Some(self.commitment(r, &bytes)?),
         };
         let c_fee = match &c {
+            Some(c) if slim => commitment_fee(c),
             Some(c) => (self.o.babe.purse().context("no purse to commit from")?)
                 .checked_sub(c.output.iter().map(|o| o.value).sum())
                 .context("her commitment creates money")?,
             None => Amount::ZERO,
         };
-        let held = (slot.value + anchor.value + self.o.babe.purse().unwrap_or(Amount::ZERO))
-            .checked_sub(c_fee)
-            .context("her commitment pays more than her purse")?;
+        // What R and her commitment hand P. Without a reserve of hers, the
+        // coins her commitment spends are its outputs' and no purse's.
+        let held = match &c {
+            Some(c) if slim => {
+                slot.value + anchor.value + c.output.iter().map(|o| o.value).sum::<Amount>()
+            }
+            _ => (slot.value + anchor.value + self.o.babe.purse().unwrap_or(Amount::ZERO))
+                .checked_sub(c_fee)
+                .context("her commitment pays more than her purse")?,
+        };
         let fee_coin = match bump {
             Some((old, _)) => {
                 let kept = old.output.get(fee_vout).context("no fee coin to keep")?;
                 ensure!(kept.script_pubkey == fee_script, "a fee coin not hers");
                 kept.clone()
             }
-            // Half of what R hands her at most, whatever the rate says.
+            // Half of what R hands her at most, whatever the rate says; her
+            // coins pay it from the slim graph on, at the rate.
             None => TxOut {
-                value: self.terminal_fee()?.min(held / 2).max(DUST),
+                value: match slim {
+                    true => self.terminal_fee()?,
+                    false => self.terminal_fee()?.min(held / 2).max(DUST),
+                },
                 script_pubkey: fee_script,
             },
         };
@@ -2050,7 +2297,13 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             );
             base.push((at(PURSE_VOUT), purse.clone()));
         }
-        let coins = super::coins(self.wallet, self.wallet_file)?;
+        // Not the coins her commitment spends (those of her wallet, from the
+        // slim graph): they are in P already, as its output.
+        let committed: Vec<OutPoint> = (c.iter())
+            .flat_map(|c| c.input.iter().map(|i| i.previous_output))
+            .collect();
+        let mut coins = super::coins(self.wallet, self.wallet_file)?;
+        coins.retain(|coin| !committed.contains(&coin.outpoint));
         let most = coins.first().map_or(0, |c| c.value);
         let paid = self.payout_claim(state.fee_payout.as_deref())?;
         let input_fee = self.rate.fee_vb(58).context("input fee")?;
@@ -2118,17 +2371,26 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                 .context("publication fee")?;
             let fee = match bump {
                 Some((_, fee)) => fee,
-                None => (own.max(package.checked_sub(r_fee + c_fee).unwrap_or(Amount::ZERO)))
-                    .min(limit / 4)
-                    .max(least),
+                None => {
+                    let paid = own.max(package.checked_sub(r_fee + c_fee).unwrap_or(Amount::ZERO));
+                    // A quarter of a purse at most; the rate's fee whole
+                    // from the slim graph, as the coins that pay it are hers
+                    // and were chosen for it ([`Self::slim_budget`]).
+                    match slim {
+                        true => paid,
+                        false => paid.min(limit / 4),
+                    }
+                    .max(least)
+                }
             };
             ensure!(
                 fee <= limit,
                 "her publication would pay {fee} in fees, more than the {limit} {}: \
                  allow more with `licash-wallet {ALLOW_FEE} {} <sat>`",
-                match allowance {
-                    Some(_) => "she allowed",
-                    None => "its reserve holds",
+                match (allowance, slim) {
+                    (Some(_), _) => "she allowed",
+                    (None, true) => "the coins of her commitment hold",
+                    (None, false) => "its reserve holds",
                 },
                 crate::hex_id(&self.id)
             );
@@ -2178,6 +2440,11 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
 
     /// What of [`fee_needs`] this recovery, at `stage` of `state`, needs.
     fn fee_need(&self, stage: Stage, state: &State, tip: u32) -> Result<Option<FeeNeed>> {
+        // Her coins pay her forced close, which was not started without
+        // them ([`Self::coins_afford_close`]): never out of her notes.
+        if self.slim() {
+            return Ok(None);
+        }
         if stage == Stage::Claimed {
             if self.payout_pending(state.fee_payout.as_deref())? {
                 return Ok(None);
@@ -2227,6 +2494,25 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     }
     fn sign(&self, state: &mut State) -> Result<Next> {
         let mut p = state.p.clone().context("no publication transaction")?;
+        // Her commitment's coins, those of her wallet (from the slim graph),
+        // are signed first: P spends its outputs.
+        if let Some(c) = state.c.as_mut().filter(|_| self.slim()) {
+            match self.sign_commitment(c) {
+                Ok(()) => {}
+                Err(e) => {
+                    // A coin of hers spent since, or taken: made again, once.
+                    ensure!(
+                        !self.rebuilt.swap(true, Ordering::SeqCst),
+                        "a coin of her commitment's again: {e:#}"
+                    );
+                    self.abandon_commitment(state);
+                    state.c = None;
+                    state.p = None;
+                    state.prevouts.clear();
+                    return Ok(Next::To(Stage::Irrevocable));
+                }
+            }
+        }
         let fee_script = dispute::fee_script(&self.keys.party.payment)?;
         let committed = committed_script(state);
         for i in 1..p.input.len() {
@@ -2294,6 +2580,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                 Some((height, tx)) if tx.compute_txid() == r.compute_txid() => {
                     if !self.request_matches(state, &tx)? {
                         let _ = self.wallet.abandon_silent(&p.compute_txid());
+                        self.abandon_commitment(state);
                         self.trouble(
                             "another copy of this wallet requested it, of other notes".into(),
                         );
@@ -2306,10 +2593,12 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                 // request: it pays the claim, and her publication is moot.
                 Some((height, tx)) if !state.folds.is_empty() => {
                     let _ = self.wallet.abandon_silent(&p.compute_txid());
+                    self.abandon_commitment(state);
                     return self.folded(state, &tx, height, tip);
                 }
                 Some((_, tx)) => {
                     let _ = self.wallet.abandon_silent(&p.compute_txid());
+                    self.abandon_commitment(state);
                     self.trouble(format!("collateral went to {} instead", tx.compute_txid()));
                     return Ok(Next::To(Stage::Lost));
                 }
@@ -2324,6 +2613,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                     return Ok(next);
                 }
                 self.keep_p(&p, &state.prevouts, committed_script(state).as_ref());
+                if let (true, Some(c)) = (self.slim(), &state.c) {
+                    self.keep_commitment(c);
+                }
                 // R is presigned at 1 sat/vB: alone it may fall below a
                 // node's mempool minimum, so P, whose fee is sized to pay
                 // for R and C too, goes with them as one package. C (a
@@ -2391,6 +2683,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                     return Ok(next);
                 }
                 self.keep_p(&p, &state.prevouts, committed_script(state).as_ref());
+                if let (true, Some(c)) = (self.slim(), &state.c) {
+                    self.keep_commitment(c);
+                }
                 // R is in a block: C, if not yet, then P, its child.
                 let mut package: Vec<&Transaction> = state.c.iter().collect();
                 package.push(&p);
@@ -3825,15 +4120,22 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     }
 
     /// What the fold of her claim pays her: its first output, her claim and
-    /// her reserve, to her wallet. The fee comes of the hub's share.
-    fn fold_output(&self, state: &State) -> Result<TxOut> {
+    /// her reserve, to her wallet. The fee comes of the hub's share. None
+    /// where it pays her nothing: from the slim graph she has no reserve, so
+    /// a claim of nothing leaves the hub's output alone.
+    fn fold_output(&self, state: &State) -> Result<Option<TxOut>> {
         let b = Amount::from_sat(u64::from(state.amount) * self.o.base.parts().graph.unit_sats);
+        if self.slim() && b == Amount::ZERO {
+            return Ok(None);
+        }
         let fold = crate::fold(&self.o.babe, &self.o.funding, b, Amount::ZERO)?;
-        fold.tx
-            .output
-            .first()
-            .cloned()
-            .context("a fold of no output")
+        Ok(Some(
+            fold.tx
+                .output
+                .first()
+                .cloned()
+                .context("a fold of no output")?,
+        ))
     }
 
     /// The block from which a fold not seen on Bitcoin gives way to her
@@ -3899,7 +4201,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             .input
             .first()
             .is_some_and(|i| i.previous_output == coin && i.witness.len() == 1);
-        if !key_path || tx.output.first() != Some(&self.fold_output(state)?) {
+        // Of a claim that pays her nothing, any fold of both parties' keys.
+        let hers = self.fold_output(state)?;
+        if !key_path || hers.is_some_and(|hers| tx.output.first() != Some(&hers)) {
             self.trouble(format!(
                 "her contract's collateral went to {}, which does not pay what she claimed",
                 tx.compute_txid()

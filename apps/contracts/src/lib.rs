@@ -293,7 +293,8 @@ impl FundedIssued {
 
 /// The fold of the contract output of `babe`, funded by `funding`: its
 /// cooperative close, paying the holder `b` of her claim and her reserve
-/// back, the hub the rest less `fee`.
+/// back (none from the slim graph, [`licash::recovery::SLIM_FROM`]: then
+/// nothing of hers if `b` is none), the hub the rest less `fee`.
 pub(crate) fn fold(
     babe: &licash_contract::graph::HubProves,
     funding: &bitcoin::Transaction,

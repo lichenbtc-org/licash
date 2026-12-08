@@ -189,7 +189,8 @@ async fn close_once<T: Transport, C: Chain>(
             >= recovery::fold_by(&secrets.seed, wallet.network(), wallet_file, id, tip)?;
 
     // Her claim: her notes there, taken now or by a close before. None if
-    // she holds none: the fold then pays her reserve back, and no more.
+    // she holds none: the fold then pays her reserve back, and no more (from
+    // the slim graph on she has none, and the fold pays her nothing).
     let claim = recovery::fold_claim(wallet, chain, wallet_file, id).await?;
     if claim.as_ref().is_some_and(|c| c.fresh) {
         // Her notes back before she is told why not: nothing is spent.
@@ -249,8 +250,8 @@ async fn close_once<T: Transport, C: Chain>(
             }
         };
         let offer = FoldOffer::decode(&offer).context("the hub's fold offer")?;
-        // Her output is her claim and her reserve, to her wallet, whatever
-        // the fee: the hub pays it from its own. At 1 sat/vB at least, for
+        // Her output is her claim and her reserve (none from the slim graph
+        // on), to her wallet, whatever the fee: the hub pays it from its own. At 1 sat/vB at least, for
         // a node to relay it.
         let fold = crate::fold(&o.babe, &o.funding, paid, Amount::from_sat(offer.fee))?;
         let mut signed_size = fold.tx.clone();
