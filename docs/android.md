@@ -35,7 +35,9 @@ screen (`ui/Setup.kt`), in Home's place:
    short facts, each said once (the backup folder must be synced off the
    phone, and restoring takes it and the 24 words), over the recovery words
    and the automatic backup, which saves the balance (hubs hold it, so the
-   words alone do not bring it back) encrypted with the words. Its sheet
+   words alone do not bring it back) encrypted with the words. The recovery
+   words' own sheet says the second fact again: "To restore you need this
+   folder and your 24 words." Its sheet
    here has no "Back up now": the first backup is written at once. "Later" puts it off; Home still suggests the words once
    the wallet holds something.
 2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
@@ -86,7 +88,8 @@ screen (`ui/Setup.kt`), in Home's place:
    ends. Shown at once
    from wherever she is, but Send or Receive, where a line at the top says
    "Your contract is ready" instead. A contract opened without the guide, seen
-   turning on while the app is open, is said the same on a page of its own.
+   turning on while the app is open, is said the same on a page of its own. It is
+   announced once: in the app while it is in the foreground, else by a notification.
 
 "Not now" (and the back gesture) leaves for Home, whose step card ("Set up
 your contract", where it stands) leads back. A wallet in use is never set up
