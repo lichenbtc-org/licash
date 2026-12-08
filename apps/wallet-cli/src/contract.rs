@@ -550,10 +550,10 @@ impl Terms {
                 grouped(self.funded.into())
             ));
         }
-        lines.push(format!(
-            "reserve      {}, returned as it closes",
-            sat(self.reserve)
-        ));
+        lines.push(match self.reserve {
+            0 => "reserve      none: a forced close is paid from your coins on Bitcoin".to_owned(),
+            reserve => format!("reserve      {}, returned as it closes", sat(reserve)),
+        });
         lines.push(format!(
             "price        {}: fee {}{}",
             sat(self.price),
@@ -1259,6 +1259,20 @@ mod tests {
         ] {
             assert!(lines.contains(said), "{said} not in\n{lines}");
         }
+    }
+
+    #[test]
+    fn a_contract_with_no_reserve_says_her_coins_pay_a_forced_close_not_a_reserve_returned() {
+        let mut slim = offered();
+        slim.range.reserve = 0;
+        let t = Terms::of("hub", &slim, Some(262_143), Some(52_560), 62_143).unwrap();
+        let lines = t.lines(144);
+        assert!(
+            lines.contains("reserve      none: a forced close is paid from your coins on Bitcoin"),
+            "{lines}"
+        );
+        assert!(!lines.contains("returned as it closes"), "{lines}");
+        assert_eq!(t.json()["reserve"], 0);
     }
 
     #[test]
