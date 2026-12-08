@@ -42,7 +42,7 @@ use ark_bn254::Bn254;
 use ark_groth16::Proof;
 use licash::base::{Base, GraphTerms, Parts, Party};
 use licash_statement::{script_digit, JOURNAL_LEN, SLOT_VOUT};
-use lichen_babe::graph::{link_leaf, verify_drop, Front, FrontLink, Graph, Payout, Tail};
+use lichen_babe::graph::{link_leaf, verify_drop, Front, FrontLink, Graph, Payout, Pi1, Tail};
 use lichen_babe::reveal::{complete, reveal_args, LamportPub, Preimage};
 use lichen_babe::setup::{Hash, Secret, DIGITS, VALUES};
 use lichen_babe::statement::Kind;
@@ -220,6 +220,7 @@ pub fn terms(p: &Parts) -> Result<Terms> {
         reserve_alice: Amount::from_sat(g.reserve_alice),
         reserve_hub: Amount::from_sat(g.reserve_hub),
         rest: p.rest()?,
+        no_equiv: false,
     })
 }
 
@@ -328,11 +329,13 @@ pub fn build(base: &Base, holder: &HolderPub, hub: &HubPub, hmsg: Vec<Hash>) -> 
             windows,
         },
         Tail {
-            lamport: hub.lamport.clone(),
+            pi1: Pi1::Lamport {
+                key: hub.lamport.clone(),
+                pair: licash::recovery::pair_on_chain(g.id),
+            },
             adaptor: hub.adaptor.clone(),
             hmsg,
             windows: windows.tail,
-            pair: licash::recovery::pair_on_chain(g.id),
         },
     )
 }
@@ -715,12 +718,13 @@ impl HubProves {
     /// `assert`'s: π1's digits, Lamport-signed, then `proof`'s π2 and π3
     /// if its graph carries them ([`licash::recovery::pair_on_chain`]).
     pub fn assert_wire(&self, preimages: &[Preimage], proof: &Proof<Bn254>) -> Vec<Vec<u8>> {
-        match self.graph.tail.pair {
-            true => {
+        match &self.graph.tail.pi1 {
+            Pi1::Lamport { pair: true, .. } => {
                 let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(proof);
                 Graph::assert_wire_with_pair(preimages, &pi2, &pi3)
             }
-            false => Graph::assert_wire(preimages),
+            Pi1::Lamport { pair: false, .. } => Graph::assert_wire(preimages),
+            Pi1::Wots(_) => unreachable!("Licash makes no graph with a Winternitz π1 yet"),
         }
     }
     /// `challenge_assert`'s: the reveal.
@@ -770,7 +774,9 @@ impl HubProves {
             .iter()
             .map(|a| a[..].try_into().context("a preimage's length"))
             .collect::<Result<_>>()?;
-        let lamport = &self.graph.tail.lamport;
+        let Pi1::Lamport { key: lamport, .. } = &self.graph.tail.pi1 else {
+            bail!("a graph with a Winternitz π1, which Licash does not make yet");
+        };
         let digits: Vec<u8> = preimages
             .iter()
             .enumerate()
@@ -927,6 +933,7 @@ mod tests {
                         reserve_alice: Amount::ZERO,
                         reserve_hub: Amount::ZERO,
                         rest,
+                        no_equiv: false,
                     };
                     let payout = terms.payout();
                     for amount in 0..=terms.v_max_units() as u32 {

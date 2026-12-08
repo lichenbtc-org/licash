@@ -894,7 +894,7 @@ fn held(dir: &Path) -> Vec<Part> {
 /// The key a check derived, at `keys`.
 fn key_at_keys(keys: &Path) -> Result<Key> {
     let bytes = std::fs::read(keys.join("groth16_vk.bin")).context("no verifying key derived")?;
-    Key::from_gnark(&bytes)
+    Key::from_verified_setup(&bytes)
 }
 
 /// The key of the setup installed at `dir`.
