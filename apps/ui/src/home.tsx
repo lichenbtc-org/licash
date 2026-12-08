@@ -191,7 +191,7 @@ export function Home(props: { state: HostState }) {
             {/* The room a wide window has, filled with what the balance's page and the contracts' hold (Android keeps both a tap away). */}
             {balance && core.caps.vaults && protection(balance).total > 0 ? (
               <Group title="Where your money is">
-                <ProtectionShares balance={balance} />
+                <ProtectionShares balance={balance} contracts={contracts} />
                 {core.caps.holdings ? <Entry title="Balance" sub="Where it is, hub by hub" onClick={() => router.push({ page: "money" })} testid="home-to-balance" /> : null}
               </Group>
             ) : null}
