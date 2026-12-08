@@ -308,6 +308,15 @@ pub(crate) fn fold(
     babe.core().fold(&babe.tree()?, contract, b, fee)
 }
 
+/// The size of `fold` once signed, in vbytes: one key-path signature its
+/// witness. The least fee the network relays it for is that many sat, at
+/// 1 sat/vB; the hub prices it and the holder checks it by this size.
+pub(crate) fn signed_vsize(fold: &lichen_contract::Fold) -> u64 {
+    let mut tx = fold.tx.clone();
+    tx.input[0].witness = bitcoin::Witness::from_slice(&[[0u8; 64]]);
+    tx.vsize() as u64
+}
+
 /// The tag of what the coin a holder deposits signs to open on it.
 const OPEN_TAG: &str = "licash/contract-open/v1";
 

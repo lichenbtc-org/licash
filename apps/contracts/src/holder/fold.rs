@@ -254,10 +254,8 @@ async fn close_once<T: Transport, C: Chain>(
         // on), to her wallet, whatever the fee: the hub pays it from its own. At 1 sat/vB at least, for
         // a node to relay it.
         let fold = crate::fold(&o.babe, &o.funding, paid, Amount::from_sat(offer.fee))?;
-        let mut signed_size = fold.tx.clone();
-        signed_size.input[0].witness = bitcoin::Witness::from_slice(&[[0u8; 64]]);
         ensure!(
-            offer.fee >= signed_size.vsize() as u64,
+            offer.fee >= crate::signed_vsize(&fold),
             "the hub's fee for the fold, {} sat, is under 1 sat/vB",
             offer.fee
         );
