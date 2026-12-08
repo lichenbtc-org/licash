@@ -651,6 +651,12 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
     /// is kept as served, whatever the others do.
     async fn serve(&mut self, beside: Option<Vec<u8>>, batch: Vec<u32>) -> Result<Vec<Frame>> {
         use futures_util::StreamExt as _;
+        // Her instances are sent after the hub's terms, which name the graph
+        // whose version of the message they are.
+        let graph = (self.holder.as_ref())
+            .and_then(|holder| holder.base())
+            .map(|base| base.parts().graph.id)
+            .context("her instances are served before the hub's terms")?;
         let holder = std::sync::Arc::new(self.holder.take().expect("a holder between steps"));
         let (id, total) = (self.id, batch.len());
         let (started, here) = (Instant::now(), std::sync::atomic::AtomicU64::new(0));
@@ -666,7 +672,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
                     kind: Kind::Instance,
                     body: wire::Instance { i, bytes }.encode(),
                 }
-                .to_bytes();
+                .to_bytes_for(graph);
                 let frames = this.send(message).await.inspect_err(|e| {
                     tracing::warn!(id = %crate::hex_id(&id), i, "an instance not uploaded: {e:#}");
                 })?;

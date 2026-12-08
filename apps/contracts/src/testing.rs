@@ -98,6 +98,12 @@ fn sign(tx: &mut Transaction, prevouts: &[TxOut], inputs: &[usize], key: &Keypai
         tx.input[i].witness = Witness::from_slice(&[signature.as_ref()]);
     }
 }
+/// As [`opened_disclose_by`], of the slim graph, whose holder has no
+/// reserve ([`licash::recovery::SLIM_FROM`]).
+pub(crate) fn opened_slim() -> &'static Opened {
+    static OPENED: OnceLock<Opened> = OnceLock::new();
+    OPENED.get_or_init(|| build(licash::recovery::SLIM_FROM))
+}
 /// An opening of graph id `id`.
 fn build(id: u32) -> Opened {
     let dir = tempfile::tempdir().unwrap();
@@ -113,7 +119,12 @@ fn build(id: u32) -> Opened {
     quote.cap = 131_071;
     quote.graph.id = id;
     quote.graph.bits = 17;
-    quote.graph.reserve_alice = 20000;
+    // None from the slim graph on: her coin pays the fee and her part only.
+    let reserve = match licash::recovery::reserve_free(id) {
+        true => 0,
+        false => 20000,
+    };
+    quote.graph.reserve_alice = reserve;
     quote.graph.reserve_hub = 100000;
     quote.graph.deposit_units = 12;
     quote.graph.request_height = 360;
@@ -128,7 +139,7 @@ fn build(id: u32) -> Opened {
     let key = Keypair::from_secret_key(SECP256K1, &SecretKey::from_slice(&[12; 32]).unwrap());
     let coin = TxOut {
         // Her reserve, the fee and her part of the contract: no change.
-        value: Amount::from_sat(20000 + 3000 + 12),
+        value: Amount::from_sat(reserve + 3000 + 12),
         script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
     };
     let ctx = Context {
@@ -149,7 +160,7 @@ fn build(id: u32) -> Opened {
             payout: coin.script_pubkey.clone(),
             wanted,
             funded: opening::testing::funded(),
-            close: opening::testing::close(),
+            close: opening::testing::close_at(id),
         },
         &ctx,
     )
@@ -186,7 +197,7 @@ fn build(id: u32) -> Opened {
                     kind: Kind::Instance,
                     body: Instance { i, bytes }.encode(),
                 }
-                .to_bytes();
+                .to_bytes_for(id);
                 (false, hub.step(Input::Message(message), &ctx).unwrap())
             }
             Out::Keep { .. } if !alice => continue,
