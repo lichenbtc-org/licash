@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import org.licash.core.Activity
 import org.licash.core.Holding
 import org.licash.wallet.Engine
-import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.total
 import org.licash.wallet.msatDigits
@@ -289,7 +288,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         }
     }
     when (sheet) {
-        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q, !behind(ui)) { sheet = null } }
+        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q) { sheet = null } }
         Next.Backup -> Phrase(engine) { sheet = null }
         else -> {}
     }

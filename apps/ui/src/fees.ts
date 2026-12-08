@@ -40,16 +40,6 @@ export const recordedFee = (amount: number, fee: number, components: [string, nu
     explanation: "Recorded cost only. Base/rate terms and any further recipient split were not saved. A pending or refunded cost may not be final.",
   });
 
-/** A contract's setup `cost` for covering up to `amount`, both in sat on Bitcoin. */
-export const setupCost = (amount: number, cost: number): FeeBreakdown =>
-  breakdown(amount * 1000, cost * 1000, {
-    explanation:
-      "Setup cost relative to the maximum payout, not a payment fee. A separate hub-fee and reserve split is not supplied here; reserves may return during recovery.",
-    title: "Setup cost",
-    totalLabel: "Total cost",
-    amountLabel: "Maximum payout",
-  });
-
 /**
  * A fee's parts by who gets them: those of 0 left out, and none at all
  * unless they add up to the whole fee.

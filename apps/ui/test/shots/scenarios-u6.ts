@@ -203,11 +203,6 @@ export const scenariosU6: Record<string, Scenario> = {
     await page.getByTestId("close-contract").click();
     await page.getByTestId("end-cash-out").waitFor();
   }),
-  "vault-cost-fee-sheet": over("vault-protected", () => ({}), async (page) => {
-    await unfold(page);
-    await page.getByTestId("contract-cost").click();
-    await page.getByTestId("fee-sheet").waitFor();
-  }),
   "vault-explorer-link": over("vault-protected", () => ({}), async (page) => {
     await unfold(page);
     const link = page.getByTestId("contract-explorer");

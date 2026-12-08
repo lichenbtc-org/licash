@@ -32,7 +32,6 @@ import org.licash.core.Notes
 import org.licash.core.PaidContractQuote
 import org.licash.wallet.Engine
 import org.licash.wallet.closeFailure
-import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.carriedOn
 import org.licash.wallet.explain
@@ -308,7 +307,6 @@ internal fun HubPage(
                 q,
                 range,
                 q.coins,
-                !behind(ui),
                 cover,
                 open = { chosen, price ->
                     quote = null

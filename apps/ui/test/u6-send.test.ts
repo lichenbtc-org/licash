@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { breakdown, feeParts, highFee, invoiceFee, payoutFee, relativeFee, setupCost, usualFeeMsat } from "../src/fees";
+import { breakdown, feeParts, highFee, invoiceFee, payoutFee, relativeFee, usualFeeMsat } from "../src/fees";
 import { BEARER_NOTE, FIXED_PART, TO_SOMEONE, arrives, bitcoinLink, btc, explorerAddressLink, explorerLink, sendIntent, sendSub, isLicashCode, shortAddress, shortCode, takes, takesWords } from "../src/send-logic";
 import { invoiceQuote, payout } from "./fixtures";
 import type { LnurlPay } from "../src/types";
@@ -26,9 +26,7 @@ describe("fee parts", () => {
     expect(invoiceFee({ ...q, fee_msat: 9_000 }).components).toEqual([]);
   });
 
-  test("a vault's setup cost is said in msat of its sat", () => {
-    const cost = setupCost(100_000, 2_500);
-    expect([cost.amount, cost.fee, cost.title, cost.totalLabel, cost.amountLabel]).toEqual([100_000_000, 2_500_000, "Setup cost", "Total cost", "Maximum payout"]);
+  test("a fee's breakdown is titled a fee breakdown", () => {
     expect(breakdown(1, 2).title).toBe("Fee breakdown");
   });
 

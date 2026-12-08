@@ -165,18 +165,10 @@ function ExitLine(props: { blocks: number; blockSecs: number }) {
   );
 }
 
-/** The ready state of the app for opening a vault: caught up with Bitcoin (Watch.kt `behind`, as far as the host says). */
-export function useCaughtUp(): boolean {
-  const scan = useHostState()?.scan;
-  return !!scan && scan.next > scan.height;
-}
-
 export interface ChoosingProps {
   q: ContractQuote;
   range: ContractRange;
   coins: DepositCoin[];
-  /** Caught up with Bitcoin, as opening a vault needs. */
-  ready: boolean;
   cover: HubCover;
   /** Open the vault of the terms chosen, for at most `price`. */
   open: (chosen: Chosen, price: number) => void | Promise<void>;
@@ -458,7 +450,6 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: stri
   const { q } = props;
   const core = useCore();
   const router = useRouter();
-  const caught = useCaughtUp();
   const holdings = useAnswer<Holding[]>("holdings");
   const contracts = useAnswer<Contract[]>("contracts");
   const [, decline] = useDeclined();
@@ -478,7 +469,6 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: stri
       q={q}
       range={range}
       coins={q.coins}
-      ready={caught}
       cover={cover}
       hub={name}
       verb={props.verb ?? "Add"}

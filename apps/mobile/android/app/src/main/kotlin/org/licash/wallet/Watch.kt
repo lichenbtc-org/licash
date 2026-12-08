@@ -217,13 +217,15 @@ internal fun news(activity: Activity): String? =
 /**
  * What to tell, in sight, of a line that finished while the app was open
  * ([look]): said over the screen and felt, done or failed. Money in is
- * `received`, as money in from the mailbox is.
+ * `received`, as money in from the mailbox is. A contract turned on is not:
+ * the app says it itself, once, as its own arrival ([news] is for when it is
+ * out of sight), so it is never said twice.
  */
 internal fun settled(activity: Activity): Event? {
     val words = finishedWords(activity) ?: return null
     return when (activity.state) {
         State.PENDING -> null
-        State.DONE -> Event(
+        State.DONE -> if (activity.kind == Kind.CONTRACT) null else Event(
             words,
             received = activity.amountMsat.takeIf { activity.kind == Kind.INVOICE || activity.kind == Kind.MOVED },
             settled = true,

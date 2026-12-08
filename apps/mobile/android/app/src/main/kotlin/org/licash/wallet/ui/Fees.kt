@@ -11,7 +11,6 @@ import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
 import org.licash.wallet.msat
 import org.licash.wallet.percent
-import org.licash.wallet.satToMsat
 import org.licash.wallet.share
 import java.math.BigInteger
 
@@ -33,13 +32,6 @@ internal data class FeeBreakdown(
 internal fun recordedFee(amount: ULong, fee: ULong, components: List<Pair<String, ULong>> = emptyList()) = FeeBreakdown(
     amount, fee, components,
     explanation = "Recorded cost only. Base/rate terms and any further recipient split were not saved. A pending or refunded cost may not be final.",
-)
-
-/** A contract's setup `cost` for covering up to `amount`, both in sat on Bitcoin. */
-internal fun setupCost(amount: ULong, cost: ULong) = FeeBreakdown(
-    satToMsat(amount), satToMsat(cost),
-    explanation = "Setup cost relative to the maximum payout, not a payment fee. A separate hub-fee and reserve split is not supplied here; reserves may return during recovery.",
-    title = "Setup cost", totalLabel = "Total cost", amountLabel = "Maximum payout",
 )
 
 /** What protection costs, `fee`: its opening fee and interest, the reserve apart, as it is not spent. */

@@ -38,7 +38,6 @@ import org.licash.core.NoOffer
 import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
-import org.licash.wallet.behind
 import org.licash.wallet.explain
 import org.licash.wallet.feeOf
 import org.licash.wallet.noNotesHeld
@@ -319,7 +318,7 @@ internal fun CoinSheet(engine: Engine, ui: Ui, coin: SendableCoin, go: (String?)
     when {
         view == CoinView.OPEN && contract is CoinContract.Open ->
             // Opened for this coin, so it is only closed, never declined.
-            OfferSheet(engine, contract.quote, !behind(ui), coin = coin.coin, dismiss = dismiss)
+            OfferSheet(engine, contract.quote, coin = coin.coin, dismiss = dismiss)
         view == CoinView.SEND -> SendCoinSheet(engine, coin, dismiss)
         view == CoinView.MOVE -> MoveCoinSheet(engine, listOf(coin), dismiss, moved = { dismiss() })
         else -> Sheet(sat(coin.value), dismiss = dismiss) {

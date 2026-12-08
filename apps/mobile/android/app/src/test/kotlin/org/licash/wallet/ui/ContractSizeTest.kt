@@ -123,6 +123,19 @@ class ContractSizeTest {
     }
 
     @Test
+    fun a_renewal_covers_what_is_protected_again_in_place_of_it_not_on_top() {
+        val now = HubCover(held = 200_000uL, covered = 200_000uL, caps = 200_000uL, notes = 3uL)
+        val again = sized(terms, least, largest, null, 0uL, true, Intent.PAY, null, false, renewing = 200_000uL)!!
+        val then = again.after(now)
+        assertEquals(again.cap, then.caps)
+        assertEquals(minOf(then.held, again.cap), then.covered)
+        assertEquals(again.cap - then.covered, then.room)
+        // Not a renewal: a coin bought for what is missing joins what is covered.
+        val more = HubCover(held = 300_000uL, covered = 100_000uL, caps = 100_000uL, notes = 3uL)
+        assertEquals(100_000uL + size(null, 200_000uL, Intent.PAY)!!.cap, size(null, 200_000uL, Intent.PAY)!!.after(more).caps)
+    }
+
+    @Test
     fun with_nothing_unprotected_what_is_protected_is_opened_again_from_her_balance() {
         // 200,000 sat all protected: no dead end, a contract of the same size, bought like one of what is missing.
         val again = sized(terms, least, largest, null, 0uL, true, Intent.PAY, null, false, renewing = 200_000uL)!!

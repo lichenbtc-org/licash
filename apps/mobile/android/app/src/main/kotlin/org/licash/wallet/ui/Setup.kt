@@ -56,7 +56,6 @@ import org.licash.core.OpeningStep
 import org.licash.wallet.Engine
 import org.licash.wallet.HUB_NO_ROOM
 import org.licash.wallet.Ui
-import org.licash.wallet.behind
 import org.licash.wallet.sat
 import org.licash.wallet.MSAT_PER_SAT
 
@@ -271,7 +270,7 @@ fun Setup(
                     SetupPage.VAULT -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("offer-page")) {
                         Say(VAULT_MEANS)
                         ui.offer?.let { q ->
-                            Offered(engine, q, ready = !behind(ui), verb = "Open") { nav.choosing = false }
+                            Offered(engine, q, verb = "Open") { nav.choosing = false }
                         }
                         Spacer(Modifier.height(24.dp))
                     }

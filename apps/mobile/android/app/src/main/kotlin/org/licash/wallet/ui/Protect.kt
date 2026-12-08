@@ -297,7 +297,8 @@ private fun Unfolded(
             Line("Paid", sat(c.price), tag = "contract-paid")
         } else {
             val cost = c.price - known
-            FeeLine("Cost", cost, c.cap, value = sat(cost), breakdown = setupCost(c.cap, cost))
+            // A plain row: what it is made of is shown once, in the opening's bar.
+            Line("Cost", sat(cost), tag = "contract-cost", share = share(satToMsat(cost), satToMsat(c.cap)))
             if (known > 0uL) Line("Reserve, stays yours", sat(known), tag = "contract-reserve")
         }
     }

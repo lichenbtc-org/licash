@@ -270,6 +270,14 @@ describe("a contract sized (Choose.kt sized)", () => {
     const held = (await sized(stub, 131_071, 67_108_863, coin, 0, false, pay, null, false))!;
     expect(after(held, now).held).toBe(500_000 + held.funded);
   });
+  test("a renewal covers what is protected again in place of it, not on top", async () => {
+    const all = hubCover("h", { hub: "h", available_msat: 200_000_000, pending_msat: 0 }, [{ hub: "h", state: { type: "protecting" }, covers_msat: 200_000_000, cap: 200_000 } as never], []);
+    const again = (await sized(stub, 131_071, 67_108_863, null, 0, true, pay, null, false, 200_000))!;
+    const then = after(again, all);
+    expect(then.caps).toBe(again.cap);
+    expect(then.covered).toBe(Math.min(then.held, again.cap));
+    expect(then.room).toBe(again.cap - then.covered);
+  });
 });
 
 describe("what a sheet shows of what is chosen", () => {

@@ -95,7 +95,6 @@ class ChooseContractTest {
         assertEquals(3_000uL, cashOutRoom(3_000uL))
         val own = cashOutOwn(least, largest, 200_000uL, ::price, absorbing)
         assertEquals(170_000uL to 193_000uL, own?.let { it.cap to it.coin })
-        assertEquals(300_000uL, cashOutFirst(least, largest, 200_000uL, ::price, ::capAtLeast, absorbing)?.cap)
         // Too little for the smallest: what it takes, a little of hers.
         val small = price(least, FIXED_PART) + FIXED_PART
         assertEquals(least to small, cashOutOwn(least, largest, 5_000uL, ::price, absorbing)?.let { it.cap to it.coin })
@@ -111,24 +110,22 @@ class ChooseContractTest {
     }
 
     @Test
-    fun with_no_coin_she_cashes_out_one_paying_for_what_she_holds() {
+    fun with_no_coin_she_cashes_out_one_paying_for_a_cover_of_what_she_holds() {
+        fun first(missing: ULong, fit: (coin: ULong, least: ULong) -> ContractFit?) =
+            cashOutAt(least, largest, missing, ::price, ::capAtLeast, missing + missing / 2uL, fit)
         // 300,000 sat held unprotected: half again is 450,000, the hub funding nearly all of it.
         val any = { coin: ULong, atLeast: ULong -> ContractFit(cap = atLeast, funded = coin - price(atLeast, FIXED_PART)) }
-        assertEquals(
-            CashOutFirst(450_000uL, price(450_000uL, FIXED_PART) + FIXED_PART, FIXED_PART),
-            cashOutFirst(least, largest, 300_000uL, ::price, ::capAtLeast, any),
-        )
+        assertEquals(CashOutFirst(450_000uL, price(450_000uL, FIXED_PART) + FIXED_PART, FIXED_PART), first(300_000uL, any))
         // More than the largest: the largest.
-        assertEquals(largest, cashOutFirst(least, largest, 5_000_000uL, ::price, ::capAtLeast, any)?.cap)
+        assertEquals(largest, first(5_000_000uL, any)?.cap)
         // A hub bounding the cap by 2 times the coin: the least, else none.
         val bounded = { coin: ULong, atLeast: ULong ->
             atLeast.takeIf { it <= 2uL * coin || it == least }?.let { ContractFit(it, 1uL) }
         }
-        assertEquals(least, cashOutFirst(least, largest, 300_000uL, ::price, ::capAtLeast, bounded)?.cap)
-        assertNull(cashOutFirst(least, largest, 300_000uL, ::price, ::capAtLeast) { _, _ -> null })
+        assertEquals(least, first(300_000uL, bounded)?.cap)
+        assertNull(first(300_000uL) { _, _ -> null })
         // Nothing missing there, nothing to protect.
-        assertNull(cashOutFirst(least, largest, 0uL, ::price, ::capAtLeast, any))
-        assertNull(cashOutFirst(least, least - 1uL, 300_000uL, ::price, ::capAtLeast, any))
+        assertNull(first(0uL, any))
     }
 
     @Test

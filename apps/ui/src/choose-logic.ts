@@ -191,10 +191,17 @@ export interface Sized {
   bought: boolean;
 }
 
-/** What `now` at the hub is once `s` opens: a coin bought out of what is held there, her part back. */
+/**
+ * What `now` at the hub is once `s` opens: a coin bought out of what is held
+ * there, her part back. Bought with nothing missing, it renews what is
+ * protected there ({@link sized} `renewing`): it covers that amount again, in
+ * place of what protects it now, not on top of it.
+ */
 export function after(s: Sized, now: HubCover): HubCover {
-  const left = s.bought ? { ...now, held: now.held - Math.min(now.held, s.value) } : now;
-  return coverAfter(left, s.cap, s.funded);
+  if (!s.bought) return coverAfter(now, s.cap, s.funded);
+  const left = { ...now, held: now.held - Math.min(now.held, s.value) };
+  const renewal = now.missing === 0 && now.covered > 0;
+  return coverAfter(renewal ? { ...left, covered: 0, caps: 0 } : left, s.cap, s.funded);
 }
 
 /**

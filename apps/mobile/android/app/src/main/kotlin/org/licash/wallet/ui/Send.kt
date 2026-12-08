@@ -73,7 +73,6 @@ import org.licash.core.usualFeeMsat
 import org.licash.wallet.ALREADY_RECEIVED
 import org.licash.wallet.alreadyReceived
 import org.licash.wallet.Engine
-import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
 import org.licash.wallet.msat
@@ -196,7 +195,7 @@ fun Send(
     var quoted by remember { mutableStateOf<ContractQuote?>(null) }
     val offer = (ui.offer ?: quoted)?.takeIf { ui.opening == null }
     if (protecting && offer != null) {
-        OfferSheet(engine, offer, !behind(ui)) {
+        OfferSheet(engine, offer) {
             protecting = false
             back()
         }

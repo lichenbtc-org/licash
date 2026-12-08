@@ -8,13 +8,11 @@ import { useAction } from "./action";
 import { feelConfirm } from "./feel";
 import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
 import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
-import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
+import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
 import type { IconName } from "./icons";
-import { FeeLine } from "./fee-sheet";
-import { setupCost } from "./fees";
-import { digits, host, msat, sat, shortHost } from "./format";
+import { digits, host, msat, sat, share, shortHost } from "./format";
 import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
@@ -367,7 +365,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               {!here.failed ? (
                 cost ? (
                   <>
-                    <FeeLine label="Cost" fee={cost.cost * 1000} amount={c.cap * 1000} value={sat(cost.cost)} parts={setupCost(c.cap, cost.cost)} testid="contract-cost" />
+                    <Line label="Cost" value={sat(cost.cost)} quiet={share(cost.cost * 1000, c.cap * 1000) ?? undefined} testid="contract-cost" />
                     {cost.reserve > 0 ? <Line label="Reserve, stays yours" value={sat(cost.reserve)} testid="contract-reserve" /> : null}
                   </>
                 ) : (
@@ -808,7 +806,6 @@ function Protect() {
 export function ProtectSheet(props: { hub: string; close: () => void }) {
   const core = useCore();
   const router = useRouter();
-  const caught = useCaughtUp();
   const holdings = useAnswer<Holding[]>("holdings");
   const contracts = useAnswer<Contract[]>("contracts");
   const notes = useAnswer<Notes[]>("notes");
@@ -871,7 +868,6 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         q={q}
         range={q.range}
         coins={q.coins}
-        ready={caught}
         cover={hubCover(props.hub, holdings?.find((h) => same(h.hub)), contracts ?? [], notes ?? [])}
         hub={name}
         intent={keptIntent()}
@@ -910,7 +906,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         <>
           <Line label="Covers up to" value={sat(q.cap)} testid="quote-cap" />
           <Line label="For" value={blocksSpanOf(q.protects_for)} testid="quote-for" />
-          <FeeLine label="Cost" fee={q.price * 1000} amount={q.cap * 1000} value={sat(q.price)} parts={setupCost(q.cap, q.price)} testid="quote-price" />
+          <Line label="Cost" value={sat(q.price)} testid="quote-price" />
           <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
           {q.mock ? <p class="hint error">{MOCK}</p> : null}
           {q.coin !== null ? (

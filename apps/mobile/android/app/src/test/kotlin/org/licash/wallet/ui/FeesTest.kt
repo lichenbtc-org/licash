@@ -65,16 +65,6 @@ class FeesTest {
     }
 
     @Test
-    fun setup_cost_is_not_labeled_a_transaction_fee() {
-        val cost = setupCost(4_096uL, 23_000uL)
-        assertEquals(4_096_000uL, cost.amount)
-        assertEquals(23_000_000uL, cost.fee)
-        assertEquals("Total cost", cost.totalLabel)
-        assertEquals("Setup cost", cost.title)
-        assertNull(cost.rate)
-    }
-
-    @Test
     fun an_invoice_through_a_provider_splits_its_fee() {
         val provider = ViaProvider(url = "https://swaps.example", name = null, feeMsat = 12_500uL, lockFeeMsat = 100uL, refundBlocks = 200u)
         val quote = InvoiceQuote(hub = "https://hub.example", amountMsat = 1_000_000uL, feeMsat = 12_600uL, description = null, provider = provider)

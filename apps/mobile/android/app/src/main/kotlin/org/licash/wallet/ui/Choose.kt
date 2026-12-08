@@ -55,9 +55,9 @@ internal fun fitting(q: ContractQuote): List<DepositCoin> {
  * sheet) it is not unasked, so it is only closed, never declined.
  */
 @Composable
-internal fun OfferSheet(engine: Engine, q: ContractQuote, ready: Boolean, coin: String? = null, dismiss: () -> Unit) {
+internal fun OfferSheet(engine: Engine, q: ContractQuote, coin: String? = null, dismiss: () -> Unit) {
     if (fitting(q).isEmpty()) return
-    Sheet("Open a contract with it", dismiss) { Offered(engine, q, ready, done = dismiss, coin = coin) }
+    Sheet("Open a contract with it", dismiss) { Offered(engine, q, done = dismiss, coin = coin) }
 }
 
 /**
@@ -70,7 +70,6 @@ internal fun OfferSheet(engine: Engine, q: ContractQuote, ready: Boolean, coin: 
 internal fun Offered(
     engine: Engine,
     q: ContractQuote,
-    ready: Boolean,
     verb: String = "Add",
     coin: String? = null,
     done: () -> Unit,
@@ -85,7 +84,6 @@ internal fun Offered(
         q,
         range,
         fitting(q),
-        ready,
         hubCover(q.hub, holding, ui.contracts, emptyList()),
         hub = engine.called(q.hub),
         verb = verb,
@@ -227,21 +225,6 @@ internal fun cashOutOwn(
 }
 
 /**
- * With no coin on Bitcoin that pays for it, the coin to cash out to herself
- * first to protect the `missing` sat at a hub not protected yet, mostly of
- * the hub's funds (her balance used less, [cashOutOwn] at first): as
- * [cashOutAt] a cover of half again them.
- */
-internal fun cashOutFirst(
-    least: ULong,
-    largest: ULong,
-    missing: ULong,
-    price: (cap: ULong, funded: ULong) -> ULong,
-    capAtLeast: (sat: ULong) -> ULong?,
-    fit: (coin: ULong, least: ULong) -> ContractFit?,
-): CashOutFirst? = cashOutAt(least, largest, missing, price, capAtLeast, missing + missing / 2uL, fit)
-
-/**
  * The coin to cash out to herself first to protect the `missing` sat at a
  * hub not protected yet, mostly of the hub's funds: one paying the price of
  * a cap of `asked` sat at least (`capAtLeast`, as [contractCapAtLeast];
@@ -312,10 +295,17 @@ internal data class Sized(
     /** Paid for with her balance: a coin bought first. */
     val bought: Boolean get() = coin == null
 
-    /** What `now` at the hub is once it opens: a coin bought out of what is held there, her part back. */
+    /**
+     * What `now` at the hub is once it opens: a coin bought out of what is
+     * held there, her part back. Bought with nothing missing, it renews
+     * what is protected there ([sized] `renewing`): it covers that amount
+     * again, in place of what protects it now, not on top of it.
+     */
     fun after(now: HubCover): HubCover {
-        val left = if (bought) now.copy(held = now.held - minOf(now.held, value)) else now
-        return coverAfter(left, cap, funded)
+        if (!bought) return coverAfter(now, cap, funded)
+        val left = now.copy(held = now.held - minOf(now.held, value))
+        val renewal = now.missing == 0uL && now.covered > 0uL
+        return coverAfter(if (renewal) left.copy(covered = 0uL, caps = 0uL) else left, cap, funded)
     }
 }
 
@@ -420,7 +410,6 @@ internal fun ChooseSheet(
     q: ContractQuote,
     range: ContractRange,
     coins: List<DepositCoin>,
-    ready: Boolean,
     cover: HubCover,
     open: (Chosen, price: ULong) -> Unit,
     dismiss: () -> Unit,
@@ -439,7 +428,7 @@ internal fun ChooseSheet(
 ) {
     Sheet(title, dismiss) {
         Choosing(
-            q, range, coins, ready, cover, open, hub, verb, decline, payWithNotes, cashOut, intent, chooseIntent,
+            q, range, coins, cover, open, hub, verb, decline, payWithNotes, cashOut, intent, chooseIntent,
             asking, refused, receiveOnchain = receiveOnchain,
         )
     }
@@ -457,16 +446,14 @@ internal fun ChooseSheet(
  * part the hub funds. Under More, how long and how much exactly, how long
  * her money takes back should the hub go silent (in sight if long), and
  * with no coin, using less of her balance or cashing out to herself by hand
- * instead. One button pays it. Offered unasked, it can be declined. Asked
- * before the app is caught up with Bitcoin (`ready`) it waits for it, as
- * opening it needs. With nothing to pay it, `receiveOnchain` is offered.
+ * instead. One button pays it. Offered unasked, it can be declined. With
+ * nothing to pay it, `receiveOnchain` is offered.
  */
 @Composable
 internal fun Choosing(
     q: ContractQuote,
     range: ContractRange,
     coins: List<DepositCoin>,
-    ready: Boolean,
     cover: HubCover,
     open: (Chosen, price: ULong) -> Unit,
     // The hub, as named to her ([called]).
