@@ -89,9 +89,23 @@ Bitcoin's network) and the part of the cap you do not fund yourself. By default 
 ### What does the hub see?
 
 Which notes are spent together, and their denominations (1 to 500 msat
-below a sat, powers of two of sats above).
-Not your balance, nor who pays whom: it cannot link a note's spending to
-its issuance. Paper, Privacy.
+below a sat, powers of two of sats above), and when you ask. Without Tor
+it also sees your IP address, so use Tor. It cannot link a note's spending
+to its issuance, so it does not learn your balance or who pays whom. Notes
+you spend together stay linked for the hub. Paper, Privacy.
+
+### How many users does a hub have?
+
+There is no way to check yet. Your privacy among a hub's users is only as
+good as their number, and only the hub knows it. Do not assume a crowd on
+a new or small hub.
+
+### What does the chain show?
+
+Contracts and recoveries are onchain. A hub's contracts probably link to
+each other, so an onlooker can guess how many a hub has, and a recovery
+looks like one. It is the exit that always works, not a private one, so
+for privacy spend your notes in the hub instead.
 
 ### Could a hub tag me with a keyset of my own?
 
