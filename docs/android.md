@@ -894,7 +894,8 @@ wallet's own silent payment address through a swap provider. Before she
 forces a close, the sheet checks its fees against the rates the explorer
 chosen in Settings recommends now (`/api/v1/fees/recommended`, asked over
 Tor when it is on): it warns when her reserve pays the claim, or her
-largest coin a challenge, below the least rate relayed (insufficient) or
+largest coin a challenge (from graph 18, her own coins pay the claim, at the
+rate of the chain's last blocks), below the least rate relayed (insufficient) or
 below the rate to confirm within the hour (tight), says when the rates
 could not be checked, and tells of the coin a challenge needs if she holds
 none, promising a cash-out for it only from notes at other hubs. It warns,
@@ -953,7 +954,14 @@ its own, and the Money screen shows it as kept for fees. Nothing records
 it: a forced close may spend it, and so may she, by choosing it.
 
 A forced close's claim pays its fee from the contract's reserve (none from
-graph 18: her coins pay it), never more on its own. Should fees on Bitcoin outrun it, the row says so, a
+graph 18: her coins pay it), never more on its own. The core tells each forced
+close and each exit its contract's reserve (`Recovery.reserve`,
+`ContractExit.reserve`, read from its stored quote like `Contract.reserve`:
+0 for none, absent when unknown), and the words follow it: with none, the
+Closing row, the notice of a close with the hub and the one after paying out
+say that only her notes come back and that her coins carry a close on, and
+the fee notice says her coins pay the claim, not a reserve; with one, or
+unknown, they say as before. Should fees on Bitcoin outrun it, the row says so, a
 notification asks her to act, and Allow a higher fee lets her set a total
 fee for the claim, the rest from her coins on Bitcoin: it must be in a
 block within its window, about an hour, or the notes it claimed are lost.
