@@ -878,6 +878,20 @@ impl Openings {
         *timing = timing.with_pair();
     }
 
+    /// Quote the graph before the slim one from now on
+    /// ([`Timing::with_before_slim`]): under the mock program alone, those
+    /// open already keep theirs.
+    pub fn quote_before_slim(&self) {
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_before_slim();
+    }
+
+    /// Quote the slim graph again from now on ([`Timing::with_slim`]).
+    pub fn quote_slim(&self) {
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_slim();
+    }
+
     /// That the hub's locks, living `window` blocks at most, outlive its
     /// contracts' response window ([`Timing::covers_locks`]).
     pub fn check_lock_window(&self, window: u32) -> Result<()> {
