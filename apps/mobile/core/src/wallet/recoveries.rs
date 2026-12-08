@@ -141,6 +141,13 @@ pub struct Recovery {
     #[cfg_attr(feature = "native", uniffi(default = []))]
     #[serde(default)]
     pub steps: Vec<RecoveryStep>,
+    /// Her reserve in its contract, in sat, as its stored quote has it
+    /// (`Contract::reserve`): 0 where it holds none of hers and her own
+    /// coins on Bitcoin pay its fees. None where this build cannot read it:
+    /// not guessed.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub reserve: Option<u64>,
 }
 
 /// One step of a recovery's timeline.
@@ -298,7 +305,20 @@ pub fn stage(s: Stage) -> RecoveryStage {
     }
 }
 
-pub fn shown(r: &recovery::Recovery) -> Recovery {
+/// Her reserve in each contract of the wallet `path`, by id (none of one
+/// this build cannot read), for a recovery or an exit to say what pays its
+/// fees. Read once per contract ([`holder::reserves`]).
+pub(super) fn reserves_in(path: &std::path::Path) -> std::collections::HashMap<[u8; 32], u64> {
+    holder::list(path)
+        .and_then(|all| holder::reserves(path, &all))
+        .unwrap_or_else(|e| {
+            tracing::warn!("no reserves of contracts to tell: {e:#}");
+            Default::default()
+        })
+}
+
+/// `r` as the apps see it, `reserve` hers in its contract ([`Recovery::reserve`]).
+pub fn shown(r: &recovery::Recovery, reserve: Option<u64>) -> Recovery {
     let txid = |t: Option<bitcoin::Txid>| t.map(|t| t.to_string());
     Recovery {
         id: hex::encode(r.id),
@@ -326,6 +346,7 @@ pub fn shown(r: &recovery::Recovery) -> Recovery {
         safe_margin_ends: None,
         past_safe_margin: false,
         steps: r.steps.iter().map(step).collect(),
+        reserve,
     }
 }
 
@@ -391,8 +412,10 @@ pub struct ForceCloseFees {
     /// The explorer's least rate and its rate for the next hour, if read.
     pub minimum_rate: Option<f64>,
     pub hour_rate: Option<f64>,
-    /// The most her publication pays of her reserve in the contract; her
-    /// coins on Bitcoin may add to it.
+    /// The most her publication pays of her reserve in the contract, her
+    /// coins on Bitcoin adding to it; in a contract with no reserve of hers
+    /// (`Recovery::reserve` 0), the rate her own coins pay it at, which no
+    /// reserve caps.
     pub publication_rate: f64,
     pub publication: FeeCheck,
     /// The most a challenge and its fee child pay together, of her largest
@@ -505,10 +528,21 @@ pub async fn force_close_fees<T: Transport, C: holder::Chain>(
     let largest = bitcoin::Amount::from_sat(coins.first().map_or(0, |c| c.value));
     Ok(ForceCloseFees::of(
         rates,
-        inspected.forced_close_rate,
+        publication_rate(inspected.holder_reserve, inspected.forced_close_rate, rate),
         recovery::challenge_rate(largest, Some(bound)),
         shortfall,
     ))
+}
+
+/// The rate her publication pays at most, sat/vB: what her reserve affords
+/// where she has one, else the `rate` of the chain's last blocks, which her
+/// own coins pay it at whole (no reserve to cap it, a commitment's coins the
+/// limit instead, and an allowance beyond them).
+fn publication_rate(reserve: u64, afforded: f64, rate: FeeRate) -> f64 {
+    match reserve {
+        0 => rate.to_sat_per_kwu() as f64 / 250.0,
+        _ => afforded,
+    }
 }
 
 /// What pays a forced close's fees out of her notes: for the browser's
@@ -599,12 +633,17 @@ pub async fn force_close<T: Transport, C: holder::Chain>(
         .await
         .map_err(|e| tracing::warn!("no request deadline to tell: {e:#}"))
         .ok();
-    Ok(shown_with(&forced, margin))
+    let reserve = reserves_in(wallet.path()).get(&id).copied();
+    Ok(shown_with(&forced, margin, reserve))
 }
 
 /// `shown`, with the time its request has, if told ([`force_close`]).
-fn shown_with(r: &recovery::Recovery, margin: Option<holder::safety::RequestMargin>) -> Recovery {
-    let mut shown = shown(r);
+fn shown_with(
+    r: &recovery::Recovery,
+    margin: Option<holder::safety::RequestMargin>,
+    reserve: Option<u64>,
+) -> Recovery {
+    let mut shown = shown(r, reserve);
     if let Some(margin) = margin {
         shown.request_deadline = Some(margin.deadline);
         shown.request_blocks_left = Some(margin.left);
@@ -633,7 +672,14 @@ pub async fn close<T: Transport, C: holder::Chain>(
 /// of the wallet `path`.
 pub fn recoveries(path: &std::path::Path) -> Result<Vec<Recovery>, LicashError> {
     let all = recovery::recoveries(path).map_err(failed)?;
-    Ok(all.iter().map(shown).collect())
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reserves = reserves_in(path);
+    Ok(all
+        .iter()
+        .map(|r| shown(r, reserves.get(&r.id).copied()))
+        .collect())
 }
 
 /// Every forced close carried on as far as `chain` lets it. One that cannot
@@ -835,6 +881,7 @@ mod tests {
             safe_margin_ends: None,
             past_safe_margin: false,
             steps: vec![],
+            reserve: Some(0),
         };
         // As an older core wrote it, without them: none, not a refusal.
         let mut json = serde_json::to_value(&listed).unwrap();
@@ -843,10 +890,30 @@ mod tests {
             "request_blocks_left",
             "safe_margin_ends",
             "past_safe_margin",
+            "reserve",
         ] {
             json.as_object_mut().unwrap().remove(key);
         }
-        assert_eq!(serde_json::from_value::<Recovery>(json).unwrap(), listed);
+        // Its reserve unknown, not none: an older core's contract is not
+        // said to hold no reserve.
+        let old: Recovery = serde_json::from_value(json).unwrap();
+        assert_eq!(old.reserve, None);
+        assert_eq!(
+            Recovery {
+                reserve: Some(0),
+                ..old
+            },
+            listed
+        );
+    }
+
+    #[test]
+    fn a_publication_of_no_reserve_pays_at_the_chains_rate_not_at_what_a_reserve_affords() {
+        let rate = FeeRate::from_sat_per_vb(7).unwrap();
+        // The slim graph affords a few sat/vB of its slot and anchor: not
+        // what her own coins pay at.
+        assert_eq!(publication_rate(0, 1.4, rate), 7.0);
+        assert_eq!(publication_rate(25_000, 3.5, rate), 3.5);
     }
 
     #[test]
@@ -962,7 +1029,7 @@ mod tests {
                 },
             ],
         };
-        let got = shown(&held).steps;
+        let got = shown(&held, None).steps;
         let kinds: Vec<_> = got.iter().map(|s| (s.kind, s.mark)).collect();
         assert_eq!(
             kinds,
@@ -979,7 +1046,7 @@ mod tests {
         let json = serde_json::to_value(&got[1]).unwrap();
         assert_eq!(json["kind"], "answer_window");
         assert_eq!(json["mark"], "now");
-        let mut whole = serde_json::to_value(shown(&held)).unwrap();
+        let mut whole = serde_json::to_value(shown(&held, None)).unwrap();
         whole.as_object_mut().unwrap().remove("steps");
         let old: Recovery = serde_json::from_value(whole).unwrap();
         assert!(old.steps.is_empty());
