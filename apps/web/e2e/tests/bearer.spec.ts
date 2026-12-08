@@ -1,7 +1,8 @@
 // Bearer notes in a browser, against the regtest stack of apps/e2e: one
 // wallet makes a note (money as text anyone who has it can take), a second
 // (empty) takes it from the pasted text, through Receive, the first sees it claimed; a second note is
-// taken back from the list. Two wallets, one story, in order.
+// taken back from the list; a third is read over (faked) NFC and taken. Two
+// wallets, one story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { OUTSIDE, pay } from "../stack";
@@ -14,6 +15,8 @@ const FUNDS = 20_000;
 const FIRST = 5_000;
 /** A part of a sat too: a note is made to the millisatoshi. */
 const SECOND = 2_999.5;
+/** A third note, read over NFC. */
+const TAPPED = 3_000;
 
 test.describe.configure({ mode: "serial" });
 
@@ -278,6 +281,51 @@ test("6. a second note is taken back from the list, and its money returns less t
   expect(lost).toBeLessThan(300);
 });
 
-test("7. no page broke its content security policy", async () => {
+test("7. a note held against the second phone is read over NFC and taken", async () => {
+  test.setTimeout(6 * MINUTE);
+  await makeNote(a, TAPPED);
+  const tapped = ((await a.getByTestId("bearer-text").textContent()) ?? "").trim();
+  expect(tapped).not.toBe(note);
+  await a.getByTestId("done").click();
+
+  const openScanner = async () => {
+    await b.getByRole("button", { name: "Home" }).click();
+    await b.getByTestId("to-send").click();
+    await b.getByTestId("scan").click();
+    await expect(b.getByTestId("scan-image")).toBeVisible();
+  };
+  // Without Web NFC (everywhere but Chrome on Android) there is no button.
+  await openScanner();
+  await expect(b.getByTestId("scan-nfc")).toHaveCount(0);
+  await b.keyboard.press("Escape");
+  await expect(b.getByTestId("scan-image")).toHaveCount(0);
+
+  // A reader that, once asked to scan, is held against a phone presenting the note as one URI record.
+  await b.evaluate((text) => {
+    (window as any).NDEFReader = class {
+      onreading: ((e: unknown) => void) | null = null;
+      async scan() {
+        setTimeout(() => {
+          const data = new DataView(new TextEncoder().encode(text).buffer);
+          this.onreading?.({ message: { records: [{ recordType: "url", data }] } });
+        }, 300);
+      }
+    };
+  }, tapped);
+  await b.getByTestId("scan").click();
+  await expect(b.getByTestId("scan-nfc")).toBeVisible();
+  await b.getByTestId("scan-nfc").click();
+  // As a code read: the sheet closes and the note is shown, to take.
+  await expect(b.getByTestId("send-bearer")).toBeVisible({ timeout: MINUTE });
+  await expect(b.getByTestId("bearer-take-warning")).toBeVisible();
+  expect(satsIn(await b.getByTestId("review-amount").textContent())).toBe(TAPPED);
+  await b.getByTestId("take").click();
+  await expect(b.getByTestId("send-done")).toBeVisible({ timeout: 3 * MINUTE });
+  await expect(b.getByTestId("outcome")).toContainText("Received");
+  await expect(b.getByTestId("outcome")).toContainText("3,000 sat");
+  await b.getByTestId("done").click();
+});
+
+test("8. no page broke its content security policy", async () => {
   expect(problems).toEqual([]);
 });

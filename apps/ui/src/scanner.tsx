@@ -1,13 +1,15 @@
 // Reading a QR code, as Android's Scanner does: from the camera, in a square
 // with rounded corners, "Zoom" and "Light" under it, in the words Android
 // has; and, as Android has no files to open, from an image too: chosen,
-// pasted or dropped. What is read goes to `onText`, as pasted text goes.
-// The camera starts only when asked for, and stops with the sheet, the page
-// hidden or the code read; no frame is kept or recorded.
+// pasted or dropped; and, where bearer notes are read, from a phone held
+// against this one (`nfc.ts`). What is read goes to `onText`, as pasted text
+// goes. The camera starts only when asked for, and stops with the sheet, the
+// page hidden or the code read; no frame is kept or recorded.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useCore } from "./app";
 import { readFrame } from "./bearer-logic";
+import { nfcPossible, readNfc } from "./nfc";
 import { Button, Say, Sheet } from "./parts";
 import { NO_QR, readImage, readQr } from "./qr-decode";
 
@@ -93,7 +95,10 @@ export function ScanSheet(props: { close: () => void; onText: (text: string) => 
   const [problem, setProblem] = useState<string | null>(null);
   // How far an animated code is read.
   const [reading, setReading] = useState<string | null>(null);
+  // Phones held together, for a bearer note: only where notes are read.
+  const [tapping, setTapping] = useState(false);
   const possible = cameraPossible();
+  const tappable = !!props.continuous && nfcPossible();
   const given = useRef(false);
 
   /** What was read, once: the sheet closed, the text on its way. */
@@ -103,6 +108,28 @@ export function ScanSheet(props: { close: () => void; onText: (text: string) => 
     props.close();
     props.onText(text);
   };
+  const latest = useRef(found);
+  latest.current = found;
+
+  // The reading of the other phone lasts until a text, a problem, or the sheet closing.
+  useEffect(() => {
+    if (!tapping) return;
+    const stop = new AbortController();
+    void readNfc(
+      stop.signal,
+      (text) => {
+        stop.abort();
+        setTapping(false);
+        latest.current(text);
+      },
+      (why) => {
+        stop.abort();
+        setTapping(false);
+        setProblem(why);
+      },
+    );
+    return () => stop.abort();
+  }, [tapping]);
 
   /** What the camera read; true once it is done with the camera. */
   const fromCamera = async (text: string): Promise<boolean> => {
@@ -182,6 +209,22 @@ export function ScanSheet(props: { close: () => void; onText: (text: string) => 
         </p>
       ) : null}
       {camera === "idle" && possible ? <Button label="Use the camera" onClick={() => setCamera("on")} testid="scan-camera" /> : null}
+      {tappable && !tapping ? (
+        <Button
+          label="Tap phones"
+          kind="quiet"
+          onClick={() => {
+            setProblem(null);
+            setTapping(true);
+          }}
+          testid="scan-nfc"
+        />
+      ) : null}
+      {tapping ? (
+        <p class="quiet center" role="status" data-testid="scan-nfc-on">
+          Hold your phone against theirs
+        </p>
+      ) : null}
       <PickImage chosen={(image) => void fromImage(image)} />
       <Say text="Or paste an image of a QR code, or drop one on the field." />
       {problem ? (
