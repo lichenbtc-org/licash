@@ -111,6 +111,22 @@ describe("what is told out of sight (Watch.kt exitNotices)", () => {
     expect(closingNotices([], [recovery("claimed", { fee_capped: true })]).map((n) => n.key)).toEqual(["fee c1"]);
     expect(closingNotices([], [recovery("done", { fee_capped: true })])).toEqual([]);
   });
+  test("a claim's fee too low says what pays it by the contract's reserve: none, or not known, as before", () => {
+    const told = (reserve?: number | null, watching = false) => closingNotices([], [recovery("claimed", { fee_capped: true, reserve })], watching)[0]!.text;
+    for (const watching of [false, true]) {
+      expect(told(25_000, watching)).toContain("than its reserve pays");
+      expect(told(null, watching)).toContain("than its reserve pays");
+      expect(told(undefined, watching)).toContain("than its reserve pays");
+      expect(told(0, watching)).not.toContain("reserve");
+      expect(told(0, watching)).toContain("paid from your coins");
+    }
+  });
+  test("a contract closed with its hub says its reserve comes back only if it holds one", () => {
+    const told = (reserve?: number | null) => closingNotices([exit("folding", { reserve })], [], true)[0]!.text;
+    expect(told(25_000)).toContain("and its reserve are on their way back");
+    expect(told(null)).toContain("and its reserve are on their way back");
+    expect(told(0)).toBe("Paid out, a contract closed with its hub: what was left of your notes is on its way back");
+  });
   test("nothing for what waits, covers or pays; a hub is never named", () => {
     expect(closingNotices([exit("waiting"), exit("covered"), exit("paying"), exit("cashing_out")], [recovery("requested")])).toEqual([]);
     for (const n of closingNotices([exit("needs_consent"), exit("never_fitted")], [recovery("asserted")])) expect(n.text).not.toContain("hub.example.org");

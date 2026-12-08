@@ -312,7 +312,7 @@ export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
   const [stands, says]: [string, string | null] = (() => {
     switch (r.stage) {
       case "folding":
-        return ["Closing with the hub", "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
+        return ["Closing with the hub", r.reserve === 0 ? "Waiting for the hub's transaction: your notes come back onchain. If the hub does not make it in time, it needs coins of yours onchain to go on, as this contract has no reserve to pay for it" : "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
       case "claimed":
         return ["Forcing closed", wait ? `Final in ${wait}: it can be given up until then` : null];
       case "requesting":

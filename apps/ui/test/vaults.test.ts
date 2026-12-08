@@ -146,6 +146,12 @@ describe("a forced close", () => {
     expect(forcing({ ...recovery, stage: "requested", next_at: 244 }, 100).says).toBe("The hub has 24 hours to answer");
     expect(forcing({ ...recovery, stage: "done", received: 500 }, 0)).toMatchObject({ stands: "Recovered", says: "500 sat back onchain" });
     expect(forcing({ ...recovery, stage: "lost" }, 0).failed).toBe(true);
+    // A closing waits on the hub's transaction: with no reserve, nothing of it comes back, and her coins carry it on.
+    expect(forcing({ ...recovery, stage: "folding", reserve: 25_000 }, 0).says).toContain("your notes and reserve come back onchain");
+    expect(forcing({ ...recovery, stage: "folding", reserve: null }, 0).says).toContain("your notes and reserve come back onchain");
+    const none = forcing({ ...recovery, stage: "folding", reserve: 0 }, 0).says!;
+    expect(none).not.toContain("and reserve");
+    expect(none).toContain("coins of yours onchain");
   });
 });
 

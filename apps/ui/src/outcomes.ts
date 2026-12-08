@@ -7,7 +7,7 @@ import type { Core } from "./core";
 import { feelConfirm, feelReject } from "./feel";
 import { sat, shortHost } from "./format";
 import { tell } from "./toast";
-import type { Recovery } from "./types";
+import type { Contract, Recovery } from "./types";
 
 /** The calls Android feels the end of: a hub or bridge added, notes moved, a wallet made, a vault closed, a setting applied. */
 export const FELT: ReadonlySet<string> = new Set([
@@ -39,10 +39,11 @@ export const FELT: ReadonlySet<string> = new Set([
 ]);
 
 /** What a call that succeeded says over the screen, Android's words (Engine.kt), or none. */
-export function saysOf(method: string, args: Record<string, unknown>, answer: unknown): string | null {
+export function saysOf(method: string, args: Record<string, unknown>, answer: unknown, reserve: number | null = null): string | null {
   switch (method) {
     case "close_contract":
-      return "Closed with the hub: your notes and reserve come back onchain once its transaction confirms";
+      // `reserve` is the contract's own: none of hers (0) comes back with it; not known is said as with one.
+      return reserve === 0 ? "Closed with the hub: your notes come back onchain once its transaction confirms" : "Closed with the hub: your notes and reserve come back onchain once its transaction confirms";
     case "force_close_contract": {
       const forced = answer as Partial<Recovery> | null;
       const claimed = forced?.claimed;
@@ -63,6 +64,16 @@ export function saysOf(method: string, args: Record<string, unknown>, answer: un
   }
 }
 
+/** The reserve of contract `id` in the wallet's contracts, in sat: null where it cannot be told, which is not none. */
+async function reserveOf(core: Core, id: unknown): Promise<number | null> {
+  try {
+    const all = await core.call<Contract[]>("contracts");
+    return (Array.isArray(all) ? all.find((c) => c.id === id)?.reserve : null) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** `core` with the end of its actions felt and said. */
 export function withOutcomes(core: Core): Core {
   return {
@@ -72,7 +83,7 @@ export function withOutcomes(core: Core): Core {
       try {
         const answer = await core.call<T>(method, args);
         if (felt) feelConfirm();
-        const said = saysOf(method, args, answer);
+        const said = saysOf(method, args, answer, method === "close_contract" ? await reserveOf(core, args.id) : null);
         if (said) tell(said);
         return answer;
       } catch (e) {

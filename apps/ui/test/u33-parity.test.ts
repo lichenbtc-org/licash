@@ -150,7 +150,7 @@ describe("the end of an action", () => {
       else delete nav.userActivation;
     }
   });
-  const core = (answer: () => Promise<unknown>): Core => ({ kind: "desktop", caps: {} as Core["caps"], call: answer as Core["call"], watch: () => () => {} });
+  const core = (answer: (method: string) => Promise<unknown>): Core => ({ kind: "desktop", caps: {} as Core["caps"], call: answer as Core["call"], watch: () => () => {} });
   test("a call Android feels is felt done or failed; others are not", async () => {
     const ok = withOutcomes(core(async () => ({})));
     await ok.call("add_hub", { url: "x" });
@@ -177,6 +177,23 @@ describe("the end of an action", () => {
       "Paying for a contract at hub.example.org: it opens once its coin is onchain",
     ]);
     expect(saysOf("add_hub", {}, {})).toBeNull();
+  });
+  test("a vault closed with the hub says its reserve comes back only if it holds one", async () => {
+    const said: string[] = [];
+    const stop = onTold((t) => void said.push(t.text));
+    const closing = (reserve: number | null) => withOutcomes(core(async (method) => (method === "contracts" ? [{ id: "c", reserve }] : {})));
+    await closing(0).call("close_contract", { id: "c" });
+    await closing(25_000).call("close_contract", { id: "c" });
+    await closing(null).call("close_contract", { id: "c" });
+    await closing(0).call("close_contract", { id: "other" });
+    stop();
+    expect(said).toEqual([
+      "Closed with the hub: your notes come back onchain once its transaction confirms",
+      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
+      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
+      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
+    ]);
+    expect(saysOf("close_contract", {}, {}, 0)).toBe("Closed with the hub: your notes come back onchain once its transaction confirms");
   });
   test("a forced close says when its request must confirm, and warns past the margin, in Android's words", () => {
     const forced = { claimed: 80_000, request_deadline: 10_000, request_blocks_left: 3_000 };
