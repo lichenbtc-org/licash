@@ -22,6 +22,11 @@ describe("what a contract's money does", () => {
     expect(flow.links.reduce((n, l) => n + l.amount, 0)).toBe(50_000);
     expect(offerFlow(50_000, 10_000, 25_000, 15_000, 0).to.some((n) => n.label === "Network fee")).toBe(false);
   });
+  test("a contract with no reserve holds none of the coin back", () => {
+    const flow = offerFlow(100_000, 5_000, 0, 94_000, 0);
+    expect(flow.to.map((n) => n.label)).toEqual(["To spend now", "Hub fee", "Network fee"]);
+    expect(flow.links.reduce((n, l) => n + l.amount, 0)).toBe(100_000);
+  });
   test("a first deposit draws her side only and says interest comes off what she spends", () => {
     const split = { fee: 10_000, reserve: 25_000, spend: 15_000, interest: false };
     const flow = depositFlow(50_000, split);

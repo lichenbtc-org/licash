@@ -6,6 +6,7 @@ import {
   COINS_INSTEAD_SAYS,
   COINS_INSTEAD_TITLE,
   COIN_FEE_COIN_SAYS,
+  COIN_FEE_COIN_NO_RESERVE_SAYS,
   SEE_COINS,
   COIN_SEND_FINAL,
   COIN_SEND_SAYS,
@@ -49,6 +50,12 @@ describe("the coin held back for a forced close's fees", () => {
   test("is warned about before it is sent, in a line of its own", () => {
     expect(coinWarning(coin)).toBeNull();
     expect(coinWarning({ ...coin, fee_coin: true })).toBe("This coin pays the fees if a contract has to be closed without the hub. Without it, a forced close may have to wait for another coin.");
+  });
+  test("where a contract has no reserve, it says that without coins onchain no forced close can start", () => {
+    expect(coinWarning({ ...coin, fee_coin: true }, true)).toBe(COIN_FEE_COIN_NO_RESERVE_SAYS);
+    expect(COIN_FEE_COIN_NO_RESERVE_SAYS).toContain("no reserve");
+    expect(COIN_FEE_COIN_NO_RESERVE_SAYS).toContain("can't force it closed at all");
+    expect(coinWarning(coin, true)).toBeNull();
   });
   test("whatever else it is, it is still a coin that can be sent", () => {
     expect(coinRow({ ...coin, fee_coin: true })).toEqual({ title: "123,456 sat", sub: null });

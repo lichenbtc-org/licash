@@ -392,7 +392,7 @@ export function Choosing(props: ChoosingProps) {
         </p>
       ) : (
         // Nothing looks after it while the app is closed: kept open while it is set up, then come back to.
-        <Notice {...unwatchedSays(core.kind === "web")} testid="contract-unwatched" />
+        <Notice {...unwatchedSays(core.kind === "web", range.reserve)} testid="contract-unwatched" />
       )}
       {q.mock ? (
         <p class="hint error" data-testid="worth">

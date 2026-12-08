@@ -3,8 +3,8 @@
 // to open it, and when to keep it open. Nothing here draws or asks.
 //
 // A vault nobody opens before its deadline ends on its own: the hub's
-// default close pays her reserve back and the rest to the hub, so her notes
-// stay at the hub unprotected (protection lost, no money). A forced close
+// default close pays her reserve back (none from graph 18, which has none) and
+// the rest to the hub, so her notes stay at the hub unprotected (protection lost, no money). A forced close
 // she started is different: its windows pass whether she is there or not,
 // and money is lost if a false proof is not challenged in them.
 
@@ -75,33 +75,37 @@ const closed = (tab: boolean, what = "it"): string => (tab ? `A closed tab can't
 
 /** What happens to a contract nobody came back to in time (the hub's default close). */
 const ENDS_ON_ITS_OWN = "If you don't come back in time, it ends on its own: your balance stays at the hub, not protected, and the reserve comes back to you.";
+/** The same where the contract holds no reserve of hers (`reserve` 0): nothing comes back with it. */
+const ENDS_ON_ITS_OWN_NO_RESERVE = "If you don't come back in time, it ends on its own: your balance stays at the hub, not protected.";
+const endsOnItsOwn = (reserve: number | null): string => (reserve === 0 ? ENDS_ON_ITS_OWN_NO_RESERVE : ENDS_ON_ITS_OWN);
 
 /**
  * The sheet's notice before a contract is opened where nothing looks after
  * it while closed (`caps.watchesClosed` false): kept open while it is set
  * up, then come back to. No date: the contract's card says it once open.
  */
-export function unwatchedSays(tab: boolean): Said {
+export function unwatchedSays(tab: boolean, reserve: number | null = null): Said {
   const it = tab ? "this tab" : "Licash";
   return {
     title: `Needs ${it} open`,
     text: `Keep ${it} open until the contract is ready, then come back now and then. ${closed(tab)}`,
-    more: `Closing ${tab ? "the tab" : "Licash"} pauses the setup; it carries on when you come back. Once ready, the contract shows the date to come back by. ${ENDS_ON_ITS_OWN} To have your balance paid out onchain instead, allow exits in Settings, Advanced, Recovery safety, and come back before that date.`,
+    more: `Closing ${tab ? "the tab" : "Licash"} pauses the setup; it carries on when you come back. Once ready, the contract shows the date to come back by. ${endsOnItsOwn(reserve)} To have your balance paid out onchain instead, allow exits in Settings, Advanced, Recovery safety, and come back before that date.`,
   };
 }
 
 /**
  * A contract's own notice, from its `plan`: the date and time its request
  * should confirm by (`request_by`), its block only in advanced mode, at the
- * chain's `height` (0 if unknown) and `now` in seconds. Generic where the
+ * chain's `height` (0 if unknown) and `now` in seconds, `reserve` hers in the
+ * contract (0: none, so none comes back). Generic where the
  * plan or the chain does not say.
  */
-export function unwatchedDetail(plan: ContractSafety | null, height: number, blockSecs: number, now: number, tab: boolean, advanced: boolean): Said {
-  const text = `${closed(tab, "this contract")} ${ENDS_ON_ITS_OWN}`;
+export function unwatchedDetail(plan: ContractSafety | null, height: number, blockSecs: number, now: number, tab: boolean, advanced: boolean, reserve: number | null = null): Said {
+  const text = `${closed(tab, "this contract")} ${endsOnItsOwn(reserve)}`;
   if (!plan || plan.request_by === null) return { title: "Come back now and then", text };
   const block = `block ${plan.request_by.toLocaleString("en-US")}`;
   if (height > 0 && plan.request_by <= height) {
-    return { title: "Its date to come back by has passed", text: "It may end on its own: your balance stays at the hub, not protected, and the reserve comes back to you." };
+    return { title: "Its date to come back by has passed", text: `It may end on its own: your balance stays at the hub, not protected${reserve === 0 ? "." : ", and the reserve comes back to you."}` };
   }
   if (height <= 0) return { title: advanced ? `Come back before ${block}` : "Come back now and then", text };
   const date = dateOf(now + (plan.request_by - height) * blockSecs);

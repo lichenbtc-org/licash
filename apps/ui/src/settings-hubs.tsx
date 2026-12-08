@@ -212,7 +212,7 @@ function VaultTerms(props: { contracts: Contracts; secs: number }) {
         <>
           <Entry title="Opening fee" sub="Flat, the same for any size" value={sat(range.fee)} testid="protection-price" />
           <Entry title="Interest" value={interestOf(range)} testid="protection-interest" />
-          <Entry title="Reserve, stays yours" value={sat(range.reserve)} testid="protection-reserve" />
+          <Entry title={range.reserve > 0 ? "Reserve, stays yours" : "Reserve"} value={sat(range.reserve)} testid="protection-reserve" />
           <Entry title="Protected amount" value={`${digits(range.min_cap)} to ${sat(range.max_cap)}`} testid="protection-cap" />
           <Entry title="For" value={`${blocksSpan(range.min_blocks, props.secs)} to ${blocksSpan(range.max_blocks, props.secs)}`} testid="protection-for" />
         </>

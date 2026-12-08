@@ -15,8 +15,12 @@ export const COIN_SENDING_SAYS = "Bitcoin did not take it yet. The app tries aga
 /** Said before a coin held back for a forced close's fees is sent: not only by color, it is a line of its own. */
 export const COIN_FEE_COIN_SAYS = "This coin pays the fees if a contract has to be closed without the hub. Without it, a forced close may have to wait for another coin.";
 
+/** The same where a contract holds no reserve of hers (`noReserve`): her coins alone pay for forcing it closed. */
+export const COIN_FEE_COIN_NO_RESERVE_SAYS =
+  "This coin pays the fees if a contract has to be closed without the hub, and a contract of yours has no reserve to pay them. Without onchain coins you can't force it closed at all, and if the hub fails to close it you would have to add coins by its deadline.";
+
 /** The warning to show before sending `c`, if it is the coin held back for fees. */
-export const coinWarning = (c: SendableCoin): string | null => (c.fee_coin ? COIN_FEE_COIN_SAYS : null);
+export const coinWarning = (c: SendableCoin, noReserve = false): string | null => (c.fee_coin ? (noReserve ? COIN_FEE_COIN_NO_RESERVE_SAYS : COIN_FEE_COIN_SAYS) : null);
 
 /** The group of the coins that can be sent, on the onchain page. */
 export const COINS_GROUP = "Coins";

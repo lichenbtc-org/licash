@@ -88,7 +88,7 @@ export function useStorageAsk(): [() => Promise<boolean>, ComponentChildren] {
   const sheet = answer ? (
     <Sheet title="Open a contract in this browser?" close={() => settle(false)}>
       <Say text={risk?.safariTab ? SAFARI_DELETES : "This browser hasn't promised to keep Licash's data."} />
-      <Say text="A contract is watched from this data. If it is deleted, Licash cannot watch the contract: its reserve still comes back through the hub's default close, but a forced close that is under way needs this data." />
+      <Say text="A contract is watched from this data. If it is deleted, Licash cannot watch the contract: its reserve, if it has one, still comes back through the hub's default close, but a forced close that is under way needs this data." />
       {risk?.safariTab ? <Say text={SAFARI_INSTALL} /> : null}
       <div class="stack">
         <Button label="Not now" onClick={() => settle(false)} testid="storage-cancel" />

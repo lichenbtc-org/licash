@@ -5,17 +5,19 @@
 // then sent, or under way while Bitcoin has not taken it.
 
 import { useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useAnswer, useCore } from "./app";
 import { COIN_SEND_FINAL, COIN_SEND_SAYS, COIN_SEND_TITLE, coinQuoteRows, coinSentOutcome, coinWarning } from "./coin-send-logic";
 import { failureOf } from "./core";
 import { Actions, Button, Field, Group, Line, Outcome, Problem, Say, Sheet } from "./parts";
 import { NO_QR, readImage } from "./qr-decode";
 import { ScanSheet, useImageTarget } from "./scanner";
 import { explain } from "./send-logic";
-import type { CoinSendQuote, CoinSent, SendableCoin } from "./types";
+import { anyNoReserve } from "./vault-logic";
+import type { CoinSendQuote, CoinSent, Contract, SendableCoin } from "./types";
 
 export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) {
   const core = useCore();
+  const noReserve = anyNoReserve(useAnswer<Contract[]>("contracts"));
   const [text, setText] = useState("");
   const [quote, setQuote] = useState<CoinSendQuote | null>(null);
   const [sent, setSent] = useState<CoinSent | null>(null);
@@ -23,7 +25,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
   const [scanning, setScanning] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const address = text.trim();
-  const warning = coinWarning(props.coin);
+  const warning = coinWarning(props.coin, noReserve);
 
   /** Said in the app's words, as Send says what failed. */
   const fail = (e: unknown) => setFailure(explain(failureOf(e)));
