@@ -1592,17 +1592,6 @@ impl<T: Transport> Wallet<T> {
                             keysets.len()
                         )));
                     }
-                    // On Bitcoin's network, the standard denominations
-                    // only: other ones would tell its notes from every
-                    // other hub's wherever they are seen.
-                    let standard = keysets.iter().all(licash::note::is_standard);
-                    if self.network == ChainProfile::Core30Mainnet && !standard {
-                        return Err(Error::Invalid(format!(
-                            "hub {url} issues other denominations than the standard ones, \
-                             1 msat to 2^{} sat: not taken on Bitcoin's network",
-                            licash::note::STANDARD_MAX_POW
-                        )));
-                    }
                     let trusted = trusting;
                     tx.execute(
                         "INSERT INTO hubs (info, updated_at, trusted) VALUES (?1, ?2, ?3)",

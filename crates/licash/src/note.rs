@@ -37,18 +37,6 @@ pub const SUB_SAT: [u64; 6] = [1, 5, 10, 50, 100, 500];
 /// `i64`, which is how SQLite keeps it.
 pub const MAX_SAT_POW: u32 = 53;
 
-/// The largest exponent of the standard keyset's denominations, 2^40 sat:
-/// a hub on Bitcoin's network issues these, so that its notes look alike
-/// whatever hub, and a wallet takes no other there.
-pub const STANDARD_MAX_POW: u32 = 40;
-
-/// Whether `keyset` issues exactly the standard denominations,
-/// [`denominations`] of [`STANDARD_MAX_POW`].
-pub fn is_standard(keyset: &Keyset) -> bool {
-    let standard = denominations(STANDARD_MAX_POW).unwrap_or_default();
-    keyset.denominations().eq(standard)
-}
-
 /// The denominations of a keyset of [`IssuerKeys`] of `max_pow`, smallest
 /// first: [`SUB_SAT`], then every power of two of satoshis to `2^max_pow`.
 pub fn denominations(max_pow: u32) -> Result<Vec<Msat>, Error> {
