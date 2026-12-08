@@ -390,7 +390,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
       case "contract":
         rows = (
           <>
-            {props.contract?.reserve != null ? <Line label="Reserve, stays yours" value={sat(props.contract.reserve)} testid="contract-reserve" /> : null}
+            {props.contract?.reserve ? <Line label="Reserve, stays yours" value={sat(props.contract.reserve)} testid="contract-reserve" /> : null}
             {props.contract && props.contract.funded > 0 ? <Line label="Into your balance" value={sat(props.contract.funded)} testid="contract-into" /> : null}
             <Line label="Paid from" value="Onchain" testid="paid-from" />
             {hub("At", d.hub, "at")}

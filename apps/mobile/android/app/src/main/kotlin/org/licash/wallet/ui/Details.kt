@@ -627,7 +627,8 @@ private fun Summary(
             }
             // Its amount above is what it cost: its reserve stays hers, and her part of the coin is in her balance.
             is Details.Contract -> {
-                reserve?.let { Line("Reserve, stays yours", sat(it), tag = "contract-reserve") }
+                // None of hers held back: no line for it, as on the contract's own page.
+                reserve?.takeIf { it > 0uL }?.let { Line("Reserve, stays yours", sat(it), tag = "contract-reserve") }
                 into?.let { Line("Into your balance", sat(it), tag = "contract-into") }
                 Line("Paid from", "Onchain", tag = "paid-from")
                 Line("At", name(details.hub), tag = "at")

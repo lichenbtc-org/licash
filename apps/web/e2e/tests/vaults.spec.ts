@@ -204,10 +204,11 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     await openedVault(page, true);
     const vault = page.getByTestId("contract");
 
-    // Its reserve stays hers: the page says how much.
+    // The hubs quote graph 18, which holds none of her money in reserve: the page itemizes none (its cost is shown).
     await vault.getByTestId("contract-toggle").click();
-    const reserve = sats((await vault.getByTestId("contract-reserve").textContent()) ?? "");
-    expect(reserve).toBeGreaterThan(0);
+    await expect(vault.getByTestId("contract-cost")).toBeVisible();
+    await expect(vault.getByTestId("contract-reserve")).toHaveCount(0);
+    const reserve = 0;
 
     // What is kept with the words to find the reserve without its hub: the hub's address and deposit root, which a search of the chain
     // for the deposits they name (nothing paid to one: no default) answers whole, and refuses what is no key.
@@ -261,7 +262,7 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     await expect
       .poll(async () => (mine(1), await stood(page)), { timeout: 5 * MINUTE, intervals: [10_000] })
       .toMatch(/^(Ended|gone)$/);
-    // The reserve, and what the hub paid of her notes, are coins of hers on Bitcoin again.
+    // What the hub paid of her notes (and her reserve, if she held one) are coins of hers on Bitcoin again.
     await expect
       .poll(async () => (mine(1), sats(await onchain(page))), { timeout: 5 * MINUTE, intervals: [10_000] })
       .toBeGreaterThanOrEqual(reserve);
@@ -409,8 +410,9 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     await expect.poll(async () => (mine(1), await stood(third)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe("Protecting");
     const vault = third.getByTestId("contract");
     await vault.getByTestId("contract-toggle").click();
-    const reserve = sats((await vault.getByTestId("contract-reserve").textContent()) ?? "");
-    expect(reserve).toBeGreaterThan(0);
+    await expect(vault.getByTestId("contract-cost")).toBeVisible();
+    await expect(vault.getByTestId("contract-reserve")).toHaveCount(0);
+    const reserve = 0;
     await third.getByTestId("close-contract").click();
     const end = third.getByTestId("end-close");
     await end.click();
