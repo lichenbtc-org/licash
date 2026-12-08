@@ -20,7 +20,7 @@ import { CoinSheet } from "./coin-sheet";
 import { hubSub } from "./settings-hubs";
 import { CoverBar } from "./choose";
 import { MoveSheet } from "./move";
-import { heldOf, heldSub, hubCover, paidWaits, suggestProtecting } from "./vault-logic";
+import { AFTER_OPENING, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectLabel, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
@@ -280,6 +280,8 @@ function HubHeld(props: { url: string; protect: boolean }) {
   }, [auto, canProtect]);
   const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
   const available = holding?.available_msat ?? 0;
+  // Nothing in her balance yet, but a contract opening will put some in: that, grayed (MoneyHub.kt `incomingMsat`).
+  const incoming = incomingMsat((contracts ?? []).filter((c) => same(c.hub, props.url)), available);
   const held = available + (holding?.pending_msat ?? 0);
   const paidHere = (paid ?? []).filter((p) => same(p.hub, props.url));
   const protectedHere = (contracts ?? []).filter((c) => same(c.hub, props.url) && c.state.type === "protecting").reduce((n, c) => n + c.covers_msat, 0);
@@ -288,10 +290,20 @@ function HubHeld(props: { url: string; protect: boolean }) {
   return (
     <main class="page hub-held" data-testid="money-hub">
       <TopBar title={shortHost(props.url)} back={back} />
-      <div class="figures heading" data-testid="hub-held">
-        <span class="figure-number">{msatDigits(available)}</span>
-        <span class="figure-unit"> sat</span>
-      </div>
+      {incoming > 0 ? (
+        <>
+          <div class="figures heading projected" data-testid="hub-projected">
+            <span class="figure-number">{msatDigits(incoming)}</span>
+            <span class="figure-unit"> sat</span>
+          </div>
+          <p class="quiet">{AFTER_OPENING}</p>
+        </>
+      ) : (
+        <div class="figures heading" data-testid="hub-held">
+          <span class="figure-number">{msatDigits(available)}</span>
+          <span class="figure-unit"> sat</span>
+        </div>
+      )}
       {holding && holding.pending_msat > 0 ? <Line label="Settling" value={msat(holding.pending_msat)} testid="hub-settling" /> : null}
       {core.caps.vaults && cover.says ? (
         <>
@@ -304,7 +316,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
       ) : null}
       <Actions inline row>
         <Button label="Cash out" kind="quiet" disabled={available <= 0} onClick={() => cashOut()} testid="cash-out" />
-        {canProtect ? <Button label="Protect" onClick={() => setProtecting(true)} testid="open-contract" /> : null}
+        {canProtect ? <Button label={protectLabel(cover)} onClick={() => setProtecting(true)} testid="open-contract" /> : null}
       </Actions>
       {suggest ? (
         <Group title="Not protected">

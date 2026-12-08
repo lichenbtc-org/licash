@@ -31,6 +31,26 @@ class HubsTest {
     }
 
     @Test
+    fun fees_and_limits_say_ppm_only_where_a_percent_cannot_be_read() {
+        assertEquals("1 ppm", chargeExact(Rate(0uL, 1uL)))
+        assertEquals("99 ppm", chargeExact(Rate(0uL, 99uL)))
+        // 0.01% and up reads fine.
+        assertEquals("0.01%", chargeExact(Rate(0uL, 100uL)))
+        assertEquals("0.5%", chargeExact(Rate(0uL, 5_000uL)))
+        assertEquals("None", chargeExact(Rate(0uL, 0uL)))
+        assertEquals("1 sat + 1 ppm", chargeExact(Rate(1_000uL, 1uL)))
+        val hub = Hub(
+            url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 1uL, feeOutputMsat = 100uL, deposits = null, silent = false,
+            mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null, contracts = null,
+        )
+        assertEquals("1 ppm + 0.1 sat a note", payingExact(hub))
+        assertEquals("0.1 sat a note", payingExact(hub.copy(feePpm = 0uL)))
+        assertEquals("1 ppm", payingExact(hub.copy(feeOutputMsat = 0uL)))
+        val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 20_000uL, 3_000uL, 50u, 0u, 52_560u)
+        assertEquals("50 ppm a year", interestOf(range))
+    }
+
+    @Test
     fun a_hub_saying_it_has_no_room_for_a_vault_is_not_started_at() {
         // Room, or nothing said of it, as hubs before any did: none to tell.
         assertNull(noRoom(opens = true, room = HubRoom.OPEN))

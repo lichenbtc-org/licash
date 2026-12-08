@@ -24,7 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -108,11 +107,35 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
 internal fun unprotectedWay(way: Way, contracts: List<Contract>): Boolean =
     (way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS) && !hasVault(contracts)
 
-/** The ways Receive shows a tab of, in its order: the rest are under More. */
 /** Whether `way` pays one identity of the wallet's, chosen: its own or an extra code. */
 internal fun picksIdentity(way: Way) = way == Way.CODE || way == Way.LIGHTNING
 
+/** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
+
+/** The last tab: the other ways to be paid, a bearer note to take, a payment file to open. */
+internal const val OTHER_TAB = "Other"
+
+/** Every tab's name, in order. */
+internal val TAB_NAMES = TABS.map { it.second } + OTHER_TAB
+
+/**
+ * The tab standing out: Other while its list is `listing`, or while `way`,
+ * one of its ways, is shown; else the tab of `way`.
+ */
+internal fun tabIndex(way: Way, listing: Boolean): Int =
+    if (listing) TABS.size else TABS.indexOfFirst { it.first == way }.takeIf { it >= 0 } ?: TABS.size
+
+/** The ways of `ways` listed under Other: those with no tab, whichever is shown. */
+internal fun otherWays(ways: List<Way>): List<Way> = ways.filter { way -> TABS.none { it.first == way } }
+
+/**
+ * The way Receive shows: the one `chosen`, if open (`ways`), else the one
+ * picked for `amount`. `chosen` is where it opens, too: Onchain from a
+ * hub page asking for an address on Bitcoin.
+ */
+internal fun shownWay(chosen: Way?, ways: List<Way>, amount: Long?, lightning: Boolean): Way =
+    chosen?.takeIf { it in ways } ?: picked(amount, lightning)
 
 /**
  * What an amount of `amount` msat asks on Bitcoin, in sat: whole sat, rounded
@@ -233,13 +256,21 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
  * What to be paid at, as a QR code and one Copy, picked for the payer: for
  * an amount, a Lightning invoice any wallet pays, from a hub taking
  * payments over Lightning; for any amount, the wallet's code, paid in
- * notes. The other ways, an address on Bitcoin any wallet pays among them,
- * one tap away in a sheet. Under it,
+ * notes. The other ways, a bearer note to take and a payment file to open
+ * are listed under the Other tab. Under the code,
  * what it is and the amount asked, and nothing else. What was received,
- * once said, opens its line of the history (`open`).
+ * once said, opens its line of the history (`open`). It opens on `initial`
+ * if that is open, else on the way picked.
  */
 @Composable
-fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit, takeBearer: () -> Unit, back: () -> Unit) {
+internal fun Receive(
+    engine: Engine,
+    open: (Activity) -> Unit,
+    takeFile: (String) -> Unit,
+    takeBearer: () -> Unit,
+    initial: Way? = null,
+    back: () -> Unit,
+) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -303,7 +334,8 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
     var creating by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
     var copied by remember { mutableStateOf(false) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
+    // The Other tab's list, in place of a way.
+    var listing by rememberSaveable { mutableStateOf(false) }
     val ui by engine.ui.collectAsState()
     // A provider's node makes the invoice, hubs making none: looked for
     // out of sight, unknown (null) until it answers, the last answer kept
@@ -317,7 +349,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
     val invoicedBy = "the provider"
     val ways = ways(takesLightning, ui.hubs.any { it.silent }, donations != null, address != null)
     // Picked for the amount, unless another way was asked for.
-    var chosen by rememberSaveable { mutableStateOf<Way?>(null) }
+    var chosen by rememberSaveable { mutableStateOf(initial) }
     // Chosen while unknown, and none found since: why, in its place.
     LaunchedEffect(providerLightning) {
         if (providerLightning == false && chosen == Way.LIGHTNING) {
@@ -326,7 +358,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
             error = closedWays(false, true, true, false).find { it.first == Way.LIGHTNING }?.second
         }
     }
-    val way = chosen?.takeIf { it in ways } ?: picked(amount, takesLightning)
+    val way = shownWay(chosen, ways, amount, takesLightning)
     val lightning = way == Way.LIGHTNING
     // An invoice, made by a hub: for an amount, paid once.
     var invoice by remember { mutableStateOf<LightningInvoice?>(null) }
@@ -382,7 +414,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
         shownDonations?.let { lnurl -> engine.keepDonationAddress(lnurl).onSuccess { registered = lnurl to it } }
     }
     // An invoice is what an amount asks for, unless another way was.
-    val invoicing = (chosen?.takeIf { it in ways } ?: picked(1, takesLightning)) == Way.LIGHTNING
+    val invoicing = shownWay(chosen, ways, 1, takesLightning) == Way.LIGHTNING
     val memoed = memo?.takeIf { lightning }
     LaunchedEffect(lightning, amount, memoed, codeIndex) {
         invoice = null
@@ -446,16 +478,22 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
             }
         }
     }
+    // An identity chosen is shown at once: its Licash code, unless a Lightning invoice is.
+    val pickIdentity = { index: Int ->
+        codeIndex = index
+        if (!picksIdentity(way)) chosen = Way.CODE
+        listing = false
+    }
     if (pickingCode) {
         Sheet("Which identity", dismiss = { pickingCode = false }) {
             Entry(MAIN_IDENTITY, sub = "The one your contacts know", tag = "code-0") {
                 pickingCode = false
-                codeIndex = 0
+                pickIdentity(0)
             }
             codes.forEach { extra ->
                 Entry(extra.label, sub = codeWords(extra), tag = "code-${extra.index}") {
                     pickingCode = false
-                    codeIndex = extra.index.toInt()
+                    pickIdentity(extra.index.toInt())
                 }
             }
             Entry("New anonymous identity", sub = "No one can tell it's yours", tag = "new-code") {
@@ -477,7 +515,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
                         engine.addCode(label)
                             .onSuccess { made ->
                                 codes = codes + made
-                                codeIndex = made.index.toInt()
+                                pickIdentity(made.index.toInt())
                                 naming = false
                             }
                             .onFailure { createError = explain(it) }
@@ -517,44 +555,16 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
             Spacer(Modifier.height(16.dp))
         }
     }
-    if (choosing) {
-        Sheet("More ways", dismiss = { choosing = false }) {
-            // Which identity the Licash code or the invoice pays.
-            if (picksIdentity(way)) {
-                Entry("Identity", value = codeName(codeIndex.toUInt(), codes), tag = "which-code") {
-                    choosing = false
-                    pickingCode = true
-                }
-            }
-            ways.filter { it != way && TABS.none { (tab, _) -> tab == it } }.forEach { other ->
-                Entry(other.label, sub = other.says, tag = other.tag) {
-                    choosing = false
-                    chosen = other
-                    error = null
-                    // An invoice asks for an amount.
-                    if (other == Way.LIGHTNING && amount == null) edit() else editing = false
-                }
-            }
-            val closed = closedWays(
-                takesLightning,
-                ui.hubs.any { it.silent },
-                donations != null,
-                lookingForDonations,
-                lookingForLightning,
-            )
-            closed.filter { (other, _) -> TABS.none { (tab, _) -> tab == other } }.forEach { (other, why) ->
-                Entry(
-                    other.label,
-                    sub = why,
-                    tag = other.tag + "-closed",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                )
-            }
-        }
-    }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar("Receive", back)
-        Segmented(TABS.map { it.second }, TABS.indexOfFirst { it.first == way }, Modifier.fillMaxWidth()) { i ->
+        Segmented(TAB_NAMES, tabIndex(way, listing), Modifier.fillMaxWidth()) { i ->
+            if (i == TABS.size) {
+                listing = true
+                editing = false
+                error = null
+                return@Segmented
+            }
+            listing = false
             val tab = TABS[i].first
             if (tab !in ways) {
                 // Not open now: why, in place of it.
@@ -591,6 +601,42 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+            }
+            if (listing) {
+                Column(Modifier.fillMaxWidth()) {
+                    // Which identity the Licash code or the invoice pays.
+                    Entry("Identity", value = codeName(codeIndex.toUInt(), codes), tag = "which-code") { pickingCode = true }
+                    otherWays(ways).forEach { other ->
+                        Entry(other.label, sub = other.says, tag = other.tag) {
+                            listing = false
+                            chosen = other
+                            error = null
+                        }
+                    }
+                    val closed = closedWays(
+                        takesLightning,
+                        ui.hubs.any { it.silent },
+                        donations != null,
+                        lookingForDonations,
+                        lookingForLightning,
+                    )
+                    otherWays(closed.map { it.first }).forEach { other ->
+                        Entry(
+                            other.label,
+                            sub = closed.first { it.first == other }.second,
+                            tag = other.tag + "-closed",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        )
+                    }
+                    // A bearer note is pasted or scanned in Send's first step, which a wallet holding nothing reaches from here.
+                    Entry("Take a bearer note", tag = "take-bearer", onClick = takeBearer)
+                    Entry("Open a payment file", tag = "open-file") { openFile.launch(arrayOf("*/*")) }
+                }
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                }
+                return@Column
             }
             val pending = !editing && error == null && when {
                 lightning -> amount != null && request == null
@@ -732,21 +778,11 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
                     textAlign = TextAlign.Center,
                 )
             }
-            if (!editing) {
-                TextButton(onClick = { choosing = true }, modifier = Modifier.testTag("other-ways")) {
-                    Text("More")
-                }
-                // A bearer note is pasted or scanned in Send's first step, which a wallet holding nothing reaches from here.
-                TextButton(onClick = takeBearer, modifier = Modifier.testTag("take-bearer")) {
-                    Text("Take a bearer note")
-                }
-                TextButton(onClick = { openFile.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("open-file")) {
-                    Text("Open a payment file")
-                }
-            }
         }
         Row(Modifier.padding(vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (editing) {
+            if (listing) {
+                // The list has no amount to ask or code to copy.
+            } else if (editing) {
                 BigButton("Cancel", Modifier.weight(1f), quiet = true) { editing = false }
                 BigButton("Done", Modifier.weight(1f).testTag("done")) { done() }
             } else {

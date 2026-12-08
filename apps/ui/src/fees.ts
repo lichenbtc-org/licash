@@ -114,10 +114,6 @@ export function highFee(fee: number, amount: number, usual: number): string | nu
 /** The relative part of a fee: `ppm` of `amount`, rounded up to a msat. */
 export const relativeFee = (amount: number, ppm: number): number => Math.ceil((amount * ppm) / 1_000_000);
 
-/** What the hub's interest is for, said behind the (i) of a vault's cost. */
-export const INTEREST_MEANS =
-  "To protect your balance at a hub, the hub locks its own bitcoin onchain beside yours, for as long as the contract lasts: if the hub ever stops, the app claims what you hold there from it. Interest pays the hub for locking it. Part of the cover can be your own coin instead, which costs less and joins your balance once confirmed.";
-
 /** What a hub's raised fees mean for paying there (Words.kt `RAISED_MEANS`). */
 export const RAISED_MEANS = "This hub raised its fees since your contract there opened. Nothing is paid there until you approve them.";
 

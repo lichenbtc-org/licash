@@ -38,8 +38,12 @@ export function useContactNames(lines: Activity[] | null): Record<string, string
   return names;
 }
 
-/** After a payment to the code `code`, or by its wallet if `payer`: whom, if a contact, else keeping it as one. */
-export function SaveContact(props: { code: string; payer?: boolean }) {
+/**
+ * After a payment to the code `code`, or by its wallet if `payer`: whom, if a
+ * contact, else keeping it as one. `saved` is called once it is kept, for a
+ * screen with nothing more to show to leave (Contacts.kt `onSaved`).
+ */
+export function SaveContact(props: { code: string; payer?: boolean; saved?: () => void }) {
   const core = useCore();
   const [known, setKnown] = useState<Contact | null | undefined>(undefined);
   const [naming, setNaming] = useState(false);
@@ -60,6 +64,7 @@ export function SaveContact(props: { code: string; payer?: boolean }) {
     try {
       setKnown(await core.call<Contact>("save_contact", { name: name.trim(), code: props.code }));
       setNaming(false);
+      props.saved?.();
     } catch (e) {
       setFailure(failureOf(e).message);
     }

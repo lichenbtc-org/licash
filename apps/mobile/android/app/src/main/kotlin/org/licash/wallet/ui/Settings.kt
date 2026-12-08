@@ -84,10 +84,6 @@ internal enum class Page(val title: String, val parent: Page? = null) {
 private const val TOR_MEANS =
     "Reaches hubs, relays and Bitcoin through Tor, each apart: slower, and hides where you are from them."
 
-private const val ADVANCED_MEANS =
-    "Shows how payments are made, the notes held, providers to choose from, " +
-        "the Bitcoin light client's settings and the log."
-
 /**
  * Settings: on its first page, a row for each kind of thing, each with a
  * glyph on a tile. What is on or off switches there; what holds more
@@ -217,7 +213,7 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
         ) { open(Page.Network) }
     }
     Group("") {
-        Toggle("Advanced mode", ui.developer, icon = Glyphs.code, means = ADVANCED_MEANS) { engine.setDeveloper(it) }
+        Toggle("Advanced mode", ui.developer, icon = Glyphs.code) { engine.setDeveloper(it) }
         if (ui.developer) {
             Divider()
             Entry("Advanced", icon = Icons.Filled.Build, tag = "advanced") { open(Page.Advanced) }

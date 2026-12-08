@@ -2221,6 +2221,16 @@ a.entry:hover .entry-title {
   margin-top: 12px;
 }
 
+/* A balance still to come, grayed. */
+.figures.heading.projected {
+  color: var(--outline);
+}
+
+/* A row under the one it is part of, as the hubs under In Licash. */
+.nested {
+  padding-left: 16px;
+}
+
 /* ---- U8: Home's pill of what is going on, the protection gauge and the total's sizes; Receive's more ways ---- */
 
 .figure-number.medium {
@@ -2443,6 +2453,77 @@ textarea.dropping {
 
 .cover-room {
   background: var(--primary-c);
+}
+
+/* A whole split into parts (breakdown.tsx): one bar, a legend of amounts. */
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--highest);
+}
+
+.breakdown-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.breakdown-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.breakdown-value {
+  color: var(--on-var);
+}
+
+.breakdown-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.breakdown-fee {
+  background: var(--secondary);
+}
+
+.breakdown-interest {
+  background: color-mix(in srgb, var(--secondary) 50%, var(--highest));
+}
+
+.breakdown-reserve {
+  background: var(--on-var);
+}
+
+.breakdown-balance {
+  background: var(--primary);
+}
+
+.breakdown-other {
+  background: var(--outline);
+}
+
+.slider-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slider-value {
+  color: var(--on-var);
+  text-align: right;
 }
 
 .choose {
@@ -2765,21 +2846,6 @@ textarea.dropping {
   font-size: 14px;
   line-height: 20px;
   color: var(--on);
-}
-
-.receive-text-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  margin-top: 4px;
-}
-
-.receive-text-actions .button {
-  width: auto;
-  justify-content: center;
-  text-align: center;
-  /* A text button starts at the left (`.button.text`); here, as Android's, they are centered under the code. */
-  align-self: center;
 }
 
 .receive-says {

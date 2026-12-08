@@ -18,7 +18,9 @@ a person sees. The apps differ in medium, not in manners.
    or a flag (`--json`, advanced mode, a detail page). Nothing is
    removed: it is one tap or one flag away, never in the way.
 4. **Plain words.** No ids, hashes, block heights, ppm, notes or
-   providers unless asked for (advanced mode, `--json`, a detail view).
+   providers unless asked for (advanced mode, `--json`, a detail view);
+   one exception: a hub's Fees and limits sheet says `3 ppm` where a
+   percent cannot be read (below 0.01%).
    Times are spans (`about 2 hours`, `in 3 days`), not heights. Amounts
    are `12,345 sat`, digits grouped, the unit always said.
 5. **Risk is never hidden.** What is not protected, what is on credit,
@@ -76,7 +78,7 @@ a person sees. The apps differ in medium, not in manners.
 | Setting up, Confirming, Protecting / Live, Ending, Ended, Failed | Opening, funding, asserting |
 | Hub, named by its host | URL, keyset, mint |
 | Arrives in about 20 min | 2 blocks deep, confirmations |
-| Fee, Total | Base + ppm, margin |
+| Fee, Total | Base + ppm (but `3 ppm` in a hub's Fees and limits, below 0.01%), margin |
 | Onchain, over Lightning, in Licash, for where money is or goes | On Bitcoin, On-chain, L1, LN |
 | Bitcoin, for the network the app catches up with, its fees and the money itself | Onchain for those |
 | Couldn't pay, Can't send onchain | Error, failed (alone) |
@@ -190,7 +192,9 @@ The wallet CLI (`licash-wallet`), the hub and swap services
 - **Aligned key-value lines** (`label  value`), labels in plain words,
   values right where they line up; amounts grouped with their unit
   (`10,000 + 12 sat` for an amount and its fee); fees as sat and a
-  percentage (`1 sat + 0.1%`), never ppm; times as spans or UTC dates
+  percentage (`1 sat + 0.1%`), never ppm, except in a hub's Fees and
+  limits sheet, where a rate below 0.01% is said in ppm (`1 ppm + 0.1 sat a
+  note`) as a percent of it cannot be read; times as spans or UTC dates
   (`2026-11-15 13:05`), heights only where they are the deadline, labeled
   `block`; ids shortened (`a1b2c3d4…`) and only where they are needed to
   act on something.

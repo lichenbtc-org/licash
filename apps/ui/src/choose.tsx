@@ -20,14 +20,13 @@ import {
   SETUP_TAKES,
   NO_COIN,
   NO_FIT,
-  OPENS_ONCE_CAUGHT_UP,
   PROTECTED_AMOUNT,
   RECEIVE_INSTEAD,
   USE_LESS,
   after,
   blocksAt,
+  blocksPerDay,
   capAt,
-  contractCost,
   dayOf,
   duty,
   exitTint,
@@ -35,9 +34,9 @@ import {
   feeCost,
   fitting,
   intentOf,
+  intentSays,
   offeredCoin,
   openingOf,
-  paidWith,
   readKept,
   memoized,
   plan,
@@ -51,11 +50,10 @@ import {
   type Refused,
 } from "./choose-logic";
 import { failureOf } from "./core";
-import { FeeLine } from "./fee-sheet";
-import { INTEREST_MEANS, RESERVE_MEANS } from "./fees";
+import { Breakdown, coinSlices } from "./breakdown";
 import { unwatchedSays } from "./keep-open-logic";
 import { openVault, useStorageAsk } from "./storage-banner";
-import { digits, percent, sat, shortHost } from "./format";
+import { sat, shortHost } from "./format";
 import { Button, Info, Line, More, Notice, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan, hubCover, openFailure, type HubCover } from "./vault-logic";
@@ -155,7 +153,7 @@ function ExitLine(props: { blocks: number; blockSecs: number }) {
           If the hub goes silent <Info title="If the hub goes silent" text={EXIT_MEANS} />
         </span>
         <span class="value" style={{ color: `color-mix(in srgb, var(--error) ${Math.round(tint * 100)}%, var(--on-var))` }}>
-          back in {blocksSpan(props.blocks, props.blockSecs)}
+          recovered onchain within {blocksSpan(props.blocks, props.blockSecs)}
         </span>
       </div>
       {warning ? (
@@ -199,6 +197,8 @@ export interface ChoosingProps {
   refused?: Refused | null;
   /** What went wrong opening it, said above its button. */
   problem?: ComponentChildren;
+  /** With nothing to pay it: to receive bitcoin onchain, which does. */
+  receiveOnchain?: () => void;
 }
 
 /**
@@ -229,7 +229,7 @@ export function Choosing(props: ChoosingProps) {
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      plan(termsOf(ask, q, range, blocks), { range, coins, coin: chosenCoin, cap: chosenCap, missing: cover.missing, buys, intent: picked, less, refused: asked }).then(
+      plan(termsOf(ask, q, range, blocks), { range, coins, coin: chosenCoin, cap: chosenCap, missing: cover.missing, renewing: cover.covered, buys, intent: picked, less, refused: asked }).then(
         (p) => {
           if (!live) return;
           setPlanned(p);
@@ -242,21 +242,27 @@ export function Choosing(props: ChoosingProps) {
       live = false;
       clearTimeout(timer);
     };
-  }, [ask, q, range, coins, blocks, chosenCoin, chosenCap, cover.missing, buys, picked, less, asked]);
+  }, [ask, q, range, coins, blocks, chosenCoin, chosenCap, cover.missing, cover.covered, buys, picked, less, asked]);
   // It stops protecting a little before it ends.
   const protectsFor = blocks > q.after_assert ? blocks - q.after_assert : 0;
   const warned = exitWarning(q.exit_blocks, blockSecs) !== null;
   const lasting = range.max_blocks > range.min_blocks;
+  const now = Math.floor(Date.now() / 1000);
   const Lasting = (
     <label class="slider">
-      <span class="slider-label">How long</span>
+      <span class="slider-head">
+        <span class="slider-label">How long</span>
+        <span class="slider-value" data-testid="contract-blocks-value">
+          {blocksSpan(protectsFor, blockSecs)}, until {dayOf(now + protectsFor * blockSecs, now)}
+        </span>
+      </span>
       <input
         type="range"
         min={range.min_blocks}
         max={range.max_blocks}
         step={1}
         value={blocks}
-        onInput={(e) => setBlocks(blocksAt(Number(e.currentTarget.value), range.min_blocks, range.max_blocks))}
+        onInput={(e) => setBlocks(blocksAt(Number(e.currentTarget.value), range.min_blocks, range.max_blocks, blocksPerDay(blockSecs)))}
         data-testid="contract-blocks"
       />
     </label>
@@ -276,9 +282,10 @@ export function Choosing(props: ChoosingProps) {
   if (!s) {
     return (
       <div class="choose">
-        <p class="hint error" data-testid="contract-problem">
+        <p class="hint" data-testid="contract-problem">
           {coins.length === 0 ? NO_COIN : NO_FIT}
         </p>
+        {props.receiveOnchain ? <Button label="Receive bitcoin onchain" kind="quiet" onClick={props.receiveOnchain} testid="receive-onchain" /> : null}
         <Line label="Lasts" value={blocksSpan(protectsFor, blockSecs)} testid="quote-for" />
         {warned ? <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} /> : null}
         <div class="choose-more" data-testid="contract-more">
@@ -298,8 +305,8 @@ export function Choosing(props: ChoosingProps) {
   }
   // What the hub is paid: its fee and interest, then the reserve, hers.
   const cost = feeCost(fee!);
+  const interest = fee!.interest + fee!.interest_funded;
   const then = after(s, cover);
-  const now = Math.floor(Date.now() / 1000);
   const room = s.high > s.low;
   const refused = props.refused && s.bought && props.refused.coin === s.value ? props.refused : null;
   return (
@@ -331,40 +338,30 @@ export function Choosing(props: ChoosingProps) {
             />
           </div>
           <p class="hint" data-testid="intent-says">
-            {chosenCap === null ? picked.says : `${PROTECTED_AMOUNT} chosen under More.`}
+            {chosenCap === null ? intentSays(picked, s.cap, s.funded, range.min_cap) : `${PROTECTED_AMOUNT} chosen under More.`}
           </p>
         </div>
       ) : null}
       <div class="choose-lines">
         <Line label="Covers up to" value={sat(s.cap)} testid="quote-cap" />
         <Line label="Lasts" value={blocksSpan(protectsFor, blockSecs)} testid="quote-for" />
-        <div class="line-with-info">
-          <FeeLine label="Cost" fee={cost * 1000} amount={s.cap * 1000} value={sat(cost)} parts={contractCost(range, s.cap, fee!, s.funded)} testid="quote-price" />
-          <Info title="Interest" text={INTEREST_MEANS} />
-        </div>
-        <div class="line-with-info">
-          <Line label="Reserve, stays yours" value={sat(range.reserve)} testid="contract-reserve" />
-          <Info title="Reserve" text={RESERVE_MEANS} />
-        </div>
-        <Line label="Into your balance" value={sat(s.funded)} testid="contract-funded" />
-        <div class="line-with-info">
-          <Line label={s.bought ? "From your balance" : "Paid with"} value={s.bought ? sat(s.value) : `${sat(s.value)} onchain`} testid="contract-paid-with" />
-          <Info title="What pays for it" text={paidWith(s, hub, cost, range.reserve)} />
-        </div>
+        <Line label="Cost" value={sat(cost)} testid="quote-price" />
+        <Line label={s.bought ? "From your balance" : "Paid with"} value={s.bought ? sat(s.value) : `${sat(s.value)} onchain`} testid="contract-paid-with" />
+        <Breakdown slices={coinSlices(s.value, fee!.opening, interest, range.reserve, s.funded)} />
+        {s.cap > s.funded ? <Line label="The hub's part" value={sat(s.cap - s.funded)} testid="contract-hub-part" /> : null}
         {warned ? <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} /> : null}
       </div>
       <div class="choose-more" data-testid="contract-more">
         <More>
           {lasting ? Lasting : null}
-          <Line label="The hub's part" value={sat(s.cap - s.funded)} testid="contract-hub-part" />
-          <Line label="Opening fee" value={sat(fee!.opening)} testid="contract-opening-fee" />
-          <Line label="Interest" value={`${sat(fee!.interest)} · ${percent(range.ppm_year)} a year of ${digits(s.cap - s.funded)}`} testid="contract-interest" />
-          {s.funded > 0 && (range.ppm_year_funded > 0 || fee!.interest_funded > 0) ? (
-            <Line label="Interest on yours" value={`${sat(fee!.interest_funded)} · ${percent(range.ppm_year_funded)} a year`} testid="contract-interest-funded" />
-          ) : null}
           {room ? (
             <label class="slider">
-              <span class="slider-label">{PROTECTED_AMOUNT}</span>
+              <span class="slider-head">
+                <span class="slider-label">{PROTECTED_AMOUNT}</span>
+                <span class="slider-value" data-testid="contract-cap-value">
+                  {sat(s.cap)}
+                </span>
+              </span>
               <input
                 type="range"
                 min={s.low}
@@ -432,11 +429,6 @@ export function Choosing(props: ChoosingProps) {
         ) : (
           <>
             <Button label={`${verb} for ${sat(cost)}`} onClick={() => (s.coin ? props.open({ cap: s.cap, blocks, coin: s.coin.outpoint }, price) : undefined)} testid="protect" />
-            {props.ready ? null : (
-              <p class="hint" data-testid="protect-waits">
-                {OPENS_ONCE_CAUGHT_UP}
-              </p>
-            )}
           </>
         )}
         {declineButton}

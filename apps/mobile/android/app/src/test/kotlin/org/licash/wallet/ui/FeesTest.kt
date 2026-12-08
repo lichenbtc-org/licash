@@ -4,8 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.licash.core.ContractFee
-import org.licash.core.ContractRange
 import org.licash.core.ViaProvider
 import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
@@ -53,35 +51,6 @@ class FeesTest {
     }
 
     @Test
-    fun a_contract_costs_its_opening_fee_and_the_interest_on_each_part_and_not_its_reserve() {
-        val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 20_000uL, 3_000uL, 10_000u, 5_000u, 52_560u)
-        val fee = ContractFee(opening = 3_000uL, interest = 41_943uL, interestFunded = 20_971uL)
-        val cost = contractCost(range, 16_777_215uL, fee, 8_388_607uL)
-        // Priced in sat, shown in msat as every fee is.
-        assertEquals(65_914_000uL, cost.fee)
-        assertEquals(16_777_215_000uL, cost.amount)
-        assertEquals(
-            listOf(
-                "Hub's opening fee" to 3_000_000uL,
-                "Interest on the hub's part" to 41_943_000uL,
-                "Interest on your part" to 20_971_000uL,
-            ),
-            cost.components,
-        )
-        assertTrue(cost.explanation, cost.explanation.contains("1% a year on the 8,388,608 sat the hub funds"))
-        assertTrue(cost.explanation, cost.explanation.contains("0.5% a year on the 8,388,607 sat you fund yourself"))
-        assertTrue(cost.explanation, cost.explanation.contains("your reserve, which stays yours and in your balance"))
-        assertEquals("Total cost", cost.totalLabel)
-        // None of hers: no interest on her part, and her rate unsaid.
-        val alone = contractCost(range, 131_071uL, ContractFee(3_000uL, 655uL, 0uL), 0uL)
-        assertEquals(3_655_000uL, alone.fee)
-        assertEquals(listOf("Hub's opening fee", "Interest on the hub's part"), alone.components.map { it.first })
-        assertTrue(!alone.explanation.contains("you fund"))
-        // The opening fee said flat, cheaper of a larger cover.
-        assertTrue(alone.explanation, alone.explanation.startsWith("The opening fee is flat: 3,000 sat for any size"))
-    }
-
-    @Test
     fun a_fee_above_the_usual_is_said_not_refused() {
         assertNull(highFee(110_000uL, 1_000_000uL, 110_000uL))
         assertEquals(
@@ -93,18 +62,6 @@ class FeesTest {
             "High fee: 50% of the amount, more than the usual 0.1 sat. Pay only if that's fine with you.",
             highFee(500uL, 1_000uL, 100uL),
         )
-    }
-
-    @Test
-    fun the_opening_fee_is_said_flat_and_relatively_cheaper_when_larger() {
-        assertEquals(
-            "The opening fee is flat: 10,000 sat for any size, 20% of this cover and 5% of one of 200,000 sat, " +
-                "so larger covers cost relatively less. ",
-            flatFee(10_000uL, 50_000uL, 16_777_215uL),
-        )
-        // At the largest already, no larger one.
-        assertEquals("The opening fee is flat: 10,000 sat for any size, 20% of this cover. ", flatFee(10_000uL, 50_000uL, 50_000uL))
-        assertEquals("", flatFee(0uL, 50_000uL, 16_777_215uL))
     }
 
     @Test

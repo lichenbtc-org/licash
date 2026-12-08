@@ -27,6 +27,7 @@ import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
 import { PreparingHelp } from "./preparing-help";
+import { ONCHAIN_SUB } from "./receive-logic";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, explorerLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
@@ -884,6 +885,10 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
           }
         }}
         cashOut={cashOutTo}
+        receiveOnchain={() => {
+          props.close();
+          router.push({ page: "receive", sub: ONCHAIN_SUB });
+        }}
       />
       {storageSheet}
       </>

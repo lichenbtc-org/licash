@@ -24,12 +24,17 @@ export function msat(amount: number): string {
   return `${msatDigits(amount)} sat`;
 }
 
-/** A fee's share of `of`: two significant digits, `<0.01%` below them, none for no fee. */
+/**
+ * A fee's share of `of`: two significant digits, `<0.01%` below them, whole
+ * numbers from 10%, none for no fee; 100% only for all of it (Format.kt `share`).
+ */
 export function share(fee: number, of: number): string | null {
   if (fee <= 0 || of <= 0) return null;
   const percent = (fee / of) * 100;
   if (percent < 0.01) return "<0.01%";
-  return `${Number(percent.toPrecision(2))}%`;
+  if (percent < 10) return `${Number(percent.toPrecision(2))}%`;
+  const whole = Math.round(percent);
+  return whole >= 100 && fee < of ? "99%" : `${digits(whole)}%`;
 }
 
 /** `12 sat · 0.24%`, or `None` for no fee. */
@@ -130,6 +135,11 @@ export function percent(ppm: number): string {
   return `${Number((ppm / 10_000).toPrecision(2))}%`;
 }
 
+/** Parts per million as a rate, in the one place a percent cannot be read: `3 ppm` below 0.01%, else `percent` (Format.kt `rateOf`). */
+export function rateOf(ppm: number): string {
+  return ppm >= 1 && ppm < 100 ? `${ppm} ppm` : percent(ppm);
+}
+
 /** What a rate charges, as Android words it (Words.kt `charge`): `None`, `1 sat`, `0.1%`, `1 sat + 0.1%`. */
 export function charge(rate: { base_msat: number; ppm: number }): string {
   if (rate.base_msat === 0 && rate.ppm === 0) return "None";
@@ -141,6 +151,22 @@ export function charge(rate: { base_msat: number; ppm: number }): string {
 /** What a hub charges a payment in Licash: its rate, and a fee for each note it makes. */
 export function paying(hub: { fee_base_msat: number; fee_ppm: number; fee_output_msat: number }): string {
   const rate = charge({ base_msat: hub.fee_base_msat, ppm: hub.fee_ppm });
+  if (hub.fee_output_msat === 0) return rate;
+  const each = msat(hub.fee_output_msat);
+  return rate === "None" ? `${each} a note` : `${rate} + ${each} a note`;
+}
+
+/** `charge` for the Fees and limits sheet, which alone says ppm (Hubs.kt `chargeExact`). */
+export function chargeExact(rate: { base_msat: number; ppm: number }): string {
+  if (rate.base_msat === 0 && rate.ppm === 0) return "None";
+  if (rate.ppm === 0) return msat(rate.base_msat);
+  if (rate.base_msat === 0) return rateOf(rate.ppm);
+  return `${msat(rate.base_msat)} + ${rateOf(rate.ppm)}`;
+}
+
+/** `paying` for the Fees and limits sheet (Hubs.kt `payingExact`). */
+export function payingExact(hub: { fee_base_msat: number; fee_ppm: number; fee_output_msat: number }): string {
+  const rate = chargeExact({ base_msat: hub.fee_base_msat, ppm: hub.fee_ppm });
   if (hub.fee_output_msat === 0) return rate;
   const each = msat(hub.fee_output_msat);
   return rate === "None" ? `${each} a note` : `${rate} + ${each} a note`;

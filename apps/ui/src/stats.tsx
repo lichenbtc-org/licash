@@ -27,7 +27,7 @@ import {
 } from "./everyday";
 import { digits, msat, msatDigits, share } from "./format";
 import { Icon } from "./icons";
-import { Entry, Group, Host, Info, Line, More, Segmented, Sheet, TopBar } from "./parts";
+import { Entry, Group, Host, Line, More, Segmented, Sheet, TopBar } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import type { BalancePoint, BalanceSample, Stats as StatsRecords, Way } from "./types";
@@ -88,9 +88,7 @@ export function Stats() {
   };
   return (
     <main class={wide ? "page wide-stats" : "page"} data-testid="stats">
-      <TopBar title="Stats" back={() => router.pop()}>
-        <Info title="Stats" text={`Worked out ${core.kind === "web" ? "in this browser" : "on your computer"} from your own payments. Fees count once paid; a payment that failed costs nothing. Usual is the middle of them, so one odd payment does not move it; the average is in the details.`} />
-      </TopBar>
+      <TopBar title="Stats" back={() => router.pop()} />
       <Segmented name="period" label="Period" chosen={period} choose={choose} options={PERIODS.map((p) => ({ value: p.value, label: p.word, testid: `period-${p.value}` }))} />
       {period !== "all" ? (
         <div class="stepper">
@@ -115,13 +113,18 @@ export function Stats() {
             <div class="stats-col">
               <BalanceGroup points={points} advanced={advanced} />
               <Protected samples={samples} shown={shown} now={now} period={period} />
-              <Flows s={summary} />
             </div>
             <div class="stats-col">
+              <Flows s={summary} />
+            </div>
+          </div>
+          {/* What it costs, by purpose and how long: for those who want to look, closed. */}
+          <div data-testid="stats-more">
+            <More label="More">
               <Costing s={summary} />
               <Spending s={summary} advanced={advanced} />
               <Timing s={summary} advanced={advanced} />
-            </div>
+            </More>
           </div>
         </div>
       )}
@@ -179,10 +182,13 @@ function BalanceGroup(props: { points: BalancePoint[]; advanced: boolean }) {
       <Line label="Change" value={c.by === 0 ? "None" : `${c.up ? "+" : "−"}${msat(c.by)}`} quiet={share(c.by, c.start) ?? undefined} testid="stats-change" />
       <More label="Where it was">
         <Line label="In Licash" value={msat(last.licash_msat)} />
-        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={msat(last.bitcoin_msat)} /> : null}
+        {/* Under In Licash, which is what a hub holds. */}
         {last.hubs.map((h) => (
-          <Line key={h.hub} label={<Host url={h.hub} />} value={msat(h.amount_msat)} />
+          <div class="nested" key={h.hub}>
+            <Line label={<Host url={h.hub} />} value={msat(h.amount_msat)} />
+          </div>
         ))}
+        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={msat(last.bitcoin_msat)} /> : null}
         <Line label="Most" value={msat(Math.max(...totals))} />
         <Line label="Least" value={msat(Math.min(...totals))} />
         {props.advanced ? <Line label="Read at" value={`${digits(props.points.length)} moments`} /> : null}

@@ -11,6 +11,7 @@ import { Cheer } from "./cheer";
 import { amountText, host, middle, msatDigits, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
+import { isLicashCode, shortCode } from "./send-logic";
 import { copySecret } from "./secret-copy";
 import { canShare, shareText } from "./share";
 import type { Failure } from "./types";
@@ -571,7 +572,8 @@ export function Qr(props: { text: string }) {
 }
 
 /**
- * A code or invoice, shortened as Android shows it (10 characters, "…", 8),
+ * A code or invoice, shortened as Android shows it (10 characters, "…", 8;
+ * a Licash code by what tells wallets apart, `shortCode`),
  * and a button copying the whole. The whole is in the page for tests and
  * screen readers (`testid`), and in the tooltip; with `full`, the whole is
  * shown, wrapping wherever it must (a hub's address). `compact` is a row for
@@ -597,7 +599,7 @@ export function Copy(props: { text: string; testid?: string; label?: string; ful
           </span>
         ) : (
           <>
-            <span aria-hidden="true">{middle(props.text)}</span>
+            <span aria-hidden="true">{isLicashCode(props.text) ? shortCode(props.text) : middle(props.text)}</span>
             <span class="sr" data-testid={props.testid}>
               {props.text}
             </span>

@@ -70,6 +70,8 @@ fun Money(
     cashOut: (hub: String, amount: ULong?) -> Unit,
     payOwn: (link: String, address: String) -> Unit,
     open: (Activity) -> Unit,
+    // On a hub's page: to receive bitcoin onchain, which pays a contract.
+    receiveOnchain: (() -> Unit)? = null,
     back: () -> Unit,
 ) {
     var holdings by remember { mutableStateOf<List<Holding>?>(null) }
@@ -118,6 +120,7 @@ fun Money(
                 changed = { changed++ },
                 open = open,
                 protectNow = protect,
+                receiveOnchain = receiveOnchain,
             )
         }
         Spacer(Modifier.height(48.dp))
