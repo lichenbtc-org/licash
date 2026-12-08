@@ -2084,10 +2084,10 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // hub1's opening fee, and over it 5% a year of the part of the cover
     // it funds (licash-hub's --contracts-fee and --contracts-rate by
-    // default), none of hers: the cost shown. Its reserve, hers, is paid
-    // beside it, apart.
+    // default), none of hers: the cost shown. Its reserve, hers, would be
+    // paid beside it, apart: the hubs quote graph 18, which has none.
     const OPENING: u64 = 10_000;
-    const RESERVE: u64 = 25_000;
+    const RESERVE: u64 = 0;
     // The least cap, 2^17 - 1 sat.
     const LEAST: u64 = 131_071;
     // Her own part of the coin she is told to cash out for it.
@@ -2486,12 +2486,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_to("onchain").await?;
 
     // Its notes protected; nothing left on Bitcoin, its coin spent whole;
-    // its reserve in the balance, a row of its own behind it alone.
+    // no reserve in the balance, so no row of its own for it.
     let protected = until("its notes protected", 30, || async {
         let views = phone.views().await?;
         let of = |id: &str| views.iter().find(|v| v.id == id).map(|v| amount(&v.text));
         let (protected, onchain) = (of("protected"), of("onchain"));
-        let reserved = of("reserve-held") == Some(RESERVE);
+        let reserved = of("reserve-held").is_none();
         Ok(protected.filter(|&p| p > 0 && onchain == Some(0) && reserved))
     })
     .await?;
@@ -2551,10 +2551,13 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tagged("state", "Set up", 30).await?;
     phone.by_id("at", 10).await?;
     phone.tagged("paid-from", "Onchain", 10).await?;
-    phone
-        .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
-        .await?;
+    // No reserve of hers to itemize beside what it cost her, once it is
+    // shown: the line is not drawn.
     let into = amount(&phone.by_id("contract-into", 10).await?.text);
+    ensure!(
+        !phone.has("contract-reserve").await?,
+        "a reserve itemized for a contract that has none"
+    );
     ensure!(
         into == funded,
         "{into} into her balance in the history, of her part of {funded}"
