@@ -151,6 +151,19 @@ fn views_in(xml: &str) -> Vec<View> {
     views
 }
 
+/// The amount in the row of a breakdown's legend named `label`, among
+/// `views`: the text beside it, on its line. A legend's row is tagged as a
+/// whole, with no text of its own: its label and amount are two views.
+pub fn legend_in(views: &[View], label: &str) -> Option<View> {
+    let name = views.iter().find(|v| v.text == label)?;
+    let [left, top, _, bottom] = name.bounds;
+    views
+        .iter()
+        .filter(|v| !v.text.is_empty() && v.text != label && v.bounds[0] > left)
+        .find(|v| (top..bottom).contains(&((v.bounds[1] + v.bounds[3]) / 2)))
+        .cloned()
+}
+
 /// The text of the first QR code in the PNG `image`, if any.
 fn qr_in(image: &[u8]) -> anyhow::Result<Option<String>> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(image));
@@ -355,6 +368,15 @@ impl Phone {
     pub async fn gone(&self, id: &str, secs: u64) -> anyhow::Result<()> {
         until(&format!("view {id:?} gone"), secs, || async {
             Ok((!self.has(id).await?).then_some(()))
+        })
+        .await
+    }
+
+    /// The amount in the legend row named `label`, waiting up to `secs`
+    /// for it (a part of nothing has no row).
+    pub async fn legend(&self, label: &str, secs: u64) -> anyhow::Result<View> {
+        until(&format!("legend row {label:?}"), secs, || async {
+            Ok(legend_in(&self.views().await?, label))
         })
         .await
     }
@@ -796,11 +818,11 @@ impl Phone {
         Ok(code)
     }
 
-    /// The silent payment address Receive shows under More, back on Home
-    /// after.
+    /// The silent payment address Receive lists under its Other tab, back on
+    /// Home after.
     pub async fn silent_address(&self) -> anyhow::Result<String> {
         self.tap_id("receive").await?;
-        self.tap_id("other-ways").await?;
+        self.tap_id("segment Other").await?;
         self.tap_id("way-silent").await?;
         let silent = self.by_id("silent", 30).await?.text;
         self.tap("Back").await?;
@@ -837,6 +859,15 @@ mod tests {
             views.iter().map(|v| v.focused).collect::<Vec<_>>(),
             [false, false, true]
         );
+    }
+
+    #[test]
+    fn a_legend_row_is_its_amount_beside_its_label() {
+        let xml = r#"<hierarchy><node text="Cost" bounds="[0,100][200,160]" /><node text="5 sat" bounds="[800,100][1000,160]" /><node text="Interest" bounds="[0,200][200,260]" /><node text="7 sat" bounds="[800,200][1000,260]" /></hierarchy>"#;
+        let views = views_in(xml);
+        assert_eq!(amount(&legend_in(&views, "Interest").unwrap().text), 7);
+        assert_eq!(amount(&legend_in(&views, "Cost").unwrap().text), 5);
+        assert!(legend_in(&views, "Reserve").is_none());
     }
 
     #[test]

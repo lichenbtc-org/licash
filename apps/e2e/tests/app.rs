@@ -12,7 +12,7 @@ use std::{
 use anyhow::{ensure, Context};
 use licash::Msat;
 use licash_e2e::{
-    phone::{amount, msat_amount, Phone, View},
+    phone::{amount, legend_in, msat_amount, Phone, View},
     until, Eco, OUTSIDE,
 };
 use licash_nostr::{wallet, Route};
@@ -23,6 +23,19 @@ use serde_json::json;
 /// remints notes by itself once they have rested a while of its choosing,
 /// so between reading a balance and looking again, a few sat may go.
 const NOTES_UPKEEP: u64 = 50;
+
+/// The rows of a contract offer's breakdown, by the labels the app gives
+/// them: each is a label and an amount beside it, with no tag of its own to
+/// read ([`Phone::legend`]).
+const LEGEND_OPENING: &str = "Opening fee";
+const LEGEND_INTEREST: &str = "Interest";
+const LEGEND_RESERVE: &str = "Reserve, stays yours";
+const LEGEND_BALANCE: &str = "Into your balance";
+
+/// The sat in the offer's breakdown row `label`, waiting for it.
+async fn legend(phone: &Phone, label: &str) -> anyhow::Result<u64> {
+    Ok(amount(&phone.legend(label, 10).await?.text))
+}
 
 // Five tests, each from a fresh app, so that CI runs them side by side,
 // each on a runner of its own: one after another they take over half an
@@ -270,11 +283,11 @@ async fn changed(phone: &Phone, from: u64, secs: u64) -> anyhow::Result<u64> {
     .await
 }
 
-/// Its silent payment address `silent` alone, among the other ways on
-/// Receive, for any amount.
+/// Its silent payment address `silent` alone, in Receive's Other tab, for
+/// any amount.
 async fn silently(phone: &Phone, silent: &str) -> anyhow::Result<()> {
     phone.tap_id("receive").await?;
-    phone.tap_id("other-ways").await?;
+    phone.tap_id("segment Other").await?;
     phone.tap_id("way-silent").await?;
     phone.tagged("silent", silent, 30).await?;
     phone.tagged("asking", "Any amount, onchain", 10).await?;
@@ -290,7 +303,7 @@ async fn separate_code(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Resul
     let own = phone.code().await?;
     phone.tap_id("receive").await?;
     phone.wait("QR code", 30).await?;
-    phone.tap_id("other-ways").await?;
+    phone.tap_id("segment Other").await?;
     phone.tap_id("which-code").await?;
     phone.tap_id("new-code").await?;
     // Typed, the keyboard not hidden after: in a sheet, Escape closes the
@@ -499,7 +512,7 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let code: PaymentCode = phone.code().await?.parse()?;
     let code = code.licash.context("a Licash code")?.to_string();
     phone.tap_id("receive").await?;
-    phone.tap_id("other-ways").await?;
+    phone.tap_id("segment Other").await?;
     // Listed once the provider is found, looked for as Receive opens.
     phone.by_id("way-donations", 120).await?;
     phone.tap_id("way-donations").await?;
@@ -614,7 +627,7 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 
     // Its code names the hub and its mailbox, nothing on Bitcoin; its
     // address on Bitcoin, in a tab of its own, bare, for any wallet; its
-    // silent payment address under More, the hub serving tweaks.
+    // silent payment address under Receive's Other tab, the hub serving tweaks.
     let shown: PaymentCode = phone.code().await?.parse()?;
     ensure!(
         shown.address.is_none() && shown.silent.is_none(),
@@ -744,9 +757,9 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Bob, kept as a contact once paid.
     phone.tap_id("save-contact").await?;
     phone.fill_id("contact-name", "Bob").await?;
+    // Saved, Send ends: Home, with no Done to tap.
     phone.tap_id("save-contact-name").await?;
-    phone.tagged("contact", "To Bob", 10).await?;
-    phone.tap_id("done").await?;
+    phone.home(30).await?;
     ensure!(
         collected(&bob, 60).await? == Msat::sats(5_000),
         "Bob got other than 5000"
@@ -845,14 +858,12 @@ async fn bearer_on_screen(phone: &Phone) -> anyhow::Result<BearerNote> {
     .await
 }
 
-/// Home's Send, its More folded open: where a bearer note is made or the
+/// Home's Send, in its Bearer note mode: where a bearer note is made or the
 /// bearer notes are listed, by the entry tagged `entry`.
-async fn send_more(phone: &Phone, entry: &str) -> anyhow::Result<()> {
+async fn send_bearer(phone: &Phone, entry: &str) -> anyhow::Result<()> {
     phone.tap_id("send").await?;
-    let more = phone.scroll_to_id("send-more").await?;
-    phone.tap_view(&more).await?;
-    let entry = phone.scroll_to_id(entry).await?;
-    phone.tap_view(&entry).await
+    phone.tap_id("segment Bearer note").await?;
+    phone.tap_id(entry).await
 }
 
 /// The list of bearer notes left for Send's first step it was opened from,
@@ -869,11 +880,11 @@ fn msat_of(text: &str) -> u64 {
     msat_amount(text.split(" sat").next().unwrap_or(text))
 }
 
-/// A bearer note of `sat` made through Send's More, its code read from the
+/// A bearer note of `sat` made in Send's Bearer note mode, its code read from the
 /// screen, Home after: with the fee the make step said, in msat, which is
 /// exact, not an estimate.
 async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<(BearerNote, u64)> {
-    send_more(phone, "make-bearer").await?;
+    send_bearer(phone, "make-bearer").await?;
     phone.by_id("bearer-warning", 30).await?;
     phone.fill_id("amount", &sat.to_string()).await?;
     // The core's quote for the amount: the fee making it charges, and what taking it costs.
@@ -909,7 +920,7 @@ async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<(BearerNote, u64
 }
 
 /// An app with nothing: a bearer note of a wallet of the command line taken
-/// by opening its text; its own, made through Send's More, read off the
+/// by opening its text; its own, made in Send's Bearer note mode, read off the
 /// screen, listed as waiting, taken by another wallet, and found claimed on
 /// the list's refresh; and another, taken back from the list.
 async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
@@ -1013,7 +1024,7 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     mark(since, "a bearer note made");
 
     // Waiting in the list while nobody takes it.
-    send_more(phone, "bearer-notes").await?;
+    send_bearer(phone, "bearer-notes").await?;
     phone.wait("Waiting", 60).await?;
     let carol = eco.wallet("carol")?;
     carol.add_hub(hub).await?;
@@ -1033,7 +1044,7 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Another, recovered from the list by its maker.
     let before = phone.balance().await?;
     let _ = made_bearer(phone, 1_000).await?;
-    send_more(phone, "bearer-notes").await?;
+    send_bearer(phone, "bearer-notes").await?;
     let row = phone.wait("Waiting", 60).await?;
     phone.tap_view(&row).await?;
     // Its code drawn first, which moves Take back down, then Take back
@@ -1528,12 +1539,12 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone
         .tagged("bridge-address", &format!("phone@{host}"), 30)
         .await?;
-    // Shown on Receive, under More.
+    // Shown on Receive, under its Other tab.
     phone.back_past_sheet_to("bridge").await?;
     phone.tap("Back").await?;
     phone.back_to("receive").await?;
     phone.tap_id("receive").await?;
-    phone.tap_id("other-ways").await?;
+    phone.tap_id("segment Other").await?;
     phone.by_id("way-address", 60).await?;
     phone.tap_id("way-address").await?;
     phone
@@ -2116,10 +2127,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     let first = amount(&phone.by_id("quote-price", 10).await?.text);
     ensure!(first > OPENING, "{first} for {wanted}");
-    phone
-        .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
-        .await?;
-    let part = amount(&phone.by_id("contract-funded", 10).await?.text);
+    ensure!(
+        legend(phone, LEGEND_RESERVE).await? == RESERVE,
+        "a reserve other than {RESERVE} offered"
+    );
+    let part = legend(phone, LEGEND_BALANCE).await?;
     let asked = amount(&phone.by_id("contract-paid-with", 10).await?.text);
     let spent = first + RESERVE + part;
     ensure!(
@@ -2292,17 +2304,15 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         ensure!(!phone.has(gone).await?, "{gone:?} on {coin}");
     }
     // Its reserve apart from its cost, hers, her part and the coin paying
-    // it, in sight with what the hub protects then and what it is for; its
-    // exact size and how long folded under More.
-    phone
-        .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
-        .await?;
-    for shown in [
-        "contract-funded",
-        "contract-after",
-        "contract-paid-with",
-        "segment Both",
-    ] {
+    // it, in sight as one breakdown with what the hub protects then and
+    // what it is for; its exact size and how long folded under More.
+    ensure!(
+        legend(phone, LEGEND_RESERVE).await? == RESERVE,
+        "a reserve other than {RESERVE} offered on {coin}"
+    );
+    legend(phone, LEGEND_BALANCE).await?;
+    phone.by_id("breakdown-bar", 10).await?;
+    for shown in ["contract-after", "contract-paid-with", "segment Both"] {
         phone.by_id(shown, 10).await?;
     }
     for folded in ["contract-blocks", "contract-cap"] {
@@ -2318,7 +2328,8 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
             || async {
                 let views = phone.views().await?;
                 let of = |id: &str| views.iter().find(|v| v.id == id).map(|v| amount(&v.text));
-                let (Some(funded), Some(paid)) = (of("contract-funded"), of("quote-price")) else {
+                let funded = legend_in(&views, LEGEND_BALANCE).map(|v| amount(&v.text));
+                let (Some(funded), Some(paid)) = (funded, of("quote-price")) else {
                     return Ok(None);
                 };
                 let spent = funded + paid + RESERVE;
@@ -2332,25 +2343,26 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     };
     let (funded, paid) = fit(1_000).await?;
     eprintln!("{coin} pays {paid} and funds {funded} of {cap}");
-    // Itemized: the hub's fee, its interest by the year on its own part.
-    phone
-        .tagged("contract-opening-fee", "10,000 sat", 10)
-        .await?;
-    let interest = phone.by_id("contract-interest", 10).await?.text;
-    let of = interest.rsplit("a year of").next().map(amount);
+    // Itemized in the breakdown: the hub's fee, and its interest, which with
+    // the fee is the whole cost.
     ensure!(
-        interest.starts_with(&format!("{} sat", paid - OPENING))
-            && interest.contains("5% a year of")
-            && of == Some(cap - funded),
-        "{interest:?} for its interest on {} of {cap}",
+        legend(phone, LEGEND_OPENING).await? == 10_000,
+        "an opening fee other than 10,000 sat"
+    );
+    let interest = legend(phone, LEGEND_INTEREST).await?;
+    ensure!(
+        interest == paid - OPENING,
+        "{interest} of interest, {paid} for the cost and {OPENING} for opening it, on {} of {cap}",
         cap - funded
     );
-    // None on her part, its only coin, nothing to say against it.
-    for gone in [
-        "contract-interest-funded",
-        "contract-coin",
-        "contract-problem",
-    ] {
+    // The hub's part, in sight; none on her part, its only coin, nothing to
+    // say against it.
+    ensure!(
+        amount(&phone.by_id("contract-hub-part", 10).await?.text) == cap - funded,
+        "a hub's part other than {} of {cap}",
+        cap - funded
+    );
+    for gone in ["contract-coin", "contract-problem"] {
         ensure!(!phone.has(gone).await?, "{gone:?} on {coin}");
     }
     // Its shortest costs less, at once, and funds more of hers; the
@@ -2485,14 +2497,14 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     // Its reserve counted, never said apart on Home.
     ensure!(!phone.has("reserve").await?, "the reserve said on Home");
-    // What it took from her Bitcoin in the history, as paid once its
-    // funding confirmed: its cost and its reserve, hers, itemized below
-    // from its stored terms; not her part, which is still hers.
+    // What it cost her in the history, once its funding confirmed: its cost
+    // alone, the reserve staying hers and her part of the coin being in her
+    // balance, both said in its details; her part is no line of its own.
     opened(phone, "Contract").await?;
     let shown = amount(&phone.by_id("amount", 10).await?.text);
     ensure!(
-        shown == paid + RESERVE,
-        "{shown} paid for it in the history, of a cost of {paid} and a reserve of {RESERVE}"
+        shown == paid,
+        "{shown} paid for it in the history, of a cost of {paid}"
     );
     phone.tagged("state", "Set up", 30).await?;
     phone.by_id("at", 10).await?;
@@ -2500,17 +2512,14 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone
         .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
         .await?;
-    let cost = amount(&phone.by_id("contract-cost", 10).await?.text);
-    ensure!(cost == paid, "{cost} cost in the history, of {paid}");
-    phone.back().await?;
-    phone.back_to("receive").await?;
-    // Her part in the history as what it is, the rest of her own coin back
-    // as notes: not a payment received from anyone.
-    opened(phone, "From onchain, protected").await?;
-    let back = amount(&phone.by_id("amount", 10).await?.text);
+    let into = amount(&phone.by_id("contract-into", 10).await?.text);
     ensure!(
-        back == funded,
-        "{back} of her part of {funded} in the history"
+        into == funded,
+        "{into} into her balance in the history, of her part of {funded}"
+    );
+    ensure!(
+        !phone.has("contract-cost").await?,
+        "a cost said again beside the amount"
     );
     phone.back().await?;
     phone.back_to("receive").await?;
@@ -2531,7 +2540,7 @@ async fn found_hubs(phone: &Phone) -> anyhow::Result<()> {
     ensure!(url.text.contains("://"), "{:?} for its address", url.text);
     phone
         .wait(
-            "Up to what you protect, your balance here can be taken back",
+            "The amount your contract protects can be taken back onchain",
             10,
         )
         .await?;

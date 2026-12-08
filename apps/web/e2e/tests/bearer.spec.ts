@@ -82,11 +82,11 @@ async function makeWallet(page: Page) {
   await expect(page.getByTestId("home")).toBeVisible();
 }
 
-/** Home, then Send's More, then making a note of `sats`: on the page that shows it. Returns the fee its review quoted, in sats. */
+/** Home, then Send's Bearer note mode, then making a note of `sats`: on the page that shows it. Returns the fee its review quoted, in sats. */
 async function makeNote(page: Page, sats: number): Promise<number> {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("to-send").click();
-  await page.getByTestId("send-more").click();
+  await page.getByTestId("mode-bearer").click();
   await page.getByTestId("more-bearer-make").click();
   await page.getByTestId("amount").fill(String(sats));
   await page.getByTestId("review").click();
@@ -108,11 +108,11 @@ async function makeNote(page: Page, sats: number): Promise<number> {
   return satsIn(fee);
 }
 
-/** Home, then Send's More, then the list of notes, once its first check is over. */
+/** Home, then Send's Bearer note mode, then the list of notes, once its first check is over. */
 async function openList(page: Page) {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("to-send").click();
-  await page.getByTestId("send-more").click();
+  await page.getByTestId("mode-bearer").click();
   await page.getByTestId("more-bearers").click();
   await expect(page.getByTestId("bearers-page")).toBeVisible();
   await expect(page.getByTestId("bearers-refresh")).toBeEnabled({ timeout: MINUTE });
@@ -160,7 +160,7 @@ test("1. two wallets are made, the first paid over Lightning", async () => {
   aliceFunds = await balanceOf(a);
 });
 
-test("2. a bearer note is made from Send's More: its code and its text, animated if long", async () => {
+test("2. a bearer note is made from Send's Bearer note mode: its code and its text, animated if long", async () => {
   test.setTimeout(5 * MINUTE);
   madeFee = await makeNote(a, FIRST);
   note = ((await a.getByTestId("bearer-text").textContent()) ?? "").trim();
@@ -198,6 +198,7 @@ test("4. the second wallet pastes the text, is shown the note and its fee, and t
   // The wallet holds nothing: Home's grayed Send leads to the funding guide (home.tsx `canSend`), so Receive's "Take a bearer note" opens Send's paste step.
   await b.getByRole("button", { name: "Home" }).click();
   await b.getByTestId("to-receive").click();
+  await b.getByTestId("other-ways").click();
   await b.getByTestId("take-bearer").click();
   await b.getByTestId("pay-to").fill(note);
   await b.getByTestId("continue").click();
