@@ -110,11 +110,11 @@ The app opens `bitcoin:`, `lightning:` and `licash:` links in Send, as Android's
 
 ## Bearer notes
 
-A secondary way to send and receive, under Send, "More": money written as a text and a QR code, which needs no address and no payee online. "Send as a bearer note" asks an amount, shows the fee (up to) and says the risk before it is made; "Bearer notes" lists those made or taken, newest first, each with where it stands (Waiting, Claimed by someone, Taken back, Received, Making, Taking, Failed) and its age, and asks the hubs again on opening and on its refresh button (a failed check is said softly and changes nothing).
+A secondary way to send and receive, in Send's first step under its "Bearer note" mode (the other is "To someone"): money written as a text and a QR code, which needs no address and no payee online. "Send as a bearer note" asks an amount, shows the fee (up to) and says the risk before it is made; "Bearer notes" lists those made or taken, newest first, each with where it stands (Waiting, Claimed by someone, Taken back, Received, Making, Taking, Failed) and its age, and asks the hubs again on opening and on its refresh button (a failed check is said softly and changes nothing).
 
 Whoever has the text or the code can take the money, so the wallet shows it only while the note waits. Until someone takes it, the maker can open a waiting note from the list and "Take back" (asked first); someone having taken it first is said plainly ("Someone already took this bearer note"). Nothing is taken back automatically, there is no amount cap, and a note never expires.
 
-A note too long for one QR code is shown as an animated code, its frames in turn (`bearer_frames`, `bearer_frame_ms`); Send's scanner reads them until the text is whole ("Reading animated code, 40%") and any other code once, as before. Pasted text goes through Send as any payment; a wallet holding nothing, whose Home has no Send, opens it from Receive's "Take a bearer note" (beside "Open a payment file"). A note taken shows what it gives, the hub (asked to be trusted first if it is not one the wallet uses) and is taken on a tap; a note of the wallet's own offers "Take back". A bearer note's line in Activity links to the list.
+A note too long for one QR code is shown as an animated code, its frames in turn (`bearer_frames`, `bearer_frame_ms`); Send's scanner reads them until the text is whole ("Reading animated code, 40%") and any other code once, as before. Pasted text goes through Send as any payment; a wallet holding nothing, whose Home has no Send, opens it from Receive's Other tab, "Take a bearer note" (beside "Open a payment file"). A note taken shows what it gives, the hub (asked to be trusted first if it is not one the wallet uses) and is taken on a tap; a note of the wallet's own offers "Take back". A bearer note's line in Activity links to the list.
 
 ## What the 24 words bring back
 
@@ -126,7 +126,7 @@ copies of one wallet running at once can lose money.
 
 Settings, Backup offers the recovery words, an automatic backup to a folder, the backup as files to save by hand (Encrypted backup) and one file of everything (Backup file).
 
-After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: the recovery words behind an entry, the automatic backup, and Later.
+After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: two short facts, each said once (the folder must be synced off the computer, and restoring takes it and the 24 words), then the recovery words behind an entry, the automatic backup, and Later.
 
 **Automatic backup** writes what Android's does (`licash_mobile`'s `prepare_backup`, the same format) into a folder the person chooses in the system's folder dialog (the app's `choose_folder` command; the view never names a path). The host writes the files; `start_backups`, `backup_again` and `stop_backups` are its calls, and the state's `backup` (folder, time of the last backup in ms, problem) is what the view shows.
 

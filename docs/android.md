@@ -11,10 +11,10 @@ under a Jetpack Compose UI.
 With no wallet, the app opens on a five-slide tour, skippable, that tells
 Licash with gold: bitcoin is gold in a vault, too slow, costly and public
 to pay a baker with, so people pay with ecash tokens a hub (a vault
-company) issues, alone only its promise; Licash tokens come with your own
+company) issues, alone only a promise (an IOU); Licash tokens come with your own
 vault ("Licash tokens come with your own vault"), which in Bitcoin is a
-contract ("In Bitcoin, that vault is a contract: ...") of real bitcoin,
-redeemed for sure; and that contract protects her tokens ("Your contract
+contract ("In Bitcoin, that vault is a contract: real bitcoin locked for you
+alone. If the hub fails, it lets you take your balance back onchain."); and that contract protects her tokens ("Your contract
 protects your tokens"): she chooses how much, locks bitcoin in it, her
 hub can add its own, and her tokens are protected up to that amount (said
 as what it protects, so what is beyond it is plainly not, and never as
@@ -31,11 +31,12 @@ in Compose, the same shapes in the dark and light themes.
 A new wallet is then set up a screen at a time, with nothing else on the
 screen (`ui/Setup.kt`), in Home's place:
 
-1. **Back up.** For a wallet made here, before anything is in it: its
-   recovery words bring back its keys and what it holds on Bitcoin, but
-   not its balance, which hubs hold; the automatic backup does, encrypted
-   with the words, to a folder a sync app copies off the phone. Restoring
-   takes both. "Later" puts it off; Home still suggests the words once
+1. **Back up.** For a wallet made here, before anything is in it: two
+   short facts, each said once (the backup folder must be synced off the
+   phone, and restoring takes it and the 24 words), over the recovery words
+   and the automatic backup, which saves the balance (hubs hold it, so the
+   words alone do not bring it back) encrypted with the words. Its sheet
+   here has no "Back up now": the first backup is written at once. "Later" puts it off; Home still suggests the words once
    the wallet holds something.
 2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
    for now), each is asked what it says of itself: the first with room
@@ -47,12 +48,11 @@ screen (`ui/Setup.kt`), in Home's place:
    failure, lists the hubs announced on Nostr, those with no room grayed
    too, and takes one by its address; the back gesture returns to those
    recommended. None found says "No hubs available".
-3. **Fund.** "Send at least 50,000 sat. It opens your contract and covers its
-   reserve and fees.": one figure at every hub; under it, from the first
-   hub's live terms, where it goes ("Of 50,000 sat, about 40,000 sat joins
-   your balance: about 15,000 sat to spend and 25,000 sat in reserve until
-   the contract ends", then the flat opening fee, so sending more puts more of
-   it into the balance); folded under "How much to
+3. **Fund.** "Send at least 50,000 sat.": one figure at every hub; under it, from the
+   first hub's live terms, where it goes as one bar and a legend (the hub's
+   flat opening fee, the reserve held for her until the contract ends, and
+   what is left to spend, so sending more puts more of it into the balance;
+   "Interest comes off too." where the hub takes interest on her part); folded under "How much to
    send", a bit more than she expects to spend, the contract sized by the
    deposit, room to swap some out later to receive more; the address as a
    QR code with a copy button, and where it stands (Waiting, Seen, In a block,
@@ -76,9 +76,11 @@ screen (`ui/Setup.kt`), in Home's place:
    trusts it to stay up. Any of them opens. A hub's
    "Fees and limits" sheet says the same, and Force close says the
    contract's own, as signed.
-5. **Opening.** What it waits on, how much of its download is done, its
-   protected amount, what goes into the balance and its hub, kept in
-   sight until it protects.
+5. **Opening.** A progress bar and how long is left, kept in sight until
+   it protects; under "Details", the step, its confirmations and how much
+   was sent so far. "See your contract" opens its page, and Back from there
+   is Home. Home's card shows the same bar, with no button: the card itself
+   leads back.
 6. **Ready.** Said once, with a check drawn and a haptic, and what joined
    the balance to spend beside the reserve, in it too, held until the contract
    ends. Shown at once
@@ -113,8 +115,8 @@ funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until
 it ends, so opening a contract takes only its cost from the balance. Home
 counts it as protected without saying it apart; behind the balance it is a
-row of its own, "In reserve", in its own color on the bar there, apart from
-what contracts cover. The part of a contract's cap she funded herself counts
+row of its own, "In reserve", in its own color (blue) on the bar there,
+apart from what contracts cover (green) and bitcoin held onchain (amber). The part of a contract's cap she funded herself counts
 as protected too, from its funding's block until her wallet holds the notes
 its hub issues for it a few blocks later (her recovery claims them either
 way); they are unlinked as they come, as any notes received. So are notes
@@ -348,9 +350,9 @@ far, and it stops once caught up, or after an hour. This is checked every
 second in sight, apart from the sync rounds, since Android lets the
 service start only then. While catching up, the service holds a partial
 wake lock (an hour at most) so the download does not halt with the screen
-off. History shows each
-remint as "Optimized notes",
-its fee alone, and in advanced mode how many notes went in and how many it
+off. In advanced mode only, History shows each
+remint as "Keeping notes in shape",
+its fee alone, with how many notes went in and how many it
 keeps; the drawing of any line's notes says how many went in and out and
 how many of those out it kept. In advanced mode, a line's "Export as JSON"
 shares everything known of it (the line, its details and its notes, each
@@ -380,17 +382,18 @@ moves a coin of the app's into notes: moving one to Licash pays that coin whole
 to the first such provider the market ranks, tells it of the payment once confirmed, and
 claims the notes it locks; the move's details name the provider and its
 fee. Should none be announced, the app asks a hub trusted, as hubs of
-earlier releases took them (later ones refuse). Nothing is trusted to a
+earlier releases took them (later ones refuse); a hub's "Fees and limits"
+no longer lists it. Nothing is trusted to a
 provider, but it sees the amount, the memo and which payments go to one
 wallet. Receive says the provider's fee taken.
 Receive has a tab each for the Licash address (the wallet's payment code,
 as the app calls it everywhere: its hubs, and its silent
 payment address), Lightning (asking an amount first) and Onchain (the bare
-address any wallet pays, handed out only once asked for); the code alone,
-the silent payment address alone and which identity the code is of are
-under More.
+address any wallet pays, handed out only once asked for); the code alone, the
+silent payment address alone, which identity the code is of, a bearer note
+to take and a payment file to open are under a fourth tab, Other.
 Once a swap provider announced on the hubs' relays takes donations
-(`licash-swaps run` with `--lnd` and `--lnurl-url URL`) at a hub of the code, More also
+(`licash-swaps run` with `--lnd` and `--lnurl-url URL`) at a hub of the code, Other also
 offers a donation address: a static LNURL any Lightning wallet pays, again
 and again, while the phone is offline, the provider paying each donation in
 notes at the code's hub, less its fee. Once shown, its provider and code
@@ -405,8 +408,8 @@ something there, Receive offers "Get a Lightning Address (FEE)" instead,
 paid in notes only on that tap, at most the fee shown plus the hub's, and
 once however often tapped; a name registered already (another install or
 a restore) is shown unpaid (the QR code keeps the
-LNURL, which payers reach without the name). A way not open says why under More, grayed
-out (no hub or provider taking Lightning, no hub indexing silent payments,
+LNURL, which payers reach without the name). A way not open says why, grayed
+out in Other (no hub or provider taking Lightning, no hub indexing silent payments,
 no provider taking donations, or still looking for one). Tapping a hub in Settings lists its fees. Silent payments
 before the first block the hub indexed are not found; payments to the
 fallback address are, from the day before the wallet was made.
@@ -417,9 +420,10 @@ out on Bitcoin (`licash-swaps run --chain URL`) announced on a relay a hub of
 the app names (`--nostr-relay URL --announce-url URL`); a hub's page, behind
 the balance, cashes out notes there to an address that way, all of them or
 an amount chosen. A `licash:` code is paid in notes only, through a swap to
-a hub it names if the app trusts none. An amount no provider pays out offers
-about the most one does instead (its largest coin less the claim's fee, and
-no more than the notes there pay), with a button to send that.
+a hub it names if the app trusts none. An amount outside what providers
+pay out says the range ("Onchain sends here are 5,000 to 200,000 sat right
+now."), with a button to use the nearest amount allowed, raised to the least
+or lowered to the most.
 
 Payouts and moves on Bitcoin claim their coins by the taproot key path when
 the provider (or hub) names the `cosign` feature: the app and the provider
@@ -490,12 +494,11 @@ payment as one pasted, at the wallet's own code or at the separate code it
 pays, whose line it then is. No app is the default for such a file:
 Android lets none claim a file name's extension, and "Always" for an
 unknown type would open every such file in the app. Receive's "Open a
-payment file", beside "More", opens one with the system's file picker,
+payment file", in the Other tab, opens one with the system's file picker,
 for where no app offers to open it (a file dropped on an emulator lands
 in Downloads, opening nothing). It tells what
 a file holds, not its name: a backup (also `.licash`, a tar archive) is
-never restored by opening it, and anything else is "Not a Licash file". A
-payment the wallet holds already, collected at its hub before, say, is
+never restored by opening it, and anything else is "Not a Licash file". A payment the wallet holds already, collected at its hub before, say, is
 "Already received", nothing gone wrong.
 
 Paying a code, a note may be typed for the payee, and "Share my address"
@@ -507,15 +510,16 @@ details who paid: a contact, or a code to save as one. A payment made to a
 contact's wallet, or by one whose shared code is a contact's, says "To" or
 "From" that contact on its line.
 
-A contract is three lines of the history: "Contract", its price paid on
-Bitcoin, its details splitting it into the cost and the reserve ("Reserve,
-stays yours", read from its stored terms), listed from the start of its opening ("Being set up" while it is
+A contract is told as one story in the history: the coin that paid for it keeps
+its line (its details say "Spent on a contract"), and "Contract" is what it cost (its price
+less the reserve, which stays hers), its details saying the reserve ("Reserve,
+stays yours", read from its stored terms) and the part of the coin that went
+into her balance ("Into your balance"), listed from the start of its opening ("Being set up" while it is
 opened, Home showing its steps instead, then confirming until its funding
 is in a block; failed with why if given up before its funding was signed,
-nothing taken, or if its funding can never confirm); "From onchain, protected", the rest of the coin it took, issued back
-as notes once its funding confirmed (the earliest receipt at its hub of
-exactly that amount after it began, as nothing kept says which), rather
-than a payment received; and "Contract closed", what it paid back to the
+nothing taken, or if its funding can never confirm). The rest of the coin, issued back
+as notes once its funding confirmed, is no line of its own: the contract's
+details say it. Then "Contract closed", what it paid back to the
 wallet's Bitcoin (closed early with the hub, or forced closed), from the
 contract at its hub, rather than a coin received. The move set up to take
 its reserve back as notes when it closes is no line until a close pays it.
@@ -533,8 +537,7 @@ code after a delay of between 1 and 30 minutes, a different one for each
 payment, less the hub's fee: an amount below that fee waits for more. The
 history shows each payment at the code, named "To" it, its fee
 that of moving it to the balance. A Lightning invoice asked of a swap
-provider may pay an identity too ("Identity" under "More ways" on the
-Lightning tab): the provider learns that code's address, never the
+provider may pay an identity too ("Identity" in the Other tab): the provider learns that code's address, never the
 wallet's own, so two invoices of different identities share no address.
 Its notes are taken by that code, followed while shown and as its code is
 collected, and paid on to the wallet's own code as any payment to it.
@@ -578,7 +581,7 @@ carried over.
 A bearer note is money in text: whoever holds the text can take it, with
 no account or address on the other side, and it has no cap and never
 expires. It is a secondary way to send, for when the other person has no
-code to scan. It is under Send, then More: "Send as a bearer note" makes
+code to scan. It is in Send's first step, in its "Bearer note" mode (the other is "To someone"): "Send as a bearer note" makes
 one (an amount, the most the hub charges, and a plain warning first),
 and "Bearer notes" lists the ones made or taken, newest first, each with
 its amount, where it stands (Waiting, Claimed by someone, Taken back,
@@ -586,7 +589,7 @@ Received, Making, Taking, Failed and why) and how long ago it was made.
 A line of the history for a bearer note opens the same list.
 
 A note is taken by pasting or scanning it in Send's first step. A wallet
-holding nothing has no Send on Home, so Receive has "Take a bearer note"
+holding nothing has no Send on Home, so Receive's Other tab has "Take a bearer note"
 beside "Open a payment file": it opens that step, with Receive behind it.
 
 The note is shown as a QR code, Copy and Share. One too big for a still
@@ -630,7 +633,7 @@ read the clipboard, and clears it a minute later if it still holds it),
 with what it may do (pay, receive), the most one
 payment may be and a budget per period; it can be revoked. A bridge with
 a public URL gives the account a Lightning Address, which Receive shows
-under "More": one named at random (two words and two digits,
+in its Other tab: one named at random (two words and two digits,
 `amber-falcon-27`) as the bridge is added, if the account has none yet,
 renamed or cleared by a tap. One the account already has is kept, and
 bridges added before are left as they are. Custodial: the bridge holds what the account does.
@@ -730,22 +733,22 @@ the same whatever pays it: a coin on Bitcoin, the smallest a contract takes
 whole at first, or, with none and opened from a hub's page, a coin bought
 with the balance there. It shows first what the hub would hold protected
 once it opens (its cover bar, then in words), then what it is for, which
-sizes it (Pay, Both or Receive: her part only, or room for half again what
-is put in and held at the hub, or three times it, the hub funding the rest
-at its interest; a choice kept by an older app as Yours or Pay is Pay; the
-choice kept once tapped). Then a line each: the cover (of her part alone,
+sizes it (Pay, Both or Receive: the smallest contract that takes the coin, or twice
+what is put in and held at the hub, or as much as the coin pays for, the hub
+funding the rest at its interest; a choice kept by an older app as Yours or Pay is Pay; the
+choice kept once tapped). Then a line each: "Covers up to" (of her part alone,
 the hub funding only what makes it a cap: the least, 131,071 sat, or under
 512 sat more; a hub may bound the cap by the coin paying, as it announces),
-how long it lasts, its cost, the reserve, "Into your balance" (her part)
-and what pays it ("Paid with" the coin onchain, or "From your balance" the
-coin bought), its (i) summing the coin up (cost, her part into the balance
-to spend, the reserve into it held until the protection ends, and what is
-left over to the network fee) with the opening fee
-said the same at any size; one line of what it asks of her, opening the app
-now and then and before the day it ends; then one button. Under More, a
-slider chooses how long it lasts (at first half a year), the hub's part and
-the cost itemized, a slider asks any cover from her part's to the largest
-the hub allows for the coin, in steps of 1,000 sat, chips choose the coin
+"Lasts", "Cost" and what pays it ("Paid with" the coin onchain, or "From
+your balance" the coin bought), then one bar of where that coin goes, a
+row for each part (the opening fee, the interest, "Reserve, stays yours",
+"Into your balance" (her part) and what is left over to the network fee), and
+"The hub's part"; one line of what it asks of her, opening the app before the
+day it ends to renew; then one button. Under More, a slider
+chooses how long it lasts (at first half a year, within the hub's range),
+with how long it then protects and the day it ends beside it, a slider asks
+any "Protected amount" from her part's to the largest the hub allows for the
+coin, in steps of 1,000 sat, its value beside it, chips choose the coin
 paying it when several do, the smallest at first, and how long her money
 takes back onchain should the hub go silent (in sight above More instead
 once past two weeks, with its warning). Why no coin pays any, each short of
@@ -763,17 +766,19 @@ the hub funding nearly all of it, at more interest; and "Cash out ... to
 yourself instead" sends the same coin by hand. Paid as quoted: the
 coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
-hub prices it: its cost (the hub's opening fee and its yearly interest on each
-part, itemized on a tap, the opening fee said flat with its share of this
-cover and of one four times larger) apart from her reserve, "stays yours", each with an
-(i) saying what it is. Its button says "Protect for" the cost, or "Add for"
+hub prices it: its cost (the hub's opening fee, flat, and its yearly interest, two rows
+of the bar) apart from her reserve, "stays yours". On a hub's page the
+button reads "Open a new contract" once all that is held there is
+protected (a coin bought then protects that amount again), else "Protect";
+while nothing is in the balance there yet, what its contracts opening will
+put in is shown grayed, "After it opens". Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":
 the coin is safe already on Bitcoin, what it gains is being spendable in
-Licash). Behind Bitcoin, it is asked all the same, a line under the
-button saying so: opening waits to catch up first ("Catching up with
+Licash). Behind Bitcoin, it is asked all the same: opening waits to catch up first ("Catching up with
 Bitcoin first", with a Cancel while nothing is asked of the hub), then
 goes on by itself. Adding a coin without protection waits the same way. A hub's "Fees and limits" lists its opening fee ("Flat, the same for any size"), interest, reserve,
-covers and length a short row each. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
+"Protected amount", length and "If it goes silent" ("Onchain within ...") a short row each;
+a rate under 0.01% is said in ppm there (and in the hub's interest), where a percent could not be read. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
 in the background, one at a time, the step it is at shown; several
 contracts at a hub, and at several hubs, add up. Each says what it covers
 now of the hub's notes once unfolded: what its recovery would claim of them
