@@ -24,7 +24,7 @@ clap.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hex = "0.4"
 jiff = "1.1"
-lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "7c26c6cedae1bd0d18cf594a8bca7952b8f8e7e0" }
+lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "9689ec5bb10187a167119ce7f08bae1dad50e978" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 qrcode = { version = "0.15", default-features = false }
