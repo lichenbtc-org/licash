@@ -309,7 +309,7 @@ graph 18 column is of a graph of 17 bits and a payout of 9 outputs, as
 `a_slim_graph_opens_and_the_hub_proves_the_dispute` weighs it (with
 `--nocapture`), the others as `a_dispute_is_made_of_transactions_of_known_size`
 does. A contested path ends at 17 037 vB in its largest transaction against
-20 717, an asserted and unchallenged one at 3 749 against 7 700.
+20 717, an asserted and unchallenged one at 3 369 against 7 700.
 
 An uncontested response is a `request`, her publication, a `respond` and
 its terminal; the proof and its 28 kvB are for a contest alone.
