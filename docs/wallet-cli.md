@@ -500,7 +500,8 @@ wallet trusts that opens them and takes deposits: its collateral protects
 the wallet's notes there, up to its cap, until the contract's deadline. The
 wallet spends one coin on Bitcoin whole, the smallest that a contract of the
 hub takes (`--coin TXID:VOUT` names another): the coin pays the hub's price
-(the reserve and the hub's fee) and all the rest of it funds your part of the
+(the reserve and the hub's fee; from graph 18 a hub quotes no reserve, so
+the fee alone) and all the rest of it funds your part of the
 contract, issued back to the wallet as notes at the hub once the contract's
 funding is 3 blocks deep (`contract list --chain` collects them), the hub's
 interest charged on its own part only (and its rate for yours, often none).
@@ -525,7 +526,7 @@ is priced as the range gives.
 `contract terms <hub> [--cap <sat>] [--blocks <n>] [--funded <sat>]` shows
 what a contract costs before opening it (by default of the least cap over half a year, within the hub's range), itemized: the hub's opening fee, its
 yearly interest on its part and on yours, your reserve (returned as it
-closes, as notes) and your part for the `--funded` you name, with the caps
+closes, as notes; none from graph 18, shown as 0 sat) and your part for the `--funded` you name, with the caps
 (`min_cap` and `max_cap` with `--json`) and durations the hub allows; `contract open` prints the same, of the
 contract that opened. While it opens, on an interactive terminal and
 without `--json`, a line on stderr says how it goes each second: the
@@ -558,6 +559,9 @@ no longer fits the contract (about all of your part spent on fees), the coin
 stays yours to open with or spend. Notes on Lightning pay for it once received
 at a hub (`receive`). A wallet file without paid openings is unchanged by
 them: their table is made with the first one.
+
+A contract of graph 18 has no reserve of yours, so its default pays the hub
+alone and names no deposit: the rest of this paragraph is of earlier contracts.
 
 A contract that runs out with no claim ends by default, and your reserve goes
 to a deposit of the hub's that the contract names, not to a coin of yours:
@@ -615,7 +619,7 @@ contract's cap at most, as `contract force-close` would (below), but paid in the
 transaction: the wallet asks the hub, which says whether anything spent
 those notes, then signs a claim of them and the hub's fold together
 (MuSig2). The hub retires the notes and signs: the fold pays the wallet the
-claim and its reserve on Bitcoin and the rest to the hub, less the fee,
+claim and its reserve (none from graph 18) on Bitcoin and the rest to the hub, less the fee,
 which the hub pays from its share. A hub that finds a note spent refuses
 it before anything leaves the wallet, which then asks the hub for its
 evidence: the owner-signed spend, or the claim the note's hold key signed
@@ -628,7 +632,7 @@ a little before its last block, as a forced close would (`contract force-close`
 does it at once). The claim takes settled notes only: a contract that locks
 owed to the wallet depend on must be forced closed, and so must one too
 near its end for that. A wallet holding no notes at the hub gets its
-reserve back and no more. The contract protects nothing from then on
+reserve back (none from graph 18) and no more. The contract protects nothing from then on
 (`contract list` shows it `closed early`); `contract recoveries` shows the close as
 `folding` until the fold is in a block, then `done`. Hubs that do not yet
 take a claim with their fold refuse `contract close`: `contract force-close` stays.
@@ -640,9 +644,16 @@ its balance and is claimed on Bitcoin for their value, the contract's cap
 at most. A note worth more than the cap left is claimed for the cap when
 nothing else recovers as much: its excess is lost. Until its request may be in the next block (a day
 after the contract's funding on signet), `contract give-up <id>` gives
-them back; from then on it is irrevocable. The wallet pays its fees from
+them back; from then on it is irrevocable. From graph 18 a contract has no
+reserve of yours and its fees are paid from your coins on Bitcoin alone:
+`contract force-close` refuses to start one while they are too few for them
+and a challenge's coin, and says what it needs (nothing is started), and where
+the hub fails to fold a close in time, `contract recoveries` shows it
+`folding` and says that coins of yours must reach the wallet before the block
+the close must start by, or the contract's default pays the hub all; the
+close starts once they have. The wallet pays its fees from
 its coins on Bitcoin at `--fee-rate` sat/vB (by default the chain's
-estimate), but the publication of its claim only from the contract's
+estimate), but the publication of its claim, of a contract with a reserve, only from that
 reserve: never more than it holds, whatever the rate, starting at a
 quarter of it and paying more as its window runs out while no block
 holds it. Should all of it fall short, `contract recoveries` says so, and
