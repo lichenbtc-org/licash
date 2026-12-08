@@ -53,7 +53,10 @@ impl Openings {
     /// recent block of its chain, of a deposit confirmed as she says.
     pub async fn open(self: &Arc<Self>, body: &[u8]) -> Result<Answer, Refused> {
         let opening = Opening::decode(body).map_err(Refused::bad)?;
-        let envelope = Envelope::from_bytes(&opening.open).map_err(Refused::bad)?;
+        // Of its graph's version: a 3 for a graph of the Winternitz key, or a
+        // 4 for a graph before it, is refused here, not by the opening.
+        let graph = opening.quote.graph.id;
+        let envelope = Envelope::from_bytes_for(&opening.open, graph).map_err(Refused::bad)?;
         if !matches!(envelope.kind, Kind::Open) {
             return Err(Refused::bad("an opening starts with an Open"));
         }
@@ -115,22 +118,32 @@ impl Openings {
         }
         // Her reserve returns to a deposit of the hub's that swaps it for
         // notes: bound to this contract, or refused, before she garbles.
-        let (bind, _) = self
-            .closer
-            .get()
-            .ok_or_else(|| Refused::bad("this hub takes no deposit for her reserve"))?;
-        let timeout = (open.wanted.close_height)
-            .checked_add(crate::CLOSE_BLOCKS)
-            .ok_or_else(|| Refused::bad("the close deposit's timeout overflows"))?;
-        let reserve = opening.quote.graph.reserve_alice;
-        bind(
-            open.close.script.as_bytes(),
-            envelope.id,
-            reserve,
-            open.close.fee,
-            timeout,
-        )
-        .map_err(Refused::bad)?;
+        // From the slim graph she has none, and no default close: its Base
+        // asks of hers an empty one, and the hub binds no deposit.
+        if licash::recovery::reserve_free(graph) {
+            if !open.close.script.is_empty() || open.close.fee != 0 {
+                return Err(Refused::bad(
+                    "a graph of no reserve of hers has no default close to name",
+                ));
+            }
+        } else {
+            let (bind, _) = self
+                .closer
+                .get()
+                .ok_or_else(|| Refused::bad("this hub takes no deposit for her reserve"))?;
+            let timeout = (open.wanted.close_height)
+                .checked_add(crate::CLOSE_BLOCKS)
+                .ok_or_else(|| Refused::bad("the close deposit's timeout overflows"))?;
+            let reserve = opening.quote.graph.reserve_alice;
+            bind(
+                open.close.script.as_bytes(),
+                envelope.id,
+                reserve,
+                open.close.fee,
+                timeout,
+            )
+            .map_err(Refused::bad)?;
+        }
         let start = Start::New {
             quote: Box::new(opening.quote),
             deposit: open.deposit,
@@ -169,6 +182,8 @@ impl Openings {
     /// slow to send again, is answered once stepped, never 202: after
     /// another task stepping the opening if one is.
     pub async fn step(self: &Arc<Self>, id: [u8; 32], message: Vec<u8>) -> Result<Answer, Refused> {
+        // Of either version: the opening, which knows its graph, refuses the
+        // one it is not of ([`Envelope::from_bytes_for`]) as it steps.
         let envelope = Envelope::from_bytes(&message).map_err(Refused::bad)?;
         if envelope.id != id {
             return Err(Refused::bad("a message of another opening"));
