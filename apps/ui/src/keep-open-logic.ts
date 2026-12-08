@@ -73,6 +73,12 @@ export interface Said {
 /** What she closes to stop Licash looking after a contract: the tab, on the web; the app, elsewhere. */
 const closed = (tab: boolean, what = "it"): string => (tab ? `A closed tab can't look after ${what}.` : `Closed, Licash can't look after ${what}.`);
 
+/** What a forced close held back by its fee says, by the reserve of its contract (0: none, her own coins pay it; not known is as with one). */
+const feeCappedSays = (reserve: number | null | undefined): string =>
+  reserve === 0
+    ? "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. Open Licash and allow it within the hour."
+    : "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour.";
+
 /** What happens to a contract nobody came back to in time (the hub's default close). */
 const ENDS_ON_ITS_OWN = "If you don't come back in time, it ends on its own: your balance stays at the hub, not protected, and the reserve comes back to you.";
 /** The same where the contract holds no reserve of hers (`reserve` 0): nothing comes back with it. */
@@ -181,7 +187,7 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[], wa
       told.push({ key: `dispute ${r.id}`, text: "A hub answered a forced close. Keep Licash open with a connection until it is done, so a false proof is challenged in time." });
     }
     if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
-      told.push({ key: `fee ${r.id}`, text: "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour." });
+      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve) });
     }
   }
   return told;
@@ -210,7 +216,7 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
     } else if (e.step === "cashing_out" && done) {
       told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their contract ends` });
     } else if (e.step === "folding" && done) {
-      told.push({ key, text: "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back" });
+      told.push({ key, text: e.reserve === 0 ? "Paid out, a contract closed with its hub: what was left of your notes is on its way back" : "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back" });
     } else if (e.step === "force_closing") {
       told.push(done ? { key, text: "Not paid out in time: a contract forced closed. Keep Licash online until it is done." } : { key: `${key} failed`, text: "A contract ending could not be forced closed. Open Licash to try again." });
     }
@@ -222,7 +228,7 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
   }
   for (const r of recoveries) {
     if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
-      told.push({ key: `fee ${r.id}`, text: "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour." });
+      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve) });
     }
   }
   return told;

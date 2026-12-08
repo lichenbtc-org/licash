@@ -690,6 +690,8 @@ export interface Recovery {
   safe_margin_ends?: number | null;
   past_safe_margin?: boolean;
   steps: RecoveryStep[];
+  /** Her reserve in its contract, in sat: 0 where it holds none of hers (her own coins pay its fees), null where not known (`Contract.reserve`); absent of an older core, as not known. */
+  reserve?: number | null;
 }
 
 export type RecoveryStepKind =
@@ -772,6 +774,8 @@ export interface ContractExit {
   uncovered: number;
   error: string | null;
   owed: number;
+  /** Her reserve in its contract, in sat: 0 where it holds none of hers, null where not known (`Contract.reserve`); absent of an older core, as not known. */
+  reserve?: number | null;
 }
 
 // ---- Cold storage ----
