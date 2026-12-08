@@ -885,7 +885,10 @@ says what the claim is owed, and must prove it on Bitcoin by a deadline the
 row shows: the app checks the hub's proof, challenges one that does not
 verify, and is paid what the outcome says. Its publication's
 fees come from the contract's reserve, more only once she allows it (see
-below). A coin for a challenge's fee, when the wallet
+below); from graph 18 a contract has no reserve, its fees come from her own
+coins on Bitcoin, the app refuses to start a forced close without them, and a
+close the hub failed to fold waits in Folding until she adds coins by its
+deadline. A coin for a challenge's fee, when the wallet
 holds none to set aside, is cashed out of notes at the richest hub to the
 wallet's own silent payment address through a swap provider. Before she
 forces a close, the sheet checks its fees against the rates the explorer
@@ -949,8 +952,8 @@ closes: it is not offered for a new contract nor added to the balance on
 its own, and the Money screen shows it as kept for fees. Nothing records
 it: a forced close may spend it, and so may she, by choosing it.
 
-A forced close's claim pays its fee from the contract's reserve, never
-more on its own. Should fees on Bitcoin outrun it, the row says so, a
+A forced close's claim pays its fee from the contract's reserve (none from
+graph 18: her coins pay it), never more on its own. Should fees on Bitcoin outrun it, the row says so, a
 notification asks her to act, and Allow a higher fee lets her set a total
 fee for the claim, the rest from her coins on Bitcoin: it must be in a
 block within its window, about an hour, or the notes it claimed are lost.

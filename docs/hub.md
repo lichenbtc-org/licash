@@ -410,6 +410,10 @@ again by those keys, and takes on only what is under the hash its seed
 gives for the notes and the payment answered. Deposits are kept in
 `hub.sqlite`.
 
+From graph 18 (the slim graph) a contract has no reserve of hers, so it asks
+for none of this: no `close` terms, no deposit for a default, which pays the
+hub alone (the rest of this section is of contracts of graph 17 and before).
+
 A contract's default close pays the holder's reserve to a deposit asked with
 `close` terms (`CloseTerms`: the reserve as the payment, and `until`, the
 block the hub watches for the close's payment until, `CLOSE_BLOCKS` after the
@@ -576,13 +580,24 @@ terms of its own). Its cap is any number of sat from `--contracts-min-cap`
 default; 2,147,483,647 at most, the operator's largest within them) whose
 payout pays it exactly, and it lasts from its network's fewest blocks to
 `--contracts-max-blocks` (a year of Bitcoin's blocks, 52,560, by default).
-Its price is the holder's reserve (25,000 sat, returned as it closes), the
-hub's opening fee (`--contracts-fee`, 10,000 sat by default, for the
+Its price is, up to graph 17, the holder's reserve (25,000 sat, returned as it
+closes), the hub's opening fee (`--contracts-fee`, 10,000 sat by default, for the
 reserve the hub locks in every contract, of 100,000 sat on regtest and
 signet and 60,000 on Bitcoin's network and Mutinynet), and
 `--contracts-rate` millionths a year (of its network's blocks, 52,560 or
 Mutinynet's 1,051,200; 50,000, 5% a year, by default) of the part of the cap the hub lends: its own bitcoin locked is
 what it charges for, not its reserve or fee.
+
+From graph 18 a hub quotes the holder a reserve of 0 sat: nothing of hers is
+locked in the contract, and opening it costs the opening fee and her deposit
+(her part of the cap, which joins her balance). A wallet reads the reserve
+from the quote and says none (it never assumes 25,000 sat), and a contract of
+an earlier graph keeps its reserve and its words. With no reserve there is
+nothing of hers to pay a forced close's fees: they are paid from her own coins
+on Bitcoin, so a wallet refuses to start one while it holds too few, and where
+the hub does not fold a close in time it holds her claim in Folding, asking
+for coins by the block the close must start by, and starts it once they
+arrive.
 
 A holder funds her part of the cap (`&funded=SAT`): her coin is spent whole
 in F, paying the price and, as that part, all the rest of it but less than
@@ -613,7 +628,8 @@ hub lending it at its interest if it lends that much; a wallet opens
 unasked no contract whose fee and interest are more than half the coin
 paying it. A hub that takes no deposits (`--deposit-sweep-address`) opens
 no contract and says so at startup: every contract's default returns the
-holder's reserve to a deposit of the hub's (below).
+holder's reserve to a deposit of the hub's (below), up to graph 17: a contract
+of graph 18 has no reserve and no such deposit.
 
 What the hub lent, its operator may have it mint: `licash-hub mint --to
 ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
@@ -799,7 +815,7 @@ cost more pays the difference, which is why that window is two days. The
 hub's own transactions pay their fees from its wallet's fee coins, not from
 the reserve. A contract lasts 1,296 blocks (nine days) at least, and its cap
 is 268,435,454 sat at most, the widest whose forced close the holder's 25,000
-sat reserve affords at 3 sat/vB. No contract opens on Bitcoin's network yet:
+sat reserve affords at 3 sat/vB (from graph 18 she has none, and her coins pay). No contract opens on Bitcoin's network yet:
 no program is trusted there, and a hub started with `--contracts` on it
 refuses to run.
 
@@ -1006,8 +1022,8 @@ signature alone)
 fold paying her reserve back only, for the wallets that close that way. Any
 key-path spend of a contract output is such a fold, and ends the contract.
 A contract no one exited ends at its close: the hub posts its
-default, which pays the holder her reserve and the hub its collateral back,
-to its wallet. The fee coins its wallet funds for these transactions are
+default, which pays the holder her reserve and the hub its collateral back
+(from graph 18 the hub alone, there being no reserve of hers), to its wallet. The fee coins its wallet funds for these transactions are
 kept in `hub.sqlite` before use, and funded again only once one is gone:
 its funding in conflict with a block, or refused by the hub's node when
 broadcast again as spending inputs spent or missing (after a reorg, or
@@ -1036,7 +1052,8 @@ otherwise or her signatures made again, is answered as pinned. One mined
 again claiming another `b` or `E`, its txid the same (she signed two), is
 signed nothing more, and the operator is told: her payout of another `b` the
 hub takes whole by `equiv_b` with her two signatures, before her outputs'
-wait ends. Of the same `b` and another `E`, a contract of graph id 16 on has
+wait ends (from graph 18 a payout has no `equiv_b` leaves, and this is not
+needed). Of the same `b` and another `E`, a contract of graph id 16 on has
 the hub post its signed response again, which reads the txid alone: its
 statement owes a claim nothing whose `E` her one-time key signed twice, the
 other signature shown in its input with no evidence. Before graph 16, of
@@ -1967,7 +1984,8 @@ its own `sha-` tag first.
    it: v3 derives the same note keys from a seed, and the new ledger's
    empty spend log would accept the old notes' identifiers again.
 
-Contracts opened before keep their graph, program and reserve; only new openings take the new
+Contracts opened before keep their graph, program and reserve (graph 18's is none: a
+hub that quotes it quotes a reserve of 0 sat); only new openings take the new
 graph, and apps older than it open none until they are updated. Read the
 notes of each paragraph above that names a graph id or a release for what
 else an upgrade changes (fees, the header chain, the gateway's records).
