@@ -1023,16 +1023,29 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Hub {
             command: HubCommand::Add { url },
         } => {
+            let route = route(tor.clone(), cli.proxy.as_deref())?;
+            let witnessed = keysets_witnessed(&wallet, &route, &url).await?;
+            if let Some(refused) = witnessed.refusal(&url) {
+                return Err(refused.into());
+            }
             let info = wallet.add_hub(&url).await?;
             let fees = info.fees;
+            let charges =
+                match fees.spend == licash_api::Fee::default() && fees.output_msat.is_zero() {
+                    true => "trusted: it charges no fee".to_owned(),
+                    false => format!("trusted: it charges {} a payment", say::payment_fee(&fees)),
+                };
             show(
                 json,
                 json!({
                     "fees": info.fees, "keysets": info.keysets.len(), "locks": info.locks.is_some(),
+                    "keysets_confirmed": witnessed.confirmed.len(),
+                    "keysets_not_stated": witnessed.not_stated.len(),
+                    "keysets_unproven": witnessed.unproven.len(),
                 }),
-                match fees.spend == licash_api::Fee::default() && fees.output_msat.is_zero() {
-                    true => "trusted: it charges no fee".to_owned(),
-                    false => format!("trusted: it charges {} a payment", say::payment_fee(&fees)),
+                match say::witnessed(&witnessed) {
+                    Some(said) => format!("{charges}\n{said}"),
+                    None => charges,
                 },
             );
         }
@@ -1755,6 +1768,34 @@ async fn pay_invoice(
             lock_state(state),
             failure.map(|f| format!(" ({f})")).unwrap_or_default()
         ),
+    }
+}
+
+/// What the swap providers announced where the wallet's hubs and the hub
+/// at `url` name relays say of the hub's keysets, before it is added:
+/// none asked if they name none, or if none could be asked, which proves
+/// nothing of the hub.
+async fn keysets_witnessed(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    url: &str,
+) -> anyhow::Result<licash_wallet::Witnessed> {
+    let hub = wallet.hub_info(url).await?;
+    let mut relays = licash_nostr::wallet::hub_relays(wallet)?;
+    for relay in hub.mailbox_relays(wallet.network()) {
+        if !relays.contains(&relay) {
+            relays.push(relay);
+        }
+    }
+    if relays.is_empty() {
+        return Ok(Default::default());
+    }
+    match licash_nostr::wallet::witnesses(wallet, &Default::default(), &relays, route, &hub).await {
+        Ok(witnessed) => Ok(witnessed),
+        Err(e) => {
+            tracing::warn!(%url, "no swap provider asked of the hub's keysets: {e}");
+            Ok(Default::default())
+        }
     }
 }
 

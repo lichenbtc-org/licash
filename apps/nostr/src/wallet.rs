@@ -21,7 +21,7 @@ use licash_api::{Info, Payment};
 use licash_wallet::{
     DepositOffer, DonationAddress, Error, HubId, LicashCode, Msat, Paid, PaymentCode, PaymentNote,
     PayoutQuote, ProviderKind, ProviderOffer, ReceiveOffer, Received, SwapLimits, SwapQuote,
-    SwapState, Transport, ViaQuote, Wallet,
+    SwapState, Transport, ViaQuote, Wallet, Witnessed,
 };
 
 use crate::{mailbox, watch::Watch, Found, Role, Route, LIFETIME};
@@ -1125,6 +1125,31 @@ pub async fn swap_providers_with<T: Transport>(
     let offer = |p: &SwapProvider| ProviderOffer::swap(&p.url, &p.quote);
     let scope = format!("{}>{}", hub_scope(from), hub_scope(to));
     Ok(wallet.rank_providers(ProviderKind::Swap, &scope, amount, providers, offer)?)
+}
+
+/// What the swap providers announced on `relays` for `wallet`'s network,
+/// as `announced` keeps them, asked through `route`, say of the keysets of
+/// the hub saying `hub` of itself ([`Wallet::witnesses`]): before adding a
+/// hub, those it says, else those the wallet keeps. A list the hub proved
+/// and that differs is kept as a dispute.
+pub async fn witnesses<T: Transport>(
+    wallet: &Wallet<T>,
+    announced: &Announcements,
+    relays: &[String],
+    route: &Route,
+    hub: &Info,
+) -> anyhow::Result<Witnessed> {
+    let used = wallet.proven_providers()?;
+    let ask = |url: String| async move { wallet.provider_info(&url).await };
+    let on = (relays, route, wallet.network().name());
+    let answering = announced.answering(on, &used, ask, |i: &licash_api::swaps::Info| {
+        i.nostr.as_deref()
+    });
+    let said = answering
+        .await?
+        .into_iter()
+        .map(|(_, url, info)| (url, info));
+    Ok(wallet.witnesses(hub, said)?)
 }
 
 /// A hub announced on Nostr, and what it says of itself.

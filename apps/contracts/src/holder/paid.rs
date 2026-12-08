@@ -126,10 +126,11 @@ async fn sized<T: Transport>(
         "a contract paid for with notes opens under SP1's public setup"
     );
     let hub = hub.trim_end_matches('/').to_owned();
-    ensure!(
-        wallet.hubs()?.iter().any(|(url, _)| *url == hub),
-        "{hub} is no hub this wallet trusts"
-    );
+    let trusted = wallet.hubs()?;
+    let (_, info) = (trusted.iter())
+        .find(|(url, _)| *url == hub)
+        .with_context(|| format!("{hub} is no hub this wallet trusts"))?;
+    super::undisputed(wallet, &hub, info)?;
     let now = wallet.hub_info(&hub).await;
     let now = now.map_err(|e| anyhow!("{hub}'s fees: {e}"))?;
     super::speaks(&hub, &now)?;

@@ -235,6 +235,24 @@ pub fn fee(base: Msat, ppm: u64) -> String {
     }
 }
 
+/// What swap providers said of a hub's keysets before it was added: how
+/// many keep those it showed this wallet, and how many say otherwise on
+/// their own word. Nothing if none answered.
+pub fn witnessed(w: &licash_wallet::Witnessed) -> Option<String> {
+    if w.is_empty() {
+        return None;
+    }
+    let confirmed = match w.confirmed.len() {
+        0 => "no swap provider confirmed its keyset".to_owned(),
+        1 => "its keyset confirmed by 1 swap provider".to_owned(),
+        n => format!("its keyset confirmed by {n} swap providers"),
+    };
+    Some(match w.unproven.len() {
+        0 => confirmed,
+        n => format!("{confirmed}; {n} named another without the hub's proof, ignored"),
+    })
+}
+
 /// What a hub charges a payment: [`fee`] on what it moves and, if it
 /// charges for the notes made, that for each: `1 sat + 0.01% + 0.1 sat a
 /// note`.

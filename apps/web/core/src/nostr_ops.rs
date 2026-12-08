@@ -78,6 +78,33 @@ fn hub_relays(wallet: &WebWallet) -> Result<Vec<String>, Error> {
     Ok(mail::usable(relays))
 }
 
+/// Refused if the swap providers `providers` say the hub at `url` showed
+/// them other keysets than it shows this wallet
+/// ([`licash_wallet::Witnessed::refusal`]): asked only of a hub not
+/// trusted yet, each for no longer than [`ANSWER`]. None answering refuses
+/// nothing.
+pub async fn keysets_witnessed(
+    wallet: &WebWallet,
+    url: &str,
+    providers: Vec<String>,
+) -> Result<(), Failure> {
+    if providers.is_empty() || wallet.hubs()?.iter().any(|(kept, _)| kept == url) {
+        return Ok(());
+    }
+    let hub = wallet.hub_info(url).await?;
+    let asks = providers.into_iter().map(|provider| async move {
+        let info = within(ANSWER, wallet.provider_info(&provider))
+            .await?
+            .ok()?;
+        Some((provider, info))
+    });
+    let said = join_all(asks).await.into_iter().flatten();
+    match wallet.witnesses(&hub, said)?.refusal(url) {
+        Some(refused) => Err(refused.into()),
+        None => Ok(()),
+    }
+}
+
 /// The events `filter` asks of the relay at `url`.
 async fn ask(url: &str, filter: nostr::prelude::Filter) -> Result<Vec<Event>, String> {
     let mut relay = Relay::connect(url, LOOK, None).await?;

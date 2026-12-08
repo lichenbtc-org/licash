@@ -798,6 +798,17 @@ fn receive_lightning_has_a_provider_announced_make_the_invoice() {
     announce_provider(&runtime, &relays, secret, swaps.url());
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    // Adding it, the provider announced on the relays it names keeps the
+    // keyset it shows this wallet.
+    let bob = dir.path().join("bob").join("wallet.sqlite");
+    json(&bob, &["init"]);
+    let added = ok(wallet(&bob, &["hub", "add", &hub.url()], None));
+    assert!(
+        added.ends_with("its keyset confirmed by 1 swap provider\n"),
+        "{added}"
+    );
+    let again = json(&bob, &["hub", "add", &hub.url()]);
+    assert_eq!(again["keysets_confirmed"], 1, "{again}");
 
     // Found on the relays its hub names, for an amount it takes.
     let asked = wallet(&alice, &["receive", "100", "--lightning"], None);

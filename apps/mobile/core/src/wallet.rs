@@ -416,6 +416,7 @@ impl Wallet {
         let _timed = crate::log::timed("add_hub");
         let url = self.hub_url(&url)?;
         let url = url.as_str();
+        self.keysets_witnessed(url)?;
         let info = self.operation(self.wallet.add_hub(url))?;
         self.onions();
         // Its URL as the wallet keeps it.
@@ -428,6 +429,44 @@ impl Wallet {
             &info,
             self.wallet.network(),
         ))
+    }
+
+    /// Refused if the swap providers announced where the hubs trusted and
+    /// the hub at `url` name relays say it showed them other keysets than
+    /// it shows this wallet ([`licash_wallet::Witnessed::refusal`]): asked
+    /// only of a hub not trusted yet. None asked, or none answering,
+    /// refuses nothing.
+    fn keysets_witnessed(&self, url: &str) -> Result<(), LicashError> {
+        if self.wallet.hubs()?.iter().any(|(kept, _)| kept == url) {
+            return Ok(());
+        }
+        let hub = self.operation(self.wallet.hub_info(url))?;
+        let mut relays = hub_relays(&self.wallet)?;
+        for relay in hub.mailbox_relays(self.wallet.network()) {
+            if !relays.contains(&relay) {
+                relays.push(relay);
+            }
+        }
+        if relays.is_empty() {
+            return Ok(());
+        }
+        let asked = licash_nostr::wallet::witnesses(
+            &self.wallet,
+            &self.announced,
+            &relays,
+            &self.route,
+            &hub,
+        );
+        match self.operation(asked) {
+            Ok(witnessed) => match witnessed.refusal(url) {
+                Some(refused) => Err(refused.into()),
+                None => Ok(()),
+            },
+            Err(e) => {
+                tracing::warn!(%url, "no swap provider asked of the hub's keysets: {e}");
+                Ok(())
+            }
+        }
     }
 
     /// What the hub at `url` says of itself now, nothing kept and the hub

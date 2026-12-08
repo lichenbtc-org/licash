@@ -724,6 +724,8 @@ fn note_birthday(event: metadata::NoteEvent) {
 async fn trust_hub(url: &str) -> Result<Hub, Failure> {
     let wallet = current_wallet()?;
     let url = hub_url(url)?;
+    let providers = WORKER.with_borrow(Worker::provider_list);
+    crate::nostr_ops::keysets_witnessed(&wallet, &url, providers).await?;
     Ok(Hub::of(
         url.clone(),
         &wallet.add_hub(&url).await?,

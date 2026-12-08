@@ -208,6 +208,19 @@ pub(crate) fn speaks(hub: &str, info: &licash_api::Info) -> Result<()> {
     }
 }
 
+/// Refused if the hub at `hub`, saying `info` of itself, showed another
+/// party other keysets than this wallet keeps ([`Wallet::disputed`]): no
+/// contract opens there, for notes a hub may tell apart.
+fn undisputed<T: Transport>(wallet: &Wallet<T>, hub: &str, info: &licash_api::Info) -> Result<()> {
+    if wallet.disputed(&info.address)? {
+        return Err(licash_wallet::Error::Disputed {
+            hub: hub.to_owned(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 async fn open_once<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,
@@ -224,6 +237,7 @@ async fn open_once<T: Transport, C: Chain>(
         .iter()
         .find(|(url, _)| *url == hub)
         .with_context(|| format!("{hub} is no hub this wallet trusts"))?;
+    undisputed(wallet, &hub, info)?;
     // What it charges now, not as the wallet last heard: her ceilings.
     let now = wallet.hub_info(&hub).await;
     let now = now.map_err(|e| anyhow!("{hub}'s fees: {e}"))?;
