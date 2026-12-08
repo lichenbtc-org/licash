@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
-import { HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { OPENING_ROW, onTheWay, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { balance, contract, history } from "./fixtures";
 import type { Activity, Balance, Contract } from "../src/types";
 
@@ -123,5 +123,20 @@ describe("what is going on", () => {
   test("a look that fell short comes last", () => {
     expect(glance(input({ problem: "Bitcoin did not answer" }))).toEqual({ type: "behind", text: "Not up to date", reason: "Bitcoin did not answer" });
     expect(glance(input({ problem: "x", history: [line({ id: "a" })] }))).toMatchObject({ type: "one" });
+  });
+});
+
+describe("bitcoin being opened is told apart from what is onchain (Words.kt safeSplit, onTheWay)", () => {
+  test("the protected part splits into onchain, opening, contracts and reserve", () => {
+    expect(safeSplit({ protected: 160_000_000, reserved: 0 }, 110_000_000, 40_000_000)).toEqual({ bitcoin: 110_000_000, contracts: 10_000_000, reserved: 0, opening: 40_000_000 });
+    expect(safeSplit({ protected: 160_000_000, reserved: 0 }, 110_000_000)).toEqual({ bitcoin: 110_000_000, contracts: 50_000_000, reserved: 0, opening: 0 });
+    // Never more than is protected.
+    expect(safeSplit({ protected: 6, reserved: 0 }, 5, 9)).toEqual({ bitcoin: 5, contracts: 0, reserved: 0, opening: 1 });
+  });
+  test("what is on its way has its own row, named for a contract being opened", () => {
+    expect(onTheWay({ moving: 30_000, opening: 10_000 }, true)).toEqual({ label: OPENING_ROW, amount: 40_000 });
+    expect(onTheWay({ moving: 30_000, opening: 10_000 }, false)).toEqual({ label: "Being added", amount: 40_000 });
+    expect(onTheWay({ moving: 0, opening: 0 }, true)).toBeNull();
+    expect(settingUpContract([])).toBe(false);
   });
 });

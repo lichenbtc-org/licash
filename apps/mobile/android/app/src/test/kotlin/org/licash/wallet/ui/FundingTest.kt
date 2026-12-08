@@ -13,6 +13,7 @@ import org.licash.core.ContractState
 import org.licash.core.ContractTerms
 import org.licash.core.Hub
 import org.licash.core.Kind
+import org.licash.core.OpeningStep
 import org.licash.core.PaidContract
 import org.licash.core.Rate
 import org.licash.core.State
@@ -105,20 +106,16 @@ class FundingTest {
     @Test
     fun a_first_deposit_is_asked_as_one_figure() {
         assertEquals(50_000uL, FIRST_DEPOSIT)
-        assertEquals("Send at least 50,000 sat. It opens your contract and covers its reserve and fees.", HOW_MUCH)
+        assertEquals("Send at least 50,000 sat.", HOW_MUCH)
     }
 
     @Test
     fun a_first_deposit_says_where_it_goes_as_the_hub_prices_it() {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
-        assertEquals(
-            "Of 50,000 sat, about 40,000 sat joins your balance: about 15,000 sat to spend and 25,000 sat in " +
-                "reserve until the contract ends. 10,000 sat is the hub's opening fee, the same for any size, so " +
-                "sending more puts more of it into your balance.",
-            depositSplit(50_000uL, range),
-        )
+        // Its parts: the hub's fee, her reserve held, and the rest to spend.
+        assertEquals(DepositSplit(fee = 10_000uL, reserve = 25_000uL, spend = 15_000uL, interest = false), depositSplit(50_000uL, range))
         // A hub charging interest on her part says it comes off too.
-        assertTrue(depositSplit(50_000uL, range.copy(ppmYearFunded = 5_000u))!!.endsWith("Interest on it comes off too."))
+        assertTrue(depositSplit(50_000uL, range.copy(ppmYearFunded = 5_000u))!!.interest)
         // A deposit paying for no more than the reserve and fee says nothing.
         assertNull(depositSplit(35_000uL, range))
         // The first hub opening vaults, as its terms last said; none without.
@@ -179,7 +176,23 @@ class FundingTest {
         // Its vault ended before that was said: over.
         assertFalse(setupDue(asked.copy(contracts = listOf(contract(300L, ContractState.Closed)))))
         assertEquals("Set up your contract", setupWords(FundingStage.WAITING).title)
+        // While it opens: its own title, no button (the card is tapped), and its progress.
+        assertEquals("Opening your contract", setupWords(FundingStage.OPENING).title)
+        assertEquals("", setupWords(FundingStage.OPENING).action)
+        assertEquals("Continue", setupWords(FundingStage.IN_BLOCK).action)
         assertEquals(FundingStage.entries.size, FundingStage.entries.map { setupWords(it).line }.toSet().size)
+    }
+
+    @Test
+    fun home_draws_the_progress_of_a_contract_being_opened_only_while_it_is() {
+        val opening = fresh.copy(guideSince = 200L, contracts = listOf(contract(300L, ContractState.Opening)))
+        assertNull(openingProgress(fresh))
+        // Its step not known yet: at the start.
+        assertEquals(0f, openingProgress(opening)!!, 0f)
+        val at = contract(300L, ContractState.Opening).copy(step = OpeningStep.Signing)
+        assertEquals(5f / SETUP_STEPS, openingProgress(opening.copy(contracts = listOf(at)))!!, 1e-6f)
+        // Protecting: ready, not opening.
+        assertNull(openingProgress(opening.copy(contracts = listOf(contract(300L, ContractState.Protecting)))))
     }
 
     @Test

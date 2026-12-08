@@ -175,8 +175,22 @@ export const preparingStalled = (watch: PreparingWatch | null, now: number): boo
 export const PREPARING_STALLED = "This is taking longer than usual.";
 export const PREPARING_RESTART = "Nothing is lost: it starts the preparation over.";
 
-/** How far setting up is, in steps of {@link SETUP_STEPS}, and what it waits on. */
-export function setupStep(step: OpeningStep): { done: number; says: string } {
+/** What the core guesses an upload to be until the hub says how much it keeps: no knowledge, so no size nor time is told from it (Words.kt `GUESSED_UPLOAD`). */
+export const GUESSED_UPLOAD = 251_000_000;
+
+/** Whether `t` knows how much it sends in all: the hub said, not the guess (Words.kt `sized`). */
+export const sized = (t: Transfer): boolean => t.expected !== GUESSED_UPLOAD;
+
+/** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known (Words.kt `uploaded`). */
+export const uploaded = (t: Transfer | null | undefined): number => (!t || !sized(t) || t.expected === 0 ? 0 : Math.min(1, Math.max(0, t.bytes / t.expected)));
+
+/** Which of the {@link SETUP_STEPS} `step` is, from 1 (Words.kt `stepNumber`). */
+export function stepNumber(step: OpeningStep): number {
+  return { terms: 1, preparing: 2, choosing: 3, uploading: 4, signatures: 5, signing: 6, confirming: 7 }[step.type];
+}
+
+/** How far setting up is, in steps of {@link SETUP_STEPS}, and what it waits on (Words.kt `setup`). */
+export function setupStep(step: OpeningStep, transfer?: Transfer | null): { done: number; says: string } {
   switch (step.type) {
     case "terms":
       return { done: 0, says: "Asking the hub" };
@@ -188,7 +202,8 @@ export function setupStep(step: OpeningStep): { done: number; says: string } {
     case "choosing":
       return { done: 1.5, says: "The hub is choosing" };
     case "uploading":
-      return { done: 3, says: "Sending to the hub" };
+      // Uploading spans 2 to 4 of the steps, the most of the wait: by the bytes sent, once the size is known.
+      return { done: 2 + 2 * uploaded(transfer), says: "Sending to the hub" };
     case "signatures":
       return { done: 4, says: "Waiting for the hub" };
     case "signing":
@@ -200,18 +215,28 @@ export function setupStep(step: OpeningStep): { done: number; says: string } {
 
 const megabytes = (bytes: number): string => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
-/** What setting up sent and got so far, its speed and the time left (Words.kt `transferred`). */
-export function transferred(t: Transfer, busy = false): string {
-  const parts = [`${megabytes(t.bytes)} of about ${megabytes(t.expected)}`];
+/** What setting up sent and got so far, and its speed, and with `withLeft` the time left (Words.kt `transferred`). */
+export function transferred(t: Transfer, busy = false, withLeft = true): string {
+  const parts = [sized(t) ? `${megabytes(t.bytes)} of about ${megabytes(t.expected)}` : `${megabytes(t.bytes)} sent`];
   if (!busy && t.seconds > 0 && t.bytes > 0) {
     const rate = Math.floor(t.bytes / t.seconds);
     parts.push(rate < 100_000 ? `${Math.floor(rate / 1000)} kB/s` : `${megabytes(rate)}/s`);
-    if (t.expected > t.bytes && rate > 0) {
-      const left = Math.floor((t.expected - t.bytes) / rate);
-      parts.push(left === 0 ? "almost done" : left < 60 ? `about ${left} s left` : left < 90 * 60 ? `about ${Math.floor((left + 59) / 60)} min left` : `about ${Math.floor((left + 1800) / 3600)} h left`);
-    }
+    const left = withLeft ? timeLeft(t, busy) : null;
+    if (left) parts.push(left);
   }
   return parts.join(" · ");
+}
+
+/** The seconds of speed a time left is told after: a first few seconds say little of it. */
+const MIN_RATE_SECONDS = 5;
+
+/** About how long the rest takes at its speed: none until the hub said how much it is, nor while the wallet works a step out itself, nor from a first few seconds, nor past what was expected (Words.kt `timeLeft`). */
+export function timeLeft(t: Transfer, busy = false): string | null {
+  if (busy || !sized(t) || t.seconds < MIN_RATE_SECONDS || t.bytes === 0) return null;
+  const rate = Math.floor(t.bytes / t.seconds);
+  if (t.expected <= t.bytes || rate === 0) return null;
+  const left = Math.floor((t.expected - t.bytes) / rate);
+  return left === 0 ? "almost done" : left < 60 ? `about ${left} s left` : left < 90 * 60 ? `about ${Math.floor((left + 59) / 60)} min left` : `about ${Math.floor((left + 1800) / 3600)} h left`;
 }
 
 export interface Forcing {
@@ -479,13 +504,25 @@ export function balanceHub(hubs: Hub[], notesMsat: number): string | null {
 /** What a first deposit is asked to be, at least, in sat (Funding.kt `FIRST_DEPOSIT`). */
 export const FIRST_DEPOSIT = 50_000;
 
-/** Where a first deposit of `deposit` sat goes at a hub of `range`; null if it pays for no more than the reserve and fee. */
-export function depositSplit(deposit: number, range: ContractRange): string | null {
-  const kept = range.reserve + range.fee;
-  if (deposit <= kept) return null;
-  const interest = range.ppm_year_funded > 0 ? " Interest on it comes off too." : "";
-  return `Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about ${sat(deposit - kept)} to spend and ${sat(range.reserve)} in reserve until the contract ends. ${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it into your balance.${interest}`;
+/** Where a first deposit goes, in sat: the hub's opening fee, her reserve held until the contract ends, and the rest to spend; `interest` if the hub takes some on her part (Funding.kt `DepositSplit`). */
+export interface DepositSplit {
+  fee: number;
+  reserve: number;
+  spend: number;
+  interest: boolean;
 }
+
+/** Where a first deposit of `deposit` sat goes at a hub of `range`; null if it pays for no more than the reserve and fee. */
+export function depositSplit(deposit: number, range: ContractRange): DepositSplit | null {
+  if (deposit <= range.reserve + range.fee) return null;
+  return { fee: range.fee, reserve: range.reserve, spend: deposit - range.reserve - range.fee, interest: range.ppm_year_funded > 0 };
+}
+
+/** What a deposit's parts are called in its legend (Funding.kt `SPLIT_FEE`, `SPLIT_RESERVE`, `SPLIT_SPEND`, `SPLIT_INTEREST`). */
+export const SPLIT_FEE = "Hub fee";
+export const SPLIT_RESERVE = "Reserve, held for you";
+export const SPLIT_SPEND = "To spend";
+export const SPLIT_INTEREST = "Interest comes off too.";
 
 export type FundingStage = "waiting" | "seen" | "in_block" | "opening" | "ready";
 const STAGES: FundingStage[] = ["waiting", "seen", "in_block", "opening", "ready"];

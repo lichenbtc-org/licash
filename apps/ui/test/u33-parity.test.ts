@@ -23,7 +23,7 @@ describe("what finished, in Android's words", () => {
     expect(words("swap")).toBe("Moved 12,345 sat between hubs");
     expect(words("moved")).toBe("12,345 sat added to your balance");
     expect(words("invoice")).toBe("Received 12,345 sat over Lightning");
-    expect(words("contract")).toBe("Contract live");
+    expect(words("contract")).toBe("Contract ready");
     for (const silent of ["received", "funded", "onchain", "optimized", "closed"] as const) expect(words(silent)).toBeNull();
   });
   test("failed, with where to read why in sight and none of the why out of it", () => {
@@ -88,14 +88,12 @@ describe("what was told, kept across a reload", () => {
 
 describe("a vault being opened comes to something", () => {
   const vault = (id: string, state: Contract["state"]): Contract => ({ id, hub: "https://hub.example.org", state }) as Contract;
-  test("signed: on once confirmed; failed: not opened, a no-room refusal in plain words", () => {
+  test("signed: nothing said, it is told once when ready; failed: not opened, a no-room refusal in plain words", () => {
     const before = stateOf([vault("a", { type: "opening" }), vault("b", { type: "opening" })]);
     const told = vaultNotices(before, [vault("a", { type: "confirming" }), vault("b", { type: "failed", reason: "the hub's wallet funds 5,000 sat of a contract at most now" })]);
-    expect(told.map((t) => t.text)).toEqual([
-      "Contract opened at hub.example.org: on once confirmed",
-      "Contract not opened. This hub can't open new contracts right now. Try later, or use another hub.",
-    ]);
-    expect(told.map((t) => t.failed)).toEqual([false, true]);
+    expect(told.map((t) => t.text)).toEqual(["Contract not opened. This hub can't open new contracts right now. Try later, or use another hub."]);
+    expect(told.map((t) => t.failed)).toEqual([true]);
+    expect(vaultNotices(before, [vault("a", { type: "protecting" })])).toEqual([]);
   });
   test("none at the first look, for a state that did not change, or for a vault ending", () => {
     expect(vaultNotices(null, [vault("a", { type: "confirming" })])).toEqual([]);

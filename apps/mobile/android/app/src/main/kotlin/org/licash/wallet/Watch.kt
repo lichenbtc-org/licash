@@ -244,7 +244,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.SWAP -> "Moved $amount between hubs"
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
-            Kind.CONTRACT -> "Contract live"
+            Kind.CONTRACT -> "Contract ready"
             Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED, Kind.BEARER -> null
         }
         State.FAILED -> when (activity.kind) {

@@ -110,7 +110,7 @@ internal fun CoverRow(
         }
     }
     // While it is set up: the step it is at.
-    val step = c.step?.let { setup(it) }
+    val step = c.step?.let { setup(it, c.transfer) }
     val tint = when {
         forcing != null -> if (forcing.failed) colors.error else colors.tertiary
         cover.failed -> colors.error

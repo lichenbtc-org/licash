@@ -43,18 +43,42 @@ import kotlin.math.roundToLong
 /** How much of what the wallet holds is protected: all, some or none of it. */
 enum class Shield { ALL, SOME, NONE }
 
-/** Of what is protected, what is `bitcoin` held, what `contracts` cover and what is `reserved` in them: in msat. */
-data class SafeSplit(val bitcoin: ULong, val contracts: ULong, val reserved: ULong = 0uL)
+/**
+ * Of what is protected, what is `bitcoin` held, what `contracts` cover and
+ * what is `reserved` in them, and what is `opening`, on its way into a
+ * contract: in msat.
+ */
+data class SafeSplit(val bitcoin: ULong, val contracts: ULong, val reserved: ULong = 0uL, val opening: ULong = 0uL)
 
 /**
  * `share`'s protected part split into its reserves in contracts, what is on
- * Bitcoin, `onBitcoin` at most, and what contracts cover.
+ * Bitcoin, `onBitcoin` at most, what is being opened, `opening` at most (of
+ * the rest), and what contracts cover.
  */
-fun safeSplit(share: Protection, onBitcoin: ULong): SafeSplit {
+fun safeSplit(share: Protection, onBitcoin: ULong, opening: ULong = 0uL): SafeSplit {
     val own = share.protected - share.reserved
     val bitcoin = minOf(own, onBitcoin)
-    return SafeSplit(bitcoin, own - bitcoin, share.reserved)
+    val coming = minOf(own - bitcoin, opening)
+    return SafeSplit(bitcoin, own - bitcoin - coming, share.reserved, coming)
 }
+
+/**
+ * The bitcoin on its way, apart from what is onchain: what a contract being
+ * opened takes (`opening`, `Ui.opening` or a contract being set up) or what
+ * is being added to the balance, said as it is, in sat. None if none is.
+ */
+fun onTheWay(balance: Balance, opening: Boolean): Pair<String, ULong>? {
+    val amount = balance.moving + balance.opening
+    if (amount == 0uL) return null
+    return (if (opening) OPENING_ROW else "Being added") to amount
+}
+
+/** What the money paying a contract being opened is called, apart from what is onchain. */
+const val OPENING_ROW = "Opening"
+
+/** Whether a contract is being set up, as `ui` says it: asked for, or opening or confirming. */
+fun settingUpContract(opening: Boolean, contracts: List<Contract>): Boolean =
+    opening || contracts.any { it.state == ContractState.Opening || it.state == ContractState.Confirming }
 
 /**
  * What the wallet holds, as `protected` and `open`, the rest: in msat. Of
@@ -507,18 +531,44 @@ const val SETUP_STEPS = 7f
  * How far setting a protection up is, in steps done of [SETUP_STEPS], and
  * what it waits on, in a word or two.
  */
-fun setup(step: OpeningStep): Pair<Float, String> = when (step) {
+fun setup(step: OpeningStep, transfer: Transfer? = null): Pair<Float, String> = when (step) {
     OpeningStep.Terms -> 0f to "Asking the hub"
     // Preparing spans 0.75 to 1.5 of the steps: by its parts, where they are counted.
     is OpeningStep.Preparing -> (
         if (step.total > 0u) 0.75f + 0.75f * minOf(step.done, step.total).toFloat() / step.total.toFloat() else 0.75f
         ) to preparingSays(step)
     OpeningStep.Choosing -> 1.5f to "The hub is choosing"
-    OpeningStep.Uploading -> 3f to "Sending to the hub"
+    // Uploading spans 2 to 4 of the steps, the most of the wait: by the bytes sent, once the size is known.
+    OpeningStep.Uploading -> (2f + 2f * uploaded(transfer)) to "Sending to the hub"
     OpeningStep.Signatures -> 4f to "Waiting for the hub"
     OpeningStep.Signing -> 5f to "Signing"
     is OpeningStep.Confirming -> 6f to if (step.confirmations == 0u) "Waiting for Bitcoin" else "Confirming"
 }
+
+/** Which of the [SETUP_STEPS] `step` is, from 1. */
+fun stepNumber(step: OpeningStep): Int = when (step) {
+    OpeningStep.Terms -> 1
+    is OpeningStep.Preparing -> 2
+    OpeningStep.Choosing -> 3
+    OpeningStep.Uploading -> 4
+    OpeningStep.Signatures -> 5
+    OpeningStep.Signing -> 6
+    is OpeningStep.Confirming -> 7
+}
+
+/**
+ * What the core guesses an upload to be (ten instances, as a hub keeps on
+ * signet or mainnet) until the hub says how many it keeps: the size of
+ * `Transfer.expected` then is no knowledge, and no time is told from it.
+ */
+const val GUESSED_UPLOAD = 251_000_000uL
+
+/** Whether `t` knows how much it sends in all: the hub said, not the guess. */
+fun sized(t: Transfer): Boolean = t.expected != GUESSED_UPLOAD
+
+/** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known. */
+fun uploaded(t: Transfer?): Float =
+    if (t == null || !sized(t) || t.expected == 0uL) 0f else (t.bytes.toDouble() / t.expected.toDouble()).coerceIn(0.0, 1.0).toFloat()
 
 /**
  * What preparing a contract says: how many parts are done when they are
@@ -544,23 +594,37 @@ fun ticking(seconds: ULong): String {
  * neither while the wallet works out a step itself (`busy`), which its
  * seconds count too: what little went then said nothing of the network.
  */
-fun transferred(t: Transfer, busy: Boolean = false): String {
-    val parts = mutableListOf("${megabytes(t.bytes)} of about ${megabytes(t.expected)}")
+fun transferred(t: Transfer, busy: Boolean = false, withLeft: Boolean = true): String {
+    val parts = mutableListOf(if (sized(t)) "${megabytes(t.bytes)} of about ${megabytes(t.expected)}" else "${megabytes(t.bytes)} sent")
     if (!busy && t.seconds > 0uL && t.bytes > 0uL) {
         val rate = t.bytes / t.seconds
         // Under 0.1 MB/s, as over Tor at times, in kB/s: not 0.0 MB/s.
         parts += if (rate < 100_000uL) "${rate / 1000uL} kB/s" else "${megabytes(rate)}/s"
-        if (t.expected > t.bytes && rate > 0uL) {
-            val left = ((t.expected - t.bytes) / rate).toLong()
-            parts += when {
-                left == 0L -> "almost done"
-                left < 60 -> "about $left s left"
-                left < 90 * 60 -> "about ${(left + 59) / 60} min left"
-                else -> "about ${(left + 1800) / 3600} h left"
-            }
-        }
+        if (withLeft) timeLeft(t, busy)?.let { parts += it }
     }
     return parts.joinToString(" · ")
+}
+
+/** The seconds of speed a time left is told after: a first few seconds say little of it. */
+private const val MIN_RATE_SECONDS = 5uL
+
+/**
+ * About how long the rest of what `t` sends takes at its speed, `about 1
+ * min left`: none until the hub said how much it is ([sized]), nor while
+ * the wallet works out a step itself (`busy`), nor from a first few
+ * seconds, nor past what was expected.
+ */
+fun timeLeft(t: Transfer, busy: Boolean = false): String? {
+    if (busy || !sized(t) || t.seconds < MIN_RATE_SECONDS || t.bytes == 0uL) return null
+    val rate = t.bytes / t.seconds
+    if (t.expected <= t.bytes || rate == 0uL) return null
+    val left = ((t.expected - t.bytes) / rate).toLong()
+    return when {
+        left == 0L -> "almost done"
+        left < 60 -> "about $left s left"
+        left < 90 * 60 -> "about ${(left + 59) / 60} min left"
+        else -> "about ${(left + 1800) / 3600} h left"
+    }
 }
 
 /** `bytes` in megabytes, to a tenth below 10: `0.4 MB`, `12 MB`. */

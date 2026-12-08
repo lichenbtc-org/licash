@@ -406,14 +406,24 @@ private fun ColumnScope.Fund(
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                 )
-                firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let {
-                    Text(
-                        it,
+                firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let { split ->
+                    SplitBar(
+                        listOf(
+                            SplitPart(SPLIT_FEE, split.fee, colors.onSurfaceVariant),
+                            SplitPart(SPLIT_RESERVE, split.reserve, colors.reserve),
+                            SplitPart(SPLIT_SPEND, split.spend, colors.primary),
+                        ),
+                        tag = "funding-split",
                         modifier = Modifier.padding(bottom = 12.dp).testTag("funding-split"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
                     )
+                    if (split.interest) {
+                        Text(
+                            SPLIT_INTEREST,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
                 More("How much to send", Modifier.testTag("funding-more")) {
                     Say(DEPOSIT_MORE)
@@ -514,7 +524,10 @@ private fun ColumnScope.Fund(
                             }
                         }
                         step == FundingStage.OPENING && here -> {
-                            { Opening(engine, vault, money, waits = ui.openWaits) }
+                            {
+                                // Its page replaces setting up: back from it is Home.
+                                Opening(engine, vault, see = { hub -> leave(false); money(hub) }, waits = ui.openWaits)
+                            }
                         }
                         else -> null
                     },
@@ -540,11 +553,17 @@ internal fun leaveWords(at: FundingStage, hides: Boolean): String = when {
     else -> "Not now"
 }
 
-/** The vault being set up: how far, how fast, and what it is, kept in sight until it protects. */
+/**
+ * The vault being set up, in sight until it protects: the bar and how long
+ * is left, and under Details, for who cares, what was sent and how far it is.
+ * `see` opens the vault's own page.
+ */
 @Composable
-private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit, waits: Boolean) {
+private fun Opening(engine: Engine, vault: Contract?, see: (hub: String) -> Unit, waits: Boolean) {
     val colors = MaterialTheme.colorScheme
     val step = vault?.step
+    val transfer = vault?.transfer?.takeIf { step != null }
+    val busy = step is OpeningStep.Preparing
     Column(Modifier.fillMaxWidth()) {
         // Nothing asked of the hub yet: to cancel, back to opening it.
         if (waits) {
@@ -552,25 +571,31 @@ private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit, 
         }
         if (step != null) {
             LinearProgressIndicator(
-                progress = { setup(step).first / SETUP_STEPS },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                progress = { setup(step, transfer).first / SETUP_STEPS },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("setup-progress"),
             )
         } else {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 4.dp))
         }
-        vault?.transfer?.takeIf { step != null }?.let {
+        transfer?.let { timeLeft(it, busy) }?.let {
             Text(
-                transferred(it, busy = step is OpeningStep.Preparing),
-                modifier = Modifier.testTag("setup-transfer"),
+                it,
+                modifier = Modifier.testTag("setup-left"),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
         }
+        if (step != null) {
+            More("Details", Modifier.testTag("setup-details")) {
+                Line("Step", "${stepNumber(step)} of ${SETUP_STEPS.toInt()}", tag = "setup-step")
+                if (step is OpeningStep.Confirming) Line("Confirmations", "${step.confirmations}", tag = "setup-confirmations")
+                transfer?.let {
+                    Line("Sent", transferred(it, busy = busy, withLeft = false), tag = "setup-transfer")
+                }
+            }
+        }
         if (vault != null) {
-            Line(PROTECTED_AMOUNT, sat(vault.cap), tag = "setup-cap")
-            Line("Into your balance", sat(vault.funded), tag = "setup-funded")
-            Line("Hub", engine.called(vault.hub), tag = "setup-hub")
-            TextButton(onClick = { money(vault.hub) }, modifier = Modifier.testTag("setup-vault")) { Text("See your contract") }
+            TextButton(onClick = { see(vault.hub) }, modifier = Modifier.testTag("setup-vault")) { Text("See your contract") }
         }
     }
 }

@@ -64,6 +64,13 @@ import {
   sameHub,
   shownContract,
   setupStep,
+  SPLIT_FEE,
+  SPLIT_INTEREST,
+  SPLIT_RESERVE,
+  SPLIT_SPEND,
+  stepNumber,
+  timeLeft,
+  type DepositSplit,
   stageSays,
   stepDetail,
   stepTitle,
@@ -299,7 +306,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const [planning, setPlanning] = useState(false);
   const here = cover(c, height, secs);
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
-  const step = c.step ? setupStep(c.step) : null;
+  const step = c.step ? setupStep(c.step, c.transfer) : null;
   const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
   // Where nothing watches the vault closed: when to open the app, once its deadline is near and she has not let it be exited.
   const core = useCore();
@@ -980,7 +987,7 @@ function Fund(props: { hint: string | null }) {
       <p class="fund-how" data-testid="how-much">
         {HOW_MUCH}
       </p>
-      {split ? <p class="fund-split" data-testid="deposit-split">{split}</p> : null}
+      {split ? <DepositBar split={split} /> : null}
       <More label="How much to send">
         <Say text={DEPOSIT_MORE} />
       </More>
@@ -1043,6 +1050,7 @@ function Fund(props: { hint: string | null }) {
             detail={fundDetail(stage, at, { coming, offered, vault })}
             last={i === STAGES.length - 1}
           >
+            {stage === "opening" && at === "opening" ? <OpeningProgress vault={vault} /> : null}
             {/* Under what it waits for, and not before it: a block is enough. */}
             {stage === "in_block" && STAGES.indexOf(at) <= STAGES.indexOf(stage) ? (
               <div class="stack">
@@ -1099,7 +1107,54 @@ function fundDetail(stage: FundingStage, at: FundingStage, now: { coming: number
   }
 }
 
-const HOW_MUCH = `Send at least ${sat(FIRST_DEPOSIT)}. It opens your contract and covers its reserve and fees.`;
+const HOW_MUCH = `Send at least ${sat(FIRST_DEPOSIT)}.`;
+
+/** Where a first deposit goes, as one bar and a legend: the hub's fee, her reserve held, the rest to spend (Split.kt `SplitBar`). */
+function DepositBar(props: { split: DepositSplit }) {
+  const { split } = props;
+  const parts = [
+    { label: SPLIT_FEE, amount: split.fee, tone: "fee" },
+    { label: SPLIT_RESERVE, amount: split.reserve, tone: "reserve" },
+    { label: SPLIT_SPEND, amount: split.spend, tone: "spend" },
+  ].filter((p) => p.amount > 0);
+  return (
+    <div class="split-bar" data-testid="deposit-split">
+      <div class="split-track" role="img" aria-label={parts.map((p) => `${p.label} ${sat(p.amount)}`).join(", ")}>
+        {parts.map((p) => (
+          <span key={p.tone} class={`split-part ${p.tone}`} style={{ flex: p.amount }} />
+        ))}
+      </div>
+      {parts.map((p, i) => (
+        <div class="split-row" key={p.tone}>
+          <span class={`split-dot ${p.tone}`} aria-hidden="true" />
+          <span class="split-label">{p.label}</span>
+          <span class="split-amount" data-testid={`deposit-split-${i}`}>{sat(p.amount)}</span>
+        </div>
+      ))}
+      {split.interest ? <p class="hint">{SPLIT_INTEREST}</p> : null}
+    </div>
+  );
+}
+
+/** The vault being set up, in sight until it protects: the bar and how long is left, and under Details, what was sent and how far it is (Setup.kt `Opening`). */
+function OpeningProgress(props: { vault: Contract | null }) {
+  const step = props.vault?.step;
+  if (!props.vault || !step) return <progress class="bar" aria-label="Setting up" />;
+  const transfer = props.vault.transfer;
+  const busy = step.type === "preparing";
+  const left = transfer ? timeLeft(transfer, busy) : null;
+  return (
+    <div class="stack">
+      <progress class="bar" value={setupStep(step, transfer).done} max={SETUP_STEPS} aria-label="Setting up" data-testid="setup-progress" />
+      {left ? <p class="hint" data-testid="setup-left">{left}</p> : null}
+      <More label="Details">
+        <Line label="Step" value={`${stepNumber(step)} of ${SETUP_STEPS}`} testid="setup-step" />
+        {step.type === "confirming" ? <Line label="Confirmations" value={String(step.confirmations)} testid="setup-confirmations" /> : null}
+        {transfer ? <Line label="Sent" value={transferred(transfer, busy, false)} testid="setup-transfer" /> : null}
+      </More>
+    </div>
+  );
+}
 const DEPOSIT_MORE = "Send a bit more than you expect to spend. Your contract is sized to your deposit, so the extra leaves room to swap some out later if you need more room to receive.";
 
 // ---- Exits ----

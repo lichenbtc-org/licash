@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,6 +67,8 @@ fun Money(
     at: String?,
     // On a hub's page: its protection asked for at once, as a step suggested it.
     protect: Boolean = false,
+    // Opened at its place from Home or setting up: back leaves to where it came from, not by the balance.
+    direct: Boolean = false,
     go: (String?) -> Unit,
     cashOut: (hub: String, amount: ULong?) -> Unit,
     payOwn: (link: String, address: String) -> Unit,
@@ -91,10 +94,10 @@ fun Money(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         when (at) {
             null -> TopBar("Balance", back)
-            ON_BITCOIN -> TopBar("Onchain", back = { go(null) }) {
+            ON_BITCOIN -> TopBar("Onchain", back = if (direct) back else ({ go(null) })) {
                 Info("Onchain", ON_BITCOIN_MEANS)
             }
-            else -> TopBar(engine.called(at), back = { go(null) })
+            else -> TopBar(engine.called(at), back = if (direct) back else ({ go(null) }))
         }
         error?.let {
             Text(
@@ -153,26 +156,31 @@ private fun Summary(
     val joinWait = rememberWait(joining)
     Text(msat(share.total), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     if (share.total > 0uL) {
+        // Safe on Bitcoin apart from protected by contracts: bitcoin held
+        // protects notes once it pays for a contract. What a contract being
+        // opened takes is apart from both, in the onchain color, fainter.
+        val coming = onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))
+        val split = safeSplit(share, satToMsat(b.onchain), satToMsat(coming?.second ?: 0uL))
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
                 .background(colors.surfaceContainerHighest),
         ) {
-            // Of the share protected, its reserves apart, in the color Home draws them in.
-            val safe = share.percent.toFloat()
-            val own = safe * share.ownShare
-            if (own > 0f) Box(Modifier.weight(own).fillMaxHeight().background(colors.primary))
-            if (safe > own) Box(Modifier.weight(safe - own).fillMaxHeight().background(colors.tertiary))
-            if (safe < 100f) Box(Modifier.weight(100f - safe).fillMaxHeight().background(colors.outline))
+            // One color for each of what is onchain, what contracts protect, and a reserve held in them.
+            Part(split.bitcoin, colors.onchain)
+            Part(split.opening, colors.onchain.copy(alpha = OPENING_FAINT))
+            Part(split.contracts, colors.primary)
+            Part(split.reserved, colors.reserve)
+            Part(share.exposed, colors.outline)
         }
-        // Safe on Bitcoin apart from protected by contracts: bitcoin held
-        // protects notes once it pays for a contract.
-        val split = safeSplit(share, satToMsat(b.onchain + b.moving + b.opening))
         if (split.bitcoin > 0uL) {
-            Share(Glyphs.bitcoin, colors.primary, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
+            Share(Glyphs.bitcoin, colors.onchain, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
+        }
+        if (split.opening > 0uL) {
+            Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming?.first ?: OPENING_ROW, split.opening, "safe-opening", OPENING_MEANS)
         }
         Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, split.contracts, "protected", PROTECTED_MEANS)
         if (split.reserved > 0uL) {
-            Share(Glyphs.vault, colors.tertiary, RESERVE_HELD, split.reserved, "reserve-held", RESERVE_MEANS)
+            Share(Glyphs.vault, colors.reserve, RESERVE_HELD, split.reserved, "reserve-held", RESERVE_MEANS)
         }
         Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.open, "credit", NOT_PROTECTED_MEANS)
         // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
@@ -206,11 +214,16 @@ private fun Summary(
         // Where bitcoin held is added to the balance: said, since nothing else leads here.
         Entry(
             "Onchain",
-            value = sat(b.onchain + b.moving + b.opening),
+            value = sat(b.onchain),
             sub = ADD_ONCHAIN.takeIf { b.onchain > 0uL && b.moving == 0uL && ui.opening == null },
             tag = "onchain",
             onClick = { go(ON_BITCOIN) },
         )
+        // What a contract being opened takes, apart: it is not onchain any more.
+        onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))?.let { (label, amount) ->
+            Divider()
+            Entry(label, value = sat(amount), tag = "opening", onClick = { go(ON_BITCOIN) })
+        }
     }
     if (visited.isNotEmpty()) {
         Group("Not in your balance") {
@@ -259,10 +272,22 @@ private fun Summary(
 /** How bitcoin comes to be held, said while none is. */
 internal const val NOTHING_ONCHAIN = "Receive at an onchain address, then add it here"
 
+/** How faint the onchain color is drawn for what is on its way into a contract. */
+private const val OPENING_FAINT = 0.55f
+
+/** What bitcoin being opened into a contract is, said on a tap. */
+internal const val OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting."
+
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
 internal const val ADD_ONCHAIN = "Move it to Licash, protected or not"
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.sumOf { it.count.toULong() }
+
+/** A part of the balance's bar, as wide as its `msat`: none if nothing. */
+@Composable
+private fun RowScope.Part(msat: ULong, color: Color) {
+    if (msat > 0uL) Box(Modifier.weight(msat.toFloat()).fillMaxHeight().background(color))
+}
 
 /** A share of the balance: its glyph and name, how much in msat, and what it means on a tap. */
 @Composable

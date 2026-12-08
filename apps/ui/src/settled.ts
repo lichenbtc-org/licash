@@ -8,7 +8,7 @@
 // then is old. A line is told once, by its `kind:id`, kept across a reload.
 
 import { keyOf } from "./everyday";
-import { msat, shortHost } from "./format";
+import { msat } from "./format";
 import type { Activity, Contract } from "./types";
 import { openFailure } from "./vault-logic";
 
@@ -32,7 +32,7 @@ export function finishedWords(a: Activity): string | null {
       case "invoice":
         return `Received ${amount} over Lightning`;
       case "contract":
-        return "Contract live";
+        return "Contract ready";
       default:
         return null;
     }
@@ -87,17 +87,14 @@ export function finishedSince(history: readonly Activity[], before: ReadonlySet<
   return history.filter((a) => a.state !== "pending" && !told.has(keyOf(a)) && (before.has(keyOf(a)) || (seen !== null && a.kind === "invoice" && !seen.has(keyOf(a)))));
 }
 
-/** What a vault being opened comes to, once signed or not (Engine.kt `openContract`): told once, by its id and state. */
+/** What a vault being opened comes to if it fails (Engine.kt `openContract`): told once, by its id and state. Not that it was signed: it is told once, when it is ready (`finishedWords`). */
 export function vaultNotices(before: ReadonlyMap<string, string> | null, contracts: readonly Contract[]): Told[] {
   if (before === null) return [];
   const out: Told[] = [];
   for (const c of contracts) {
     const was = before.get(c.id);
     if (was === undefined || was === c.state.type) continue;
-    // Opening, then signed: waiting for its funding to confirm; or failed.
-    if (was === "opening" && (c.state.type === "confirming" || c.state.type === "protecting")) {
-      out.push({ text: `Contract opened at ${shortHost(c.hub)}: on once confirmed`, failed: false, line: null });
-    } else if (was === "opening" && c.state.type === "failed") {
+    if (was === "opening" && c.state.type === "failed") {
       out.push({ text: `Contract not opened. ${openFailure(c.state.reason)}`, failed: true, line: null });
     }
   }

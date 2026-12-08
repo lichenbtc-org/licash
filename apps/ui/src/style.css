@@ -23,6 +23,9 @@
   --on-primary-c: #1e3d0e;
   --secondary-c: #ddedcc;
   --on-secondary-c: #2e5e17;
+  /* What the balance is told apart by: onchain, protected (--primary) and reserve (Theme.kt). */
+  --onchain: #a85f00;
+  --reserve: #3c63b5;
   --outline: #c9c5ba;
   --outline-v: #ddd9ce;
   --error: #b3261e;
@@ -53,6 +56,8 @@
     --on-primary-c: #d9edc4;
     --secondary-c: #2c3a22;
     --on-secondary-c: #ddedcc;
+    --onchain: #f2a93b;
+    --reserve: #8fb4ff;
     --outline: #39423f;
     --outline-v: #2a3230;
     --error: #ff8a80;
@@ -1740,12 +1745,21 @@ textarea:focus {
   background: var(--highest);
 }
 
+.gauge-onchain {
+  background: var(--onchain);
+}
+
+.gauge-opening {
+  background: var(--onchain);
+  opacity: 0.55;
+}
+
 .gauge-own {
   background: var(--primary);
 }
 
 .gauge-reserve {
-  background: var(--secondary);
+  background: var(--reserve);
 }
 
 .gauge-open {
@@ -1780,6 +1794,19 @@ textarea:focus {
 
 .share-icon.tertiary {
   color: var(--secondary);
+}
+
+.share-icon.onchain {
+  color: var(--onchain);
+}
+
+.share-icon.opening {
+  color: var(--onchain);
+  opacity: 0.55;
+}
+
+.share-icon.reserve {
+  color: var(--reserve);
 }
 
 .share-icon.muted {
@@ -3131,12 +3158,59 @@ body {
   text-align: center;
 }
 
-.fund-split {
+/* A first deposit split in parts: one bar, a legend under it (Split.kt). */
+.split-bar {
   margin: 0 0 12px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-var);
-  text-align: center;
+}
+
+.split-track {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--highest);
+}
+
+.split-part.fee,
+.split-dot.fee {
+  background: var(--on-var);
+}
+
+.split-part.reserve,
+.split-dot.reserve {
+  background: var(--reserve);
+}
+
+.split-part.spend,
+.split-dot.spend {
+  background: var(--primary);
+}
+
+.split-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.split-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.split-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.split-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fund-address {

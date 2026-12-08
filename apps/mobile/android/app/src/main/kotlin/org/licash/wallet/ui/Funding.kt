@@ -94,27 +94,31 @@ internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage
  */
 internal const val FIRST_DEPOSIT = 50_000uL
 
-/** How much to send, said over the address. */
-internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}. It opens your contract and covers its reserve and fees."
+/** How much to send, said over the address: one short line, the split below it says where it goes. */
+internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}."
 
 /**
- * Where a first deposit of `deposit` sat goes at a hub of `range`, as its
- * terms say now, said under how much to send: about what joins the balance,
- * of it what is to spend and the reserve, held until the vault ends, and
- * the opening fee (flat, so a larger deposit loses less of itself to it).
- * None if the deposit pays for no more than the reserve and that fee.
- * About: interest on her part, if the hub takes any, and the network's fee
- * come off too.
+ * Where a first deposit goes at a hub of `range`, as its terms say now, in
+ * sat: `fee`, the hub's opening fee (flat, so a larger deposit loses less of
+ * itself to it); `reserve`, hers, counted in the balance and held until the
+ * contract ends; and the rest, `spend`. `interest`: the hub takes interest
+ * on her part, which comes off too.
  */
-internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
-    val kept = range.reserve + range.fee
-    if (deposit <= kept) return null
-    val interest = if (range.ppmYearFunded > 0u) " Interest on it comes off too." else ""
-    return "Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about " +
-        "${sat(deposit - kept)} to spend and ${sat(range.reserve)} $IN_RESERVE until the contract ends. " +
-        "${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it " +
-        "into your balance.$interest"
+internal data class DepositSplit(val fee: ULong, val reserve: ULong, val spend: ULong, val interest: Boolean)
+
+/** [DepositSplit] of `deposit` at `range`: none if it pays for no more than the reserve and that fee. */
+internal fun depositSplit(deposit: ULong, range: ContractRange): DepositSplit? {
+    if (deposit <= range.reserve + range.fee) return null
+    return DepositSplit(range.fee, range.reserve, deposit - range.reserve - range.fee, range.ppmYearFunded > 0u)
 }
+
+/** What a deposit's parts are called in its legend. */
+internal const val SPLIT_FEE = "Hub fee"
+internal const val SPLIT_RESERVE = "Reserve, held for you"
+internal const val SPLIT_SPEND = "To spend"
+
+/** Said under the split of a deposit when the hub takes interest. */
+internal const val SPLIT_INTEREST = "Interest comes off too."
 
 /**
  * The hub a first vault can be paid for from the balance at, with no
@@ -148,16 +152,29 @@ internal const val NO_VAULT_YET = "No contract fits it yet. Send more, or see it
 
 /** Home's card back to the guide, the funding at `at`. */
 internal fun setupWords(at: FundingStage): StepWords = StepWords(
-    "Set up your contract",
+    if (at == FundingStage.OPENING) "Opening your contract" else "Set up your contract",
     when (at) {
         FundingStage.WAITING -> "Send bitcoin to open it. It protects what you hold."
         FundingStage.SEEN -> "Your bitcoin is on its way."
         FundingStage.IN_BLOCK -> "Your bitcoin arrived. Open your contract."
-        FundingStage.OPENING -> "Opening. This takes a few minutes."
+        FundingStage.OPENING -> "A few minutes. You can leave the app."
         FundingStage.READY -> "Your contract is ready."
     },
-    "Continue",
+    // While it opens there is nothing to do: the card is the way to its progress, with no button.
+    if (at == FundingStage.OPENING) "" else "Continue",
 )
+
+/**
+ * How far the contract being opened is, 0 to 1, for Home's card: none unless
+ * the funding is at [FundingStage.OPENING]. 0 while its first step is not
+ * known.
+ */
+internal fun openingProgress(ui: Ui, at: FundingStage = stage(ui)): Float? {
+    if (at != FundingStage.OPENING) return null
+    val vault = guidedVault(ui, ui.guideSince) ?: return 0f
+    val step = vault.step ?: return 0f
+    return setup(step, vault.transfer).first / SETUP_STEPS
+}
 
 /**
  * Whether the wallet is set up step by step, on screens of their own
