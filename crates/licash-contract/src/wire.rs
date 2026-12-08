@@ -27,7 +27,7 @@ use lichen_wots::{WotsParams, WotsPublic};
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    graph::{HolderPub, HubPub},
+    graph::{HolderPub, HubPi1, HubPub},
     opening::Quote,
 };
 
@@ -37,6 +37,20 @@ pub const MAGIC: [u8; 4] = *b"LCOP";
 /// and answers ([`Funded`]). Under 2 the hub signed first ([`Signed`]),
 /// handing out its signatures on an F she might never sign.
 pub const VERSION: u16 = 3;
+/// 4: as 3, of a graph whose hub signs π1 with a Winternitz key
+/// ([`licash::recovery::pi1_wots`]), which its [`Terms`] carry in place of
+/// a Lamport one. Every message of an opening of such a graph is of this
+/// version, and of no other graph: a build that reads 3 alone refuses it as
+/// another opening version.
+pub const VERSION_WOTS: u16 = 4;
+
+/// The version of the messages of an opening of graph `graph`.
+pub fn version_of(graph: u32) -> u16 {
+    match licash::recovery::pi1_wots(graph) {
+        true => VERSION_WOTS,
+        false => VERSION,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -71,7 +85,8 @@ impl Kind {
     }
 
     pub fn peek(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 7 || bytes[..4] != MAGIC || bytes[4..6] != VERSION.to_be_bytes() {
+        let known = [VERSION, VERSION_WOTS].map(u16::to_be_bytes);
+        if bytes.len() < 7 || bytes[..4] != MAGIC || !known.iter().any(|v| bytes[4..6] == *v) {
             return None;
         }
         Self::from_u8(bytes[6])
@@ -86,25 +101,61 @@ pub struct Envelope {
 }
 
 impl Envelope {
+    /// The message of an opening of a graph before the Winternitz one
+    /// ([`VERSION`]).
     pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_bytes_in(VERSION)
+    }
+
+    /// The message of an opening of graph `graph`, of its version
+    /// ([`version_of`]).
+    pub fn to_bytes_for(&self, graph: u32) -> Vec<u8> {
+        self.to_bytes_in(version_of(graph))
+    }
+
+    fn to_bytes_in(&self, version: u16) -> Vec<u8> {
         let mut w = Writer::default();
         w.bytes(&MAGIC);
-        w.u16(VERSION);
+        w.u16(version);
         w.u8(self.kind as u8);
         w.bytes(&self.id);
         w.blob(&self.body);
         w.0
     }
 
+    /// The message of any version this build reads ([`VERSION`] or
+    /// [`VERSION_WOTS`]), as an opening of unknown graph sends it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        Self::read(bytes).map(|(_, envelope)| envelope)
+    }
+
+    /// The message of an opening of graph `graph`: refused if it is of
+    /// another version than its graph's ([`version_of`]), a version 3 of a
+    /// graph whose hub key is a Winternitz one as much as a version 4 of
+    /// one whose key is a Lamport one.
+    pub fn from_bytes_for(bytes: &[u8], graph: u32) -> Result<Self> {
+        let (version, envelope) = Self::read(bytes)?;
+        ensure!(
+            version == version_of(graph),
+            "a message of opening version {version}, of a graph of id {graph}, which is of {}",
+            version_of(graph)
+        );
+        Ok(envelope)
+    }
+
+    fn read(bytes: &[u8]) -> Result<(u16, Self)> {
         let mut r = Reader(bytes);
         ensure!(r.array::<4>()? == MAGIC, "not an opening message");
-        ensure!(r.u16()? == VERSION, "another opening version");
+        let version = r.u16()?;
+        ensure!(
+            version == VERSION || version == VERSION_WOTS,
+            "another opening version"
+        );
         let kind = Kind::from_u8(r.u8()?).context("unknown message kind")?;
         let id = r.array()?;
         let body = r.blob()?.to_vec();
         r.end()?;
-        Ok(Self { kind, id, body })
+        Ok((version, Self { kind, id, body }))
     }
 }
 
@@ -196,7 +247,11 @@ impl Writer {
     }
     pub fn hub_pub(&mut self, p: &HubPub) {
         self.wots(&p.b_key);
-        self.digits(&p.lamport.0, |w, h| w.bytes(h));
+        // Its kind is its graph's, which Terms' Base says before it.
+        match &p.pi1 {
+            HubPi1::Lamport(key) => self.digits(&key.0, |w, h| w.bytes(h)),
+            HubPi1::Wots(key) => self.wots(key),
+        }
         self.digits(&p.adaptor, |w, k| w.bytes(&k.serialize()));
     }
     pub fn opened(&mut self, opened: &[ShareOpening]) {
@@ -396,13 +451,20 @@ impl<'a> Reader<'a> {
         p.check()?;
         Ok(p)
     }
-    pub fn hub_pub(&mut self) -> Result<HubPub> {
+    /// The hub's keys of a graph of id `graph`, its key for π1 the kind
+    /// that graph asks.
+    pub fn hub_pub(&mut self, graph: u32) -> Result<HubPub> {
+        let b_key = self.wots()?;
+        let pi1 = match licash::recovery::pi1_wots(graph) {
+            true => HubPi1::Wots(self.wots()?),
+            false => HubPi1::Lamport(LamportPub(self.digits(20, |r| r.array())?)),
+        };
         let p = HubPub {
-            b_key: self.wots()?,
-            lamport: LamportPub(self.digits(20, |r| r.array())?),
+            b_key,
+            pi1,
             adaptor: self.digits(32, |r| r.xonly())?,
         };
-        p.check()?;
+        p.check(graph)?;
         Ok(p)
     }
     pub fn opened(&mut self) -> Result<Vec<ShareOpening>> {
@@ -632,10 +694,9 @@ message!(
         w.hub_pub(&self.hub);
     },
     {
-        Self {
-            base: Base::from_bytes(r.blob()?)?,
-            hub: r.hub_pub()?,
-        }
+        let base = Base::from_bytes(r.blob()?)?;
+        let hub = r.hub_pub(base.parts().graph.id)?;
+        Self { base, hub }
     }
 );
 
@@ -840,6 +901,101 @@ pub(crate) mod tests {
         bad[5] = 1;
         assert!(Envelope::from_bytes(&bad).is_err());
     }
+    /// Version 3 for the graphs before the Winternitz one, as they were,
+    /// version 4 for it and after: every message of an opening says its
+    /// graph's, and the other's is refused where the graph is known.
+    #[test]
+    fn a_message_is_of_its_graphs_version() {
+        use licash::recovery::SLIM_FROM;
+        let e = Envelope {
+            kind: Kind::Choose,
+            id: [5; 32],
+            body: vec![1, 2, 3],
+        };
+        assert_eq!(version_of(SLIM_FROM - 1), 3);
+        assert_eq!(version_of(0), 3);
+        assert_eq!(version_of(SLIM_FROM), 4);
+        assert_eq!(version_of(SLIM_FROM + 7), 4);
+        // Before: as written ever (the graph-agnostic bytes are version 3).
+        let old = e.to_bytes_for(SLIM_FROM - 1);
+        assert_eq!(old, e.to_bytes());
+        assert_eq!(&old[..6], &[b'L', b'C', b'O', b'P', 0, 3]);
+        let new = e.to_bytes_for(SLIM_FROM);
+        assert_eq!(&new[..6], &[b'L', b'C', b'O', b'P', 0, 4]);
+        assert_eq!(old[6..], new[6..]);
+        // Either is read where the graph is not known, and peeked.
+        for bytes in [&old, &new] {
+            assert_eq!(Envelope::from_bytes(bytes).unwrap(), e);
+            assert_eq!(Kind::peek(bytes), Some(Kind::Choose));
+        }
+        // Where it is, only its own.
+        assert_eq!(Envelope::from_bytes_for(&old, SLIM_FROM - 1).unwrap(), e);
+        assert_eq!(Envelope::from_bytes_for(&new, SLIM_FROM).unwrap(), e);
+        assert!(Envelope::from_bytes_for(&old, SLIM_FROM).is_err());
+        assert!(Envelope::from_bytes_for(&new, SLIM_FROM - 1).is_err());
+        // No other version is read.
+        for version in [0u8, 2, 5] {
+            let mut bad = new.clone();
+            bad[5] = version;
+            assert!(Envelope::from_bytes(&bad).is_err());
+            assert_eq!(Kind::peek(&bad), None);
+        }
+    }
+
+    /// The hub's key for π1 is its graph's kind on the wire and in `check`:
+    /// a Lamport key under a graph of the Winternitz one, and the other way,
+    /// are refused whole.
+    #[test]
+    fn the_hub_key_for_pi1_is_of_its_graphs_kind() {
+        use licash::recovery::SLIM_FROM;
+        let lamport = crate::keys::HubKeys::for_graph(&[3; 32], SLIM_FROM - 1).public();
+        let wots = crate::keys::HubKeys::for_graph(&[3; 32], SLIM_FROM).public();
+        assert!(matches!(lamport.pi1, HubPi1::Lamport(_)));
+        assert!(matches!(wots.pi1, HubPi1::Wots(_)));
+        assert!(lamport.check(SLIM_FROM - 1).is_ok() && wots.check(SLIM_FROM).is_ok());
+        assert!(lamport.check(SLIM_FROM).is_err() && wots.check(SLIM_FROM - 1).is_err());
+        let write = |p: &HubPub| {
+            let mut w = Writer::default();
+            w.hub_pub(p);
+            w.0
+        };
+        // Each round trips under its graph and no other.
+        for (key, graph, other) in [(&lamport, SLIM_FROM - 1, SLIM_FROM), (&wots, SLIM_FROM, 0)] {
+            let bytes = write(key);
+            let mut r = Reader(&bytes);
+            assert_eq!(&r.hub_pub(graph).unwrap(), key);
+            r.end().unwrap();
+            assert!(Reader(&bytes).hub_pub(other).is_err());
+        }
+        // The Winternitz key is far smaller than 254 Lamport pairs.
+        assert!(write(&wots).len() < write(&lamport).len());
+        // A key of other parameters than π1's is refused.
+        let mut small = wots.clone();
+        small.pi1 = HubPi1::Wots(
+            crate::keys::HolderKeys::derive(&[1; 32], &[2; 32])
+                .public()
+                .b_key,
+        );
+        assert!(small.check(SLIM_FROM).is_err());
+    }
+
+    /// The terms of a graph 18 opening carry its Base, then the hub's
+    /// Winternitz key, and read back whole; those of graph 17 are as ever.
+    #[test]
+    fn the_terms_of_a_slim_graph_carry_a_winternitz_key() {
+        use licash::recovery::SLIM_FROM;
+        for graph in [SLIM_FROM - 1, SLIM_FROM] {
+            let base = crate::opening::testing::base_at(&[graph as u8; 32], graph);
+            let hub = crate::keys::HubKeys::for_graph(&[3; 32], graph).public();
+            let terms = Terms { base, hub };
+            let bytes = terms.encode();
+            let read = Terms::decode(&bytes).unwrap();
+            assert_eq!(read.encode(), bytes);
+            assert_eq!(read.hub, terms.hub);
+            assert!(Terms::decode(&bytes[..bytes.len() - 1]).is_err());
+        }
+    }
+
     #[test]
     fn counts_are_checked_before_allocation() {
         let bytes = u32::MAX.to_be_bytes();
@@ -858,7 +1014,7 @@ pub(crate) mod tests {
         w.quote(&q);
         let mut r = Reader(&w.0);
         assert_eq!(r.holder_pub().unwrap(), a);
-        assert_eq!(r.hub_pub().unwrap(), h);
+        assert_eq!(r.hub_pub(0).unwrap(), h);
         let read = r.quote().unwrap();
         let mut original = Writer::default();
         original.quote(&q);

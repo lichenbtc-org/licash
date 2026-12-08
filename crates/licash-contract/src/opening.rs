@@ -102,6 +102,15 @@ pub struct Trust {
     /// window ends, past what a party forcing a preimage out of it waits.
     /// A program that does owes nothing to a claim signed twice too.
     pub disclose_by: bool,
+    /// Whether its program reads a Base of the slim graph
+    /// ([`licash::recovery::reserve_free`]): of no reserve of hers and no
+    /// default close, which a contract of graph id
+    /// [`licash::recovery::SLIM_FROM`] on has. One that doesn't would refuse
+    /// its Base as without a reserve, and could prove nothing of it. The
+    /// hub signs π1 with a Winternitz key and the payouts have no `equiv_b`
+    /// leaf there too, which the program does not see. A program that does
+    /// decides what [`Self::disclose_by`] says too.
+    pub slim: bool,
 }
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
@@ -125,6 +134,7 @@ impl Trust {
             leaf: true,
             two_claims: true,
             disclose_by: true,
+            slim: true,
         }
     }
 }
@@ -164,8 +174,8 @@ pub enum Out {
     },
     Broadcast(Transaction),
 }
-fn send(id: [u8; 32], kind: Kind, body: Vec<u8>) -> Out {
-    Out::Send(Envelope { id, kind, body }.to_bytes())
+fn send(graph: u32, id: [u8; 32], kind: Kind, body: Vec<u8>) -> Out {
+    Out::Send(Envelope { id, kind, body }.to_bytes_for(graph))
 }
 fn same_kind(mock: bool, ctx: &Context) -> Result<()> {
     ensure!(
@@ -344,9 +354,17 @@ impl Quote {
             self.recipe.instances <= MAX_INSTANCES,
             "too many garbled instances"
         );
+        // None of hers to afford it from the slim graph on: her forced close
+        // is paid from coins of her own ([`licash::recovery::reserve_free`]).
+        ensure!(
+            !licash::recovery::reserve_free(g.id) || g.reserve_alice == 0,
+            "a reserve of hers of {} sat in a graph of id {}, which has none",
+            g.reserve_alice,
+            g.id
+        );
         let afforded = crate::reserve::affordable_rate_at_most(&self.graph);
         ensure!(
-            afforded >= f.reserve_rate,
+            licash::recovery::reserve_free(g.id) || afforded >= f.reserve_rate,
             "her reserve affords a forced close {:.1} sat/vB, not {:.1} at least",
             afforded as f64 / 1_000.0,
             f.reserve_rate as f64 / 1_000.0
@@ -902,6 +920,11 @@ impl Holder {
              after its response, which the program trusted doesn't",
             s.quote.graph.id
         );
+        ensure!(
+            !licash::recovery::reserve_free(s.quote.graph.id) || ctx.trust.slim,
+            "a graph of id {} has no reserve of hers, which the program trusted doesn't read",
+            s.quote.graph.id
+        );
         let g = &s.quote.graph;
         let purse = graph::purse(
             lichen_btc::bitcoin::Amount::from_sat(g.reserve_alice),
@@ -909,7 +932,9 @@ impl Holder {
             lichen_btc::bitcoin::Amount::from_sat(g.dust),
         );
         ensure!(
-            !licash::recovery::leaf_carried(g.id) || purse.is_some(),
+            !licash::recovery::leaf_carried(g.id)
+                || purse.is_some()
+                || licash::recovery::reserve_free(g.id),
             "a graph of id {} commits to her claim from her purse, which its reserves leave \
              her none of",
             g.id
@@ -1029,9 +1054,11 @@ impl Holder {
             .or(self.offer.as_ref().map(|o| &o.funding))
     }
     pub fn pending(&self) -> Result<Vec<Out>> {
+        let g = self.quote.graph.id;
         Ok(match self.phase() {
-            Phase::Started => vec![send(self.id, Kind::Open, self.open.encode())],
+            Phase::Started => vec![send(g, self.id, Kind::Open, self.open.encode())],
             Phase::Committed => vec![send(
+                g,
                 self.id,
                 Kind::Commit,
                 self.commit.as_ref().unwrap().encode(),
@@ -1039,6 +1066,7 @@ impl Holder {
             Phase::Chosen => {
                 let kept = self.kept.as_ref().unwrap();
                 let mut out = vec![send(
+                    g,
                     self.id,
                     Kind::Opened,
                     wire::Opened {
@@ -1074,6 +1102,7 @@ impl Holder {
                 let funded = self.funded.as_ref().unwrap();
                 match wholly_signed(funded) {
                     true => vec![send(
+                        g,
                         self.id,
                         Kind::Funded,
                         wire::Funded {
@@ -1082,6 +1111,7 @@ impl Holder {
                         .encode(),
                     )],
                     false => vec![send(
+                        g,
                         self.id,
                         Kind::Consent,
                         self.consent.as_ref().unwrap().encode(),
@@ -1148,7 +1178,7 @@ impl Holder {
         let Input::Message(bytes) = input else {
             return Ok(None);
         };
-        let m = Envelope::from_bytes(bytes)?;
+        let m = Envelope::from_bytes_for(bytes, self.quote.graph.id)?;
         if m.kind != Kind::Terms || m.id != self.id || self.terms.is_some() {
             return Ok(None);
         }
@@ -1220,7 +1250,7 @@ impl Holder {
         same_kind(self.open.mock, ctx)?;
         match input {
             Input::Message(bytes) => {
-                let m = Envelope::from_bytes(&bytes)?;
+                let m = Envelope::from_bytes_for(&bytes, self.quote.graph.id)?;
                 ensure!(m.id == self.id, "another opening");
                 match m.kind {
                     Kind::Terms => {
@@ -1415,7 +1445,7 @@ impl Holder {
         self.pending()
     }
     fn check_terms(&self, t: &wire::Terms, ctx: &Context) -> Result<()> {
-        t.hub.check()?;
+        t.hub.check(t.base.parts().graph.id)?;
         // Her payouts pay the hub's share to it: one that doesn't relay
         // would keep them off the chain.
         ensure!(
@@ -1517,7 +1547,7 @@ impl Hub {
     fn with(secret: &[u8; 32], quote: Quote, bounds: Option<Bounds>) -> Self {
         Self {
             secret: *secret,
-            keys: HubKeys::from_secret(secret),
+            keys: HubKeys::for_graph(secret, quote.graph.id),
             quote,
             bounds,
             id: None,
@@ -1613,8 +1643,10 @@ impl Hub {
         let Some(id) = self.id else {
             return Ok(vec![]);
         };
+        let g = self.quote.graph.id;
         Ok(match self.phase() {
             HubPhase::Termed => vec![send(
+                g,
                 id,
                 Kind::Terms,
                 wire::Terms {
@@ -1625,6 +1657,7 @@ impl Hub {
             )],
             HubPhase::Chosen => {
                 let mut out = vec![send(
+                    g,
                     id,
                     Kind::Choose,
                     wire::Choose {
@@ -1637,7 +1670,12 @@ impl Hub {
                 }
                 out
             }
-            HubPhase::Offered => vec![send(id, Kind::Offer, self.offer.as_ref().unwrap().encode())],
+            HubPhase::Offered => vec![send(
+                g,
+                id,
+                Kind::Offer,
+                self.offer.as_ref().unwrap().encode(),
+            )],
             // Its inputs signed only once her deposit's is: never for a
             // consent stored under format 5, which carries none, until she
             // sends it again signed.
@@ -1655,6 +1693,7 @@ impl Hub {
             }
             // Only an opening it signed first, under version 2.
             HubPhase::Signed => vec![send(
+                g,
                 id,
                 Kind::Signed,
                 wire::Signed {
@@ -1666,7 +1705,7 @@ impl Hub {
                 let funding = self.funded.as_ref().unwrap().clone();
                 vec![
                     Out::Broadcast(funding.clone()),
-                    send(id, Kind::Funded, wire::Funded { funding }.encode()),
+                    send(g, id, Kind::Funded, wire::Funded { funding }.encode()),
                 ]
             }
         })
@@ -1703,7 +1742,7 @@ impl Hub {
         let mut announce_choice = false;
         match input {
             Input::Message(bytes) => {
-                let m = Envelope::from_bytes(&bytes)?;
+                let m = Envelope::from_bytes_for(&bytes, self.quote.graph.id)?;
                 ensure!(self.id.is_none_or(|id| id == m.id), "another opening");
                 match m.kind {
                     Kind::Open => {
@@ -1976,10 +2015,30 @@ pub mod testing {
         }
     }
 
+    /// [`close`] of graph `graph`: none from the slim graph
+    /// ([`licash::recovery::reserve_free`]).
+    pub fn close_at(graph: u32) -> wire::CloseOffer {
+        match licash::recovery::reserve_free(graph) {
+            true => wire::CloseOffer {
+                script: ScriptBuf::new(),
+                fee: 0,
+            },
+            false => close(),
+        }
+    }
+
     pub fn base(id: &[u8; 32]) -> Base {
+        base_at(id, 0)
+    }
+
+    /// [`base`] of graph id `graph`: from the slim graph
+    /// ([`licash::recovery::reserve_free`]) of no reserve of hers and no
+    /// default close.
+    pub fn base_at(id: &[u8; 32], graph: u32) -> Base {
         let holder = HolderKeys::derive(&[1; 32], id);
-        let hub = HubKeys::from_secret(&[2; 32]);
-        let close = close();
+        let hub = HubKeys::for_graph(&[2; 32], graph);
+        let free = licash::recovery::reserve_free(graph);
+        let close = close_at(graph);
         Base::new(Parts {
             nonce: *id,
             holder_wots: holder.public().request_keys().unwrap().digest(),
@@ -2001,13 +2060,13 @@ pub mod testing {
                 graph::party(&hub.party.public()),
             ],
             graph: GraphTerms {
-                id: 0,
+                id: graph,
                 unit_sats: 1,
                 bits: 12,
                 low_bits: 9,
                 deposit_units: 12,
                 close_height: 1000,
-                reserve_alice: 1000000,
+                reserve_alice: if free { 0 } else { 1000000 },
                 reserve_hub: 1000000,
                 to_self_delay: 6,
                 commit_fee: 0,
@@ -2077,8 +2136,9 @@ mod tests {
             1
         );
     }
-    fn message(id: [u8; 32], kind: Kind, body: Vec<u8>) -> Input {
-        Input::Message(Envelope { id, kind, body }.to_bytes())
+    /// A message of an opening of graph `graph`.
+    fn message(graph: u32, id: [u8; 32], kind: Kind, body: Vec<u8>) -> Input {
+        Input::Message(Envelope { id, kind, body }.to_bytes_for(graph))
     }
     fn sent(out: &[Out], kind: Kind) -> Vec<u8> {
         out.iter()
@@ -2236,6 +2296,7 @@ mod tests {
                 leaf: false,
                 two_claims: false,
                 disclose_by: false,
+                slim: false,
             },
         };
         // A program that decides the lean filing decides the compact too.
@@ -2317,6 +2378,7 @@ mod tests {
                     leaf: true,
                     two_claims,
                     disclose_by: false,
+                    slim: false,
                     ..own(Some([7; 32]), true).trust
                 },
                 ..own(Some([7; 32]), true)
@@ -2972,6 +3034,7 @@ mod tests {
     /// [`testing::base`]'s, of any graph id.
     fn funded_opening(b: &Base) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
         let id = b.parts().nonce;
+        let graph_id = b.parts().graph.id;
         let q = Quote::from_base(b);
         let ctx = Context {
             tip: 1,
@@ -2979,7 +3042,7 @@ mod tests {
         };
         let key = HolderKeys::derive(&[1; 32], &id).party.funding;
         let coin = TxOut {
-            value: Amount::from_sat(1_001_012),
+            value: Amount::from_sat(price(&q.graph, &q.fees).unwrap()),
             script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
         };
         let wanted = wire::Wanted {
@@ -3001,7 +3064,7 @@ mod tests {
                 payout: wallet_script(5),
                 wanted,
                 funded: testing::funded(),
-                close: testing::close(),
+                close: testing::close_at(graph_id),
             },
             id,
             &ctx,
@@ -3025,7 +3088,7 @@ mod tests {
         let mut fresh = Hub::with(&[2; 32], q, Some(bounds));
         fresh.payout = Some(wallet_script(6));
         let error = fresh
-            .step(message(id, Kind::Open, unbound.encode()), &ctx)
+            .step(message(graph_id, id, Kind::Open, unbound.encode()), &ctx)
             .unwrap_err();
         assert!(error.to_string().contains("identity"), "{error}");
         let terms = h
@@ -3049,7 +3112,7 @@ mod tests {
         };
         let mut other = Hub::load(&h.to_bytes(), &ctx).unwrap();
         let error = other
-            .step(message(id, Kind::Commit, swapped.encode()), &ctx)
+            .step(message(graph_id, id, Kind::Commit, swapped.encode()), &ctx)
             .unwrap_err();
         assert!(error.to_string().contains("Base binds"), "{error}");
         let chosen = h
@@ -3080,7 +3143,12 @@ mod tests {
             .collect();
         assert!(a
             .step(
-                message(id, Kind::Choose, wire::Choose { kept: different }.encode()),
+                message(
+                    graph_id,
+                    id,
+                    Kind::Choose,
+                    wire::Choose { kept: different }.encode()
+                ),
                 &ctx
             )
             .is_err());
@@ -3099,7 +3167,7 @@ mod tests {
         let total_out: u64 = outputs.iter().map(|o| o.value.to_sat()).sum();
         let mut outputs = outputs.clone();
         outputs.push(TxOut {
-            value: Amount::from_sat(3_001_012 - total_out - 100),
+            value: Amount::from_sat(coin.value.to_sat() + 2_000_000 - total_out - 100),
             script_pubkey: graph::party_pub(&h.base().unwrap().parts().parties[1])
                 .unwrap()
                 .payout_spk,
@@ -3157,6 +3225,7 @@ mod tests {
             let err = adversarial
                 .step(
                     message(
+                        graph_id,
                         id,
                         Kind::Instance,
                         wire::Instance {
@@ -3173,7 +3242,12 @@ mod tests {
             stored_instance.push((i, bytes.clone()));
             offer = h
                 .step(
-                    message(id, Kind::Instance, wire::Instance { i, bytes }.encode()),
+                    message(
+                        graph_id,
+                        id,
+                        Kind::Instance,
+                        wire::Instance { i, bytes }.encode(),
+                    ),
                     &ctx,
                 )
                 .unwrap();
@@ -3208,13 +3282,19 @@ mod tests {
         for witness in [Witness::new(), Witness::from_slice(&[[7u8; 64]])] {
             unsigned.deposit = witness;
             assert!(h
-                .step(message(id, Kind::Consent, unsigned.encode()), &ctx)
+                .step(
+                    message(graph_id, id, Kind::Consent, unsigned.encode()),
+                    &ctx
+                )
                 .is_err());
             assert_eq!(h.to_bytes(), before);
         }
         unsigned.deposit = theirs;
         let sign = h
-            .step(message(id, Kind::Consent, unsigned.encode()), &ctx)
+            .step(
+                message(graph_id, id, Kind::Consent, unsigned.encode()),
+                &ctx,
+            )
             .unwrap();
         reload(&mut a, &mut h, &ctx);
         let Out::Sign { mut funding, .. } = sign[0].clone() else {
@@ -3234,7 +3314,7 @@ mod tests {
         let mut poisoned = wire::Funded::decode(&envelope.body).unwrap();
         poisoned.funding.input[0].witness = Witness::from_slice(&[b"spoiled"]);
         assert!(a
-            .step(message(id, Kind::Funded, poisoned.encode()), &ctx)
+            .step(message(graph_id, id, Kind::Funded, poisoned.encode()), &ctx)
             .is_err());
         assert!(!a.wholly_funded());
         // Another signature of hers, as one she sent before, left
@@ -3253,7 +3333,7 @@ mod tests {
         assert_ne!(resigned.funding, a.funded.clone().unwrap());
         let mut other = Holder::load(&a.to_bytes(), &[1; 32], &ctx).unwrap();
         other
-            .step(message(id, Kind::Funded, resigned.encode()), &ctx)
+            .step(message(graph_id, id, Kind::Funded, resigned.encode()), &ctx)
             .unwrap();
         assert!(other.wholly_funded());
         let other = Holder::load(&other.to_bytes(), &[1; 32], &ctx).unwrap();
@@ -3275,9 +3355,9 @@ mod tests {
         (a, h, ctx, stored_instance)
     }
 
-    /// Writes the stored states of a funded opening of graph 17
-    /// (`tests/generations/base7-graph17-006df8db/`, read by
-    /// `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
+    /// Writes the stored states of a funded opening of graph
+    /// `LICASH_FIXTURE_GRAPH` (`tests/generations/base7-graph<id>-006df8db/`,
+    /// read by `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
     /// bytes `Hub::to_bytes` and `Holder::to_bytes` give, which the hub's
     /// store and the holder's keep as they are. Run once, when the
     /// generation is added: the files are frozen and this refuses to
@@ -3287,11 +3367,13 @@ mod tests {
         if std::env::var("LICASH_FIXTURES_WRITE").is_err() {
             return;
         }
-        let mut parts = testing::base(&[17; 32]).parts().clone();
-        parts.graph.id = 17;
-        let (a, h, _, _) = funded_opening(&Base::new(parts).unwrap());
+        let graph: u32 = std::env::var("LICASH_FIXTURE_GRAPH")
+            .expect("LICASH_FIXTURE_GRAPH")
+            .parse()
+            .unwrap();
+        let (a, h, _, _) = funded_opening(&testing::base_at(&[graph as u8; 32], graph));
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/generations/base7-graph17-006df8db");
+            .join(format!("tests/generations/base7-graph{graph}-006df8db"));
         for (file, bytes) in [
             ("hub-state.bin", h.to_bytes()),
             ("holder-state.bin", a.to_bytes()),
@@ -3303,6 +3385,249 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
             std::io::Write::write_all(&mut out, &bytes).unwrap();
         }
+    }
+
+    /// The slim graph (id 18, [`licash::recovery::SLIM_FROM`]) opened whole
+    /// and disputed: its messages are of version 4, the hub signs π1 with a
+    /// Winternitz key, her payouts carry no `equiv_b` leaf and no reserve of
+    /// hers, and no output of it is below dust. Her commitment is funded by a
+    /// coin of her own, there being no purse.
+    #[test]
+    fn a_slim_graph_opens_and_the_hub_proves_the_dispute() {
+        let graph_id = licash::recovery::SLIM_FROM;
+        let (a, h, ctx, stored_instance) =
+            funded_opening(&testing::base_at(&[graph_id as u8; 32], graph_id));
+        // Every message of it is of version 4, and of no other graph's.
+        for out in a.pending().unwrap().iter().chain(&h.pending().unwrap()) {
+            if let Out::Send(bytes) = out {
+                assert_eq!(&bytes[4..6], &wire::VERSION_WOTS.to_be_bytes());
+                assert!(Envelope::from_bytes_for(bytes, graph_id).is_ok());
+                assert!(Envelope::from_bytes_for(bytes, graph_id - 1).is_err());
+            }
+        }
+        let ao = a.signed().unwrap();
+        let ho = h.signed().unwrap();
+        assert_eq!(ao.funding, ho.funding);
+        assert!(matches!(ao.hub.pi1, graph::HubPi1::Wots(_)));
+        let g = &ao.base.parts().graph;
+        assert_eq!(g.reserve_alice, 0);
+        assert!(ao.babe.purse().is_none());
+        // The default pays the hub alone.
+        let default = ho.default_close().unwrap();
+        assert_eq!(default.output.len(), 1);
+        assert_eq!(default.output[0].script_pubkey, wallet_script(6));
+        assert_eq!(default.output[0].value, ao.babe.value());
+        // No request output past her slot and the anchor: no purse.
+        let request = ao.request(&a.keys, 3072, &[9; 32]).unwrap();
+        assert_eq!(request.output.len(), graph::PURSE_VOUT as usize);
+        assert_eq!(ho.requested_b(&request).unwrap(), (3072, [9; 32]));
+        // No output of the graph is below the dust limit, and no payout has
+        // an `equiv_b` leaf to sweep.
+        for p in &ao.set {
+            for o in &p.tx.output {
+                assert!(o.value.to_sat() >= g.dust, "{}: {}", p.name, o.value);
+            }
+        }
+        for name in ["request_timeout", "contest_timeout", "failure", "success"] {
+            let tx = &crate::dispute::presign(&ao.set, name).unwrap().tx;
+            assert!(crate::dispute::equivocated(&ao.babe, tx, &ao.holder.b_key)
+                .unwrap()
+                .is_empty());
+        }
+        // What R and each terminal weigh stays within what the reserve's
+        // sizes count (the terminal with her fee coin, at her margin of 2).
+        eprintln!("graph 18 request: {} vB", request.vsize());
+        assert!(request.vsize() as u64 <= crate::reserve::R_VSIZE);
+        let quoted = Quote::from_base(&ao.base).graph;
+        for name in [
+            "respond_timeout",
+            "contest_timeout",
+            "request_timeout",
+            "success",
+            "failure",
+        ] {
+            let p = crate::dispute::presign(&ao.set, name).unwrap();
+            let fee_coin = TxOut {
+                value: Amount::from_sat(330),
+                script_pubkey: crate::dispute::fee_script(&a.keys.party.payment).unwrap(),
+            };
+            let tx = crate::dispute::add_fee(
+                ao.finish(name, vec![]).unwrap(),
+                p.prevout.clone(),
+                (OutPoint::null(), fee_coin),
+                &a.keys.party.payment,
+            )
+            .unwrap();
+            eprintln!("graph 18 {name}: {} vB", tx.vsize());
+            assert!(
+                2 * tx.vsize() as u64 <= crate::reserve::terminal_vsize(&quoted),
+                "{name}"
+            );
+        }
+        // The table of docs/sp1.md, of a graph of 17 bits (9 outputs a
+        // payout) as it quotes graph 17's, signed with placeholders.
+        let mut wide = testing::base_at(&[graph_id as u8; 32], graph_id)
+            .parts()
+            .clone();
+        wide.graph.bits = 17;
+        wide.cap = (1 << 17) - 1;
+        let wide = Base::new(wide).unwrap();
+        let set = graph::build(&wide, &ao.holder, &ao.hub, graph::draft_hmsg(2))
+            .unwrap()
+            .presign(OutPoint::null())
+            .unwrap();
+        let weigh = |name: &str, fee: bool| {
+            let p = crate::dispute::presign(&set, name).unwrap();
+            let tx = p.finish(vec![], &vec![0; 64], &vec![0; 64]);
+            match fee {
+                true => crate::dispute::add_fee(
+                    tx,
+                    p.prevout.clone(),
+                    (
+                        OutPoint::null(),
+                        TxOut {
+                            value: Amount::from_sat(330),
+                            script_pubkey: crate::dispute::fee_script(&a.keys.party.payment)
+                                .unwrap(),
+                        },
+                    ),
+                    &a.keys.party.payment,
+                )
+                .unwrap()
+                .vsize(),
+                false => tx.vsize(),
+            }
+        };
+        for name in ["respond", "contest"] {
+            eprintln!("graph 18 of 17 bits {name}: {} vB", weigh(name, false));
+        }
+        let mut widest = 0;
+        for name in [
+            "respond_timeout",
+            "contest_timeout",
+            "request_timeout",
+            "success",
+            "failure",
+        ] {
+            let vsize = weigh(name, true);
+            eprintln!("graph 18 of 17 bits {name} with its fee coin: {vsize} vB");
+            widest = widest.max(vsize as u64);
+        }
+        assert!(2 * widest <= crate::reserve::terminal_vsize(&Quote::from_base(&wide).graph));
+        // Her commitment is funded by her coin, never a purse.
+        let key = &a.keys.party.payment;
+        let coin = (
+            OutPoint {
+                txid: Txid::from_byte_array([6; 32]),
+                vout: 1,
+            },
+            TxOut {
+                value: Amount::from_sat(5_000),
+                script_pubkey: crate::dispute::fee_script(key).unwrap(),
+            },
+        );
+        let sign = |tx: &mut Transaction, prevouts: &[TxOut]| {
+            crate::dispute::sign_fee_input(key, tx, 0, prevouts)
+        };
+        assert!(ao
+            .commitment(&a.keys, &request, &[1, 2, 3], Amount::from_sat(300))
+            .is_err());
+        let c = ao
+            .commitment_from(
+                &a.keys,
+                std::slice::from_ref(&coin),
+                &[1, 2, 3],
+                Amount::from_sat(300),
+                sign,
+            )
+            .unwrap();
+        assert_eq!(c.input[0].previous_output, coin.0);
+        assert!(!c.input[0].witness.is_empty());
+        assert_eq!(c.output.len(), 2);
+        let committed = crate::dispute::COMMITTED as usize;
+        assert_eq!(c.output[committed].value.to_sat(), 330);
+        assert_eq!(
+            c.output[committed].script_pubkey,
+            crate::dispute::envelope_tree(key, &[1, 2, 3])
+                .unwrap()
+                .script_pubkey()
+        );
+        assert_eq!(c.output[committed + 1].value.to_sat(), 5_000 - 330 - 300);
+        assert_eq!(
+            c.output[committed + 1].script_pubkey,
+            crate::dispute::fee_script(key).unwrap()
+        );
+        // Not from coins that leave no rest of a dust limit, nor none.
+        assert!(ao
+            .commitment_from(
+                &a.keys,
+                std::slice::from_ref(&coin),
+                &[1, 2, 3],
+                Amount::from_sat(4_400),
+                sign
+            )
+            .is_err());
+        assert!(ao
+            .commitment_from(&a.keys, &[], &[1, 2, 3], Amount::ZERO, sign)
+            .is_err());
+        // The hub responds and asserts under its Winternitz key.
+        let response = ho.respond(&h.keys, 1024).unwrap();
+        assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
+        let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
+        let asserted = ho.assert(&h.keys, &proof).unwrap();
+        let assertion = ao.assertion(&asserted).unwrap();
+        assert!(assertion.preimages.is_empty() && assertion.wots.is_some());
+        assert!(assertion.pair.is_none() && assertion.proof.is_none());
+        assert_eq!(assertion.digits, crate::dispute::asserted_digits(&proof));
+        // No π2 and π3 on chain: she checks with the ones the hub shows.
+        assert!(!ao.verify_assertion(&asserted).unwrap());
+        let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
+        assert!(ao
+            .verify_assertion_with(&asserted, &[pi2, pi3].concat())
+            .unwrap());
+        // Its witness is Lichen's Winternitz one, much lighter than 254
+        // Lamport preimages' (7,700 vB).
+        eprintln!("graph 18 assert: {} vB", asserted.vsize());
+        assert!(asserted.vsize() < 4_000);
+        let challenge = ao.challenge(&a.keys, &asserted).unwrap();
+        eprintln!("graph 18 challenge_assert: {} vB", challenge.vsize());
+        let (i, bytes) = &stored_instance[0];
+        // No proof on chain (π1 alone): none without the hub's own.
+        assert!(ho
+            .answer(&asserted, None, &challenge, *i, bytes)
+            .unwrap()
+            .is_none());
+        assert!(ho
+            .answer(&asserted, Some(proof.clone()), &challenge, *i, bytes)
+            .unwrap()
+            .is_some());
+        // A digit re-encoded (a 15 written as 16 reads as 15, as the script
+        // clamps it) is the same assertion; the same txid.
+        let mut mined = asserted.clone();
+        let items: Vec<Vec<u8>> = mined.input[0]
+            .witness
+            .iter()
+            .map(|i| if i == [15] { vec![16] } else { i.to_vec() })
+            .collect();
+        if items != mined.input[0].witness.to_vec() {
+            mined.input[0].witness = items.into();
+            assert_eq!(mined.compute_txid(), asserted.compute_txid());
+            assert_eq!(ho.babe.assertion(&mined).unwrap().digits, assertion.digits);
+            let again = ao.challenge(&a.keys, &mined).unwrap();
+            assert!(ho
+                .answer(&mined, Some(proof.clone()), &again, *i, bytes)
+                .unwrap()
+                .is_some());
+        }
+        // A signature that does not verify under the key reads as nothing,
+        // and a challenge of another assertion answers nothing.
+        let mut forged = asserted.clone();
+        let mut items = forged.input[0].witness.to_vec();
+        // Past both signatures: the arguments'.
+        items[3] = vec![0xee; 20];
+        forged.input[0].witness = Witness::from_slice(&items);
+        assert!(ho.babe.assertion(&forged).is_err());
+        let _ = ctx;
     }
 
     /// One complete opening, restarted at every boundary. It also exercises
@@ -3563,6 +3888,7 @@ mod tests {
                 leaf: false,
                 two_claims: false,
                 disclose_by: false,
+                slim: false,
             },
         };
         assert!(Holder::load(&a.to_bytes(), &[1; 32], &rotated).is_ok());
@@ -3588,6 +3914,7 @@ mod tests {
                     leaf: false,
                     two_claims: false,
                     disclose_by: false,
+                    slim: false,
                 }
             }
         )

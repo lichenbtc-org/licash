@@ -15,7 +15,7 @@
 //! so a claim names no note owner beyond the contract.
 
 use licash::crypto::tagged_hash;
-use lichen_babe::reveal::{AdaptorKeys, LamportKey};
+use lichen_babe::reveal::{AdaptorKeys, LamportKey, WotsKey};
 use lichen_babe::setup::DIGITS;
 use lichen_btc::bitcoin::key::Keypair;
 use lichen_btc::bitcoin::secp256k1::XOnlyPublicKey;
@@ -23,7 +23,7 @@ use lichen_btc::keys::{xonly, Seed};
 use lichen_contract::{PartyKeys, Role};
 use lichen_wots::{WotsParams, WotsSecret};
 
-use crate::graph::{HolderPub, HubPub};
+use crate::graph::{HolderPub, HubPi1, HubPub, Pi1Signed};
 
 /// The version of the derivations below. Another derivation is another
 /// version: a stored opening says which it was derived under.
@@ -91,23 +91,59 @@ pub struct HubKeys {
     pub party: PartyKeys,
     /// Its one-time key for `b′`.
     pub b: WotsSecret,
-    /// Its Lamport key for π1, in 2-bit digits, and its adaptor keys, one
-    /// a digit and value.
-    pub lamport: LamportKey,
+    /// Its one-time key for π1, which its graph says how (Lamport or
+    /// Winternitz), and its adaptor keys, one a digit and value.
+    pub pi1: Pi1Key,
     pub adaptor: AdaptorKeys,
 }
 
+/// The hub's one-time key for π1: the kind its graph's `assert` verifies
+/// ([`licash::recovery::pi1_wots`]).
+pub enum Pi1Key {
+    Lamport(LamportKey),
+    Wots(WotsKey),
+}
+
+impl Pi1Key {
+    pub fn public(&self) -> HubPi1 {
+        match self {
+            Pi1Key::Lamport(key) => HubPi1::Lamport(key.public()),
+            Pi1Key::Wots(key) => HubPi1::Wots(key.public()),
+        }
+    }
+
+    /// The signature on π1's `digits`.
+    pub fn sign(&self, digits: &[u8]) -> Pi1Signed {
+        match self {
+            Pi1Key::Lamport(key) => Pi1Signed::Lamport(key.sign(digits)),
+            Pi1Key::Wots(key) => Pi1Signed::Wots(key.sign(digits)),
+        }
+    }
+}
+
 impl HubKeys {
-    /// The hub's keys of one opening, from a secret drawn for it alone: a
-    /// Lamport key signs once, and two openings under one secret would
-    /// share it.
+    /// The hub's keys of one opening of a graph before the slim one
+    /// ([`licash::recovery::SLIM_FROM`]), a Lamport key for π1: as
+    /// [`HubKeys::for_graph`] of any such graph.
     pub fn from_secret(secret: &[u8; 32]) -> Self {
+        Self::for_graph(secret, 0)
+    }
+
+    /// The hub's keys of one opening of graph `graph`, from a secret drawn
+    /// for it alone: a one-time key signs once, and two openings under one
+    /// secret would share it. Its key for π1 is the one `graph` verifies,
+    /// derived under a child of the prover's of its own; no other is made.
+    pub fn for_graph(secret: &[u8; 32], graph: u32) -> Self {
         let root = Seed::new(tagged_hash("licash/contract/hub", &[&[DERIVATION], secret]));
         let prover = root.child("prover");
+        let pi1 = match licash::recovery::pi1_wots(graph) {
+            true => Pi1Key::Wots(WotsKey::new(&prover.child("pi1-wots"))),
+            false => Pi1Key::Lamport(LamportKey::new(&prover, DIGITS)),
+        };
         Self {
             party: PartyKeys::from_seed(Role::Hub, root.child("party")),
             b: WotsSecret::from_entropy(WotsParams::for_bytes(4), root.derive_bytes("b")),
-            lamport: LamportKey::new(&prover, DIGITS),
+            pi1,
             adaptor: AdaptorKeys::new(&prover, DIGITS),
         }
     }
@@ -115,7 +151,7 @@ impl HubKeys {
     pub fn public(&self) -> HubPub {
         HubPub {
             b_key: self.b.public(),
-            lamport: self.lamport.public(),
+            pi1: self.pi1.public(),
             adaptor: self.adaptor.public(),
         }
     }
@@ -158,6 +194,35 @@ mod tests {
         );
     }
 
+    /// A graph of the Winternitz π1 derives its key under a child of the
+    /// prover's of its own: the adaptor keys, the party and `b′` are the
+    /// graph before's, the key for π1 is a Winternitz one of its own, and
+    /// only the kind its graph asks is made. Pinned, as it is stored by
+    /// seed.
+    #[test]
+    fn the_slim_graph_derives_a_winternitz_key_beside_unchanged_keys() {
+        use licash::recovery::SLIM_FROM;
+        let before = HubKeys::for_graph(&[4; 32], SLIM_FROM - 1);
+        let slim = HubKeys::for_graph(&[4; 32], SLIM_FROM);
+        assert!(matches!(before.pi1, Pi1Key::Lamport(_)));
+        assert!(matches!(slim.pi1, Pi1Key::Wots(_)));
+        assert_eq!(before.party.public().funding, slim.party.public().funding);
+        assert_eq!(before.b.public(), slim.b.public());
+        assert_eq!(before.adaptor.public(), slim.adaptor.public());
+        assert_eq!(
+            HubKeys::from_secret(&[4; 32]).public(),
+            before.public(),
+            "the keys of the graphs before are as they were"
+        );
+        let mut w = Writer::default();
+        w.hub_pub(&slim.public());
+        assert_eq!(
+            hex(&w.0),
+            "6dac67fd767290340efec532abfacc70cac519ddbeee81c597b09e89ae18e528",
+            "derivation {DERIVATION} of graph 18 changed"
+        );
+    }
+
     /// One opening's keys are no other's: the holder's under another id,
     /// the hub's under another secret.
     #[test]
@@ -172,7 +237,7 @@ mod tests {
             HubKeys::from_secret(&[4; 32]),
             HubKeys::from_secret(&[5; 32]),
         );
-        assert_ne!(h.public().lamport, other.public().lamport);
+        assert_ne!(h.public().pi1, other.public().pi1);
         assert_ne!(h.party.public().funding, other.party.public().funding);
     }
 
