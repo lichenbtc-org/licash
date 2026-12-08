@@ -2981,7 +2981,15 @@ impl Openings {
                 o.requested_b(r)?;
                 let (word, _) = HubProves::requested_word(r)?;
                 let wire = HubProves::b_wire(&b);
-                if let Some(other) = self.equivocation(id, r, word)? {
+                // Of a graph whose payouts have no `equiv_b` leaf
+                // ([`recovery::no_equiv`]) there is no other signature to
+                // sweep by: the payout of the word the chain shows is
+                // collected as any.
+                let other = match recovery::no_equiv(o.base.parts().graph.id) {
+                    true => None,
+                    false => self.equivocation(id, r, word)?,
+                };
+                if let Some(other) = other {
                     return self
                         .sweep_equivocated(id, hub, o, payout, paid_at, [&wire, &other], tip)
                         .await;

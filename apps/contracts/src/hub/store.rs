@@ -1085,6 +1085,42 @@ mod tests {
         Ok(())
     }
 
+    /// A hub's contract of the slim graph (id 18) is stored in the row
+    /// format of the graphs before, and read back from it as it was
+    /// written, its keys the Winternitz one for π1 a graph of its id has;
+    /// a row of a graph before is read as ever, its keys a Lamport one's.
+    #[test]
+    fn rows_of_the_slim_graph_and_the_one_before_read_back_as_written() -> Result<()> {
+        use bitcoin::hashes::Hash as _;
+        use licash_contract::keys::Pi1Key;
+        let data = tempfile::tempdir()?;
+        let store = Store::open(&crate::testing::hub_data(data.path()))?;
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let saved = [
+            crate::testing::opened_disclose_by(),
+            crate::testing::opened_slim(),
+        ];
+        for (n, opened) in saved.into_iter().enumerate() {
+            let id = [n as u8 + 1; 32];
+            let deposit = OutPoint {
+                txid: bitcoin::Txid::from_byte_array([id[0]; 32]),
+                vout: 0,
+            };
+            assert!(store.insert(&id, 0, true, false, &deposit, &[0; 32], &opened.hub)?);
+            let row = store.row(&id)?.expect("the row written");
+            assert_eq!(row.state, opened.hub);
+            let hub = licash_contract::opening::Hub::load(&row.state, &ctx)?;
+            assert_eq!(hub.to_bytes(), opened.hub);
+            let slim = licash::recovery::reserve_free(hub.signed().unwrap().base.parts().graph.id);
+            assert_eq!(slim, n == 1);
+            assert_eq!(matches!(hub.keys().pi1, Pi1Key::Wots(_)), slim);
+        }
+        Ok(())
+    }
+
     /// A signed opening of an older format is kept and reported, but its
     /// exit is never played: this build can't read it.
     #[test]
