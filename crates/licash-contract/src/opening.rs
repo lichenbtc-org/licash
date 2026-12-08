@@ -3478,7 +3478,7 @@ mod tests {
             .unwrap();
         let weigh = |name: &str, fee: bool| {
             let p = crate::dispute::presign(&set, name).unwrap();
-            let tx = p.finish(vec![], &vec![0; 64], &vec![0; 64]);
+            let tx = p.finish(vec![], &[0; 64], &[0; 64]);
             match fee {
                 true => crate::dispute::add_fee(
                     tx,
