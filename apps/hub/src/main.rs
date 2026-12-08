@@ -1038,8 +1038,10 @@ enum Command {
     /// Create the hub: a fresh seed and an empty ledger. Never replaces
     /// either.
     Init {
-        /// The largest denomination, as a power of two.
-        #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(0..=licash_hub::MAX_POW as i64))]
+        /// The largest denomination, as a power of two of sats. Wallets on
+        /// Bitcoin's network take only the standard one, 40, so that every
+        /// hub's notes look alike.
+        #[arg(long, default_value_t = licash::note::STANDARD_MAX_POW, value_parser = clap::value_parser!(u32).range(0..=licash_hub::MAX_POW as i64))]
         max_pow: u32,
     },
     /// Serve the hub's HTTP API until SIGINT or SIGTERM.

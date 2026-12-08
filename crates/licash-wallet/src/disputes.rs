@@ -179,7 +179,20 @@ impl<T: Transport> Wallet<T> {
     /// as a dispute ([`Witness::Proven`]), relayed by `by`, the provider's
     /// URL.
     pub fn witness(&self, hub: &Info, provider: &swaps::Info, by: &str) -> Result<Witness, Error> {
-        let Some(theirs) = provider.hub(&hub.address).and_then(|h| h.pinned.as_ref()) else {
+        let pinned = provider.hub(&hub.address).and_then(|h| h.pinned.as_ref());
+        self.witness_pinned(hub, pinned, by)
+    }
+
+    /// [`Wallet::witness`] of a list of the hub's keysets `pinned` that
+    /// `by` relays, such as the hub's announcement on Nostr (`nostr`):
+    /// none relayed states nothing.
+    pub fn witness_pinned(
+        &self,
+        hub: &Info,
+        pinned: Option<&Pinned>,
+        by: &str,
+    ) -> Result<Witness, Error> {
+        let Some(theirs) = pinned else {
             return Ok(Witness::NotStated);
         };
         let kept = match self.kept_pin(&hub.address)? {

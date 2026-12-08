@@ -206,3 +206,21 @@ fn an_amount_takes_its_fewest_notes_of_every_denomination() {
         }
     }
 }
+
+/// The standard keyset is a hub's of the default largest denomination:
+/// one of another largest, of whatever seed, is not.
+#[test]
+fn the_standard_keyset_is_of_the_standard_largest_denomination() {
+    use licash::note::{is_standard, IssuerKeys, STANDARD_MAX_POW};
+    for seed in [[1; 32], [2; 32]] {
+        let keyset = |max_pow| {
+            IssuerKeys::from_seed(&seed, 0, max_pow)
+                .unwrap()
+                .keyset()
+                .unwrap()
+        };
+        assert!(is_standard(&keyset(STANDARD_MAX_POW)));
+        assert!(!is_standard(&keyset(STANDARD_MAX_POW - 1)));
+        assert!(!is_standard(&keyset(STANDARD_MAX_POW + 1)));
+    }
+}
