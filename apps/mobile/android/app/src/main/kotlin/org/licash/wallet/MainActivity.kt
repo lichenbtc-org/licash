@@ -431,6 +431,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 cashOut = { hub, amount -> screen = Screen.Send(null, hub, s, amount = amount) },
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },
+                                receiveOnchain = { screen = Screen.Receive },
                             ) { screen = s.from }
                             is Screen.Details -> ActivityDetails(
                                 engine,

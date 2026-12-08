@@ -43,13 +43,14 @@ import org.licash.core.HubRoom
 import org.licash.core.HubsFound
 import org.licash.core.Network
 import org.licash.core.NoteOptimization
+import org.licash.core.Rate
 import org.licash.core.contractRoom
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
 import org.licash.wallet.digits
 import org.licash.wallet.feeOf
-import org.licash.wallet.percent
+import org.licash.wallet.rateOf
 import org.licash.wallet.sat
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
@@ -61,8 +62,12 @@ import org.licash.wallet.msatFeeOf
  */
 
 /** What a hub is, said where one is chosen. */
-const val HUB_MEANS = "A hub holds your balance and moves it for you. Up to what you protect, you can take it back " +
-    "onchain without the hub. You can add more hubs later."
+const val HUB_MEANS = "A hub holds your balance and moves it for you. The amount your contract protects there, " +
+    "you can take back onchain without the hub. You can add more hubs later."
+
+/** What a contract at a hub does for an amount, said where a hub is picked to be added. */
+internal const val HUB_PROTECTS = "The amount your contract protects can be taken back onchain without the hub. " +
+    "The rest rests on the hub's word."
 
 /** A hub in a line under its name: its fee on a payment, and what else it does. */
 /**
@@ -135,16 +140,7 @@ internal fun HubFees(
         }
         // What a payment costs, a section a direction: limits under each.
         Group("Paying") {
-            Entry("In Licash", value = paying(hub), tag = "fee-pay")
-        }
-        hub.deposits?.let { range ->
-            Group("Receiving") {
-                Entry(
-                    "Onchain",
-                    value = hub.depositFee?.let { charge(it) } ?: "Yes",
-                    sub = between(range.min, range.max),
-                )
-            }
+            Entry("In Licash", value = payingExact(hub), tag = "fee-pay")
         }
         hub.contracts?.let {
             Group("Contracts") {
@@ -160,7 +156,7 @@ internal fun HubFees(
                     Divider()
                     Entry("Reserve, stays yours", value = sat(range.reserve), tag = "protection-reserve")
                     Divider()
-                    Entry("Covers", value = between(range.minCap, range.maxCap), tag = "protection-cap")
+                    Entry("Protected amount", value = between(range.minCap, range.maxCap), tag = "protection-cap")
                     Divider()
                     Entry(
                         "For",
@@ -170,7 +166,7 @@ internal fun HubFees(
                 } else {
                     Entry("Price", value = feeOf(it.price, it.cap))
                     Divider()
-                    Entry("Covers up to", value = sat(it.cap), tag = "protection-cap")
+                    Entry("Protected amount", value = "Up to ${sat(it.cap)}", tag = "protection-cap")
                     Divider()
                     Entry("For", value = span(it.blocks.toLong(), blockSecs))
                 }
@@ -178,20 +174,15 @@ internal fun HubFees(
                 // hubs since they chose them.
                 it.exitBlocks?.let { exit ->
                     Divider()
-                    Entry(
-                        "If it goes silent",
-                        sub = "Your money is back onchain within",
-                        value = span(exit.toLong(), blockSecs),
-                        tag = "protection-exit",
-                    )
+                    Entry("If it goes silent", value = "Onchain within ${span(exit.toLong(), blockSecs)}", tag = "protection-exit")
                 }
             }
         }
         if (full) {
             Group("Held payments") {
-                Entry("Holding one", value = charge(hub.lockFee))
+                Entry("Holding one", value = chargeExact(hub.lockFee))
                 Divider()
-                Entry("Refunding one", value = charge(hub.refundFee))
+                Entry("Refunding one", value = chargeExact(hub.refundFee))
             }
         }
         optimize?.let { action ->
@@ -245,8 +236,27 @@ internal fun OptimizeNotes(engine: Engine, hub: Hub, dismiss: () -> Unit) {
 
 /** A hub's interest by the year, on its own part of the cover, then on hers if it charges any. */
 internal fun interestOf(range: ContractRange): String =
-    "${percent(range.ppmYear.toULong())} a year" +
-        if (range.ppmYearFunded == 0u) "" else ", ${percent(range.ppmYearFunded.toULong())} on yours"
+    "${rateOf(range.ppmYear.toULong())} a year" +
+        if (range.ppmYearFunded == 0u) "" else ", ${rateOf(range.ppmYearFunded.toULong())} on yours"
+
+/**
+ * [charge] for the Fees and limits sheet, which alone says ppm: where a
+ * percent cannot be read (below 0.01%) the rate is `3 ppm`, as [rateOf].
+ */
+internal fun chargeExact(rate: Rate): String = when {
+    rate.baseMsat == 0uL && rate.ppm == 0uL -> "None"
+    rate.ppm == 0uL -> msat(rate.baseMsat)
+    rate.baseMsat == 0uL -> rateOf(rate.ppm)
+    else -> "${msat(rate.baseMsat)} + ${rateOf(rate.ppm)}"
+}
+
+/** [paying] for the Fees and limits sheet: [chargeExact], then what each note made costs. */
+internal fun payingExact(hub: Hub): String {
+    val rate = Rate(hub.feeBaseMsat, hub.feePpm)
+    if (hub.feeOutputMsat == 0uL) return chargeExact(rate)
+    val each = "${msat(hub.feeOutputMsat)} a note"
+    return if (rate.baseMsat == 0uL && rate.ppm == 0uL) each else "${chargeExact(rate)} + $each"
+}
 
 /** From `min` to `max`, in sat: a range a hub takes. */
 private fun between(min: ULong, max: ULong): String = "${digits(min)} to ${sat(max)}"
@@ -360,7 +370,7 @@ internal fun FoundHubs(engine: Engine, ui: Ui, auto: Boolean) {
             )
             Line("Paying", paying(f.hub))
             noRoom(f.hub)?.let { Problem(it) }
-            Say("Up to what you protect, your balance here can be taken back onchain without the hub. Above it, it rests on the hub's word.")
+            Say(HUB_PROTECTS)
             // Stays here while it is added, which asks the hub a few times:
             // closed once it is, or why not said under the button.
             BigButton(
