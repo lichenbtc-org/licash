@@ -188,6 +188,10 @@ pub fn close_with_deposits(
 /// output's proof is verified at the context of the hash ([`Hub::lock_own`]),
 /// so a proof of another context, or one that does not open the commitment
 /// at the amount the contract's terms name, is declined and nothing issued.
+/// A contract's notes issue once: an ask under another preimage after
+/// they did is declined too, as the ledger refuses an output it issued
+/// already ([`licash_hub::Refusal::Reissued`]), so no record of contracts
+/// is kept here.
 pub fn issue_funded(
     hub: &Hub,
     issue: &licash_contracts::hub::FundedIssue,
@@ -202,9 +206,12 @@ pub fn issue_funded(
             let locked = hub.lock_own(&issue.keyset, issue.ephemeral, issue.outputs.clone(), terms);
             match locked {
                 Ok(lock) => lock,
-                Err(e @ (Error::Invalid(_) | Error::Refused(licash_hub::Refusal::Exists))) => {
-                    return Err(licash_contracts::hub::Declined(e.to_string()).into())
-                }
+                Err(
+                    e @ (Error::Invalid(_)
+                    | Error::Refused(
+                        licash_hub::Refusal::Exists | licash_hub::Refusal::Reissued,
+                    )),
+                ) => return Err(licash_contracts::hub::Declined(e.to_string()).into()),
                 Err(e) => return Err(e.into()),
             }
         }
