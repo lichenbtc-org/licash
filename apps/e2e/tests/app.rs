@@ -551,7 +551,7 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     ensure!(request["tag"] == "payRequest", "{request}");
     let callback = request["callback"].as_str().context("a callback")?;
     // Enough that the provider's fee on it covers the hub's on the notes
-    // it spends, 100 ppm of those notes, however large: else it declines.
+    // it spends, a flat fee however large: else it declines.
     let donated = 10_000;
     let invoice = eco
         .get_json(&format!("{callback}?amount={}", donated * 1_000))
@@ -568,8 +568,8 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.home(60).await?;
     let donated = Msat::sats(donated);
     let gets = donated - terms.fee.due(donated);
-    // Resuming can also charge a note optimization fee. Check the
-    // donation itself in Activity, where it is separate from that fee.
+    // Resuming can also charge a note refresh fee. Check the donation
+    // itself in Activity, where it is separate from that fee.
     until(
         "the balance to increase after the donation",
         120,
@@ -712,7 +712,7 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let bob = eco.wallet("bob")?;
     bob.add_hub(hub).await?;
     let bobs = bob.payment_code(&[hub.to_owned()])?;
-    // Check refusals before later payments build up enough notes to optimize.
+    // Check refusals before later payments.
     refused(eco, phone, &bobs).await?;
 
     // Paid at its silent payment address: found and moved in too.
@@ -1687,47 +1687,10 @@ async fn toured(phone: &Phone, offered: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The notes at its hub made few now, by hand, as the hub's page offers in
-/// advanced mode: the wallet does it by itself once they have rested, and
-/// then rests again for hours. A backup made between would not know the new
-/// notes, and the old ones are spent (docs/wallet-cli.md: keep backups
-/// current). Nothing to do if none is offered.
-async fn optimized(phone: &Phone) -> anyhow::Result<()> {
-    phone.launch().await?;
-    phone.tap("Settings").await?;
-    phone.tap_id("hubs").await?;
-    phone.tap_id("hub").await?;
-    let optimize = phone.scroll_to_id("optimize-notes").await?;
-    phone.tap_view(&optimize).await?;
-    let offered = until("the optimization offered or not", 30, || async {
-        let views = phone.views().await?;
-        if views.iter().any(|v| v.id == "confirm-optimize") {
-            return Ok(Some(true));
-        }
-        let none = views
-            .iter()
-            .any(|v| v.text.starts_with("No optimization is available"));
-        Ok(none.then_some(false))
-    })
-    .await?;
-    if offered {
-        // Its words in sight, not only its tag: the button, cut off at the
-        // bottom, has the center of its bounds on the navigation bar, and
-        // a tap there goes Home. Its words are those of the text in it.
-        let confirm = phone.scroll_to_text("Optimize for").await?;
-        phone.tap_view(&confirm).await?;
-        phone
-            .wait("Optimized. Its fee is recorded in History.", 60)
-            .await?;
-    }
-    Ok(())
-}
-
 /// Backed up from Settings, deleted and brought back from the first
 /// screen: from its backup file, all it held; from its 24 words, its keys,
 /// the same silent payment address.
 async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> {
-    optimized(phone).await?;
     phone.launch().await?;
     let held = phone.balance().await?;
     phone.tap("Settings").await?;
@@ -2523,7 +2486,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{after} held, {before} before, a coin of {coin} funding {funded}, {RESERVE} reserved"
     );
     eprintln!("{after} held, {protected} protected, {now} on credit");
-    // A claim names so many notes at most, 32 or more: the smallest past
+    // A claim names so many notes at most, `MAX_ITEMS` (64): the smallest past
     // them are on credit, which the many payments before, and her part's
     // notes, leave a few of, unless the wallet made its notes few first,
     // by itself once they rested. Nearly all of it is protected, then.
@@ -2618,7 +2581,7 @@ async fn hub_down(
 ) -> anyhow::Result<()> {
     let held = phone.balance().await?;
     let fee = (eco.info(eco.hub(1)).await?.fees.spending())
-        .at_most(Msat::sats(held))
+        .due(2)
         .sat_ceil();
     let mut asking = bobs.clone();
     asking.amount = Some(Msat::sats(1_000));
@@ -2651,7 +2614,7 @@ async fn hub_down(
         collected(bob, 180).await? == Msat::sats(1_000),
         "Bob got other than 1000"
     );
-    // Resuming can also charge a note optimization fee, a few sat.
+    // Resuming can also charge a note refresh fee, a few sat.
     let spent = until("the payment done", 60, || async {
         let spent = held - phone.balance().await?;
         Ok((1_000..=1_000 + fee + NOTES_UPKEEP)
