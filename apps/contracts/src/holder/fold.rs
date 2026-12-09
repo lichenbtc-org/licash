@@ -191,7 +191,7 @@ async fn close_once<T: Transport, C: Chain>(
     // Her claim: her notes there, taken now or by a close before. None if
     // she holds none: the fold then pays her reserve back, and no more (from
     // the slim graph on she has none, and the fold pays her nothing).
-    let claim = recovery::fold_claim(wallet, chain, wallet_file, id).await?;
+    let mut claim = recovery::fold_claim(wallet, chain, wallet_file, id).await?;
     if claim.as_ref().is_some_and(|c| c.fresh) {
         // Her notes back before she is told why not: nothing is spent.
         let why = if near_end {
@@ -209,19 +209,50 @@ async fn close_once<T: Transport, C: Chain>(
         }
     }
 
-    let o = holder.signed()?;
-    let key = HolderKeys::derive(&secrets.seed, &o.base.parts().nonce)
-        .party
-        .payment;
+    let fresh = claim.as_ref().is_some_and(|c| c.fresh);
+    // A claim too small for an output of hers, in a contract with no reserve
+    // of hers to join it, cannot be paid on Bitcoin: the fold goes without
+    // it, and her notes, given back, stay hers at the hub as they were.
+    if let Some(c) = claim.as_ref().filter(|_| fresh) {
+        let o = holder.signed()?;
+        let sats = Amount::from_sat(u64::from(c.amount) * o.base.parts().graph.unit_sats);
+        if let Some(dust) = unpayable(&o.babe, sats) {
+            tracing::warn!(
+                id = %crate::hex_id(id), claimed = %sats, %dust,
+                "her claim is below the dust limit, which no fold pays on Bitcoin: \
+                 folded without it, her notes stay hers as notes at the hub"
+            );
+            recovery::give_up(wallet, wallet_file, id)?;
+            claim = None;
+        }
+    }
+    let fresh = claim.as_ref().is_some_and(|c| c.fresh);
+    let before_the_offer = || -> Result<_> {
+        let o = holder.signed()?;
+        let key = HolderKeys::derive(&secrets.seed, &o.base.parts().nonce)
+            .party
+            .payment;
+        let paid = claim.as_ref().map_or(Amount::ZERO, |c| {
+            Amount::from_sat(u64::from(c.amount) * o.base.parts().graph.unit_sats)
+        });
+        // Her nonce, of the key both sign with: neither the fee nor the claim
+        // changes it.
+        let (sec, mine) = crate::fold(&o.babe, &o.funding, paid, Amount::ZERO)?.nonce(&key, id)?;
+        Ok((o, key, paid, sec, mine))
+    };
+    let (o, key, paid, sec, mine) = match before_the_offer() {
+        Ok(ready) => ready,
+        Err(e) => {
+            if fresh {
+                let _ = recovery::give_up(wallet, wallet_file, id);
+            }
+            return Err(e);
+        }
+    };
     let hub = contract.hub.trim_end_matches('/');
     let url = |route: &str| format!("{hub}{}", route.replace("{id}", &crate::hex_id(id)));
-    let paid = claim.as_ref().map_or(Amount::ZERO, |c| {
-        Amount::from_sat(u64::from(c.amount) * o.base.parts().graph.unit_sats)
-    });
 
-    // Her nonce, of the key both sign with: neither the fee nor the claim
-    // changes it. Nothing irrevocable happens before the hub has offered.
-    let (sec, mine) = crate::fold(&o.babe, &o.funding, paid, Amount::ZERO)?.nonce(&key, id)?;
+    // Nothing irrevocable happens before the hub has offered.
     // Signed with the same key, so the hub offers the fold to her alone.
     let signed = |route: &str, mut body: Vec<u8>| {
         let digest = crate::fold_ask_digest(id, route, &body);
@@ -316,6 +347,16 @@ async fn close_once<T: Transport, C: Chain>(
     Ok(txid)
 }
 
+/// The dust limit, if a fold of a contract (its `babe`) paying `claim` could not carry
+/// it: with her reserve (none from the slim graph on) it is more than
+/// nothing and below dust, which Lichen's fold refuses ("for Alice is dust").
+/// Before the slim graph her reserve is above dust, so none is.
+fn unpayable(babe: &licash_contract::graph::HubProves, claim: Amount) -> Option<Amount> {
+    let core = babe.core();
+    let hers = claim + core.terms.reserve_alice;
+    (hers > Amount::ZERO && hers < core.params.dust).then_some(core.params.dust)
+}
+
 /// POST `body` to `url` at `hub`: its answer.
 pub(super) async fn post<T: Transport>(
     wallet: &Wallet<T>,
@@ -328,5 +369,52 @@ pub(super) async fn post<T: Transport>(
     match response.status {
         200 => Ok(response.body),
         status => Err(failed(hub, status, &response.body)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use licash_contract::opening::{Context, Hub, Trust};
+
+    fn contract(saved: &crate::testing::Opened) -> licash_contract::opening::HubOpening {
+        let ctx = Context {
+            tip: 0,
+            trust: Trust::mock(),
+        };
+        Hub::load(&saved.hub, &ctx).unwrap().signed().unwrap()
+    }
+
+    /// With no reserve of hers (the slim graph), a claim of less than dust
+    /// cannot be an output of the fold, which Lichen refuses: it is the one
+    /// the holder folds without. Dust itself, and nothing, are folded as asked.
+    #[test]
+    fn a_claim_below_dust_is_unpayable_without_a_reserve_and_dust_itself_is_not() {
+        let o = contract(crate::testing::opened_slim());
+        let dust = o.babe.core().params.dust;
+        assert_eq!(o.babe.core().terms.reserve_alice, Amount::ZERO);
+        assert_eq!(dust, Amount::from_sat(330));
+        assert_eq!(unpayable(&o.babe, Amount::ZERO), None);
+        assert_eq!(unpayable(&o.babe, Amount::from_sat(1)), Some(dust));
+        assert_eq!(unpayable(&o.babe, dust - Amount::from_sat(1)), Some(dust));
+        assert_eq!(unpayable(&o.babe, dust), None);
+        // What it decides is what the fold itself refuses.
+        let fold = |b| crate::fold(&o.babe, &o.funding, b, Amount::ZERO);
+        assert!(fold(dust - Amount::from_sat(1)).is_err());
+        let at = fold(dust).unwrap();
+        assert_eq!(at.tx.output.len(), 2);
+        assert_eq!(at.tx.output[0].value, dust);
+    }
+
+    /// Before the slim graph her reserve is hers in the fold whatever her
+    /// claim, above dust: none is unpayable, as it was.
+    #[test]
+    fn no_claim_is_unpayable_with_a_reserve_of_hers() {
+        let o = contract(crate::testing::opened());
+        assert!(o.babe.core().terms.reserve_alice >= o.babe.core().params.dust);
+        for sats in [0, 1, 329, 330, 100_000] {
+            assert_eq!(unpayable(&o.babe, Amount::from_sat(sats)), None, "{sats}");
+            assert!(crate::fold(&o.babe, &o.funding, Amount::from_sat(sats), Amount::ZERO).is_ok());
+        }
     }
 }
