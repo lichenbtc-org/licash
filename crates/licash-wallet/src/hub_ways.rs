@@ -205,7 +205,7 @@ pub fn rank_hubs(hubs: &[(&Info, Option<&HubWays>)], amount: Msat) -> Vec<usize>
             .contracts
             .map_or(Msat::ZERO, |c| Msat::sats(c.range.fee));
         let cost = opening
-            .saturating_add(info.fees.spending().due(amount, 1))
+            .saturating_add(info.fees.spending().due(2))
             .saturating_add(ways.and_then(|w| w.into.fee).unwrap_or(Msat::ZERO))
             .saturating_add(ways.and_then(|w| w.out.fee).unwrap_or(Msat::ZERO));
         (
@@ -225,7 +225,7 @@ pub fn rank_hubs(hubs: &[(&Info, Option<&HubWays>)], amount: Msat) -> Vec<usize>
 #[cfg(test)]
 mod tests {
     use licash::address::OwnerKeys;
-    use licash_api::{ContractRange, Contracts, Fee, Fees};
+    use licash_api::{ContractRange, Contracts, Fee, Fees, SpendFee};
 
     use super::*;
 
@@ -480,12 +480,9 @@ mod tests {
         }
     }
 
-    fn hub(n: u8, ppm: u64, contracts: Option<Contracts>) -> Info {
+    fn hub(n: u8, fee: u64, contracts: Option<Contracts>) -> Info {
         let fees = Fees {
-            spend: Fee {
-                base: Msat::ZERO,
-                ppm,
-            },
+            spend: SpendFee { base: sats(fee) },
             ..Fees::default()
         };
         let mut info = Info::new(&[], address(n), fees, None);
@@ -536,7 +533,7 @@ mod tests {
     #[test]
     fn a_way_in_and_out_comes_before_cost() {
         let cheap = hub(1, 0, None);
-        let dear = hub(2, 5_000, None);
+        let dear = hub(2, 500, None);
         let one_way = ways(way(1, 1, 0), Way::default());
         let both = ways(way(1, 1, 0), way(1, 1, 0));
         let hubs = [(&cheap, Some(&one_way)), (&dear, Some(&both))];
@@ -546,7 +543,7 @@ mod tests {
     #[test]
     fn the_cheaper_round_trip_comes_first() {
         let free = hub(1, 0, None);
-        let paying = hub(2, 2_000, None);
+        let paying = hub(2, 200, None);
         let opening = hub(3, 0, Some(contracts(100, Some(5_000), false)));
         let same = ways(way(1, 1, 0), way(1, 1, 0));
         let hubs = [(&paying, Some(&same)), (&free, Some(&same))];
@@ -591,7 +588,7 @@ mod tests {
 
     #[test]
     fn unknown_ways_keep_the_order_of_room_and_cost() {
-        let paying = hub(1, 3_000, Some(contracts(0, None, false)));
+        let paying = hub(1, 300, Some(contracts(0, None, false)));
         let free = hub(2, 0, Some(contracts(0, None, false)));
         let none = hub(3, 0, None);
         let full = hub(4, 0, Some(contracts(0, None, true)));

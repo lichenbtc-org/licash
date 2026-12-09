@@ -1,22 +1,21 @@
 //! Public metadata checks only. None of these objects is a recovery proof.
+mod common;
+
 use k256::Scalar;
 use licash::Msat;
 use licash::{
     authorization::{Authorization, SignedProposal},
     chain::ActivationRef,
     claim::{ActivationRecord, Branch, Context, Item, Parts, Source, UnsignedClaim},
-    crypto::{self, Point, ScalarBytes},
+    crypto::{self, ScalarBytes},
     hold::{self, Envelope},
-    note::Evidence,
-    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Message, Note},
+    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Message},
     source::{self, Certificate},
     spend::{ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms},
 };
 use sha2::{Digest, Sha256};
 
-fn point(value: u64) -> Point {
-    Point::from_projective(&crypto::generator_mul(&Scalar::from(value)))
-}
+use common::point;
 fn derive(index: u32) -> Derivation {
     Derivation::derive(
         Msat::sats(4),
@@ -35,13 +34,20 @@ fn context() -> Context {
     }
 }
 fn canonical(mut messages: Vec<Message>) -> Vec<Message> {
-    messages.sort_by_key(|m| m.identifier().unwrap());
+    messages.sort();
     messages
+}
+fn settled_item(d: &Derivation) -> Item {
+    Item::Settled {
+        message: d.message().clone(),
+        amount: d.amount(),
+        blinding: d.blinding(),
+    }
 }
 fn settled(count: u32) -> Parts {
     let messages: Vec<_> = (0..count).map(|i| derive(i).message().clone()).collect();
     Parts {
-        items: messages.iter().cloned().map(Item::Settled).collect(),
+        items: (0..count).map(|i| settled_item(&derive(i))).collect(),
         sources: vec![],
         activations: vec![],
         authorizations: canonical(messages),
@@ -56,10 +62,11 @@ fn pending(
 ) -> Item {
     Item::Pending {
         message: d.message().clone(),
+        amount: d.amount(),
+        blinding: d.blinding(),
         source,
         branch,
         index,
-        blinding: *d.blinding(),
         preimage,
     }
 }
@@ -73,7 +80,7 @@ fn terms() -> TimedTerms {
     )
     .unwrap()
 }
-fn source_fixture(keys: &IssuerKeys, keyset: &Keyset) -> (SignedProposal, Vec<Note>, Certificate) {
+fn source_fixture(keys: &IssuerKeys, keyset: &Keyset) -> (SignedProposal, Certificate) {
     source_fixture_for_output(keys, keyset, 10, 19)
 }
 fn source_fixture_for_output(
@@ -81,33 +88,22 @@ fn source_fixture_for_output(
     keyset: &Keyset,
     output: u32,
     ephemeral: u64,
-) -> (SignedProposal, Vec<Note>, Certificate) {
+) -> (SignedProposal, Certificate) {
     let d = derive(0);
-    let proof = keys
-        .prove_blinded(Msat::sats(4), d.blinded().unwrap())
-        .unwrap();
-    let input = Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: crypto::dleq_commit(
-                &Scalar::from(71u64),
-                &d.blinded().unwrap().to_projective().unwrap(),
-            ),
-        },
-    )
-    .unwrap();
-    let notes = vec![input];
     let proposal = Proposal::new(
         keyset,
-        &notes,
+        vec![d.message().clone()],
         point(ephemeral),
-        vec![Output::from_derivation(&derive(output)).unwrap()],
-        Some(TimedLock::new(terms(), vec![Output::from_derivation(&derive(11)).unwrap()]).unwrap()),
+        vec![Output::from_derivation(keyset, &derive(output)).unwrap()],
+        Msat::ZERO,
+        Some(
+            TimedLock::new(
+                terms(),
+                vec![Output::from_derivation(keyset, &derive(11)).unwrap()],
+                Msat::ZERO,
+            )
+            .unwrap(),
+        ),
     )
     .unwrap();
     let owner = Scalar::from(17u64)
@@ -116,10 +112,9 @@ fn source_fixture_for_output(
             .tweak
             .to_scalar()
             .unwrap();
-    let signed =
-        SignedProposal::sign(keyset, proposal, &notes, Authorization::Plain, &[owner]).unwrap();
-    let certificate = Certificate::attest(keys, &signed, &notes).unwrap();
-    (signed, notes, certificate)
+    let signed = SignedProposal::sign(keyset, proposal, Authorization::Plain, &[owner]).unwrap();
+    let certificate = Certificate::attest(keys, &signed).unwrap();
+    (signed, certificate)
 }
 fn admitted(cert: Certificate) -> Parts {
     let output = derive(10);
@@ -134,7 +129,7 @@ fn admitted(cert: Certificate) -> Parts {
 
 #[test]
 fn complete_settled_metadata_binds_thirty_two_independent_q_authorizations() {
-    let keys = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keys = IssuerKeys::random().keyset().clone();
     let claim = UnsignedClaim::new(context(), &keys, 128, settled(32), 32).unwrap();
     let root = HoldRoot::from_seed(&[7; 32]).unwrap();
     let mut entries: Vec<_> = (0..32)
@@ -143,7 +138,7 @@ fn complete_settled_metadata_binds_thirty_two_independent_q_authorizations() {
             (d.message().clone(), d.hold_key(&root).unwrap())
         })
         .collect();
-    entries.sort_by_key(|(message, _)| message.identifier().unwrap());
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
     let a = Envelope::sign(claim.hold_context(), &entries, 32).unwrap();
     let b = Envelope::sign(claim.hold_context(), &entries, 32).unwrap();
     assert_ne!(a.to_bytes(), b.to_bytes());
@@ -160,22 +155,24 @@ fn complete_settled_metadata_binds_thirty_two_independent_q_authorizations() {
 
 #[test]
 fn the_e_formula_counts_and_binds_every_item() {
-    let keys = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keys = IssuerKeys::random().keyset().clone();
     let claim = UnsignedClaim::new(context(), &keys, 8, settled(2), 2).unwrap();
     let mut items = 2u32.to_be_bytes().to_vec();
     for item in &claim.parts().items {
         items.push(0);
-        items.extend(item.message().public_fields());
+        items.extend(item.message().to_bytes());
+        items.extend(item.amount().msat().to_be_bytes());
+        items.extend(item.blinding().0);
     }
     let empty = 0u32.to_be_bytes();
     let body = crypto::tagged_hash(
-        "licash/claim-body/v2",
+        "licash/claim-body/v3",
         &[
             &context().base,
             &context().deposit,
             keys.id(),
             &8u32.to_be_bytes(),
-            &crypto::tagged_hash("licash/claim-items/v2", &[&items]),
+            &crypto::tagged_hash("licash/claim-items/v3", &[&items]),
             &crypto::tagged_hash("licash/claim-source-references/v2", &[&empty]),
             &source::metadata_root(&keys, &[]).unwrap(),
             &crypto::tagged_hash("licash/claim-activations/v2", &[&empty]),
@@ -184,13 +181,13 @@ fn the_e_formula_counts_and_binds_every_item() {
     let hold = hold::authorization_root(&claim.parts().authorizations, 2).unwrap();
     assert_eq!(
         claim.digest(),
-        &crypto::tagged_hash("licash/claim/v3", &[&body, &hold])
+        &crypto::tagged_hash("licash/claim/v4", &[&body, &hold])
     );
 }
 
 #[test]
 fn context_amount_item_order_keyset_and_full_messages_change_e() {
-    let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keyset = IssuerKeys::random().keyset().clone();
     let original = UnsignedClaim::new(context(), &keyset, 8, settled(2), 2).unwrap();
     for field in 0..5 {
         let mut ctx = context();
@@ -203,8 +200,11 @@ fn context_amount_item_order_keyset_and_full_messages_change_e() {
             3 => parts.items.reverse(),
             _ => {
                 let old = parts.items[0].message();
-                parts.items[0] =
-                    Item::Settled(Message::new(Msat::sats(4), *old.hold(), *old.owner()).unwrap());
+                parts.items[0] = Item::Settled {
+                    message: Message::new(*old.hold(), *old.owner()).unwrap(),
+                    amount: parts.items[0].amount(),
+                    blinding: *parts.items[0].blinding(),
+                };
                 parts.authorizations =
                     canonical(parts.items.iter().map(|i| i.message().clone()).collect());
             }
@@ -216,7 +216,7 @@ fn context_amount_item_order_keyset_and_full_messages_change_e() {
             original.digest()
         );
     }
-    let other = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let other = IssuerKeys::random().keyset().clone();
     assert_ne!(
         UnsignedClaim::new(context(), &other, 8, settled(2), 2)
             .unwrap()
@@ -227,10 +227,10 @@ fn context_amount_item_order_keyset_and_full_messages_change_e() {
 
 #[test]
 fn certificate_signatures_do_not_enter_e_and_duplicate_metadata_is_canonical() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (signed, notes, a) = source_fixture(&issuer, &keyset);
-    let b = Certificate::attest(&issuer, &signed, &notes).unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (signed, a) = source_fixture(&issuer, &keyset);
+    let b = Certificate::attest(&issuer, &signed).unwrap();
     assert_ne!(a.to_bytes(), b.to_bytes());
     let one = UnsignedClaim::new(context(), &keyset, 4, admitted(a.clone()), 1).unwrap();
     let two = UnsignedClaim::new(context(), &keyset, 4, admitted(b.clone()), 1).unwrap();
@@ -246,9 +246,9 @@ fn certificate_signatures_do_not_enter_e_and_duplicate_metadata_is_canonical() {
 
 #[test]
 fn own_inputs_union_has_an_explicit_budget_not_a_thirty_two_source_input_cap() {
-    let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keyset = IssuerKeys::random().keyset().clone();
     let inputs: Vec<_> = (0..33).map(|i| derive(i).message().clone()).collect();
-    let mut ys: Vec<_> = inputs.iter().map(|m| m.identifier().unwrap()).collect();
+    let mut ys = inputs.clone();
     ys.sort();
     let id = ProposalId::from_bytes([59; 32]);
     let output = derive(100);
@@ -277,18 +277,18 @@ fn own_inputs_union_has_an_explicit_budget_not_a_thirty_two_source_input_cap() {
 
 #[test]
 fn fallbacks_link_existing_settled_inputs_but_add_no_unchallenged_value() {
-    let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keyset = IssuerKeys::random().keyset().clone();
     let id = ProposalId::from_bytes([61; 32]);
     let input = derive(0);
     let output = derive(10);
     let parts = Parts {
         items: vec![
-            Item::Settled(input.message().clone()),
+            settled_item(&input),
             pending(id, Branch::Pay, 0, &output, None),
         ],
         sources: vec![Source::Plain {
             id,
-            inputs: vec![input.message().identifier().unwrap()],
+            inputs: vec![input.message().clone()],
         }],
         activations: vec![],
         authorizations: canonical(vec![input.message().clone(), output.message().clone()]),
@@ -302,9 +302,9 @@ fn fallbacks_link_existing_settled_inputs_but_add_no_unchallenged_value() {
 
 #[test]
 fn conflicting_source_classes_opposite_branches_and_duplicate_positions_fail() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (_, _, cert) = source_fixture(&issuer, &keyset);
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (_, cert) = source_fixture(&issuer, &keyset);
     let id = cert.metadata().source_id();
     let mut conflicting = admitted(cert.clone());
     conflicting.sources.push(Source::OwnInputs {
@@ -330,9 +330,9 @@ fn conflicting_source_classes_opposite_branches_and_duplicate_positions_fail() {
 
 #[test]
 fn activation_references_are_unsigned_metadata_not_verified_immunity() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (_, _, cert) = source_fixture(&issuer, &keyset);
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (_, cert) = source_fixture(&issuer, &keyset);
     let id = cert.metadata().source_id();
     let base = UnsignedClaim::new(context(), &keyset, 4, admitted(cert.clone()), 1).unwrap();
     let record = ActivationRecord {
@@ -368,9 +368,9 @@ fn activation_references_are_unsigned_metadata_not_verified_immunity() {
 
 #[test]
 fn refund_metadata_has_no_holder_clock_gate_or_activation_immunity_marker() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (_, _, cert) = source_fixture(&issuer, &keyset);
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (_, cert) = source_fixture(&issuer, &keyset);
     let id = cert.metadata().source_id();
     let mut parts = admitted(cert);
     let output = derive(11);
@@ -391,13 +391,11 @@ fn refund_metadata_has_no_holder_clock_gate_or_activation_immunity_marker() {
 
 #[test]
 fn a_certified_input_cannot_be_recounted_as_a_separate_claim_item() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (_, _, cert) = source_fixture(&issuer, &keyset);
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (_, cert) = source_fixture(&issuer, &keyset);
     let mut parts = admitted(cert);
-    parts
-        .items
-        .insert(0, Item::Settled(derive(0).message().clone()));
+    parts.items.insert(0, settled_item(&derive(0)));
     // Self-evident in-claim double value is not a stale item left for masks.
     // Neither removing its Q authorization nor supplying it fixes that.
     assert_eq!(
@@ -416,18 +414,18 @@ fn a_certified_input_cannot_be_recounted_as_a_separate_claim_item() {
 
 #[test]
 fn own_input_value_cannot_be_claimed_both_as_input_and_timed_output() {
-    let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keyset = IssuerKeys::random().keyset().clone();
     let id = ProposalId::from_bytes([89; 32]);
     let input = derive(0);
     let output = derive(10);
     let parts = Parts {
         items: vec![
-            Item::Settled(input.message().clone()),
+            settled_item(&input),
             pending(id, Branch::Refund, 0, &output, None),
         ],
         sources: vec![Source::OwnInputs {
             id,
-            inputs: vec![input.message().identifier().unwrap()],
+            inputs: vec![input.message().clone()],
             terms: terms(),
         }],
         activations: vec![],
@@ -441,10 +439,10 @@ fn own_input_value_cannot_be_claimed_both_as_input_and_timed_output() {
 
 #[test]
 fn distinct_timed_sources_with_shared_inputs_are_not_additive() {
-    let issuer = IssuerKeys::random(2).unwrap();
-    let keyset = issuer.keyset().unwrap();
-    let (_, _, a) = source_fixture(&issuer, &keyset);
-    let (_, _, b) = source_fixture_for_output(&issuer, &keyset, 20, 29);
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let (_, a) = source_fixture(&issuer, &keyset);
+    let (_, b) = source_fixture_for_output(&issuer, &keyset, 20, 29);
     assert_ne!(a.metadata().source_id(), b.metadata().source_id());
     for own_a in [false, true] {
         for own_b in [false, true] {
@@ -494,7 +492,7 @@ fn distinct_timed_sources_with_shared_inputs_are_not_additive() {
 
 #[test]
 fn malformed_or_unreferenced_components_and_invalid_amounts_fail_closed() {
-    let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
+    let keyset = IssuerKeys::random().keyset().clone();
     for (amount, parts) in [
         (0, settled(1)),
         (5, settled(1)),
@@ -509,13 +507,13 @@ fn malformed_or_unreferenced_components_and_invalid_amounts_fail_closed() {
     let mut extra = settled(1);
     extra.sources.push(Source::Plain {
         id: ProposalId::from_bytes([83; 32]),
-        inputs: vec![point(17)],
+        inputs: vec![derive(5).message().clone()],
     });
     assert!(UnsignedClaim::new(context(), &keyset, 4, extra, 1).is_err());
     let mut invalid = settled(1);
     invalid.sources.push(Source::Plain {
         id: ProposalId::from_bytes([83; 32]),
-        inputs: vec![Point([0; 33])],
+        inputs: vec![],
     });
     assert!(UnsignedClaim::new(context(), &keyset, 4, invalid, 1).is_err());
     let mut over_cap = context();
@@ -525,15 +523,16 @@ fn malformed_or_unreferenced_components_and_invalid_amounts_fail_closed() {
     let id = ProposalId::from_bytes([97; 32]);
     bad_blinding.items.push(Item::Pending {
         message: derive(10).message().clone(),
+        amount: derive(10).amount(),
+        blinding: ScalarBytes([255; 32]),
         source: id,
         branch: Branch::Pay,
         index: 0,
-        blinding: ScalarBytes([255; 32]),
         preimage: None,
     });
     bad_blinding.sources.push(Source::Plain {
         id,
-        inputs: vec![derive(0).message().identifier().unwrap()],
+        inputs: vec![derive(0).message().clone()],
     });
     bad_blinding
         .authorizations

@@ -11,6 +11,7 @@ use bitcoin::{
 };
 use k256::Scalar;
 use licash::Msat;
+mod common;
 use licash::{
     authorization::{Authorization, PreparedGrant, SignedProposal},
     base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe},
@@ -18,15 +19,14 @@ use licash::{
     claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim},
     crypto::{self, Point},
     hold,
-    note::Evidence as Issuance,
-    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note, MAX_SAT_POW},
+    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
     recovery::{
         self, disclosures, evidence_from_bytes, evidence_to_bytes, ActivationWitness, Evidence,
         Filing, Format, Owed, Publication, SourceWitness, Witness,
     },
     request::Request,
     source::Certificate,
-    spend::{ChainProfile, Output, Proposal, TimedLock, TimedTerms},
+    spend::{ChainProfile, FundedOutput, Output, Proposal, TimedLock, TimedTerms},
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -119,9 +119,9 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
 }
 
 /// Wallet-side derivation: a holder output at (shared, index).
-fn derive(root: u64, hold: &HoldRoot, denom: u64, shared: u8, index: u32) -> Derivation {
+fn derive(root: u64, hold: &HoldRoot, sats: u64, shared: u8, index: u32) -> Derivation {
     Derivation::derive(
-        Msat::sats(denom),
+        Msat::sats(sats),
         point(root),
         hold.public(),
         &[shared; 32],
@@ -137,23 +137,63 @@ fn owner(root: u64, shared: u8, index: u32) -> Scalar {
             .to_scalar()
             .unwrap()
 }
-fn mint(keys: &IssuerKeys, keyset: &Keyset, d: &Derivation) -> Note {
-    let blinded = d.blinded().unwrap();
-    let proof = keys
-        .prove_blinded(d.message().denomination(), blinded)
-        .unwrap();
-    Note::from_parts(
+fn mint(keys: &IssuerKeys, _keyset: &Keyset, d: &Derivation) -> Note {
+    common::mint(keys, d)
+}
+
+/// The one hub every test is of: outputs are commitments under its keyset.
+fn issuer() -> IssuerKeys {
+    static KEYS: std::sync::OnceLock<IssuerKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(IssuerKeys::random).clone()
+}
+fn outd(d: &Derivation) -> Output {
+    Output::from_derivation(issuer().keyset(), d).unwrap()
+}
+/// The funded output of `d`, whose amount it names in the clear.
+fn funded_out(d: &Derivation) -> FundedOutput {
+    FundedOutput::from_opening(issuer().keyset(), d.opening()).unwrap()
+}
+fn settled_item(d: &Derivation) -> Item {
+    Item::Settled {
+        message: d.message().clone(),
+        amount: d.amount(),
+        blinding: d.blinding(),
+    }
+}
+fn proposal(
+    keyset: &Keyset,
+    notes: &[Note],
+    eph: Point,
+    outputs: Vec<Output>,
+    lock: Option<TimedLock>,
+) -> Result<Proposal, licash::Error> {
+    Proposal::new(
         keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, d).unwrap(),
-        Issuance::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: crypto::dleq_commit(&Scalar::from(71u64), &blinded.to_projective().unwrap()),
-        },
+        notes.iter().map(|n| n.message().clone()).collect(),
+        eph,
+        outputs,
+        Msat::ZERO,
+        lock,
     )
-    .unwrap()
+}
+fn sign_with(
+    keyset: &Keyset,
+    proposal: Proposal,
+    _notes: &[Note],
+    authorization: Authorization,
+    owners: &[Scalar],
+) -> Result<SignedProposal, licash::Error> {
+    SignedProposal::sign(keyset, proposal, authorization, owners)
+}
+fn attest(
+    keys: &IssuerKeys,
+    signed: &SignedProposal,
+    _notes: &[Note],
+) -> Result<Certificate, licash::Error> {
+    Certificate::attest(keys, signed)
+}
+fn timed_lock(terms: TimedTerms, refund: Vec<Output>) -> Result<TimedLock, licash::Error> {
+    TimedLock::new(terms, refund, Msat::ZERO)
 }
 
 struct Opened {
@@ -165,9 +205,9 @@ fn open() -> Opened {
     open_with(3)
 }
 
-fn open_with(max_pow: u32) -> Opened {
-    let issuer = IssuerKeys::random(max_pow).unwrap();
-    let base = base(issuer.keyset().unwrap());
+fn open_with(_max_pow: u32) -> Opened {
+    let issuer = issuer();
+    let base = base(issuer.keyset().clone());
     Opened { issuer, base }
 }
 
@@ -207,7 +247,7 @@ fn claim(
     amount: u32,
 ) -> UnsignedClaim {
     let mut authorizations: Vec<_> = authorizations.iter().map(|d| d.message().clone()).collect();
-    authorizations.sort_by_key(|m| m.identifier().unwrap());
+    authorizations.sort();
     let p = o.base.parts();
     UnsignedClaim::new(
         claim::Context {
@@ -236,13 +276,13 @@ fn hold_keys(ds: &[Derivation]) -> Vec<(licash::note::Message, crypto::ScalarByt
 
 fn spend(o: &Opened, notes: &[Note], owners: &[Scalar], to: Vec<Output>) -> SignedProposal {
     let keyset = &o.base.parts().keyset;
-    let proposal = Proposal::new(keyset, notes, point(43), to, None).unwrap();
-    SignedProposal::sign(keyset, proposal, notes, Authorization::Plain, owners).unwrap()
+    let proposal = proposal(keyset, notes, point(43), to, None).unwrap();
+    sign_with(keyset, proposal, notes, Authorization::Plain, owners).unwrap()
 }
 
-fn bob(denom: u64, index: u32) -> Output {
+fn bob(sats: u64, index: u32) -> Output {
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
-    Output::from_derivation(&derive(41, &bob, denom, 29, index)).unwrap()
+    outd(&derive(41, &bob, sats, 29, index))
 }
 
 #[test]
@@ -250,10 +290,7 @@ fn publication_codec_is_strict() {
     let o = open();
     let keyset = o.base.parts().keyset.clone();
     let ds: Vec<_> = (0..3).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let publication = Publication::sign(
         claim(&o, items, vec![], vec![], &ds, 12),
         &hold_keys(&ds),
@@ -416,16 +453,16 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
     let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
     let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
     let pay = derive(SPEND, &hold, 4, 61, 0);
-    let lock = TimedLock::new(terms(), vec![bob(4, 1)]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![bob(4, 1)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&bob_note),
         point(43),
-        vec![Output::from_derivation(&pay).unwrap()],
+        vec![outd(&pay)],
         Some(lock),
     )
     .unwrap();
-    let bob_signed = SignedProposal::sign(
+    let bob_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&bob_note),
@@ -433,24 +470,23 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
         &[owner(41, 29, 0)],
     )
     .unwrap();
-    let cert =
-        Certificate::attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
+    let cert = attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
     let bob_id = bob_signed.proposal().id();
     // The holder locked one of her own notes to Carol and claims its refund.
     let own = derive(SPEND, &hold, 4, 23, 40);
     let own_note = mint(&o.issuer, &keyset, &own);
     let refund = derive(SPEND, &hold, 4, 67, 0);
     let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
-    let lock = TimedLock::new(terms(), vec![Output::from_derivation(&refund).unwrap()]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&own_note),
         point(47),
-        vec![Output::from_derivation(&carol).unwrap()],
+        vec![outd(&carol)],
         Some(lock),
     )
     .unwrap();
-    let own_signed = SignedProposal::sign(
+    let own_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&own_note),
@@ -463,13 +499,14 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
     let settled_note = mint(&o.issuer, &keyset, &settled);
 
     let items = vec![
-        Item::Settled(settled.message().clone()),
+        settled_item(&settled),
         Item::Pending {
             message: pay.message().clone(),
             source: bob_id,
             branch: Branch::Pay,
             index: 0,
-            blinding: *pay.blinding(),
+            amount: pay.amount(),
+            blinding: pay.blinding(),
             preimage: Some(Z),
         },
         Item::Pending {
@@ -477,7 +514,8 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
             source: own_id,
             branch: Branch::Refund,
             index: 0,
-            blinding: *refund.blinding(),
+            amount: refund.amount(),
+            blinding: refund.blinding(),
             preimage: None,
         },
     ];
@@ -485,7 +523,7 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
         Source::Admitted(cert),
         Source::OwnInputs {
             id: own_id,
-            inputs: vec![own_note.message().identifier().unwrap()],
+            inputs: vec![own_note.message().clone()],
             terms: terms(),
         },
     ];
@@ -545,7 +583,6 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
     );
     let shared = Evidence::Spend {
         signed: bob_elsewhere,
-        notes: vec![bob_note],
         unlock: None,
     };
     let counter = |p: &Publication, r: &Request, w: &Witness, e: Evidence| {
@@ -596,9 +633,9 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
 /// owed nothing, whether or not the lock expired.
 #[test]
 fn a_locks_pay_is_owed_only_on_an_activation_anchored_to_its_checkpoint() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let o = Opened {
-        base: base(issuer.keyset().unwrap()),
+        base: base(issuer.keyset().clone()),
         issuer,
     };
     let keyset = o.base.parts().keyset.clone();
@@ -631,15 +668,15 @@ fn a_locks_pay_is_owed_only_on_an_activation_anchored_to_its_checkpoint() {
     let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
     let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
     let pay = derive(SPEND, &hold, 4, 61, 0);
-    let body = Proposal::new(
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&bob_note),
         point(43),
-        vec![Output::from_derivation(&pay).unwrap()],
-        Some(TimedLock::new(terms, vec![bob(4, 1)]).unwrap()),
+        vec![outd(&pay)],
+        Some(timed_lock(terms, vec![bob(4, 1)]).unwrap()),
     )
     .unwrap();
-    let bob_signed = SignedProposal::sign(
+    let bob_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&bob_note),
@@ -647,19 +684,19 @@ fn a_locks_pay_is_owed_only_on_an_activation_anchored_to_its_checkpoint() {
         &[owner(41, 29, 0)],
     )
     .unwrap();
-    let cert =
-        Certificate::attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
+    let cert = attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
     let bob_id = bob_signed.proposal().id();
     let settled = derive(SPEND, &hold, 4, 23, 0);
     let settled_note = mint(&o.issuer, &keyset, &settled);
     let items = vec![
-        Item::Settled(settled.message().clone()),
+        settled_item(&settled),
         Item::Pending {
             message: pay.message().clone(),
             source: bob_id,
             branch: Branch::Pay,
             index: 0,
-            blinding: *pay.blinding(),
+            amount: pay.amount(),
+            blinding: pay.blinding(),
             preimage: Some(Z),
         },
     ];
@@ -756,9 +793,9 @@ fn a_locks_pay_is_owed_only_on_an_activation_anchored_to_its_checkpoint() {
 /// lock's checkpoint is.
 #[test]
 fn a_sparse_chain_judges_an_anchored_activation_as_the_dense_one_and_records_what_it_lacks() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let o = Opened {
-        base: base(issuer.keyset().unwrap()),
+        base: base(issuer.keyset().clone()),
         issuer,
     };
     let keyset = o.base.parts().keyset.clone();
@@ -787,15 +824,15 @@ fn a_sparse_chain_judges_an_anchored_activation_as_the_dense_one_and_records_wha
     let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
     let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
     let pay = derive(SPEND, &hold, 4, 61, 0);
-    let body = Proposal::new(
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&bob_note),
         point(43),
-        vec![Output::from_derivation(&pay).unwrap()],
-        Some(TimedLock::new(terms, vec![bob(4, 1)]).unwrap()),
+        vec![outd(&pay)],
+        Some(timed_lock(terms, vec![bob(4, 1)]).unwrap()),
     )
     .unwrap();
-    let bob_signed = SignedProposal::sign(
+    let bob_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&bob_note),
@@ -803,19 +840,19 @@ fn a_sparse_chain_judges_an_anchored_activation_as_the_dense_one_and_records_wha
         &[owner(41, 29, 0)],
     )
     .unwrap();
-    let cert =
-        Certificate::attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
+    let cert = attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
     let bob_id = bob_signed.proposal().id();
     let settled = derive(SPEND, &hold, 4, 23, 0);
     let settled_note = mint(&o.issuer, &keyset, &settled);
     let items = vec![
-        Item::Settled(settled.message().clone()),
+        settled_item(&settled),
         Item::Pending {
             message: pay.message().clone(),
             source: bob_id,
             branch: Branch::Pay,
             index: 0,
-            blinding: *pay.blinding(),
+            amount: pay.amount(),
+            blinding: pay.blinding(),
             preimage: Some(Z),
         },
     ];
@@ -907,9 +944,9 @@ fn a_sparse_chain_judges_an_anchored_activation_as_the_dense_one_and_records_wha
 /// lock later, both owed. Then, as ever, its preimage voids it.
 #[test]
 fn a_locks_refund_is_owed_only_once_it_expired_at_depth() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let o = Opened {
-        base: base(issuer.keyset().unwrap()),
+        base: base(issuer.keyset().clone()),
         issuer,
     };
     let keyset = o.base.parts().keyset.clone();
@@ -931,16 +968,16 @@ fn a_locks_refund_is_owed_only_once_it_expired_at_depth() {
     let own_note = mint(&o.issuer, &keyset, &own);
     let refund = derive(SPEND, &hold, 4, 67, 0);
     let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
-    let lock = TimedLock::new(terms(), vec![Output::from_derivation(&refund).unwrap()]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&own_note),
         point(47),
-        vec![Output::from_derivation(&carol).unwrap()],
+        vec![outd(&carol)],
         Some(lock),
     )
     .unwrap();
-    let own_signed = SignedProposal::sign(
+    let own_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&own_note),
@@ -952,19 +989,20 @@ fn a_locks_refund_is_owed_only_once_it_expired_at_depth() {
     let settled = derive(SPEND, &hold, 4, 23, 0);
     let settled_note = mint(&o.issuer, &keyset, &settled);
     let items = vec![
-        Item::Settled(settled.message().clone()),
+        settled_item(&settled),
         Item::Pending {
             message: refund.message().clone(),
             source: own_id,
             branch: Branch::Refund,
             index: 0,
-            blinding: *refund.blinding(),
+            amount: refund.amount(),
+            blinding: refund.blinding(),
             preimage: None,
         },
     ];
     let sources = vec![Source::OwnInputs {
         id: own_id,
-        inputs: vec![own_note.message().identifier().unwrap()],
+        inputs: vec![own_note.message().clone()],
         terms: terms(),
     }];
     let signers = [settled.clone(), refund.clone(), own];
@@ -1007,11 +1045,10 @@ fn a_locks_refund_is_owed_only_once_it_expired_at_depth() {
         &o,
         std::slice::from_ref(&own_note),
         &[owner(SPEND, 23, 40)],
-        vec![Output::from_derivation(&carol).unwrap()],
+        vec![outd(&carol)],
     );
     let shared = Evidence::Spend {
         signed: admitted,
-        notes: vec![own_note],
         unlock: None,
     };
     let c = owed(7, &[shared]);
@@ -1050,15 +1087,11 @@ fn withheld() -> Withheld {
         .enumerate()
         .map(|(i, d)| derive(SPEND, &hold, *d, 71, i as u32))
         .collect();
-    let outputs = paid
-        .iter()
-        .chain(&change)
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs = paid.iter().chain(&change).map(outd).collect();
     let notes = std::slice::from_ref(&note);
-    let proposal = Proposal::new(&keyset, notes, point(43), outputs, None).unwrap();
+    let proposal = proposal(&keyset, notes, point(43), outputs, None).unwrap();
     let prepared = PreparedGrant::new(&o.issuer, &proposal).unwrap();
-    let signed = SignedProposal::sign(
+    let signed = sign_with(
         &keyset,
         proposal,
         notes,
@@ -1066,20 +1099,21 @@ fn withheld() -> Withheld {
         &[owner(SPEND, 23, 0)],
     )
     .unwrap();
-    let unlock = prepared.release(&keyset, notes, &signed).unwrap();
+    let unlock = prepared.release(&keyset, &signed).unwrap();
     let id = signed.proposal().id();
-    let mut items = vec![Item::Settled(n.message().clone())];
+    let mut items = vec![settled_item(&n)];
     items.extend(change.iter().enumerate().map(|(i, d)| Item::Pending {
         message: d.message().clone(),
         source: id,
         branch: Branch::Pay,
         index: (paid.len() + i) as u32,
-        blinding: *d.blinding(),
+        amount: d.amount(),
+        blinding: d.blinding(),
         preimage: None,
     }));
     let source = Source::Plain {
         id,
-        inputs: vec![n.message().identifier().unwrap()],
+        inputs: vec![n.message().clone()],
     };
     let held: Vec<_> = std::iter::once(n.clone()).chain(change.clone()).collect();
     let unsigned = claim(&o, items, vec![source], vec![], &held, 128);
@@ -1092,7 +1126,7 @@ fn withheld() -> Withheld {
         notes: vec![note.clone()],
         sources: vec![SourceWitness::Signed {
             signed: signed.clone(),
-            notes: vec![note.clone()],
+            notes: vec![],
         }],
         activations: vec![],
         funded: vec![],
@@ -1120,7 +1154,6 @@ fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
 
     let cite = |unlock| Evidence::Spend {
         signed: w.signed.clone(),
-        notes: vec![w.note.clone()],
         unlock,
     };
     let counter = |e: Evidence| owed(&[e]);
@@ -1132,7 +1165,6 @@ fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
     assert!(SignedProposal::from_parts(
         &keyset,
         w.signed.proposal().clone(),
-        std::slice::from_ref(&w.note),
         Authorization::Plain,
         w.signed.signatures().to_vec(),
     )
@@ -1158,10 +1190,10 @@ fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
     for (index, d) in w.paid.iter().chain(&w.change).enumerate() {
         let note = w
             .signed
-            .open_granted_output(&keyset, std::slice::from_ref(&w.note), index, d, &found)
+            .open_granted_output(&keyset, index, d, &found)
             .unwrap();
         note.verify(&keyset).unwrap();
-        opened += note.message().denomination();
+        opened += note.amount();
     }
     assert_eq!(opened, Msat::sats(128));
     assert!(grant.unlock_in(&[[0; 32]; 32]).is_none());
@@ -1187,7 +1219,6 @@ fn evidence_codec_is_strict() {
     let evidence = vec![
         Evidence::Spend {
             signed: w.signed.clone(),
-            notes: vec![w.note.clone()],
             unlock: Some(w.unlock),
         },
         Evidence::SecondClaim { context, record },
@@ -1198,7 +1229,7 @@ fn evidence_codec_is_strict() {
         Evidence::Expired { source: id },
     ];
     let bytes = evidence_to_bytes(&evidence);
-    let decoded = evidence_from_bytes(&keyset, LIMIT, &bytes).unwrap();
+    let decoded = evidence_from_bytes(&keyset, &bytes).unwrap();
     assert_eq!(evidence_to_bytes(&decoded), bytes);
     let c = decide(
         &w.o,
@@ -1211,17 +1242,14 @@ fn evidence_codec_is_strict() {
     .unwrap();
     assert_eq!((c.mask, c.owed), (1, 78));
     for n in (0..bytes.len()).step_by(7) {
-        assert!(evidence_from_bytes(&keyset, LIMIT, &bytes[..n]).is_err());
+        assert!(evidence_from_bytes(&keyset, &bytes[..n]).is_err());
     }
     let mut trailing = bytes.clone();
     trailing.push(0);
-    assert!(evidence_from_bytes(&keyset, LIMIT, &trailing).is_err());
-    let other = IssuerKeys::random(7).unwrap().keyset().unwrap();
-    assert!(evidence_from_bytes(&other, LIMIT, &bytes).is_err());
-    assert_eq!(
-        evidence_from_bytes(&keyset, LIMIT, &[0; 4]).unwrap().len(),
-        0
-    );
+    assert!(evidence_from_bytes(&keyset, &trailing).is_err());
+    let other = IssuerKeys::random().keyset().clone();
+    assert!(evidence_from_bytes(&other, &bytes).is_err());
+    assert_eq!(evidence_from_bytes(&keyset, &[0; 4]).unwrap().len(), 0);
 }
 
 /// A claim of the refund of an unsubmitted lock carries Q's authorization for
@@ -1237,28 +1265,29 @@ fn second_claim_of_an_input_voids_the_outputs_of_a_lock_of_the_holders_own_notes
     let own_note = mint(&o.issuer, &keyset, &own);
     let refund = derive(SPEND, &hold, 4, 67, 0);
     let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
-    let lock = TimedLock::new(terms(), vec![Output::from_derivation(&refund).unwrap()]).unwrap();
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
     let notes = std::slice::from_ref(&own_note);
-    let outputs = vec![Output::from_derivation(&carol).unwrap()];
-    let body = Proposal::new(&keyset, notes, point(47), outputs, Some(lock)).unwrap();
+    let outputs = vec![outd(&carol)];
+    let body = proposal(&keyset, notes, point(47), outputs, Some(lock)).unwrap();
     let owners = [owner(SPEND, 23, 40)];
-    let signed = SignedProposal::sign(&keyset, body, notes, Authorization::Plain, &owners).unwrap();
+    let signed = sign_with(&keyset, body, notes, Authorization::Plain, &owners).unwrap();
     let id = signed.proposal().id();
     let settled = derive(SPEND, &hold, 4, 23, 0);
     let items = vec![
-        Item::Settled(settled.message().clone()),
+        settled_item(&settled),
         Item::Pending {
             message: refund.message().clone(),
             source: id,
             branch: Branch::Refund,
             index: 0,
-            blinding: *refund.blinding(),
+            amount: refund.amount(),
+            blinding: refund.blinding(),
             preimage: None,
         },
     ];
     let sources = vec![Source::OwnInputs {
         id,
-        inputs: vec![own_note.message().identifier().unwrap()],
+        inputs: vec![own_note.message().clone()],
         terms: terms(),
     }];
     let signers = [settled.clone(), refund.clone(), own.clone()];
@@ -1304,20 +1333,26 @@ fn second_claim_of_an_input_voids_the_outputs_of_a_lock_of_the_holders_own_notes
 }
 
 /// The value left after a counter is capped by the request, whatever the
-/// denominations of the surviving items add up to.
+/// amounts of the surviving items add up to.
 #[test]
-fn surviving_value_beyond_u64_is_capped_at_the_request() {
-    // Three of the largest notes are worth more than a u64 of millisatoshis.
-    let o = open_with(MAX_SAT_POW);
+fn surviving_value_of_the_largest_notes_is_capped_at_the_request() {
+    // Three notes of 2^47 msat are worth far more than the request.
+    let o = open();
     let keyset = o.base.parts().keyset.clone();
     let ds: Vec<_> = (0..3)
-        .map(|i| derive(SPEND, &hold(), 1 << MAX_SAT_POW, 23, i))
+        .map(|i| {
+            Derivation::derive(
+                Msat::from_msat(1 << 47),
+                point(SPEND),
+                hold().public(),
+                &[23; 32],
+                i,
+            )
+            .unwrap()
+        })
         .collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let unsigned = claim(&o, items, vec![], vec![], &ds, 128);
     let p = Publication::sign(unsigned, &hold_keys(&ds), LIMIT).unwrap();
     let request = Request {
@@ -1329,9 +1364,17 @@ fn surviving_value_beyond_u64_is_capped_at_the_request() {
             &o,
             &notes[..1],
             &[owner(SPEND, 23, 0)],
-            vec![bob(1 << MAX_SAT_POW, 0)],
+            vec![outd(
+                &Derivation::derive(
+                    Msat::from_msat(1 << 47),
+                    point(41),
+                    HoldRoot::from_seed(&[9; 32]).unwrap().public(),
+                    &[29; 32],
+                    0,
+                )
+                .unwrap(),
+            )],
         ),
-        notes: notes[..1].to_vec(),
         unlock: None,
     };
     let witness = Witness {
@@ -1360,11 +1403,7 @@ fn a_claim_of_notes_below_a_satoshi_is_owed_their_whole_satoshis() {
         })
         .collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = || -> Vec<_> {
-        ds.iter()
-            .map(|d| Item::Settled(d.message().clone()))
-            .collect()
-    };
+    let items = || -> Vec<_> { ds.iter().map(settled_item).collect() };
     // 2,100 msat: 2 sat may be asked, not 3.
     let p = o.base.parts();
     let context = claim::Context {
@@ -1373,7 +1412,7 @@ fn a_claim_of_notes_below_a_satoshi_is_owed_their_whole_satoshis() {
         cap: p.cap,
     };
     let mut authorizations: Vec<_> = ds.iter().map(|d| d.message().clone()).collect();
-    authorizations.sort_by_key(|m| m.identifier().unwrap());
+    authorizations.sort();
     let parts = || claim::Parts {
         items: items(),
         sources: vec![],
@@ -1401,12 +1440,10 @@ fn a_claim_of_notes_below_a_satoshi_is_owed_their_whole_satoshis() {
             &o,
             &notes[..1],
             &[owner(SPEND, 23, 0)],
-            vec![Output::from_derivation(
+            vec![outd(
                 &Derivation::derive(msat(500), point(41), hold().public(), &[29; 32], 0).unwrap(),
-            )
-            .unwrap()],
+            )],
         ),
-        notes: notes[..1].to_vec(),
         unlock: None,
     };
     let c = decide(&o, &request, &p, &witness, &[spent], None).unwrap();
@@ -1417,19 +1454,17 @@ fn a_claim_of_notes_below_a_satoshi_is_owed_their_whole_satoshis() {
 fn second_claim_signature_cannot_be_assigned_to_a_different_note_with_the_same_q() {
     let o = open();
     let first = derive(SPEND, &hold(), 4, 23, 0);
-    let second = derive(SPEND, &hold(), 8, 23, 0);
-    assert_eq!(first.message().hold(), second.message().hold());
     let unsigned = claim(
         &o,
-        vec![Item::Settled(second.message().clone())],
+        vec![settled_item(&first)],
         vec![],
         vec![],
-        std::slice::from_ref(&second),
-        8,
+        std::slice::from_ref(&first),
+        4,
     );
-    let p = Publication::sign(unsigned, &hold_keys(std::slice::from_ref(&second)), LIMIT).unwrap();
+    let p = Publication::sign(unsigned, &hold_keys(std::slice::from_ref(&first)), LIMIT).unwrap();
     let request = Request {
-        amount: 8,
+        amount: 4,
         claim_digest: *p.claim().digest(),
     };
     let context = hold::Context {
@@ -1438,21 +1473,89 @@ fn second_claim_signature_cannot_be_assigned_to_a_different_note_with_the_same_q
         amount: 4,
         claim_digest: [3; 32],
     };
-    let envelope = hold::Envelope::sign(context, &hold_keys(&[first]), LIMIT).unwrap();
+    let envelope =
+        hold::Envelope::sign(context, &hold_keys(std::slice::from_ref(&first)), LIMIT).unwrap();
     let mut record = envelope.records()[0].clone();
-    record.message = second.message().clone();
+    // Another note of the same Q: its owner key differs.
+    record.message =
+        licash::note::Message::new(point(41).x_only(), *first.message().hold()).unwrap();
     let evidence = Evidence::SecondClaim { context, record };
     let witness = Witness {
-        notes: vec![mint(&o.issuer, &o.base.parts().keyset, &second)],
+        notes: vec![mint(&o.issuer, &o.base.parts().keyset, &first)],
         sources: vec![],
         activations: vec![],
         funded: vec![],
     };
     assert_eq!(
         decide(&o, &request, &p, &witness, &[], None).unwrap().owed,
-        8
+        4
     );
     assert!(decide(&o, &request, &p, &witness, &[evidence], None).is_err());
+}
+
+/// A note is its identity `P ‖ Q`, whatever it is worth: two notes of one
+/// identity and two amounts are one note to a spend and to a second claim,
+/// so that a claim of one is void once the other is spent or claimed
+/// elsewhere.
+#[test]
+fn notes_of_one_identity_and_two_amounts_void_each_other() {
+    let o = open();
+    let small = derive(SPEND, &hold(), 4, 23, 0);
+    let large = derive(SPEND, &hold(), 8, 23, 0);
+    assert_eq!(small.message(), large.message());
+    assert_ne!(small.amount(), large.amount());
+    let ks = o.base.parts().keyset.clone();
+    assert_ne!(small.commitment(&ks), large.commitment(&ks));
+    let unsigned = claim(
+        &o,
+        vec![settled_item(&small)],
+        vec![],
+        vec![],
+        std::slice::from_ref(&small),
+        4,
+    );
+    let p = Publication::sign(unsigned, &hold_keys(std::slice::from_ref(&small)), LIMIT).unwrap();
+    let request = Request {
+        amount: 4,
+        claim_digest: *p.claim().digest(),
+    };
+    let witness = Witness {
+        notes: vec![mint(&o.issuer, &ks, &small)],
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    assert_eq!(
+        decide(&o, &request, &p, &witness, &[], None).unwrap().owed,
+        4
+    );
+    // A spend of the other note retires the claimed one.
+    let spent = Evidence::Spend {
+        signed: spend(
+            &o,
+            &[mint(&o.issuer, &ks, &large)],
+            &[owner(SPEND, 23, 0)],
+            vec![bob(8, 0)],
+        ),
+        unlock: None,
+    };
+    let c = decide(&o, &request, &p, &witness, &[spent], None).unwrap();
+    assert_eq!((c.mask, c.owed), (0b1, 0));
+    // So does a second claim, signed for the other note, whatever it is
+    // worth.
+    let context = hold::Context {
+        base: [1; 32],
+        deposit: [2; 36],
+        amount: 8,
+        claim_digest: [3; 32],
+    };
+    let record = hold::Envelope::sign(context, &hold_keys(std::slice::from_ref(&large)), LIMIT)
+        .unwrap()
+        .records()[0]
+        .clone();
+    let second = Evidence::SecondClaim { context, record };
+    let c = decide(&o, &request, &p, &witness, &[second], None).unwrap();
+    assert_eq!((c.mask, c.owed), (0b1, 0));
 }
 
 /// Input Q authority is required only for OwnInputs. Certified outputs belong
@@ -1467,23 +1570,18 @@ fn input_claim_conflicts_preserve_certified_outputs_but_retire_all_own_outputs()
     let notes: Vec<_> = inputs.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
     let pay: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 61, i)).collect();
     let refund: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 67, i)).collect();
-    let outputs = |ds: &[Derivation]| {
-        ds.iter()
-            .map(|d| Output::from_derivation(d).unwrap())
-            .collect()
-    };
-    let lock = TimedLock::new(terms(), outputs(&refund)).unwrap();
-    let proposal = Proposal::new(&keyset, &notes, point(47), outputs(&pay), Some(lock)).unwrap();
+    let outputs = |ds: &[Derivation]| ds.iter().map(outd).collect();
+    let lock = timed_lock(terms(), outputs(&refund)).unwrap();
+    let proposal = proposal(&keyset, &notes, point(47), outputs(&pay), Some(lock)).unwrap();
     let owners: Vec<_> = (0..2).map(|i| owner(SPEND, 23, i)).collect();
-    let signed =
-        SignedProposal::sign(&keyset, proposal, &notes, Authorization::Plain, &owners).unwrap();
+    let signed = sign_with(&keyset, proposal, &notes, Authorization::Plain, &owners).unwrap();
     let id = signed.proposal().id();
-    let cert = Certificate::attest(&o.issuer, &signed, &notes).unwrap();
+    let cert = attest(&o.issuer, &signed, &notes).unwrap();
     let settled = derive(SPEND, &hold(), 4, 23, 40);
     let (chain, activation) = activated_chain();
     let publish = |branch: Branch, admitted: bool, indices: &[usize]| {
         let ds = if branch == Branch::Pay { &pay } else { &refund };
-        let mut items = vec![Item::Settled(settled.message().clone())];
+        let mut items = vec![settled_item(&settled)];
         let mut signers = vec![settled.clone()];
         for i in indices {
             let d = &ds[*i];
@@ -1492,7 +1590,8 @@ fn input_claim_conflicts_preserve_certified_outputs_but_retire_all_own_outputs()
                 source: id,
                 branch,
                 index: *i as u32,
-                blinding: *d.blinding(),
+                amount: d.amount(),
+                blinding: d.blinding(),
                 preimage: (branch == Branch::Pay).then_some(Z),
             });
             signers.push(d.clone());
@@ -1512,9 +1611,7 @@ fn input_claim_conflicts_preserve_certified_outputs_but_retire_all_own_outputs()
             Source::OwnInputs {
                 id,
                 inputs: {
-                    let mut ys: Vec<_> = (signed.proposal().inputs().iter())
-                        .map(|m| m.identifier().unwrap())
-                        .collect();
+                    let mut ys = signed.proposal().inputs().to_vec();
                     ys.sort_unstable();
                     ys
                 },
@@ -1628,10 +1725,7 @@ fn the_hub_decides_what_a_filed_claim_is_owed() {
         &owners,
         (0..8).map(|i| bob(8, i)).collect(),
     );
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let p = Publication::sign(
         claim(&o, items, vec![], vec![], &ds, 128),
         &hold_keys(&ds),
@@ -1665,7 +1759,6 @@ fn the_hub_decides_what_a_filed_claim_is_owed() {
     // in a counter.
     let spent = Evidence::Spend {
         signed: payment,
-        notes: notes[..16].to_vec(),
         unlock: None,
     };
     let stale = owed(&request, &bytes, std::slice::from_ref(&spent)).unwrap();
@@ -1699,7 +1792,6 @@ fn the_hub_decides_what_a_filed_claim_is_owed() {
             &[owner(SPEND, 23, 40)],
             vec![bob(4, 9)],
         ),
-        notes: vec![unrelated_note],
         unlock: None,
     };
     assert!(owed(&request, &bytes, &[unrelated]).is_err());
@@ -1741,7 +1833,6 @@ fn a_wallet_tests_a_note_against_evidence_as_the_statement_does() {
     );
     let spent = Evidence::Spend {
         signed: payment,
-        notes: notes[..16].to_vec(),
         unlock: None,
     };
     let message = |i: usize| ds[i].message();
@@ -1797,10 +1888,7 @@ fn a_note_is_claimed_in_any_contract_its_hold_key_designates() {
     // Notes of a wallet whose spend root (41) isn't this contract's.
     let ds: Vec<_> = (0..2).map(|i| derive(41, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items: Vec<_> = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items: Vec<_> = ds.iter().map(settled_item).collect();
     let unsigned = claim(&o, items, vec![], vec![], &ds, 8);
     let p = Publication::sign(unsigned.clone(), &hold_keys(&ds), LIMIT).unwrap();
     let request = Request {
@@ -1855,10 +1943,7 @@ fn a_claim_of_notes_of_two_hold_roots_is_owed_them_all() {
         derive(43, &bridge, 4, 31, 0),
     ];
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let keys = vec![
         (ds[0].message().clone(), ds[0].hold_key(&hold()).unwrap()),
         (ds[1].message().clone(), ds[1].hold_key(&hold()).unwrap()),
@@ -1911,10 +1996,7 @@ fn a_claim_of_notes_of_one_time_owners_and_the_main_owner_is_owed_them_all() {
     let ds: Vec<_> = held.iter().map(|(d, _)| d.clone()).collect();
     let keys: Vec<_> = held.iter().map(|(_, key)| key.clone()).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let p = Publication::sign(claim(&o, items, vec![], vec![], &ds, 12), &keys, LIMIT).unwrap();
     let request = Request {
         amount: 12,
@@ -1936,10 +2018,7 @@ fn a_claim_of_notes_of_one_time_owners_and_the_main_owner_is_owed_them_all() {
         (keys[1].0.clone(), held[0].1 .1),
         keys[2].clone(),
     ];
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     assert!(Publication::sign(claim(&o, items, vec![], vec![], &ds, 12), &wrong, LIMIT).is_err());
 }
 
@@ -1950,10 +2029,7 @@ fn fabricated_or_malformed_filings_are_owed_nothing() {
     let (chain, _) = activated_chain();
     let ds: Vec<_> = (0..3).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items: Vec<_> = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items: Vec<_> = ds.iter().map(settled_item).collect();
     let p = Publication::sign(
         claim(&o, items, vec![], vec![], &ds, 12),
         &hold_keys(&ds),
@@ -1987,12 +2063,12 @@ fn fabricated_or_malformed_filings_are_owed_nothing() {
     };
 
     // A note another issuer signed, or the issuer's signature forged.
-    let other = IssuerKeys::random(3).unwrap();
+    let other = IssuerKeys::random();
     let mut fake = notes.clone();
-    fake[1] = mint(&other, &other.keyset().unwrap(), &ds[1]);
+    fake[1] = mint(&other, other.keyset(), &ds[1]);
     nothing(&file(fake).unwrap().to_bytes(Format::Legacy));
-    nothing(&flip(&bytes, &notes[1].signature().0));
-    let borrowed = swap(&bytes, &notes[1].signature().0, &notes[0].signature().0);
+    nothing(&flip(&bytes, &notes[1].issued().u().0));
+    let borrowed = swap(&bytes, &notes[1].issued().u().0, &notes[0].issued().u().0);
     let reason = owed(&borrowed, &[]).unwrap().ineligible.unwrap();
     assert!(!reason.contains("point"), "{reason}");
     nothing(&borrowed);
@@ -2012,7 +2088,6 @@ fn fabricated_or_malformed_filings_are_owed_nothing() {
     // Evidence against an ineligible claim is the Hub's error.
     let spent = Evidence::Spend {
         signed: spend(&o, &notes[..1], &[owner(SPEND, 23, 0)], vec![bob(4, 0)]),
-        notes: notes[..1].to_vec(),
         unlock: None,
     };
     assert_eq!(owed(&bytes, std::slice::from_ref(&spent)).unwrap().owed, 8);
@@ -2029,16 +2104,16 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
     let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
     let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
     let pay = derive(SPEND, &hold, 4, 61, 0);
-    let lock = TimedLock::new(terms(), vec![bob(4, 1)]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![bob(4, 1)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&bob_note),
         point(43),
-        vec![Output::from_derivation(&pay).unwrap()],
+        vec![outd(&pay)],
         Some(lock),
     )
     .unwrap();
-    let bob_signed = SignedProposal::sign(
+    let bob_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&bob_note),
@@ -2046,24 +2121,23 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
         &[owner(41, 29, 0)],
     )
     .unwrap();
-    let cert =
-        Certificate::attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
+    let cert = attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
     let bob_id = bob_signed.proposal().id();
     // The holder locked one of her own notes to Carol and claims its refund.
     let own = derive(SPEND, &hold, 4, 23, 40);
     let own_note = mint(&o.issuer, &keyset, &own);
     let refund = derive(SPEND, &hold, 4, 67, 0);
     let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
-    let lock = TimedLock::new(terms(), vec![Output::from_derivation(&refund).unwrap()]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&own_note),
         point(47),
-        vec![Output::from_derivation(&carol).unwrap()],
+        vec![outd(&carol)],
         Some(lock),
     )
     .unwrap();
-    let own_signed = SignedProposal::sign(
+    let own_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&own_note),
@@ -2077,13 +2151,14 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
 
     let items = |refund_blinding| {
         vec![
-            Item::Settled(settled.message().clone()),
+            settled_item(&settled),
             Item::Pending {
                 message: pay.message().clone(),
                 source: bob_id,
                 branch: Branch::Pay,
                 index: 0,
-                blinding: *pay.blinding(),
+                amount: pay.amount(),
+                blinding: pay.blinding(),
                 preimage: Some(Z),
             },
             Item::Pending {
@@ -2091,6 +2166,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
                 source: own_id,
                 branch: Branch::Refund,
                 index: 0,
+                amount: refund.amount(),
                 blinding: refund_blinding,
                 preimage: None,
             },
@@ -2101,7 +2177,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
             Source::Admitted(cert.clone()),
             Source::OwnInputs {
                 id: own_id,
-                inputs: vec![own_note.message().identifier().unwrap()],
+                inputs: vec![own_note.message().clone()],
                 terms: own_terms,
             },
         ]
@@ -2169,7 +2245,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
     // Activated certified Pay: eligible, and expiry can't void it; the Pay
     // preimage voids the holder's own refund, and is disclosed.
     let activated = file(
-        items(*refund.blinding()),
+        items(refund.blinding()),
         sources(terms()),
         vec![record],
         vec![activation.inclusion.clone()],
@@ -2180,7 +2256,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
     assert_eq!((c.mask, c.owed), (0b100, 8));
     assert_eq!(c.disclosures, disclosures(&[preimage]).unwrap());
     // Without an advertised activation, expiry is no evidence.
-    let plain = file(items(*refund.blinding()), sources(terms()), vec![], vec![]);
+    let plain = file(items(refund.blinding()), sources(terms()), vec![], vec![]);
     assert!(owed(&plain, &[Evidence::Expired { source: bob_id }], &chain).is_err());
 
     // What the holder can get wrong of a pending item leaves the claim owed
@@ -2204,7 +2280,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
     };
     nothing(
         &file(
-            items(*refund.blinding()),
+            items(refund.blinding()),
             sources(terms()),
             vec![elsewhere],
             vec![activation.inclusion.clone()],
@@ -2212,7 +2288,7 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
         &chain,
     );
     nothing(
-        &file(items(*pay.blinding()), sources(terms()), vec![], vec![]),
+        &file(items(pay.blinding()), sources(terms()), vec![], vec![]),
         &chain,
     );
     let cp = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
@@ -2225,19 +2301,19 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
     )
     .unwrap();
     nothing(
-        &file(items(*refund.blinding()), sources(later), vec![], vec![]),
+        &file(items(refund.blinding()), sources(later), vec![], vec![]),
         &chain,
     );
 }
 
 /// A v5 Base of `issuer`'s keyset whose holder funds it with `outputs`.
-fn funded_base(issuer: &IssuerKeys, outputs: &[Output], amount: u32) -> Base {
+fn funded_base(issuer: &IssuerKeys, outputs: &[FundedOutput], amount: u32) -> Base {
     funded_base_at(issuer, outputs, amount, 7)
 }
 
 /// [`funded_base`] of a graph of `id`.
-fn funded_base_at(issuer: &IssuerKeys, outputs: &[Output], amount: u32, id: u32) -> Base {
-    let mut parts = base(issuer.keyset().unwrap()).parts().clone();
+fn funded_base_at(issuer: &IssuerKeys, outputs: &[FundedOutput], amount: u32, id: u32) -> Base {
+    let mut parts = base(issuer.keyset().clone()).parts().clone();
     parts.graph.id = id;
     parts.funded = licash::spend::funded_root(outputs).unwrap();
     parts.graph.deposit_units = amount;
@@ -2249,8 +2325,9 @@ fn funded_items(ds: &[Derivation], indices: &[u32]) -> Vec<Item> {
         .iter()
         .map(|&i| Item::Funded {
             message: ds[i as usize].message().clone(),
+            amount: ds[i as usize].amount(),
             index: i,
-            blinding: *ds[i as usize].blinding(),
+            blinding: ds[i as usize].blinding(),
         })
         .collect()
 }
@@ -2260,12 +2337,9 @@ fn funded_items(ds: &[Derivation], indices: &[u32]) -> Vec<Item> {
 /// only once spent or claimed elsewhere.
 #[test]
 fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let ds: Vec<_> = (0..4).map(|i| derive(SPEND, &hold(), 4, 24, i)).collect();
-    let outputs: Vec<_> = ds
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs: Vec<_> = ds.iter().map(funded_out).collect();
     let o = Opened {
         base: funded_base(&issuer, &outputs, 16),
         issuer,
@@ -2327,7 +2401,6 @@ fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
             &[owner(SPEND, 24, 1)],
             vec![bob(4, 0)],
         ),
-        notes: vec![note],
         unlock: None,
     };
     let after = decide(
@@ -2379,8 +2452,9 @@ fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
     );
     let wrong = vec![Item::Funded {
         message: ds[0].message().clone(),
+        amount: ds[0].amount(),
         index: 1,
-        blinding: *ds[0].blinding(),
+        blinding: ds[0].blinding(),
     }];
     let p_wrong = Publication::sign(
         claim(&o, wrong, vec![], vec![], &ds[..1], 4),
@@ -2405,14 +2479,7 @@ fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
     )
     .is_err());
     let settled = Publication::sign(
-        claim(
-            &o,
-            vec![Item::Settled(ds[2].message().clone())],
-            vec![],
-            vec![],
-            &ds[2..3],
-            4,
-        ),
+        claim(&o, vec![settled_item(&ds[2])], vec![], vec![], &ds[2..3], 4),
         &hold_keys(&ds[2..3]),
         LIMIT,
     )
@@ -2433,15 +2500,16 @@ fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
                 funded_items(&ds, &[0]).remove(0),
                 Item::Funded {
                     message: ds[1].message().clone(),
+                    amount: ds[1].amount(),
                     index: 0,
-                    blinding: *ds[1].blinding(),
+                    blinding: ds[1].blinding(),
                 },
             ],
             sources: vec![],
             activations: vec![],
             authorizations: {
                 let mut m: Vec<_> = ds[..2].iter().map(|d| d.message().clone()).collect();
-                m.sort_by_key(|m| m.identifier().unwrap());
+                m.sort();
                 m
             },
         },
@@ -2456,10 +2524,7 @@ fn v5_owes_her_funded_notes_unless_spent_or_claimed_elsewhere() {
 fn funded_items_under_a_base_of_no_funding_are_owed_nothing() {
     let o = open();
     let ds: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 24, i)).collect();
-    let outputs: Vec<_> = ds
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs: Vec<_> = ds.iter().map(funded_out).collect();
     let p = Publication::sign(
         claim(&o, funded_items(&ds, &[0, 1]), vec![], vec![], &ds, 8),
         &hold_keys(&ds),
@@ -2483,8 +2548,14 @@ fn funded_items_under_a_base_of_no_funding_are_owed_nothing() {
 
 #[test]
 fn a_base_funds_at_most_its_cap_and_something() {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let outputs = vec![bob(4, 0)];
+    let issuer = issuer();
+    let outputs = vec![funded_out(&derive(
+        41,
+        &HoldRoot::from_seed(&[9; 32]).unwrap(),
+        4,
+        29,
+        0,
+    ))];
     let mut parts = funded_base(&issuer, &outputs, 4).parts().clone();
     for (units, funded) in [(0, [1; 32]), (129, [1; 32]), (4, [0; 32])] {
         parts.graph.deposit_units = units;
@@ -2502,12 +2573,9 @@ fn a_base_funds_at_most_its_cap_and_something() {
 #[test]
 fn funded_outputs_worth_other_than_she_funded_are_owed_nothing() {
     let ds: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 24, i)).collect();
-    let outputs: Vec<_> = ds
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs: Vec<_> = ds.iter().map(funded_out).collect();
     for (amount, owed) in [(8, 8), (7, 0), (9, 0)] {
-        let issuer = IssuerKeys::random(3).unwrap();
+        let issuer = issuer();
         let o = Opened {
             base: funded_base(&issuer, &outputs, amount),
             issuer,
@@ -2536,8 +2604,8 @@ fn funded_outputs_worth_other_than_she_funded_are_owed_nothing() {
 // ----- the compact filing -----
 
 fn open_at(id: u32) -> Opened {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let base = base_at(issuer.keyset().unwrap(), id);
+    let issuer = issuer();
+    let base = base_at(issuer.keyset().clone(), id);
     Opened { issuer, base }
 }
 
@@ -2546,10 +2614,7 @@ fn settled(o: &Opened, n: u32) -> (Filing, Request, Vec<Derivation>) {
     let keyset = o.base.parts().keyset.clone();
     let ds: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let p = Publication::sign(
         claim(o, items, vec![], vec![], &ds, 4 * n),
         &hold_keys(&ds),
@@ -2604,10 +2669,10 @@ fn a_compact_filing_is_owed_what_a_legacy_one_is_and_is_smaller() {
     let (l, c) = (owed_of(&legacy, &lr, &lb), owed_of(&compact, &cr, &cb));
     assert_eq!((l.owed, l.ineligible), (28, None));
     assert_eq!((c.owed, c.ineligible), (28, None));
-    // A settled note saves its item's fields repeated as its record (72
-    // of 136, for 66) and its witness's keyset and fields (114): 184 of
-    // 523, to 339.
-    assert_eq!(lb.len() - cb.len(), 7 * 184);
+    // A settled note saves its item's identity repeated as its record (64
+    // of 128, for 66) and its witness's tag, identity, amount and blinding
+    // (114): 176 of 445, to 269.
+    assert_eq!(lb.len() - cb.len(), 7 * 176);
     assert!(cb.starts_with(b"LICASH-F\x11"));
     // It decodes to what it was filed as, and encodes to the same bytes.
     let keyset = compact.base.parts().keyset.clone();
@@ -2682,7 +2747,7 @@ fn the_compact_publication_has_one_encoding() {
         })
         .unwrap();
     let mut full = vec![1];
-    full.extend(message.public_fields());
+    full.extend(message.to_bytes());
     full.extend(&own[0][2..]);
     spelled[0] = full;
     assert!(with(spelled).is_err());
@@ -2737,12 +2802,9 @@ const F_MAGIC_LEN: usize = 9;
 /// magic, the same claim owed.
 #[test]
 fn a_funded_filing_is_compact_under_a_graph_of_the_compact_format() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let ds: Vec<_> = (0..4).map(|i| derive(SPEND, &hold(), 4, 24, i)).collect();
-    let outputs: Vec<_> = ds
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs: Vec<_> = ds.iter().map(funded_out).collect();
     let o = Opened {
         base: funded_base_at(&issuer, &outputs, 16, recovery::COMPACT_FROM),
         issuer,
@@ -2802,10 +2864,7 @@ fn plain(o: &Opened, count: u32) -> Plain {
         .map(|i| derive(SPEND, &hold(), 4, 23, i))
         .collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-    let items = ds
-        .iter()
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = ds.iter().map(settled_item).collect();
     let amount = 4 * count;
     let p = Publication::sign(
         claim(o, items, vec![], vec![], &ds, amount),
@@ -2833,8 +2892,8 @@ fn plain(o: &Opened, count: u32) -> Plain {
 }
 
 fn lean_open() -> Opened {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let base = base_at(issuer.keyset().unwrap(), recovery::LEAN_FROM);
+    let issuer = issuer();
+    let base = base_at(issuer.keyset().clone(), recovery::LEAN_FROM);
     Opened { issuer, base }
 }
 
@@ -2847,7 +2906,7 @@ fn a_lean_claim_all_valid_is_owed_what_the_compact_filing_is() {
     let lean = lean_open();
     let compact = Opened {
         issuer: lean.issuer.clone(),
-        base: base_at(lean.issuer.keyset().unwrap(), recovery::COMPACT_FROM),
+        base: base_at(lean.issuer.keyset().clone(), recovery::COMPACT_FROM),
     };
     assert_eq!(Format::of(&lean.base), Format::Lean);
     assert_eq!(Format::of(&compact.base), Format::Compact);
@@ -2858,7 +2917,6 @@ fn a_lean_claim_all_valid_is_owed_what_the_compact_filing_is() {
         let payment = spend(o, &s.notes[..2], &owners, vec![bob(8, 0)]);
         let spent = Evidence::Spend {
             signed: payment,
-            notes: s.notes[..2].to_vec(),
             unlock: None,
         };
         let filing = Filing::new(s.p.clone(), s.witness.clone()).unwrap();
@@ -2921,8 +2979,8 @@ fn an_invalid_item_of_a_lean_claim_is_worth_nothing_and_the_rest_is_owed() {
     // The second note's proof of issuance forged.
     let tail = s.notes[1].to_compact_bytes();
     let mut bad = tail.clone();
-    // C, the evidence's tag, then its DLEQ's e and s: the last byte of s.
-    bad[33 + 1 + 63] ^= 1;
+    // The context, the index, the issuance's tag and `U`, then a byte of `V′`.
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
     let forged_note = swap(&bytes, &tail, &bad);
     let found = owed(&forged_note, None).unwrap();
     assert_eq!((found.owed, found.invalid, found.mask), (12, 0b10, 0));
@@ -2956,7 +3014,7 @@ fn an_invalid_item_of_a_lean_claim_is_worth_nothing_and_the_rest_is_owed() {
     // Under the compact filing, the same forgery voids the whole claim.
     let compact = Opened {
         issuer: o.issuer.clone(),
-        base: base_at(o.issuer.keyset().unwrap(), recovery::COMPACT_FROM),
+        base: base_at(o.issuer.keyset().clone(), recovery::COMPACT_FROM),
     };
     let s = plain(&compact, 4);
     let bytes = Filing::new(s.p, s.witness.clone())
@@ -2964,7 +3022,7 @@ fn an_invalid_item_of_a_lean_claim_is_worth_nothing_and_the_rest_is_owed() {
         .to_bytes(Format::Compact);
     let tail = s.notes[1].to_compact_bytes();
     let mut bad = tail.clone();
-    bad[33 + 1 + 63] ^= 1;
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
     let forged = swap(&bytes, &tail, &bad);
     let whole = recovery::owed(&compact.base, &s.request, &forged, &[], &chain).unwrap();
     assert_eq!(whole.owed, 0);
@@ -2990,11 +3048,7 @@ fn a_claim_of_the_same_contract_voids_her_notes_only_before_graph_id_12() {
         let keyset = o.base.parts().keyset.clone();
         let ds: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
         let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
-        let items = |ds: &[Derivation]| -> Vec<Item> {
-            ds.iter()
-                .map(|d| Item::Settled(d.message().clone()))
-                .collect()
-        };
+        let items = |ds: &[Derivation]| -> Vec<Item> { ds.iter().map(settled_item).collect() };
         let first = Publication::sign(
             claim(&o, items(&ds[..1]), vec![], vec![], &ds[..1], 4),
             &hold_keys(&ds[..1]),
@@ -3066,19 +3120,17 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
     let bytes = Filing::new(s.p.clone(), s.witness.clone())
         .unwrap()
         .to_bytes(Format::Lean);
-    let ys = |named: &recovery::Named| -> Vec<Point> {
+    let ys = |named: &recovery::Named| -> Vec<licash::note::Message> {
         let held = named.held();
         assert!(held.context() == &named.claim().hold_context());
         for record in held.records() {
             let digest = held.context().signing_digest(&record.message);
             crypto::schnorr_verify(record.message.hold(), &digest, &record.sig).unwrap();
         }
-        (held.records().iter())
-            .map(|r| r.message.identifier().unwrap())
-            .collect()
+        (held.records().iter()).map(|r| r.message.clone()).collect()
     };
-    let all: Vec<Point> = (s.p.envelope().records().iter())
-        .map(|r| r.message.identifier().unwrap())
+    let all: Vec<licash::note::Message> = (s.p.envelope().records().iter())
+        .map(|r| r.message.clone())
         .collect();
 
     // All valid: every note, as the strict decoding names them.
@@ -3096,7 +3148,7 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
     // claim, with every note she signed for, the forged one too.
     let tail = s.notes[1].to_compact_bytes();
     let mut bad = tail.clone();
-    bad[33 + 1 + 63] ^= 1;
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
     let forged_note = swap(&bytes, &tail, &bad);
     assert!(Filing::from_bytes(Format::Lean, &keyset, LIMIT, &forged_note).is_err());
     let found = recovery::owed(&o.base, &s.request, &forged_note, &[], &chain).unwrap();
@@ -3117,9 +3169,8 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
     let forged_hold = flip(&bytes, &sig.sig.0);
     assert!(Filing::from_bytes(Format::Lean, &keyset, LIMIT, &forged_hold).is_err());
     let named = recovery::named(&o.base, &forged_hold).unwrap();
-    let left: Vec<Point> = (all.iter().copied())
-        .filter(|y| y != &unsigned.identifier().unwrap())
-        .collect();
+    let left: Vec<licash::note::Message> =
+        (all.iter()).filter(|y| *y != unsigned).cloned().collect();
     assert_eq!(ys(&named), left);
     assert_eq!(left.len(), 3);
 
@@ -3144,7 +3195,7 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
     // filing to either, and a valid one names all its notes.
     let compact = Opened {
         issuer: o.issuer.clone(),
-        base: base_at(o.issuer.keyset().unwrap(), recovery::COMPACT_FROM),
+        base: base_at(o.issuer.keyset().clone(), recovery::COMPACT_FROM),
     };
     let s = plain(&compact, 4);
     let bytes = Filing::new(s.p.clone(), s.witness.clone())
@@ -3156,7 +3207,7 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
     assert!(recovery::named(&compact.base, &flip(&bytes, sig)).is_err());
     let tail = s.notes[1].to_compact_bytes();
     let mut bad = tail.clone();
-    bad[33 + 1 + 63] ^= 1;
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
     assert!(recovery::named(&compact.base, &swap(&bytes, &tail, &bad)).is_err());
 }
 
@@ -3168,9 +3219,9 @@ fn the_hub_reads_a_lean_filing_of_an_invalid_item_as_its_statement_does() {
 /// claim of it: the note is not paid for twice, nor left hers to spend.
 #[test]
 fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
-    let issuer = IssuerKeys::random(3).unwrap();
+    let issuer = issuer();
     let o = Opened {
-        base: base_at(issuer.keyset().unwrap(), recovery::LEAN_FROM),
+        base: base_at(issuer.keyset().clone(), recovery::LEAN_FROM),
         issuer,
     };
     let keyset = o.base.parts().keyset.clone();
@@ -3181,16 +3232,16 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
     let own_note = mint(&o.issuer, &keyset, &own);
     let refund = derive(SPEND, &hold, 4, 67, 0);
     let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
-    let lock = TimedLock::new(terms(), vec![Output::from_derivation(&refund).unwrap()]).unwrap();
-    let body = Proposal::new(
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
+    let body = proposal(
         &keyset,
         std::slice::from_ref(&own_note),
         point(47),
-        vec![Output::from_derivation(&carol).unwrap()],
+        vec![outd(&carol)],
         Some(lock),
     )
     .unwrap();
-    let own_signed = SignedProposal::sign(
+    let own_signed = sign_with(
         &keyset,
         body,
         std::slice::from_ref(&own_note),
@@ -3206,19 +3257,20 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
     // `refunded`, filed.
     let file = |refunded: &Derivation| {
         let items = vec![
-            Item::Settled(settled.message().clone()),
+            settled_item(&settled),
             Item::Pending {
                 message: refunded.message().clone(),
                 source: own_id,
                 branch: Branch::Refund,
                 index: 0,
-                blinding: *refunded.blinding(),
+                amount: refunded.amount(),
+                blinding: refunded.blinding(),
                 preimage: None,
             },
         ];
         let sources = vec![Source::OwnInputs {
             id: own_id,
-            inputs: vec![own_note.message().identifier().unwrap()],
+            inputs: vec![own_note.message().clone()],
             terms: terms(),
         }];
         let signers = [settled.clone(), refunded.clone(), own.clone()];
@@ -3247,10 +3299,10 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
         amount: 8,
         claim_digest: *p.claim().digest(),
     };
-    let y = own.message().identifier().unwrap();
-    let held = |named: &recovery::Named| -> Vec<Point> {
+    let y = own.message().clone();
+    let held = |named: &recovery::Named| -> Vec<licash::note::Message> {
         (named.held().records().iter())
-            .map(|r| r.message.identifier().unwrap())
+            .map(|r| r.message.clone())
             .collect()
     };
 
@@ -3294,9 +3346,7 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
         base: base_at(keyset.clone(), recovery::OWN_CLAIMS_FROM),
     };
     let twice = [settled.clone(), own.clone()];
-    let items = (twice.iter())
-        .map(|d| Item::Settled(d.message().clone()))
-        .collect();
+    let items = (twice.iter()).map(settled_item).collect();
     let again = Publication::sign(
         claim(&other, items, vec![], vec![], &twice, 8),
         &hold_keys(&twice),
@@ -3313,9 +3363,8 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
         activations: vec![],
         funded: vec![],
     };
-    let cited =
-        recovery::evidence_from_bytes(&keyset, LIMIT, &recovery::evidence_to_bytes(named.locks()))
-            .unwrap();
+    let cited = recovery::evidence_from_bytes(&keyset, &recovery::evidence_to_bytes(named.locks()))
+        .unwrap();
     let whole = decide(&other, &again_request, &again, &again_witness, &[], None).unwrap();
     assert_eq!(whole.owed, 8);
     let less = decide(&other, &again_request, &again, &again_witness, &cited, None).unwrap();
@@ -3357,7 +3406,7 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
     // stand on nothing.
     let tail = own_note.to_compact_bytes();
     let mut bad = tail.clone();
-    bad[33 + 1 + 63] ^= 1;
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
     let unissued = swap(&forged, &tail, &bad);
     assert!(recovery::named(&o.base, &unissued).is_err());
     let none = recovery::owed(&o.base, &request, &unissued, &[], &chain).unwrap();
@@ -3389,38 +3438,36 @@ fn the_largest_spend_a_proposal_may_be_is_evidence_under_every_base() {
         .map(|i| owner(SPEND, 23, i))
         .collect();
     let to = |n: usize| (0..n as u32).map(|i| bob(1, i)).collect::<Vec<_>>();
-    let proposal = Proposal::new(&keyset, &notes, point(43), to(MAX_OUTPUTS), None).unwrap();
-    let prepared = PreparedGrant::new(&o.issuer, &proposal).unwrap();
-    let signed = SignedProposal::sign(
+    let body = proposal(&keyset, &notes, point(43), to(MAX_OUTPUTS), None).unwrap();
+    let prepared = PreparedGrant::new(&o.issuer, &body).unwrap();
+    let signed = sign_with(
         &keyset,
-        proposal,
+        body,
         &notes,
         Authorization::Granted(Box::new(prepared.offer())),
         &owners,
     )
     .unwrap();
     assert!(signed.to_bytes().len() <= recovery::MAX_PUBLICATION_BYTES);
-    let unlock = prepared.release(&keyset, &notes, &signed).unwrap();
+    let unlock = prepared.release(&keyset, &signed).unwrap();
     let evidence = [Evidence::Spend {
         signed,
-        notes: notes.clone(),
         unlock: Some(unlock),
     }];
-    let least = licash::base::MIN_AUTHORIZATIONS as usize;
-    let read = evidence_from_bytes(&keyset, least, &evidence_to_bytes(&evidence)).unwrap();
+    let read = evidence_from_bytes(&keyset, &evidence_to_bytes(&evidence)).unwrap();
     assert_eq!(read.len(), 1);
 
     // One more output, or one more input, is no proposal.
-    assert!(Proposal::new(&keyset, &notes, point(43), to(MAX_OUTPUTS + 1), None).is_err());
+    assert!(proposal(&keyset, &notes, point(43), to(MAX_OUTPUTS + 1), None).is_err());
     let mut more = notes.clone();
     more.push(mint(&o.issuer, &keyset, &derive(SPEND, &hold(), 2, 23, 99)));
-    let balanced: Vec<_> = (0..more.len() as u32).map(|i| bob(2, i)).collect();
-    assert!(Proposal::new(&keyset, &more, point(43), balanced.clone(), None).is_err());
-    assert!(Proposal::new(&keyset, &more[1..], point(43), balanced[1..].to_vec(), None).is_ok());
+    let balanced: Vec<_> = (0..MAX_OUTPUTS as u32).map(|i| bob(2, i)).collect();
+    assert!(proposal(&keyset, &more, point(43), balanced.clone(), None).is_err());
+    assert!(proposal(&keyset, &more[1..], point(43), balanced, None).is_ok());
     // Nor a lock of one more refund output.
-    let refund = TimedLock::new(terms(), to(MAX_OUTPUTS + 1));
+    let refund = timed_lock(terms(), to(MAX_OUTPUTS + 1));
     assert!(refund.is_err());
-    assert!(TimedLock::new(terms(), to(MAX_OUTPUTS)).is_ok());
+    assert!(timed_lock(terms(), to(MAX_OUTPUTS)).is_ok());
 }
 
 /// A spend cited by the signatures of the inputs a claim relies on decides
@@ -3440,7 +3487,7 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
         &o,
         &notes[..2],
         &[owner(SPEND, 23, 0), owner(SPEND, 23, 1)],
-        vec![bob(4, 0), Output::from_derivation(&change).unwrap()],
+        vec![bob(4, 0), outd(&change)],
     );
     let id = paid.proposal().id();
     let strangers: Vec<_> = (0..15).map(|i| derive(SPEND, &hold, 4, 37, i)).collect();
@@ -3458,21 +3505,20 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
         (0..16).map(|i| bob(4, 10 + i)).collect(),
     );
     let items = vec![
-        Item::Settled(a[0].message().clone()),
-        Item::Settled(a[1].message().clone()),
-        Item::Settled(a[2].message().clone()),
+        settled_item(&a[0]),
+        settled_item(&a[1]),
+        settled_item(&a[2]),
         Item::Pending {
             message: change.message().clone(),
             source: id,
             branch: Branch::Pay,
             index: 1,
-            blinding: *change.blinding(),
+            amount: change.amount(),
+            blinding: change.blinding(),
             preimage: None,
         },
     ];
-    let mut inputs: Vec<_> = (notes[..2].iter())
-        .map(|n| n.message().identifier().unwrap())
-        .collect();
+    let mut inputs: Vec<_> = (notes[..2].iter()).map(|n| n.message().clone()).collect();
     inputs.sort_unstable();
     let sources = vec![Source::Plain { id, inputs }];
     let held: Vec<_> = a.iter().cloned().chain([change.clone()]).collect();
@@ -3486,15 +3532,14 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
         notes: notes.clone(),
         sources: vec![SourceWitness::Signed {
             signed: paid.clone(),
-            notes: notes[..2].to_vec(),
+            notes: vec![],
         }],
         activations: vec![],
         funded: vec![],
     };
     let owed = |e: &[Evidence]| decide(&o, &request, &p, &witness, e, None);
-    let whole = |signed: &SignedProposal, notes: &[Note]| Evidence::Spend {
+    let whole = |signed: &SignedProposal, _notes: &[Note]| Evidence::Spend {
         signed: signed.clone(),
-        notes: notes.to_vec(),
         unlock: None,
     };
     let relied = |e: &Evidence| match e {
@@ -3516,8 +3561,9 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
     assert_eq!((by_sig.mask, by_sig.owed), (0b0100, 8));
     assert_eq!((by_whole.mask, by_whole.owed), (by_sig.mask, by_sig.owed));
     let bytes = evidence_to_bytes(std::slice::from_ref(&cited));
-    assert!(bytes.len() * 3 < evidence_to_bytes(std::slice::from_ref(&spent)).len());
-    let read = evidence_from_bytes(&keyset, LIMIT, &bytes).unwrap();
+    // Its other inputs' signatures are not carried.
+    assert!(bytes.len() < evidence_to_bytes(std::slice::from_ref(&spent)).len());
+    let read = evidence_from_bytes(&keyset, &bytes).unwrap();
     assert_eq!(evidence_to_bytes(&read), bytes);
     assert_eq!(owed(&read).unwrap().mask, 0b0100);
 
@@ -3597,7 +3643,6 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
     let owed = |e: &[Evidence]| decide(&w.o, &w.request, &w.publication, &w.witness, e, None);
     let spend = |unlock| Evidence::Spend {
         signed: w.signed.clone(),
-        notes: vec![w.note.clone()],
         unlock,
     };
     let cited = recovery::cite(w.publication.claim(), spend(Some(w.unlock))).unwrap();
@@ -3617,7 +3662,7 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
     assert_eq!(c.disclosures, posted);
     let bytes = evidence_to_bytes(std::slice::from_ref(&cited));
     assert_eq!(
-        evidence_to_bytes(&evidence_from_bytes(&keyset, LIMIT, &bytes).unwrap()),
+        evidence_to_bytes(&evidence_from_bytes(&keyset, &bytes).unwrap()),
         bytes
     );
     // Without its unlock it is no evidence, nor with another, nor as plain.
@@ -3667,75 +3712,443 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
 /// not verified again where it is relied on, only matched to the keyset
 /// and the notes it is relied on with.
 #[test]
-fn notes_read_with_a_spend_are_verified_once_and_still_verified() {
+fn a_spend_read_as_evidence_and_a_note_filed_are_verified_and_still_verified() {
     let w = withheld();
     let keyset = w.o.base.parts().keyset.clone();
     let spend = Evidence::Spend {
         signed: w.signed.clone(),
-        notes: vec![w.note.clone()],
         unlock: Some(w.unlock),
     };
     let bytes = evidence_to_bytes(std::slice::from_ref(&spend));
-    evidence_from_bytes(&keyset, LIMIT, &bytes).unwrap();
-    // Any byte of the note changed so that it is no note of the keyset,
-    // though it decodes, makes the evidence none: as it did when the note
-    // was verified twice.
-    let note = w.note.to_bytes();
-    let at = (0..bytes.len() - note.len())
-        .find(|&i| bytes[i..i + note.len()] == note[..])
+    evidence_from_bytes(&keyset, &bytes).unwrap();
+    // Any byte of the signed spend changed makes the evidence none: its
+    // owners' signatures are checked as it is read.
+    let signed = w.signed.to_bytes();
+    let at = (0..bytes.len() - signed.len())
+        .find(|&i| bytes[i..i + signed.len()] == signed[..])
         .unwrap();
-    let mut forged = None;
-    for i in 0..note.len() {
-        let mut candidate = note.clone();
-        candidate[i] ^= 1;
+    for i in (0..signed.len()).step_by(7) {
         let mut changed = bytes.clone();
-        changed[at..at + note.len()].copy_from_slice(&candidate);
-        if licash::note::Note::from_bytes(&keyset, &candidate).is_err() {
-            assert!(
-                evidence_from_bytes(&keyset, LIMIT, &changed).is_err(),
-                "byte {i}"
-            );
-            if licash::note::Note::peek(&candidate).is_ok() {
-                forged.get_or_insert(candidate);
-            }
-        }
+        changed[at + i] ^= 1;
+        assert!(evidence_from_bytes(&keyset, &changed).is_err(), "byte {i}");
     }
-    let forged = forged.expect("a note that decodes and does not verify");
-    // Relied on, a spend is matched to its keyset and notes.
-    assert_eq!(
-        w.signed
-            .inputs_of(&keyset, std::slice::from_ref(&w.note))
-            .unwrap(),
-        vec![w.note.message().identifier().unwrap()]
-    );
-    let other = IssuerKeys::random(7).unwrap().keyset().unwrap();
-    assert!(w
-        .signed
-        .inputs_of(&other, std::slice::from_ref(&w.note))
-        .is_err());
-    assert!(w.signed.inputs_of(&keyset, &[]).is_err());
-    let stranger = mint(&w.o.issuer, &keyset, &derive(SPEND, &hold(), 128, 23, 1));
-    assert!(w.signed.inputs_of(&keyset, &[stranger]).is_err());
+    // Relied on, a spend is of its keyset, and names the inputs it spent.
+    assert_eq!(w.signed.proposal().inputs(), [w.note.message().clone()]);
+    let other = IssuerKeys::random().keyset().clone();
+    assert!(evidence_from_bytes(&other, &bytes).is_err());
+    assert!(recovery::voids_note(&keyset, w.note.message(), &spend).unwrap());
+    let stranger = derive(SPEND, &hold(), 128, 23, 1);
+    assert!(!recovery::voids_note(&keyset, stranger.message(), &spend).unwrap());
+    assert!(recovery::voids_note(&other, w.note.message(), &spend).is_err());
+
+    // A note filed that is changed so that it is no note of the keyset,
+    // though it decodes, leaves the claim of it owed nothing.
+    let format = Format::of(&w.o.base);
     let filing = Filing::new(w.publication.clone(), w.witness.clone())
         .unwrap()
-        .to_bytes(Format::of(&w.o.base));
+        .to_bytes(format);
     assert_eq!(
         decide(&w.o, &w.request, &w.publication, &w.witness, &[], None)
             .unwrap()
             .owed,
         128
     );
+    let note = if format.compact() {
+        w.note.to_compact_bytes()
+    } else {
+        w.note.to_bytes()
+    };
     let at = (0..filing.len() - note.len())
         .rev()
         .find(|&i| filing[i..i + note.len()] == note[..])
         .unwrap();
-    let mut changed = filing.clone();
-    changed[at..at + note.len()].copy_from_slice(&forged);
     let chain = checkpoint_chain();
-    let read = recovery::owed(&w.o.base, &w.request, &changed, &[], &chain);
-    assert!(
-        read.as_ref().map_or(true, |o| o.owed == 0),
-        "{:?}",
-        read.map(|o| (o.owed, o.mask, o.ineligible))
+    for i in (0..note.len()).step_by(5) {
+        let mut changed = filing.clone();
+        changed[at + i] ^= 1;
+        let read = recovery::owed(&w.o.base, &w.request, &changed, &[], &chain);
+        assert!(
+            read.as_ref().map_or(true, |o| o.owed == 0),
+            "byte {i}: {:?}",
+            read.map(|o| (o.owed, o.mask, o.ineligible))
+        );
+    }
+}
+
+// ----- amounts the statement cannot see -----
+
+/// A refund that commits to more than the lock's inputs held, of a lock the
+/// Hub never saw: the statement sees no input amount in the spend, so what
+/// the refund gives back is capped at what the claim shows of the inputs,
+/// less the branch's fee.
+#[test]
+fn an_unseen_locks_refund_is_owed_at_most_its_inputs_less_its_fee() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    let (chain, _) = activated_chain_at(1);
+    for (fee_sats, owed) in [(0, 16 + 4), (1, 16 + 3), (4, 16), (9, 16)] {
+        // Her own note of 4 sats, locked to Carol, whose refund output
+        // commits to 40.
+        let own = derive(SPEND, &hold, 4, 23, 40);
+        let own_note = mint(&o.issuer, &keyset, &own);
+        let refund = derive(SPEND, &hold, 40, 67, 0);
+        let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
+        let lock = TimedLock::new(terms(), vec![outd(&refund)], Msat::sats(fee_sats)).unwrap();
+        let body = proposal(
+            &keyset,
+            std::slice::from_ref(&own_note),
+            point(47),
+            vec![outd(&carol)],
+            Some(lock),
+        )
+        .unwrap();
+        let own_signed = sign_with(
+            &keyset,
+            body,
+            std::slice::from_ref(&own_note),
+            Authorization::Plain,
+            &[owner(SPEND, 23, 40)],
+        )
+        .unwrap();
+        let own_id = own_signed.proposal().id();
+        let settled = derive(SPEND, &hold, 16, 23, 0);
+        let items = vec![
+            settled_item(&settled),
+            Item::Pending {
+                message: refund.message().clone(),
+                amount: refund.amount(),
+                blinding: refund.blinding(),
+                source: own_id,
+                branch: Branch::Refund,
+                index: 0,
+                preimage: None,
+            },
+        ];
+        let sources = vec![Source::OwnInputs {
+            id: own_id,
+            inputs: vec![own_note.message().clone()],
+            terms: terms(),
+        }];
+        let signers = [settled.clone(), refund.clone(), own];
+        let unsigned = claim(&o, items, sources, vec![], &signers, 56);
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 56,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![mint(&o.issuer, &keyset, &settled)],
+            sources: vec![SourceWitness::Signed {
+                signed: own_signed,
+                notes: vec![own_note],
+            }],
+            activations: vec![],
+            funded: vec![],
+        };
+        // Expired at depth, so its refund counts.
+        let c = decide(&o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!((c.owed, c.ineligible), (owed, None), "fee {fee_sats}");
+    }
+}
+
+/// The same of a Plain source's fallbacks: owed at most the claimed inputs
+/// of the spend, less its fee, when the Hub shows the spend executed.
+#[test]
+fn a_plain_fallback_is_owed_at_most_the_inputs_it_stands_for_less_its_fee() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    // Items: A (4, the spend's input), B (16) and a fallback claimed at 40.
+    let a = derive(SPEND, &hold, 4, 23, 0);
+    let b = derive(SPEND, &hold, 16, 23, 1);
+    let note_a = mint(&o.issuer, &keyset, &a);
+    let note_b = mint(&o.issuer, &keyset, &b);
+    let big = derive(SPEND, &hold, 40, 61, 0);
+    for (fee_sats, owed) in [(0, 4), (1, 3)] {
+        let body = Proposal::new(
+            &keyset,
+            vec![a.message().clone()],
+            point(43),
+            vec![outd(&big)],
+            Msat::sats(fee_sats),
+            None,
+        )
+        .unwrap();
+        let signed =
+            SignedProposal::sign(&keyset, body, Authorization::Plain, &[owner(SPEND, 23, 0)])
+                .unwrap();
+        let id = signed.proposal().id();
+        let items = vec![
+            settled_item(&a),
+            settled_item(&b),
+            Item::Pending {
+                message: big.message().clone(),
+                amount: big.amount(),
+                blinding: big.blinding(),
+                source: id,
+                branch: Branch::Pay,
+                index: 0,
+                preimage: None,
+            },
+        ];
+        let sources = vec![Source::Plain {
+            id,
+            inputs: vec![a.message().clone()],
+        }];
+        let held = [a.clone(), b.clone(), big.clone()];
+        let unsigned = claim(&o, items, sources, vec![], &held, 20);
+        let p = Publication::sign(unsigned, &hold_keys(&held), LIMIT).unwrap();
+        let request = Request {
+            amount: 20,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![note_a.clone(), note_b.clone()],
+            sources: vec![SourceWitness::Signed {
+                signed: signed.clone(),
+                notes: vec![],
+            }],
+            activations: vec![],
+            funded: vec![],
+        };
+        // The Hub shows the spend, which values the fallback and voids A,
+        // and a second claim of B. What stays is the fallback, capped.
+        let context = hold::Context {
+            base: [1; 32],
+            deposit: [2; 36],
+            amount: 16,
+            claim_digest: [3; 32],
+        };
+        let record = hold::Envelope::sign(context, &hold_keys(std::slice::from_ref(&b)), LIMIT)
+            .unwrap()
+            .records()[0]
+            .clone();
+        let evidence = [
+            Evidence::Spend {
+                signed,
+                unlock: None,
+            },
+            Evidence::SecondClaim { context, record },
+        ];
+        let c = decide(&o, &request, &p, &witness, &evidence, None).unwrap();
+        assert_eq!((c.mask, c.owed), (0b011, owed), "fee {fee_sats}");
+    }
+}
+
+/// An output the source does not commit to is no pending item: the item's
+/// recomputed commitment must be the source's, and a claim that says more
+/// or less than the output commits to is owed nothing.
+#[test]
+fn a_pending_item_is_valid_only_for_the_commitment_its_source_holds() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    let (chain, activation) = activated_chain();
+    let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
+    let pay = derive(SPEND, &hold, 4, 61, 0);
+    let body = proposal(
+        &keyset,
+        std::slice::from_ref(&bob_note),
+        point(43),
+        vec![outd(&pay)],
+        Some(timed_lock(terms(), vec![bob(4, 1)]).unwrap()),
+    )
+    .unwrap();
+    let bob_signed = sign_with(
+        &keyset,
+        body,
+        std::slice::from_ref(&bob_note),
+        Authorization::Plain,
+        &[owner(41, 29, 0)],
+    )
+    .unwrap();
+    let cert = attest(&o.issuer, &bob_signed, &[]).unwrap();
+    let bob_id = bob_signed.proposal().id();
+    for (amount, blinding_flip, ok) in [(4, false, true), (5, false, false), (4, true, false)] {
+        let mut blinding = pay.blinding();
+        if blinding_flip {
+            blinding.0[31] ^= 1;
+        }
+        let items = vec![Item::Pending {
+            message: pay.message().clone(),
+            amount: Msat::sats(amount),
+            blinding,
+            source: bob_id,
+            branch: Branch::Pay,
+            index: 0,
+            preimage: Some(Z),
+        }];
+        let signers = [pay.clone()];
+        let record = ActivationRecord {
+            source: bob_id,
+            reference: activation.reference,
+        };
+        let unsigned = claim(
+            &o,
+            items,
+            vec![Source::Admitted(cert.clone())],
+            vec![record],
+            &signers,
+            4,
+        );
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 4,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![],
+            sources: vec![SourceWitness::Certified {
+                proposal: bob_signed.proposal().clone(),
+                signatures: bob_signed.signatures().to_vec(),
+            }],
+            activations: base_activations(vec![activation.inclusion.clone()]),
+            funded: vec![],
+        };
+        let c = decide(&o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!(c.ineligible.is_none(), ok, "{amount} {blinding_flip}");
+        assert_eq!(c.owed, if ok { 4 } else { 0 });
+    }
+}
+
+/// A settled item's issuance verifies in the statement for the commitment
+/// its opening recomputes: a changed amount, blinding or identity fails, as
+/// does a note of another hub.
+#[test]
+fn a_settled_items_issuance_verifies_in_recovery_and_a_tampered_amount_fails() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    let ds: Vec<_> = (0..3).map(|i| derive(SPEND, &hold, 4, 23, i)).collect();
+    let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
+    let items: Vec<_> = ds.iter().map(settled_item).collect();
+    let p = Publication::sign(
+        claim(&o, items.clone(), vec![], vec![], &ds, 12),
+        &hold_keys(&ds),
+        LIMIT,
+    )
+    .unwrap();
+    let request = Request {
+        amount: 12,
+        claim_digest: *p.claim().digest(),
+    };
+    let witness = Witness {
+        notes: notes.clone(),
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    assert_eq!(
+        decide(&o, &request, &p, &witness, &[], None).unwrap().owed,
+        12
     );
+    // The same notes claimed for 1 msat more each: the issuance is of the
+    // commitment of the amount issued.
+    let mut greedy = items.clone();
+    for item in &mut greedy {
+        if let Item::Settled { amount, .. } = item {
+            *amount = Msat::from_msat(amount.msat() + 1);
+        }
+    }
+    let p = Publication::sign(
+        claim(&o, greedy, vec![], vec![], &ds, 12),
+        &hold_keys(&ds),
+        LIMIT,
+    )
+    .unwrap();
+    let filing = Filing::new(
+        p.clone(),
+        Witness {
+            notes: notes.clone(),
+            sources: vec![],
+            activations: vec![],
+            funded: vec![],
+        },
+    );
+    // A witness that is not of the item's amount is no witness of it.
+    assert!(filing.is_err());
+    // Issued to another amount than claimed, the note is no note of the
+    // keyset at the amount claimed.
+    let mut tampered = notes[0].clone();
+    let compact = tampered.to_compact_bytes();
+    tampered = licash::note::Note::from_compact_unverified(
+        tampered.message(),
+        Msat::from_msat(tampered.amount().msat() + 1),
+        tampered.blinding(),
+        &compact,
+    )
+    .unwrap();
+    assert!(tampered.verify(&keyset).is_err());
+}
+
+/// The most a claim of settled notes is: 32 items, each with its hold
+/// record and the witness of a note issued under a grant (an opened seal,
+/// the larger issuance). A statement reads at most
+/// [`recovery::MAX_PUBLICATION_BYTES`] of it.
+#[test]
+fn the_most_a_claim_of_settled_notes_is_fits_the_publication_limit() {
+    use licash::value::{ISSUED_PLAIN_BYTES, ISSUED_SEALED_BYTES};
+    for id in [7, recovery::COMPACT_FROM, recovery::LEAN_FROM] {
+        let o = open_at(id);
+        let (filing, _, _) = settled(&o, 32);
+        let format = Format::of(&o.base);
+        let bytes = filing.to_bytes(format);
+        // Each note's issuance of this fixture is the plain one; a sealed
+        // one is longer by the difference, in a blob of its own.
+        let worst = bytes.len() + 32 * (ISSUED_SEALED_BYTES - ISSUED_PLAIN_BYTES);
+        assert!(
+            worst <= recovery::MAX_PUBLICATION_BYTES,
+            "graph {id}: {worst} bytes"
+        );
+        // A filing's bytes are the limit's: it is no filing past it.
+        let mut long = bytes.clone();
+        long.resize(recovery::MAX_PUBLICATION_BYTES + 1, 0);
+        assert!(Filing::from_bytes(format, &o.base.parts().keyset, LIMIT, &long).is_err());
+    }
+}
+
+/// A funded item is worth the amount its output names in the clear, and
+/// opens the output's commitment at it: an output whose commitment is of
+/// another amount than it names is opened by no item.
+#[test]
+fn a_funded_item_must_say_the_amount_its_output_names() {
+    let ds: Vec<_> = (0..2).map(|i| derive(SPEND, &hold(), 4, 24, i)).collect();
+    let honest: Vec<_> = ds.iter().map(funded_out).collect();
+    // The second output names 5 sats beside the commitment of 4: the
+    // outputs still sum to the 9 she funded, and nothing opens it.
+    let lying = FundedOutput::new(honest[1].commitment(), Msat::sats(5)).unwrap();
+    for (outputs, deposit, owed) in [
+        (honest.clone(), 8, 8),
+        (vec![honest[0], lying], 9, 0),
+        (vec![honest[0], lying], 8, 0),
+    ] {
+        let issuer = issuer();
+        let o = Opened {
+            base: funded_base(&issuer, &outputs, deposit),
+            issuer,
+        };
+        let p = Publication::sign(
+            claim(&o, funded_items(&ds, &[0, 1]), vec![], vec![], &ds, 8),
+            &hold_keys(&ds),
+            LIMIT,
+        )
+        .unwrap();
+        let request = Request {
+            amount: 8,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![],
+            sources: vec![],
+            activations: vec![],
+            funded: outputs,
+        };
+        let decided = decide(&o, &request, &p, &witness, &[], None).unwrap();
+        assert_eq!(
+            (decided.owed, decided.ineligible.is_some()),
+            (owed, owed == 0)
+        );
+    }
 }

@@ -1,42 +1,30 @@
-use k256::Scalar;
-use licash::Msat;
+mod common;
+
+use common::{credential, point};
 use licash::{
-    crypto::{self, Point, ScalarBytes},
-    note::Evidence,
-    note::{Derivation, HoldRoot, Keyset, Message, MintLedger, Note, MAX_SAT_POW, MESSAGE_BYTES},
-    spend::{ChainProfile, Output, Proposal, TimedLock, TimedTerms},
+    crypto::{self, Point},
+    note::{Derivation, HoldRoot, IssuerKeys, MESSAGE_BYTES},
+    spend::{
+        ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms, MAX_INPUTS,
+        MAX_OUTPUTS,
+    },
+    value::{self, Opening},
+    Msat,
 };
 
-const TAG: &[u8] = b"LICASH-SP\x02";
+const TAG: &[u8] = b"LICASH-SP\x03";
 const HEADER: usize = TAG.len() + 32 + 33;
-const OUT_BYTES: usize = 73;
+const OUT_BYTES: usize = 33;
 
-fn point(key: u64) -> Point {
-    Point::from_projective(&crypto::generator_mul(&Scalar::from(key)))
-}
-
-fn derive(denom: u64, index: u32) -> Derivation {
+fn derive(msat: u64, index: u32) -> Derivation {
     Derivation::derive(
-        Msat::sats(denom),
+        Msat::from_msat(msat),
         point(17),
         HoldRoot::from_seed(&[7; 32]).unwrap().public(),
         &[23; 32],
         index,
     )
     .unwrap()
-}
-
-fn mint(ledger: &mut MintLedger, denom: u64, index: u32) -> Note {
-    let output = derive(denom, index);
-    ledger
-        .mint(Msat::sats(denom), output.blinded().unwrap())
-        .unwrap()
-        .open(ledger.keyset(), &output)
-        .unwrap()
-}
-
-fn output(denom: u64, index: u32) -> Output {
-    Output::from_derivation(&derive(denom, index)).unwrap()
 }
 
 fn terms(field: Option<u8>) -> TimedTerms {
@@ -54,104 +42,184 @@ fn terms(field: Option<u8>) -> TimedTerms {
     .unwrap()
 }
 
-fn fixture(locked: bool) -> (MintLedger, Vec<Note>, Proposal) {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    let notes = vec![mint(&mut ledger, 4, 0), mint(&mut ledger, 4, 1)];
-    let lock =
-        locked.then(|| TimedLock::new(terms(None), vec![output(4, 12), output(4, 13)]).unwrap());
+/// Two inputs of 4,000 msat each; payment outputs of 5,000 and 2,900 with a
+/// fee of 100; a lock whose refund outputs are 6,000 and 1,900 with a fee
+/// of 100.
+struct Fixture {
+    keys: IssuerKeys,
+    inputs: Vec<Derivation>,
+    pay: Vec<Derivation>,
+    refund: Vec<Derivation>,
+    proposal: Proposal,
+}
+
+const PAY: [u64; 2] = [5_000, 2_900];
+const REFUND: [u64; 2] = [6_000, 1_900];
+
+fn out(keys: &IssuerKeys, d: &Derivation) -> Output {
+    Output::from_derivation(keys.keyset(), d).unwrap()
+}
+
+fn fixture(locked: bool) -> Fixture {
+    let keys = IssuerKeys::random();
+    let inputs: Vec<_> = (0..2).map(|i| derive(4_000, i)).collect();
+    let pay: Vec<_> = PAY.iter().zip(10..).map(|(v, i)| derive(*v, i)).collect();
+    let refund: Vec<_> = REFUND
+        .iter()
+        .zip(12..)
+        .map(|(v, i)| derive(*v, i))
+        .collect();
+    let lock = locked.then(|| {
+        TimedLock::new(
+            terms(None),
+            refund.iter().map(|d| out(&keys, d)).collect(),
+            Msat::from_msat(100),
+        )
+        .unwrap()
+    });
     let proposal = Proposal::new(
-        ledger.keyset(),
-        &notes,
+        keys.keyset(),
+        inputs.iter().map(|d| d.message().clone()).collect(),
         point(19),
-        vec![output(4, 10), output(4, 11)],
+        pay.iter().map(|d| out(&keys, d)).collect(),
+        Msat::from_msat(100),
         lock,
     )
     .unwrap();
-    (ledger, notes, proposal)
+    Fixture {
+        keys,
+        inputs,
+        pay,
+        refund,
+        proposal,
+    }
+}
+
+impl Fixture {
+    fn notes(&self) -> Vec<value::Note> {
+        self.inputs
+            .iter()
+            .map(|d| credential(&self.keys, d))
+            .collect()
+    }
+    fn openings(&self) -> Vec<Opening> {
+        let refund = self.proposal.lock().is_some().then_some(&self.refund);
+        (self.pay.iter().chain(refund.into_iter().flatten()))
+            .map(|d| d.opening().clone())
+            .collect()
+    }
+    fn witness(&self) -> SpendWitness {
+        SpendWitness::prove(
+            self.keys.keyset(),
+            &self.proposal,
+            &self.notes(),
+            &self.openings(),
+        )
+        .unwrap()
+    }
 }
 
 fn pay_count_offset() -> usize {
     HEADER + 4 + 2 * MESSAGE_BYTES
 }
-fn presence_offset() -> usize {
+fn fee_offset() -> usize {
     pay_count_offset() + 4 + 2 * OUT_BYTES
+}
+fn presence_offset() -> usize {
+    fee_offset() + 8
 }
 
 #[test]
 fn canonical_body_roundtrips_and_identity_hashes_exactly_that_buffer() {
     for locked in [false, true] {
-        let (ledger, notes, proposal) = fixture(locked);
+        let f = fixture(locked);
+        let proposal = &f.proposal;
         let bytes = proposal.commitment_bytes();
         assert_eq!(&bytes[..TAG.len()], TAG);
-        assert_eq!(&bytes[TAG.len()..TAG.len() + 32], ledger.keyset().id());
+        assert_eq!(&bytes[TAG.len()..TAG.len() + 32], f.keys.id());
         assert_eq!(&bytes[HEADER..HEADER + 4], &2u32.to_be_bytes());
         assert_eq!(
             &bytes[HEADER + 4..HEADER + 4 + MESSAGE_BYTES],
-            &notes[0].message().to_bytes()
+            &f.inputs[0].message().to_bytes()
         );
         assert_eq!(
             &bytes[pay_count_offset()..pay_count_offset() + 4],
             &2u32.to_be_bytes()
         );
+        assert_eq!(
+            &bytes[fee_offset()..fee_offset() + 8],
+            &100u64.to_be_bytes()
+        );
         assert_eq!(bytes[presence_offset()], u8::from(locked));
         assert_eq!(
             proposal.id().as_bytes(),
-            &crypto::tagged_hash("licash/source-proposal/v2", &[&bytes])
+            &crypto::tagged_hash("licash/source-proposal/v3", &[&bytes])
         );
         let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
-        assert_eq!(decoded, proposal);
+        assert_eq!(&decoded, proposal);
         assert_eq!(decoded.commitment_bytes(), bytes);
-        assert_eq!(
-            decoded.verify(ledger.keyset(), &notes).unwrap(),
-            notes
-                .iter()
-                .map(|n| n.message().identifier().unwrap())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(decoded.keyset_id(), ledger.keyset().id());
+        assert_eq!(decoded.keyset_id(), f.keys.id());
         assert_eq!(decoded.ephemeral(), point(19));
-        assert_eq!(decoded.outputs()[1].blinded(), output(4, 11).blinded());
+        assert_eq!(decoded.fee(), Msat::from_msat(100));
+        assert_eq!(
+            decoded.outputs()[1].commitment(),
+            f.pay[1].commitment(f.keys.keyset())
+        );
         assert_eq!(format!("{decoded:?}"), "SpendProposal(..)");
+        if locked {
+            assert_eq!(decoded.lock().unwrap().fee(), Msat::from_msat(100));
+            assert_eq!(decoded.branches().len(), 2);
+        }
+    }
+}
+
+/// No amount is in the body: a spend's outputs are as long and as readable
+/// as commitments, whatever they hold.
+#[test]
+fn the_body_holds_no_amount_but_the_fees() {
+    let f = fixture(true);
+    let bytes = f.proposal.commitment_bytes();
+    for amount in PAY.iter().chain(&REFUND).chain(&[4_000]) {
+        let needle = amount.to_be_bytes();
+        assert!(!bytes.windows(8).any(|w| w == needle), "{amount}");
     }
 }
 
 #[test]
 fn input_output_and_refund_order_are_identity_not_sorting_hints() {
-    let (ledger, notes, proposal) = fixture(true);
-    let build = |notes: &[Note], pay, refund| {
+    let f = fixture(true);
+    let keyset = f.keys.keyset();
+    let proposal = &f.proposal;
+    let build = |inputs: Vec<_>, pay, refund| {
         Proposal::new(
-            ledger.keyset(),
-            notes,
+            keyset,
+            inputs,
             point(19),
             pay,
-            Some(TimedLock::new(terms(None), refund).unwrap()),
+            Msat::from_msat(100),
+            Some(TimedLock::new(terms(None), refund, Msat::from_msat(100)).unwrap()),
         )
         .unwrap()
     };
-    let reversed = vec![notes[1].clone(), notes[0].clone()];
+    let lock = proposal.lock().unwrap();
+    let inputs: Vec<_> = proposal.inputs().to_vec();
+    let reversed = vec![inputs[1].clone(), inputs[0].clone()];
     assert_ne!(
         build(
-            &reversed,
+            reversed,
             proposal.outputs().to_vec(),
-            proposal.lock().unwrap().refund().to_vec()
+            lock.refund().to_vec()
         )
         .id(),
         proposal.id()
     );
+    let (p0, p1) = (proposal.outputs()[0], proposal.outputs()[1]);
     assert_ne!(
-        build(
-            &notes,
-            vec![output(4, 11), output(4, 10)],
-            proposal.lock().unwrap().refund().to_vec()
-        )
-        .id(),
+        build(inputs.clone(), vec![p1, p0], lock.refund().to_vec()).id(),
         proposal.id()
     );
-    let swapped = build(
-        &notes,
-        proposal.outputs().to_vec(),
-        vec![output(4, 13), output(4, 12)],
-    );
+    let (r0, r1) = (lock.refund()[0], lock.refund()[1]);
+    let swapped = build(inputs, proposal.outputs().to_vec(), vec![r1, r0]);
     assert_ne!(swapped.id(), proposal.id());
     assert_eq!(
         Proposal::from_commitment_bytes(&swapped.commitment_bytes())
@@ -159,43 +227,44 @@ fn input_output_and_refund_order_are_identity_not_sorting_hints() {
             .lock()
             .unwrap()
             .refund()[0],
-        output(4, 13)
+        r1
     );
-    assert!(proposal.verify(ledger.keyset(), &reversed).is_err());
 }
 
 #[test]
-fn all_timed_terms_and_explicit_lock_presence_change_the_source_id() {
-    let (ledger, notes, proposal) = fixture(true);
-    for field in 0..5 {
-        let lock = TimedLock::new(
-            terms(Some(field)),
-            proposal.lock().unwrap().refund().to_vec(),
-        )
-        .unwrap();
-        let altered = Proposal::new(
-            ledger.keyset(),
-            &notes,
+fn all_timed_terms_fees_and_explicit_lock_presence_change_the_source_id() {
+    let f = fixture(true);
+    let keyset = f.keys.keyset();
+    let proposal = &f.proposal;
+    let refund = proposal.lock().unwrap().refund().to_vec();
+    let build = |lock: Option<TimedLock>, fee: u64| {
+        Proposal::new(
+            keyset,
+            proposal.inputs().to_vec(),
             point(19),
             proposal.outputs().to_vec(),
-            Some(lock),
+            Msat::from_msat(fee),
+            lock,
         )
-        .unwrap();
+        .unwrap()
+    };
+    for field in 0..5 {
+        let lock =
+            TimedLock::new(terms(Some(field)), refund.clone(), Msat::from_msat(100)).unwrap();
+        let altered = build(Some(lock), 100);
         assert_ne!(altered.id(), proposal.id());
         assert_ne!(
             altered.lock().unwrap().terms().root(),
             proposal.lock().unwrap().terms().root()
         );
     }
-    let plain = Proposal::new(
-        ledger.keyset(),
-        &notes,
-        point(19),
-        proposal.outputs().to_vec(),
-        None,
-    )
-    .unwrap();
-    assert_ne!(plain.id(), proposal.id());
+    // Each branch's public fee is in the body.
+    let lock =
+        |fee| Some(TimedLock::new(terms(None), refund.clone(), Msat::from_msat(fee)).unwrap());
+    assert_eq!(build(lock(100), 100).id(), proposal.id());
+    assert_ne!(build(lock(101), 100).id(), proposal.id());
+    assert_ne!(build(lock(100), 101).id(), proposal.id());
+    assert_ne!(build(None, 100).id(), proposal.id());
     let t = terms(None);
     assert_eq!(
         t.root(),
@@ -226,55 +295,47 @@ fn all_timed_terms_and_explicit_lock_presence_change_the_source_id() {
 }
 
 #[test]
-fn output_target_unlink_commitment_and_ephemeral_are_bound() {
-    let (ledger, notes, proposal) = fixture(false);
-    let original = proposal.outputs()[0];
-    for altered in [
-        Output::new(Msat::sats(4), point(53), *original.unlink_commitment()).unwrap(),
-        Output::new(Msat::sats(4), original.blinded(), [59; 32]).unwrap(),
-    ] {
-        let next = Proposal::new(
-            ledger.keyset(),
-            &notes,
-            point(19),
-            vec![altered, proposal.outputs()[1]],
-            None,
-        )
-        .unwrap();
-        assert_ne!(next.id(), proposal.id());
-    }
-    assert_ne!(
-        Proposal::new(
-            ledger.keyset(),
-            &notes,
-            point(29),
-            proposal.outputs().to_vec(),
-            None
-        )
-        .unwrap()
-        .id(),
-        proposal.id()
-    );
-    let d = derive(4, 10);
-    let expected = licash::note::derive_output(&point(17), &[23; 32], 10).unwrap();
-    assert_eq!(
-        d.unlink_commitment(),
-        licash::note::unlink_commitment(&expected.seed)
-    );
-    assert_eq!(original.denomination(), Msat::sats(4));
+fn output_commitment_and_ephemeral_are_bound() {
+    let f = fixture(false);
+    let keyset = f.keys.keyset();
+    let proposal = &f.proposal;
+    let altered = Output::new(point(53)).unwrap();
+    let next = Proposal::new(
+        keyset,
+        proposal.inputs().to_vec(),
+        point(19),
+        vec![altered, proposal.outputs()[1]],
+        Msat::from_msat(100),
+        None,
+    )
+    .unwrap();
+    assert_ne!(next.id(), proposal.id());
+    let other_eph = Proposal::new(
+        keyset,
+        proposal.inputs().to_vec(),
+        point(29),
+        proposal.outputs().to_vec(),
+        Msat::from_msat(100),
+        None,
+    )
+    .unwrap();
+    assert_ne!(other_eph.id(), proposal.id());
+    assert_eq!(altered.commitment(), point(53));
+    assert!(Output::new(Point([0; 33])).is_err());
+    assert_eq!(Output::from_bytes(&altered.to_bytes()).unwrap(), altered);
+    assert!(Output::from_bytes(&altered.to_bytes()[..32]).is_err());
 }
 
 #[test]
 fn decoder_rejects_truncation_counts_tags_trailing_and_invalid_points() {
-    let (_, _, proposal) = fixture(true);
-    let body = proposal.commitment_bytes();
+    let body = fixture(true).proposal.commitment_bytes();
     for n in 0..body.len() {
         assert!(
             Proposal::from_commitment_bytes(&body[..n]).is_err(),
             "prefix {n}"
         );
     }
-    for field in 0..14 {
+    for field in 0..13 {
         let mut bytes = body.clone();
         let pay = pay_count_offset() + 4;
         match field {
@@ -288,68 +349,64 @@ fn decoder_rejects_truncation_counts_tags_trailing_and_invalid_points() {
             7 => bytes[presence_offset() + 1] = 2,
             8 => bytes[presence_offset() + 38..presence_offset() + 42].fill(0),
             9 => bytes[HEADER - 33..HEADER].fill(0),
-            10 => bytes[pay + 8..pay + 41].fill(0),
-            11 => bytes[pay..pay + 8].fill(0),
-            12 => bytes[HEADER + 4 + 13] = b'1',
-            _ => bytes[pay + 8..pay + 41].fill(0xff),
+            10 => bytes[pay..pay + 33].fill(0),
+            // A fee past the range of a note.
+            11 => bytes[fee_offset()..fee_offset() + 8].copy_from_slice(&u64::MAX.to_be_bytes()),
+            _ => bytes[pay..pay + 33].fill(0xff),
         }
         assert!(
             Proposal::from_commitment_bytes(&bytes).is_err(),
             "field {field}"
         );
     }
-    assert!(Output::new(Msat::sats(0), point(19), [0; 32]).is_err());
-    assert!(Output::new(Msat::sats(4), Point([0; 33]), [0; 32]).is_err());
 }
 
 #[test]
-fn duplicate_inputs_outputs_and_unbalanced_or_empty_branches_are_refused() {
-    let (ledger, notes, proposal) = fixture(true);
+fn duplicate_inputs_outputs_and_empty_or_oversized_branches_are_refused() {
+    let f = fixture(true);
+    let keyset = f.keys.keyset();
+    let proposal = &f.proposal;
+    let inputs = proposal.inputs().to_vec();
     let pay = proposal.outputs().to_vec();
-    assert!(Proposal::new(ledger.keyset(), &[], point(19), pay.clone(), None).is_err());
-    assert!(Proposal::new(ledger.keyset(), &notes, point(19), vec![], None).is_err());
-    assert!(Proposal::new(
-        ledger.keyset(),
-        &[notes[0].clone(), notes[0].clone()],
-        point(19),
+    let fee = Msat::from_msat(100);
+    let refund = proposal.lock().unwrap().refund().to_vec();
+    let lock = |refund: Vec<Output>| Some(TimedLock::new(terms(None), refund, fee).unwrap());
+    let new = |inputs: Vec<_>, pay: Vec<Output>, lock| {
+        Proposal::new(keyset, inputs, point(19), pay, fee, lock)
+    };
+    assert!(new(vec![], pay.clone(), None).is_err());
+    assert!(new(inputs.clone(), vec![], None).is_err());
+    assert!(new(
+        vec![inputs[0].clone(), inputs[0].clone()],
         pay.clone(),
         None
     )
     .is_err());
+    assert!(new(inputs.clone(), vec![pay[0], pay[0]], None).is_err());
+    assert!(TimedLock::new(terms(None), vec![], fee).is_err());
+    // An output may not repeat across branches.
+    assert!(new(inputs.clone(), pay.clone(), lock(pay.clone())).is_err());
+    assert!(new(inputs.clone(), pay.clone(), lock(refund)).is_ok());
     assert!(Proposal::new(
-        ledger.keyset(),
-        &notes,
-        point(19),
-        vec![pay[0], pay[0]],
-        None
-    )
-    .is_err());
-    assert!(Proposal::new(ledger.keyset(), &notes, point(19), vec![pay[0]], None).is_err());
-    assert!(TimedLock::new(terms(None), vec![]).is_err());
-    assert!(Proposal::new(
-        ledger.keyset(),
-        &notes,
-        point(19),
-        pay.clone(),
-        Some(TimedLock::new(terms(None), vec![output(4, 12)]).unwrap())
-    )
-    .is_err());
-    assert!(Proposal::new(
-        ledger.keyset(),
-        &notes,
-        point(19),
-        pay.clone(),
-        Some(TimedLock::new(terms(None), pay).unwrap())
-    )
-    .is_err());
-    assert!(Proposal::new(
-        ledger.keyset(),
-        &notes,
+        keyset,
+        inputs.clone(),
         Point([0; 33]),
-        proposal.outputs().to_vec(),
+        pay.clone(),
+        fee,
         None
     )
     .is_err());
+    // A fee is a note's range at most.
+    assert!(Proposal::new(
+        keyset,
+        inputs.clone(),
+        point(19),
+        pay.clone(),
+        Msat::from_msat(1 << 48),
+        None
+    )
+    .is_err());
+    assert!(TimedLock::new(terms(None), vec![pay[0]], Msat::from_msat(1 << 48)).is_err());
 
     let mut bytes = proposal.commitment_bytes();
     let first = bytes[HEADER + 4..HEADER + 4 + MESSAGE_BYTES].to_vec();
@@ -358,167 +415,217 @@ fn duplicate_inputs_outputs_and_unbalanced_or_empty_branches_are_refused() {
 }
 
 #[test]
-fn contextual_verification_is_required_after_successful_structural_decoding() {
-    let (ledger, notes, proposal) = fixture(true);
-    assert!(proposal.verify(ledger.keyset(), &notes[..1]).is_err());
-    let mut other = MintLedger::fresh(3).unwrap();
-    let other_notes = vec![mint(&mut other, 4, 0), mint(&mut other, 4, 1)];
-    assert!(proposal.verify(other.keyset(), &other_notes).is_err());
-    assert!(proposal.verify(ledger.keyset(), &other_notes).is_err());
-    for refund in [false, true] {
-        let mut bytes = proposal.commitment_bytes();
-        let start = if refund {
-            presence_offset() + 1 + 73 + 4
-        } else {
-            pay_count_offset() + 4
-        };
-        bytes[start..start + 8].copy_from_slice(&3_000u64.to_be_bytes());
-        bytes[start + OUT_BYTES..start + OUT_BYTES + 8].copy_from_slice(&5_000u64.to_be_bytes());
-        // Each branch still totals eight, but these keys do not exist.
-        let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
-        assert!(decoded.verify(ledger.keyset(), &notes).is_err());
-    }
-    let mut bytes = proposal.commitment_bytes();
-    bytes[TAG.len()] ^= 1;
-    assert!(Proposal::from_commitment_bytes(&bytes)
-        .unwrap()
-        .verify(ledger.keyset(), &notes)
-        .is_err());
-    let mut bytes = proposal.commitment_bytes();
-    bytes[HEADER + 4 + 54..HEADER + 4 + 86].copy_from_slice(&point(71).x_only());
-    let changed_q = Proposal::from_commitment_bytes(&bytes).unwrap();
-    assert_ne!(changed_q.id(), proposal.id());
-    assert!(changed_q.verify(ledger.keyset(), &notes).is_err());
-}
-
-#[test]
-fn source_vectors_are_not_limited_by_the_32_claim_item_ceiling() {
-    let mut ledger = MintLedger::fresh(2).unwrap();
-    let notes: Vec<_> = (0..33).map(|i| mint(&mut ledger, 4, i)).collect();
-    let pay: Vec<_> = (100..133).map(|i| output(4, i)).collect();
-    let proposal = Proposal::new(ledger.keyset(), &notes, point(19), pay, None).unwrap();
-    let decoded = Proposal::from_commitment_bytes(&proposal.commitment_bytes()).unwrap();
-    assert_eq!(decoded.inputs().len(), 33);
-    assert_eq!(decoded.outputs().len(), 33);
-    assert_eq!(decoded.verify(ledger.keyset(), &notes).unwrap().len(), 33);
-}
-
-#[test]
-fn aggregate_values_are_exact_u128_not_wrapping_u64() {
-    // Three of the largest notes are worth more than a u64 of millisatoshis.
-    let mut ledger = MintLedger::fresh(MAX_SAT_POW).unwrap();
-    let notes = vec![
-        mint(&mut ledger, 1u64 << MAX_SAT_POW, 0),
-        mint(&mut ledger, 1u64 << MAX_SAT_POW, 1),
-        mint(&mut ledger, 1u64 << MAX_SAT_POW, 3),
-        mint(&mut ledger, 1, 2),
-    ];
-    let pay = vec![
-        output(1u64 << MAX_SAT_POW, 10),
-        output(1u64 << MAX_SAT_POW, 11),
-        output(1u64 << MAX_SAT_POW, 13),
-        output(1, 12),
-    ];
-    let proposal = Proposal::new(ledger.keyset(), &notes, point(19), pay, None).unwrap();
+fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
+    let f = fixture(false);
+    let keyset = f.keys.keyset();
+    let outputs = |n: usize| -> Vec<Output> {
+        (0..n as u64)
+            .map(|i| Output::new(point(100 + i)).unwrap())
+            .collect()
+    };
+    let inputs = |n: u32| -> Vec<_> { (0..n).map(|i| derive(1, i).message().clone()).collect() };
+    let build = |i: u32, o: usize| {
+        Proposal::new(keyset, inputs(i), point(19), outputs(o), Msat::ZERO, None)
+    };
+    assert_eq!(MAX_OUTPUTS, 16);
+    assert_eq!(MAX_INPUTS, 64);
+    let max = build(MAX_INPUTS as u32, MAX_OUTPUTS).unwrap();
     assert_eq!(
-        Proposal::from_commitment_bytes(&proposal.commitment_bytes()).unwrap(),
-        proposal
+        Proposal::from_commitment_bytes(&max.commitment_bytes()).unwrap(),
+        max
     );
-    assert!(Proposal::new(
-        ledger.keyset(),
-        &notes,
-        point(19),
-        vec![output(1, 12)],
-        None
+    assert!(build(MAX_INPUTS as u32 + 1, 1).is_err());
+    assert!(build(1, MAX_OUTPUTS + 1).is_err());
+    // The most a body is: 64 inputs and 16 outputs on each of two branches.
+    let lock = TimedLock::new(
+        terms(None),
+        (0..MAX_OUTPUTS as u64)
+            .map(|i| Output::new(point(300 + i)).unwrap())
+            .collect(),
+        Msat::ZERO,
     )
-    .is_err());
+    .unwrap();
+    let full = Proposal::new(
+        keyset,
+        inputs(MAX_INPUTS as u32),
+        point(19),
+        outputs(MAX_OUTPUTS),
+        Msat::ZERO,
+        Some(lock),
+    )
+    .unwrap();
+    assert_eq!(full.commitment_bytes().len(), licash::spend::MAX_BODY_BYTES);
+}
+
+// ---------------------------------------------------------------------------
+// The witness
+// ---------------------------------------------------------------------------
+
+/// Two inputs, two outputs and a lock with a refund branch, each with its
+/// fee: the payer proves, the hub verifies, and nothing of the witness is in
+/// the body.
+#[test]
+fn a_spends_witness_proves_and_verifies_end_to_end() {
+    for locked in [false, true] {
+        let f = fixture(locked);
+        let witness = f.witness();
+        let branches = if locked { 2 } else { 1 };
+        assert_eq!(witness.shown.len(), 2);
+        assert_eq!(witness.range.len(), 2 * branches);
+        assert_eq!(witness.balance.len(), branches);
+        witness.verify(f.keys.value(), &f.proposal).unwrap();
+        // It crosses as bytes whose length the spend fixes, and the body
+        // does not depend on it.
+        let bytes = witness.to_bytes();
+        let decoded = SpendWitness::from_bytes(&f.proposal, &bytes).unwrap();
+        assert_eq!(decoded, witness);
+        decoded.verify(f.keys.value(), &f.proposal).unwrap();
+        assert!(SpendWitness::from_bytes(&f.proposal, &bytes[1..]).is_err());
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(SpendWitness::from_bytes(&f.proposal, &longer).is_err());
+        // Each proof is of this spend alone: its id is the context.
+        let g = fixture(locked);
+        assert!(witness.verify(f.keys.value(), &g.proposal).is_err());
+        // And of this hub alone.
+        assert!(witness
+            .verify(IssuerKeys::random().value(), &f.proposal)
+            .is_err());
+    }
 }
 
 #[test]
-fn all_valid_issuance_evidence_variants_share_the_same_proposal_identity() {
-    // Known test keys permit independent valid proofs of all three variants,
-    // without adding a production secret-export or unlink-answer API.
-    let scalar = Scalar::from(31u64);
-    let public = point(31);
-    let credential = point(43).x_only();
-    let mut records = 4_000u64.to_be_bytes().to_vec();
-    records.extend(public.0);
-    let format = crypto::tagged_hash(
-        "licash/note-format/v6",
-        &[
-            b"licash/note/v4",
-            b"LICASH-V2-secp256k1_XMD:SHA-256_SSWU_RO_",
-            b"msat",
-        ],
-    );
-    let id = crypto::tagged_hash(
-        "licash/keyset/v3",
-        &[&format, &credential, &1u32.to_be_bytes(), &records],
-    );
-    let mut encoded = b"LICASH-KS\x06".to_vec();
-    encoded.extend(id);
-    encoded.extend(credential);
-    encoded.extend(1u32.to_be_bytes());
-    encoded.extend(records);
-    let keyset = Keyset::from_bytes(&encoded).unwrap();
-    let derivation = derive(4, 0);
-    let y = derivation
-        .message()
-        .identifier()
-        .unwrap()
-        .to_projective()
-        .unwrap();
-    let b = derivation.blinded().unwrap().to_projective().unwrap();
-    let c = y * scalar;
-    let blinded_sig = b * scalar;
-    let commit = crypto::dleq_commit(&Scalar::from(47u64), &b);
-    let unlock = Scalar::from(53u64);
-    let variants = [
-        Evidence::Unlinked(crypto::dleq_prove(&scalar, &y, &c)),
-        Evidence::Linked {
-            dleq: crypto::dleq_prove(&scalar, &b, &blinded_sig),
-            blinding: *derivation.blinding(),
-            commit,
-        },
-        {
-            let mask = crypto::generator_mul(&Scalar::from(59u64));
-            let (_, seal) = crypto::seal_prove(&scalar, &unlock, &b, &mask, &commit.to_bytes());
-            Evidence::Granted {
-                seal,
-                blinding: *derivation.blinding(),
-                commit,
-                unlock: ScalarBytes::from_scalar(&unlock),
-                mask: Point::from_projective(&mask),
-            }
-        },
-    ];
-    let mut expected = None;
-    for evidence in variants {
-        let note = Note::from_parts(
-            &keyset,
-            id,
-            derivation.message().clone(),
-            Point::from_projective(&c),
-            evidence,
-        )
-        .unwrap();
-        let proposal = Proposal::new(
-            &keyset,
-            std::slice::from_ref(&note),
-            point(19),
-            vec![output(4, 10)],
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            proposal.verify(&keyset, &[note]).unwrap(),
-            vec![Point::from_projective(&y)]
-        );
-        if let Some(id) = expected {
-            assert_eq!(proposal.id(), id);
-        } else {
-            expected = Some(proposal.id());
-        }
+fn a_witness_is_not_part_of_the_spends_identity_and_re_proves_differently() {
+    let f = fixture(true);
+    let (a, b) = (f.witness(), f.witness());
+    assert_ne!(a.to_bytes(), b.to_bytes());
+    a.verify(f.keys.value(), &f.proposal).unwrap();
+    b.verify(f.keys.value(), &f.proposal).unwrap();
+    assert_eq!(f.proposal.id(), f.proposal.id());
+}
+
+/// Outputs that hold more than the inputs and the fee do: the payer cannot
+/// prove it, and a witness made by hand does not verify.
+#[test]
+fn a_witness_for_outputs_exceeding_inputs_and_fee_fails() {
+    let f = fixture(false);
+    let keyset = f.keys.keyset();
+    let vks = keyset.value();
+    // 5,000 + 2,901 + the fee of 100 is one msat more than the inputs.
+    let pay = [derive(5_000, 10), derive(2_901, 11)];
+    let proposal = Proposal::new(
+        keyset,
+        f.proposal.inputs().to_vec(),
+        point(19),
+        pay.iter().map(|d| out(&f.keys, d)).collect(),
+        Msat::from_msat(100),
+        None,
+    )
+    .unwrap();
+    let openings: Vec<_> = pay.iter().map(|d| d.opening().clone()).collect();
+    assert!(SpendWitness::prove(keyset, &proposal, &f.notes(), &openings).is_err());
+
+    // The same by hand, with the credential functions: every proof is
+    // honestly made but the balance.
+    let ctx = *proposal.id().as_bytes();
+    let (mut shown, mut ds, mut rhos) = (vec![], vec![], vec![]);
+    for (i, note) in f.notes().iter().enumerate() {
+        let (one, rho) = value::show(vks, &ctx, i as u32, note).unwrap();
+        ds.push(one.d);
+        rhos.push(rho);
+        shown.push(one);
     }
-    assert!(Message::new(Msat::sats(0), point(17).x_only(), point(19).x_only()).is_err());
+    let range = openings
+        .iter()
+        .enumerate()
+        .map(|(i, o)| value::range_prove(vks, &ctx, i as u32, o).unwrap())
+        .collect();
+    let balance = vec![value::balance_prove(vks, &ctx, 0, &ds, &rhos, &openings, 100).unwrap()];
+    let forged = SpendWitness {
+        shown,
+        range,
+        balance,
+    };
+    assert!(forged.verify(f.keys.value(), &proposal).is_err());
+    // The balance proof of a branch that does balance verifies, so it is
+    // the amounts that refuse it.
+    let honest = [derive(5_000, 10), derive(2_900, 11)];
+    let openings: Vec<_> = honest.iter().map(|d| d.opening().clone()).collect();
+    value::balance_prove(vks, &ctx, 0, &ds, &rhos, &openings, 100).unwrap();
+}
+
+#[test]
+fn a_witness_binds_each_input_output_and_fee() {
+    let f = fixture(true);
+    let witness = f.witness();
+    let key = f.keys.value();
+    // Another fee on either branch is another spend with another id, and
+    // this witness is not its.
+    let with_fee = |fee: u64, refund_fee: u64| {
+        let lock = f.proposal.lock().unwrap();
+        Proposal::new(
+            f.keys.keyset(),
+            f.proposal.inputs().to_vec(),
+            point(19),
+            f.proposal.outputs().to_vec(),
+            Msat::from_msat(fee),
+            Some(
+                TimedLock::new(
+                    lock.terms().clone(),
+                    lock.refund().to_vec(),
+                    Msat::from_msat(refund_fee),
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap()
+    };
+    assert!(witness.verify(key, &with_fee(99, 100)).is_err());
+    assert!(witness.verify(key, &with_fee(100, 101)).is_err());
+    // Swapping two proofs of the same shape.
+    let mut swapped = witness.clone();
+    swapped.shown.swap(0, 1);
+    assert!(swapped.verify(key, &f.proposal).is_err());
+    let mut swapped = witness.clone();
+    swapped.range.swap(0, 1);
+    assert!(swapped.verify(key, &f.proposal).is_err());
+    let mut swapped = witness.clone();
+    swapped.balance.swap(0, 1);
+    assert!(swapped.verify(key, &f.proposal).is_err());
+    // A witness that is short of a proof is none.
+    let mut short = witness.clone();
+    short.range.pop();
+    assert!(short.verify(key, &f.proposal).is_err());
+    // A note is shown under its own identity: showing input 1 as input 0's
+    // identity does not verify.
+    let other = Proposal::new(
+        f.keys.keyset(),
+        vec![
+            f.proposal.inputs()[1].clone(),
+            f.proposal.inputs()[0].clone(),
+        ],
+        point(19),
+        f.proposal.outputs().to_vec(),
+        Msat::from_msat(100),
+        f.proposal.lock().cloned(),
+    )
+    .unwrap();
+    assert!(witness.verify(key, &other).is_err());
+    // The payer proves only notes the proposal names, and outputs it holds.
+    let mut notes = f.notes();
+    notes.swap(0, 1);
+    assert!(SpendWitness::prove(f.keys.keyset(), &f.proposal, &notes, &f.openings()).is_err());
+    let mut openings = f.openings();
+    openings.swap(0, 1);
+    assert!(SpendWitness::prove(f.keys.keyset(), &f.proposal, &f.notes(), &openings).is_err());
+}
+
+#[test]
+fn a_note_a_hub_did_not_issue_cannot_be_shown() {
+    let f = fixture(false);
+    let elsewhere = IssuerKeys::random();
+    let notes: Vec<_> = f.inputs.iter().map(|d| credential(&elsewhere, d)).collect();
+    let witness = SpendWitness::prove(f.keys.keyset(), &f.proposal, &notes, &f.openings()).unwrap();
+    assert!(witness.verify(f.keys.value(), &f.proposal).is_err());
+    assert!(witness.verify(elsewhere.value(), &f.proposal).is_err());
 }

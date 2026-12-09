@@ -1,150 +1,78 @@
-use k256::Scalar;
-use licash::Msat;
+//! Public-amount issuance: what a mint, a deposit or a funded note is.
+
+mod common;
+
+use common::{mint, point, MINT_CTX};
 use licash::{
-    crypto::{self, Point},
-    note::{Derivation, HoldRoot, Message, MintLedger, Note},
+    note::{Derivation, HoldRoot, IssuerKeys, Note},
+    value::{public_prove, public_verify},
+    Msat,
 };
 
-fn point(key: u64) -> Point {
-    Point::from_projective(&crypto::generator_mul(&Scalar::from(key)))
-}
-
 fn derive(index: u32) -> Derivation {
-    let root = HoldRoot::from_seed(&[7; 32]).unwrap();
-    Derivation::derive(Msat::sats(4), point(17), root.public(), &[23; 32], index).unwrap()
+    let hold = HoldRoot::from_seed(&[7; 32]).unwrap();
+    Derivation::derive(Msat::sats(5), point(17), hold.public(), &[23; 32], index).unwrap()
+}
+
+/// The hub issues a `C` whose amount it was told, once the payer has proved
+/// she knows the rest of the opening; the note it makes verifies under only
+/// that keyset.
+#[test]
+fn a_public_issuance_opens_a_verified_note_under_only_its_exact_keyset() {
+    let keys = IssuerKeys::random();
+    let keyset = keys.keyset();
+    let d = derive(0);
+    let c = d.commitment(keyset);
+    let proof = public_prove(keyset.value(), &MINT_CTX, 0, d.opening());
+    public_verify(keyset.value(), &MINT_CTX, 0, d.opening().v, &c, &proof).unwrap();
+    let issued = keys.value().issue(&MINT_CTX, 0, &c).unwrap();
+    let note = Note::new(keyset, d.opening(), MINT_CTX, 0, issued).unwrap();
+    assert_eq!(note.amount(), Msat::sats(5));
+    assert!(note.verify(IssuerKeys::random().keyset()).is_err());
+    // The proof is of this amount, this commitment and this context.
+    assert!(public_verify(keyset.value(), &MINT_CTX, 0, d.opening().v + 1, &c, &proof).is_err());
+    assert!(public_verify(keyset.value(), &[1; 32], 0, d.opening().v, &c, &proof).is_err());
+    assert!(public_verify(keyset.value(), &MINT_CTX, 1, d.opening().v, &c, &proof).is_err());
+    let other = derive(1).commitment(keyset);
+    assert!(public_verify(keyset.value(), &MINT_CTX, 0, d.opening().v, &other, &proof).is_err());
+}
+
+/// A commitment is issued under one nonce only: asking again gives the
+/// same `U`, never a second MAC of it.
+#[test]
+fn an_issuance_of_one_commitment_is_replayed_not_reissued() {
+    let keys = IssuerKeys::random();
+    let d = derive(0);
+    let c = d.commitment(keys.keyset());
+    let a = keys.value().issue(&MINT_CTX, 0, &c).unwrap();
+    let b = keys.value().issue(&MINT_CTX, 0, &c).unwrap();
+    assert_eq!(a.u(), b.u());
+    assert_eq!(a.v_prime().unwrap(), b.v_prime().unwrap());
+    // Another position is another nonce.
+    let elsewhere = keys.value().issue(&MINT_CTX, 1, &c).unwrap();
+    assert_ne!(a.u(), elsewhere.u());
 }
 
 #[test]
-fn a_mint_reply_opens_a_verified_note_under_only_its_exact_keyset() {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    let output = derive(0);
-    let reply = ledger
-        .mint(Msat::sats(4), output.blinded().unwrap())
-        .unwrap();
-    let note = reply.open(ledger.keyset(), &output).unwrap();
-    note.verify(ledger.keyset()).unwrap();
-    assert_eq!(note.keyset_id(), ledger.keyset().id());
-    assert_eq!(note.message(), output.message());
-    assert_eq!(
-        Note::from_parts(
-            ledger.keyset(),
-            *note.keyset_id(),
-            note.message().clone(),
-            note.signature(),
-            *note.evidence()
-        )
-        .unwrap(),
-        note
-    );
-    let other = MintLedger::fresh(3).unwrap();
-    assert!(note.verify(other.keyset()).is_err());
-    assert!(reply.open(other.keyset(), &output).is_err());
-    assert!(reply.open(ledger.keyset(), &derive(1)).is_err());
-    assert!(Note::from_parts(
-        ledger.keyset(),
-        [0; 32],
-        note.message().clone(),
-        note.signature(),
-        *note.evidence()
-    )
-    .is_err());
-    assert!(Note::from_parts(
-        ledger.keyset(),
-        *note.keyset_id(),
-        note.message().clone(),
-        Point([0; 33]),
-        *note.evidence()
-    )
-    .is_err());
-    assert_eq!(format!("{note:?}"), "Note(..)");
-    assert_eq!(format!("{reply:?}"), "MintResponse(..)");
-}
-
-#[test]
-fn every_public_message_field_remains_bound_after_minting() {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    let output = derive(0);
-    let note = ledger
-        .mint(Msat::sats(4), output.blinded().unwrap())
-        .unwrap()
-        .open(ledger.keyset(), &output)
-        .unwrap();
-    for field in 0..3 {
-        let mut bytes = note.message().to_bytes();
-        match field {
-            0 => bytes[14..22].copy_from_slice(&2u64.to_be_bytes()),
-            1 => bytes[22..54].copy_from_slice(&point(31).x_only()),
-            _ => bytes[54..].copy_from_slice(&point(37).x_only()),
-        }
-        assert!(Note::from_parts(
-            ledger.keyset(),
-            *note.keyset_id(),
-            Message::from_bytes(&bytes).unwrap(),
-            note.signature(),
-            *note.evidence()
-        )
-        .is_err());
-    }
-}
-
-#[test]
-fn mint_replay_preserves_the_entire_reply_and_unlink_commitment() {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    let output = derive(0);
-    let blinded = output.blinded().unwrap();
-    let first = ledger.mint(Msat::sats(4), blinded).unwrap();
-    assert_eq!(ledger.issued_count(), 1);
-    assert_eq!(ledger.mint(Msat::sats(4), blinded).unwrap(), first);
-    let mut snapshot = ledger.clone();
-    assert_eq!(snapshot.mint(Msat::sats(4), blinded).unwrap(), first);
-    assert!(snapshot.mint(Msat::sats(2), blinded).is_err());
-    assert_eq!(snapshot.issued_count(), 1);
-    assert_eq!(snapshot.mint(Msat::sats(4), blinded).unwrap(), first);
-    assert_eq!(format!("{ledger:?}"), "MintLedger(..)");
-}
-
-#[test]
-fn invalid_requests_do_not_create_issuance_or_replace_existing_records() {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    assert!(ledger.mint(Msat::sats(4), Point([0; 33])).is_err());
-    assert!(ledger
-        .mint(Msat::sats(3), derive(0).blinded().unwrap())
-        .is_err());
-    assert_eq!(ledger.issued_count(), 0);
-    let first = derive(0);
-    let response = ledger
-        .mint(Msat::sats(4), first.blinded().unwrap())
-        .unwrap();
-    assert!(ledger
-        .mint(Msat::sats(8), first.blinded().unwrap())
-        .is_err());
-    assert_eq!(ledger.issued_count(), 1);
-    assert_eq!(
-        ledger
-            .mint(Msat::sats(4), first.blinded().unwrap())
-            .unwrap(),
-        response
-    );
-}
-
-#[test]
-fn all_32_minted_outputs_have_verified_distinct_notes_and_replayable_records() {
-    let mut ledger = MintLedger::fresh(3).unwrap();
-    let mut ids = std::collections::BTreeSet::new();
-    let mut replies = Vec::new();
+fn all_32_minted_outputs_have_verified_distinct_notes() {
+    let keys = IssuerKeys::random();
+    let mut seen = std::collections::BTreeSet::new();
     for index in 0..32 {
-        let output = derive(index);
-        let reply = ledger
-            .mint(Msat::sats(4), output.blinded().unwrap())
-            .unwrap();
-        let note = reply.open(ledger.keyset(), &output).unwrap();
-        note.verify(ledger.keyset()).unwrap();
-        assert!(ids.insert(note.message().identifier().unwrap()));
-        replies.push((output.blinded().unwrap(), reply));
+        let note = mint(&keys, &derive(index));
+        note.verify(keys.keyset()).unwrap();
+        assert!(seen.insert(note.message().clone()));
     }
-    assert_eq!(ledger.issued_count(), 32);
-    for (blinded, reply) in replies {
-        assert_eq!(ledger.mint(Msat::sats(4), blinded).unwrap(), reply);
-    }
-    assert_eq!(ledger.issued_count(), 32);
+}
+
+#[test]
+fn invalid_requests_are_refused() {
+    let keys = IssuerKeys::random();
+    assert!(keys
+        .value()
+        .issue(&MINT_CTX, 0, &licash::crypto::Point([0; 33]))
+        .is_err());
+    assert!(keys
+        .value()
+        .issue(&MINT_CTX, 0, &licash::crypto::Point([9; 33]))
+        .is_err());
 }

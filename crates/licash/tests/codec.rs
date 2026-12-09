@@ -1,80 +1,66 @@
+mod common;
+
+use common::mint;
 use k256::Scalar;
 use licash::Msat;
 use licash::{
     address::{Ephemeral, OwnerKeys},
     authorization::{Authorization, Grant, PreparedGrant, SignedProposal},
     claim::Branch,
-    crypto,
-    note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
+    note::{Derivation, IssuerKeys, Note},
     spend::{Output, Proposal},
+    value::{ISSUED_PLAIN_BYTES, ISSUED_SEALED_BYTES},
 };
 
-const NOTE_TAG: &[u8] = b"LICASH-NT\x06";
-/// Tag, keyset, public fields, C, evidence tag, DLEQ, blinding, commitment.
-const LINKED_NOTE_BYTES: usize = 10 + 32 + 72 + 33 + 1 + 64 + 32 + 66;
+const NOTE_TAG: &[u8] = b"LICASH-NT\x07";
+/// Tag, `P ‖ Q`, `v`, `s`, context, index, then the issuance: a tag, `U`,
+/// `V′` and `π_is` (`e`, `s_x`, `s_u`).
+const PLAIN_NOTE_BYTES: usize = 10 + 64 + 8 + 32 + 32 + 4 + ISSUED_PLAIN_BYTES;
 
 struct Fixture {
     keys: IssuerKeys,
-    keyset: Keyset,
     alice: OwnerKeys,
     inputs: Vec<(Derivation, Note)>,
     proposal: Proposal,
 }
 
-/// A note of `denom` to `owner` with ordinary issuance evidence.
-fn issue(keys: &IssuerKeys, keyset: &Keyset, owner: &OwnerKeys, denom: u64) -> (Derivation, Note) {
+/// A note of `msat` to `owner`, issued in public.
+fn issue(keys: &IssuerKeys, owner: &OwnerKeys, msat: u64) -> (Derivation, Note) {
     let d = Ephemeral::random()
-        .derive(&owner.address(), Msat::sats(denom), Branch::Pay, 0)
+        .derive(&owner.address(), Msat::from_msat(msat), Branch::Pay, 0)
         .unwrap();
-    let b = d.blinded().unwrap();
-    let proof = keys.prove_blinded(Msat::sats(denom), b).unwrap();
-    let note = Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: crypto::dleq_commit(&crypto::random_scalar(), &b.to_projective().unwrap()),
-        },
-    )
-    .unwrap();
+    let note = mint(keys, &d);
     (d, note)
 }
 
-/// Alice spends 4 and 2 to Bob's 4 and her own 2.
+/// Alice spends 4,000 and 2,000 to Bob's 4,000 and her own 2,000.
 fn fixture() -> Fixture {
-    let keys = IssuerKeys::random(3).unwrap();
-    let keyset = keys.keyset().unwrap();
+    let keys = IssuerKeys::random();
     let (alice, bob) = (
         OwnerKeys::from_seed(&[1; 32]).unwrap(),
         OwnerKeys::from_seed(&[2; 32]).unwrap(),
     );
-    let inputs = vec![
-        issue(&keys, &keyset, &alice, 4),
-        issue(&keys, &keyset, &alice, 2),
-    ];
+    let inputs = vec![issue(&keys, &alice, 4_000), issue(&keys, &alice, 2_000)];
     let e = Ephemeral::random();
-    let out = |to: &OwnerKeys, denom, position| {
+    let out = |to: &OwnerKeys, msat, position| {
         Output::from_derivation(
-            &e.derive(&to.address(), denom, Branch::Pay, position)
+            keys.keyset(),
+            &e.derive(&to.address(), Msat::from_msat(msat), Branch::Pay, position)
                 .unwrap(),
         )
         .unwrap()
     };
-    let notes: Vec<Note> = inputs.iter().map(|(_, n)| n.clone()).collect();
     let proposal = Proposal::new(
-        &keyset,
-        &notes,
+        keys.keyset(),
+        inputs.iter().map(|(d, _)| d.message().clone()).collect(),
         e.public(),
-        vec![out(&bob, Msat::sats(4), 0), out(&alice, Msat::sats(2), 1)],
+        vec![out(&bob, 4_000, 0), out(&alice, 2_000, 1)],
+        Msat::ZERO,
         None,
     )
     .unwrap();
     Fixture {
         keys,
-        keyset,
         alice,
         inputs,
         proposal,
@@ -82,10 +68,6 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn notes(&self) -> Vec<Note> {
-        self.inputs.iter().map(|(_, n)| n.clone()).collect()
-    }
-
     fn owners(&self) -> Vec<Scalar> {
         self.inputs
             .iter()
@@ -99,9 +81,8 @@ impl Fixture {
 
     fn sign(&self, authorization: Authorization) -> SignedProposal {
         SignedProposal::sign(
-            &self.keyset,
+            self.keys.keyset(),
             self.proposal.clone(),
-            &self.notes(),
             authorization,
             &self.owners(),
         )
@@ -129,74 +110,64 @@ fn refuses_framing_errors(bytes: &[u8], decode: impl Fn(&[u8]) -> bool) {
 #[test]
 fn notes_roundtrip_and_decode_only_under_their_keyset() {
     let f = fixture();
+    let keyset = f.keys.keyset();
     let note = &f.inputs[0].1;
     let bytes = note.to_bytes();
     assert_eq!(&bytes[..NOTE_TAG.len()], NOTE_TAG);
-    assert_eq!(bytes.len(), LINKED_NOTE_BYTES);
-    assert_eq!(&Note::from_bytes(&f.keyset, &bytes).unwrap(), note);
-    refuses_framing_errors(&bytes, |b| Note::from_bytes(&f.keyset, b).is_ok());
-    let other = IssuerKeys::random(3).unwrap().keyset().unwrap();
-    assert!(Note::from_bytes(&other, &bytes).is_err());
+    assert_eq!(bytes.len(), PLAIN_NOTE_BYTES);
+    assert_eq!(&Note::from_bytes(keyset, &bytes).unwrap(), note);
+    refuses_framing_errors(&bytes, |b| Note::from_bytes(keyset, b).is_ok());
+    assert!(Note::from_bytes(IssuerKeys::random().keyset(), &bytes).is_err());
 }
 
 #[test]
-fn note_decoding_verifies_the_signature_and_evidence() {
+fn note_decoding_verifies_the_amount_the_blinding_and_the_issuance() {
     let f = fixture();
+    let keyset = f.keys.keyset();
     let bytes = f.inputs[0].1.to_bytes();
-    let evidence = 10 + 32 + 72 + 33;
-    // Any change to C, the evidence tag, the DLEQ or the blinding is refused.
-    // The unlink commitment that follows is the issuer's, checked only when
-    // unlinking, not by the evidence.
-    for at in (evidence - 33..evidence + 97).step_by(5) {
+    // Any change to the message, the amount, the blinding, the context, the
+    // index or the issuance is refused: each is in the commitment or the
+    // proof.
+    for at in (NOTE_TAG.len()..bytes.len()).step_by(3) {
         let mut b = bytes.clone();
         b[at] ^= 1;
-        assert!(Note::from_bytes(&f.keyset, &b).is_err(), "byte {at}");
+        assert!(Note::from_bytes(keyset, &b).is_err(), "byte {at}");
     }
-    // The other evidence forms frame correctly but do not verify here.
-    let unlinked = [
-        &bytes[..evidence],
-        &[0],
-        &bytes[evidence + 1..evidence + 65],
-    ]
-    .concat();
-    assert!(Note::from_bytes(&f.keyset, &unlinked).is_err());
-    let granted = [&bytes[..evidence], &[2], &bytes[evidence + 1..], &[1; 32]].concat();
-    assert!(Note::from_bytes(&f.keyset, &granted).is_err());
-    let unknown = [&bytes[..evidence], &[3], &bytes[evidence + 1..]].concat();
-    assert!(Note::from_bytes(&f.keyset, &unknown).is_err());
+    // An unknown kind of issuance frames nowhere.
+    let kind = bytes.len() - ISSUED_PLAIN_BYTES;
+    let mut unknown = bytes.clone();
+    unknown[kind] = 7;
+    assert!(Note::from_bytes(keyset, &unknown).is_err());
+    // A plain issuance's bytes are not a sealed one's.
+    let mut sealed = bytes.clone();
+    sealed[kind] = 1;
+    sealed.extend([0; ISSUED_SEALED_BYTES - ISSUED_PLAIN_BYTES]);
+    assert!(Note::from_bytes(keyset, &sealed).is_err());
 }
 
 #[test]
-fn a_peek_reads_what_a_note_claims_without_verifying_it() {
+fn a_decoded_note_that_is_unverified_proves_nothing() {
     let f = fixture();
+    let keyset = f.keys.keyset();
     let note = &f.inputs[0].1;
-    let bytes = note.to_bytes();
-    let peek = Note::peek(&bytes).unwrap();
-    assert_eq!(&peek.keyset, f.keyset.id());
-    assert_eq!(&peek.message, note.message());
-    assert_eq!(peek.message.denomination(), Msat::sats(4));
-    assert!(!peek.unlinked);
-    refuses_framing_errors(&bytes, |b| Note::peek(b).is_ok());
-    // An unlinked form that does not verify still frames, and says so.
-    let evidence = 10 + 32 + 72 + 33;
-    let unlinked = [
-        &bytes[..evidence],
-        &[0],
-        &bytes[evidence + 1..evidence + 65],
-    ]
-    .concat();
-    assert!(Note::from_bytes(&f.keyset, &unlinked).is_err());
-    assert!(Note::peek(&unlinked).unwrap().unlinked);
+    let mut bytes = note.to_bytes();
+    let amount_at = NOTE_TAG.len() + 64;
+    bytes[amount_at..amount_at + 8].copy_from_slice(&1_000_000u64.to_be_bytes());
+    let claimed = Note::from_bytes_unverified(&bytes).unwrap();
+    assert_eq!(claimed.amount(), Msat::from_msat(1_000_000));
+    assert!(claimed.verify(keyset).is_err());
+    assert!(Note::from_bytes(keyset, &bytes).is_err());
 }
 
 #[test]
 fn grants_roundtrip_structurally_and_verify_after_decoding() {
     let f = fixture();
+    let keyset = f.keys.keyset();
     let grant = f.grant();
     let bytes = grant.to_bytes().unwrap();
     let decoded = Grant::from_bytes(&bytes).unwrap();
     assert_eq!(decoded, grant);
-    decoded.verify(&f.keyset, &f.proposal).unwrap();
+    decoded.verify(keyset, &f.proposal).unwrap();
     assert_eq!(decoded.commitment().unwrap(), grant.commitment().unwrap());
     refuses_framing_errors(&bytes, |b| Grant::from_bytes(b).is_ok());
     // A changed byte still decodes, and verification refuses it.
@@ -204,7 +175,7 @@ fn grants_roundtrip_structurally_and_verify_after_decoding() {
         let mut b = bytes.clone();
         b[at] ^= 1;
         if let Ok(g) = Grant::from_bytes(&b) {
-            assert!(g.verify(&f.keyset, &f.proposal).is_err(), "byte {at}");
+            assert!(g.verify(keyset, &f.proposal).is_err(), "byte {at}");
         }
     }
 }
@@ -212,48 +183,24 @@ fn grants_roundtrip_structurally_and_verify_after_decoding() {
 #[test]
 fn signed_proposals_roundtrip_with_both_authorizations() {
     let f = fixture();
+    let keyset = f.keys.keyset();
     for authorization in [
         Authorization::Plain,
         Authorization::Granted(Box::new(f.grant())),
     ] {
         let signed = f.sign(authorization.clone());
         let bytes = signed.to_bytes();
-        let decoded = SignedProposal::from_bytes(&f.keyset, &f.notes(), &bytes).unwrap();
+        let decoded = SignedProposal::from_bytes(keyset, &bytes).unwrap();
         assert_eq!(decoded.proposal(), signed.proposal());
         assert_eq!(decoded.authorization(), &authorization);
         assert_eq!(decoded.signatures(), signed.signatures());
         assert_eq!(decoded.to_bytes(), bytes);
-        refuses_framing_errors(&bytes, |b| {
-            SignedProposal::from_bytes(&f.keyset, &f.notes(), b).is_ok()
-        });
-        // The notes must be the proposal's inputs, in order.
-        let mut swapped = f.notes();
-        swapped.reverse();
-        assert!(SignedProposal::from_bytes(&f.keyset, &swapped, &bytes).is_err());
-        assert!(SignedProposal::from_bytes(&f.keyset, &f.notes()[..1], &bytes).is_err());
+        refuses_framing_errors(&bytes, |b| SignedProposal::from_bytes(keyset, b).is_ok());
+        assert!(SignedProposal::from_bytes(IssuerKeys::random().keyset(), &bytes).is_err());
         // A changed signature byte is refused.
         let mut b = bytes.clone();
         let last = b.len() - 1;
         b[last] ^= 1;
-        assert!(SignedProposal::from_bytes(&f.keyset, &f.notes(), &b).is_err());
+        assert!(SignedProposal::from_bytes(keyset, &b).is_err());
     }
-}
-
-#[test]
-fn a_keyset_lists_its_denominations_and_keeps_them_through_its_bytes() {
-    let keyset = IssuerKeys::from_seed(&[5; 32], 0, 3)
-        .unwrap()
-        .keyset()
-        .unwrap();
-    let msat = |amounts: &[u64]| {
-        amounts
-            .iter()
-            .map(|m| Msat::from_msat(*m))
-            .collect::<Vec<_>>()
-    };
-    let expected = msat(&[1, 5, 10, 50, 100, 500, 1_000, 2_000, 4_000, 8_000]);
-    assert_eq!(keyset.denominations().collect::<Vec<_>>(), expected);
-    let back = Keyset::from_bytes(&keyset.to_bytes()).unwrap();
-    let reversed: Vec<_> = expected.into_iter().rev().collect();
-    assert_eq!(back.denominations().rev().collect::<Vec<_>>(), reversed);
 }

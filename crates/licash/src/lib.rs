@@ -1,8 +1,8 @@
 //! licash: ecash with a unilateral exit to Bitcoin.
 //!
 //! The protocol is specified in the paper (`paper/licash.pdf`). Modules by
-//! section: the model's notes, owner keys, unlinking and contracts (`note`,
-//! `address`, `crypto`, `ec`, `unlink`, `base`); payments and grants
+//! section: the model's value notes, owner keys and contracts (`note`,
+//! `address`, `crypto`, `ec`, `base`); payments and grants
 //! (`spend`, `authorization`); recovery and reading Bitcoin (`request`,
 //! `chain`, `claim`, `hold`, `recovery`, `disclosure`, `inquiry`); interoperability
 //! (`source`, `route`). The Hub's statement over [`recovery::owed`] is
@@ -30,7 +30,6 @@ pub mod request;
 pub mod route;
 pub mod source;
 pub mod spend;
-pub mod unlink;
 pub mod value;
 
 pub use amount::Msat;
@@ -41,12 +40,10 @@ pub enum Error {
     InvalidPoint,
     #[error("invalid scalar")]
     InvalidScalar,
-    #[error("DLEQ proof does not verify")]
+    #[error("proof does not verify")]
     BadDleq,
     #[error("signature does not verify")]
     BadSignature,
-    #[error("unknown denomination of {0:?}")]
-    UnknownDenomination(Msat),
     #[error("{0}")]
     Protocol(String),
 }

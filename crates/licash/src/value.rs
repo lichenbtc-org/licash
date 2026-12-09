@@ -314,6 +314,7 @@ wire_serde!(Keyset, KEYSET_BYTES);
 
 /// The hub's secrets: `(x0, xr, xv, xm)`, and the key its issuance nonces
 /// `u` are derived from.
+#[derive(Clone)]
 pub struct IssuerKey {
     x0: Scalar,
     xr: Scalar,

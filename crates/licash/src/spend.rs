@@ -1,32 +1,47 @@
 //! Unsigned spend proposal commitments, not authorization or a spend ledger.
 //!
-//! The body excludes issuance witnesses and any later grant-dependent owner
-//! authorization. Decoding checks structure, not issuer evidence, ownership,
-//! spentness, admission, activation, or recovery capacity.
+//! The body excludes the proofs of its witness ([`SpendWitness`]: each
+//! input shown, each output in range, each branch balanced) and any later
+//! grant-dependent owner authorization. Decoding checks structure, not
+//! issuer evidence, ownership, spentness, admission, activation, or recovery
+//! capacity.
+//!
+//! An output's issuance index (the position its range proof, its issuance
+//! and its keys are derived at) is [`crate::address::index`]: its position
+//! in its branch, refund outputs counted from `REFUND_INDEX`. The order of
+//! outputs is therefore part of the body. A branch is numbered 0 (the
+//! payment) or 1 (the lock's refund) in its balance proof.
 
 use std::collections::BTreeSet;
 
 use crate::{
-    crypto::{generator_mul, tagged_hash, Point, ScalarBytes},
-    note::{non_identity, Derivation, Keyset, Message, Note, MESSAGE_BYTES},
+    address,
+    claim::Branch,
+    crypto::{tagged_hash, Point},
+    note::{non_identity, Keyset, Message, MESSAGE_BYTES},
+    value::{
+        self, BalanceProof, Opening, RangeProof, Shown, RANGE_BITS, RANGE_PROOF_BYTES, SHOWN_BYTES,
+    },
     Error, Msat,
 };
 
-const TAG: &[u8] = b"LICASH-SP\x02";
-pub const OUTPUT_BYTES: usize = 8 + 33 + 32;
+const TAG: &[u8] = b"LICASH-SP\x03";
+/// An output's bytes: its commitment `C`.
+pub const OUTPUT_BYTES: usize = 33;
 
 /// The most inputs a proposal spends. A spend is evidence against a claim
 /// of any of its notes, and a statement reads at most its Base's
 /// `max_authorizations` notes of one (never fewer than this,
 /// [`crate::base`]): a spend of more could never be cited, and a hub that
 /// retired its notes would answer nothing to a claim of one.
-pub const MAX_INPUTS: usize = 64;
+pub const MAX_INPUTS: usize = value::MAX_INPUTS;
 
-/// The most outputs of one branch of a proposal: two splits of an amount in
-/// every denomination a keyset has, a payment and its change. With
-/// [`MAX_INPUTS`], its signed proposal fits the bytes a statement reads of
-/// one ([`crate::recovery::MAX_PUBLICATION_BYTES`]), granted or a lock.
-pub const MAX_OUTPUTS: usize = 128;
+/// The most outputs of one branch of a proposal: a payment, its change and
+/// a few splits. Each output carries a range proof of about 6.2 kB in the
+/// spend's witness, which the hub reads and never publishes; the proposal
+/// itself, with [`MAX_INPUTS`], is the bytes a statement reads of one
+/// ([`crate::recovery::MAX_PUBLICATION_BYTES`]), granted or a lock.
+pub const MAX_OUTPUTS: usize = value::MAX_OUTPUTS;
 pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
 
 /// A proposal's commitment bytes before its inputs' count: its tag, keyset
@@ -34,11 +49,12 @@ pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
 const BODY_HEAD_BYTES: usize = TAG.len() + 32 + 33;
 
 /// The most bytes a proposal commits to ([`Proposal::commitment_bytes`]): a
-/// lock of [`MAX_INPUTS`] notes with [`MAX_OUTPUTS`] outputs on each branch.
+/// lock of [`MAX_INPUTS`] notes with [`MAX_OUTPUTS`] outputs and a fee on
+/// each branch.
 pub const MAX_BODY_BYTES: usize = BODY_HEAD_BYTES
     + 4
     + MAX_INPUTS * MESSAGE_BYTES
-    + 2 * (4 + MAX_OUTPUTS * OUTPUT_BYTES)
+    + 2 * (4 + MAX_OUTPUTS * OUTPUT_BYTES + 8)
     + 1
     + TIMED_TERMS_BYTES;
 
@@ -259,13 +275,12 @@ impl TimedTerms {
     }
 }
 
-/// Output intent only. The commitment must match the recipient's private
+/// Output intent only: the output's commitment `C = v·Xv + m·Xm + s·G`,
+/// which hides its amount. The commitment must match the recipient's private
 /// derivation when accepting a receipt; structure alone cannot establish it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Output {
-    denom: Msat,
-    blinded: Point,
-    unlink_commitment: [u8; 32],
+    commitment: Point,
 }
 
 impl std::fmt::Debug for Output {
@@ -275,58 +290,35 @@ impl std::fmt::Debug for Output {
 }
 
 impl Output {
-    pub fn new(denom: Msat, blinded: Point, unlink_commitment: [u8; 32]) -> Result<Self, Error> {
-        if denom.is_zero() {
-            return Err(bad("zero output denomination"));
-        }
-        non_identity(&blinded)?;
-        Ok(Self {
-            denom,
-            blinded,
-            unlink_commitment,
-        })
+    pub fn new(commitment: Point) -> Result<Self, Error> {
+        non_identity(&commitment)?;
+        Ok(Self { commitment })
     }
 
-    pub fn from_derivation(output: &Derivation) -> Result<Self, Error> {
-        Self::new(
-            output.message().denomination(),
-            output.blinded()?,
-            output.unlink_commitment(),
-        )
+    /// The output of `opening` under `keyset`.
+    pub fn from_opening(keyset: &Keyset, opening: &Opening) -> Result<Self, Error> {
+        Self::new(opening.commitment(keyset.value()))
     }
 
-    pub fn denomination(&self) -> Msat {
-        self.denom
-    }
-    pub fn blinded(&self) -> Point {
-        self.blinded
-    }
-    pub fn unlink_commitment(&self) -> &[u8; 32] {
-        &self.unlink_commitment
+    pub fn from_derivation(
+        keyset: &Keyset,
+        output: &crate::note::Derivation,
+    ) -> Result<Self, Error> {
+        Self::from_opening(keyset, output.opening())
     }
 
-    /// Whether `message` blinded by `blinding` is this output: what a claim
-    /// of it as an item opens it with. Says nothing of its unlink
-    /// commitment, nor of who may sign for `message`.
-    pub fn opened_by(&self, message: &Message, blinding: &ScalarBytes) -> Result<bool, Error> {
-        let blinded =
-            message.identifier()?.to_projective()? + generator_mul(&blinding.to_scalar()?);
-        Ok(
-            self.denom == message.denomination()
-                && self.blinded == Point::from_projective(&blinded),
-        )
+    pub fn commitment(&self) -> Point {
+        self.commitment
     }
 
-    fn encode(&self, bytes: &mut Vec<u8>) {
-        bytes.extend(self.denom.msat().to_be_bytes());
-        bytes.extend(self.blinded.0);
-        bytes.extend(self.unlink_commitment);
+    /// Whether `opening` is this output: what a claim of it as an item
+    /// opens it with. Says nothing of who may sign for its note.
+    pub fn opened_by(&self, keyset: &Keyset, opening: &Opening) -> bool {
+        opening.commitment(keyset.value()) == self.commitment
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(OUTPUT_BYTES);
-        self.encode(&mut bytes);
-        bytes
+        self.commitment.0.to_vec()
     }
 
     /// Exactly [`OUTPUT_BYTES`] of [`Output::to_bytes`].
@@ -338,11 +330,7 @@ impl Output {
     }
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
-        Self::new(
-            Msat::from_msat(u64::from_be_bytes(reader.array()?)),
-            Point(reader.array()?),
-            reader.array()?,
-        )
+        Self::new(Point(reader.array()?))
     }
 }
 
@@ -350,6 +338,7 @@ impl Output {
 pub struct TimedLock {
     terms: TimedTerms,
     refund: Vec<Output>,
+    fee: Msat,
 }
 
 impl std::fmt::Debug for TimedLock {
@@ -359,9 +348,11 @@ impl std::fmt::Debug for TimedLock {
 }
 
 impl TimedLock {
-    pub fn new(terms: TimedTerms, refund: Vec<Output>) -> Result<Self, Error> {
+    /// A lock whose refund branch pays the public `fee`.
+    pub fn new(terms: TimedTerms, refund: Vec<Output>, fee: Msat) -> Result<Self, Error> {
         bounded(&refund, MAX_OUTPUTS)?;
-        Ok(Self { terms, refund })
+        check_fee(fee)?;
+        Ok(Self { terms, refund, fee })
     }
     pub fn terms(&self) -> &TimedTerms {
         &self.terms
@@ -369,17 +360,29 @@ impl TimedLock {
     pub fn refund(&self) -> &[Output] {
         &self.refund
     }
+    /// The refund branch's fee.
+    pub fn fee(&self) -> Msat {
+        self.fee
+    }
 }
 
-/// Ordered unsigned body. Neither its ID nor verified issuance witnesses
-/// authorize consumption. Owner signatures and a complete grant must be
-/// checked by a later, separate authorization layer before any state change.
+fn check_fee(fee: Msat) -> Result<(), Error> {
+    if fee.msat() >> RANGE_BITS != 0 {
+        return Err(bad("fee out of range"));
+    }
+    Ok(())
+}
+
+/// Ordered unsigned body. Neither its ID nor its witness authorizes
+/// consumption. Owner signatures and a complete grant must be checked by a
+/// later, separate authorization layer before any state change.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Proposal {
     keyset: [u8; 32],
     eph: Point,
     inputs: Vec<Message>,
     outputs: Vec<Output>,
+    fee: Msat,
     lock: Option<TimedLock>,
 }
 
@@ -390,23 +393,26 @@ impl std::fmt::Debug for Proposal {
 }
 
 impl Proposal {
-    /// Build from authenticated notes. This is still an unsigned proposal.
+    /// Build an unsigned proposal of the notes `inputs` (their identities),
+    /// whose payment branch pays the public `fee`. How much the outputs hold
+    /// is the witness's ([`SpendWitness`]), not the body's.
     pub fn new(
         keyset: &Keyset,
-        notes: &[Note],
+        inputs: Vec<Message>,
         eph: Point,
         outputs: Vec<Output>,
+        fee: Msat,
         lock: Option<TimedLock>,
     ) -> Result<Self, Error> {
         let proposal = Self {
             keyset: *keyset.id(),
             eph,
-            inputs: notes.iter().map(|note| note.message().clone()).collect(),
+            inputs,
             outputs,
+            fee,
             lock,
         };
         proposal.verify_structure()?;
-        proposal.verify(keyset, notes)?;
         Ok(proposal)
     }
 
@@ -416,60 +422,36 @@ impl Proposal {
     pub fn ephemeral(&self) -> Point {
         self.eph
     }
+    /// The identities of the notes it spends, in body order.
     pub fn inputs(&self) -> &[Message] {
         &self.inputs
     }
     pub fn outputs(&self) -> &[Output] {
         &self.outputs
     }
+    /// The payment branch's fee.
+    pub fn fee(&self) -> Msat {
+        self.fee
+    }
     pub fn lock(&self) -> Option<&TimedLock> {
         self.lock.as_ref()
     }
 
-    /// Issuance evidence is a separate witness. Both C and proof variants are
-    /// intentionally outside the source ID, but never outside this cash check.
-    /// Third-party evidence path, not a private issuer submission shape: Linked
-    /// evidence discloses blinding. Uncertified paths must call this check, not
-    /// accept a Proposal as cash authority. Certificate-backed source matching
-    /// separately delegates input validity to the debtor's admission signature.
-    /// Keyset is caller-authenticated context, never a keyset trusted merely
-    /// because an untrusted bundle names its ID. Returned Ys are in body order;
-    /// the separate canonical certificate input root must sort a copy of them.
-    pub fn verify(&self, keyset: &Keyset, notes: &[Note]) -> Result<Vec<Point>, Error> {
-        if &self.keyset != keyset.id() || notes.len() != self.inputs.len() {
-            return Err(bad("proposal input witness context"));
+    /// The branches with their outputs and fees, the payment first.
+    pub fn branches(&self) -> Vec<(Branch, &[Output], Msat)> {
+        let mut branches = vec![(Branch::Pay, self.outputs.as_slice(), self.fee)];
+        if let Some(lock) = &self.lock {
+            branches.push((Branch::Refund, lock.refund.as_slice(), lock.fee));
         }
-        let mut identifiers = Vec::new();
-        for (message, note) in self.inputs.iter().zip(notes) {
-            if note.message() != message {
-                return Err(bad("proposal input witness order or message"));
-            }
-            note.verify(keyset)?;
-            identifiers.push(message.identifier()?);
-        }
-        self.verify_output_denominations(keyset)?;
-        Ok(identifiers)
+        branches
     }
 
-    /// Typed constructors/decoders establish structure; this adds expected
-    /// keyset and declared denomination checks, never input issuance evidence.
-    pub(crate) fn verify_declared_context(&self, keyset: &Keyset) -> Result<(), Error> {
+    /// The proposal is of `keyset`: what is read of it without a curve
+    /// operation. The notes' issuance is the hub's to check
+    /// ([`SpendWitness::verify`]).
+    pub(crate) fn names(&self, keyset: &Keyset) -> Result<(), Error> {
         if &self.keyset != keyset.id() {
-            return Err(bad("proposal input witness context"));
-        }
-        for input in &self.inputs {
-            keyset.key(input.denomination())?;
-        }
-        self.verify_output_denominations(keyset)
-    }
-
-    fn verify_output_denominations(&self, keyset: &Keyset) -> Result<(), Error> {
-        for output in self
-            .outputs
-            .iter()
-            .chain(self.lock.iter().flat_map(|lock| &lock.refund))
-        {
-            keyset.key(output.denom)?;
+            return Err(bad("proposal keyset"));
         }
         Ok(())
     }
@@ -477,37 +459,28 @@ impl Proposal {
     fn verify_structure(&self) -> Result<(), Error> {
         non_identity(&self.eph)?;
         bounded(&self.inputs, MAX_INPUTS)?;
+        check_fee(self.fee)?;
         let mut seen = BTreeSet::new();
-        let mut total = 0u128;
         for input in &self.inputs {
             if !seen.insert(input.to_bytes()) {
                 return Err(bad("duplicate proposal input"));
             }
-            total = total
-                .checked_add(u128::from(input.denomination().msat()))
-                .ok_or_else(|| bad("input value overflow"))?;
         }
         let mut targets = BTreeSet::new();
         let mut check_outputs = |outputs: &[Output]| -> Result<(), Error> {
             bounded(outputs, MAX_OUTPUTS)?;
-            let mut value = 0u128;
             for output in outputs {
-                non_identity(&output.blinded)?;
-                if !targets.insert(output.blinded) {
+                non_identity(&output.commitment)?;
+                if !targets.insert(output.commitment) {
                     return Err(bad("duplicate proposal output"));
                 }
-                value = value
-                    .checked_add(u128::from(output.denom.msat()))
-                    .ok_or_else(|| bad("output value overflow"))?;
-            }
-            if value != total {
-                return Err(bad("proposal branch value mismatch"));
             }
             Ok(())
         };
         check_outputs(&self.outputs)?;
         if let Some(lock) = &self.lock {
             check_outputs(&lock.refund)?;
+            check_fee(lock.fee)?;
         }
         Ok(())
     }
@@ -524,12 +497,14 @@ impl Proposal {
             bytes.extend(input.to_bytes());
         }
         encode_outputs(&self.outputs, &mut bytes);
+        bytes.extend(self.fee.msat().to_be_bytes());
         match &self.lock {
             None => bytes.push(0),
             Some(lock) => {
                 bytes.push(1); // explicit presence under the new proposal tag
                 bytes.extend(lock.terms.to_bytes());
                 encode_outputs(&lock.refund, &mut bytes);
+                bytes.extend(lock.fee.msat().to_be_bytes());
             }
         }
         bytes
@@ -539,8 +514,8 @@ impl Proposal {
         body_id(&self.commitment_bytes())
     }
 
-    /// Structural decoding only. A valid body can still have no valid issuer
-    /// witness, supported keyset/denominations or owner authorization. Call
+    /// Structural decoding only. A valid body can still have no valid
+    /// witness, supported keyset or owner authorization. Call
     /// verify separately; this decoder is deliberately context-free.
     pub fn from_commitment_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader(bytes);
@@ -555,15 +530,19 @@ impl Proposal {
             inputs.push(Message::from_bytes(reader.take(MESSAGE_BYTES)?)?);
         }
         let outputs = decode_outputs(&mut reader)?;
+        let fee = Msat::from_msat(reader.u64()?);
         let lock = match reader.array::<1>()?[0] {
             0 => None,
             1 => {
                 if reader.0.len() < TIMED_TERMS_BYTES {
                     return Err(bad("truncated timed terms"));
                 }
+                let terms = TimedTerms::decode(&mut reader)?;
+                let refund = decode_outputs(&mut reader)?;
                 Some(TimedLock::new(
-                    TimedTerms::decode(&mut reader)?,
-                    decode_outputs(&mut reader)?,
+                    terms,
+                    refund,
+                    Msat::from_msat(reader.u64()?),
                 )?)
             }
             _ => return Err(bad("unknown proposal lock tag")),
@@ -576,11 +555,200 @@ impl Proposal {
             eph,
             inputs,
             outputs,
+            fee,
             lock,
         };
         proposal.verify_structure()?;
         Ok(proposal)
     }
+}
+
+/// A spend's witness: what the hub checks before it grants or records the
+/// spend, and need not keep. It is never part of [`Proposal::id`] nor of
+/// [`Proposal::commitment_bytes`], and no dispute reads it: it shows each
+/// input note (its MAC re-randomized, its amount committed), each output's
+/// amount in range and each branch balanced against its public fee.
+///
+/// Every proof's context is the proposal's id: a witness is of one
+/// proposal. Input `i` is shown at index `i`; an output at its issuance
+/// index ([`crate::address::index`]); a branch's balance at 0 (payment) or
+/// 1 (refund).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpendWitness {
+    /// Each input, in body order.
+    pub shown: Vec<Shown>,
+    /// Each output, the payment's then the refund's, in body order.
+    pub range: Vec<RangeProof>,
+    /// Each branch, the payment's then the refund's.
+    pub balance: Vec<BalanceProof>,
+}
+
+const BALANCE_BYTES: usize = 96;
+
+fn branch_number(branch: Branch) -> u32 {
+    match branch {
+        Branch::Pay => 0,
+        Branch::Refund => 1,
+    }
+}
+
+impl SpendWitness {
+    /// The payer's witness of `proposal`: `inputs` are the notes it spends,
+    /// in body order, and `outputs` the openings of its outputs, the
+    /// payment's then the refund's, in body order. Fails if the notes are
+    /// not the proposal's, if an opening is not its output, or if a branch
+    /// does not balance.
+    pub fn prove(
+        keyset: &Keyset,
+        proposal: &Proposal,
+        inputs: &[value::Note],
+        outputs: &[Opening],
+    ) -> Result<Self, Error> {
+        proposal.names(keyset)?;
+        let vks = keyset.value();
+        let ctx = *proposal.id().as_bytes();
+        if inputs.len() != proposal.inputs.len() {
+            return Err(bad("a note for each input"));
+        }
+        let mut shown = Vec::new();
+        let mut ds = Vec::new();
+        let mut rhos = Vec::new();
+        for (i, (note, identity)) in inputs.iter().zip(&proposal.inputs).enumerate() {
+            if note.opening.identity() != identity.to_bytes() {
+                return Err(bad("input note is not the proposal's"));
+            }
+            let (one, rho) = value::show(vks, &ctx, index_u32(i)?, note)?;
+            ds.push(one.d);
+            rhos.push(rho);
+            shown.push(one);
+        }
+        let branches = proposal.branches();
+        let total: usize = branches.iter().map(|(_, outs, _)| outs.len()).sum();
+        if outputs.len() != total {
+            return Err(bad("an opening for each output"));
+        }
+        let held: u128 = inputs.iter().map(|n| u128::from(n.opening.v)).sum();
+        let (mut range, mut balance) = (Vec::new(), Vec::new());
+        let mut rest = outputs;
+        for (branch, outs, fee) in branches {
+            let (openings, tail) = rest.split_at(outs.len());
+            rest = tail;
+            let paid: u128 = openings.iter().map(|o| u128::from(o.v)).sum();
+            if paid + u128::from(fee.msat()) != held {
+                return Err(bad("a branch's outputs and fee are not its inputs"));
+            }
+            for (position, (opening, output)) in openings.iter().zip(outs).enumerate() {
+                if !output.opened_by(keyset, opening) {
+                    return Err(bad("opening is not the proposal's output"));
+                }
+                let index = address::index(branch, position)?;
+                range.push(value::range_prove(vks, &ctx, index, opening)?);
+            }
+            balance.push(value::balance_prove(
+                vks,
+                &ctx,
+                branch_number(branch),
+                &ds,
+                &rhos,
+                openings,
+                fee.msat(),
+            )?);
+        }
+        Ok(Self {
+            shown,
+            range,
+            balance,
+        })
+    }
+
+    /// The hub's check: every input shown is a note it issued (its MAC under
+    /// its own `m`, recomputed from the identity), every output is in range
+    /// and every branch's inputs equal its outputs and fee.
+    pub fn verify(&self, key: &value::IssuerKey, proposal: &Proposal) -> Result<(), Error> {
+        let vks = key.keyset();
+        let ctx = *proposal.id().as_bytes();
+        let branches = proposal.branches();
+        let total: usize = branches.iter().map(|(_, outs, _)| outs.len()).sum();
+        if self.shown.len() != proposal.inputs.len()
+            || self.range.len() != total
+            || self.balance.len() != branches.len()
+        {
+            return Err(bad("the witness does not line up with the spend"));
+        }
+        let mut ds = Vec::new();
+        for (i, (shown, identity)) in self.shown.iter().zip(&proposal.inputs).enumerate() {
+            let m = value::note_m(identity.owner(), identity.hold());
+            ds.push(shown.verify(key, &ctx, index_u32(i)?, &m)?);
+        }
+        let mut proofs = self.range.iter();
+        for ((branch, outs, fee), balance) in branches.into_iter().zip(&self.balance) {
+            let mut cs = Vec::new();
+            for (position, output) in outs.iter().enumerate() {
+                let index = address::index(branch, position)?;
+                let proof = proofs.next().expect("counted above");
+                value::range_verify(vks, &ctx, index, &output.commitment, proof)?;
+                cs.push(output.commitment);
+            }
+            value::balance_verify(
+                vks,
+                &ctx,
+                branch_number(branch),
+                &ds,
+                &cs,
+                fee.msat(),
+                balance,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `shown ‖ range ‖ balance`, each counted by the proposal's shape.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for shown in &self.shown {
+            bytes.extend(shown.to_bytes());
+        }
+        for range in &self.range {
+            bytes.extend(range.to_bytes());
+        }
+        for balance in &self.balance {
+            bytes.extend(balance.to_bytes());
+        }
+        bytes
+    }
+
+    /// Decode [`SpendWitness::to_bytes`] as the witness of `proposal`: the
+    /// counts are the proposal's, so they are never read from the bytes.
+    pub fn from_bytes(proposal: &Proposal, bytes: &[u8]) -> Result<Self, Error> {
+        let branches = proposal.branches();
+        let outputs: usize = branches.iter().map(|(_, outs, _)| outs.len()).sum();
+        let inputs = proposal.inputs.len();
+        if bytes.len()
+            != inputs * SHOWN_BYTES + outputs * RANGE_PROOF_BYTES + branches.len() * BALANCE_BYTES
+        {
+            return Err(bad("witness length"));
+        }
+        let (shown, rest) = bytes.split_at(inputs * SHOWN_BYTES);
+        let (range, balance) = rest.split_at(outputs * RANGE_PROOF_BYTES);
+        Ok(Self {
+            shown: shown
+                .chunks(SHOWN_BYTES)
+                .map(Shown::from_bytes)
+                .collect::<Result<_, _>>()?,
+            range: range
+                .chunks(RANGE_PROOF_BYTES)
+                .map(RangeProof::from_bytes)
+                .collect::<Result<_, _>>()?,
+            balance: balance
+                .chunks(BALANCE_BYTES)
+                .map(BalanceProof::from_bytes)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+fn index_u32(i: usize) -> Result<u32, Error> {
+    u32::try_from(i).map_err(|_| bad("input index"))
 }
 
 fn count<T>(items: &[T]) -> Result<u32, Error> {
@@ -603,7 +771,7 @@ fn bounded<T>(items: &[T], most: usize) -> Result<u32, Error> {
 /// the id knows what the bytes say; whoever only cites her signature need
 /// not ([`body_input`]).
 pub fn body_id(body: &[u8]) -> ProposalId {
-    ProposalId(tagged_hash("licash/source-proposal/v2", &[body]))
+    ProposalId(tagged_hash("licash/source-proposal/v3", &[body]))
 }
 
 /// Input `index` of the proposal of `keyset` that commits to `body`, read
@@ -640,19 +808,99 @@ pub fn body_input(keyset: &[u8; 32], body: &[u8], index: u32) -> Result<Message,
     Message::from_bytes(bytes)
 }
 
+/// One of the outputs a Base's holder funds: a funded note is issued in
+/// public ([`crate::value::public_verify`]), so its amount is named in the
+/// clear beside its commitment `C`, and the statement checks that they sum to
+/// her deposit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FundedOutput {
+    commitment: Point,
+    amount: Msat,
+}
+
+impl std::fmt::Debug for FundedOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FundedOutput(..)")
+    }
+}
+
+/// A [`FundedOutput`]'s bytes: `C ‖ v`.
+pub const FUNDED_OUTPUT_BYTES: usize = 33 + 8;
+
+impl FundedOutput {
+    pub fn new(commitment: Point, amount: Msat) -> Result<Self, Error> {
+        non_identity(&commitment)?;
+        if amount.msat() >> RANGE_BITS != 0 {
+            return Err(bad("funded amount out of range"));
+        }
+        Ok(Self { commitment, amount })
+    }
+
+    /// The funded output of `opening` under `keyset`, whose amount it names.
+    pub fn from_opening(keyset: &Keyset, opening: &Opening) -> Result<Self, Error> {
+        Self::new(
+            opening.commitment(keyset.value()),
+            Msat::from_msat(opening.v),
+        )
+    }
+
+    pub fn commitment(&self) -> Point {
+        self.commitment
+    }
+
+    /// Its public amount: what a funded item of it must say it is worth.
+    pub fn amount(&self) -> Msat {
+        self.amount
+    }
+
+    /// Whether `opening` is this output: its commitment is `C` and its
+    /// amount the public one.
+    pub fn opened_by(&self, keyset: &Keyset, opening: &Opening) -> bool {
+        opening.v == self.amount.msat() && opening.commitment(keyset.value()) == self.commitment
+    }
+
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.commitment.0);
+        bytes.extend(self.amount.msat().to_be_bytes());
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(FUNDED_OUTPUT_BYTES);
+        self.encode(&mut bytes);
+        bytes
+    }
+
+    /// Exactly [`FUNDED_OUTPUT_BYTES`] of [`FundedOutput::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != FUNDED_OUTPUT_BYTES {
+            return Err(bad("funded output length"));
+        }
+        let mut reader = Reader(bytes);
+        Self::new(
+            Point(reader.array()?),
+            Msat::from_msat(u64::from_be_bytes(reader.array()?)),
+        )
+    }
+}
+
 /// The commitment a Base makes to the outputs its holder funds, in
 /// order: refused if there are none.
-pub fn funded_root(outputs: &[Output]) -> Result<[u8; 32], Error> {
+pub fn funded_root(outputs: &[FundedOutput]) -> Result<[u8; 32], Error> {
     count(outputs)?;
-    let mut bytes = Vec::new();
-    encode_outputs(outputs, &mut bytes);
-    Ok(tagged_hash("licash/funded-outputs/v1", &[&bytes]))
+    let mut bytes = u32::try_from(outputs.len())
+        .map_err(|_| bad("proposal count overflow"))?
+        .to_be_bytes()
+        .to_vec();
+    for output in outputs {
+        output.encode(&mut bytes);
+    }
+    Ok(tagged_hash("licash/funded-outputs/v3", &[&bytes]))
 }
 
 fn encode_outputs(outputs: &[Output], bytes: &mut Vec<u8>) {
     bytes.extend(count(outputs).expect("validated outputs").to_be_bytes());
     for output in outputs {
-        output.encode(bytes);
+        bytes.extend(output.commitment.0);
     }
 }
 
@@ -681,6 +929,9 @@ impl<'a> Reader<'a> {
     }
     fn u32(&mut self) -> Result<u32, Error> {
         Ok(u32::from_be_bytes(self.array()?))
+    }
+    fn u64(&mut self) -> Result<u64, Error> {
+        Ok(u64::from_be_bytes(self.array()?))
     }
     fn count(&mut self, width: usize) -> Result<usize, Error> {
         let n = usize::try_from(self.u32()?).map_err(|_| bad("proposal count overflow"))?;

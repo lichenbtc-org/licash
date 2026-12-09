@@ -10,26 +10,26 @@ use std::collections::BTreeMap;
 
 use crate::{
     authorization::{verify_owner_signatures, Authorization, SignedProposal},
-    crypto::{self, Point, Signature},
-    note::{non_identity, IssuerKeys, Keyset, Note},
+    crypto::{self, Signature},
+    note::{IssuerKeys, Keyset, Message, MESSAGE_BYTES},
     spend::{Proposal, ProposalId, TimedTerms, TIMED_TERMS_BYTES},
     Error,
 };
 
-const TAG: &[u8] = b"LICASH-SRC\x02";
+const TAG: &[u8] = b"LICASH-SRC\x03";
 const FIXED_BYTES: usize = TAG.len() + 32 + 32 + 4 + TIMED_TERMS_BYTES + 64;
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
 }
 
-/// Counter-visible metadata only: source inputs' private messages, blinding,
-/// root secrets and issuer evidence are deliberately absent.
+/// Counter-visible metadata only: the identities of the source's inputs, and
+/// not their amounts, blinding, root secrets or issuance.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Metadata {
     keyset: [u8; 32],
     source: ProposalId,
-    inputs: Vec<Point>,
+    inputs: Vec<Message>,
     terms: TimedTerms,
 }
 
@@ -43,7 +43,7 @@ impl Metadata {
     pub fn new(
         keyset: [u8; 32],
         source: ProposalId,
-        inputs: Vec<Point>,
+        inputs: Vec<Message>,
         terms: TimedTerms,
     ) -> Result<Self, Error> {
         input_root(&inputs)?;
@@ -57,20 +57,13 @@ impl Metadata {
 
     /// Private holder/native consistency check, including owner authorization.
     /// This returns sorted Ys without reordering the signed source itself.
-    pub fn from_source(
-        keyset: &Keyset,
-        signed: &SignedProposal,
-        notes: &[Note],
-    ) -> Result<Self, Error> {
-        let inputs = signed.verify(keyset, notes)?;
-        Self::from_proposal(keyset, signed.proposal(), inputs)
+    pub fn from_source(keyset: &Keyset, signed: &SignedProposal) -> Result<Self, Error> {
+        signed.verify(keyset)?;
+        Self::from_proposal(keyset, signed.proposal())
     }
 
-    fn from_proposal(
-        keyset: &Keyset,
-        proposal: &Proposal,
-        mut inputs: Vec<Point>,
-    ) -> Result<Self, Error> {
+    fn from_proposal(keyset: &Keyset, proposal: &Proposal) -> Result<Self, Error> {
+        let mut inputs = proposal.inputs().to_vec();
         let lock = proposal
             .lock()
             .ok_or_else(|| bad("timed certificate needs a timed source"))?;
@@ -84,7 +77,7 @@ impl Metadata {
     pub fn source_id(&self) -> ProposalId {
         self.source
     }
-    pub fn inputs(&self) -> &[Point] {
+    pub fn inputs(&self) -> &[Message] {
         &self.inputs
     }
     pub fn terms(&self) -> &TimedTerms {
@@ -102,7 +95,7 @@ impl Metadata {
                 .to_be_bytes(),
         );
         for input in &self.inputs {
-            bytes.extend(input.0);
+            bytes.extend(input.to_bytes());
         }
         bytes.extend(self.terms.to_bytes());
         bytes
@@ -121,19 +114,17 @@ impl Metadata {
     }
 }
 
-/// The nonempty counted, strictly increasing Y root.
-/// Denomination is bound inside Y, not appended as an uncommitted annotation.
-pub fn input_root(inputs: &[Point]) -> Result<[u8; 32], Error> {
+/// The nonempty counted, strictly increasing root of input identities.
+pub fn input_root(inputs: &[Message]) -> Result<[u8; 32], Error> {
     if inputs.is_empty() || inputs.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(bad("noncanonical source inputs"));
     }
     let n = u32::try_from(inputs.len()).map_err(|_| bad("source input count overflow"))?;
     let mut bytes = n.to_be_bytes().to_vec();
     for input in inputs {
-        non_identity(input)?;
-        bytes.extend(input.0);
+        bytes.extend(input.to_bytes());
     }
-    Ok(crypto::tagged_hash("licash/source-inputs/v2", &[&bytes]))
+    Ok(crypto::tagged_hash("licash/source-inputs/v3", &[&bytes]))
 }
 
 /// Issuer attestation of exact public input/lock metadata. In the target
@@ -141,8 +132,8 @@ pub fn input_root(inputs: &[Point]) -> Result<[u8; 32], Error> {
 /// below does not write spent state; a service must commit that state first.
 /// The Schnorr issuer key is monetary admission authority, not a metadata-only
 /// key: its signature can acknowledge capped Admitted pending liabilities
-/// without denomination secrets. Protect it with equivalent custody. A cert
-/// is the debtor's acknowledgment, never evidence that input coins were issued.
+/// without credential secrets. Protect it with equivalent custody. A cert
+/// is the debtor's acknowledgment, never evidence that input notes were issued.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Certificate {
     metadata: Metadata,
@@ -158,12 +149,8 @@ impl std::fmt::Debug for Certificate {
 impl Certificate {
     /// Stateless signing only. Never use this as a replacement for recording
     /// the exact consumed input set and admission/replay policy durably.
-    pub fn attest(
-        keys: &IssuerKeys,
-        signed: &SignedProposal,
-        notes: &[Note],
-    ) -> Result<Self, Error> {
-        let metadata = Metadata::from_source(&keys.keyset()?, signed, notes)?;
+    pub fn attest(keys: &IssuerKeys, signed: &SignedProposal) -> Result<Self, Error> {
+        let metadata = Metadata::from_source(keys.keyset(), signed)?;
         let sig = crypto::schnorr_sign(keys.issuer_secret(), &metadata.certificate_message()?)?;
         Ok(Self { metadata, sig })
     }
@@ -194,23 +181,18 @@ impl Certificate {
         )
     }
 
-    pub fn verify_source(
-        &self,
-        keyset: &Keyset,
-        signed: &SignedProposal,
-        notes: &[Note],
-    ) -> Result<(), Error> {
+    pub fn verify_source(&self, keyset: &Keyset, signed: &SignedProposal) -> Result<(), Error> {
         self.verify(keyset)?;
-        if self.metadata != Metadata::from_source(keyset, signed, notes)? {
+        if self.metadata != Metadata::from_source(keyset, signed)? {
             return Err(bad("source certificate private-body mismatch"));
         }
         Ok(())
     }
 
     /// Match certified timed admission to the exact plain-authorized body,
-    /// without disclosing payer C/issuance evidence (Linked includes blinding).
-    /// The expected issuer must be the debtor or its monetary admission key.
-    /// This does not construct a SignedProposal, Note, C or issuance Evidence.
+    /// without any note of the payer's. The expected issuer must be the
+    /// debtor or its monetary admission key. This does not construct a
+    /// SignedProposal, Note or issuance.
     ///
     /// The certified holder/public paths must keep this same boundary: require
     /// matching metadata and owner signatures, then separately check the claimed
@@ -224,14 +206,9 @@ impl Certificate {
         owner_signatures: &[Signature],
     ) -> Result<(), Error> {
         self.verify(keyset)?;
-        proposal.verify_declared_context(keyset)?;
+        proposal.names(keyset)?;
         verify_owner_signatures(keyset, proposal, &Authorization::Plain, owner_signatures)?;
-        let inputs = proposal
-            .inputs()
-            .iter()
-            .map(|message| message.identifier())
-            .collect::<Result<Vec<_>, _>>()?;
-        if self.metadata != Metadata::from_proposal(keyset, proposal, inputs)? {
+        if self.metadata != Metadata::from_proposal(keyset, proposal)? {
             return Err(bad("source certificate authorized-body mismatch"));
         }
         Ok(())
@@ -258,18 +235,18 @@ impl Certificate {
         ))
         .map_err(|_| bad("source input count overflow"))?;
         let point_bytes = n
-            .checked_mul(33)
+            .checked_mul(MESSAGE_BYTES)
             .ok_or_else(|| bad("source input length overflow"))?;
         if n == 0 || FIXED_BYTES.checked_add(point_bytes) != Some(bytes.len()) {
             return Err(bad("source certificate length"));
         }
         let start = count_at + 4;
-        let inputs: Vec<_> = bytes[start..start + point_bytes]
-            .as_chunks::<33>()
+        let inputs = bytes[start..start + point_bytes]
+            .as_chunks::<MESSAGE_BYTES>()
             .0
             .iter()
-            .map(|p| Point(*p))
-            .collect();
+            .map(|p| Message::from_bytes(p))
+            .collect::<Result<Vec<_>, _>>()?;
         let metadata = Metadata::new(
             bytes[at..at + 32].try_into().expect("checked header"),
             ProposalId::from_bytes(bytes[at + 32..count_at].try_into().expect("checked header")),
@@ -318,12 +295,16 @@ mod tests {
     use crate::spend::ChainProfile;
     use k256::Scalar;
 
+    fn identity() -> Message {
+        let key = |k: u64| crypto::x_only_pub(&Scalar::from(k));
+        Message::new(key(17), key(19)).unwrap()
+    }
+
     fn metadata(keys: &IssuerKeys) -> Metadata {
-        let y = Point::from_projective(&crypto::generator_mul(&Scalar::from(17u64)));
         Metadata::new(
-            *keys.keyset().unwrap().id(),
+            *keys.keyset().id(),
             ProposalId::from_bytes([37; 32]),
-            vec![y],
+            vec![identity()],
             TimedTerms::new(
                 ChainProfile::Core30DefaultRegtest,
                 [31; 32],
@@ -342,29 +323,30 @@ mod tests {
             &metadata.certificate_message().unwrap(),
         )
         .unwrap();
-        Certificate::from_parts(&keys.keyset().unwrap(), metadata, sig).unwrap()
+        Certificate::from_parts(keys.keyset(), metadata, sig).unwrap()
     }
 
     #[test]
     fn valid_signature_variants_leave_unsigned_roots_unchanged_but_exact_bytes_differ() {
-        let keys = IssuerKeys::random(2).unwrap();
-        let keyset = keys.keyset().unwrap();
+        let keys = IssuerKeys::random();
+        let keyset = keys.keyset();
         let a = certify(&keys, metadata(&keys));
         let b = certify(&keys, metadata(&keys));
         assert_ne!(a.signature(), b.signature());
         assert_ne!(a.to_bytes(), b.to_bytes());
         assert_eq!(a.metadata().unsigned_bytes(), b.metadata().unsigned_bytes());
         assert_eq!(
-            metadata_root(&keyset, std::slice::from_ref(&a)).unwrap(),
-            metadata_root(&keyset, &[a.clone(), b]).unwrap()
+            metadata_root(keyset, std::slice::from_ref(&a)).unwrap(),
+            metadata_root(keyset, &[a.clone(), b]).unwrap()
         );
         assert_eq!(a.clone().to_bytes(), a.to_bytes());
+        assert_eq!(Certificate::from_bytes(keyset, &a.to_bytes()).unwrap(), a);
     }
 
     #[test]
     fn even_signed_conflicting_sources_and_input_only_certificates_are_refused() {
-        let keys = IssuerKeys::random(2).unwrap();
-        let keyset = keys.keyset().unwrap();
+        let keys = IssuerKeys::random();
+        let keyset = keys.keyset();
         let original = metadata(&keys);
         let mut changed = original.clone();
         changed.terms = TimedTerms::new(
@@ -377,9 +359,9 @@ mod tests {
         .unwrap();
         let a = certify(&keys, original.clone());
         let b = certify(&keys, changed);
-        a.verify(&keyset).unwrap();
-        b.verify(&keyset).unwrap();
-        assert!(metadata_root(&keyset, &[a, b]).is_err());
+        a.verify(keyset).unwrap();
+        b.verify(keyset).unwrap();
+        assert!(metadata_root(keyset, &[a, b]).is_err());
         let old_message = crypto::tagged_hash(
             "licash/lock-admission/v2",
             &[
@@ -389,6 +371,6 @@ mod tests {
             ],
         );
         let old_sig = crypto::schnorr_sign(keys.issuer_secret(), &old_message).unwrap();
-        assert!(Certificate::from_parts(&keyset, original, old_sig).is_err());
+        assert!(Certificate::from_parts(keyset, original, old_sig).is_err());
     }
 }

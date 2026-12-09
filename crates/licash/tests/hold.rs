@@ -3,7 +3,7 @@ use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes, Signature},
     hold::{authorization_root, Context, Envelope, Record, RECORD_BYTES},
-    note::{Derivation, HoldRoot, Message, PUBLIC_FIELDS_BYTES},
+    note::{Derivation, HoldRoot, Message, MESSAGE_BYTES},
 };
 
 fn entries(count: u32) -> Vec<(Message, ScalarBytes)> {
@@ -16,7 +16,7 @@ fn entries(count: u32) -> Vec<(Message, ScalarBytes)> {
             (d.message().clone(), d.hold_key(&root).unwrap())
         })
         .collect();
-    entries.sort_by_key(|(message, _)| message.identifier().unwrap());
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
     entries
 }
 
@@ -51,7 +51,7 @@ fn thirty_two_hold_records_sign_only_with_their_independent_q_keys() {
                 &ctx.deposit,
                 &ctx.amount.to_be_bytes(),
                 &ctx.claim_digest,
-                &record.message.public_fields(),
+                &record.message.to_bytes(),
             ],
         );
         assert_eq!(ctx.signing_digest(&record.message), digest);
@@ -59,9 +59,9 @@ fn thirty_two_hold_records_sign_only_with_their_independent_q_keys() {
         assert!(crypto::schnorr_verify(record.message.owner(), &digest, &record.sig).is_err());
     }
     let bytes = envelope.to_bytes();
-    assert_eq!(RECORD_BYTES, 136);
-    assert_eq!(bytes.len(), b"LICASH-HOLD\x02".len() + 104 + 4 + 32 * 136);
-    assert_eq!(bytes.len(), 4_472);
+    assert_eq!(RECORD_BYTES, 128);
+    assert_eq!(bytes.len(), b"LICASH-HOLD\x02".len() + 104 + 4 + 32 * 128);
+    assert_eq!(bytes.len(), 4_216);
     assert_eq!(
         Envelope::from_bytes(&ctx, &root, 32, &bytes).unwrap(),
         envelope
@@ -94,16 +94,9 @@ fn the_unsigned_root_matches_the_counted_compact_model_not_signature_bytes() {
     let messages = messages(&entries);
     let mut unsigned = 2u32.to_be_bytes().to_vec();
     for message in &messages {
-        assert_eq!(
-            message.public_fields().as_slice(),
-            &message.to_bytes()[14..]
-        );
-        assert_eq!(message.public_fields().len(), PUBLIC_FIELDS_BYTES);
-        assert_eq!(
-            Message::from_public_fields(&message.public_fields()).unwrap(),
-            *message
-        );
-        unsigned.extend(message.public_fields());
+        assert_eq!(message.to_bytes().len(), MESSAGE_BYTES);
+        assert_eq!(Message::from_bytes(&message.to_bytes()).unwrap(), *message);
+        unsigned.extend(message.to_bytes());
     }
     let root = authorization_root(&messages, 2).unwrap();
     assert_eq!(
@@ -153,9 +146,13 @@ fn zero_wrong_and_spending_keys_are_not_hold_authority() {
 #[test]
 fn notes_sharing_a_hold_key_cannot_exchange_authorization_signatures() {
     let (first, key) = entries(1).remove(0);
-    let second = Message::new(Msat::sats(8), *first.owner(), *first.hold()).unwrap();
+    let second = Message::new(
+        licash::crypto::x_only_pub(&Scalar::from(41u64)),
+        *first.hold(),
+    )
+    .unwrap();
     let mut entries = vec![(first, key), (second, key)];
-    entries.sort_by_key(|(m, _)| m.identifier().unwrap());
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
     let root = authorization_root(&messages(&entries), 2).unwrap();
     let ctx = context(&root);
     let envelope = Envelope::sign(ctx, &entries, 2).unwrap();
@@ -237,25 +234,25 @@ fn malformed_envelopes_have_no_missing_q_fallback() {
 }
 
 #[test]
-fn public_fields_are_not_implicitly_tagged_notes_or_claim_eligibility() {
+fn a_message_is_exactly_its_identity_and_no_claim_eligibility() {
     let entries = entries(1);
     let message = &entries[0].0;
-    let bytes = message.public_fields();
-    assert!(Message::from_bytes(&bytes).is_err());
+    let bytes = message.to_bytes();
+    assert_eq!(&Message::from_bytes(&bytes).unwrap(), message);
     for n in 0..bytes.len() {
-        assert!(Message::from_public_fields(&bytes[..n]).is_err());
+        assert!(Message::from_bytes(&bytes[..n]).is_err());
     }
     let mut trailing = bytes.to_vec();
     trailing.push(0);
-    assert!(Message::from_public_fields(&trailing).is_err());
+    assert!(Message::from_bytes(&trailing).is_err());
     let root = authorization_root(&messages(&entries), 1).unwrap();
     let ctx = context(&root);
     let records = Envelope::sign(ctx, &entries, 1).unwrap().records().to_vec();
     let record: &Record = &records[0];
     assert_eq!(format!("{record:?}"), "HoldRecord(..)");
     assert_eq!(format!("{ctx:?}"), "HoldContext(..)");
-    // These constructors deliberately require no issuer C or DLEQ: Q can
-    // authorize a hold, never establish that this Message is recoverable cash.
+    // These constructors deliberately require no issuance: Q can authorize
+    // a hold, never establish that this Message is recoverable cash.
     assert_eq!(
         Envelope::from_records(ctx, &root, records, 1)
             .unwrap()

@@ -27,8 +27,6 @@ fn derived_and_retained_witnesses_recompute_the_existing_bound_tweak_rule() {
     let retained = licash::note::derive_output(&point(17), &[23; 32], 3).unwrap();
     let imported = Ownership::from_seed(retained.seed);
     imported.verify(&point(17), output.message()).unwrap();
-    assert_eq!(imported.unlink_commitment(), output.unlink_commitment());
-    assert_eq!(witness.unlink_commitment(), imported.unlink_commitment());
     assert_eq!(format!("{witness:?}"), "Ownership(..)");
 }
 
@@ -73,8 +71,7 @@ fn wrong_roots_seeds_and_invalid_points_do_not_establish_ownership() {
 #[test]
 fn an_arbitrary_owner_field_does_not_gain_root_authority() {
     let output = output();
-    let unrelated =
-        Message::new(Msat::sats(4), point(17).x_only(), *output.message().hold()).unwrap();
+    let unrelated = Message::new(point(17).x_only(), *output.message().hold()).unwrap();
     assert!(output.ownership().verify(&point(17), &unrelated).is_err());
     // The verifier has no supplied-tweak parameter. It always recomputes the
     // root-bound hash, including for a related root, rather than trusting data.
@@ -91,12 +88,9 @@ fn an_arbitrary_owner_field_does_not_gain_root_authority() {
 fn ownership_alone_is_not_note_authentication_or_hold_root_derivation() {
     let output = output();
     let original = output.message();
-    let changed = Message::new(Msat::sats(8), *original.owner(), point(37).x_only()).unwrap();
+    let changed = Message::new(*original.owner(), point(37).x_only()).unwrap();
     output.ownership().verify(&point(17), &changed).unwrap();
-    assert_ne!(
-        original.identifier().unwrap(),
-        changed.identifier().unwrap()
-    );
+    assert_ne!(original.to_bytes(), changed.to_bytes());
     // Holder composition must also verify issuer evidence for this exact new
     // message and its exact Q envelope. Receiving still checks full derivation.
     // Those requirements must not be silently conflated with owner binding.

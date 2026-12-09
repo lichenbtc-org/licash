@@ -4,14 +4,14 @@
 //! exact hold root from that claim, never trust an envelope to select either.
 
 use crate::{
-    crypto::{self, Point, ScalarBytes, Signature},
-    note::{Message, PUBLIC_FIELDS_BYTES},
+    crypto::{self, ScalarBytes, Signature},
+    note::{Message, MESSAGE_BYTES},
     Error,
 };
 
 const TAG: &[u8] = b"LICASH-HOLD\x02";
 pub const CONTEXT_BYTES: usize = 32 + 36 + 4 + 32;
-pub const RECORD_BYTES: usize = PUBLIC_FIELDS_BYTES + 64;
+pub const RECORD_BYTES: usize = MESSAGE_BYTES + 64;
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -51,7 +51,7 @@ impl Context {
     pub fn signing_digest(&self, message: &Message) -> [u8; 32] {
         crypto::tagged_hash(
             "licash/hold-note-authorization/v2",
-            &[&self.to_bytes(), &message.public_fields()],
+            &[&self.to_bytes(), &message.to_bytes()],
         )
     }
 
@@ -79,22 +79,19 @@ impl std::fmt::Debug for Record {
     }
 }
 
-/// Exact counted unsigned opening root, sorted strictly by resulting Y.
+/// Exact counted unsigned opening root, sorted strictly by identity `P ‖ Q`.
 /// Limit is negotiated/validated caller policy, not an inferred 32-source cap.
 pub fn authorization_root(messages: &[Message], limit: usize) -> Result<[u8; 32], Error> {
     if messages.len() > limit {
         return Err(bad("hold authorization budget"));
     }
     let n = u32::try_from(messages.len()).map_err(|_| bad("hold count overflow"))?;
-    let mut previous: Option<Point> = None;
+    if messages.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(bad("noncanonical hold order"));
+    }
     let mut bytes = n.to_be_bytes().to_vec();
     for message in messages {
-        let y = message.identifier()?;
-        if previous.is_some_and(|p| p >= y) {
-            return Err(bad("noncanonical hold order"));
-        }
-        previous = Some(y);
-        bytes.extend(message.public_fields());
+        bytes.extend(message.to_bytes());
     }
     Ok(crypto::tagged_hash("licash/hold-set/v2", &[&bytes]))
 }
@@ -224,7 +221,7 @@ impl Envelope {
                 .to_be_bytes(),
         );
         for record in &self.records {
-            bytes.extend(record.message.public_fields());
+            bytes.extend(record.message.to_bytes());
             bytes.extend(record.sig.0);
         }
         bytes
@@ -265,9 +262,9 @@ impl Envelope {
         let mut records = Vec::new();
         for record in bytes[header..].as_chunks::<RECORD_BYTES>().0 {
             records.push(Record {
-                message: Message::from_public_fields(&record[..PUBLIC_FIELDS_BYTES])?,
+                message: Message::from_bytes(&record[..MESSAGE_BYTES])?,
                 sig: Signature(
-                    record[PUBLIC_FIELDS_BYTES..]
+                    record[MESSAGE_BYTES..]
                         .try_into()
                         .expect("fixed signature width"),
                 ),

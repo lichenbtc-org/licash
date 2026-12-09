@@ -4,7 +4,7 @@ use licash::{
     address::{index, Address, Ephemeral, OwnerKeys, ScanKey, ADDRESS_BYTES, REFUND_INDEX},
     claim::Branch,
     crypto::{self, Point},
-    note::{Derivation, HoldRoot, MintLedger, Note},
+    note::{Derivation, HoldRoot, IssuerKeys, Message},
     spend::{ChainProfile, Output, Proposal, TimedLock, TimedTerms},
 };
 
@@ -12,29 +12,41 @@ fn keys(seed: u8) -> OwnerKeys {
     OwnerKeys::from_seed(&[seed; 32]).unwrap()
 }
 
-fn note(ledger: &mut MintLedger, owner: &OwnerKeys, denom: u64, position: usize) -> Note {
-    let output = Ephemeral::random()
-        .derive(&owner.address(), Msat::sats(denom), Branch::Pay, position)
-        .unwrap();
-    ledger
-        .mint(Msat::sats(denom), output.blinded().unwrap())
+/// The identity of a note of `owner`'s, which a spend names as an input.
+fn note(owner: &OwnerKeys, msat: u64, position: usize) -> Message {
+    Ephemeral::random()
+        .derive(
+            &owner.address(),
+            Msat::from_msat(msat),
+            Branch::Pay,
+            position,
+        )
         .unwrap()
-        .open(ledger.keyset(), &output)
-        .unwrap()
+        .message()
+        .clone()
 }
 
-fn out(e: &Ephemeral, to: &OwnerKeys, denom: u64, branch: Branch, position: usize) -> Output {
+fn out(
+    keys: &IssuerKeys,
+    e: &Ephemeral,
+    to: &OwnerKeys,
+    msat: u64,
+    branch: Branch,
+    position: usize,
+) -> Output {
     Output::from_derivation(
-        &e.derive(&to.address(), Msat::sats(denom), branch, position)
+        keys.keyset(),
+        &e.derive(&to.address(), Msat::from_msat(msat), branch, position)
             .unwrap(),
     )
     .unwrap()
 }
 
-/// Alice pays Bob 6 of her 8 (outputs 4 and 2 to Bob at positions 0 and 2,
-/// change 2 to herself at position 1), refundable to her as 8 under a lock.
-fn payment(ledger: &mut MintLedger, alice: &OwnerKeys, bob: &OwnerKeys) -> (Ephemeral, Proposal) {
-    let notes = vec![note(ledger, alice, 8, 0)];
+/// Alice pays Bob 6,000 of her 8,000 (outputs 4,000 and 2,000 to Bob at
+/// positions 0 and 2, change 1,900 to herself at position 1, a fee of 100),
+/// refundable to her as 7,900 under a lock with the same fee.
+fn payment(keys: &IssuerKeys, alice: &OwnerKeys, bob: &OwnerKeys) -> (Ephemeral, Proposal) {
+    let inputs = vec![note(alice, 8_000, 0)];
     let e = Ephemeral::random();
     let terms = TimedTerms::new(
         ChainProfile::Core30DefaultRegtest,
@@ -44,21 +56,39 @@ fn payment(ledger: &mut MintLedger, alice: &OwnerKeys, bob: &OwnerKeys) -> (Ephe
         [2; 32],
     )
     .unwrap();
-    let lock = TimedLock::new(terms, vec![out(&e, alice, 8, Branch::Refund, 0)]).unwrap();
+    let lock = TimedLock::new(
+        terms,
+        vec![out(keys, &e, alice, 7_900, Branch::Refund, 0)],
+        Msat::from_msat(100),
+    )
+    .unwrap();
     let outputs = vec![
-        out(&e, bob, 4, Branch::Pay, 0),
-        out(&e, alice, 2, Branch::Pay, 1),
-        out(&e, bob, 2, Branch::Pay, 2),
+        out(keys, &e, bob, 4_000, Branch::Pay, 0),
+        out(keys, &e, alice, 1_900, Branch::Pay, 1),
+        out(keys, &e, bob, 2_000, Branch::Pay, 2),
     ];
-    let proposal = Proposal::new(ledger.keyset(), &notes, e.public(), outputs, Some(lock)).unwrap();
+    let proposal = Proposal::new(
+        keys.keyset(),
+        inputs,
+        e.public(),
+        outputs,
+        Msat::from_msat(100),
+        Some(lock),
+    )
+    .unwrap();
     (e, proposal)
 }
 
-fn found(scan: &ScanKey, proposal: &Proposal) -> Vec<(Branch, u32, Msat)> {
-    scan.receive(proposal)
+/// What `scan` finds of `proposal`, told these amounts the payer paid.
+fn found(keys: &IssuerKeys, scan: &ScanKey, proposal: &Proposal) -> Vec<(Branch, u32, Msat)> {
+    let told: Vec<_> = [4_000, 1_900, 2_000, 7_900, 5]
+        .into_iter()
+        .map(Msat::from_msat)
+        .collect();
+    scan.receive(keys.keyset(), proposal, &told)
         .unwrap()
         .into_iter()
-        .map(|r| (r.branch, r.position, r.derivation.message().denomination()))
+        .map(|r| (r.branch, r.position, r.derivation.amount()))
         .collect()
 }
 
@@ -78,8 +108,8 @@ fn payer_and_recipient_derive_the_same_receipt_secret_and_outputs() {
         .derive(&e.public(), Msat::sats(4), Branch::Pay, 3)
         .unwrap();
     assert_eq!(paid.message(), seen.message());
-    assert_eq!(paid.blinded().unwrap(), seen.blinded().unwrap());
-    assert_eq!(paid.unlink_commitment(), seen.unlink_commitment());
+    assert_eq!(paid.blinding(), seen.blinding());
+    assert_eq!(paid.opening().s, seen.opening().s);
 }
 
 #[test]
@@ -97,55 +127,90 @@ fn the_receipt_secret_is_the_tagged_x_coordinate_of_the_shared_point() {
 #[test]
 fn each_party_recognizes_exactly_its_outputs_in_both_branches() {
     let (alice, bob, carol) = (keys(1), keys(2), keys(3));
-    let mut ledger = MintLedger::fresh(4).unwrap();
-    let (_, proposal) = payment(&mut ledger, &alice, &bob);
+    let issuer = IssuerKeys::random();
+    let (_, proposal) = payment(&issuer, &alice, &bob);
     assert_eq!(
-        found(bob.scan_key(), &proposal),
+        found(&issuer, bob.scan_key(), &proposal),
         vec![
-            (Branch::Pay, 0, Msat::sats(4)),
-            (Branch::Pay, 2, Msat::sats(2))
+            (Branch::Pay, 0, Msat::from_msat(4_000)),
+            (Branch::Pay, 2, Msat::from_msat(2_000))
         ]
     );
     assert_eq!(
-        found(alice.scan_key(), &proposal),
+        found(&issuer, alice.scan_key(), &proposal),
         vec![
-            (Branch::Pay, 1, Msat::sats(2)),
-            (Branch::Refund, 0, Msat::sats(8))
+            (Branch::Pay, 1, Msat::from_msat(1_900)),
+            (Branch::Refund, 0, Msat::from_msat(7_900))
         ]
     );
-    assert!(found(carol.scan_key(), &proposal).is_empty());
+    assert!(found(&issuer, carol.scan_key(), &proposal).is_empty());
+    // A commitment hides its amount: an amount that is not the output's
+    // recognizes nothing, and the keyset it is read under must be the hub's.
+    let wrong = [Msat::from_msat(4_001)];
+    assert!(bob
+        .scan_key()
+        .receive(issuer.keyset(), &proposal, &wrong)
+        .unwrap()
+        .is_empty());
+    assert!(found(&IssuerKeys::random(), bob.scan_key(), &proposal).is_empty());
 }
 
 #[test]
 fn an_output_at_another_position_or_branch_is_not_recognized() {
     let (alice, bob) = (keys(1), keys(2));
-    let mut ledger = MintLedger::fresh(4).unwrap();
-    let notes = vec![note(&mut ledger, &alice, 8, 0)];
+    let issuer = IssuerKeys::random();
+    let inputs = vec![note(&alice, 8_000, 0)];
     let e = Ephemeral::random();
+    let build = |e: &Ephemeral, outputs| {
+        Proposal::new(
+            issuer.keyset(),
+            inputs.clone(),
+            e.public(),
+            outputs,
+            Msat::ZERO,
+            None,
+        )
+        .unwrap()
+    };
     // Derived for position 1 and for the refund branch, placed at position 0
     // and 1 of the payment branch.
-    let outputs = vec![
-        out(&e, &bob, 4, Branch::Pay, 1),
-        out(&e, &bob, 4, Branch::Refund, 1),
-    ];
-    let proposal = Proposal::new(ledger.keyset(), &notes, e.public(), outputs, None).unwrap();
-    assert!(found(bob.scan_key(), &proposal).is_empty());
+    let proposal = build(
+        &e,
+        vec![
+            out(&issuer, &e, &bob, 4_000, Branch::Pay, 1),
+            out(&issuer, &e, &bob, 4_000, Branch::Refund, 1),
+        ],
+    );
+    assert!(found(&issuer, bob.scan_key(), &proposal).is_empty());
     // Under another ephemeral key nothing is recognized either.
     let other = Ephemeral::random();
-    let outputs = vec![
-        out(&other, &bob, 4, Branch::Pay, 0),
-        out(&other, &bob, 4, Branch::Pay, 1),
-    ];
-    let proposal = Proposal::new(ledger.keyset(), &notes, e.public(), outputs, None).unwrap();
-    assert!(found(bob.scan_key(), &proposal).is_empty());
+    let proposal = Proposal::new(
+        issuer.keyset(),
+        inputs.clone(),
+        e.public(),
+        vec![
+            out(&issuer, &other, &bob, 4_000, Branch::Pay, 0),
+            out(&issuer, &other, &bob, 4_000, Branch::Pay, 1),
+        ],
+        Msat::ZERO,
+        None,
+    )
+    .unwrap();
+    assert!(found(&issuer, bob.scan_key(), &proposal).is_empty());
 }
 
 #[test]
 fn received_outputs_open_spend_and_hold_under_the_owner_keys() {
     let (alice, bob) = (keys(1), keys(2));
-    let mut ledger = MintLedger::fresh(4).unwrap();
-    let (_, proposal) = payment(&mut ledger, &alice, &bob);
-    for received in bob.scan_key().receive(&proposal).unwrap() {
+    let issuer = IssuerKeys::random();
+    let (_, proposal) = payment(&issuer, &alice, &bob);
+    let told = [Msat::from_msat(4_000), Msat::from_msat(2_000)];
+    let received = bob
+        .scan_key()
+        .receive(issuer.keyset(), &proposal, &told)
+        .unwrap();
+    assert_eq!(received.len(), 2);
+    for received in received {
         let d = &received.derivation;
         let owner = d.ownership().owner_secret(bob.spend_secret()).unwrap();
         assert_eq!(&crypto::x_only_pub(&owner), d.message().owner());

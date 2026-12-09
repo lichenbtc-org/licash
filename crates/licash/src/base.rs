@@ -180,7 +180,7 @@ pub struct Parts {
     pub holder_wots: [u8; 32],
     /// The commitment to her funded outputs ([`crate::spend::funded_root`]):
     /// her `deposit_units` of the contract, owed to her as notes the Hub
-    /// issues for her blinded outputs, of which she may claim those it never
+    /// issues for her committed outputs, of which she may claim those it never
     /// issued her ([`crate::claim::Item::Funded`]).
     pub funded: [u8; 32],
     /// The holder's key authorizing her claim's publication.

@@ -28,7 +28,7 @@ pub const MAX_NOTES: usize = 256;
 /// What an inquiry signs for `note`, of the keyset `keyset`, at time `at`
 /// (unix seconds).
 pub fn digest(keyset: &[u8; 32], at: u64, note: &Message) -> [u8; 32] {
-    crypto::tagged_hash(TAG, &[keyset, &at.to_be_bytes(), &note.public_fields()])
+    crypto::tagged_hash(TAG, &[keyset, &at.to_be_bytes(), &note.to_bytes()])
 }
 
 /// The signature of `note`'s hold key `key` on an inquiry of `keyset` at `at`.
