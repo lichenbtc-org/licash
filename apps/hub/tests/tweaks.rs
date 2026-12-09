@@ -195,7 +195,7 @@ fn spending_all(
 fn hub(dir: &std::path::Path) -> Arc<Hub> {
     std::fs::create_dir_all(dir).unwrap();
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
-    Hub::init(&seed, &db, 6).unwrap();
+    Hub::init(&seed, &db).unwrap();
     Arc::new(Hub::open(&seed, &db, Policy::default()).unwrap())
 }
 

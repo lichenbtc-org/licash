@@ -105,7 +105,7 @@ fn stats(data: &Path) -> serde_json::Value {
 fn a_hub_is_created_run_watched_and_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    let created = output(&data, &["init", "--max-pow", "6"]);
+    let created = output(&data, &["init"]);
     assert!(created.status.success(), "{created:?}");
     let message = String::from_utf8_lossy(&created.stderr);
     assert_eq!(
@@ -131,9 +131,7 @@ fn a_hub_is_created_run_watched_and_stopped() {
         "income    0 sat\npayments  0 released\nlocks     0 open\n"
     );
     let text = stdout(&data, &["status", "--details"]);
-    assert!(text.contains("0 issued, 0 spent, 0 unlinked\n"), "{text}");
-    // Nothing retired, nothing a dispute cannot cite.
-    assert_eq!(stdout(&data, &["audit", "--json"]), "[]\n");
+    assert!(text.contains("0 issued, 0 retired\n"), "{text}");
 
     let port = free_port();
     let listen = format!("127.0.0.1:{port}");
@@ -162,13 +160,11 @@ fn a_hub_is_created_run_watched_and_stopped() {
     let body = info.split("\r\n\r\n").nth(1).unwrap();
     let info: licash_api::Info = serde_json::from_str(body).unwrap();
     assert_eq!(info.fees.spend.base, Msat::from_msat(3_500));
-    // What it is not told, it charges as by default: a tenth of a sat and
-    // 100 ppm, and a tenth of a sat for each note made for others.
-    let usual = licash_api::Fee {
+    // What it is not told, it charges as by default: a tenth of a sat flat,
+    // and a tenth of a sat for each note made for others.
+    let usual = licash_api::SpendFee {
         base: Msat::from_msat(100),
-        ppm: 100,
     };
-    assert_eq!(info.fees.spend.ppm, usual.ppm);
     assert_eq!((info.fees.lock, info.fees.refund), (usual, usual));
     assert_eq!(info.fees.output_msat, Msat::from_msat(100));
     assert_eq!(info.keysets().unwrap().len(), 1);
@@ -234,7 +230,7 @@ fn a_hub_is_created_run_watched_and_stopped() {
 fn a_restored_ledger_serves_wallets_only_once_promoted() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    assert!(output(&data, &["init", "--max-pow", "6"]).status.success());
+    assert!(output(&data, &["init"]).status.success());
     let serve = |data: &Path| {
         let port = free_port();
         let running = Running(
@@ -301,12 +297,11 @@ fn failures_exit_nonzero_and_log_as_asked() {
         .unwrap()
         .contains("no hub database"));
     let data = dir.path().join("structured");
-    let created = output(&data, &["--log", "json", "init", "--max-pow", "6"]);
+    let created = output(&data, &["--log", "json", "init"]);
     assert!(created.status.success(), "{created:?}");
     let line: serde_json::Value = serde_json::from_slice(&created.stderr).unwrap();
     assert_eq!(line["level"], "INFO");
     assert_eq!(line["fields"]["seed"], data.join("seed").to_str().unwrap());
-    assert_eq!(line["fields"]["max_pow"], 6);
     // Running needs a hub: it never creates one.
     let out = output(&missing, &["run", "--listen", "127.0.0.1:0"]);
     assert!(!out.status.success());
@@ -314,9 +309,7 @@ fn failures_exit_nonzero_and_log_as_asked() {
     assert!(error.starts_with("error: "), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
     assert!(!missing.exists());
-    let out = output(&missing, &["init", "--max-pow", "63"]);
-    assert!(!out.status.success());
-    let out = output(&missing, &["run", "--spend-fee-ppm", "1000001"]);
+    let out = output(&missing, &["run", "--deposit-fee-ppm", "1000001"]);
     assert!(!out.status.success());
     let out = output(
         &missing,
@@ -431,13 +424,13 @@ fn a_payout_wallet_needs_contracts_and_a_nodes_json_rpc() {
 fn a_hubs_witness_key_is_of_its_seed_and_an_import_is_never_on_mainnet() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    assert!(output(&data, &["init", "--max-pow", "6"]).status.success());
+    assert!(output(&data, &["init"]).status.success());
     let key = stdout(&data, &["witness-key"]);
     assert_eq!(key.trim().len(), 64, "{key}");
     assert!(hex::decode(key.trim()).is_ok(), "{key}");
     assert_eq!(stdout(&data, &["witness-key"]), key);
     let other = dir.path().join("other");
-    assert!(output(&other, &["init", "--max-pow", "6"]).status.success());
+    assert!(output(&other, &["init"]).status.success());
     assert_ne!(stdout(&other, &["witness-key"]), key);
     let set = "11".repeat(32);
     let witness = format!("https://127.0.0.1:1#{}", "22".repeat(32));
@@ -483,7 +476,7 @@ fn a_hubs_witness_key_is_of_its_seed_and_an_import_is_never_on_mainnet() {
 fn a_standby_runs_on_keys_its_hub_wrote_and_is_refused_what_its_seed_alone_does() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    assert!(output(&data, &["init", "--max-pow", "6"]).status.success());
+    assert!(output(&data, &["init"]).status.success());
     let keys = dir.path().join("standby.json");
     let keys = keys.to_str().unwrap();
     assert!(stdout(&data, &["standby-keys", keys]).contains("Wrote"));
@@ -526,7 +519,7 @@ fn a_standby_runs_on_keys_its_hub_wrote_and_is_refused_what_its_seed_alone_does(
     ];
     let other = dir.path().join("other.json");
     for (args, what) in [
-        (vec!["init", "--max-pow", "6"], "create a hub"),
+        (vec!["init"], "create a hub"),
         (
             vec!["standby-keys", other.to_str().unwrap()],
             "write a standby's keys",
@@ -557,9 +550,7 @@ fn a_standby_runs_on_keys_its_hub_wrote_and_is_refused_what_its_seed_alone_does(
     );
     // Another hub's keys open no ledger of this one.
     let theirs = dir.path().join("theirs");
-    assert!(output(&theirs, &["init", "--max-pow", "6"])
-        .status
-        .success());
+    assert!(output(&theirs, &["init"]).status.success());
     let their_keys = dir.path().join("theirs.json");
     let their_keys = their_keys.to_str().unwrap();
     stdout(&theirs, &["standby-keys", their_keys]);
@@ -603,11 +594,19 @@ fn own_lock(data: &Path, hash: [u8; 32]) -> String {
     let terms = TimedTerms::new(profile, checkpoint, chain.height() + 20, 3, hash).unwrap();
     let e = Ephemeral::random();
     let payee = OwnerKeys::from_seed(&[3; 32]).unwrap().address();
-    let pay =
-        spend::Output::from_derivation(&e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap())
-            .unwrap();
-    let keyset = *hub.info().keysets[0].id();
-    let lock = hub.lock_own(&keyset, e.public(), vec![pay], terms).unwrap();
+    let keyset = hub.info().keysets[0].clone();
+    let derived = e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap();
+    let pay = vec![(
+        spend::FundedOutput::from_opening(&keyset, derived.opening()).unwrap(),
+        derived.masked_amount(),
+        licash::value::public_prove(
+            keyset.value(),
+            &licash::value::own_lock_context(&hash),
+            0,
+            derived.opening(),
+        ),
+    )];
+    let lock = hub.lock_own(keyset.id(), e.public(), pay, terms).unwrap();
     hex::encode(lock.proposal.id().as_bytes())
 }
 
@@ -669,7 +668,7 @@ fn disabled_gateways_refuse_outstanding_obligations_but_allow_idle_files() {
     for deposits in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("hub");
-        stdout(&data, &["init", "--max-pow", "6"]);
+        stdout(&data, &["init"]);
         let (file, table, flag) = if deposits {
             ("hub.sqlite", "deposits", "--deposit-sweep-address")
         } else {
@@ -715,7 +714,7 @@ fn disabled_gateways_detect_a_lock_made_before_the_gateway_recorded_it() {
     for deposits in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("hub");
-        stdout(&data, &["init", "--max-pow", "6"]);
+        stdout(&data, &["init"]);
         let hash = [7; 32];
         own_lock(&data, hash);
         let conn = gateway_file(&data, deposits, hash);
@@ -738,7 +737,7 @@ fn disabled_gateways_detect_a_lock_made_before_the_gateway_recorded_it() {
 fn a_disabled_lightning_gateway_refuses_a_payment_out_still_pending() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     let hash = [8; 32];
     let lock = hex::decode(own_lock(&data, hash)).unwrap();
     // No receipt table: the gateway only paid out.
@@ -768,7 +767,7 @@ fn a_disabled_lightning_gateway_refuses_a_payment_out_still_pending() {
 fn unreadable_gateway_state_is_not_assumed_idle() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     // Tables of a version this hub does not read.
     let db = rusqlite::Connection::open(data.join("hub.sqlite")).unwrap();
     db.execute(
@@ -792,7 +791,7 @@ fn unreadable_gateway_state_is_not_assumed_idle() {
 fn a_data_directory_of_an_earlier_layout_is_refused_by_name_and_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     for file in [
         "deposits.sqlite",
         "lightning.sqlite",
@@ -820,7 +819,7 @@ fn a_data_directory_of_an_earlier_layout_is_refused_by_name_and_left_as_it_is() 
 fn an_earlier_gateways_receipts_are_read_in_wal_without_mutating_them() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     // Made as an earlier release's gateway made them, its connection kept
     // open: the receipt only in the WAL.
     let writer = receipts::made(&data.join("hub.sqlite"));
@@ -847,7 +846,7 @@ fn an_earlier_gateways_receipts_are_read_in_wal_without_mutating_them() {
 fn a_hub_refuses_to_run_with_own_locks_nothing_backs() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     let hash = [5; 32];
     let lock = own_lock(&data, hash);
     // Its deposit, receipt or swap is recorded nowhere, as once the provider's
@@ -888,7 +887,7 @@ fn a_hub_refuses_to_run_with_own_locks_nothing_backs() {
 fn a_hub_runs_beside_the_swap_provider_of_an_earlier_release_once_its_swaps_are_done() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     let run = |port: u16, args: &[&str]| {
         let listen = format!("127.0.0.1:{port}");
         hub(&data, &[&["run", "--listen", &listen][..], args].concat())
@@ -1030,7 +1029,7 @@ fn webhook() -> (String, Arc<Mutex<Vec<String>>>) {
 fn the_operator_is_notified_of_starts_and_stops() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     let (url, titles) = webhook();
     let taken = || titles.lock().unwrap().clone();
 
@@ -1105,11 +1104,11 @@ fn the_operator_is_notified_of_starts_and_stops() {
 fn payments_out_are_watched_and_resumed_by_the_operator() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("hub");
-    stdout(&data, &["init", "--max-pow", "6"]);
+    stdout(&data, &["init"]);
     let file = data.join("payouts.json");
     let kept =
         || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
-    let clear = serde_json::json!({"baseline": [], "paused": null});
+    let clear = serde_json::json!({"baseline": 0, "paused": null});
     let alerts = || {
         let events = stdout(&data, &["events"]);
         events.lines().filter(|l| l.contains("alert")).count()

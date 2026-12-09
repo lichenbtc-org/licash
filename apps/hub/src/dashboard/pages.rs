@@ -1,6 +1,6 @@
 //! The hub's records as the pages its operator reads.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use licash::amount::Msat;
@@ -12,8 +12,8 @@ use licash_dashboard::{
 use licash_hub::{Notice, Settled};
 
 use super::{
-    flows, levels, lock_kinds, msat, of_sat, reason, set_name, Records, CONTRACT, DEPOSIT, HOLDERS,
-    HUB, LOCK, LOCKED, PAY, RECEIVE, RECENT, TRANSFER,
+    flows, levels, lock_kinds, msat, of_sat, reason, Records, CONTRACT, COUNTED, DEPOSIT, ISSUED,
+    LOCK, PAID_OUT, PAY, RECEIVE, RECENT, TRANSFER,
 };
 
 const DAY: i64 = 86_400;
@@ -25,8 +25,13 @@ const CLOSING: i64 = 1_008;
 /// What is true of the hub now, beside its series.
 struct Now {
     tip: Option<i64>,
-    /// In millisatoshis.
+    /// The value of the notes outstanding, in millisatoshis: what the hub
+    /// issued in public less what left.
     holders: i64,
+    /// Notes issued and not retired.
+    notes: u64,
+    /// What left the ledger beyond all it issued, in millisatoshis.
+    excess: i64,
     /// Signed and not closed as far as the chain scanned: an approximation,
     /// as F may never have confirmed.
     live: Vec<Summary>,
@@ -35,13 +40,11 @@ struct Now {
 
 impl Now {
     fn of(r: &Records) -> Self {
-        let level = |label: &str| -> i64 {
-            let notes = r.notes.movements.iter();
-            let moved = notes.filter(|m| (if m.hub { HUB } else { HOLDERS }) == label);
-            moved
-                .map(|m| (if m.issued { 1 } else { -1 }) * msat(m.denom))
-                .sum()
-        };
+        let t = &r.totals;
+        let left = t
+            .fees
+            .saturating_add(t.forwarded)
+            .saturating_add(t.paid_out);
         let tip = r.tip.map(i64::from);
         let live = r
             .openings
@@ -55,7 +58,9 @@ impl Now {
             .collect();
         Self {
             tip,
-            holders: level(HOLDERS),
+            holders: msat(t.issued.saturating_sub(left)),
+            notes: t.notes_issued.saturating_sub(t.notes_retired),
+            excess: msat(t.excess()),
             live,
             under_way: r
                 .openings
@@ -91,7 +96,6 @@ pub(super) fn report(r: &Records, now: i64, service: Check, data: &Path) -> Repo
         fees(),
         reserves(&state),
         contracts(r, &state),
-        privacy(r),
         Page::new(
             "Health",
             vec![vec![Panel::Health(checks), Panel::Table(alerts(r))]],
@@ -176,17 +180,11 @@ fn overview(state: &Now, checks: Vec<Check>, recent: Table) -> Page {
 }
 
 fn fees() -> Page {
-    let paid = [TRANSFER, LOCK, PAY, RECEIVE, DEPOSIT];
-    let rate = Value::Ratio {
-        num: paid.iter().map(|k| Ref::sum("fees").of(k)).collect(),
-        den: vec![Ref::sum("volume")],
-    };
     Page::new(
         "Fees",
         vec![
             vec![Panel::Cards(vec![
                 total("Fees", Ref::sum("fees"), Better::Up),
-                Card::new("Of the volume", rate, Better::Neither),
                 total("Transfers", Ref::sum("fees").of(TRANSFER), Better::Up),
                 total("Lightning, gross", Ref::sum("fees").of(PAY), Better::Up),
                 total("Contracts", Ref::sum("fees").of(CONTRACT), Better::Up),
@@ -209,17 +207,31 @@ fn fees() -> Page {
 }
 
 fn reserves(state: &Now) -> Page {
+    let moved = |title: &str, kind: &str| total(title, Ref::sum("moved").of(kind), Better::Neither);
+    let excess = state.excess;
+    let tone = if excess > 0 { Tone::Bad } else { Tone::Good };
     Page::new(
         "Reserves",
         vec![
             vec![Panel::Cards(vec![
                 total("Outstanding", Ref::level("ecash"), Better::Neither),
-                total("Holders'", Ref::level("ecash").of(HOLDERS), Better::Up),
-                total("Hub's own", Ref::level("ecash").of(HUB), Better::Up),
-                total(
-                    "Behind locks",
-                    Ref::level("ecash").of(LOCKED),
+                Card::new(
+                    "Notes",
+                    Value::now(
+                        Some(state.notes as i64),
+                        Unit::Count,
+                        "issued and not retired",
+                        Tone::Normal,
+                    ),
                     Better::Neither,
+                ),
+                moved("Issued in public", ISSUED),
+                moved("Fees counted", COUNTED),
+                moved("Paid out", PAID_OUT),
+                Card::new(
+                    "Excess",
+                    Value::now(Some(excess), Unit::Msat, "left beyond all issued", tone),
+                    Better::Down,
                 ),
                 collateral(state),
                 protected(state),
@@ -227,13 +239,13 @@ fn reserves(state: &Now) -> Page {
             vec![
                 Panel::chart("Notes outstanding", "ecash", Measure::Level),
                 Panel::breakdown(
-                    "Where the notes are",
-                    "ecash",
+                    "Value in public",
+                    "moved",
                     vec![
-                        Column::value("now", Ref::level("ecash")),
-                        Column::share("share", Ref::level("ecash")),
-                        Column::value("moved", Ref::sum("ecash")),
-                        Column::per_day("per day", Ref::sum("ecash")),
+                        Column::value("total", Ref::sum("moved")),
+                        Column::share("share", Ref::sum("moved")),
+                        Column::change("change", Ref::sum("moved")),
+                        Column::per_day("per day", Ref::sum("moved")),
                     ],
                 ),
             ],
@@ -319,7 +331,7 @@ fn under_way(r: &Records, state: &Now) -> Table {
                 vec![
                     Cell::Time(lock.created_at as i64),
                     Cell::Text(kind.into()),
-                    Cell::Msat(msat(lock.amount)),
+                    lock.amount.map_or(Cell::Empty, |a| Cell::Msat(msat(a))),
                     left.map_or(Cell::Empty, Cell::Blocks),
                     Cell::Text(what.into()),
                 ],
@@ -499,80 +511,6 @@ fn openings(r: &Records, state: &Now) -> Table {
     )
 }
 
-fn privacy(r: &Records) -> Page {
-    let many = r
-        .notes
-        .movements
-        .iter()
-        .map(|m| m.keyset)
-        .collect::<HashSet<_>>()
-        .len()
-        > 1;
-    let mut sets: BTreeMap<(u32, Msat), (i64, i64)> = BTreeMap::new();
-    for m in &r.notes.movements {
-        sets.entry((m.keyset, m.denom)).or_default().0 += if m.issued { 1 } else { -1 };
-    }
-    for u in &r.notes.unlinks {
-        let unlinked = u.answered.saturating_sub(u.retired) as i64;
-        sets.entry((u.keyset, u.denom)).or_default().1 = unlinked;
-    }
-    let smallest = sets.values().map(|(n, _)| *n).filter(|n| *n > 0).min();
-    let unlinked: i64 = sets.values().map(|(_, u)| *u).sum();
-    let rows = sets
-        .iter()
-        .filter(|(_, (n, _))| *n > 0)
-        .map(|((keyset, denom), (n, u))| {
-            let tone = if *n < 10 { Tone::Warn } else { Tone::Normal };
-            Row::new(
-                None,
-                tone,
-                vec![
-                    Cell::Text(set_name(many, *keyset, *denom)),
-                    Cell::Int(*n),
-                    Cell::Int((*u).min(*n)),
-                ],
-            )
-        })
-        .collect();
-    Page::new(
-        "Privacy",
-        vec![
-            vec![Panel::Cards(vec![
-                total("Notes outstanding", Ref::level("notes"), Better::Up),
-                Card::new(
-                    "Smallest set",
-                    Value::now(
-                        smallest,
-                        Unit::Count,
-                        "notes of one denomination",
-                        Tone::Normal,
-                    ),
-                    Better::Up,
-                ),
-                Card::new(
-                    "Unlinked, up to",
-                    Value::now(
-                        Some(unlinked),
-                        Unit::Count,
-                        "answered unlinks less unlinked notes spent",
-                        Tone::Normal,
-                    ),
-                    Better::Up,
-                ),
-            ])],
-            vec![
-                Panel::chart("Notes by denomination", "notes", Measure::Level),
-                Panel::Table(Table::now(
-                    "Anonymity sets",
-                    &["denomination", "notes", "unlinked, up to"],
-                    rows,
-                    "no notes outstanding",
-                )),
-            ],
-        ],
-    )
-}
-
 /// What the hub did, newest first, the latest [`RECENT`]: its ledger's
 /// events, a lock's by what it paid for, beside the invoices, deposit
 /// addresses and contracts asked for, which the ledger does not see.
@@ -612,14 +550,14 @@ fn recent(r: &Records) -> Table {
             Some(Notice::Started { .. }) => {
                 push(at, Tone::Muted, "hub", "started", None, "".into())
             }
-            Some(Notice::Released { amount, fee, .. }) => {
+            Some(Notice::Released { fee, .. }) => {
                 push(
                     at,
                     Tone::Good,
                     TRANSFER,
                     "released",
-                    Some(msat(amount)),
-                    fees_of(fee, amount),
+                    None,
+                    fees_of(fee, None),
                 );
             }
             Some(Notice::Locked {
@@ -636,7 +574,7 @@ fn recent(r: &Records) -> Table {
                     _ => "awaiting its preimage",
                 };
                 let detail = format!("{what}, expires at block {expiry}");
-                push(at, Tone::Normal, kind, "locked", Some(msat(amount)), detail);
+                push(at, Tone::Normal, kind, "locked", amount.map(msat), detail);
             }
             Some(Notice::Settled {
                 proposal,
@@ -656,7 +594,7 @@ fn recent(r: &Records) -> Table {
                     tone,
                     kind(&proposal),
                     event,
-                    Some(msat(amount)),
+                    amount.map(msat),
                     fees_of(fee, amount),
                 );
             }
@@ -808,14 +746,15 @@ fn noun(kind: &str) -> &str {
     }
 }
 
-/// The hub's fee, if any.
-fn fees_of(fee: Msat, inputs: Msat) -> String {
-    match fee.is_zero() {
-        true => String::new(),
-        false => format!(
+/// The hub's fee, if any, beside what it was of if the hub knows it.
+fn fees_of(fee: Msat, amount: Option<Msat>) -> String {
+    match (fee.is_zero(), amount) {
+        (true, _) => String::new(),
+        (false, Some(amount)) => format!(
             "fee {} of input",
-            licash_dashboard::msat_fee(msat(fee), msat(inputs))
+            licash_dashboard::msat_fee(msat(fee), msat(amount))
         ),
+        (false, None) => format!("fee {}", licash_dashboard::amount(msat(fee), Unit::Msat)),
     }
 }
 
@@ -859,13 +798,13 @@ fn alerts(r: &Records) -> Table {
 }
 
 /// Whether the hub's payments out are paused, as `data` keeps it
-/// ([`crate::payouts`]), and the notes the ledger retired beyond those it
+/// ([`crate::payouts`]), and the value the ledger let out beyond all it
 /// issued.
 fn payouts(r: &Records, data: &Path) -> Check {
-    let beyond: u64 = r.notes.excess().iter().map(|e| e.notes).sum();
+    let beyond = r.totals.excess();
     let paused = match crate::payouts::kept(data) {
         Ok(Some(kept)) => kept.paused,
-        Ok(None) if beyond == 0 => {
+        Ok(None) if beyond.is_zero() => {
             return Check::new("Payouts", Tone::Muted, "not watched yet");
         }
         Ok(None) => None,
@@ -875,13 +814,15 @@ fn payouts(r: &Records, data: &Path) -> Check {
         (Some(why), _) => Check::new(
             "Payouts",
             Tone::Bad,
-            format!("Notes made outside the ledger, payouts watch paused: {why}"),
+            format!("Value made outside the ledger, payouts watch paused: {why}"),
         ),
-        (None, 0) => Check::new("Payouts", Tone::Good, "every note retired was issued"),
+        (None, n) if n.is_zero() => {
+            Check::new("Payouts", Tone::Good, "no more left than was issued")
+        }
         (None, n) => Check::new(
             "Payouts",
             Tone::Warn,
-            format!("{n} notes retired beyond those issued, taken as known"),
+            format!("{n} left beyond all issued, taken as known"),
         ),
     }
 }

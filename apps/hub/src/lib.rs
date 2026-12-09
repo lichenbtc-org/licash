@@ -45,7 +45,7 @@ use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
     Code, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock, LockState,
-    Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery, Unlink, Unlinked,
+    Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery,
 };
 use licash_hub::{Error, Hub, Settled};
 use licash_serve::Admission;
@@ -110,14 +110,16 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
         pay_setup(&payee, release, sat)
     }));
     let ledger = hub.clone();
-    openings.claims_with(Arc::new(move |contract, named| {
-        Ok(hub.retire_claimed(contract, named.held(), named.locks())?)
+    openings.claims_with(Arc::new(move |contract, named, paid| {
+        hub.retire_claimed(contract, named.held(), named.locks())?;
+        Ok(hub.record_payout(contract, licash_hub::Payout::Claim, paid)?)
     }));
     let reader = ledger.clone();
     openings.folds_with(Arc::new(licash_contracts::hub::FoldLedger {
         claimable: Box::new(move |contract, notes| Ok(reader.fold_claimable(contract, notes)?)),
-        retire: Box::new(move |contract, publication| {
-            Ok(ledger.claim_for_fold(contract, publication)?)
+        retire: Box::new(move |contract, publication, paid| {
+            ledger.claim_for_fold(contract, publication)?;
+            Ok(ledger.record_payout(contract, licash_hub::Payout::Fold, paid)?)
         }),
     }));
 }
@@ -183,6 +185,11 @@ pub fn close_with_deposits(
 /// hash of her issue's preimage, settled at once: the lock's id. Of a lock
 /// under that hash already, that one, settled; else none unless `new`.
 /// The lock expires as late as the hub admits, though it never waits.
+///
+/// A new lock needs each output's public-amount proof under the lock's
+/// context ([`Hub::lock_own`]), and her masked amount, which a
+/// [`licash_contracts::hub::FundedIssue`] does not carry yet: until it does
+/// the ledger refuses to issue what it cannot verify.
 fn issue_funded(
     hub: &Hub,
     issue: &licash_contracts::hub::FundedIssue,
@@ -192,10 +199,9 @@ fn issue_funded(
     let lock = match hub.own_lock_of(&hash)? {
         Some(lock) => lock,
         None if !new => return Ok(None),
-        None => {
-            let terms = settled_terms(hub, hash)?;
-            hub.lock_own(&issue.keyset, issue.ephemeral, issue.outputs.clone(), terms)?
-        }
+        None => anyhow::bail!(
+            "her funded notes name no public-amount proofs: the ledger issues none unproven"
+        ),
     };
     let id = lock.proposal.id();
     hub.settle(&id, &issue.preimage)?;
@@ -330,7 +336,6 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .with_state((hub.clone(), inbox.clone()));
     let mut api = Router::new()
         .route(licash_api::OFFER, post(offer))
-        .route(licash_api::UNLINK, post(unlink))
         .route(licash_api::INQUIRE, post(inquire))
         .route(licash_api::LOCK, post(lock))
         .route(licash_api::LOCK_STATE, get(lock_state))
@@ -541,7 +546,8 @@ async fn release(
                 return false;
             }
             let receipt = licash_api::inbox::Receipt {
-                release: body.release.clone(),
+                keyset: body.release.keyset.clone(),
+                signed: body.release.signed.clone(),
                 unlock: licash_api::Hex(unlock.to_vec()),
                 note: keep.note.clone(),
             };
@@ -553,17 +559,6 @@ async fn release(
             released: Released::new(&unlock),
             kept,
         })
-    })
-    .await
-}
-
-async fn unlink(
-    State(hub): State<Arc<Hub>>,
-    body: Result<Json<Unlink>, JsonRejection>,
-) -> Answer<Unlinked> {
-    let Json(body) = body?;
-    blocking(hub, move |hub| {
-        Ok(Unlinked::new(&hub.unlink(&body.decode()?)?))
     })
     .await
 }

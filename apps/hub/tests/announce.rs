@@ -16,7 +16,7 @@ async fn a_hub_announces_its_urls_and_network_once_it_has_a_checkpoint() {
     let relays = vec![relay.url().await.to_string()];
     let dir = tempfile::tempdir().unwrap();
     let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-    Hub::init(&seed, &db, 6).unwrap();
+    Hub::init(&seed, &db).unwrap();
     let hub = Arc::new(Hub::open(&seed, &db, Policy::default()).unwrap());
     let urls = vec![
         "https://hub.example".to_owned(),

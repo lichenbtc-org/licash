@@ -1,19 +1,21 @@
 //! The hub's dashboard (`licash-hub dashboard`): what its files in its
 //! data directory recorded, read only, beside the running hub or without
 //! it, into a [`Report`] for its operator. History comes from the records
-//! themselves: the ledger's notes and events, the Lightning gateway's
+//! themselves: the ledger's movements of public value and events, the Lightning gateway's
 //! receipts, the deposits and the openings. Nothing is written anywhere.
 
 mod pages;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use licash::amount::Msat;
 use licash_contracts::hub::Summary;
 use licash_dashboard::{Probe, Report, Series, Unit};
-use licash_hub::{Event, ForwardRecord, Ledger, LockRecord, Notes, Notice, Settled};
+use licash_hub::{
+    Event, ForwardRecord, Ledger, LockRecord, Movement, MovementKind, Notice, Settled, Totals,
+};
 use rusqlite::Connection;
 
 /// The kinds of payment, as the dashboard labels them.
@@ -53,7 +55,10 @@ struct Deposit {
 struct Records {
     created_at: i64,
     tip: Option<u32>,
-    notes: Notes,
+    /// What the ledger knows of value, in public: its notes' amounts are
+    /// hidden from it.
+    movements: Vec<Movement>,
+    totals: Totals,
     locks: Vec<LockRecord>,
     forwards: Vec<ForwardRecord>,
     events: Vec<Event>,
@@ -93,7 +98,8 @@ fn read(data: &Path) -> Result<Records> {
     Ok(Records {
         created_at: ledger.created_at()? as i64,
         tip: ledger.tip()?,
-        notes: ledger.notes()?,
+        movements: ledger.movements()?,
+        totals: ledger.totals()?,
         locks: ledger.locks()?,
         forwards: ledger.forwards()?,
         events,
@@ -215,8 +221,9 @@ fn flows(r: &Records) -> Vec<Series> {
     for e in &r.events {
         let at = e.at as i64;
         match e.notice() {
-            Some(Notice::Released { amount, fee, .. }) => {
-                volume.add(at, TRANSFER, msat(amount));
+            Some(Notice::Released { fee, .. }) => {
+                // What moved is hidden from the hub: counted, not summed.
+                volume.add(at, TRANSFER, 0);
                 fees.add(at, TRANSFER, msat(fee));
             }
             Some(Notice::Settled {
@@ -232,8 +239,8 @@ fn flows(r: &Records) -> Vec<Series> {
                     continue;
                 }
                 match branch {
-                    Settled::Pay => volume.add(at, LOCK, msat(amount)),
-                    Settled::Refund => failures.add(at, "lock refunded", msat(amount)),
+                    Settled::Pay => volume.add(at, LOCK, amount.map_or(0, msat)),
+                    Settled::Refund => failures.add(at, "lock refunded", amount.map_or(0, msat)),
                 }
                 fees.add(at, LOCK, msat(fee));
             }
@@ -300,60 +307,35 @@ fn flows(r: &Records) -> Vec<Series> {
     vec![volume, fees, failures, unpaid, openings]
 }
 
-/// An anonymity set's name: its denomination, and its keyset if the hub
-/// issued under `many`.
-fn set_name(many: bool, keyset: u32, denom: Msat) -> String {
-    let denom = licash_dashboard::amount(msat(denom), Unit::Msat);
-    match many {
-        false => denom,
-        true => format!("k{keyset} {denom}"),
-    }
-}
-
-/// The series of levels the hub's records moved: its notes outstanding,
-/// by value and by denomination.
+/// The series of levels the hub's records moved: the value of its notes
+/// outstanding, which is what it issued in public less what left, and what
+/// moved by kind.
 fn levels(r: &Records) -> Vec<Series> {
     let mut ecash = Series::level("ecash", "Notes outstanding", Unit::Msat);
-    let mut notes = Series::level("notes", "Notes outstanding by denomination", Unit::Count);
-    for label in [HOLDERS, HUB, LOCKED] {
-        ecash.label(label);
+    let mut moved = Series::flow("moved", "Value in public", Unit::Msat);
+    ecash.label(NOTES);
+    for kind in [ISSUED, COUNTED, FORWARDED, PAID_OUT] {
+        moved.label(kind);
     }
-    let keysets: HashSet<u32> = r.notes.movements.iter().map(|m| m.keyset).collect();
-    let mut sets: Vec<(u32, Msat)> = r
-        .notes
-        .movements
-        .iter()
-        .map(|m| (m.keyset, m.denom))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    sets.sort();
-    let name = |keyset: u32, denom: Msat| set_name(keysets.len() > 1, keyset, denom);
-    for (keyset, denom) in &sets {
-        notes.label(&name(*keyset, *denom));
+    for m in &r.movements {
+        let (label, sign) = match m.kind {
+            MovementKind::Issued => (ISSUED, 1),
+            MovementKind::Fee => (COUNTED, -1),
+            MovementKind::Forwarded => (FORWARDED, -1),
+            MovementKind::PaidOut => (PAID_OUT, -1),
+        };
+        ecash.add(m.at as i64, NOTES, sign * msat(m.amount));
+        moved.add(m.at as i64, label, msat(m.amount));
     }
-    for m in &r.notes.movements {
-        let sign = if m.issued { 1 } else { -1 };
-        let holder = if m.hub { HUB } else { HOLDERS };
-        ecash.add(m.at as i64, holder, sign * msat(m.denom));
-        notes.add(m.at as i64, &name(m.keyset, m.denom), sign);
-    }
-    // A lock's inputs are retired when it is admitted, its branch issued
-    // when it settles: in between, its value is behind it. An own lock's
-    // inputs were never notes.
-    for lock in r.locks.iter().filter(|l| !l.own) {
-        ecash.add(lock.created_at as i64, LOCKED, msat(lock.amount));
-        if let Some(at) = lock.settled_at {
-            ecash.add(at as i64, LOCKED, -msat(lock.amount));
-        }
-    }
-    vec![ecash, notes]
+    vec![ecash, moved]
 }
 
-/// The labels of the notes outstanding.
-const HOLDERS: &str = "holders";
-const HUB: &str = "hub's own";
-const LOCKED: &str = "behind locks";
+/// The labels of the value in public, and of the notes it backs.
+const NOTES: &str = "notes";
+const ISSUED: &str = "issued in public";
+const COUNTED: &str = "fees";
+const FORWARDED: &str = "forwarded";
+const PAID_OUT: &str = "paid out";
 
 #[cfg(test)]
 mod tests {
@@ -362,16 +344,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failures_and_sets_read_as_an_operator_would_say_them() {
+    fn failures_read_as_an_operator_would_say_them() {
         assert_eq!(reason("FAILURE_REASON_NO_ROUTE"), "no route");
         assert_eq!(
             reason("FAILURE_REASON_INSUFFICIENT_BALANCE"),
             "insufficient balance"
         );
         assert_eq!(reason("invoice expired"), "invoice expired");
-        assert_eq!(set_name(false, 0, Msat::sats(1_048_576)), "1,048,576 sat");
-        assert_eq!(set_name(true, 2, Msat::sats(64)), "k2 64 sat");
-        assert_eq!(set_name(false, 0, Msat::from_msat(500)), "0.5 sat");
         assert_eq!(invoice_msat("not an invoice"), None);
     }
 
@@ -417,7 +396,7 @@ mod tests {
     #[test]
     fn the_empty_hub_renders_every_page_at_terminal_sizes() {
         let dir = tempfile::tempdir().unwrap();
-        licash_hub::Hub::init(&dir.path().join("seed"), &dir.path().join("hub.sqlite"), 6).unwrap();
+        licash_hub::Hub::init(&dir.path().join("seed"), &dir.path().join("hub.sqlite")).unwrap();
         let report = super::report(dir.path(), None).unwrap();
         for page in 0..report.pages.len() {
             for (width, height) in [(80, 30), (140, 44)] {
@@ -440,7 +419,6 @@ mod tests {
                 NOW - 500,
                 Notice::Released {
                     proposal: proposal([9; 32]),
-                    amount: Msat::sats(1_000),
                     fee: Msat::sats(1),
                 },
             ),
@@ -449,7 +427,7 @@ mod tests {
                 NOW - 400,
                 Notice::Locked {
                     proposal: proposal(pay),
-                    amount: Msat::sats(22),
+                    amount: Some(Msat::sats(22)),
                     fee: Msat::sats(0),
                     expiry: 900,
                     own: false,
@@ -470,7 +448,7 @@ mod tests {
                 NOW - 300,
                 Notice::Settled {
                     proposal: proposal(pay),
-                    amount: Msat::sats(22),
+                    amount: Some(Msat::sats(22)),
                     fee: Msat::sats(2),
                     branch: Settled::Pay,
                 },
@@ -480,7 +458,7 @@ mod tests {
                 NOW - 200,
                 Notice::Locked {
                     proposal: proposal(plain),
-                    amount: Msat::sats(50),
+                    amount: Some(Msat::sats(50)),
                     fee: Msat::sats(1),
                     expiry: 950,
                     own: false,
@@ -492,7 +470,7 @@ mod tests {
                 NOW - 200,
                 Notice::Settled {
                     proposal: proposal(plain),
-                    amount: Msat::sats(50),
+                    amount: Some(Msat::sats(50)),
                     fee: Msat::sats(1),
                     branch: Settled::Refund,
                 },
@@ -515,7 +493,8 @@ mod tests {
         let records = Records {
             created_at: (NOW - 1_000) as i64,
             tip: Some(800),
-            notes: Notes::default(),
+            movements: vec![],
+            totals: Totals::default(),
             locks: vec![],
             forwards: vec![ForwardRecord {
                 lock: pay,
@@ -599,11 +578,7 @@ mod tests {
                     Tone::Normal,
                     "lightning in | asked | 41 | invoice"
                 ),
-                (
-                    now - 500,
-                    Tone::Good,
-                    "transfer | released | 1000 | fee 1 sat (0.10%) of input"
-                ),
+                (now - 500, Tone::Good, "transfer | released |  | fee 1 sat"),
                 (now - 600, Tone::Muted, "hub | started |  | "),
                 (
                     now - 700,
@@ -613,6 +588,55 @@ mod tests {
             ]
             .map(|(at, tone, text)| (at, tone, text.to_owned()))
         );
+    }
+
+    #[test]
+    fn the_reserves_read_the_value_the_ledger_knows_in_public() {
+        let at = 1_800_000_000;
+        let movement = |kind, sat| Movement {
+            at,
+            kind,
+            amount: Msat::sats(sat),
+        };
+        let records = Records {
+            created_at: at as i64 - 1_000,
+            tip: None,
+            movements: vec![
+                movement(MovementKind::Issued, 100),
+                movement(MovementKind::Fee, 1),
+                movement(MovementKind::PaidOut, 120),
+            ],
+            totals: Totals {
+                issued: Msat::sats(100),
+                fees: Msat::sats(1),
+                paid_out: Msat::sats(120),
+                notes_issued: 3,
+                notes_retired: 1,
+                ..Totals::default()
+            },
+            locks: vec![],
+            forwards: vec![],
+            events: vec![],
+            receipts: None,
+            deposits: None,
+            openings: vec![],
+        };
+        let report = pages::report(
+            &records,
+            at as i64,
+            licash_dashboard::unasked(),
+            Path::new("hub"),
+        );
+        let titles: Vec<_> = report.pages.iter().map(|p| p.title.as_str()).collect();
+        assert!(titles.contains(&"Reserves") && !titles.contains(&"Privacy"));
+        let reserves = report.pages.iter().find(|p| p.title == "Reserves");
+        let shown = format!("{:?}", reserves.unwrap().rows);
+        // 21 sat left beyond all issued, 2 notes outstanding.
+        assert!(
+            shown.contains("Excess") && shown.contains("21000"),
+            "{shown}"
+        );
+        assert!(shown.contains("Some(2)"), "{shown}");
     }
 
     #[test]
@@ -626,7 +650,8 @@ mod tests {
         let records = Records {
             created_at: 0,
             tip: None,
-            notes: Notes::default(),
+            movements: vec![],
+            totals: Totals::default(),
             locks: vec![],
             forwards: vec![],
             events,

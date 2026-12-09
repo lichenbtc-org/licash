@@ -15,7 +15,7 @@ use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 use licash_contracts::hub::Openings;
-use licash_hub::{generation::Serving, Fee, Hub, Ledger, Policy, Timing};
+use licash_hub::{generation::Serving, Fee, Hub, Ledger, Policy, SpendFee, Timing};
 use licash_hub_service::{
     announce::announce,
     dashboard, deposit,
@@ -788,11 +788,10 @@ struct Announcing {
     name: Option<String>,
 }
 
-/// The fee a hub charges on everything unless told otherwise: a tenth of
-/// a sat and a hundredth of a percent of what moves.
-const FEE: Fee = Fee {
+/// The fee a hub charges on each spend and branch of a lock unless told
+/// otherwise: a tenth of a sat, flat, as it cannot read what moves.
+const FEE: SpendFee = SpendFee {
     base: Msat::from_msat(100),
-    ppm: 100,
 };
 
 /// And, on a spend or a branch of a lock, a tenth of a sat for each note
@@ -829,24 +828,15 @@ impl std::fmt::Display for Sat {
 /// What the hub charges and the locks it admits.
 #[derive(Args)]
 struct PolicyArgs {
-    /// The fee on each spend, in satoshis, of up to three decimals.
+    /// The fee on each spend, flat, in satoshis, of up to three decimals.
     #[arg(long, env = "LICASH_HUB_SPEND_FEE_BASE", default_value_t = Sat(FEE.base))]
     spend_fee_base: Sat,
-    /// The fee on each spend, in parts per million of its inputs.
-    #[arg(long, env = "LICASH_HUB_SPEND_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
-    spend_fee_ppm: u64,
-    /// The fee in a lock's pay branch, in satoshis, of up to three decimals.
+    /// The fee in a lock's pay branch, flat, in satoshis, of up to three decimals.
     #[arg(long, env = "LICASH_HUB_LOCK_FEE_BASE", default_value_t = Sat(FEE.base))]
     lock_fee_base: Sat,
-    /// The fee in a lock's pay branch, in parts per million of its inputs.
-    #[arg(long, env = "LICASH_HUB_LOCK_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
-    lock_fee_ppm: u64,
-    /// The fee in a lock's refund branch, in satoshis, of up to three decimals.
+    /// The fee in a lock's refund branch, flat, in satoshis, of up to three decimals.
     #[arg(long, env = "LICASH_HUB_REFUND_FEE_BASE", default_value_t = Sat(FEE.base))]
     refund_fee_base: Sat,
-    /// The fee in a lock's refund branch, in parts per million of its inputs.
-    #[arg(long, env = "LICASH_HUB_REFUND_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
-    refund_fee_ppm: u64,
     /// The fee on each note a spend, or a branch of a lock, makes for
     /// others than the hub, in millisatoshis.
     #[arg(long, env = "LICASH_HUB_OUTPUT_FEE_MSAT", default_value_t = OUTPUT_FEE_MSAT)]
@@ -993,11 +983,11 @@ fn ppm() -> clap::builder::RangedU64ValueParser<u64> {
 
 impl PolicyArgs {
     fn policy(&self) -> Policy {
-        let fee = |base: Sat, ppm| Fee { base: base.0, ppm };
+        let fee = |base: Sat| SpendFee { base: base.0 };
         Policy {
-            spend: fee(self.spend_fee_base, self.spend_fee_ppm),
-            lock: fee(self.lock_fee_base, self.lock_fee_ppm),
-            refund: fee(self.refund_fee_base, self.refund_fee_ppm),
+            spend: fee(self.spend_fee_base),
+            lock: fee(self.lock_fee_base),
+            refund: fee(self.refund_fee_base),
             output_msat: Msat::from_msat(self.output_fee_msat),
             timing: Timing {
                 window: self.lock_window,
@@ -1037,11 +1027,7 @@ struct IngressArgs {
 enum Command {
     /// Create the hub: a fresh seed and an empty ledger. Never replaces
     /// either.
-    Init {
-        /// The largest denomination, as a power of two.
-        #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(0..=licash_hub::MAX_POW as i64))]
-        max_pow: u32,
-    },
+    Init,
     /// Serve the hub's HTTP API until SIGINT or SIGTERM.
     Run {
         #[arg(long, env = "LICASH_HUB_LISTEN", default_value = "127.0.0.1:8338")]
@@ -1123,19 +1109,6 @@ enum Command {
         /// Include internal note and event counts.
         #[arg(long)]
         details: bool,
-    },
-    /// The spends the ledger retired notes for that a contract's dispute
-    /// cannot cite, read-only and of a ledger of this release or the one
-    /// before: a claim on Bitcoin of any of their notes goes unanswered and
-    /// is paid whole. Run before closing the contracts of an earlier
-    /// release. Fails if it finds any.
-    Audit {
-        #[arg(long)]
-        json: bool,
-        /// The notes of one spend the contracts' statement reads: their
-        /// Base's `max_authorizations`, as quoted.
-        #[arg(long, default_value_t = 128)]
-        max_authorizations: u64,
     },
     /// An interactive dashboard of the hub's records, beside the running
     /// hub or without it: payments, fees, reserves, contracts, privacy and
@@ -1296,9 +1269,9 @@ fn command(cli: Cli) -> anyhow::Result<()> {
         None => Keys::Seed(cli.seed.unwrap_or_else(|| cli.data.join("seed"))),
     };
     match cli.command {
-        Command::Init { max_pow } => {
+        Command::Init => {
             let seed = keys.seed("create a hub")?;
-            init(&cli.data, seed, &db, max_pow, cli.log)
+            init(&cli.data, seed, &db, cli.log)
         }
         Command::Run {
             listen,
@@ -1688,10 +1661,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
         Command::TestNotify { notify } => test_notify(&notify),
         Command::RentTest { rent, machine } => rent_test(&cli.data, &rent, machine),
         Command::Status { json, details } => status(&db, json, details),
-        Command::Audit {
-            json,
-            max_authorizations,
-        } => audit(&db, json, max_authorizations),
         Command::ResumePayouts => resume_payouts(&cli.data),
         Command::Mint {
             to,
@@ -1779,16 +1748,16 @@ fn command(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-fn init(data: &Path, seed: &Path, db: &Path, max_pow: u32, log: Log) -> anyhow::Result<()> {
+fn init(data: &Path, seed: &Path, db: &Path, log: Log) -> anyhow::Result<()> {
     let mut dir = std::fs::DirBuilder::new();
     dir.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
     dir.create(data)
         .with_context(|| format!("create {}", data.display()))?;
-    Hub::init(seed, db, max_pow).context("create the hub")?;
+    Hub::init(seed, db).context("create the hub")?;
     if matches!(log, Log::Json) {
-        tracing::info!(db = %db.display(), seed = %seed.display(), max_pow, "hub created: keep a copy of the seed");
+        tracing::info!(db = %db.display(), seed = %seed.display(), "hub created: keep a copy of the seed");
     } else {
         eprintln!("Hub created. Back up {}.", seed.display());
     }
@@ -1961,14 +1930,8 @@ fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
             if backed.contains(terms.hash()) {
                 return None;
             }
-            let amount: Msat = lock
-                .proposal
-                .outputs()
-                .iter()
-                .map(|o| o.denomination())
-                .sum();
             Some(format!(
-                "lock {} under hash {}, {amount}, expiring at {}",
+                "lock {} under hash {}, expiring at {}",
                 hex::encode(lock.proposal.id().as_bytes()),
                 hex::encode(terms.hash()),
                 terms.expiry()
@@ -2040,7 +2003,7 @@ async fn serve(
     tracing::debug!(policy = %serde_json::to_string(&policy)?, "hub policy");
     // Said plainly: the defaults charge, which a hub upgraded from one that
     // charged nothing unless told to should see.
-    let said = |fee: Fee| format!("{} + {} ppm", fee.base, fee.ppm);
+    let said = |fee: SpendFee| format!("{} flat", fee.base);
     tracing::info!(
         spend = %said(policy.spend),
         lock = %said(policy.lock),
@@ -2311,10 +2274,10 @@ fn resume_payouts(data: &Path) -> anyhow::Result<()> {
         Some(why) => println!("The watch over payments out resumed. It was paused: {why}."),
         None => println!("The watch over payments out was not paused."),
     }
-    for e in &now.baseline {
+    if !now.baseline.is_zero() {
         println!(
-            "known: {} notes of {} of keyset {} retired beyond those issued",
-            e.notes, e.denom, e.keyset
+            "known: {} left the ledger beyond all it issued",
+            now.baseline
         );
     }
     println!(
@@ -2404,25 +2367,6 @@ fn show(
     args.run(move || dashboard::report(&data, Some(&probe)))
 }
 
-fn audit(db: &Path, json: bool, max_authorizations: u64) -> anyhow::Result<()> {
-    let found = licash_hub::uncitable(db, max_authorizations).context("audit the ledger")?;
-    if json {
-        println!("{}", serde_json::to_string(&found)?);
-    } else if found.is_empty() {
-        println!("Every spend the ledger retired notes for can be cited.");
-    } else {
-        for spend in &found {
-            println!("{} ({} notes): {}", spend.proposal, spend.notes, spend.why);
-        }
-    }
-    anyhow::ensure!(
-        found.is_empty(),
-        "{} spends no dispute can cite: a claim of any of their notes is paid whole",
-        found.len()
-    );
-    Ok(())
-}
-
 fn status(db: &Path, json: bool, details: bool) -> anyhow::Result<()> {
     let stats = Ledger::open(db).context("read the hub")?.stats()?;
     if json {
@@ -2442,12 +2386,7 @@ fn status(db: &Path, json: bool, details: bool) -> anyhow::Result<()> {
             ("all locks", n(stats.locks)),
             (
                 "notes",
-                format!(
-                    "{} issued, {} spent, {} unlinked",
-                    n(stats.issued),
-                    n(stats.spent),
-                    n(stats.unlinked)
-                ),
+                format!("{} issued, {} retired", n(stats.issued), n(stats.spent)),
             ),
             ("events", n(stats.events)),
         ]);
@@ -2727,7 +2666,7 @@ mod tests {
         // Its witness key is its hub's: what the witnesses check.
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        licash_hub::Hub::init(&seed, &db, 6).unwrap();
+        licash_hub::Hub::init(&seed, &db).unwrap();
         let out = dir.path().join("standby.json");
         licash_hub::write_standby_keys(&seed, &db, &out).unwrap();
         let (hub, standby) = (Keys::Seed(seed), Keys::Standby(out));
@@ -2746,7 +2685,7 @@ mod tests {
     fn a_hub_once_superseded_responds_only_while_its_witnesses_are_unreachable() {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        licash_hub::Hub::init(&seed, &db, 6).unwrap();
+        licash_hub::Hub::init(&seed, &db).unwrap();
         let witness = format!("https://127.0.0.1:1#{}", "ab".repeat(32));
         let args = [
             "licash-hub",
@@ -2778,7 +2717,7 @@ mod tests {
     fn a_restored_ledger_responds_only_until_promoted() {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        licash_hub::Hub::init(&seed, &db, 6).unwrap();
+        licash_hub::Hub::init(&seed, &db).unwrap();
         let args = ["licash-hub", "run"];
         let Command::Run { chain, .. } = Cli::try_parse_from(args).unwrap().command else {
             unreachable!()
