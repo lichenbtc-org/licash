@@ -17,10 +17,10 @@ a person sees. The apps differ in medium, not in manners.
 3. **Details on request.** Explanations sit behind an (i), a sheet, a fold
    or a flag (`--json`, advanced mode, a detail page). Nothing is
    removed: it is one tap or one flag away, never in the way.
-4. **Plain words.** No ids, hashes, block heights, ppm, notes or
-   providers unless asked for (advanced mode, `--json`, a detail view);
-   one exception: a hub's Fees and limits sheet says `3 ppm` where a
-   percent cannot be read (below 0.01%).
+4. **Plain words.** No ids, hashes, block heights, notes or providers
+   unless asked for (advanced mode, `--json`, a detail view); ppm only
+   where a percent cannot be read: a rate below 0.01% is `3 ppm`, on
+   every screen (see Amounts).
    Times are spans (`about 2 hours`, `in 3 days`), not heights. Amounts
    are `12,345 sat`, digits grouped, the unit always said.
 5. **Risk is never hidden.** What is not protected, what is on credit,
@@ -39,9 +39,9 @@ a person sees. The apps differ in medium, not in manners.
 9. **A fee says what it is of.** Wherever a cost is shown, its share of
    the amount it is charged on is shown beside it: `12 sat · 0.24%` in
    the app, `10,000 + 12 sat (0.12%)` in a terminal. Two significant
-   digits (`0.24%`, `1.2%`, `5%`, `12%`), `<0.01%` below that, nothing
-   for no fee (the word `None` says it). A contract's price is a share
-   of what it covers, and is itemized before it is paid: the hub's
+   digits (`0.24%`, `1.2%`, `5%`, `12%`), ppm below 0.01% (`3 ppm`,
+   `<1 ppm`), nothing for no fee (the word `None` says it). A contract's
+   price is a share of what it covers, and is itemized before it is paid: the hub's
    opening fee, its interest by the year on the part it funds (and on
    hers), her reserve, hers and counted in the balance but held until the
    contract ends (said in words and its own color, never color alone),
@@ -68,6 +68,36 @@ a person sees. The apps differ in medium, not in manners.
     screen for each step with nothing else on it, so that nothing behind
     it looks like more to do. Sheets are for what is read and left.
 
+## Amounts
+
+One way to say an amount and a rate on every screen of the apps; the
+CLI says rates and shares the same way, in its terminal form (rule 9).
+
+- **Rates.** One formatter: a percent to two significant digits (`0.5%`,
+  `1.2%`), ppm where a percent cannot be read, below 0.01% (`3 ppm`),
+  never `<0.01%`. A fee's share of an amount follows it (`<1 ppm` for
+  less than one). Operator views keep their own precision.
+- **Fraction.** In a value slot (a `Line`, an `Entry` value, a figure,
+  Home's balance) the decimals of an amount alone are drawn smaller and,
+  where the slot's color is not already the quiet one, in
+  `onSurfaceVariant` (4.5:1 on its background), so whole sat and their
+  parts tell apart. It is still one text, read whole. An amount inside a
+  sentence stays plain.
+- **Compared amounts.** Amounts read against each other (the parts of a
+  fee and its total, the lines of one card) all show three decimals when
+  any has a fraction (`12.500`, `2.000`), so their lengths compare. A lone
+  amount shows a fraction only when it has one (`89,508.5 sat`,
+  `55,000 sat`). `msatGroup` says a list of them.
+- **A fee's bar** is as wide as the fee alone, not the amount (its share
+  of the amount is on the row). Its parts are told apart by who gets
+  them, in colors that differ in light and dark: the hub (primary green),
+  a swap or payout provider (violet), the Bitcoin network (amber, as
+  onchain); each legend row has a swatch of its color. The blue of a
+  reserve and the amber of onchain keep their meaning elsewhere.
+- **More** under a fee lists its terms as lines that add up to the total:
+  base fee, rate times amount, notes times their fee, rounding. When they
+  would not add up, it is not shown.
+
 ## Words
 
 | Say | Not |
@@ -78,7 +108,7 @@ a person sees. The apps differ in medium, not in manners.
 | Setting up, Confirming, Protecting / Live, Ending, Ended, Failed | Opening, funding, asserting |
 | Hub, named by its host | URL, keyset, mint |
 | Arrives in about 20 min | 2 blocks deep, confirmations |
-| Fee, Total | Base + ppm (but `3 ppm` in a hub's Fees and limits, below 0.01%), margin |
+| Fee, Total | Base + ppm (but `3 ppm` below 0.01%, as every rate), margin |
 | Onchain, over Lightning, in Licash, for where money is or goes | On Bitcoin, On-chain, L1, LN |
 | Bitcoin, for the network the app catches up with, its fees and the money itself | Onchain for those |
 | Couldn't pay, Can't send onchain | Error, failed (alone) |
@@ -192,9 +222,8 @@ The wallet CLI (`licash-wallet`), the hub and swap services
 - **Aligned key-value lines** (`label  value`), labels in plain words,
   values right where they line up; amounts grouped with their unit
   (`10,000 + 12 sat` for an amount and its fee); fees as sat and a
-  percentage (`1 sat + 0.1%`), never ppm, except in a hub's Fees and
-  limits sheet, where a rate below 0.01% is said in ppm (`1 ppm + 0.1 sat a
-  note`) as a percent of it cannot be read; times as spans or UTC dates
+  percentage (`1 sat + 0.1%`), in ppm where a percent cannot be read,
+  below 0.01% (`1 ppm + 0.1 sat a note`); times as spans or UTC dates
   (`2026-11-15 13:05`), heights only where they are the deadline, labeled
   `block`; ids shortened (`a1b2c3d4…`) and only where they are needed to
   act on something.
