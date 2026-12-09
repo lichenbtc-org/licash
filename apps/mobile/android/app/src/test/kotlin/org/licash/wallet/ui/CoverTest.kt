@@ -148,7 +148,7 @@ class CoverTest {
         assertTrue(forcing(recovery(RecoveryStage.LOST, true), 1_000).failed)
         // Closed with the hub, its fold awaited: signed, so not to be given up.
         val closing = forcing(recovery(RecoveryStage.FOLDING, irrevocable = true), 1_000)
-        assertEquals("Closing", closing.stands)
+        assertEquals("Closing with the hub", closing.stands)
         assertFalse(closing.revocable || closing.failed)
     }
 
@@ -193,6 +193,33 @@ class CoverTest {
         // The claim limit is the pool: said once, as the pool.
         assertFalse(claimApart(signed))
         assertTrue(claimApart(signed.copy(claimLimit = 131_071u)))
+    }
+
+    @Test
+    fun each_part_of_a_lock_has_a_bar_sized_against_the_largest() {
+        assertEquals(1f, splitFraction(225_000uL, 225_000uL))
+        assertEquals(0.1f, splitFraction(22_500uL, 225_000uL), 0.0001f)
+        // A sliver while there is any, nothing for none.
+        assertEquals(0.02f, splitFraction(1uL, 225_000uL))
+        assertEquals(0f, splitFraction(0uL, 225_000uL))
+        assertEquals(0f, splitFraction(0uL, 0uL))
+    }
+
+    @Test
+    fun closing_says_what_it_brings_and_when_to_choose_it_over_cashing_out() {
+        assertEquals("You get about 3,000 sat onchain, in one transaction.", closeGets(3_000uL))
+        assertEquals("Your part of the contract's cost comes back onchain.", closeGets(0uL))
+        assertEquals(
+            "Hub pays you what you hold there, up to 4,096 sat, and your part of the contract's cost comes back with it, " +
+                "in one transaction. It protects nothing from then on. Otherwise it ends by itself in 3 days.",
+            closeMeans("Hub", 4_096uL, 3_000uL, "3 days"),
+        )
+        assertEquals(
+            "You hold nothing at Hub: closing brings your part of the contract's cost back onchain. It protects nothing from then on.",
+            closeMeans("Hub", 4_096uL, 0uL, null),
+        )
+        assertEquals("If you just want to be done with it.", CLOSE_WHEN)
+        assertEquals("If you are in no hurry: the contract stays open, its reserve still yours.", CASH_OUT_WHEN)
     }
 
     @Test

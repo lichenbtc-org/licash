@@ -261,6 +261,18 @@ class WordsTest {
     }
 
     @Test
+    fun a_timelock_says_its_day_to_everyone_once_it_is_still_to_come() {
+        val zone = java.time.ZoneId.of("UTC")
+        val us = java.util.Locale.US
+        val now = 1_794_744_000L
+        assertEquals("Nov 16", blockDay(900_144u, 900_000, 600u, now, zone, us))
+        assertEquals("Jan 10, 2027", blockDay(908_000u, 900_000, 600u, now, zone, us))
+        // Reached, or the tip not known yet: no day to say.
+        assertNull(blockDay(900_000u, 900_000, 600u, now, zone, us))
+        assertNull(blockDay(900_144u, 0, 600u, now, zone, us))
+    }
+
+    @Test
     fun paying_through_a_provider_says_how_long_its_sats_may_wait() {
         assertEquals(
             "If the provider declines or fails the payment, your sats come back by themselves, in about 33 hours.",

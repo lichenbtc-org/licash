@@ -42,11 +42,16 @@ class SafetyTest {
         assertNotNull(exitWarning(40_321u, 30u))
     }
 
-    @Test fun equalityStillFitsAndOneBlockLaterIsInsideTheMargin() {
+    @Test fun theLatestDayToActIsSaidInWordsAndItsBlockOnlyInAdvancedMode() {
         val s = ContractSafety(7_966u, 10_000u, 12u, 2_016u, 6u, 144u)
-        assertEquals("Request should confirm by block 7966", safetyStatus(s, 7_966))
-        assertEquals("Inside your recovery margin", safetyStatus(s, 7_967))
-        assertEquals("Chain height unknown", safetyStatus(s, 0))
-        assertEquals("Margin does not fit this contract", safetyStatus(s.copy(requestBy = null), 100))
+        val day = { block: UInt -> if (block > 7_966u) null else "Dec 3" }
+        assertEquals("Dec 3", safetyStatus(s, 7_900, dayOf = day))
+        assertEquals("Dec 3 · block 7966", safetyStatus(s, 7_900, advanced = true, dayOf = day))
+        // Equality still fits: the day is today when no time is left to say.
+        assertEquals("Today", safetyStatus(s, 7_966) { null })
+        assertEquals("Act now", safetyStatus(s, 7_967, dayOf = day))
+        assertEquals("Act now", safetyStatus(s, 7_967, advanced = true, dayOf = day))
+        assertEquals("Not known yet", safetyStatus(s, 0, dayOf = day))
+        assertEquals("Contract too short for your margin", safetyStatus(s.copy(requestBy = null), 100, dayOf = day))
     }
 }

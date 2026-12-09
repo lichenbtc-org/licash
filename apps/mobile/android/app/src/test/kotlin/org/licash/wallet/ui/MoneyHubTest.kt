@@ -17,8 +17,8 @@ class MoneyHubTest {
         assertEquals("Protect", protectLabel(HubCover(held = 0uL, covered = 0uL, caps = 0uL, notes = 0uL)))
         assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 0uL, caps = 0uL, notes = 2uL)))
         assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL)))
-        assertEquals("Open a new contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL)))
-        assertEquals("Open a new contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 3_000uL, notes = 2uL)))
+        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL)))
+        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 3_000uL, notes = 2uL)))
     }
 
     @Test

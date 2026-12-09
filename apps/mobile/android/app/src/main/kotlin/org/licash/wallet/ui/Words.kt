@@ -2,6 +2,7 @@ package org.licash.wallet.ui
 
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -254,11 +255,37 @@ fun atBlock(
     if (tip <= 0) return block
     val left = height.toLong() - tip
     if (left <= 0) return "$block · passed"
-    val at = Instant.ofEpochSecond(now + left * blockSecs.toLong()).atZone(zone)
-    val sameYear = at.year == Instant.ofEpochSecond(now).atZone(zone).year
-    val date = at.format(DateTimeFormatter.ofPattern(if (sameYear) "MMM d" else "MMM d, yyyy", locale))
+    val at = blockMoment(left, blockSecs, now, zone)
     val time = at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
-    return "$block · about $date, $time · in ${span(left, blockSecs)}"
+    return "$block · about ${dateOf(at, now, zone, locale)}, $time · in ${span(left, blockSecs)}"
+}
+
+/**
+ * The day a timelock's block `height` is expected, for everyone: `Dec 3`,
+ * with its year once it is another, as [atBlock] says its date. Null while
+ * the `tip` is unknown (0), or once the block is reached.
+ */
+fun blockDay(
+    height: UInt,
+    tip: Int,
+    blockSecs: UInt,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String? {
+    val left = height.toLong() - tip
+    if (tip <= 0 || left <= 0) return null
+    return dateOf(blockMoment(left, blockSecs, now, zone), now, zone, locale)
+}
+
+/** When a block `left` blocks away, `blockSecs` each, is expected. */
+private fun blockMoment(left: Long, blockSecs: UInt, now: Long, zone: ZoneId) =
+    Instant.ofEpochSecond(now + left * blockSecs.toLong()).atZone(zone)
+
+/** `at` as a date: `Dec 3`, with its year once it is not `now`'s. */
+private fun dateOf(at: ZonedDateTime, now: Long, zone: ZoneId, locale: Locale): String {
+    val sameYear = at.year == Instant.ofEpochSecond(now).atZone(zone).year
+    return at.format(DateTimeFormatter.ofPattern(if (sameYear) "MMM d" else "MMM d, yyyy", locale))
 }
 
 /**
@@ -436,7 +463,7 @@ fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SEC
     val wait = recovery.nextAt?.takeIf { height > 0 }?.let { span(it.toLong() - height, blockSecs) }
     val revocable = recovery.stage == RecoveryStage.CLAIMED && !recovery.irrevocable
     val (stands, says) = when (recovery.stage) {
-        RecoveryStage.FOLDING -> "Closing" to "Waiting for the hub's transaction: your notes and reserve come back onchain together"
+        RecoveryStage.FOLDING -> "Closing with the hub" to "Waiting for the hub's transaction: your notes and reserve come back onchain together"
         RecoveryStage.CLAIMED -> "Forcing closed" to wait?.let { "Final in $it: it can be given up until then" }
         RecoveryStage.REQUESTING -> "Requesting" to "Asking onchain for what the hub holds"
         RecoveryStage.REQUESTED -> "Requested" to (wait?.let { "The hub has $it to answer" } ?: "The hub may answer")
@@ -454,8 +481,8 @@ fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SEC
     return Forcing(stands, says, revocable, failed)
 }
 
-/** The title of each step of a forced close's timeline: the web UI says the same words. */
-fun stepTitle(kind: RecoveryStepKind): String = when (kind) {
+/** The title of each step of a forced close's timeline: the web UI says the same words. The hub's fold reads `Closing` until `done`. */
+fun stepTitle(kind: RecoveryStepKind, done: Boolean = true): String = when (kind) {
     RecoveryStepKind.CLAIMED -> "Claimed"
     RecoveryStepKind.REQUEST -> "Request"
     RecoveryStepKind.PUBLICATION -> "Claim filed"
@@ -468,7 +495,7 @@ fun stepTitle(kind: RecoveryStepKind): String = when (kind) {
     RecoveryStepKind.PAYBACK -> "Payback"
     RecoveryStepKind.PAYOUT -> "Payout"
     RecoveryStepKind.SWEEP -> "Back onchain"
-    RecoveryStepKind.FOLD -> "Closed with the hub"
+    RecoveryStepKind.FOLD -> if (done) "Closed with the hub" else "Closing with the hub"
     RecoveryStepKind.LOST -> "Lost"
 }
 

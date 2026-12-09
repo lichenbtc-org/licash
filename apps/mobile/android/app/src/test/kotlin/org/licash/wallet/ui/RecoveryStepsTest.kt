@@ -45,6 +45,16 @@ class RecoveryStepsTest {
     }
 
     @Test
+    fun a_close_with_the_hub_is_closed_only_once_done() {
+        assertEquals("Closing with the hub", stepTitle(RecoveryStepKind.FOLD, done = false))
+        assertEquals("Closed with the hub", stepTitle(RecoveryStepKind.FOLD, done = true))
+        // No other step changes its words while it goes on.
+        RecoveryStepKind.entries.filter { it != RecoveryStepKind.FOLD }.forEach {
+            assertEquals(stepTitle(it, done = true), stepTitle(it, done = false))
+        }
+    }
+
+    @Test
     fun a_mark_is_the_cores_but_a_loss_is_a_failure() {
         RecoveryStepKind.entries.filter { it != RecoveryStepKind.LOST }.forEach { kind ->
             assertEquals(Mark.DONE, stepMark(step(kind, StepMark.DONE)))

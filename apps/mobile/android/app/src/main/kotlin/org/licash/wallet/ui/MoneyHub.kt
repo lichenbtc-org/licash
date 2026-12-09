@@ -47,7 +47,7 @@ internal const val AFTER_OPENING = "After it opens"
  * protected, else it protects what is not.
  */
 internal fun protectLabel(cover: HubCover): String =
-    if (cover.protectedAll) "Open a new contract" else "Protect"
+    if (cover.protectedAll) "New contract" else "Protect"
 
 /**
  * What "Protected now" says: `held` alone (msat) when all of it counts as

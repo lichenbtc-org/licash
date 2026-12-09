@@ -4,6 +4,7 @@ import android.net.Uri
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.AnimatedVisibility
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -35,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +56,7 @@ import org.licash.core.ForceCloseFees
 import org.licash.core.Network
 import org.licash.core.OpeningStep
 import org.licash.core.Recovery
+import org.licash.core.StepMark
 import org.licash.core.RecoveryStage
 import org.licash.core.blockSeconds
 import org.licash.wallet.NOTES_UNRECEIVED
@@ -233,14 +238,27 @@ private fun Lock(info: ContractInspection, ended: Boolean) {
         Line(lockedLabel(ended), sat(info.locked), Modifier.weight(1f), tag = "contract-locked")
         Info(lockedLabel(ended), LOCK_MEANS, Modifier.testTag("lock-info"))
     }
-    Row(Modifier.fillMaxWidth().height(12.dp).testTag("contract-split")) {
-        listOf(info.payoutPool to colors.primary, info.holderReserve to colors.tertiary, info.hubReserve to colors.secondary).forEach { (amount, color) ->
-            if (amount > 0uL) Box(Modifier.weight(amount.toFloat()).fillMaxHeight().background(color))
+    // One bar each, each sized against the largest: told apart by color and by a name, never one bar of three.
+    val parts = listOf(
+        Triple("Payout pool", info.payoutPool, colors.primary) to "contract-split-pool",
+        Triple("Your reserve", info.holderReserve, colors.reserve) to "contract-split-mine",
+        Triple("Hub reserve", info.hubReserve, colors.hubReserve) to "contract-split-hub",
+    )
+    val largest = parts.maxOf { it.first.second }
+    Column(Modifier.fillMaxWidth().testTag("contract-split"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        parts.forEach { (part, tag) ->
+            val (label, amount, color) = part
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+                Spacer(Modifier.width(8.dp))
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(sat(amount), style = Amounts)
+            }
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceVariant)) {
+                Box(Modifier.fillMaxWidth(splitFraction(amount, largest)).fillMaxHeight().background(color).testTag(tag))
+            }
         }
     }
-    Line("Payout pool", sat(info.payoutPool))
-    Line("Your reserve", sat(info.holderReserve))
-    Line("Hub reserve", sat(info.hubReserve))
     if (claimApart(info)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Line("Maximum claim", sat(info.claimLimit.toULong()), Modifier.weight(1f))
@@ -248,6 +266,10 @@ private fun Lock(info: ContractInspection, ended: Boolean) {
         }
     }
 }
+
+/** How much of a bar `amount` fills, `largest` the longest bar: whole for the largest, a sliver at least while there is any. */
+internal fun splitFraction(amount: ULong, largest: ULong): Float =
+    if (amount == 0uL || largest == 0uL) 0f else (amount.toDouble() / largest.toDouble()).toFloat().coerceIn(0.02f, 1f)
 
 /** What a vault's lock is called: while it runs, or `ended`, as it was. */
 internal fun lockedLabel(ended: Boolean): String = if (ended) "Was locked onchain" else "Locked onchain"
@@ -306,25 +328,35 @@ private fun Unfolded(
     if (c.funded > 0uL && !cover.failed) {
         Line("You funded", "${sat(c.funded)} · ${if (c.fundedReceived) "in your balance" else "on its way"}", tag = "contract-funded")
     }
+    val now = System.currentTimeMillis() / 1000
+    val blockSecs = blockSeconds(network)
+    // Until when it protects, a date for everyone: its block too in advanced mode.
+    if (developer) {
+        Line("Protects until", atBlock(c.protectsUntil, height, blockSecs, now))
+    } else if (cover.on) {
+        blockDay(c.protectsUntil, height, blockSecs, now)?.let { Line("Protects until", it) }
+    }
     if (cover.held) {
-        // Its status at a glance; the margin and what it means, when tapped.
+        // The latest day to come back and act, at a glance; what it means, when tapped.
         safety?.let {
             var planning by remember { mutableStateOf(false) }
-            Line("Recovery planning", safetyStatus(it, height), tag = "planning", onClick = { planning = true })
+            val status = safetyStatus(it, height, developer) { block -> blockDay(block, height, blockSecs, now) }
+            Line("Come back by", status, tag = "planning", onClick = { planning = true })
             if (planning) {
-                Sheet("Recovery planning", dismiss = { planning = false }) {
-                    Line("Your exit margin", "${it.exitMargin} blocks")
-                    Line("During a forced close", "Come online at least every ${checkInHours(it.challengeWindow, blockSeconds(network))} hours")
-                    Say("Planning only. Start earlier for confirmation time. Stay online: the wallet checks the hub's proof and must challenge a bad one within ${it.challengeWindow} blocks.")
+                Sheet("Come back by", dismiss = { planning = false }) {
+                    Line("Your exit margin", span(it.exitMargin.toLong(), blockSecs))
+                    Line("During a forced close", "Come online at least every ${checkInHours(it.challengeWindow, blockSecs)} hours")
+                    Say(
+                        "A guide, not a promise. Come back earlier to leave time for confirmation. Stay online: " +
+                            "the wallet checks the hub's proof and must challenge a bad one within ${span(it.challengeWindow.toLong(), blockSecs)}.",
+                    )
                 }
             }
         }
     }
     if (developer) {
         Line("Paid from", "A coin of ${sat(c.paidFrom)}")
-        val now = System.currentTimeMillis() / 1000
-        Line("Protects until", atBlock(c.protectsUntil, height, blockSeconds(network), now))
-        Line("Closes at", atBlock(c.closesAt, height, blockSeconds(network), now))
+        Line("Closes at", atBlock(c.closesAt, height, blockSecs, now))
     }
     // Its id and funding: to quote to the hub or to look up, copied whole on a tap.
     Fact("Vault id", short(c.id), copy, copied = c.id, tag = "contract-id")
@@ -434,7 +466,7 @@ private fun Timeline(
     val now = System.currentTimeMillis() / 1000
     Column(Modifier.fillMaxWidth().testTag("recovery-steps")) {
         r.steps.forEachIndexed { i, step ->
-            val title = stepTitle(step.kind)
+            val title = stepTitle(step.kind, step.mark == StepMark.DONE)
             val txid = step.txid
             Step(
                 mark = stepMark(step),
@@ -757,6 +789,35 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
     }
 }
 
+/** When to close and receive: to be done with the contract and all it holds. */
+internal const val CLOSE_WHEN = "If you just want to be done with it."
+
+/** When to cash out first: the contract is then left open, its reserve still hers until it ends. */
+internal const val CASH_OUT_WHEN = "If you are in no hurry: the contract stays open, its reserve still yours."
+
+/** What closing brings, in a line: about `claimed` sat onchain, or her part of the cost alone. */
+internal fun closeGets(claimed: ULong): String =
+    if (claimed > 0uL) "You get about ${sat(claimed)} onchain, in one transaction." else "Your part of the contract's cost comes back onchain."
+
+/** What closing does, once asked: what the hub pays, what protects no more, when it would end by itself. */
+internal fun closeMeans(hub: String, cap: ULong, claimed: ULong, ends: String?): String =
+    (if (claimed > 0uL) {
+        "$hub pays you what you hold there, up to ${sat(cap)}, and your part of the contract's cost comes back with it, in one transaction."
+    } else {
+        "You hold nothing at $hub: closing brings your part of the contract's cost back onchain."
+    }) + " It protects nothing from then on." + (ends?.let { " Otherwise it ends by itself in $it." } ?: "")
+
+/** The line under a button of the close sheet: when to choose it. */
+@Composable
+private fun ChooseWhen(text: String) {
+    Text(
+        text,
+        Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 /**
  * Closing a protection early with its hub: the hub folds it with you, and
  * what you hold there comes to you on Bitcoin, up to what it covers, with
@@ -780,16 +841,14 @@ internal fun EndSheet(
     val ends = cover(c, height, LocalBlockSeconds.current).ends
     val claimed = if (held < c.cap) held else c.cap
     Sheet("Close contract with ${name(c.hub)}", dismiss) {
-        if (claimed > 0uL) {
-            Say(
-                "${name(c.hub)} pays you what you hold there, up to ${sat(c.cap)}, and your part of the contract's cost " +
-                    "comes back with it: about ${sat(claimed)} onchain, in one transaction. It protects nothing from then on.",
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                closeGets(claimed),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            Say(
-                "You hold nothing at ${name(c.hub)}: closing brings your part of the contract's cost back onchain, " +
-                    "and it protects nothing from then on.",
-            )
+            Info("Closing", closeMeans(name(c.hub), c.cap, claimed, ends), Modifier.testTag("end-info"))
         }
         if (held > claimed) {
             Say(
@@ -797,7 +856,6 @@ internal fun EndSheet(
                     "unprotected. Cash out first to take it too.",
             )
         }
-        if (ends != null) Say("Otherwise it ends by itself in $ends.")
         val waiting = notesPending(c)
         if (waiting) Say(NOTES_UNRECEIVED)
         BigButton(
@@ -806,6 +864,7 @@ internal fun EndSheet(
             busy = busy,
             enabled = !waiting,
         ) { close() }
+        ChooseWhen(CLOSE_WHEN)
         if (held > 0uL) {
             Spacer(Modifier.height(12.dp))
             BigButton(
@@ -814,6 +873,7 @@ internal fun EndSheet(
                 enabled = !busy,
                 quiet = true,
             ) { cashOut() }
+            ChooseWhen(CASH_OUT_WHEN)
         }
         Waited(wait)
         error?.let { Problem(it) }

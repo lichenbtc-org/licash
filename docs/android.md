@@ -775,7 +775,7 @@ coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
 hub prices it: its cost (the hub's opening fee, flat, and its yearly interest, two rows
 of the bar) apart from her reserve, "stays yours". On a hub's page the
-button reads "Open a new contract" once all that is held there is
+button reads "New contract" once all that is held there is
 protected (a coin bought then protects that amount again), else "Protect";
 while nothing is in the balance there yet, what its contracts opening will
 put in is shown grayed, "After it opens". Its button says "Protect for" the cost, or "Add for"

@@ -61,10 +61,18 @@ internal fun exitWarning(blocks: UInt, blockSecs: UInt): String? =
             "or prefer a hub with shorter windows."
     }
 
-/** The displayed deadline is for R to confirm, not for its broadcast to start. */
-internal fun safetyStatus(safety: ContractSafety, height: Int): String = when {
-    height <= 0 -> "Chain height unknown"
-    safety.requestBy == null -> "Margin does not fit this contract"
-    height.toUInt() > safety.requestBy!! -> "Inside your recovery margin"
-    else -> "Request should confirm by block ${safety.requestBy}"
+/**
+ * The latest day to come back and act on a contract, in words: its
+ * recovery request must be confirmed by then, not just started. `dayOf`
+ * says a block's day (null once reached or while the chain height is
+ * unknown); only `advanced` adds the block itself.
+ */
+internal fun safetyStatus(safety: ContractSafety, height: Int, advanced: Boolean = false, dayOf: (UInt) -> String?): String {
+    val by = safety.requestBy
+    return when {
+        height <= 0 -> "Not known yet"
+        by == null -> "Contract too short for your margin"
+        height.toUInt() > by -> "Act now"
+        else -> (dayOf(by) ?: "Today") + if (advanced) " · block $by" else ""
+    }
 }

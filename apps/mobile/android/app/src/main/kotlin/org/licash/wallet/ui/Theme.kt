@@ -78,6 +78,8 @@ private val OnchainDark = Color(0xFFF2A93B)
 private val OnchainLight = Color(0xFFA85F00)
 private val ReserveDark = Color(0xFF8FB4FF)
 private val ReserveLight = Color(0xFF3C63B5)
+private val HubReserveDark = Color(0xFFD0A8FF)
+private val HubReserveLight = Color(0xFF7A4BC2)
 
 private val ColorScheme.dark: Boolean get() = background.luminance() < 0.5f
 
@@ -86,6 +88,9 @@ internal val ColorScheme.onchain: Color get() = if (dark) OnchainDark else Oncha
 
 /** The color of a reserve held in a contract, in the balance's bar and legend. */
 internal val ColorScheme.reserve: Color get() = if (dark) ReserveDark else ReserveLight
+
+/** The color of the hub's reserve in a contract's lock, apart from the pool (green) and hers (blue). The web's --hub-reserve is the same. */
+internal val ColorScheme.hubReserve: Color get() = if (dark) HubReserveDark else HubReserveLight
 
 /** Big figures with digits of one width, so that amounts do not jump. */
 val Figures = TextStyle(
