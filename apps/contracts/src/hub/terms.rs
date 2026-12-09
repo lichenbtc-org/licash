@@ -29,11 +29,16 @@ pub const CAP: u32 = licash_api::MIN_CAP;
 /// The holder's reserve in a contract of a graph before the slim one
 /// ([`SLIM_FROM`]), from her deposit: of the widest filing, a forced
 /// close at 3 sat/vB of a contract carrying it in leaf envelopes, of a cap
-/// of 27 bits at most (`licash_contract::reserve::reserve_for`: 22,248 sat
-/// of the least, 25,860 of the largest, of 31 bits, which it affords at
-/// 2.9 sat/vB). The slim graph has none of hers ([`reserve_alice`]): her own
-/// coins pay its forced close, so this affords nothing there.
-pub const RESERVE_ALICE: u64 = 25_000;
+/// of 27 bits at most, as many notes as a claim holds
+/// ([`licash::claim::MAX_ITEMS`], 64) (`licash_contract::reserve::reserve_for`:
+/// 32,040 sat of the least cap, 34,620 of 27 bits, 35,652 of 31, which it
+/// affords at 2.9 sat/vB). Her purse is half of the hub's reserve at most, so
+/// a hub quoting these graphs needs 69,400 sat of its own: more than
+/// [`RESERVE_HUB_MAINNET`], which no contract of one opens under (a program
+/// trusted there quotes the slim graph). The slim graph has none of hers
+/// ([`reserve_alice`]): her own coins pay its forced close, so this affords
+/// nothing there.
+pub const RESERVE_ALICE: u64 = 34_700;
 
 /// Her reserve in a contract of graph `id`, from her deposit: none from
 /// the slim graph on ([`licash::recovery::reserve_free`]), which she may not
@@ -955,7 +960,7 @@ mod tests {
     /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Every
     /// profile quotes the slim graph (18: her reserve none, a Winternitz key
     /// for π1) where its program reads it, which the signets' do. The
-    /// graph before it (17, her reserve 25 000) stays pinned as regtest's
+    /// graph before it (17, her reserve 34 700) stays pinned as regtest's
     /// mock quotes it when told to ([`Timing::with_before_slim`]): none of
     /// the genuine program's does, as it has no fixture of that graph.
     #[test]
@@ -978,7 +983,7 @@ mod tests {
         let (before, bounds) = quoted(regtest.with_before_slim(), RESERVE_ALICE, 3_024);
         assert_eq!(
             before,
-            "a45733c1d53f32d2b9c5b9c593ca92e252a9466a834346247297e9ebc51e3352"
+            "bd896d5d887c76068aa65bd27c0dc0bdb73df549c1d4e80ffb9533a4f621f420"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         // The slim graph.
@@ -1111,7 +1116,7 @@ mod tests {
         assert_eq!(half.fees.opening_fee_quote, OPENING_FEE + 41_943);
         assert_eq!(half.graph.deposit_units, 8_388_607);
         // Of the slim graph she has no reserve to pay: the fee and its
-        // interest alone. The graph before it asked 25 000 sat more.
+        // interest alone. The graph before it asked 34 700 sat more.
         assert_eq!(
             timing.price(16_777_215, 26_280, 8_388_607),
             OPENING_FEE + 41_943
@@ -1121,7 +1126,7 @@ mod tests {
             .with_before_slim();
         assert_eq!(
             before.price(16_777_215, 26_280, 8_388_607),
-            25_000 + OPENING_FEE + 41_943
+            34_700 + OPENING_FEE + 41_943
         );
         assert_eq!(timing.bounds(&chosen).lock, 26_280);
         // But for those, as the least quote is.
@@ -1196,7 +1201,7 @@ mod tests {
         let on = |profile| Timing::of(profile, RANGE).unwrap();
         let timing = on(ChainProfile::Core30Signet);
         // Of the slim graph she pays no reserve; of the graph before it,
-        // as regtest's mock quotes it when told to, 25 000 sat.
+        // as regtest's mock quotes it when told to, 34 700 sat.
         let before = on(ChainProfile::Core30DefaultRegtest).with_before_slim();
         for (timing, reserve) in [(timing, 0), (before, RESERVE_ALICE)] {
             for step in 0..=MAX_STEP + 1 {
@@ -1240,7 +1245,7 @@ mod tests {
         let on = |profile| Timing::of(profile, RANGE).unwrap();
         let before = on(ChainProfile::Core30DefaultRegtest).with_before_slim();
         // The slim graph has no reserve of hers in its price, the one
-        // before it 25 000 sat.
+        // before it 34 700 sat.
         for (timing, reserve) in [(on(ChainProfile::Core30Signet), 0), (before, RESERVE_ALICE)] {
             assert_eq!(quote(timing.with_opening_fee(OPENING_FEE)), quote(timing));
             for (fee, step) in [(0, 0), (50_000, 0), (50_000, 2), (u64::MAX, MAX_STEP)] {
@@ -1559,7 +1564,7 @@ mod tests {
         assert_eq!((range.min_blocks, range.max_blocks), (576, 26_280));
         // No bound by her coin: announced as none, for wallets that read one.
         // Of the slim graph her reserve is none; of the one before it, as
-        // regtest's mock quotes it when told to, 25 000 sat.
+        // regtest's mock quotes it when told to, 34 700 sat.
         assert_eq!(
             (range.per_coin, range.reserve, range.fee, range.ppm_year),
             (u32::MAX, 0, OPENING_FEE, 10_000)
@@ -1570,7 +1575,7 @@ mod tests {
             .range();
         assert_eq!(
             (before.per_coin, before.reserve, before.fee, before.ppm_year),
-            (u32::MAX, 25_000, OPENING_FEE, 10_000)
+            (u32::MAX, 34_700, OPENING_FEE, 10_000)
         );
         assert!(timing.allows(CAP, 1_000).is_ok());
         assert!(timing.allows(67_108_863, 26_280).is_ok());
@@ -1645,9 +1650,14 @@ mod tests {
     /// A quote on Bitcoin's network as its hub will make it: of the graph
     /// the signets quote, where it has no program trusted yet
     /// ([`crate::trust`]) and so quotes none of its own.
+    ///
+    /// Her reserve there is afforded by the hub's twice it
+    /// ([`RESERVE_ALICE`]): the quote's own, of a hub that locks more than
+    /// [`RESERVE_HUB_MAINNET`], which no contract opens under there.
     fn of_the_newest_graph(mut quote: Quote) -> Quote {
         assert!(crate::trust(ChainProfile::Core30Mainnet).is_err());
         quote.graph.id = PI1_ALONE_FROM;
+        quote.graph.reserve_hub = 2 * RESERVE_ALICE;
         quote
     }
 
@@ -1673,7 +1683,8 @@ mod tests {
         assert_eq!(g.answer_window, 144);
         assert_eq!((g.contest_window, g.to_self_delay), (144, 144));
         assert_eq!((c.funding_depth, c.work_depth), (6, 6));
-        assert_eq!((g.reserve_alice, g.reserve_hub), (25_000, 60_000));
+        // (Her reserve, and the hub's of the quote the test makes: twice it.)
+        assert_eq!((g.reserve_alice, g.reserve_hub), (34_700, 69_400));
         // 135 blocks to prove in, of the 144: 22 hours and a half.
         assert_eq!(timing.proof_blocks(), 135);
         let range = timing.range();
@@ -1686,9 +1697,9 @@ mod tests {
         let purse = |reserve_hub| {
             use bitcoin::Amount;
             let sat = Amount::from_sat;
-            licash_contract::graph::purse(sat(25_000), sat(reserve_hub), sat(330))
+            licash_contract::graph::purse(sat(34_700), sat(reserve_hub), sat(330))
         };
-        assert_eq!(purse(60_000), purse(100_000));
+        assert_eq!(purse(69_400), purse(100_000));
         // The widest graph the holder's reserve affords at 3 sat/vB, the
         // network's floor, is of 27 bits: the largest cap offered there.
         let widest = |cap| {

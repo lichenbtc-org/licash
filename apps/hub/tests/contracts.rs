@@ -3154,7 +3154,7 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
 }
 
 /// The seeds of the stale holders whose hub quotes the slim graph (17 is the
-/// graph of the others, her reserve 25 000 sat and its default close, which
+/// graph of the others, her reserve 34 700 sat and its default close, which
 /// most of these tests are of): a mock program's hub quotes the slim one by
 /// default ([`Openings::quote_before_slim`]).
 static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
