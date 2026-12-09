@@ -245,11 +245,10 @@ mod tests {
 
     /// The slim graph's Base (no reserve of hers, no default close,
     /// `licash::recovery::reserve_free`) is read by the pinned program, which
-    /// `SIGNET_SLIM` says, and by the one before it no longer: its guest
-    /// refuses that Base, which is why contracts of graph 18 open under the
-    /// pinned one alone.
+    /// `SIGNET_SLIM` says. (The program before it, which refused that Base,
+    /// was retired by value notes.)
     #[tokio::test]
-    async fn the_pinned_program_reads_the_slim_graphs_base_and_the_one_before_does_not() {
+    async fn the_pinned_program_reads_the_slim_graphs_base() {
         let mut parts = HubInput::from_bytes(&kept("bench.bin"))
             .unwrap()
             .base
@@ -263,11 +262,5 @@ mod tests {
         reads_input(probe::program(Some(&signet())).unwrap(), &bytes)
             .await
             .unwrap();
-        let before = probe::program(Some(
-            "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2",
-        ))
-        .unwrap();
-        let e = reads_input(before, &bytes).await.unwrap_err();
-        assert!(e.to_string().contains("does not read"), "{e:#}");
     }
 }

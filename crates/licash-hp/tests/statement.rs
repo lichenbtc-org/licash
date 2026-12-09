@@ -1241,6 +1241,12 @@ fn a_lean_statement_proves_a_claim_owed_less_by_the_items_the_hub_flags() {
 
     // Of 32 notes of 4, she spent 16 and forged one: owed 60 of her 128.
     let evidence = vec![spent];
+    // Without the forgery, as it is owed 64.
+    let unforged = input(
+        &f.base,
+        exit(&f.base, f.b, &f.e, &f.bytes, 64),
+        evidence.clone(),
+    );
     let x = exit(&f.base, f.b, &f.e, &bytes, 60);
     let invalid = licash_hp::flagged(&f.base, &keys(), &x, &evidence).unwrap();
     assert_eq!(invalid.count_ones(), 1);
@@ -1253,6 +1259,13 @@ fn a_lean_statement_proves_a_claim_owed_less_by_the_items_the_hub_flags() {
     // Flagged, it proves the response.
     i.invalid = invalid;
     check(&i).unwrap();
+    // With `LICASH_HP_INPUTS` set, as the answered input but for the forged
+    // note, flagged, and the same unforged (docs/sp1.md: what a flagged item
+    // costs).
+    if let Ok(dir) = std::env::var("LICASH_HP_INPUTS") {
+        std::fs::write(format!("{dir}/flagged.bin"), i.to_bytes()).unwrap();
+        std::fs::write(format!("{dir}/unflagged.bin"), unforged.to_bytes()).unwrap();
+    }
     // The flags travel with the input.
     let bytes = i.to_bytes();
     let back = HubInput::from_bytes(&bytes).unwrap();
@@ -1641,7 +1654,7 @@ mod chained {
             let named = std::env::var("LICASH_FIXTURE_PROGRAM").expect("LICASH_FIXTURE_PROGRAM");
             let named = &named[..8];
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../licash-contract/tests/generations/base7-graph{id}-{named}"
+                "../licash-contract/tests/generations/base8-graph{id}-{named}"
             ));
             std::fs::create_dir_all(&dir).unwrap();
             let (f, spent) = stale_on(id);
