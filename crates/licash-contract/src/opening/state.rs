@@ -8,21 +8,27 @@ use crate::wire::{Reader, Writer};
 use lichen_btc::bitcoin::hashes::sha256;
 
 const MAGIC: [u8; 4] = *b"LCOS";
-/// 8: its Base names the Groth16 setup its proofs verify under, SP1's
-/// (Base form 7). 7, before, is of contracts proven with RISC Zero, which
-/// this release does not prove or verify: it is refused by name, played to
-/// its end by the release before. 6 and 5 counted whole satoshis: they are
-/// refused as well, to be played by the release that wrote them.
-pub const FORMAT: u16 = 8;
+/// 10: of a contract of value notes, its Base of form 8 (its proofs verify
+/// under SP1's Groth16 setup). 9 and 8, before, are of notes in
+/// denominations: refused by name, played to their end by the release
+/// before value notes. 7, before, is of contracts proven with RISC Zero,
+/// which this release does not prove or verify: it is refused by name as
+/// well, played to its end by the release before. 6 and 5 counted whole
+/// satoshis: they are refused too, to be played by the release that wrote
+/// them.
+pub const FORMAT: u16 = 10;
 /// The last format of whole satoshis.
 const WHOLE_SATOSHIS: u16 = 6;
 /// The format of contracts opened under RISC Zero in millisatoshis.
 const RISC_ZERO: u16 = 7;
-/// 9: the same, of a contract whose proofs verify under her own key
+/// The formats of notes in denominations (SP1's, and the one of her own
+/// key): the release before value notes plays them.
+const DENOMINATIONS: std::ops::RangeInclusive<u16> = 8..=9;
+/// 11: the same, of a contract whose proofs verify under her own key
 /// ([`wire::Open::setup`]), which a release before refuses by its format.
-/// A snapshot is of 9 exactly when its Open carries a key: one of SP1's is
-/// of 8, as before.
-pub const OWN_KEY: u16 = 9;
+/// A snapshot is of 11 exactly when its Open carries a key: one of SP1's is
+/// of 10.
+pub const OWN_KEY: u16 = 11;
 
 /// Whether `state` (its first bytes are enough) is a snapshot of a contract
 /// proven with RISC Zero in millisatoshis: one this release refuses, for
@@ -88,6 +94,10 @@ fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
         format != RISC_ZERO,
         "a contract opened under RISC Zero (opening state format {format}): \
          this release proves with SP1, recover it with the release before"
+    );
+    ensure!(
+        !DENOMINATIONS.contains(&format),
+        "opening state format {format}, of notes in denominations: the release before value notes plays it until the contract closes"
     );
     ensure!(
         format <= OWN_KEY,
@@ -721,8 +731,31 @@ mod risc_zero {
             .unwrap_err();
         assert_eq!(
             e.to_string(),
-            "opening state format 10, of a later release: update"
+            "opening state format 12, of a later release: update"
         );
+    }
+
+    /// Formats 8 and 9, of notes in denominations, are refused by name on
+    /// either side, as RISC Zero's 7 is.
+    #[test]
+    fn a_contract_of_notes_in_denominations_is_refused_by_name() {
+        for format in [8, 9] {
+            let holder = as_format(HOLDER_FUNDED, format);
+            let hub = as_format(HUB_FUNDED, format);
+            for e in [
+                Holder::load(&holder, &[1; 32], &ctx())
+                    .map(|_| ())
+                    .unwrap_err(),
+                Holder::reserve(&holder).map(|_| ()).unwrap_err(),
+                Hub::load(&hub, &ctx()).map(|_| ()).unwrap_err(),
+                Hub::peek(&hub).map(|_| ()).unwrap_err(),
+            ] {
+                assert_eq!(
+                    e.to_string(),
+                    format!("opening state format {format}, of notes in denominations: the release before value notes plays it until the contract closes")
+                );
+            }
+        }
     }
 
     /// Told by its header alone, for a wallet to list it as such.

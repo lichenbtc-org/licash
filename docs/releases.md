@@ -87,7 +87,7 @@ the break is intended, said in the commit, and served both ways as above.
 ## Contract generations
 
 A contract is played under the rules it opened under, as long as it lives:
-its Base's form (`LICASH-BASE\x07`) and graph version (3), its graph id
+its Base's form (`LICASH-BASE\x08`; the generations below named `base7` are of form 7) and graph version (3), its graph id
 (the rules `licash::recovery` gates by `*_FROM`), its statement program and
 the chain program that one verifies, the setup its proofs verify under, and
 the transactions Lichen's graph builds for it at the pinned revision. Those

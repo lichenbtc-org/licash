@@ -1970,14 +1970,14 @@ fn a_hubs_protocol_and_software_are_told_beside_its_identity() {
         revision: None,
     });
     let json = serde_json::to_value(&info).unwrap();
-    assert_eq!(json["protocol"], 1);
+    assert_eq!(json["protocol"], 2);
     assert_eq!(
         json["software"],
         serde_json::json!({"name": "licash-hub", "version": "0"})
     );
     let read: Info = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(read.software, info.software);
-    info.protocol = Some(2);
+    info.protocol = Some(licash_api::PROTOCOL + 1);
     info.software.as_mut().unwrap().revision = Some("abc".into());
     assert_eq!(info.identity(network).unwrap(), identity);
     // An older hub's info.

@@ -486,8 +486,9 @@ impl Locks {
 /// messages opening a contract and the contracts' transactions and
 /// programs. Raised with any change to them that one side speaking the
 /// version before cannot take; a change both take (a field one may leave
-/// out, a [`Info::features`] named) leaves it.
-pub const PROTOCOL: u32 = 1;
+/// out, a [`Info::features`] named) leaves it. 2: value notes, which carry
+/// any amount, in place of notes of fixed denominations (1).
+pub const PROTOCOL: u32 = 2;
 
 /// The software a hub runs, as it tells in its [`Info::software`]: its
 /// name and major version alone, its revision only if its operator asks
