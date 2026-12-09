@@ -55,7 +55,6 @@ export const scenariosU5: Record<string, Scenario> = {
     answers: wallet,
     script: async (page) => {
       await toReceive(page);
-      await page.getByTestId("other-ways").click();
       await page.getByTestId("which-code").click();
       await page.getByTestId("new-code").waitFor();
     },
@@ -65,7 +64,6 @@ export const scenariosU5: Record<string, Scenario> = {
     answers: wallet,
     script: async (page) => {
       await toReceive(page);
-      await page.getByTestId("other-ways").click();
       await page.getByTestId("which-code").click();
       await page.getByTestId("new-code").click();
       await page.getByTestId("code-label").fill("A very long name for an anonymous identity of the shop on the corner");
@@ -76,7 +74,6 @@ export const scenariosU5: Record<string, Scenario> = {
     answers: wallet,
     script: async (page) => {
       await toReceive(page);
-      await page.getByTestId("other-ways").click();
       await page.getByTestId("which-code").click();
       await page.getByTestId("code-3").click();
       await page.getByTestId("address").waitFor();

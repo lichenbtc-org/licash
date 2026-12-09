@@ -223,12 +223,22 @@ export function Waited() {
   return seconds >= 3 ? <span class="waited"> {seconds} s</span> : null;
 }
 
-/** A state in a glyph and a word or two. */
-export function Pill(props: { icon: IconName; text: string; tone?: "ok" | "warn"; testid?: string }) {
-  return (
-    <span class={`pill ${props.tone ?? ""}`} data-testid={props.testid}>
+/** A state in a glyph and a word or two; with `onClick` it opens more, and says so with a chevron (Parts.kt `Pill`). */
+export function Pill(props: { icon: IconName; text: string; tone?: "ok" | "warn"; testid?: string; onClick?: () => void }) {
+  const body = (
+    <>
       <Icon name={props.icon} size={18} />
       <span class="pill-text">{props.text}</span>
+      {props.onClick ? <Icon name="chevron" size={20} class="chevron" /> : null}
+    </>
+  );
+  return props.onClick ? (
+    <button class="pill going" onClick={props.onClick} data-testid={props.testid}>
+      {body}
+    </button>
+  ) : (
+    <span class={`pill ${props.tone ?? ""}`} data-testid={props.testid}>
+      {body}
     </span>
   );
 }

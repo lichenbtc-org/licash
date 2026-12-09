@@ -94,16 +94,15 @@ export function Unprotected() {
 }
 
 /**
- * What the Other tab lists: the identity paid at, the open ways to pick, the
- * closed ones grayed with why, then `children`, the rows of what is not a way
- * to be paid (a bearer note to take, a payment file to open).
+ * What the Other tab lists: the open ways to pick, the closed ones grayed
+ * with why, then `children`, the rows of what is not a way to be paid (a
+ * bearer note to take, a payment file to open).
  */
-export function OtherWays(props: { more: More; pick: (way: MoreWay) => void; identity?: { value: string; pick: () => void }; children?: ComponentChildren }) {
+export function OtherWays(props: { more: More; pick: (way: MoreWay) => void; children?: ComponentChildren }) {
   const open = openWays(props.more.offer);
   const closed = closedWays(props.more.offer, props.more.looking);
   return (
     <Group>
-      {props.identity ? <Entry title="Identity" value={props.identity.value} onClick={props.identity.pick} testid="which-code" /> : null}
       {open.map((way) => (
         <Entry key={way} title={MORE[way].label} sub={MORE[way].says} onClick={() => props.pick(way)} testid={`way-${way}`} />
       ))}
