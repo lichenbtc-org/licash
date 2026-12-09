@@ -73,6 +73,7 @@ class GlanceTest {
             Kind.CONTRACT to "Opening a contract",
             Kind.OPTIMIZED to "Optimizing notes",
             Kind.CLOSED to "Receiving 10,000 sat",
+            Kind.SENT_TO_SELF to "Paying yourself",
         )
         // A bearer note waiting is in limbo, not under way: it has its own test.
         assertEquals(Kind.entries.toSet() - Kind.BEARER, texts.keys)

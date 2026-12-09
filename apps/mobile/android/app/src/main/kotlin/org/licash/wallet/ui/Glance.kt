@@ -73,5 +73,6 @@ internal fun doing(activity: Activity, coming: Boolean): String = when {
         Kind.CONTRACT -> "Opening a contract"
         Kind.OPTIMIZED -> "Optimizing notes"
         Kind.BEARER -> "Making a bearer note"
+        Kind.SENT_TO_SELF -> "Paying yourself"
     }
 }

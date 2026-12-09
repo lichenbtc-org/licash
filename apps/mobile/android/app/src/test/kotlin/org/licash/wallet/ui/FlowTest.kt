@@ -57,6 +57,23 @@ class FlowTest {
     }
 
     @Test
+    fun the_hubs_fee_is_one_bar_not_notes_and_no_note_out() {
+        val flow = flowOf(
+            NotesOf(
+                spent = listOf(note(4_096uL)),
+                made = emptyList(),
+                paid = listOf(
+                    part(PaidTo.PAYEE, 2_000uL, listOf(1_024uL, 512uL, 256uL, 128uL, 64uL, 16uL)),
+                    part(PaidTo.HUB, 23uL, listOf(16uL, 4uL, 2uL, 1uL)),
+                    part(PaidTo.KEPT, 2_073uL, listOf(2_048uL, 16uL, 8uL, 1uL)),
+                ),
+            ),
+        )!!
+        assertEquals(Bucket(PaidTo.HUB, 23uL, emptyList()), flow.out[1])
+        assertEquals("1 note in, 10 out (4 kept).", inAndOut(flow))
+    }
+
+    @Test
     fun nothing_spent_or_made_draws_nothing() {
         assertNull(flowOf(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
     }
@@ -80,12 +97,12 @@ class FlowTest {
         assertEquals("1 note in, 0 out.", inAndOut(Flow(listOf(64uL), listOf(Bucket(PaidTo.PAYEE, 64uL, emptyList())))))
         // Paid exactly, nothing back: none kept said.
         assertEquals("1 note in, 1 out.", inAndOut(Flow(listOf(64uL), listOf(Bucket(PaidTo.PAYEE, 64uL, listOf(64uL))))))
-        // Notes of the amounts it needs, paid to itself, are its own too.
+        // Notes paid to itself are notes out, but only its change is kept.
         val itself = Flow(
             listOf(4_096uL),
             listOf(Bucket(PaidTo.ITSELF, 3_000uL, listOf(2_048uL, 512uL, 256uL, 128uL, 56uL)), Bucket(PaidTo.KEPT, 1_096uL, listOf(1_024uL, 72uL))),
         )
-        assertEquals("1 note in, 7 out (7 kept).", inAndOut(itself))
+        assertEquals("1 note in, 7 out (2 kept).", inAndOut(itself))
     }
 
     @Test

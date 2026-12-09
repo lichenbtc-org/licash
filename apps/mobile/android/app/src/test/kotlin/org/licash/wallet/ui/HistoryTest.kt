@@ -16,6 +16,9 @@ class HistoryTest {
         val lines = listOf(line(Kind.SENT, "a"), line(Kind.OPTIMIZED, "b"), line(Kind.ONCHAIN, "c"))
         assertEquals(listOf("a", "c"), shown(Ui(history = lines)).map { it.id })
         assertEquals(listOf("a", "b", "c"), shown(Ui(history = lines, developer = true)).map { it.id })
+        // An amount paid to itself was asked for: shown in basic mode too.
+        val self = listOf(line(Kind.SENT_TO_SELF, "s"), line(Kind.OPTIMIZED, "b"))
+        assertEquals(listOf("s"), shown(Ui(history = self)).map { it.id })
     }
 
     @Test
