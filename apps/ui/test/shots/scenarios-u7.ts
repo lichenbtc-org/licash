@@ -73,6 +73,19 @@ const toHub = async (page: Page) => {
 export const scenariosU7: Record<string, Scenario> = {
   "send-paying-estimate": over("details-sent", () => ({ scanned: code, pay_fee: null }), typed("5000")),
   "send-paying-exact": over("details-sent", () => ({ scanned: code, pay_fee: 1_500 }), typed("5000")),
+  // Send all: the quote of all the notes at the hub, its amount whole sat, reviewed as any.
+  "send-paying-all": over(
+    "details-sent",
+    () => ({
+      scanned: code,
+      pay_fee: null,
+      pay_all_quote: { hub: HUB, amount_msat: 4_998_000, fee_msat: 2_000, swap_from: null, swapped_msat: 0, swap_fee_msat: 0, trusted: true },
+    }),
+    typed("5000", async (p) => {
+      await p.getByTestId("all").click();
+      await p.getByTestId("send-review").waitFor();
+    }),
+  ),
   "send-paying-fee-sheet": over("details-sent", () => ({ scanned: code, pay_fee: null }), typed("5000", async (p) => {
     await p.getByTestId("fee").click();
     await p.getByTestId("fee-sheet").waitFor();

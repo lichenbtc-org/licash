@@ -129,3 +129,14 @@ describe("the most a hub charges, said before the notes are known", () => {
     expect(payingUpTo({ fee_base_msat: 0, fee_ppm: 1, fee_output_msat: 0 }, 1_500)).toBe(1);
   });
 });
+
+describe("Send all on a code with no amount (Send.kt `all`)", () => {
+  test("a quiet button, not at a hub only visited, quotes all the notes at one hub and pays the quote's amount", async () => {
+    const short = await Bun.file("src/send-short.tsx").text();
+    const send = await Bun.file("src/send.tsx").text();
+    expect(short).toContain('<Button label="Send all" kind="quiet" onClick={props.all} testid="all" />');
+    expect(short).toMatch(/props\.visit \? null : <Button label="Send all"/);
+    expect(send).toContain('core.call<PayQuote>("pay_all_quote", { code: pasted })');
+    expect(send).toContain('setStep({ at: "code", quote: all, amountMsat: all.amount_msat })');
+  });
+});
