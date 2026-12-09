@@ -25,7 +25,7 @@ Bitcoin with BABE.
   alone, and only you can start a recovery: nobody can force you onchain.
   An old backup is paid exactly what is still unspent, never punished.
 - **Private.** The hub cannot link a note's spending to its issuance, so it
-  sees neither your balance nor who pays whom. Each coin you receive is
+  sees neither your balance, nor what a payment is worth, nor who pays whom. Each coin you receive is
   swapped in on its own: no consolidation, no change onchain.
 - **Built for a phone.** Payments are instant and almost free, and you get
   paid while offline. The phone only signs, and it can hand its contracts
@@ -43,7 +43,7 @@ Bitcoin with BABE.
 | To stay safe you must               | Watch the chain, or trust a watchtower            | Refresh every few weeks                 | Trust the mint  | Come back before your contract ends            |
 | The operator can force you onchain  | Yes, by force-closing                             | Yes, at expiry                          | No              | No                                             |
 | Receive while offline               | No                                                | Yes                                     | Yes             | Yes, in a hub or onchain                       |
-| The operator sees                   | Your balance, and each payment's amount, time and destination | Every transfer, its amounts and keys | Anonymous notes | Anonymous notes, not your balance or who pays whom |
+| The operator sees                   | Your balance, and each payment's amount, time and destination | Every transfer, its amounts and keys | Anonymous notes | Anonymous notes, not your balance, amounts or who pays whom |
 
 ## What it costs
 
