@@ -1123,7 +1123,7 @@ fn void(
     graph: u32,
     claim: &UnsignedClaim,
     evidence: &[Evidence],
-) -> Result<(u32, BTreeSet<ProposalId>), Error> {
+) -> Result<(u64, BTreeSet<ProposalId>), Error> {
     let items = &claim.parts().items;
     let sources: BTreeMap<_, _> = claim.parts().sources.iter().map(|s| (s.id(), s)).collect();
     let activated: BTreeSet<_> = claim.parts().activations.iter().map(|a| a.source).collect();
@@ -1132,7 +1132,7 @@ fn void(
             && activated.contains(source)
             && matches!(sources.get(source), Some(Source::Admitted(_)))
     };
-    let mut mask = 0u32;
+    let mut mask = 0u64;
     let mut executed = BTreeSet::new();
     for e in evidence {
         let before = mask;
@@ -1170,7 +1170,7 @@ fn void(
                         Item::Settled { .. } | Item::Funded { .. } => false,
                     };
                     if own || shared {
-                        mask |= 1 << i;
+                        mask |= 1u64 << i;
                     }
                 }
             }
@@ -1193,7 +1193,7 @@ fn void(
                         Item::Settled { .. } | Item::Funded { .. } => false,
                     };
                     if locked || item.message() == &record.message {
-                        mask |= 1 << i;
+                        mask |= 1u64 << i;
                     }
                 }
             }
@@ -1208,7 +1208,7 @@ fn void(
                 for (i, item) in items.iter().enumerate() {
                     if matches!(item, Item::Pending { source: s, branch: Branch::Refund, .. } if s == source)
                     {
-                        mask |= 1 << i;
+                        mask |= 1u64 << i;
                     }
                 }
             }
@@ -1233,7 +1233,7 @@ fn void(
 /// has its inputs' issued notes in its witness ([`SourceWitness`]), verified
 /// as the filing is. A certified source rests on the issuer's signature
 /// instead, and has no cap.
-fn caps(filing: &Filing, invalid: u32) -> BTreeMap<(ProposalId, Branch), u128> {
+fn caps(filing: &Filing, invalid: u64) -> BTreeMap<(ProposalId, Branch), u128> {
     let claim = filing.publication.claim();
     let items = &claim.parts().items;
     let mut caps = BTreeMap::new();
@@ -1243,7 +1243,7 @@ fn caps(filing: &Filing, invalid: u32) -> BTreeMap<(ProposalId, Branch), u128> {
                 .iter()
                 .enumerate()
                 .filter(|(i, item)| {
-                    invalid & (1 << i) == 0
+                    invalid & (1u64 << i) == 0
                         && matches!(item, Item::Settled { .. })
                         && inputs.contains(item.message())
                 })
@@ -1278,7 +1278,7 @@ fn caps(filing: &Filing, invalid: u32) -> BTreeMap<(ProposalId, Branch), u128> {
 /// lets that branch give back.
 fn live(
     claim: &UnsignedClaim,
-    mask: u32,
+    mask: u64,
     executed: &BTreeSet<ProposalId>,
     judged: u32,
     caps: &BTreeMap<(ProposalId, Branch), u128>,
@@ -1288,7 +1288,7 @@ fn live(
     let mut live = 0u128;
     let mut capped: BTreeMap<(ProposalId, Branch), u128> = BTreeMap::new();
     for (i, item) in claim.parts().items.iter().enumerate() {
-        if mask & (1 << i) != 0 {
+        if mask & (1u64 << i) != 0 {
             continue;
         }
         let valued = match item {
@@ -1872,12 +1872,12 @@ pub struct Owed {
     /// What the claim is owed: the `b′` the Hub's response signs.
     pub owed: u32,
     /// Bit i: item i voided by the Hub's evidence.
-    pub mask: u32,
+    pub mask: u64,
     /// Bit i: item i invalid (its note not issued, its hold signature not
     /// its note's), under a lean format ([`Format::Lean`]): worth nothing,
     /// the others as ever. The Hub's statement takes it as an input and
     /// verifies the items it flags, and only those ([`owed_flagged`]).
-    pub invalid: u32,
+    pub invalid: u64,
     /// What the Hub's response must disclose ([`disclosures`]): nothing if
     /// every slot is empty.
     pub disclosures: Disclosures,
@@ -1929,7 +1929,7 @@ pub fn owed_flagged(
     filed: &[u8],
     evidence: &[Evidence],
     chain: &Chain,
-    invalid: u32,
+    invalid: u64,
 ) -> Result<Owed, Error> {
     judged(base, request, filed, evidence, chain, Some(invalid))
 }
@@ -1942,7 +1942,7 @@ fn judged(
     filed: &[u8],
     evidence: &[Evidence],
     chain: &Chain,
-    flagged: Option<u32>,
+    flagged: Option<u64>,
 ) -> Result<Owed, Error> {
     let parts = base.parts();
     let format = Format::of(base);
@@ -1992,18 +1992,18 @@ fn judged(
 
 /// The items of a lean filing that are invalid, as a mask: those `flagged`,
 /// each verified to be, or, if none, every one that is.
-fn invalid_items(filing: &Filing, keyset: &Keyset, flagged: Option<u32>) -> Result<u32, Error> {
+fn invalid_items(filing: &Filing, keyset: &Keyset, flagged: Option<u64>) -> Result<u64, Error> {
     let items = filing.publication.claim().parts().items.len();
     let invalid = |i: usize| item_valid(filing, keyset, i).is_err();
     match flagged {
         None => Ok((0..items)
             .filter(|&i| invalid(i))
-            .fold(0, |mask, i| mask | 1 << i)),
+            .fold(0, |mask, i| mask | 1u64 << i)),
         Some(flags) => {
-            if items < 32 && flags >> items != 0 {
+            if items < 64 && flags >> items != 0 {
                 return Err(bad("an item flagged that the claim has not"));
             }
-            for i in (0..items).filter(|i| flags & (1 << i) != 0) {
+            for i in (0..items).filter(|i| flags & (1u64 << i) != 0) {
                 if !invalid(i) {
                     return Err(bad("an item flagged invalid that is valid"));
                 }

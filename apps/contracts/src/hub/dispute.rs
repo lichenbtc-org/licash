@@ -4154,7 +4154,7 @@ struct Cited {
 
 /// Whether the evidence `with` was decided on voids, beyond the items
 /// `voided` before it, only items invalid anyway.
-fn idle(voided: u32, with: &recovery::Owed) -> bool {
+fn idle(voided: u64, with: &recovery::Owed) -> bool {
     let fresh = with.mask & !voided;
     fresh != 0 && fresh & !with.invalid == 0
 }
@@ -4829,7 +4829,7 @@ mod tests {
         );
     }
 
-    fn decided(owed: u32, mask: u32, invalid: u32) -> recovery::Owed {
+    fn decided(owed: u32, mask: u64, invalid: u64) -> recovery::Owed {
         recovery::Owed {
             owed,
             mask,
@@ -4860,7 +4860,7 @@ mod tests {
     /// the others cited all the same, on what they void together.
     #[test]
     fn a_candidate_refused_unpinned_or_idle_is_left_out_alone() {
-        const INVALID: u32 = 0b0010;
+        const INVALID: u64 = 0b0010;
         // What each voids: 1 the first item, 3 the invalid one alone, 5
         // the invalid one and the third, 6 the first again.
         let voids = |n: u8| match n {

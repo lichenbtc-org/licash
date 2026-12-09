@@ -2972,7 +2972,7 @@ fn an_invalid_item_of_a_lean_claim_is_worth_nothing_and_the_rest_is_owed() {
     let bytes = Filing::new(s.p.clone(), s.witness.clone())
         .unwrap()
         .to_bytes(Format::Lean);
-    let owed = |bytes: &[u8], flags: Option<u32>| match flags {
+    let owed = |bytes: &[u8], flags: Option<u64>| match flags {
         None => recovery::owed(&o.base, &s.request, bytes, &[], &chain),
         Some(flags) => recovery::owed_flagged(&o.base, &s.request, bytes, &[], &chain, flags),
     };
@@ -3029,6 +3029,54 @@ fn an_invalid_item_of_a_lean_claim_is_worth_nothing_and_the_rest_is_owed() {
     let whole = recovery::owed(&compact.base, &s.request, &forged, &[], &chain).unwrap();
     assert_eq!(whole.owed, 0);
     assert!(whole.ineligible.is_some());
+}
+
+/// A claim of the most items voids, flags and values its last items as its
+/// first: what the Hub voids and flags are bit masks of the items, which
+/// reach past the 32nd.
+#[test]
+fn the_items_past_the_thirty_second_are_voided_and_flagged_as_the_first() {
+    let o = lean_open();
+    let chain = checkpoint_chain();
+    let most = licash::claim::MAX_ITEMS;
+    assert!(most > 32);
+    let s = plain(&o, most as u32);
+    let bytes = Filing::new(s.p.clone(), s.witness.clone())
+        .unwrap()
+        .to_bytes(Format::Lean);
+    let owed = |bytes: &[u8], flags: Option<u64>, evidence: &[Evidence]| match flags {
+        None => recovery::owed(&o.base, &s.request, bytes, evidence, &chain),
+        Some(flags) => recovery::owed_flagged(&o.base, &s.request, bytes, evidence, &chain, flags),
+    };
+    let last = 1u64 << (most - 1);
+    // Two of the last notes spent: the claim is owed the others.
+    let owners: Vec<_> = (most - 2..most)
+        .map(|i| owner(SPEND, 23, i as u32))
+        .collect();
+    let spent = Evidence::Spend {
+        signed: spend(&o, &s.notes[most - 2..], &owners, vec![bob(8, 0)]),
+        unlock: None,
+    };
+    let voided = owed(&bytes, None, std::slice::from_ref(&spent)).unwrap();
+    assert_eq!(
+        (voided.owed, voided.mask, voided.invalid),
+        (4 * (most as u32 - 2), 3 * (last >> 1), 0)
+    );
+    assert_eq!(
+        owed(&bytes, Some(0), std::slice::from_ref(&spent)).unwrap(),
+        voided
+    );
+    // The last note forged: flagged by the Hub, worth nothing.
+    let tail = s.notes[most - 1].to_compact_bytes();
+    let mut bad = tail.clone();
+    bad[32 + 4 + 1 + 33 + 20] ^= 1;
+    let forged = swap(&bytes, &tail, &bad);
+    let found = owed(&forged, None, &[]).unwrap();
+    assert_eq!((found.owed, found.invalid), (4 * (most as u32 - 1), last));
+    assert_eq!(owed(&forged, Some(last), &[]).unwrap(), found);
+    assert_eq!(owed(&forged, Some(0), &[]).unwrap().owed, 4 * most as u32);
+    // A flag on a valid item is no proof.
+    assert!(owed(&forged, Some(last | 1), &[]).is_err());
 }
 
 /// Her claim of a contract made again in place of one she made before (a
