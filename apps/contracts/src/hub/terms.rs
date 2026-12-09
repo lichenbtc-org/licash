@@ -34,7 +34,7 @@ pub const CAP: u32 = licash_api::MIN_CAP;
 /// 32,040 sat of the least cap, 34,620 of 27 bits, 35,652 of 31, which it
 /// affords at 2.9 sat/vB). Her purse is half of the hub's reserve at most, so
 /// a hub quoting these graphs needs 69,400 sat of its own: more than
-/// [`RESERVE_HUB_MAINNET`], which no contract of one opens under (a program
+/// `RESERVE_HUB_MAINNET`, which no contract of one opens under (a program
 /// trusted there quotes the slim graph). The slim graph has none of hers
 /// ([`reserve_alice`]): her own coins pay its forced close, so this affords
 /// nothing there.
