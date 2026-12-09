@@ -59,8 +59,8 @@ class SendTest {
     }
 
     @Test
-    fun the_first_step_has_a_mode_for_paying_someone_and_one_for_bearer_notes() {
-        assertEquals(listOf("To someone", "Bearer note"), listOf(TO_SOMEONE, BEARER_NOTE))
+    fun the_first_step_has_a_mode_for_an_address_or_invoice_and_one_for_bearer_notes() {
+        assertEquals(listOf("Address or invoice", "Bearer note"), listOf(ADDRESS_OR_INVOICE, BEARER_NOTE))
     }
 
     @Test

@@ -2,7 +2,6 @@ package org.licash.wallet.ui
 
 import android.content.ClipData
 import android.os.PersistableBundle
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +44,7 @@ import kotlinx.coroutines.withContext
 import org.licash.core.BearerItem
 import org.licash.core.BearerStatus
 import org.licash.core.LicashException
+import org.licash.core.State
 import org.licash.core.ScanRead
 import org.licash.core.bearerFrameMs
 import org.licash.core.bearerFrames
@@ -249,20 +245,29 @@ internal fun BearerNote(text: String, amount: ULong, buttons: @Composable () -> 
     }
 }
 
+/** What the core's detail of a bearer note's line says once it was taken back (`BEARER_TAKEN_BACK`). */
+private const val TAKEN_BACK_DETAIL = "taken back"
+
+/** Where a bearer note stands, in a word, on its line of the history: Waiting, Taken, Taken back. */
+internal fun bearerLineState(state: State, detail: String): String = when (state) {
+    State.PENDING -> "Waiting"
+    State.FAILED -> "Failed"
+    else -> if (detail == TAKEN_BACK_DETAIL) "Taken back" else "Taken"
+}
+
 /**
- * The bearer notes made or taken here, the newest first, hubs asked on
- * opening and on the refresh whether those waiting were taken (offline,
- * the last list stays). A waiting one shows its code, and may be taken
- * back, as asked: `open`, a note's id, shows it at once.
+ * A bearer note waiting, opened from its line of the history, `id` its id:
+ * its code to hand over, and taking it back, as asked. The hubs are asked
+ * on opening whether it was taken (offline, what the wallet knows stays).
+ * Once it is not waiting any more, what became of it.
  */
 @Composable
-fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
+fun Bearers(engine: Engine, ui: Ui, id: String, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<BearerItem>>(emptyList()) }
     var checking by remember { mutableStateOf(false) }
     var said by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var shown by remember { mutableStateOf(open) }
     var recovering by remember { mutableStateOf(false) }
     var taking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -281,23 +286,10 @@ fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
     // What the wallet knows, again when its history changes: a round may find one taken.
     LaunchedEffect(ui.history) { engine.bearers().onSuccess { items = it } }
     LaunchedEffect(Unit) { check() }
-    val note = items.find { it.id == shown && it.state == BearerStatus.WAITING }
-    BackHandler(enabled = note != null) { shown = null }
+    val item = items.find { it.id == id }
+    val note = item?.takeIf { it.state == BearerStatus.WAITING }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        TopBar(
-            "Bearer notes",
-            back = { if (note != null) shown = null else back() },
-        ) {
-            if (note == null) {
-                IconButton(onClick = check, enabled = !checking, modifier = Modifier.testTag("bearer-refresh")) {
-                    if (checking) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = "Look again")
-                    }
-                }
-            }
-        }
+        TopBar("Bearer note", back)
         said?.let {
             Text(
                 it,
@@ -316,34 +308,20 @@ fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
                     taking = true
                 }
             }
-        } else if (items.isEmpty()) {
-            if (!checking) {
+        } else if (item != null || !checking) {
+            // Not waiting any more: said, with the way out.
+            Spacer(Modifier.height(32.dp))
+            if (said == null) {
                 Text(
-                    "No bearer notes yet",
-                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    item?.let { bearerState(it) } ?: "No longer waiting",
+                    modifier = Modifier.fillMaxWidth().testTag("bearer-gone"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
-        } else {
-            val now = System.currentTimeMillis() / 1000
-            Group("") {
-                items.forEachIndexed { i, item ->
-                    if (i > 0) Divider()
-                    val waiting = item.state == BearerStatus.WAITING && item.text != null
-                    Entry(
-                        msat(item.amountMsat),
-                        sub = bearerRow(item, now),
-                        tag = "bearer-row",
-                        onClick = if (waiting) {
-                            { shown = item.id; said = null }
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
+            Spacer(Modifier.height(24.dp))
+            BigButton("Done", Modifier.fillMaxWidth().testTag("done"), quiet = true, onClick = back)
         }
         Spacer(Modifier.height(48.dp))
     }
@@ -362,13 +340,11 @@ fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
                     engine.recoverBearer(note.id).fold(
                         {
                             said = "Taken back ${msat(it.amountMsat)}${feeAfter(it.feeMsat)}"
-                            shown = null
                             taking = false
                         },
                         {
                             if (it is LicashException.BearerClaimed) {
                                 said = BEARER_CLAIMED
-                                shown = null
                                 taking = false
                                 check()
                             } else {

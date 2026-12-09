@@ -30,38 +30,74 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.licash.core.Activity
 import org.licash.core.Contact
 import org.licash.wallet.Engine
+import org.licash.wallet.Ui
 import org.licash.wallet.explain
+import org.licash.wallet.key
 
 /*
  * Contacts: the people the wallet pays, by name, each a payment code
  * kept. Picked to pay instead of scanning; kept after paying a code.
  */
 
-/** The contacts to pay, by name: a tap pays one; each may be forgotten. Nothing while there are none. */
+/** How many contacts show before the rest are behind "All contacts". */
+private const val INLINE_CONTACTS = 3
+
+/**
+ * The `limit` contacts to show first: those paid most recently, as the
+ * history says (it names no one else: `names` are its lines' contacts, by
+ * line), then the rest in the order the wallet gives them.
+ */
+internal fun recentContacts(contacts: List<Contact>, history: List<Activity>, names: Map<String, String>, limit: Int = INLINE_CONTACTS): List<Contact> {
+    val byName = contacts.associateBy { it.name }
+    val recent = history.filter { paid(it) }.mapNotNull { names[it.key] }.distinct().mapNotNull { byName[it] }
+    return (recent + contacts).distinct().take(limit)
+}
+
+/** The contacts of `all` whose name has `query` in it, whatever its case: all of them while it is blank. */
+internal fun matching(all: List<Contact>, query: String): List<Contact> =
+    all.filter { it.name.contains(query.trim(), ignoreCase = true) }
+
+/**
+ * The contacts to pay, by name: the last paid first, the rest behind "All
+ * contacts", which searches them; a tap pays one; each may be forgotten.
+ * Nothing while there are none.
+ */
 @Composable
-internal fun Contacts(engine: Engine, pay: (Contact) -> Unit) {
+internal fun Contacts(engine: Engine, ui: Ui, pay: (Contact) -> Unit) {
     val scope = rememberCoroutineScope()
     var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
     var forgetting by remember { mutableStateOf<Contact?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { engine.contacts().onSuccess { contacts = it } }
     if (contacts.isEmpty()) return
+    val recent = recentContacts(contacts, ui.history, ui.contacts)
     Text(
         "Contacts",
         modifier = Modifier.padding(top = 24.dp, bottom = 4.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    for (c in contacts) {
-        Row(
-            Modifier.fillMaxWidth().clickable { pay(c) }.padding(start = 4.dp).testTag("contact ${c.name}"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            IconButton(onClick = { forgetting = c }) {
-                Icon(Icons.Filled.Close, contentDescription = "Forget ${c.name}")
-            }
+    for (c in recent) ContactRow(c, { pay(c) }) { forgetting = c }
+    if (contacts.size > recent.size) Entry("All contacts", tag = "all-contacts", onClick = { picking = true })
+    if (picking) {
+        Sheet("Contacts", { picking = false; query = "" }) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().testTag("contact-search"),
+                singleLine = true,
+                label = { Text("Search") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            val found = matching(contacts, query)
+            if (found.isEmpty()) Say("No one by that name")
+            for (c in found) ContactRow(c, { picking = false; query = ""; pay(c) }) { picking = false; forgetting = c }
         }
     }
     forgetting?.let { c ->
@@ -74,6 +110,20 @@ internal fun Contacts(engine: Engine, pay: (Contact) -> Unit) {
                     engine.contacts().onSuccess { contacts = it }
                 }
             }
+        }
+    }
+}
+
+/** A contact to pay with a tap, or to forget. */
+@Composable
+private fun ContactRow(c: Contact, pay: () -> Unit, forget: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = pay).padding(start = 4.dp).testTag("contact ${c.name}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        IconButton(onClick = forget) {
+            Icon(Icons.Filled.Close, contentDescription = "Forget ${c.name}")
         }
     }
 }

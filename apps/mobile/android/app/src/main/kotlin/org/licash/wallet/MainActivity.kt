@@ -103,11 +103,13 @@ internal sealed interface Screen {
         /** The address of this wallet's that `link` pays, if it does. */
         val own: String? = null,
         val amount: ULong? = null,
+        /** Only a bearer note to take, scanned or pasted. */
+        val bearerOnly: Boolean = false,
     ) : Screen
     data object Settings : Screen
 
-    /** The bearer notes made or taken, opened from `from`, one's code shown at once if `open` is its id. */
-    data class Bearers(val from: Screen = Home, val open: String? = null) : Screen
+    /** A bearer note waiting, opened from `from`: its code, to hand over, and taking it back. `id` is its id. */
+    data class Bearers(val from: Screen, val id: String) : Screen
 
     /**
      * Where the money is, opened from `from`: all of it, or `at` one
@@ -400,6 +402,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 engine,
                                 ui,
                                 open = { screen = Screen.Details(it) },
+                                bearer = { screen = Screen.Bearers(Screen.History, it) },
                                 stats = { screen = Screen.Stats },
                             ) { screen = Screen.Home }
                             Screen.Stats -> StatsScreen(engine, ui) { screen = Screen.History }
@@ -407,7 +410,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 engine,
                                 open = { screen = Screen.Details(it, s) },
                                 takeFile = { screen = Screen.Send(it, from = s) },
-                                takeBearer = { screen = Screen.Send(null, from = s) },
+                                takeBearer = { screen = Screen.Send(null, from = s, bearerOnly = true) },
                                 initial = s.tab,
                             ) { screen = Screen.Home }
                             is Screen.Send -> Send(
@@ -419,8 +422,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.amount,
                                 toReceive = { screen = Screen.Receive() },
                                 toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
-                                bearers = { screen = Screen.Bearers(s) },
                                 progress = { screen = Screen.Details(it, s.from) },
+                                bearerOnly = s.bearerOnly,
                             ) { screen = s.from }
                             Screen.Settings -> Settings(
                                 engine,
@@ -448,9 +451,9 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 ui,
                                 s.activity,
                                 open = { screen = Screen.Details(it, s) },
-                                bearers = { open -> screen = Screen.Bearers(s, open) },
+                                bearers = { id -> screen = Screen.Bearers(s, id) },
                             ) { screen = s.from }
-                            is Screen.Bearers -> Bearers(engine, ui, s.open) { screen = s.from }
+                            is Screen.Bearers -> Bearers(engine, ui, s.id) { screen = s.from }
                             is Screen.VaultOn -> VaultReady(engine, ui, s.id) { screen = Screen.Home }
                         }
                     }

@@ -22,6 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,8 +46,10 @@ import org.licash.wallet.msat
  * Pulled down, it looks for payments now.
  */
 @Composable
-fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, stats: () -> Unit, back: () -> Unit) {
+fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -> Unit, stats: () -> Unit, back: () -> Unit) {
     val now = System.currentTimeMillis() / 1000
+    var pending by rememberSaveable { mutableStateOf(false) }
+    val lines = lines(ui, pending)
     PullToLook(engine, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("history")) {
             item(key = "top") {
@@ -53,10 +59,13 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, stats: () -> Unit,
                     }
                 }
             }
-            if (shown(ui).isEmpty() && ui.incoming.isEmpty()) {
+            item(key = "filter") {
+                Segmented(listOf(ALL, PENDING), if (pending) 1 else 0, Modifier.fillMaxWidth().padding(bottom = 8.dp)) { pending = it == 1 }
+            }
+            if (lines.isEmpty() && ui.incoming.isEmpty()) {
                 item(key = "none") {
                     Text(
-                        "Nothing yet",
+                        if (pending) "Nothing pending" else "Nothing yet",
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 24.dp),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -66,12 +75,23 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, stats: () -> Unit,
             items(ui.incoming, key = { "coming " + it.id }) { activity ->
                 ActivityRow(activity, now, coming = true) { open(activity) }
             }
-            items(shown(ui), key = { it.key }) { activity ->
-                ActivityRow(activity, now, contact = ui.contacts[activity.key]) { open(activity) }
+            items(lines, key = { it.key }) { activity ->
+                ActivityRow(activity, now, contact = ui.contacts[activity.key]) {
+                    // A bearer note waiting shows its code, to hand over or take back.
+                    if (activity.kind == Kind.BEARER && activity.state == State.PENDING) bearer(activity.detail) else open(activity)
+                }
             }
         }
     }
 }
+
+/** The filters of Activity: everything, or what is still pending. */
+internal const val ALL = "All"
+internal const val PENDING = "Pending"
+
+/** The lines to list: all of the history, or with `pending` only those still pending, bearer notes waiting among them. */
+internal fun lines(ui: Ui, pending: Boolean): List<Activity> =
+    shown(ui).filter { !pending || it.state == State.PENDING }
 
 /**
  * The lines of the history to show: those of notes kept in shape (an
@@ -113,7 +133,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                title(activity, coming),
+                if (activity.kind == Kind.BEARER && !coming) "Bearer note" else title(activity, coming),
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -153,6 +173,13 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
             }
             when {
                 failed -> Text("Failed", style = MaterialTheme.typography.bodySmall, color = colors.error)
+                // A bearer note says where it stands: Waiting, Taken, Taken back.
+                activity.kind == Kind.BEARER && !coming -> Text(
+                    bearerLineState(activity.state, activity.detail),
+                    modifier = Modifier.testTag(if (under) "pending" else "bearer-state"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (under) colors.tertiary else colors.onSurfaceVariant,
+                )
                 under -> Text(
                     "Pending",
                     modifier = Modifier.testTag("pending"),

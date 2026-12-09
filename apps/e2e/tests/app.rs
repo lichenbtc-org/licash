@@ -865,20 +865,27 @@ async fn bearer_on_screen(phone: &Phone) -> anyhow::Result<BearerNote> {
     .await
 }
 
-/// Home's Send, in its Bearer note mode: where a bearer note is made or the
-/// bearer notes are listed, by the entry tagged `entry`.
-async fn send_bearer(phone: &Phone, entry: &str) -> anyhow::Result<()> {
+/// Home's Send, in its Bearer note mode: straight on the amount of a note to make.
+async fn send_bearer(phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("send").await?;
-    phone.tap_id("segment Bearer note").await?;
-    phone.tap_id(entry).await
+    phone.tap_id("segment Bearer note").await
 }
 
-/// The list of bearer notes left for Send's first step it was opened from,
-/// and Home from there.
+/// A bearer note's screen, opened from Activity, left for Activity, and
+/// Home from there.
 async fn left_bearers(phone: &Phone) -> anyhow::Result<()> {
-    phone.back_to("paste").await?;
+    phone.back_to("history").await?;
     phone.back().await?;
     phone.home(30).await
+}
+
+/// The bearer note waiting, opened from Activity's Pending filter: its screen.
+async fn open_waiting_bearer(phone: &Phone) -> anyhow::Result<()> {
+    phone.tap_id("activity").await?;
+    phone.by_id("history", 30).await?;
+    phone.tap_id("segment Pending").await?;
+    let row = phone.wait("Waiting", 60).await?;
+    phone.tap_view(&row).await
 }
 
 /// The msat of the first amount in `text`, a sat amount as the app shows
@@ -891,7 +898,7 @@ fn msat_of(text: &str) -> u64 {
 /// screen, Home after: with the fee the make step said, in msat, which is
 /// exact, not an estimate.
 async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<(BearerNote, u64)> {
-    send_bearer(phone, "make-bearer").await?;
+    send_bearer(phone).await?;
     phone.by_id("bearer-warning", 30).await?;
     phone.fill_id("amount", &sat.to_string()).await?;
     // The core's quote for the amount: the fee making it charges, and what taking it costs.
@@ -1019,20 +1026,13 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{} left the balance for a bearer note of 2000",
         held.saturating_sub(after)
     );
-    // Its line says the fee the make step said, no more or less.
-    opened(phone, "Bearer note, waiting").await?;
-    let charged = msat_of(&phone.by_id("fee", 10).await?.text);
-    ensure!(
-        charged == quoted,
-        "{charged} msat of fee on the made note's line, {quoted} msat said before making it"
-    );
-    phone.back().await?;
-    phone.back_to("receive").await?;
+    // Its line waits, under Pending too.
+    open_waiting_bearer(phone).await?;
+    phone.by_id("bearer-code", 30).await?;
+    left_bearers(phone).await?;
     mark(since, "a bearer note made");
 
-    // Waiting in the list while nobody takes it.
-    send_bearer(phone, "bearer-notes").await?;
-    phone.wait("Waiting", 60).await?;
+    // Waiting in Activity while nobody takes it.
     let carol = eco.wallet("carol")?;
     carol.add_hub(hub).await?;
     let taken = carol.take_bearer(&note).await?;
@@ -1041,19 +1041,26 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{} taken of 2000 sat",
         taken.received.amount
     );
-    // The refresh asks the hub: the note is claimed, not waiting.
-    phone.tap_id("bearer-refresh").await?;
+    // Opening it asks the hub: the note is claimed, not waiting.
+    open_waiting_bearer(phone).await?;
     phone.wait("Claimed by someone", 60).await?;
     phone.gone("bearer-take-back", 5).await?;
     left_bearers(phone).await?;
+    // Its line says it was taken, and the fee the make step said, no more or less.
+    opened(phone, "Bearer note").await?;
+    let charged = msat_of(&phone.by_id("fee", 10).await?.text);
+    ensure!(
+        charged == quoted,
+        "{charged} msat of fee on the made note's line, {quoted} msat said before making it"
+    );
+    phone.back().await?;
+    phone.back_to("receive").await?;
     mark(since, "a bearer note claimed");
 
     // Another, recovered from the list by its maker.
     let before = phone.balance().await?;
     let _ = made_bearer(phone, 1_000).await?;
-    send_bearer(phone, "bearer-notes").await?;
-    let row = phone.wait("Waiting", 60).await?;
-    phone.tap_view(&row).await?;
+    open_waiting_bearer(phone).await?;
     // Its code drawn first, which moves Take back down, then Take back
     // until it asks: in CI one tap was lost.
     phone.by_id("bearer-code", 30).await?;

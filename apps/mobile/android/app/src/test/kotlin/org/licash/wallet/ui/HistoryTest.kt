@@ -17,4 +17,25 @@ class HistoryTest {
         assertEquals(listOf("a", "c"), shown(Ui(history = lines)).map { it.id })
         assertEquals(listOf("a", "b", "c"), shown(Ui(history = lines, developer = true)).map { it.id })
     }
+
+    @Test
+    fun pending_lists_everything_pending_a_bearer_note_waiting_among_it() {
+        fun with(kind: Kind, id: String, state: State) = line(kind, id).copy(state = state)
+        val all = listOf(
+            with(Kind.SENT, "a", State.DONE),
+            with(Kind.BEARER, "b", State.PENDING),
+            with(Kind.LIGHTNING, "c", State.PENDING),
+            with(Kind.BEARER, "d", State.DONE),
+        )
+        assertEquals(listOf("a", "b", "c", "d"), lines(Ui(history = all), pending = false).map { it.id })
+        assertEquals(listOf("b", "c"), lines(Ui(history = all), pending = true).map { it.id })
+    }
+
+    @Test
+    fun a_bearer_note_line_says_waiting_taken_or_taken_back() {
+        assertEquals("Waiting", bearerLineState(State.PENDING, "id"))
+        assertEquals("Taken", bearerLineState(State.DONE, "id"))
+        assertEquals("Taken back", bearerLineState(State.DONE, "taken back"))
+        assertEquals("Failed", bearerLineState(State.FAILED, "why"))
+    }
 }

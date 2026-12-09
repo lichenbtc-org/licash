@@ -13,10 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +52,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -122,8 +127,7 @@ private sealed interface Step {
     data class Later(val activity: Activity? = null) : Step
     /** What came in, `amount` as it was, and what taking it cost, `fee`. */
     data class Received(val amount: ULong, val title: String = "Received", val fee: ULong = 0uL) : Step
-    /** A bearer note to make: how much, then its code to hand over. */
-    data object MakeBearer : Step
+    /** A bearer note made: its code to hand over. */
     data class BearerMade(val item: BearerItem) : Step
     /** A bearer note read, to take, or take back if made here. */
     data class TakeBearer(val note: Scanned.Bearer) : Step
@@ -174,14 +178,16 @@ fun Send(
     toReceive: (() -> Unit)? = null,
     // Money's onchain page, where a coin is sent whole.
     toCoins: (() -> Unit)? = null,
-    // The bearer notes made or taken, and the way to them from the entry.
-    bearers: (() -> Unit)? = null,
     // A payment under way, opened to follow it.
     progress: ((Activity) -> Unit)? = null,
+    // Only a bearer note to take: scanned or pasted, no paying and no making.
+    bearerOnly: Boolean = false,
     back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    // What was typed in the first step's field.
+    var typed by rememberSaveable { mutableStateOf("") }
     // Opened with a link: no camera to start.
     var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy) }
     var empty by remember { mutableStateOf(false) }
@@ -321,6 +327,11 @@ fun Send(
                             }
                             else -> Step.Failed("To cash out, scan or paste an onchain address.", "Not an onchain address")
                         }
+                        // Taking a bearer note: nothing else is read.
+                        bearerOnly -> when (scanned) {
+                            is Scanned.Bearer -> Step.TakeBearer(scanned)
+                            else -> Step.Failed("This is not a bearer note.", "Not a bearer note")
+                        }
                         scanned is Scanned.Code -> when {
                             scanned.notes -> Step.Paying(text, scanned.amountMsat)
                             else -> Step.Failed("This address names no hub you use, and no onchain address to pay.", "Can't pay this")
@@ -429,7 +440,14 @@ fun Send(
     // Each step after a wait tells how long it took.
     val wait = rememberWait(step == Step.Busy || step == Step.Planning || step == Step.Quoting)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        TopBar(if (cashOut == null && ownAddress == null) "Send" else "Cash out", back)
+        TopBar(
+            when {
+                bearerOnly -> "Take a bearer note"
+                cashOut == null && ownAddress == null -> "Send"
+                else -> "Cash out"
+            },
+            back,
+        )
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
             CompositionLocalProvider(LocalWait provides wait) {
                 // Each step fades into the next; one that only changes what it shows does not.
@@ -444,23 +462,18 @@ fun Send(
                     Column(Modifier.fillMaxWidth()) {
                         when (s) {
                             Step.Looking -> {
-                                if (cashOut == null) {
+                                if (cashOut == null && !bearerOnly) {
                                     // Money in text, for whoever has it, is a mode of its own: not what most come for.
                                     Segmented(
-                                        listOf(TO_SOMEONE, BEARER_NOTE),
+                                        listOf(ADDRESS_OR_INVOICE, BEARER_NOTE),
                                         if (bearerMode) 1 else 0,
                                         Modifier.fillMaxWidth(),
                                     ) { bearerMode = it == 1 }
                                     Spacer(Modifier.height(16.dp))
                                 }
-                                if (bearerMode && cashOut == null) {
-                                    Group("") {
-                                        Entry("Send as a bearer note", tag = "make-bearer", onClick = { step = Step.MakeBearer })
-                                        bearers?.let {
-                                            Divider()
-                                            Entry("Bearer notes", tag = "bearer-notes", onClick = it)
-                                        }
-                                    }
+                                if (bearerMode && cashOut == null && !bearerOnly) {
+                                    // Straight to an amount; past notes are in Activity.
+                                    MakeBearer(engine, ui) { makeBearer(it) }
                                 } else {
                                     if (cashOut != null) {
                                         Spacer(Modifier.height(8.dp))
@@ -482,6 +495,24 @@ fun Send(
                                     }
                                     Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)), animated = cashOut == null) { read(it) }
                                     Spacer(Modifier.height(16.dp))
+                                    // What Paste takes, typed: a Licash or Bitcoin address, a Lightning invoice or address.
+                                    if (!bearerOnly) {
+                                        OutlinedTextField(
+                                            value = typed,
+                                            onValueChange = { typed = it },
+                                            modifier = Modifier.fillMaxWidth().testTag("pay-to"),
+                                            singleLine = true,
+                                            label = { Text(if (cashOut != null) "Onchain address" else ADDRESS_OR_INVOICE) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                            keyboardActions = KeyboardActions(onGo = { if (typed.isNotBlank()) read(typed.trim()) }),
+                                            shape = RoundedCornerShape(14.dp),
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        BigButton("Continue", Modifier.fillMaxWidth().testTag("continue"), enabled = typed.isNotBlank()) {
+                                            read(typed.trim())
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                    }
                                     BigButton("Paste", Modifier.fillMaxWidth().testTag("paste"), quiet = true) {
                                         scope.launch {
                                             val clip = clipboard.getClipEntry()?.clipData
@@ -501,7 +532,7 @@ fun Send(
                                         )
                                     }
                                     // Or someone paid before, by name.
-                                    if (cashOut == null) Contacts(engine) { read(it.code) }
+                                    if (cashOut == null && !bearerOnly) Contacts(engine, ui) { read(it.code) }
                                 }
                             }
                             is Step.Paying -> Paying(engine, ui, s, {
@@ -606,7 +637,6 @@ fun Send(
                                 back,
                                 if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null,
                             )
-                            Step.MakeBearer -> MakeBearer(engine, ui) { makeBearer(it) }
                             is Step.BearerMade -> BearerNote(s.item.text.orEmpty(), s.item.amountMsat) {
                                 PresentedNote(engine, s.item)
                                 BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
@@ -735,10 +765,10 @@ internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
 }
 
 /** A coin being added to the balance, before it can be paid with. */
-/** The first mode of Send's first step: paying someone, by scan, paste or contact. */
-internal const val TO_SOMEONE = "To someone"
+/** The first mode of Send's first step: an address or invoice, scanned, pasted, typed or picked from the contacts. */
+internal const val ADDRESS_OR_INVOICE = "Address or invoice"
 
-/** The other mode of Send's first step: bearer notes, made or looked up. */
+/** The other mode of Send's first step: a bearer note made. */
 internal const val BEARER_NOTE = "Bearer note"
 
 /** A coin being added to the balance, before it can be paid with. */
@@ -1324,13 +1354,7 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
                 ),
             )
             if (bearerWorthless(asked, quote.takeFeeMsat)) {
-                Text(
-                    BEARER_UNTAKEABLE,
-                    modifier = Modifier.padding(top = 8.dp).testTag("bearer-untakeable"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                )
+                WarningNotice("Not worth taking", BEARER_UNTAKEABLE, Modifier.padding(top = 12.dp).testTag("bearer-untakeable"))
             }
         }
         now?.result?.exceptionOrNull()?.let {
@@ -1354,6 +1378,24 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
         val short = now?.result?.exceptionOrNull() is LicashException.Insufficient
         BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && (quote != null || short)) {
             asked?.let(make)
+        }
+    }
+}
+
+/**
+ * What she must know before going on, not a failure (apps/DESIGN.md): a
+ * warning glyph in the error color, a short title, a line in the page's
+ * own colors. Red text is for what failed.
+ */
+@Composable
+private fun WarningNotice(title: String, text: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = colors.error)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
 }
