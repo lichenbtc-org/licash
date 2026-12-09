@@ -125,6 +125,21 @@ pub fn sendable<T: Transport>(
         .collect())
 }
 
+/// What the coins the wallet holds free that are named in `opening` are
+/// worth, in sat: those contracts being opened will deposit, which
+/// [`sendable`] leaves out though the balance counts them as onchain.
+pub fn deposited<T: Transport>(
+    wallet: &Wallet<T>,
+    opening: &[OutPoint],
+) -> Result<u64, LicashError> {
+    Ok(wallet
+        .silent_coins()?
+        .iter()
+        .filter(|c| c.spending.is_none() && opening.contains(&c.outpoint))
+        .map(|c| c.value)
+        .sum())
+}
+
 /// The rate to send at, given what the chain estimates for [`FEE_BLOCKS`]:
 /// at least the least relayed, and refused above [`MAX_FEE_RATE`], which
 /// no source sane says.

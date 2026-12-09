@@ -55,7 +55,7 @@ describe("the core's refusal while storage is not kept", () => {
 });
 
 describe("the notice", () => {
-  const balance = (over: Partial<Balance>): Balance => ({ notes_msat: 0, notes_pending_msat: 0, onchain: 0, moving: 0, kept: 0, opening: 0, covered_msat: 0, reserved: 0, fees: 0, ...over });
+  const balance = (over: Partial<Balance>): Balance => ({ notes_msat: 0, notes_pending_msat: 0, onchain: 0, moving: 0, kept: 0, opening: 0, covered_msat: 0, reserved: 0, fees: 0, opening_coins: 0, ...over });
   test("only where something is held: notes, bitcoin onchain or a vault", () => {
     expect(holdsAnything(balance({}), [])).toBe(false);
     expect(holdsAnything(null, [])).toBe(false);

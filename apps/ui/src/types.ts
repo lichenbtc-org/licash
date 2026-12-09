@@ -96,6 +96,8 @@ export interface Balance {
   covered_msat: number;
   reserved: number;
   fees: number;
+  /** Of `onchain`, the coins contracts being opened will deposit: not sendable until funded. */
+  opening_coins: number;
 }
 
 export interface Rate {

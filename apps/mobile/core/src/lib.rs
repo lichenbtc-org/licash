@@ -666,6 +666,12 @@ pub struct Balance {
     /// to notes on its own. Not in balance samples, which predate it.
     #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub fees: u64,
+    /// Of `onchain`, the coins contracts being opened will deposit: counted
+    /// there but not to send nor move to notes until they are funded. Not in
+    /// balance samples, which predate it.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub opening_coins: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.

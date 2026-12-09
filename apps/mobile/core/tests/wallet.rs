@@ -3505,6 +3505,36 @@ fn opening_at(dir: &str, hub: &str, coin: OutPoint) {
 }
 
 #[test]
+fn the_coin_a_contract_being_opened_will_deposit_is_onchain_but_not_sendable() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let mut coins = Vec::new();
+    for (n, value) in [(1, 50_000), (2, 30_000)] {
+        let code = alice.bitcoin_code(None).unwrap();
+        let payment = net.pay_silent(&code.text, value, n);
+        let id = payment.compute_txid();
+        net.mine(1, vec![payment]);
+        coins.push(OutPoint::new(id, 0));
+    }
+    assert_eq!(scan(&alice, &light), (2, 80_000));
+    let held = alice.balance().unwrap();
+    assert_eq!((held.onchain, held.opening_coins), (80_000, 0));
+
+    // Counted onchain still, but told apart: the coins list lacks it.
+    opening_at(&net.dir("alice"), &net.url, coins[1]);
+    let held = alice.balance().unwrap();
+    assert_eq!((held.onchain, held.opening_coins), (80_000, 30_000));
+    let listed: Vec<u64> = alice
+        .sendable_coins()
+        .unwrap()
+        .iter()
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(listed, [50_000]);
+}
+
+#[test]
 fn a_phone_sends_one_coin_whole_to_an_address_or_a_silent_payment_address_asking_no_hub() {
     let net = Net::new(false);
     let light = Light::new(&net);
