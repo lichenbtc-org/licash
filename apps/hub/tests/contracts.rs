@@ -3693,8 +3693,11 @@ async fn a_force_close_claims_an_unsettled_locks_refund_once_expired_at_depth() 
         .lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry))
         .await?;
     ensure!(lock.state == licash_wallet::LockState::Locked, "{lock:?}");
+    // The lock froze a note of exactly its amount and fee, which her wallet
+    // split off a 2,048 note: the 1,048 sat of change is hers, free.
+    ensure!(lock.fee == Msat::ZERO, "{lock:?}");
     let left = available(&wallet)?;
-    ensure!(left == 4_096, "{left} left");
+    ensure!(left == 6_144 - 1_000, "{left} left");
     // Past its expiry at any depth the hub takes.
     rt.mine_to_height(expiry + 12)?;
     while !watch::step(&hub, &source).await? {}
@@ -3708,10 +3711,11 @@ async fn a_force_close_claims_an_unsettled_locks_refund_once_expired_at_depth() 
         rate,
     )
     .await?;
-    // Her two notes, and the lock's refund less the hub's fee.
-    let refund = forced.claimed - 4_096 - opened.funded;
+    // Her three notes (2,048, 2,048 and the 1,048 of change), and the
+    // lock's refund less the hub's fee.
+    let refund = forced.claimed - left - opened.funded;
     ensure!(
-        forced.notes == 2 && refund > 1_000 && refund <= 2_048,
+        forced.notes == 3 && refund > 0 && refund <= 1_000,
         "{forced:?}"
     );
     rt.mine_to_height(forced.next_at.context("no lock")? - 1)?;
@@ -3853,8 +3857,10 @@ async fn uncertified_refund(
         matches!(&lost, Err(licash_wallet::Error::Pending { .. })),
         "{lost:?}"
     );
+    // The lost lock's note, of exactly its amount (the hub's fee for it
+    // nil here), was split off a 2,048 note: the 1,048 sat of change is hers.
     let left = available(&wallet)?;
-    ensure!(left == 4_096, "{left} left");
+    ensure!(left == 6_144 - 1_000, "{left} left");
     rt.mine_to_height(expiry + 12)?;
     while !watch::step(&hub, &source).await? {}
 
@@ -3868,10 +3874,11 @@ async fn uncertified_refund(
         rate,
     )
     .await?;
-    // Her two notes, and the lock's refund less the hub's fee.
-    let refund = forced.claimed - 4_096 - opened.funded;
+    // Her three notes (2,048, 2,048 and the 1,048 of change), and the
+    // lock's refund less the hub's fee.
+    let refund = forced.claimed - left - opened.funded;
     ensure!(
-        forced.notes == 2 && refund > 1_000 && refund <= 2_048,
+        forced.notes == 3 && refund > 0 && refund <= 1_000,
         "{forced:?}"
     );
     rt.mine_to_height(forced.next_at.context("no lock")? - 1)?;
