@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -75,8 +77,8 @@ private const val FOLLOW_MS = 3_000L
 internal const val COPIED_MS = 2_000L
 
 /**
- * What Receive shows: the way it picks for the amount, or one of the
- * others asked for, `label` naming it and `says` who pays it.
+ * What Receive shows: the way asked for, `label` naming it and `says` who
+ * pays it.
  */
 internal enum class Way(val label: String, val says: String, val tag: String) {
     /** A Lightning invoice a hub makes, or a provider where none does, for an amount: any wallet pays it. */
@@ -107,9 +109,6 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
 internal fun unprotectedWay(way: Way, contracts: List<Contract>): Boolean =
     (way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS) && !hasVault(contracts)
 
-/** Whether `way` pays one identity of the wallet's, chosen: its own or an extra code. */
-internal fun picksIdentity(way: Way) = way == Way.CODE || way == Way.LIGHTNING
-
 /** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
@@ -130,12 +129,12 @@ internal fun tabIndex(way: Way, listing: Boolean): Int =
 internal fun otherWays(ways: List<Way>): List<Way> = ways.filter { way -> TABS.none { it.first == way } }
 
 /**
- * The way Receive shows: the one `chosen`, if open (`ways`), else the one
- * picked for `amount`. `chosen` is where it opens, too: Onchain from a
- * hub page asking for an address on Bitcoin.
+ * The way Receive shows: the one `chosen`, if open (`ways`), else the wallet's
+ * code. `chosen` is where it opens, too: Onchain from a hub page asking for
+ * an address on Bitcoin.
  */
-internal fun shownWay(chosen: Way?, ways: List<Way>, amount: Long?, lightning: Boolean): Way =
-    chosen?.takeIf { it in ways } ?: picked(amount, lightning)
+internal fun shownWay(chosen: Way?, ways: List<Way>): Way =
+    chosen?.takeIf { it in ways } ?: Way.CODE
 
 /**
  * What an amount of `amount` msat asks on Bitcoin, in sat: whole sat, rounded
@@ -146,13 +145,6 @@ internal fun satAsked(amount: Long): Long = amount / 1_000 + if (amount % 1_000 
 /** The bare address Receive shows on Bitcoin, for `amount` sat if any, as a QR code holds it best. */
 internal fun bareQr(address: String, amount: Long?): String =
     "BITCOIN:${address.uppercase()}" + (amount?.let { "?amount=${btc(it.toULong())}" } ?: "")
-
-/**
- * The way Receive picks for `amount`: an invoice any wallet pays, if a
- * hub trusted takes `lightning` payments; else the wallet's code.
- */
-internal fun picked(amount: Long?, lightning: Boolean): Way =
-    if (amount != null && lightning) Way.LIGHTNING else Way.CODE
 
 /**
  * The ways to be paid while a hub trusted takes `lightning` payments, and
@@ -253,14 +245,14 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
 ).joinToString("\n").ifEmpty { null }
 
 /**
- * What to be paid at, as a QR code and one Copy, picked for the payer: for
- * an amount, a Lightning invoice any wallet pays, from a hub taking
- * payments over Lightning; for any amount, the wallet's code, paid in
- * notes. The other ways, a bearer note to take and a payment file to open
- * are listed under the Other tab. Under the code,
- * what it is and the amount asked, and nothing else. What was received,
- * once said, opens its line of the history (`open`). It opens on `initial`
- * if that is open, else on the way picked.
+ * What to be paid at, as a QR code and one Copy: the wallet's code, paid in
+ * notes, of the identity picked above it; a Lightning invoice any wallet
+ * pays; or an address on Bitcoin. Each tab asks its own amount, none
+ * reaching another. The other ways, a bearer note to take and a payment
+ * file to open are listed under the Other tab. Under the code, what it is
+ * and the amount asked, and nothing else. What was received, once said,
+ * opens its line of the history (`open`). It opens on `initial` if that is
+ * open, else on the wallet's code.
  */
 @Composable
 internal fun Receive(
@@ -274,7 +266,10 @@ internal fun Receive(
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var amount by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Each way asks its own amount: one's never reaches another's. The memo is the invoice's.
+    var codeAmount by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lightningAmount by rememberSaveable { mutableStateOf<Long?>(null) }
+    var bitcoinAmount by rememberSaveable { mutableStateOf<Long?>(null) }
     var code by remember { mutableStateOf<Code?>(null) }
     var bitcoin by remember { mutableStateOf<Code?>(null) }
     // Looked for once, out of sight: a way to be paid only if found.
@@ -310,16 +305,6 @@ internal fun Receive(
     // Said to the payer of an invoice, at a hub that says one: typed with the amount.
     var memo by rememberSaveable { mutableStateOf<String?>(null) }
     var typedMemo by remember { mutableStateOf("") }
-    val edit = {
-        typed = amount
-        typedMemo = memo.orEmpty()
-        editing = true
-    }
-    val done = {
-        amount = typed
-        memo = memoOf(typedMemo)
-        editing = false
-    }
     var received by remember { mutableStateOf<String?>(null) }
     // Its line of the history, if known: a tap on what says it opens it.
     var receivedLine by remember { mutableStateOf<Activity?>(null) }
@@ -348,7 +333,7 @@ internal fun Receive(
     val takesLightning = lightningOpen(providerLightning)
     val invoicedBy = "the provider"
     val ways = ways(takesLightning, ui.hubs.any { it.silent }, donations != null, address != null)
-    // Picked for the amount, unless another way was asked for.
+    // The way asked for: the wallet's code until one is.
     var chosen by rememberSaveable { mutableStateOf(initial) }
     // Chosen while unknown, and none found since: why, in its place.
     LaunchedEffect(providerLightning) {
@@ -358,12 +343,32 @@ internal fun Receive(
             error = closedWays(false, true, true, false).find { it.first == Way.LIGHTNING }?.second
         }
     }
-    val way = shownWay(chosen, ways, amount, takesLightning)
+    val way = shownWay(chosen, ways)
     val lightning = way == Way.LIGHTNING
+    // What the way shown asks: its own amount.
+    val amount = when (way) {
+        Way.LIGHTNING -> lightningAmount
+        Way.BITCOIN -> bitcoinAmount
+        else -> codeAmount
+    }
+    val edit = {
+        typed = amount
+        typedMemo = memo.orEmpty()
+        editing = true
+    }
+    val done = {
+        when (way) {
+            Way.LIGHTNING -> {
+                lightningAmount = typed
+                memo = memoOf(typedMemo)
+            }
+            Way.BITCOIN -> bitcoinAmount = typed
+            else -> codeAmount = typed
+        }
+        editing = false
+    }
     // An invoice, made by a hub: for an amount, paid once.
     var invoice by remember { mutableStateOf<LightningInvoice?>(null) }
-    // The identity the invoice shown pays: 0 for the wallet's own.
-    var invoiceCode by remember { mutableStateOf(0) }
     val request = invoice?.request?.takeIf { lightning }
     var silentAddress by remember { mutableStateOf<String?>(null) }
     val silent = silentAddress?.takeIf { way == Way.SILENT }
@@ -385,20 +390,20 @@ internal fun Receive(
     LaunchedEffect(received) {
         codes = engine.codes().getOrDefault(emptyList())
     }
-    LaunchedEffect(amount, received, codeIndex) {
+    LaunchedEffect(codeAmount, received, codeIndex) {
         code = null
         error = null
-        val asked = amount?.toULong()
+        val asked = codeAmount?.toULong()
         val made = if (codeIndex == 0) engine.code(asked) else engine.extraCode(codeIndex.toUInt(), asked)
         made.onSuccess { code = it }.onFailure { error = explain(it) }
     }
     // Only once asked for: an address handed out is watched from then on,
     // and made again once paid.
-    LaunchedEffect(way == Way.BITCOIN, amount, received) {
+    LaunchedEffect(way == Way.BITCOIN, bitcoinAmount, received) {
         bitcoin = null
         if (way != Way.BITCOIN) return@LaunchedEffect
         error = null
-        engine.bitcoinCode(amount?.let(::satAsked)?.toULong())
+        engine.bitcoinCode(bitcoinAmount?.let(::satAsked)?.toULong())
             .onSuccess { bitcoin = it }
             .onFailure { error = explain(it) }
     }
@@ -413,38 +418,29 @@ internal fun Receive(
     LaunchedEffect(shownDonations) {
         shownDonations?.let { lnurl -> engine.keepDonationAddress(lnurl).onSuccess { registered = lnurl to it } }
     }
-    // An invoice is what an amount asks for, unless another way was.
-    val invoicing = shownWay(chosen, ways, 1, takesLightning) == Way.LIGHTNING
+    // Always through the wallet's own, whichever identity the Licash tab shows: an invoice
+    // is paid to a one-time address, which no identity could make more private.
     val memoed = memo?.takeIf { lightning }
-    LaunchedEffect(lightning, amount, memoed, codeIndex) {
+    LaunchedEffect(lightning, lightningAmount, memoed) {
         invoice = null
-        val asked = amount?.takeIf { lightning } ?: return@LaunchedEffect
+        val asked = lightningAmount?.takeIf { lightning } ?: return@LaunchedEffect
         error = null
-        val index = codeIndex
-        val made = if (index == 0) {
-            engine.askInvoiceFor(asked.toULong(), memoed)
-        } else {
-            engine.askCodeInvoiceFor(index.toUInt(), asked.toULong(), memoed)
-        }
-        made.onSuccess {
-            invoiceCode = index
-            invoice = it
-        }.onFailure { error = explain(it) }
+        engine.askInvoiceFor(asked.toULong(), memoed)
+            .onSuccess { invoice = it }
+            .onFailure { error = explain(it) }
     }
     // Followed while shown: its notes taken once it is paid.
     LaunchedEffect(invoice?.hash) {
         val hash = invoice?.hash ?: return@LaunchedEffect
         while (true) {
             delay(FOLLOW_MS)
-            val index = invoiceCode
-            val following = if (index == 0) engine.followInvoice(hash) else engine.followCodeInvoice(index.toUInt(), hash)
-            val followed = following.getOrNull() ?: continue
+            val followed = engine.followInvoice(hash).getOrNull() ?: continue
             invoice = followed
             when (followed.state) {
                 State.DONE -> {
                     received = "Received ${msat(followed.amountMsat)}"
                     receivedLine = invoiceLine(ui.history, followed)
-                    amount = null
+                    lightningAmount = null
                     memo = null
                     return@LaunchedEffect
                 }
@@ -478,12 +474,8 @@ internal fun Receive(
             }
         }
     }
-    // An identity chosen is shown at once: its Licash code, unless a Lightning invoice is.
-    val pickIdentity = { index: Int ->
-        codeIndex = index
-        if (!picksIdentity(way)) chosen = Way.CODE
-        listing = false
-    }
+    // Picked on the Licash tab, which it pays.
+    val pickIdentity = { index: Int -> codeIndex = index }
     if (pickingCode) {
         Sheet("Which identity", dismiss = { pickingCode = false }) {
             Entry(MAIN_IDENTITY, sub = "The one your contacts know", tag = "code-0") {
@@ -574,7 +566,13 @@ internal fun Receive(
             chosen = tab
             error = null
             // An invoice asks for an amount.
-            if (tab == Way.LIGHTNING && amount == null) edit() else editing = false
+            if (tab == Way.LIGHTNING && lightningAmount == null) {
+                typed = null
+                typedMemo = ""
+                editing = true
+            } else {
+                editing = false
+            }
         }
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
@@ -604,8 +602,6 @@ internal fun Receive(
             }
             if (listing) {
                 Column(Modifier.fillMaxWidth()) {
-                    // Which identity the Licash code or the invoice pays.
-                    Entry("Identity", value = codeName(codeIndex.toUInt(), codes), tag = "which-code") { pickingCode = true }
                     otherWays(ways).forEach { other ->
                         Entry(other.label, sub = other.says, tag = other.tag) {
                             listing = false
@@ -638,6 +634,16 @@ internal fun Receive(
                 }
                 return@Column
             }
+            // Which identity the Licash address is: said where it shows, and picked from there.
+            if (way == Way.CODE && !editing) {
+                Pill(
+                    Icons.Filled.Person,
+                    codeName(codeIndex.toUInt(), codes),
+                    tag = "which-code",
+                    onClick = { pickingCode = true },
+                )
+                Spacer(Modifier.height(16.dp))
+            }
             val pending = !editing && error == null && when {
                 lightning -> amount != null && request == null
                 way == Way.DONATIONS -> donations == null
@@ -652,7 +658,7 @@ internal fun Receive(
                     Spacer(Modifier.height(32.dp))
                     AmountField(typed, { typed = it }) { done() }
                     Spacer(Modifier.height(16.dp))
-                    if (invoicing) {
+                    if (lightning) {
                         MemoField(typedMemo, invoicedBy, { typedMemo = it }) { done() }
                     }
                 }
@@ -699,7 +705,7 @@ internal fun Receive(
                 way == Way.BITCOIN -> when (val address = bitcoin?.address) {
                     null -> if (error == null) Waiting()
                     else -> {
-                        QrCode(bareQr(address, amount?.let(::satAsked)))
+                        QrCode(bareQr(address, bitcoinAmount?.let(::satAsked)))
                         Spacer(Modifier.height(8.dp))
                         Text(
                             address,
@@ -787,7 +793,16 @@ internal fun Receive(
                 BigButton("Done", Modifier.weight(1f).testTag("done")) { done() }
             } else {
                 // A silent payment address or a donation one asks for no amount.
-                if (!anyAmount) {
+                if (lightning && lightningAmount != null) {
+                    // Nothing is canceled at the provider: the invoice replaced expires on its own.
+                    BigButton("New invoice", Modifier.weight(1f).testTag("new-invoice"), quiet = true) {
+                        lightningAmount = null
+                        memo = null
+                        typed = null
+                        typedMemo = ""
+                        editing = true
+                    }
+                } else if (!anyAmount) {
                     BigButton("Amount", Modifier.weight(1f).testTag("set-amount"), quiet = true, onClick = edit)
                 }
                 BigButton(if (copied) "Copied" else "Copy", Modifier.weight(1f).testTag("copy"), enabled = shown != null) {

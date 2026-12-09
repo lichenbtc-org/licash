@@ -1,9 +1,7 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.ExtraCode
 
@@ -25,13 +23,6 @@ class ExtraCodeTest {
         assertEquals("Shop", codeName(2u, codes))
         // Not listed yet: by its number.
         assertEquals("Identity 3", codeName(3u, codes))
-    }
-
-    @Test
-    fun a_licash_code_or_an_invoice_pays_the_identity_chosen_other_ways_the_wallets_own() {
-        assertTrue(picksIdentity(Way.CODE))
-        assertTrue(picksIdentity(Way.LIGHTNING))
-        Way.entries.filter { it != Way.CODE && it != Way.LIGHTNING }.forEach { assertFalse(picksIdentity(it)) }
     }
 
     @Test

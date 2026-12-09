@@ -26,14 +26,6 @@ class ReceiveTest {
     }
 
     @Test
-    fun an_amount_is_asked_for_with_an_invoice_any_wallet_pays_where_a_hub_takes_lightning() {
-        assertEquals(Way.LIGHTNING, picked(amount = 500, lightning = true))
-        // Any amount, or no hub taking Lightning: the wallet's code.
-        assertEquals(Way.CODE, picked(amount = null, lightning = true))
-        assertEquals(Way.CODE, picked(amount = 500, lightning = false))
-    }
-
-    @Test
     fun an_invoice_asks_the_amount_entered_and_says_what_the_wallet_gets() {
         // No fee: nothing to say.
         assertNull(invoiceWords(4_000_000u, 4_000_000u, 4_000_000u))
@@ -70,7 +62,7 @@ class ReceiveTest {
         assertTrue(lightningOpen(true))
         assertFalse(lightningOpen(false))
         assertEquals(Way.LIGHTNING, ways(lightning = lightningOpen(null), silent = false).first())
-        assertEquals(Way.LIGHTNING, picked(amount = 500, lightning = lightningOpen(null)))
+        assertEquals(Way.LIGHTNING, shownWay(Way.LIGHTNING, ways(lightning = lightningOpen(null), silent = false)))
     }
 
     @Test
@@ -105,8 +97,8 @@ class ReceiveTest {
             ways(lightning = false, silent = false, donations = true),
         )
         assertEquals(Way.DONATIONS, ways(lightning = true, silent = true, donations = true).last())
-        // Never picked for an amount: asked for.
-        assertEquals(Way.LIGHTNING, picked(amount = 500, lightning = true))
+        // Never shown unasked: the wallet's code is.
+        assertEquals(Way.CODE, shownWay(null, ways(lightning = true, silent = true, donations = true)))
     }
 
     @Test
@@ -214,16 +206,16 @@ class ReceiveTest {
     }
 
     @Test
-    fun receive_opens_on_the_way_asked_for_if_open_else_the_one_picked() {
+    fun receive_opens_on_the_way_asked_for_if_open_else_the_wallets_code() {
         val open = ways(lightning = false, silent = false)
         // From a hub page asking for an address on Bitcoin.
-        assertEquals(Way.BITCOIN, shownWay(Way.BITCOIN, open, amount = null, lightning = false))
-        assertEquals(Way.BITCOIN, shownWay(Way.BITCOIN, open, amount = 500, lightning = true))
-        // Nothing asked for: picked for the amount.
-        assertEquals(Way.CODE, shownWay(null, open, amount = null, lightning = false))
-        assertEquals(Way.LIGHTNING, shownWay(null, ways(true, false), amount = 500, lightning = true))
-        // Asked for and not open: the one picked.
-        assertEquals(Way.CODE, shownWay(Way.SILENT, open, amount = null, lightning = false))
+        assertEquals(Way.BITCOIN, shownWay(Way.BITCOIN, open))
+        // Nothing asked for: the wallet's code, whatever an amount was asked on another tab.
+        assertEquals(Way.CODE, shownWay(null, open))
+        assertEquals(Way.CODE, shownWay(null, ways(true, false)))
+        // Asked for and not open: the wallet's code.
+        assertEquals(Way.CODE, shownWay(Way.SILENT, open))
+        assertEquals(Way.CODE, shownWay(Way.LIGHTNING, open))
     }
 
     @Test
