@@ -80,7 +80,7 @@ async fn a_flood_of_millisatoshi_payments_breaks_nothing() -> anyhow::Result<()>
         held(&bob)?
     );
     ensure!(bob.sends()?.is_empty(), "Bob paid for something");
-    let notes: u64 = bob.notes()?.iter().map(|n| n.count).sum();
+    let notes = bob.notes()?.len() as u64;
     let file = std::fs::metadata(dir.path().join("bob.sqlite"))?.len();
 
     // Alice hears each was collected: nothing to mail.
