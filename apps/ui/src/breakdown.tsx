@@ -1,6 +1,6 @@
 // A whole split into its parts, as one bar and a legend of amounts, after
-// Android's Breakdown.kt: where a coin paying for a contract goes, or what of
-// an amount a fee is. One view of it, in place of a sentence of percentages.
+// Android's Breakdown.kt: what of an amount a fee
+// is. One view of it, in place of a sentence of percentages.
 // The parts are plain data (`Slice`), so they are tested without a screen.
 
 import { sat } from "./format";
@@ -20,20 +20,6 @@ export interface Slice {
 
 /** A part in sat, said as `value` is. */
 export const satSlice = (label: string, amount: number, part: Part, testid?: string): Slice => ({ label, weight: amount, value: sat(amount), part, testid });
-
-/**
- * Where a coin of `coin` sat paying for a contract goes: the opening `fee` and `interest` it pays, the `reserve` held in her balance until the contract ends, the `funded` part into her balance to spend, and what is left over (less than dust, as no change comes back) to the network's fee. Parts of nothing left out; they add up to the coin, unless it is short of them.
- */
-export function coinSlices(coin: number, fee: number, interest: number, reserve: number, funded: number): Slice[] {
-  const rest = Math.max(0, coin - (fee + interest + reserve + funded));
-  return [
-    satSlice("Opening fee", fee, "fee", "contract-opening-fee"),
-    satSlice("Interest", interest, "interest", "contract-interest"),
-    satSlice("Reserve, stays yours", reserve, "reserve", "contract-reserve"),
-    satSlice("Into your balance", funded, "balance", "contract-funded"),
-    satSlice("Network fee", rest, "other", "contract-network-fee"),
-  ].filter((s) => s.weight > 0);
-}
 
 /** Who gets a part of a fee, by its name, which gives it its color: the hub, a provider, the Bitcoin network; "fee" for any other (Breakdown.kt `feePart`). */
 export function feePart(who: string): Part {

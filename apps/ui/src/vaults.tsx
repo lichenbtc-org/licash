@@ -73,13 +73,8 @@ import {
   shownContract,
   splitFraction,
   setupStep,
-  SPLIT_FEE,
-  SPLIT_INTEREST,
-  SPLIT_RESERVE,
-  SPLIT_SPEND,
   stepNumber,
   timeLeft,
-  type DepositSplit,
   stageSays,
   stepDetail,
   stepTitle,
@@ -90,6 +85,7 @@ import {
   type FundingStage,
   type Next,
 } from "./vault-logic";
+import { ContractFlowPicture, depositFlow } from "./contract-flow";
 import type {
   Balance,
   Code,
@@ -1043,7 +1039,7 @@ function Fund(props: { hint: string | null }) {
       <p class="fund-how" data-testid="how-much">
         {HOW_MUCH}
       </p>
-      {split ? <DepositBar split={split} /> : null}
+      {split ? <ContractFlowPicture flow={depositFlow(deposit, split)} testid="deposit-split" /> : null}
       <More label="How much to send">
         <Say text={DEPOSIT_MORE} />
       </More>
@@ -1164,33 +1160,6 @@ function fundDetail(stage: FundingStage, at: FundingStage, now: { coming: number
 }
 
 const HOW_MUCH = `Send at least ${sat(FIRST_DEPOSIT)}.`;
-
-/** Where a first deposit goes, as one bar and a legend: the hub's fee, her reserve held, the rest to spend (Split.kt `SplitBar`). */
-function DepositBar(props: { split: DepositSplit }) {
-  const { split } = props;
-  const parts = [
-    { label: SPLIT_FEE, amount: split.fee, tone: "fee" },
-    { label: SPLIT_RESERVE, amount: split.reserve, tone: "reserve" },
-    { label: SPLIT_SPEND, amount: split.spend, tone: "spend" },
-  ].filter((p) => p.amount > 0);
-  return (
-    <div class="split-bar" data-testid="deposit-split">
-      <div class="split-track" role="img" aria-label={parts.map((p) => `${p.label} ${sat(p.amount)}`).join(", ")}>
-        {parts.map((p) => (
-          <span key={p.tone} class={`split-part ${p.tone}`} style={{ flex: p.amount }} />
-        ))}
-      </div>
-      {parts.map((p, i) => (
-        <div class="split-row" key={p.tone}>
-          <span class={`split-dot ${p.tone}`} aria-hidden="true" />
-          <span class="split-label">{p.label}</span>
-          <span class="split-amount" data-testid={`deposit-split-${i}`}>{sat(p.amount)}</span>
-        </div>
-      ))}
-      {split.interest ? <p class="hint">{SPLIT_INTEREST}</p> : null}
-    </div>
-  );
-}
 
 /** The vault being set up, in sight until it protects: the bar and how long is left, and under Details, what was sent and how far it is (Setup.kt `Opening`). */
 function OpeningProgress(props: { vault: Contract | null }) {

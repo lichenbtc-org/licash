@@ -36,7 +36,7 @@ import {
   type Ask,
   type Terms,
 } from "../src/choose-logic";
-import { coinSlices, feeSlices } from "../src/breakdown";
+import { feeSlices } from "../src/breakdown";
 import { hubCover, heldOf, heldSub } from "../src/vault-logic";
 import type { ContractQuote, ContractRange } from "../src/types";
 import { contractQuote } from "./fixtures";
@@ -307,15 +307,6 @@ describe("what a sheet shows of what is chosen", () => {
 });
 
 describe("what it says", () => {
-  test("where the coin goes: parts adding up to it, those of nothing left out, the rest to the network", () => {
-    const parts = coinSlices(100_000, 10_000, 30, 25_000, 64_970);
-    expect(parts.map((p) => p.label)).toEqual(["Opening fee", "Interest", "Reserve, stays yours", "Into your balance"]);
-    expect(parts.reduce((n, p) => n + p.weight, 0)).toBe(100_000);
-    expect(parts.at(-1)!.value).toBe("64,970 sat");
-    const left = coinSlices(50_000, 10_000, 0, 25_000, 14_700);
-    expect(left.map((p) => p.label)).toEqual(["Opening fee", "Reserve, stays yours", "Into your balance", "Network fee"]);
-    expect(left.reduce((n, p) => n + p.weight, 0)).toBe(50_000);
-  });
   test("a fee is split by who gets it", () => {
     const parts = feeSlices([["Hub", 100], ["Provider", 0], ["Network", 50]], (n) => `${n} msat`);
     expect(parts.map((p) => [p.label, p.value])).toEqual([["Hub", "100 msat"], ["Network", "50 msat"]]);

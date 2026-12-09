@@ -2542,6 +2542,131 @@ textarea.dropping {
   background: var(--primary-c);
 }
 
+/* Where a contract's money goes (contract-flow.tsx): two columns of bars with their amounts, curves between. */
+
+.flow {
+  margin: 0 0 12px;
+}
+
+.flow-picture {
+  position: relative;
+  display: flex;
+}
+
+.flow-column {
+  position: relative;
+  flex: none;
+  min-width: 0;
+}
+
+.flow-left {
+  width: 30%;
+  text-align: end;
+}
+
+.flow-right {
+  width: 40%;
+}
+
+.flow-curves {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.flow-end {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.flow-left .flow-end {
+  padding-right: 18px;
+}
+
+.flow-right .flow-end {
+  padding-left: 18px;
+}
+
+.flow-bar {
+  position: absolute;
+  width: 6px;
+  border-radius: 3px;
+}
+
+.flow-left .flow-bar {
+  right: 0;
+}
+
+.flow-right .flow-bar {
+  left: 0;
+}
+
+.flow-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+}
+
+.flow-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.flow-bar.flow-you {
+  background: var(--on-var);
+}
+
+.flow-bar.flow-hub,
+.flow-bar.flow-room {
+  background: var(--hub-reserve);
+}
+
+.flow-bar.flow-spend {
+  background: var(--primary);
+}
+
+.flow-bar.flow-reserve {
+  background: var(--reserve);
+}
+
+.flow-bar.flow-fee {
+  background: var(--secondary);
+}
+
+.flow-bar.flow-network {
+  background: var(--onchain);
+}
+
+.flow-ribbon {
+  opacity: 0.4;
+}
+
+.flow-ribbon.flow-spend {
+  stroke: var(--primary);
+}
+
+.flow-ribbon.flow-room {
+  stroke: var(--hub-reserve);
+}
+
+.flow-ribbon.flow-reserve {
+  stroke: var(--reserve);
+}
+
+.flow-ribbon.flow-fee {
+  stroke: var(--secondary);
+}
+
+.flow-ribbon.flow-network {
+  stroke: var(--onchain);
+}
+
 /* A whole split into parts (breakdown.tsx): one bar, a legend of amounts. */
 
 .breakdown {
@@ -3229,34 +3354,6 @@ body {
   font-size: 14px;
   line-height: 20px;
   text-align: center;
-}
-
-/* A first deposit split in parts: one bar, a legend under it (Split.kt). */
-.split-bar {
-  margin: 0 0 12px;
-}
-
-.split-track {
-  display: flex;
-  height: 12px;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--highest);
-}
-
-.split-part.fee,
-.split-dot.fee {
-  background: var(--on-var);
-}
-
-.split-part.reserve,
-.split-dot.reserve {
-  background: var(--reserve);
-}
-
-.split-part.spend,
-.split-dot.spend {
-  background: var(--primary);
 }
 
 .split-row {

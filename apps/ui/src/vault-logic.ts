@@ -560,11 +560,8 @@ export function depositSplit(deposit: number, range: ContractRange): DepositSpli
   return { fee: range.fee, reserve: range.reserve, spend: deposit - range.reserve - range.fee, interest: range.ppm_year_funded > 0 };
 }
 
-/** What a deposit's parts are called in its legend (Funding.kt `SPLIT_FEE`, `SPLIT_RESERVE`, `SPLIT_SPEND`, `SPLIT_INTEREST`). */
-export const SPLIT_FEE = "Hub fee";
-export const SPLIT_RESERVE = "Reserve, held for you";
-export const SPLIT_SPEND = "To spend";
-export const SPLIT_INTEREST = "Interest comes off too.";
+/** Said under the picture of a deposit when the hub takes interest: it comes off the part to spend, which is drawn without it (Funding.kt `SPLIT_INTEREST`). */
+export const SPLIT_INTEREST = "Interest comes off the part to spend now.";
 
 export type FundingStage = "waiting" | "seen" | "in_block" | "opening" | "ready";
 const STAGES: FundingStage[] = ["waiting", "seen", "in_block", "opening", "ready"];

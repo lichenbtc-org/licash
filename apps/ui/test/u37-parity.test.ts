@@ -51,10 +51,14 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Choose.kt", "PAY_WITH_NOTES", "vaults.tsx"],
     ["Funding.kt", "USE_BALANCE_SAYS", "vaults.tsx"],
     ["Money.kt", "OPENING_MEANS", "money.tsx"],
-    ["Funding.kt", "SPLIT_FEE", "vault-logic.ts"],
-    ["Funding.kt", "SPLIT_RESERVE", "vault-logic.ts"],
-    ["Funding.kt", "SPLIT_SPEND", "vault-logic.ts"],
     ["Funding.kt", "SPLIT_INTEREST", "vault-logic.ts"],
+    ["ContractFlow.kt", "FLOW_YOU", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_HUB", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_SPEND", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_RESERVE", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_FEE", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_NETWORK", "contract-flow.tsx"],
+    ["ContractFlow.kt", "FLOW_ROOM", "contract-flow.tsx"],
   ] as const) {
     test(`${name}`, async () => expect(await viewSource(view)).toContain(flat(await androidWords(file, name))));
   }

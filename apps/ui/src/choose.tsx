@@ -50,7 +50,7 @@ import {
   type Refused,
 } from "./choose-logic";
 import { failureOf } from "./core";
-import { Breakdown, coinSlices } from "./breakdown";
+import { ContractFlowPicture, offerFlow } from "./contract-flow";
 import { unwatchedSays } from "./keep-open-logic";
 import { openVault, useStorageAsk } from "./storage-banner";
 import { sat, shortHost } from "./format";
@@ -295,9 +295,8 @@ export function Choosing(props: ChoosingProps) {
       </div>
     );
   }
-  // What the hub is paid: its fee and interest, then the reserve, hers.
+  // What the hub is paid: its fee and interest.
   const cost = feeCost(fee!);
-  const interest = fee!.interest + fee!.interest_funded;
   const then = after(s, cover);
   const room = s.high > s.low;
   const refused = props.refused && s.bought && props.refused.coin === s.value ? props.refused : null;
@@ -339,8 +338,7 @@ export function Choosing(props: ChoosingProps) {
         <Line label="Lasts" value={blocksSpan(protectsFor, blockSecs)} testid="quote-for" />
         <Line label="Cost" value={sat(cost)} testid="quote-price" />
         <Line label={s.bought ? "From your balance" : "Paid with"} value={s.bought ? sat(s.value) : `${sat(s.value)} onchain`} testid="contract-paid-with" />
-        <Breakdown slices={coinSlices(s.value, fee!.opening, interest, range.reserve, s.funded)} />
-        {s.cap > s.funded ? <Line label="The hub's part" value={sat(s.cap - s.funded)} testid="contract-hub-part" /> : null}
+        <ContractFlowPicture flow={offerFlow(s.value, cost, range.reserve, s.funded, s.cap - s.funded)} />
         {warned ? <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} /> : null}
       </div>
       <div class="choose-more" data-testid="contract-more">
