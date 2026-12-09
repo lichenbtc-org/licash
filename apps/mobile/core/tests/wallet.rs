@@ -2838,6 +2838,33 @@ fn a_phone_previews_and_optimizes_notes_and_shows_the_fee_in_its_history() {
     assert_eq!(alice.maintain_notes().unwrap(), 0);
 }
 
+#[test]
+fn an_amount_paid_to_its_own_code_is_a_payment_to_itself_not_notes_kept_in_shape() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let before = alice.history().unwrap().len();
+    let code = alice.payment_code(Some(100_000)).unwrap();
+    let paid = alice.pay(code.qr, None, None, None).unwrap();
+    let history = alice.history().unwrap();
+    assert_eq!(history.len(), before + 1);
+    let line = history.iter().find(|a| a.id == paid.id).unwrap();
+    assert_eq!(line.kind, Kind::SentToSelf);
+    assert_eq!(line.amount_msat, 100_000);
+    assert!(line.fee_msat > 0);
+    assert!(history.iter().all(|a| a.kind != Kind::Optimized));
+    assert!(matches!(
+        alice.details(Kind::SentToSelf, paid.id.clone()).unwrap(),
+        Details::Notes { .. }
+    ));
+    let notes = alice.notes_of(Kind::SentToSelf, paid.id).unwrap();
+    assert!(!notes.spent.is_empty() && notes.made.iter().all(|n| n.made_by_itself));
+    assert_eq!(
+        serde_json::to_value(Kind::SentToSelf).unwrap(),
+        "sent_to_self"
+    );
+}
+
 /// Over Tor, the light client goes through the app's Tor client, wallet or
 /// not: a SOCKS5 proxy only it can use. Nothing here reaches the Tor
 /// network.

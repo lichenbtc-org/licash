@@ -638,6 +638,7 @@ mod tests {
             fee: Msat::sats(1),
             state,
             created_at: at,
+            renewal: false,
         };
         // Nothing taken: nothing to wait for.
         assert_eq!(sweep_due(&seed, hub, &[], &[], &me), None);

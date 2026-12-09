@@ -221,13 +221,14 @@ pub fn stats<T: Transport>(
         own,
         ..records
     };
-    // A renewal, or notes made of the amounts a payment needs, is a line of
-    // the history as an optimization is, and an event of its own kind.
+    // A renewal, or an amount paid to itself, is a line of the history and
+    // an event of its own kind.
     let hidden = hidden_sends(wallet, &records)?;
     let hidden_ids: HashSet<String> = hidden.iter().map(|e| e.id.clone()).collect();
     let mut events = Vec::new();
     for line in history {
-        if line.kind == Kind::Optimized && hidden_ids.contains(&line.id) {
+        let own = matches!(line.kind, Kind::Optimized | Kind::SentToSelf);
+        if own && hidden_ids.contains(&line.id) {
             continue;
         }
         if let Some(event) = line_event(&line, &records) {
@@ -540,6 +541,8 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
+        // An event of its own kind, from its send (`hidden_sends`).
+        Kind::SentToSelf => return None,
         Kind::Optimized => {
             event.flow = Flow::Optimized;
             event.hub_fee_msat = Some(settled);
