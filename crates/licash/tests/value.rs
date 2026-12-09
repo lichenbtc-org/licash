@@ -743,3 +743,14 @@ mod value_notes {
         );
     }
 }
+
+#[test]
+fn public_contexts_differ_by_purpose_and_request() {
+    use licash::value::public_context;
+    let a = public_context("deposit", b"one");
+    assert_eq!(a, public_context("deposit", b"one"));
+    assert_ne!(a, public_context("deposit", b"two"));
+    assert_ne!(a, public_context("receive", b"one"));
+    // The separator keeps a purpose from running into its id.
+    assert_ne!(public_context("ab", b"c"), public_context("a", b"bc"));
+}
