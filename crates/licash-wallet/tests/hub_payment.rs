@@ -41,4 +41,17 @@ async fn a_send_to_the_hubs_address_pays_it_that_beyond_its_fee() {
     assert_eq!(sent.payee, info.address);
     let again = wallet.payment(&sent.id).unwrap();
     assert_eq!(again.signed.0, paid.payment.signed.0);
+    // And with its witness, as the hub is asked to release it: the same
+    // spend, the same on every call.
+    let release = wallet.payment_release(&sent.id).unwrap();
+    assert_eq!(release.signed.0, paid.payment.signed.0);
+    assert!(!release.witness.0.is_empty());
+    assert_eq!(
+        wallet.payment_release(&sent.id).unwrap().witness.0,
+        release.witness.0
+    );
+    assert!(matches!(
+        wallet.payment_release(&"00".repeat(32)),
+        Err(licash_wallet::Error::UnknownPayment(_))
+    ));
 }
