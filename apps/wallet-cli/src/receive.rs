@@ -201,7 +201,7 @@ fn looks_like_bearer(what: &str) -> bool {
     start.starts_with("licash:") || start.starts_with("ur:")
 }
 
-/// Take the payment in `text` and unlink its notes, trusting the hub it
+/// Take the payment in `text` and refresh its notes, trusting the hub it
 /// names if `trust`.
 async fn take_payment(
     wallet: &Wallet<Http>,
@@ -218,13 +218,13 @@ async fn take_payment(
         Err(e @ Error::UnknownHub(_)) => bail!("{e}, or receive with --trust"),
         received => received?,
     };
-    let unlinked = crate::unlink(wallet).await;
+    let refreshed = crate::refresh(wallet).await;
     let amount = received.amount;
     show(
         json,
         json!({
             "id": received.id, "hub": received.hub, "amount": say::json_sat(amount),
-            "unlinked": unlinked,
+            "refreshed": refreshed,
         }),
         format!("received {}", say::sat(amount)),
     );

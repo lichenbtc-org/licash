@@ -148,17 +148,17 @@ pub async fn take(
     Ok(())
 }
 
-/// Unlink what `taken` brought, and say what came: the note's `amount`, the
+/// Refresh what `taken` brought, and say what came: the note's `amount`, the
 /// `fee` taking it cost, and the `net` that reached the wallet.
 async fn took(wallet: &Wallet<Http>, taken: Taken, json: bool) {
-    let unlinked = crate::unlink(wallet).await;
+    let refreshed = crate::refresh(wallet).await;
     let (bearer, received, fee) = (&taken.bearer, &taken.received, taken.fee());
     show(
         json,
         json!({
             "id": bearer.id, "hub": received.hub, "amount": say::json_sat(bearer.amount),
             "fee": say::json_sat(fee), "net": say::json_sat(received.amount),
-            "recovered": bearer.made, "unlinked": unlinked,
+            "recovered": bearer.made, "refreshed": refreshed,
         }),
         took_line(bearer, fee),
     );

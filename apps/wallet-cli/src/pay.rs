@@ -133,7 +133,7 @@ pub async fn run(
             };
             // An operation the owner asked for, as the app's: its requests
             // on a lane of their own, and a spare lane to its hub made
-            // meanwhile for the change's unlinking to take at once.
+            // meanwhile for the notes' refreshing to take at once.
             let paying = crate::pay(wallet, &route, text, args.amount, how);
             in_lane(Lane::Operation, paying).await
         }
@@ -212,8 +212,7 @@ async fn send(wallet: &Wallet<Http>, args: &Args) -> anyhow::Result<()> {
     let paid = wallet.send(&hub, &payee, amount).await?;
     eprintln!("payment {}", paid.id);
     crate::write_payment(&paid.payment, args.out.as_deref())?;
-    // Its change, linked to it until then.
-    crate::unlink(wallet).await;
+    crate::refresh(wallet).await;
     Ok(())
 }
 

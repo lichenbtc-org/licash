@@ -89,10 +89,12 @@ Bitcoin's network) and the part of the cap you do not fund yourself. By default 
 
 ### What does the hub see?
 
-Which notes are spent together, and their denominations (1 to 500 msat
-below a sat, powers of two of sats above), and when you ask. Without Tor
-it also sees your IP address, so use Tor. It cannot link a note's spending
-to its issuance, so it does not learn your balance or who pays whom. Notes
+Which notes are spent together, and when you ask, but not what a note is
+worth: amounts are hidden from it ([value-notes.md](value-notes.md)), except for notes
+issued in public (a deposit, a Lightning receipt), which the wallet pays to
+itself once, for the hub's flat fee, so that it holds notes the hub knows
+nothing of. Without Tor it also sees your IP address, so use Tor. It cannot
+link a note's spending to its issuance, so it does not learn your balance or who pays whom. Notes
 you spend together stay linked for the hub. Paper, Privacy.
 
 ### How many users does a hub have?
