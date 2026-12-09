@@ -51,10 +51,13 @@ screen (`ui/Setup.kt`), in Home's place:
    too, and takes one by its address; the back gesture returns to those
    recommended. None found says "No hubs available".
 3. **Fund.** "Send at least 50,000 sat.": one figure at every hub; under it, from the
-   first hub's live terms, where it goes as one bar and a legend (the hub's
-   flat opening fee, the reserve held for her until the contract ends, and
-   what is left to spend, so sending more puts more of it into the balance;
-   "Interest comes off too." where the hub takes interest on her part); folded under "How much to
+   first hub's live terms, where it goes as a flow picture of her side only
+   ("You send" on the left; on the right "To spend now", "Back when it ends"
+   for the reserve held for her until the contract ends, and the hub's flat
+   "Hub fee", so sending more puts more of it into "To spend now"; the hub's
+   side is not known before the contract opens, so it is not drawn;
+   "Interest comes off the part to spend now." where the hub takes interest on
+   her part); folded under "How much to
    send", a bit more than she expects to spend, the contract sized by the
    deposit, room to swap some out later to receive more; the address as a
    QR code with a copy button, and where it stands (Waiting, Seen, In a block,
@@ -765,10 +768,15 @@ choice kept once tapped). Then a line each: "Covers up to" (of her part alone,
 the hub funding only what makes it a cap: the least, 131,071 sat, or under
 512 sat more; a hub may bound the cap by the coin paying, as it announces),
 "Lasts", "Cost" and what pays it ("Paid with" the coin onchain, or "From
-your balance" the coin bought), then one bar of where that coin goes, a
-row for each part (the opening fee, the interest, "Reserve, stays yours",
-"Into your balance" (her part) and what is left over to the network fee), and
-"The hub's part"; one line of what it asks of her, opening the app before the
+your balance" the coin bought), then a flow picture (`ContractFlowPicture`,
+`ui/ContractFlow.kt`) of where that coin goes: on the left "You send" (the
+coin) and "The hub adds" (the hub's part); on the right "To spend now" (her
+part), "Back when it ends" (the reserve), "Hub fee" (the opening fee and the
+interest), "Network fee" (what is left over, below dust, when any) and "Room to
+receive" (fed by the hub's part). Bars are as tall as their amounts on one
+scale, none under a minimum, curves run from sources to destinations; each
+amount is tagged `flow-spend`, `flow-reserve`, `flow-fee`, `flow-network` and
+`flow-room`; one line of what it asks of her, opening the app before the
 day it ends to renew; then one button. Under More, a slider
 chooses how long it lasts (at first half a year, within the hub's range),
 with how long it then protects and the day it ends beside it, a slider asks

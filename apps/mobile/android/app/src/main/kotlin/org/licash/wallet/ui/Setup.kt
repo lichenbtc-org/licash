@@ -406,23 +406,7 @@ private fun ColumnScope.Fund(
                     textAlign = TextAlign.Center,
                 )
                 firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let { split ->
-                    SplitBar(
-                        listOf(
-                            SplitPart(SPLIT_FEE, split.fee, colors.onSurfaceVariant),
-                            SplitPart(SPLIT_RESERVE, split.reserve, colors.reserve),
-                            SplitPart(SPLIT_SPEND, split.spend, colors.primary),
-                        ),
-                        tag = "funding-split",
-                        modifier = Modifier.padding(bottom = 12.dp).testTag("funding-split"),
-                    )
-                    if (split.interest) {
-                        Text(
-                            SPLIT_INTEREST,
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
+                    ContractFlowPicture(depositFlow(FIRST_DEPOSIT, split), Modifier.padding(bottom = 12.dp).testTag("funding-split"))
                 }
                 More("How much to send", Modifier.testTag("funding-more")) {
                     Say(DEPOSIT_MORE)

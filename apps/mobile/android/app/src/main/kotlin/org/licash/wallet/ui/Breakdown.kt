@@ -24,8 +24,8 @@ import androidx.compose.ui.unit.dp
 import org.licash.wallet.sat
 
 /*
- * A whole split into its parts, as one bar and a legend of amounts: where a
- * coin paying for a contract goes, or what of an amount a fee is. One view of
+ * A whole split into its parts, as one bar and a legend of amounts: what of
+ * an amount a fee is, or the parts of a contract's cover. One view of
  * it, in place of a sentence of percentages. The parts are pure data
  * ([Slice]), to be tested without a screen.
  */
@@ -41,26 +41,6 @@ internal data class Slice(val label: String, val weight: ULong, val value: Strin
 
 /** A part in sat, said as `value` is. */
 internal fun satSlice(label: String, amount: ULong, part: Part, tag: String? = null) = Slice(label, amount, sat(amount), part, tag)
-
-/**
- * Where a coin of `coin` sat paying for a contract goes: the opening `fee`
- * and `interest` it pays, the `reserve` held in her balance until the
- * contract ends, the `funded` part into her balance to spend, and what is
- * left over (less than dust, as no change comes back) to the network's fee.
- * Parts of nothing left out; they add up to the coin, unless it is short of
- * them.
- */
-internal fun coinSlices(coin: ULong, fee: ULong, interest: ULong, reserve: ULong, funded: ULong): List<Slice> {
-    val spent = fee + interest + reserve + funded
-    val rest = if (coin > spent) coin - spent else 0uL
-    return listOf(
-        satSlice("Opening fee", fee, Part.FEE, "contract-opening-fee"),
-        satSlice("Interest", interest, Part.INTEREST, "contract-interest"),
-        satSlice("Reserve, stays yours", reserve, Part.RESERVE, "contract-reserve"),
-        satSlice("Into your balance", funded, Part.BALANCE, "contract-funded"),
-        satSlice("Network fee", rest, Part.OTHER, "contract-network-fee"),
-    ).filter { it.weight > 0uL }
-}
 
 /**
  * Who gets a part of a fee, by its name, which gives it its color: the hub,

@@ -94,7 +94,7 @@ internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage
  */
 internal const val FIRST_DEPOSIT = 50_000uL
 
-/** How much to send, said over the address: one short line, the split below it says where it goes. */
+/** How much to send, said over the address: one short line, the picture below it says where it goes. */
 internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}."
 
 /**
@@ -112,13 +112,8 @@ internal fun depositSplit(deposit: ULong, range: ContractRange): DepositSplit? {
     return DepositSplit(range.fee, range.reserve, deposit - range.reserve - range.fee, range.ppmYearFunded > 0u)
 }
 
-/** What a deposit's parts are called in its legend. */
-internal const val SPLIT_FEE = "Hub fee"
-internal const val SPLIT_RESERVE = "Reserve, held for you"
-internal const val SPLIT_SPEND = "To spend"
-
-/** Said under the split of a deposit when the hub takes interest. */
-internal const val SPLIT_INTEREST = "Interest comes off too."
+/** Said under the picture of a deposit when the hub takes interest: it comes off the part to spend, which is drawn without it. */
+internal const val SPLIT_INTEREST = "Interest comes off the part to spend now."
 
 /**
  * The hub a first vault can be paid for from the balance at, with no

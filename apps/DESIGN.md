@@ -94,6 +94,16 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   a swap or payout provider (violet), the Bitcoin network (amber, as
   onchain); each legend row has a swatch of its color. The blue of a
   reserve and the amber of onchain keep their meaning elsewhere.
+- **A contract's money is a flow picture** (`ContractFlowPicture`, Android
+  `ui/ContractFlow.kt`, web `contract-flow.tsx`): two columns of bars of one
+  scale, curves between. On the left what goes in, "You send" and, once the
+  hub has quoted, "The hub adds"; on the right where it goes: "To spend now"
+  (primary green), "Back when it ends" (the reserve's blue), "Hub fee" (its
+  fee and interest), "Network fee" (amber, only when something is left over)
+  and "Room to receive" (the hub's violet, fed by "The hub adds"). The hub's
+  reserve is not known before a contract opens, so it is never drawn; a first
+  deposit shows her side only and says that interest comes off "To spend
+  now". Amounts under the labels, bars never thinner than can be seen.
 - **More** under a fee lists its terms as lines that add up to the total:
   base fee, rate times amount, notes times their fee, rounding. When they
   would not add up, it is not shown.

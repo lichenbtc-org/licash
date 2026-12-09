@@ -537,7 +537,6 @@ internal fun Choosing(
     val price = contractPrice(range, s.cap, blocks, s.funded)
     val fee = contractFee(range, s.cap, blocks, s.funded)
     val cost = fee.cost()
-    val interest = fee.interest + fee.interestFunded
     val after = s.after(cover)
     CoverBar(after, Modifier.padding(top = 4.dp, bottom = 6.dp))
     after.says?.let {
@@ -577,8 +576,7 @@ internal fun Choosing(
         if (s.bought) sat(s.value) else "${sat(s.value)} onchain",
         tag = "contract-paid-with",
     )
-    Breakdown(coinSlices(s.value, fee.opening, interest, range.reserve, s.funded))
-    if (s.cap > s.funded) Line("The hub's part", sat(s.cap - s.funded), tag = "contract-hub-part")
+    ContractFlowPicture(offerFlow(s.value, cost, range.reserve, s.funded, s.cap - s.funded))
     if (warned) ExitLine(q.exitBlocks)
     More(modifier = Modifier.testTag("contract-more")) {
         Lasting(blocks, range, q.afterAssert) { blocks = it }
