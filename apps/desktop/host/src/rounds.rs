@@ -276,9 +276,6 @@ impl Host {
         lock(&self.health).relays = relays;
         {
             let _held = self.hold();
-            if let Err(e) = w.maintain_notes() {
-                tracing::info!("note maintenance deferred: {e}");
-            }
             match w.top_up_bridges() {
                 Ok(top_ups) => {
                     for error in top_ups.iter().filter_map(|t| t.error.as_ref()) {

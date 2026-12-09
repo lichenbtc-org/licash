@@ -18,7 +18,7 @@ use bitcoin::{
     TxOut, Txid, Witness,
 };
 use licash::amount::Msat;
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_chain_client::Source;
 use licash_desktop::{ConnectionKind, Host, Reach, State};
 use licash_hub::{Hub, Policy, Timing};
@@ -60,10 +60,9 @@ impl Net {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, 6).unwrap();
-        let fee = Fee {
+        Hub::init(&seed, &db).unwrap();
+        let fee = SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         };
         let policy = Policy {
             spend: fee,
@@ -564,7 +563,6 @@ fn a_hub_without_vaults_is_refused_a_quote() {
     assert_eq!(call(&host, "recoveries", Value::Null), json!([]));
     assert_eq!(call(&host, "paid_contracts", Value::Null), json!([]));
     assert!(call(&host, "exit_consent", Value::Null).is_null());
-    assert_eq!(call(&host, "renew_limit", Value::Null), 1000);
     let quote = refused(&host, "contract_quote", json!({"hub": net.url}));
     assert!(quote["message"].is_string(), "{quote}");
     let open = refused(&host, "open_contract", json!({"hub": net.url}));
@@ -574,13 +572,6 @@ fn a_hub_without_vaults_is_refused_a_quote() {
     );
     let paid = refused(&host, "open_paid_contract", json!({"quote": {"hub": 1}}));
     assert_eq!(paid["kind"], "invalid", "{paid}");
-
-    // The limit stays across opening again.
-    call(&host, "set_renew_limit", json!({"ppm": 250}));
-    assert_eq!(call(&host, "renew_limit", Value::Null), 250);
-    drop(host);
-    let (host, _) = start(&net.dir("vaults"));
-    assert_eq!(call(&host, "renew_limit", Value::Null), 250);
 }
 
 /// Cold storage is set, shown and cleared; a bad key is refused.
