@@ -135,6 +135,7 @@ class SetupTest {
 
     @Test
     fun copying_the_words_warns_who_can_read_them_and_recommends_an_offline_copy() {
+        assertEquals("Write down the words and the birthday.", WRITE_DOWN)
         assertTrue(COPY_WARNING.contains("other apps"))
         assertTrue(COPY_WARNING.contains("can take your money"))
         assertTrue(COPY_ADVICE.startsWith("Paper, or another copy kept offline, is safest."))

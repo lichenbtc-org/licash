@@ -258,6 +258,13 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
             open(it)
         }
     }
+    // Likewise: the words shown clear their own step (the card goes), and the sheet must stay until it is closed.
+    LaunchedEffect(ui.offer == null) { if (ui.offer == null && sheet == Next.Confirm) sheet = null }
+    when (sheet) {
+        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q) { sheet = null } }
+        Next.Backup -> Phrase(engine) { sheet = null }
+        else -> {}
+    }
     val unprotected = holdings.firstNotNullOfOrNull { h ->
         val cover = hubCover(h.hub, h, ui.contracts, emptyList())
         val terms = ui.hubs.find { sameHub(it.url, h.hub) }
@@ -304,10 +311,5 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
             is Next.Protect -> protect(next.hub)
             else -> sheet = next
         }
-    }
-    when (sheet) {
-        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q) { sheet = null } }
-        Next.Backup -> Phrase(engine) { sheet = null }
-        else -> {}
     }
 }
