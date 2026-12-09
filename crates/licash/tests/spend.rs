@@ -641,3 +641,113 @@ fn a_note_a_hub_did_not_issue_cannot_be_shown() {
     assert!(witness.verify(f.keys.value(), &f.proposal).is_err());
     assert!(witness.verify(elsewhere.value(), &f.proposal).is_err());
 }
+
+/// The cost of a spend of two inputs to two outputs, each step timed alone
+/// (release build): what the payer proves, what the hub verifies and
+/// issues, and one range proof. Then the hub's verify and issue on every
+/// core. `cargo test --release -p licash --test spend spend_cost --
+/// --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark: run in release with --nocapture"]
+fn spend_cost() {
+    use std::time::Instant;
+    const N: u32 = 200;
+    let f = fixture(false);
+    let keyset = f.keys.keyset();
+    let (vks, key) = (keyset.value(), f.keys.value());
+    let (notes, openings) = (f.notes(), f.openings());
+    let ctx = *f.proposal.id().as_bytes();
+    let time = |what: &str, n: u32, mut step: Box<dyn FnMut() + '_>| {
+        step();
+        let start = Instant::now();
+        for _ in 0..n {
+            step();
+        }
+        let ms = start.elapsed().as_secs_f64() * 1e3 / f64::from(n);
+        println!("{what:<44} {ms:>8.3} ms");
+        ms
+    };
+    let witness = f.witness();
+    println!("witness bytes: {}", witness.to_bytes().len());
+    time(
+        "payer: prove the witness (2 in, 2 out)",
+        N,
+        Box::new(|| {
+            SpendWitness::prove(keyset, &f.proposal, &notes, &openings).unwrap();
+        }),
+    );
+    let verify = time(
+        "hub: verify the witness",
+        N,
+        Box::new(|| {
+            witness.verify(key, &f.proposal).unwrap();
+        }),
+    );
+    let cs: Vec<_> = openings.iter().map(|o| o.commitment(vks)).collect();
+    let t = crypto::random_scalar();
+    let seal = time(
+        "hub: seal both outputs",
+        N,
+        Box::new(|| {
+            for (i, c) in cs.iter().enumerate() {
+                key.seal(&ctx, i as u32, c, &t).unwrap();
+            }
+        }),
+    );
+    time(
+        "hub: issue both outputs (unsealed)",
+        N,
+        Box::new(|| {
+            for (i, c) in cs.iter().enumerate() {
+                key.issue(&ctx, i as u32, c).unwrap();
+            }
+        }),
+    );
+    let issued = key.issue(&ctx, 0, &cs[0]).unwrap();
+    time(
+        "payee: verify one note's issuance",
+        N,
+        Box::new(|| {
+            issued.verify(vks, &ctx, 0, &openings[0]).unwrap();
+        }),
+    );
+    let range = value::range_prove(vks, &ctx, 0, &openings[0]).unwrap();
+    time(
+        "one range proof: prove",
+        N,
+        Box::new(|| {
+            value::range_prove(vks, &ctx, 0, &openings[0]).unwrap();
+        }),
+    );
+    time(
+        "one range proof: verify",
+        N,
+        Box::new(|| {
+            value::range_verify(vks, &ctx, 0, &cs[0], &range).unwrap();
+        }),
+    );
+
+    // The hub's crypto for one spend (verify, then seal its outputs) on
+    // every core at once.
+    let threads = std::thread::available_parallelism().unwrap().get();
+    let per = 100;
+    let start = Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                for _ in 0..per {
+                    witness.verify(key, &f.proposal).unwrap();
+                    for (i, c) in cs.iter().enumerate() {
+                        key.seal(&ctx, i as u32, c, &t).unwrap();
+                    }
+                }
+            });
+        }
+    });
+    let secs = start.elapsed().as_secs_f64();
+    let tps = (threads * per) as f64 / secs;
+    println!(
+        "hub, one core: {:.0} spends/s; {threads} threads: {tps:.0} spends/s",
+        1e3 / (verify + seal)
+    );
+}
