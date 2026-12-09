@@ -621,7 +621,8 @@ hub lending it at its interest if it lends that much; a wallet opens
 unasked no contract whose fee and interest are more than half the coin
 paying it. At a hub that takes no deposits (`--deposit-sweep-address`) a
 wallet opens no contract of graph 17 or before, whose default returns the
-holder's reserve to a deposit of the hub's (below).
+holder's reserve to a deposit of the hub's (below); a hub quoting one
+without deposits says so at startup.
 
 What the hub lent, its operator may have it mint: `licash-hub mint --to
 ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
