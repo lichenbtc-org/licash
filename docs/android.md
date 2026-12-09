@@ -127,9 +127,9 @@ row of its own, "In reserve", in its own color (blue) on the bar there,
 apart from what contracts cover (green) and bitcoin held onchain (amber). The part of a contract's cap she funded herself counts
 as protected too, from its funding's block until her wallet holds the notes
 its hub issues for it a few blocks later (her recovery claims them either
-way); they are unlinked as they come, as any notes received. So are notes
-whose unlink a hub left unanswered: a recovery claims them with the proof
-they were issued with. A payment
+way); they are issued in public, so the wallet pays them to itself (a
+refresh) as they come, as any notes its hub knows the amount of. A recovery
+claims them with the proof they were issued with. A payment
 finding too little says the reserve counted is not to spend. Each
 contract's reserve is read from its stored terms, never fetched; one this
 build cannot read (opened under RISC Zero) is not counted. Balance samples
@@ -265,13 +265,13 @@ the one before: the fees paid (with their share of what was sent), the
 balance over the period, what came in and went out and how many, each by
 way (in Licash, over Lightning, on Bitcoin), and what each way of paying
 usually cost and took, the cheapest first, its average a tap away. Fees are
-by purpose (sending, moving, keeping notes in shape, protection) and, folded,
-by whom they were paid; times are how long each kind of payment, optimizing
-and unlinking took. It is worked out on the phone from the wallet's own
+by purpose (sending, moving, refreshing notes, protection) and, folded,
+by whom they were paid; times are how long each kind of payment, and a refresh,
+took. It is worked out on the phone from the wallet's own
 records when it opens: nothing is stored or asked of the network, so a wallet
 of an earlier version has all its past at once. Fees count once settled (a
-payment that failed costs nothing), and the usual is the median. Renewals and
-the notes made for exact amounts, which the history hides, count as upkeep.
+payment that failed costs nothing), and the usual is the median. A refresh, which the
+history shows in advanced mode only, counts as upkeep.
 A payment's time is known only for those done, and the balance is replayed
 from when notes came and were spent and coins were found and spent, so it is
 about, not exact, around a move from Bitcoin into notes. The notes a swap
@@ -305,7 +305,7 @@ and the Tor switch, with a page of its bootstrap progress, what it is doing,
 why it seems stuck, and a confirmed reset forgetting only its state and
 directory cache), About (the
 version, the storage used and the logs to export) and advanced mode, whose
-own page holds the notes, the log, the limit for renewing notes, the light
+own page holds the notes, the log, the light
 client's settings, resetting its chain state and deleting the wallet.
 Tor is off by default, to be quick: a wallet made by an earlier version,
 which had it on by default (but on regtest), keeps it as it had it, written
@@ -346,24 +346,16 @@ screen, picks signet, Mutinynet or regtest first: a wallet keeps the network
 it is made on. Settings shows the backup, the hubs, the tour and About;
 Bitcoin and Tor are folded under Network, a problem with them in sight. The Advanced mode switch in Settings turns on
 advanced mode: the networks on the first screen, the light client's peers and
-its block-dn server, the block explorer transactions link to, the most the
-app pays, on its own, to renew notes a hub that restarted no longer unlinks
-(1000 parts per million of them unless set, or a spending schedule of at
-most 1 sat base, that rate and 0.1 sat per output; live contract ceilings
-take precedence, and contracts that cannot be read hold every hub to no fee
-until they can, under Privacy), the notes of
-each denomination, and how each payment was made: its transactions, block
+its block-dn server, the block explorer transactions link to, the notes
+held (contracts that cannot be read hold every hub to no fee until they
+can, under Privacy), and how each payment was made: its transactions, block
 heights and providers.
 
 ### Notes and background work
 
-Like the CLI, each sync reshapes the notes of a wallet that mostly
-receives, within the same fee authority and the rolling 1% daily budget
-(see [the wallet CLI reference](wallet-cli.md)). While notes wait
-out their privacy rest, a periodic job (about every 15 minutes, as Android
-allows) keeps looking after the app is closed, without the foreground
-service; it stops once nothing is left to do, or when what is left is
-beyond the fee authority. Apart from it, a job every 4 hours or so while
+Like the CLI, the app pays the notes a hub knows the amount of to the wallet
+itself (a refresh) as it receives them and on each sync, for the hub's flat
+fee (see [the wallet CLI reference](wallet-cli.md)). Apart from it, a job every 4 hours or so while
 the phone rests (idle, with a network) syncs a round with Bitcoin, so coins
 paid to the wallet are found without opening the app. Behind Bitcoin in
 sight for more than 15 seconds, or at once when far behind (headers being
@@ -375,19 +367,13 @@ second in sight, apart from the sync rounds, since Android lets the
 service start only then. While catching up, the service holds a partial
 wake lock (an hour at most) so the download does not halt with the screen
 off. In advanced mode only, History shows each
-remint as "Keeping notes in shape",
-its fee alone, with how many notes went in and how many it
-keeps. An amount paid to the wallet's own address is "Paid to yourself", in
-every mode, its fee alone shown as its cost. The drawing of any line's notes
-says how many went in and out and how many of those out it kept (its change;
-the hub's fee is one bar, not notes). In advanced mode, a line's "Export as JSON"
+refresh as "Refreshing notes", its fee alone, with how many notes went in
+and how many it keeps. An amount paid to the wallet's own address is "Paid
+to yourself", in every mode, its fee alone shown as its cost. The drawing of
+any line's notes says how many went in and out and how many of those out it
+kept (its change; the hub's fee is one bar, not notes). In advanced mode, a line's "Export as JSON"
 shares everything known of it (the line, its details and its notes, each
-by its id) for debugging, after saying what it reveals. A
-remint the app makes unasked never costs more than the surplus notes it
-merges are worth (see the CLI reference), so dust sent to force one earns
-its sender nothing. In advanced mode, a hub's sheet in Settings offers "Optimize
-notes": a preview, then a remint within the fee shown, bypassing the rests
-and the daily budget but never the contract ceilings.
+by its id) for debugging, after saying what it reveals.
 
 ## Hubs and payments
 
@@ -712,8 +698,8 @@ export" freezes the hub chosen and makes an export of its notes, and the
 refunds of payments stuck there, written to a text file in the app's
 cache and shared to the device (never as text: an export of many notes
 runs to megabytes, more than Android hands between apps or to the
-clipboard), which imports it (`device import FILE`). Frozen, the phone pays, unlinks, renews and
-remakes nothing at that hub, nor do its own recoveries claim those notes;
+clipboard), which imports it (`device import FILE`). Frozen, the phone pays and refreshes
+nothing at that hub, nor do its own recoveries claim those notes;
 it still receives there, and "Export again" hands over what arrived
 since, by hand: the device's import only adds notes, so the hub stays
 frozen however often it is exported. "Unfreeze" is for once the device
@@ -862,7 +848,7 @@ protected, with bitcoin held, link to protecting them with it;
 what a contract is worth for now (nothing, under the mock authority) is said
 wherever one shows. The fees a hub charges as a contract opens there are
 the most the app pays it from then on: a hub that raised them since is not
-paid, and its notes not renewed, until the owner approves the new fees,
+paid, and its notes not refreshed, until the owner approves the new fees,
 asked when a payment there is refused for it (old beside new, then paid)
 and on the hub's page in Settings. A contract may be closed early with its
 hub, never without what it covers: Close says what the hub pays, the notes
@@ -910,7 +896,7 @@ that owns the contract. The contracts are kept beside the wallet's file, made
 only once one is asked for.
 
 Coverage uses the actual whole-note recovery selection, not nominal caps:
-only settled, unreserved notes of the opening's keyset, at most 32 or its
+only settled, unreserved notes of the opening's keyset, at most `MAX_ITEMS` (64) or its
 lower signed note limit. Notes are allocated once, earliest deadline first.
 Genuine current-image contracts count; unreadable or unsupported openings count as zero. Balance details show the
 total number of held notes.
@@ -921,7 +907,7 @@ address in the configured explorer. The claim cap is a limit inside the
 payout pool, not extra collateral, shown apart only when it is less than
 the pool. Once the contract ended, the diagram moves under Technical
 details and says what was locked ("Was locked onchain"), not what is.
-Technical details reveal the signed note limit, denominations, keyset,
+Technical details reveal the signed note limit, keyset,
 graph version, program identities and the vault's address. Earlier opening
 stages show progress rather than guessed signed details.
 
