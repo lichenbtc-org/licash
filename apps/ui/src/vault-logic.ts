@@ -541,6 +541,9 @@ export const openFailure = (reason: string): string => (NO_ROOM.some((r) => r.te
 /** Whether any vault of `contracts` is being opened: the host does it on its own, step by step, and the page asks again while it does. */
 export const isOpening = (contracts: Contract[]): boolean => contracts.some((c) => c.state.type === "opening");
 
+/** Whether any vault of `contracts` is set up but not protecting yet (opening, or its F confirming): the host's driver moves it to protecting when F is buried, with no change of the state's revision, so the page asks again while it waits. */
+export const isSettingUp = (contracts: Contract[]): boolean => contracts.some((c) => c.state.type === "opening" || c.state.type === "confirming");
+
 // ---- A first vault: where it is paid from, and the funding guide ----
 
 /** Whether a vault protects or is being set up. */

@@ -6,7 +6,7 @@ import { BACKUP_BOTH, BACKUP_SYNC } from "../src/backup-says";
 import { CLOSE_ASKS, OPENING_ASKS, closeAsks } from "../src/keep-open-logic";
 import { OPENING_POLL_MS } from "../src/opening-watch";
 import type { Contract } from "../src/types";
-import { FUND_SEND, NOTHING_TO_SEND, isOpening } from "../src/vault-logic";
+import { FUND_SEND, NOTHING_TO_SEND, isOpening, isSettingUp } from "../src/vault-logic";
 
 const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet/ui";
 
@@ -18,6 +18,12 @@ describe("a vault being opened", () => {
     expect(isOpening([contract("opening")])).toBe(true);
     expect(isOpening([contract("protecting"), contract("opening")])).toBe(true);
     for (const type of ["confirming", "protecting", "failed", "closed", "closing"]) expect(isOpening([contract(type)])).toBe(false);
+  });
+  test("is watched while it is opening or its F confirms, as it turns protecting with no revision to say so", () => {
+    expect(isSettingUp([])).toBe(false);
+    expect(isSettingUp([contract("opening")])).toBe(true);
+    expect(isSettingUp([contract("protecting"), contract("confirming")])).toBe(true);
+    for (const type of ["protecting", "ending", "failed", "closed", "closing"]) expect(isSettingUp([contract(type)])).toBe(false);
   });
   test("is asked again every few seconds, not every frame", () => {
     expect(OPENING_POLL_MS).toBeGreaterThanOrEqual(2000);
