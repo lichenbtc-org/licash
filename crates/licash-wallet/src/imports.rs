@@ -624,7 +624,7 @@ impl<T: Transport> Wallet<T> {
                 if derivation.message() != held.note.message() {
                     return Err(Error::Invalid("a note not of this wallet's keys".into()));
                 }
-                let key = derivation.hold_key(self.owner.hold_root())?;
+                let key = self.hold_key_of(&held)?;
                 amount = amount.saturating_add(held.note.message().denomination());
                 let note = ClaimNote {
                     note: held.note,

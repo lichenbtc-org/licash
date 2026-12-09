@@ -919,20 +919,22 @@ impl<T: Transport> Wallet<T> {
         let mut preimage = [0; 32];
         OsRng.fill_bytes(&mut preimage);
         let hash = lock_hash(&preimage);
-        let body = ReceiveRequest {
-            hub: info.address,
-            address: self.address(),
-            amount,
-            hash: licash_api::Hex(hash.to_vec()),
-            memo,
-            asks: exact.map(|_| asks),
-            description_hash: (exact.and_then(|e| e.description_hash))
-                .map(|h| licash_api::Hex(h.to_vec())),
-        };
-        let body = serde_json::to_string(&body).map_err(invalid)?;
         self.store.write(|tx| {
             licash_store::component_in(tx, VIA_COMPONENT, VIA_VERSION, VIA_SCHEMA)
                 .map_err(|e| Error::Setup(e.to_string()))?;
+            // A one-time address, its number kept with the row the body is
+            // stored in: asked again, the provider is sent this one.
+            let body = ReceiveRequest {
+                hub: info.address,
+                address: self.address_for_request(tx, &hash)?,
+                amount,
+                hash: licash_api::Hex(hash.to_vec()),
+                memo,
+                asks: exact.map(|_| asks),
+                description_hash: (exact.and_then(|e| e.description_hash))
+                    .map(|h| licash_api::Hex(h.to_vec())),
+            };
+            let body = serde_json::to_string(&body).map_err(invalid)?;
             tx.execute(
                 "INSERT INTO invoices (hash, hub, preimage, amount, body, created_at, protected)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
@@ -1139,8 +1141,8 @@ impl<T: Transport> Wallet<T> {
         })?;
         let (lock, least) = (hex::encode(lock.as_bytes()), crate::store::msat(amount));
         let claimed = match protected {
-            true => self.claim_protected(&url, &lock, &preimage, least).await,
-            false => self.claim_paying(&url, &lock, &preimage, least).await,
+            true => (self.claim_protected(&url, &lock, &preimage, least, None)).await,
+            false => self.claim_paying(&url, &lock, &preimage, least, None).await,
         };
         match claimed {
             Ok(_) | Err(Error::AlreadyReceived) => {}
@@ -1269,7 +1271,13 @@ impl<T: Transport> Wallet<T> {
         })?;
         // The provider's lock at the hub, claimed as the hub's own would be.
         let lock = hex::encode(lock.as_bytes());
-        match self.claim_paying(url, &lock, &preimage, amount).await {
+        let owner = self
+            .store
+            .read(|c| crate::receive_owners::request_owner(c, hash))?;
+        match self
+            .claim_paying(url, &lock, &preimage, amount, owner)
+            .await
+        {
             Ok(_) | Err(Error::AlreadyReceived) => {}
             // Its lock is no good, paid for: refunded, too late, or paying less.
             Err(Error::Invalid(reason)) => {

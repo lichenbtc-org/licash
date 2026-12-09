@@ -557,6 +557,9 @@ pub(crate) struct CodeKeys {
     /// What the wallet's keys at bridges derive from, with each bridge's
     /// Nostr key ([`crate::bridges`]).
     pub(crate) bridges: [u8; 32],
+    /// What the one-time owners payments through providers are made to
+    /// derive from, with their number ([`crate::receive_owners`]).
+    pub(crate) receive: [u8; 32],
 }
 
 /// What a wallet brings to opening a recovery contract with a hub, as its
@@ -587,6 +590,7 @@ impl CodeKeys {
         let deposit = tagged_hash("licash/deposit/seed", &[seed]);
         let codes = tagged_hash("licash/codes/seed", &[seed]);
         let bridges = tagged_hash("licash/bridges/seed", &[seed]);
+        let receive = tagged_hash("licash/receive/seed", &[seed]);
         Ok(Self {
             silent,
             mailbox,
@@ -595,6 +599,7 @@ impl CodeKeys {
             deposit,
             codes,
             bridges,
+            receive,
         })
     }
 }

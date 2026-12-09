@@ -371,7 +371,7 @@ impl<T: Transport> Wallet<T> {
         // hub said it just now, its lock looked at unsettled.
         let info = self.hub(&record.from.1)?.1;
         let seen = info.locks.map_or(0, |l| l.height);
-        match (self.claim_seen(&record.to, &theirs, &record.preimage, seen)).await {
+        match (self.claim_seen(&record.to, &theirs, &record.preimage, seen, None)).await {
             Ok(_) | Err(Error::AlreadyReceived) => {}
             Err(e @ (Error::Invalid(_) | Error::PaysNothing)) => {
                 return self.fail_swap(hash, &format!("the provider's lock was not claimed: {e}"));

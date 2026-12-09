@@ -483,8 +483,11 @@ impl<T: Transport> Wallet<T> {
         let lock = hex::encode(lock.as_bytes());
         let least = Msat::from_sat(amount).unwrap_or(Msat::MAX);
         let claimed = match self.tip()? {
-            Some(_) => self.claim_protected(url, &lock, &preimage, least).await,
-            None => self.claim_paying(url, &lock, &preimage, least).await,
+            Some(_) => {
+                self.claim_protected(url, &lock, &preimage, least, None)
+                    .await
+            }
+            None => self.claim_paying(url, &lock, &preimage, least, None).await,
         };
         match claimed {
             Ok(_) | Err(Error::AlreadyReceived) => {}

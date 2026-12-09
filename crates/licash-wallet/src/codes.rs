@@ -393,7 +393,7 @@ impl<T: Transport> Wallet<T> {
     fn code_wallet(&self, index: u32) -> Result<Wallet<Lent<'_, T>>, Error> {
         let path = self.code_file(index);
         let seed = self.code_seed(index);
-        let wallet = if licash_store::exists(&path) {
+        let mut wallet = if licash_store::exists(&path) {
             Wallet::open_with_seed(&path, &seed, Lent(&self.transport))?
         } else {
             if let Some(dir) = path.parent() {
@@ -402,6 +402,8 @@ impl<T: Transport> Wallet<T> {
             Wallet::create_without_seed(&path, &seed, self.network, Lent(&self.transport))?
         };
         wallet.set_collect_minimum(self.collect_minimum());
+        // Its address is the code's, handed out as it is.
+        wallet.one_time_receives = false;
         Ok(wallet)
     }
 

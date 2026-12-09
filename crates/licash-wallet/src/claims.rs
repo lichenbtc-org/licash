@@ -312,12 +312,13 @@ impl ClaimNote {
         })
     }
 
-    fn held(&self) -> Held {
+    fn held(&self, owner: Option<u32>) -> Held {
         Held {
             note: self.note.clone(),
             ephemeral: Point(self.ephemeral),
             branch: self.branch,
             position: self.position,
+            owner,
         }
     }
 }
@@ -948,13 +949,11 @@ impl<T: Transport> Wallet<T> {
         }
         let signatures = signatures.iter().map(|s| Signature(*s)).collect();
         let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
-        let received = self.owner.scan_key().receive(&proposal)?;
+        let owner = self.owner_keys(row.owner)?;
+        let received = owner.scan_key().receive(&proposal)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
-            keys.push((
-                message.clone(),
-                r.derivation.hold_key(self.owner.hold_root())?,
-            ));
+            keys.push((message.clone(), r.derivation.hold_key(owner.hold_root())?));
             items.push(Item::Pending {
                 message,
                 source: proposal.id(),
@@ -1059,13 +1058,13 @@ impl<T: Transport> Wallet<T> {
                         "an input of a lock never certified is no longer its own".into(),
                     ));
                 }
-                let derivation = self.derivation(&held(c, keyset, &y.0)?)?;
-                if derivation.message() != note.message() {
+                let held = held(c, keyset, &y.0)?;
+                if self.derivation(&held)?.message() != note.message() {
                     return Err(Error::Invalid(
                         "a lock's input not of this wallet's keys".into(),
                     ));
                 }
-                inputs.push(derivation.hold_key(self.owner.hold_root())?);
+                inputs.push(self.hold_key_of(&held)?);
             }
         }
         let lock = (proposal.lock()).ok_or_else(|| Error::Invalid("a lock of no terms".into()))?;
@@ -1213,12 +1212,11 @@ impl<T: Transport> Wallet<T> {
                 {
                     return Ok((n.note.message().clone(), key));
                 }
-                let derivation = self.derivation(&n.held())?;
-                if derivation.message() != n.note.message() {
+                let held = self.claim_held(n)?;
+                if self.derivation(&held)?.message() != n.note.message() {
                     return Err(Error::Invalid("a note not of this wallet's keys".into()));
                 }
-                let key = derivation.hold_key(self.owner.hold_root())?;
-                Ok((n.note.message().clone(), key))
+                Ok((n.note.message().clone(), self.hold_key_of(&held)?))
             })
             .collect()
     }
@@ -1231,13 +1229,22 @@ impl<T: Transport> Wallet<T> {
         notes
             .iter()
             .map(|n| {
-                let derivation = self.derivation(&n.held())?;
+                let derivation = self.derivation(&self.claim_held(n)?)?;
                 if derivation.message() != n.note.message() {
                     return Err(Error::Invalid("a note not of this wallet's keys".into()));
                 }
                 Ok(derivation.ownership())
             })
             .collect()
+    }
+
+    /// `note` as the wallet holds it, under the owner it is held under.
+    fn claim_held(&self, note: &ClaimNote) -> Result<Held, Error> {
+        let y = note.note.message().identifier()?.0;
+        let owner = self
+            .store
+            .read(|c| crate::receive_owners::note_owner(c, &y))?;
+        Ok(note.held(owner))
     }
 
     /// The wallet's keyset of id `id`.
@@ -1794,6 +1801,8 @@ struct OwedRow {
     preimage: [u8; 32],
     anchor: Option<Vec<u8>>,
     activation: Option<String>,
+    /// The one-time owner it pays, if not the main owner.
+    owner: Option<u32>,
 }
 
 /// The owed locks of keyset `?1` a recovery may claim at tip `?2`: unpaid
@@ -1830,10 +1839,15 @@ fn owed_rows(
                 preimage: r.get(5)?,
                 anchor: r.get(6)?,
                 activation: r.get(7)?,
+                owner: None,
             },
         ))
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut rows = rows.collect::<Result<Vec<([u8; 32], OwedRow)>, _>>()?;
+    for (id, row) in &mut rows {
+        row.owner = crate::receive_owners::lock_owner(c, id)?;
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

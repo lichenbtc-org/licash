@@ -576,7 +576,7 @@ impl<T: Transport> Wallet<T> {
         };
         let issued = issued.decode(keyset).map_err(|p| unavailable(&url, p))?;
         let proposal = signed.proposal();
-        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued)?;
+        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None)?;
         let ephemeral = proposal.ephemeral();
         let settled = match branch {
             Branch::Pay => "pay",
@@ -648,8 +648,9 @@ impl<T: Transport> Wallet<T> {
         proposal: &Proposal,
         branch: Branch,
         issued: &[licash::note::MintResponse],
+        owner: Option<u32>,
     ) -> Result<Vec<(licash::address::Received, Note)>, Error> {
-        self.owner
+        self.owner_keys(owner)?
             .scan_key()
             .receive(proposal)?
             .into_iter()
@@ -719,7 +720,7 @@ impl<T: Transport> Wallet<T> {
     /// revealing it within [`CLAIM_MARGIN`] blocks of the lock's expiry, as
     /// the hub could then refund the lock and keep what the preimage buys.
     pub async fn claim(&self, url: &str, id: &str, preimage: &[u8; 32]) -> Result<Received, Error> {
-        self.claim_with(url, id, preimage, Reveal::Margin, None, 0)
+        self.claim_with(url, id, preimage, Reveal::Margin, None, 0, None)
             .await
     }
 
@@ -732,8 +733,9 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
         seen: u32,
+        owner: Option<u32>,
     ) -> Result<Received, Error> {
-        (self.claim_with(url, id, preimage, Reveal::Margin, None, seen)).await
+        (self.claim_with(url, id, preimage, Reveal::Margin, None, seen, owner)).await
     }
 
     /// Claim only if this verified proposal pays at least the promised
@@ -745,8 +747,9 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
         least: Msat,
+        owner: Option<u32>,
     ) -> Result<Received, Error> {
-        self.claim_with(url, id, preimage, Reveal::Margin, Some(least), 0)
+        self.claim_with(url, id, preimage, Reveal::Margin, Some(least), 0, owner)
             .await
     }
 
@@ -759,8 +762,9 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
         least: Msat,
+        owner: Option<u32>,
     ) -> Result<Received, Error> {
-        self.claim_with(url, id, preimage, Reveal::Protected, Some(least), 0)
+        self.claim_with(url, id, preimage, Reveal::Protected, Some(least), 0, owner)
             .await
     }
 
@@ -774,7 +778,7 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
     ) -> Result<Received, Error> {
-        self.claim_with(url, id, preimage, Reveal::Public, None, 0)
+        self.claim_with(url, id, preimage, Reveal::Public, None, 0, None)
             .await
     }
 
@@ -789,10 +793,14 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
     ) -> Result<Received, Error> {
-        self.claim_with(url, id, preimage, Reveal::Issued, None, 0)
+        self.claim_with(url, id, preimage, Reveal::Issued, None, 0, None)
             .await
     }
 
+    /// The lock `id` claimed as the notes it pays the owner `owner` (a
+    /// one-time owner's number: the main owner's if none) are, which the
+    /// request of a provider it answers was made to.
+    #[allow(clippy::too_many_arguments)]
     async fn claim_with(
         &self,
         url: &str,
@@ -801,6 +809,7 @@ impl<T: Transport> Wallet<T> {
         reveal: Reveal,
         least: Option<Msat>,
         seen: u32,
+        owner: Option<u32>,
     ) -> Result<Received, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
@@ -811,7 +820,7 @@ impl<T: Transport> Wallet<T> {
         if lock_hash(preimage) != *terms.hash() {
             return Err(Error::Invalid("not the preimage of the lock's hash".into()));
         }
-        let ours = self.owner.scan_key().receive(proposal)?;
+        let ours = self.owner_keys(owner)?.scan_key().receive(proposal)?;
         if !ours.iter().any(|r| r.branch == Branch::Pay) {
             return Err(Error::PaysNothing);
         }
@@ -883,14 +892,14 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if let Some(signatures) = (view.signatures.as_ref()).filter(|_| reveal != Reveal::Issued) {
-            self.owe(hub, keyset, &view, signatures, preimage, anchor)?;
+            self.owe(hub, keyset, &view, signatures, preimage, anchor, owner)?;
         }
         let issued: Issued = self
             .post(&url, licash_api::SETTLE, &Settle::new(&id, preimage))
             .await?;
         let issued = issued.decode(keyset).map_err(|p| unavailable(&url, p))?;
-        let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued)?;
-        self.keep(keyset, url, proposal, &ours, None)
+        let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued, owner)?;
+        self.keep(keyset, url, proposal, &ours, None, owner)
     }
 
     /// Whether a contract of the wallet's claims the lock of `terms` at the
@@ -959,7 +968,9 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Record the lock of `view` at hub `hub` owed to the wallet, as its
-    /// preimage is revealed ([`crate::OwedLock`]): once.
+    /// preimage is revealed ([`crate::OwedLock`]): once, with the one-time
+    /// `owner` it pays, if any.
+    #[allow(clippy::too_many_arguments)]
     fn owe(
         &self,
         hub: i64,
@@ -968,6 +979,7 @@ impl<T: Transport> Wallet<T> {
         signatures: &[licash::crypto::Signature],
         preimage: &[u8; 32],
         anchor: Option<licash::chain::Checkpoint>,
+        owner: Option<u32>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
         let terms = proposal.lock().expect("a lock").terms();
@@ -991,6 +1003,7 @@ impl<T: Transport> Wallet<T> {
                     crate::now(),
                 ],
             )?;
+            crate::receive_owners::record_lock(t, proposal.id().as_bytes(), owner)?;
             Ok(())
         })
     }

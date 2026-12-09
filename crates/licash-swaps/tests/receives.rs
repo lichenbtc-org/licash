@@ -1122,3 +1122,226 @@ async fn a_provider_makes_an_invoice_asking_what_the_wallet_names_once() {
         Code::Declined
     );
 }
+
+/// The address of the one-time owner `n` of the wallet of `seed`, as its
+/// seed derives it: what a restored wallet derives again.
+fn one_time_address(seed: u8, n: u32) -> Vec<u8> {
+    use licash::crypto::tagged_hash;
+    let receive = tagged_hash("licash/receive/seed", &[&[seed; 32]]);
+    let owner = tagged_hash("licash/receive/owner", &[&receive, &n.to_be_bytes()]);
+    licash::address::OwnerKeys::from_seed(&owner)
+        .unwrap()
+        .address()
+        .to_bytes()
+        .to_vec()
+}
+
+fn hash_of(invoice: &licash_wallet::Invoice) -> [u8; 32] {
+    let request: Bolt11Invoice = invoice.request.clone().unwrap().parse().unwrap();
+    request.payment_hash().to_byte_array()
+}
+
+/// `wallet` paid `amount` sat through the provider: the invoice, asked,
+/// paid and claimed.
+async fn paid_through(eco: &Eco, wallet: &Wallet<Client>, amount: u64) -> licash_wallet::Invoice {
+    let invoice = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(amount), None)
+        .await
+        .unwrap();
+    eco.pay(hash_of(&invoice), CLTV);
+    eco.follow().await;
+    let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
+    assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
+    paid
+}
+
+/// What a swap provider is asked to pay is never the wallet's reusable
+/// address: each invoice has an address of its own, derived from the seed
+/// and a number, asked again as it was after an interruption.
+#[tokio::test]
+async fn a_provider_is_asked_to_pay_a_one_time_address_asked_again_as_it_was() {
+    let eco = Eco::new().await;
+    let (wallet, client) = eco.client(0x66).await;
+    let seen = |invoice: &licash_wallet::Invoice| {
+        eco.provider()
+            .receipt(&hash_of(invoice))
+            .unwrap()
+            .unwrap()
+            .address
+    };
+    let first = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
+        .await
+        .unwrap();
+    assert_eq!(seen(&first), one_time_address(0x66, 0));
+    assert_ne!(seen(&first), wallet.address().to_bytes().to_vec());
+    // Its request lost: stored with its address, and sent as stored once
+    // resumed; no number is taken twice for it.
+    client.lose.store(true, Ordering::Relaxed);
+    let lost = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(50), None)
+        .await;
+    assert!(matches!(lost, Err(licash_wallet::Error::Pending { .. })));
+    wallet.resume().await.unwrap();
+    let resumed = wallet
+        .invoices()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.amount == Msat::sats(50))
+        .unwrap();
+    assert_eq!(seen(&resumed), one_time_address(0x66, 1));
+    wallet.resume().await.unwrap();
+    assert_eq!(seen(&resumed), one_time_address(0x66, 1));
+    let third = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(20), None)
+        .await
+        .unwrap();
+    assert_eq!(seen(&third), one_time_address(0x66, 2));
+}
+
+/// Notes paid to a one-time owner are the wallet's as any: spent, unlinked,
+/// exported to a wallet of its owner's with the hold keys of their owner,
+/// and claimed in a dispute among the notes of its main address.
+#[tokio::test]
+async fn notes_paid_to_one_time_owners_are_spent_unlinked_exported_and_claimed() {
+    use licash::crypto::x_only_pub;
+    use licash_wallet::ClaimSlot;
+    const ID: [u8; 32] = [7; 32];
+    const SOURCE: [u8; 32] = [0x42; 32];
+    let eco = Eco::new().await;
+    let keyset = *eco.net.hub(A).info().keysets[0].id();
+    let hold_of = |keys: &[(licash::note::Message, licash::crypto::ScalarBytes)]| {
+        keys.iter()
+            .all(|(message, key)| &x_only_pub(&key.to_scalar().unwrap()) == message.hold())
+    };
+    // A wallet holding notes of its main address and of two one-time owners.
+    let funded = |seed: u8, amounts: [u64; 2]| {
+        let eco = &eco;
+        async move {
+            let (wallet, _) = eco.client(seed).await;
+            wallet
+                .receive(&eco.net.pay(A, &wallet.address(), 20))
+                .unwrap();
+            for amount in amounts {
+                paid_through(eco, &wallet, amount).await;
+            }
+            wallet
+        }
+    };
+    let available =
+        |w: &Wallet<Client>| -> Msat { w.balance().unwrap().iter().map(|b| b.available).sum() };
+
+    // Unlinked, exported and claimed.
+    let wallet = funded(0x68, [100, 50]).await;
+    assert_eq!(available(&wallet), Msat::sats(170));
+    assert!(wallet.unlink().await.unwrap() > 0);
+    let info: licash_api::bridge::Info = serde_json::from_value(serde_json::json!({
+        "network": "regtest", "hub": A, "nostr": hex::encode(SOURCE), "relays": [],
+        "open": false, "receive_fee": { "base_msat": 1000, "ppm": 0 },
+    }))
+    .unwrap();
+    let mut to = [0; 32];
+    hex::decode_to_slice(eco.payee.bridge_key(&info).unwrap(), &mut to).unwrap();
+    let sealed = wallet.export_notes(&SOURCE, &to).unwrap();
+    assert_eq!(sealed.amount, Msat::sats(170));
+    let imported = eco.payee.import_notes(&sealed.sealed).unwrap();
+    assert_eq!(imported.amount, Msat::sats(170));
+    let theirs = eco.payee.claim_imported(&ID, &keyset, 1_000, 32).unwrap();
+    assert_eq!(theirs.len() as u64, sealed.notes as u64);
+    assert!(hold_of(&eco.payee.hold_keys(&theirs).unwrap()));
+    // Claimed in a dispute: every note authorized by its own hold key.
+    let slot = ClaimSlot {
+        id: ID,
+        keyset,
+        cap: 1_000,
+        max: 32,
+    };
+    let claimed = wallet.claim_notes(&ID, &[slot]).unwrap();
+    assert_eq!(claimed.len() as u64, sealed.notes as u64);
+    let keys = wallet.hold_keys(&claimed).unwrap();
+    assert_eq!(keys.len(), claimed.len());
+    assert!(hold_of(&keys));
+    assert_eq!(wallet.ownerships(&claimed).unwrap().len(), claimed.len());
+
+    // Spent: the hub takes a payment of nearly all of them, signed by each
+    // note's owner.
+    let wallet = funded(0x69, [100, 50]).await;
+    let payee = eco.payee.address();
+    wallet.send(A, &payee, Msat::sats(160)).await.unwrap();
+    assert!(
+        available(&wallet) < Msat::sats(10),
+        "{}",
+        available(&wallet)
+    );
+}
+
+/// A lock paying a one-time owner that its hub never issued is owed it
+/// under the keys of its owner, and claimed as before once retried.
+#[tokio::test]
+async fn an_owed_lock_paying_a_one_time_owner_is_claimed_with_its_keys() {
+    use licash::crypto::x_only_pub;
+    let eco = Eco::new().await;
+    let keyset = *eco.net.hub(A).info().keysets[0].id();
+    let (wallet, _) = eco.client(0x6a).await;
+    let invoice = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
+        .await
+        .unwrap();
+    eco.pay(hash_of(&invoice), CLTV);
+    eco.follow().await;
+    // Its settlement lost: owed, its preimage revealed.
+    eco.net.fail(licash_api::SETTLE, Fault::Lost);
+    let pending = wallet.follow_invoice(&invoice.hash).await;
+    assert!(pending.is_err(), "{pending:?}");
+    let owed = wallet.owed_locks().unwrap();
+    assert_eq!(owed.len(), 1);
+    let claim = wallet.owed_claim(&owed[0].id, &keyset).unwrap().unwrap();
+    assert_eq!(claim.value, Msat::sats(100));
+    assert!(!claim.keys.is_empty());
+    for (message, key) in &claim.keys {
+        assert_eq!(&x_only_pub(&key.to_scalar().unwrap()), message.hold());
+    }
+    let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
+    assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
+}
+
+/// An invoice asked before one-time owners, its row without a record, is
+/// sent as it was stored and claimed under the main owner.
+#[tokio::test]
+async fn an_invoice_stored_before_one_time_owners_is_claimed_under_the_main_owner() {
+    let eco = Eco::new().await;
+    let (wallet, client) = eco.client(0x6b).await;
+    client.lose.store(true, Ordering::Relaxed);
+    let lost = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
+        .await;
+    assert!(lost.is_err(), "{lost:?}");
+    // The file as an earlier version left it: the request carries the main
+    // address, and nothing is recorded.
+    let file = rusqlite::Connection::open(eco.dir.path().join("client-107.sqlite")).unwrap();
+    let body: String = file
+        .query_row("SELECT body FROM invoices", [], |r| r.get(0))
+        .unwrap();
+    let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    body["address"] = serde_json::to_value(wallet.address()).unwrap();
+    file.execute(
+        "UPDATE invoices SET body = ?1",
+        [serde_json::to_string(&body).unwrap()],
+    )
+    .unwrap();
+    file.execute_batch(
+        "DROP TABLE request_owners; DROP TABLE lock_owners; DROP TABLE note_owners;
+         DELETE FROM schema_versions WHERE component = 'receive_owners';",
+    )
+    .unwrap();
+    drop(file);
+    wallet.resume().await.unwrap();
+    let invoice = wallet.invoices().unwrap().remove(0);
+    let receipt = eco.provider().receipt(&hash_of(&invoice)).unwrap().unwrap();
+    assert_eq!(receipt.address, wallet.address().to_bytes().to_vec());
+    eco.pay(hash_of(&invoice), CLTV);
+    eco.follow().await;
+    let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
+    assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
+    assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(100));
+}

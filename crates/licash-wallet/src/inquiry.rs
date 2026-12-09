@@ -104,7 +104,7 @@ impl<T: Transport> Wallet<T> {
             .iter()
             .map(|h| {
                 let message = h.note.message();
-                let key = self.derivation(h)?.hold_key(self.owner.hold_root())?;
+                let key = self.hold_key_of(h)?;
                 Ok((
                     message.clone(),
                     inquiry::sign(keyset.id(), at, message, &key)?,
@@ -262,6 +262,7 @@ impl<T: Transport> Wallet<T> {
                         opened.url,
                         opened.signed.proposal(),
                         &opened.ours,
+                        None,
                         None,
                     ) {
                         Ok(received) => {

@@ -704,7 +704,7 @@ impl<T: Transport> Wallet<T> {
                     }
                     let proposal = opened.signed.proposal();
                     let (keyset, at, ours) = (&opened.keyset, opened.url.clone(), &opened.ours);
-                    match self.keep(keyset, at, proposal, ours, payment.note.as_ref()) {
+                    match self.keep(keyset, at, proposal, ours, payment.note.as_ref(), None) {
                         Ok(taken) => received.push(taken),
                         Err(Error::AlreadyReceived) => {}
                         Err(e @ Error::Storage(_)) => return Err(e),

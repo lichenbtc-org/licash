@@ -57,6 +57,7 @@ mod locks;
 mod market;
 mod payment_note;
 mod payouts;
+mod receive_owners;
 mod renewals;
 mod shaping;
 mod silent;
@@ -707,6 +708,12 @@ pub struct Wallet<T> {
     /// found, by the deposit's hash and the block's: not read again
     /// ([`Wallet::find_deposit_payments`]), in memory only.
     looked: Mutex<HashSet<([u8; 32], bitcoin::BlockHash)>>,
+    /// The keys of the one-time owners derived since opened, by number
+    /// ([`Wallet::owner_keys`]).
+    one_time: Mutex<HashMap<u32, OwnerKeys>>,
+    /// Whether what providers are asked to pay is a one-time owner's
+    /// address: not in the wallet of an extra code, which hands its own out.
+    one_time_receives: bool,
 }
 
 /// The height by which a lock at the hub reached at any of the URLs given,
@@ -773,6 +780,9 @@ struct Held {
     ephemeral: Point,
     branch: Branch,
     position: u32,
+    /// The one-time owner it is held under, if not the main owner
+    /// ([`Wallet::owner_keys`]).
+    owner: Option<u32>,
 }
 
 impl<T: Transport> Wallet<T> {
@@ -834,6 +844,8 @@ impl<T: Transport> Wallet<T> {
             collect_least: std::sync::atomic::AtomicU64::new(0),
             chosen: Mutex::default(),
             looked: Mutex::default(),
+            one_time: Mutex::default(),
+            one_time_receives: true,
         })
     }
 
@@ -885,6 +897,8 @@ impl<T: Transport> Wallet<T> {
             collect_least: std::sync::atomic::AtomicU64::new(0),
             chosen: Mutex::default(),
             looked: Mutex::default(),
+            one_time: Mutex::default(),
+            one_time_receives: true,
         })
     }
 
@@ -2591,6 +2605,7 @@ impl<T: Transport> Wallet<T> {
             opened.signed.proposal(),
             &opened.ours,
             payment.note.as_ref(),
+            None,
         )
     }
 
@@ -2604,7 +2619,15 @@ impl<T: Transport> Wallet<T> {
         let proposal = opened.signed.proposal();
         let note = payment.note.as_ref();
         let ours = &opened.ours;
-        Some(self.keep(&opened.keyset, opened.url.clone(), proposal, ours, note)).transpose()
+        Some(self.keep(
+            &opened.keyset,
+            opened.url.clone(),
+            proposal,
+            ours,
+            note,
+            None,
+        ))
+        .transpose()
     }
 
     /// What taking `payment` would pay this wallet, and its id, as
@@ -2699,8 +2722,9 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Keep the notes `ours` of `proposal` paid this wallet, with a
-    /// receipt: unless they are kept already. What its payer's sealed
-    /// `note` says is kept either way, if anything.
+    /// receipt: unless they are kept already, under the one-time `owner`
+    /// they were paid to, if one. What its payer's sealed `note` says is
+    /// kept either way, if anything.
     fn keep(
         &self,
         keyset: &Keyset,
@@ -2708,6 +2732,7 @@ impl<T: Transport> Wallet<T> {
         proposal: &Proposal,
         ours: &[(licash::address::Received, Note)],
         note: Option<&licash_api::Hex>,
+        owner: Option<u32>,
     ) -> Result<Received, Error> {
         if ours.is_empty() {
             return Err(Error::PaysNothing);
@@ -2718,6 +2743,7 @@ impl<T: Transport> Wallet<T> {
             let mut amount = Msat::ZERO;
             for (r, note) in ours {
                 if insert_note(tx, keyset, note, &pid, &ephemeral, r.branch, r.position)? {
+                    receive_owners::record_note(tx, &note.message().identifier()?.0, owner)?;
                     // A hub's keyset may say any denominations: their sum
                     // past what a u64 holds is no payment's.
                     amount = amount
@@ -3105,7 +3131,7 @@ impl<T: Transport> Wallet<T> {
                 .iter()
                 .map(|note| {
                     let held = held(c, keyset, &note.message().identifier()?.0)?;
-                    let key = self.derivation(&held)?.hold_key(self.owner.hold_root())?;
+                    let key = self.hold_key_of(&held)?;
                     Ok(licash::offer::sign(&id, note.message(), &key)?)
                 })
                 .collect::<Result<Vec<_>, Error>>()
@@ -3130,7 +3156,7 @@ impl<T: Transport> Wallet<T> {
                     Ok(self
                         .derivation(&held)?
                         .ownership()
-                        .owner_secret(self.owner.spend_secret())?)
+                        .owner_secret(self.owner_keys(held.owner)?.spend_secret())?)
                 })
                 .collect::<Result<Vec<_>, Error>>()
         })?;
@@ -3143,13 +3169,21 @@ impl<T: Transport> Wallet<T> {
         )?)
     }
 
+    /// The derivation of a held note, under the owner it is held under.
     fn derivation(&self, held: &Held) -> Result<Derivation, Error> {
-        Ok(self.owner.scan_key().derive(
+        Ok(self.owner_keys(held.owner)?.scan_key().derive(
             &held.ephemeral,
             held.note.message().denomination(),
             held.branch,
             held.position as usize,
         )?)
+    }
+
+    /// The hold key of a held note, under the owner it is held under.
+    fn hold_key_of(&self, held: &Held) -> Result<licash::crypto::ScalarBytes, Error> {
+        Ok(self
+            .derivation(held)?
+            .hold_key(self.owner_keys(held.owner)?.hold_root())?)
     }
 }
 
@@ -3273,6 +3307,7 @@ fn held(c: &Connection, keyset: &Keyset, y: &[u8]) -> Result<Held, Error> {
             _ => Branch::Refund,
         },
         position,
+        owner: receive_owners::note_owner(c, y)?,
     })
 }
 
