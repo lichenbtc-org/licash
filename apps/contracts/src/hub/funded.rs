@@ -2,10 +2,14 @@
 //! contract with, which the hub issues her as its own lock, settled at
 //! once, once F is buried and unspent ([`crate::FUNDED`]).
 //!
-//! Issued by a lock under a preimage of the opening's own, any number of
-//! asks issue one lock: the ledger keeps one own lock a hash. The notes
-//! pay her outputs, which only she opens, so whoever asks learns nothing
-//! of use: the lock and its preimage are hers to claim the notes with.
+//! Issued by a lock under a preimage of hers ([`FundedAsk`]), any number
+//! of asks issue one lock: the ledger keeps one own lock a hash. Her ask
+//! carries what only she can make of her outputs, the masked amount and
+//! the public-amount proof of each at the lock's context, which the
+//! ledger verifies against the commitments and amounts the contract's
+//! terms name. The notes pay her outputs, which only she opens, so whoever
+//! asks learns nothing of use: the lock and its preimage are hers to claim
+//! the notes with.
 //! Once her claim on Bitcoin names them, the hub retires those unspent,
 //! as it does every note a claim names.
 
@@ -14,24 +18,41 @@ use std::sync::Arc;
 use bitcoin::OutPoint;
 use licash::crypto::Point;
 use licash::spend::FundedOutput;
+use licash::value::PublicProof;
 use licash_contract::opening::{Hub, HubPhase};
 
 use super::{Openings, Refused};
-use crate::FundedIssued;
+use crate::{FundedAsk, FundedIssued};
 
 /// How deep F is before her funded notes are issued, at the least: one
 /// block's reorganization costs the hub their worth.
 pub const FUNDED_DEPTH: u32 = 3;
 
 /// What the ledger issues her: `outputs` of `keyset`, which she derived
-/// with `ephemeral`, by the hub's own lock under the hash of `preimage`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// with `ephemeral`, each as the contract's terms name it, with its masked
+/// amount and its proof under the context of the hash of `preimage`
+/// ([`licash::value::own_lock_context`]), by the hub's own lock under that
+/// hash.
+#[derive(Clone, Debug)]
 pub struct FundedIssue {
     pub keyset: [u8; 32],
     pub ephemeral: Point,
-    pub outputs: Vec<FundedOutput>,
+    pub outputs: Vec<(FundedOutput, u64, PublicProof)>,
     pub preimage: [u8; 32],
 }
+
+/// Why the ledger would not issue her ask: the ask is wrong, which asking
+/// again does not mend, as opposed to a ledger that cannot serve now.
+#[derive(Debug)]
+pub struct Declined(pub String);
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Declined {}
 
 /// Issue `FundedIssue` on the ledger, settled: the id of its lock. Of a
 /// lock under its hash already, that one, settled; else none unless the
@@ -50,7 +71,11 @@ impl Openings {
     /// paying twice: a spend of F meanwhile may follow, and a claim naming
     /// the notes issued retires them (`Hub::retire_claimed`) whether or
     /// not they were, so they are never spent as well.
-    pub(super) async fn funded(&self, id: [u8; 32]) -> Result<FundedIssued, Refused> {
+    pub(super) async fn funded(
+        &self,
+        id: [u8; 32],
+        ask: FundedAsk,
+    ) -> Result<FundedIssued, Refused> {
         let issuer = self.issuer.get().cloned();
         let issuer =
             issuer.ok_or_else(|| Refused::unavailable("the hub issues no funded notes"))?;
@@ -66,11 +91,22 @@ impl Openings {
             .ok_or_else(|| Refused::bad("she funded none of it"))?;
         let base = hub.base().ok_or_else(|| Refused::bad("no terms"))?;
         let parts = base.parts();
+        // Her proofs, one for each output the terms name, in their order.
+        if ask.outputs.len() != notes.outputs.len() {
+            return Err(Refused::bad(format!(
+                "{} proofs for {} funded notes",
+                ask.outputs.len(),
+                notes.outputs.len()
+            )));
+        }
+        let outputs = (notes.outputs.iter().zip(ask.outputs))
+            .map(|(output, (masked, proof))| (*output, masked, proof))
+            .collect();
         let issue = FundedIssue {
             keyset: *parts.keyset.id(),
             ephemeral: notes.ephemeral,
-            outputs: notes.outputs.clone(),
-            preimage: hub.funded_preimage(),
+            outputs,
+            preimage: ask.preimage,
         };
         let preimage = issue.preimage;
         let answer = |lock| FundedIssued { lock, preimage };
@@ -104,7 +140,10 @@ impl Openings {
         }
         let issued = tokio::task::spawn_blocking(move || issuer(&issue, true));
         let issued = issued.await.map_err(Refused::unavailable)?;
-        let lock = issued.map_err(Refused::unavailable)?;
+        let lock = issued.map_err(|e| match e.downcast_ref::<Declined>() {
+            Some(declined) => Refused::bad(declined.0.clone()),
+            None => Refused::unavailable(e),
+        })?;
         let lock = lock.ok_or_else(|| Refused::unavailable("the ledger issued nothing"))?;
         tracing::info!(id = %crate::hex_id(&id), lock = %hex::encode(lock), "her funded notes issued");
         Ok(answer(lock))

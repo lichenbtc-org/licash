@@ -45,7 +45,7 @@ use axum::routing::{get, post, put};
 use axum::Router;
 pub use dispute::{Claims, Evidencer, Found, LockCheckpoints, Played};
 pub use fold::FoldLedger;
-pub use funded::{FundedIssue, Issuer, FUNDED_DEPTH};
+pub use funded::{Declined, FundedIssue, Issuer, FUNDED_DEPTH};
 pub use renting::{rent_test, Config as RentConfig, GPUS as RENT_GPUS, MARKETS as RENT_MARKETS};
 /// How the hub tells its operator what needs them ([`Openings::alert_with`]).
 pub type Alert = dyn Fn(&str) + Send + Sync;
@@ -1960,9 +1960,11 @@ async fn setup_part(
 async fn funded(
     State(openings): State<Arc<Openings>>,
     UrlPath(id): UrlPath<String>,
+    body: Bytes,
 ) -> Result<Vec<u8>, Refused> {
     let id = crate::parse_id(&id).map_err(Refused::bad)?;
-    Ok(openings.funded(id).await?.encode())
+    let ask = crate::FundedAsk::decode(&body).map_err(Refused::bad)?;
+    Ok(openings.funded(id, ask).await?.encode())
 }
 
 async fn open(State(openings): State<Arc<Openings>>, body: Bytes) -> Result<Answer, Refused> {

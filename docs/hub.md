@@ -597,9 +597,13 @@ A holder funds her part of the cap (`&funded=SAT`): her coin is spent whole
 in F, paying the price and, as that part, all the rest of it but less than
 dust (no change comes back), at `--contracts-rate-funded` millionths of it a
 year (none by default). Once F is 3 blocks deep (and as deep as the hub's
-funding depth) the hub issues her notes of that value at
+funding depth) the hub issues her one note of that value at
 `/v1/contracts/openings/{id}/funded`, through a lock of its own settled at
-once; never issued, the wallet's claim names them, and a recovery pays
+once. She asks with a preimage of her own and, for each funded output of
+the contract's terms, its masked amount and the proof that it opens at the
+amount the terms name, under the context of the lock's hash (the context
+of any own lock): the hub verifies each, so a proof of another context, or
+of another commitment than the terms', issues nothing (400). Never issued, the wallet's claim names them, and a recovery pays
 them. The hub lends the rest of the cap, as its operator lets it:
 `--contracts-lend` sat of one contract at most and `--contracts-lend-total`
 sat of all its live contracts together (signed or under way, not ended or
