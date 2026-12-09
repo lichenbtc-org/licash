@@ -176,8 +176,8 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_holds_as_many_notes_as_its_contract_authorizes_32_at_most() {
-        assert_eq!(ClaimTerms::new([1; 32], 128).max, 32);
+    fn a_claim_holds_as_many_notes_as_its_contract_authorizes_64_at_most() {
+        assert_eq!(ClaimTerms::new([1; 32], 128).max, 64);
         assert_eq!(ClaimTerms::new([1; 32], 3).max, 3);
         assert_eq!(ClaimTerms::new([1; 32], 0).max, 0);
     }
@@ -197,7 +197,7 @@ mod tests {
         ]);
         let slots = claim_slots(&all, &terms);
         let order: Vec<_> = slots.iter().map(|s| (s.id[0], s.cap, s.max)).collect();
-        assert_eq!(order, [(2, 300, 2), (1, 200, 32), (3, 100, 32)]);
+        assert_eq!(order, [(2, 300, 2), (1, 200, 64), (3, 100, 64)]);
         assert_eq!(slots[2].keyset, [8; 32]);
         assert!(claim_slots(&all, &HashMap::new()).is_empty());
     }
