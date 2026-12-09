@@ -189,7 +189,11 @@ income is a counter.
 ## What it assumes
 
 The credential is statistically anonymous: nothing the hub sees at
-issuance links to the presentation. Commitments bind, and forgery and
+issuance links to the presentation. A forced claim is the exception: an
+item opens `C`, so the hub can find the output that issued each claimed
+note, and with it the note's amount and when she received it (the payer's
+spend stays unlinked to its inputs). Spends and cooperative closes reveal
+no such link. Commitments bind, and forgery and
 range and balance soundness hold, under the discrete logarithm assumption
 on secp256k1 (MAC unforgeability in the algebraic group model under 3-DL,
 paper Theorem 5.1). The hub knows the logarithms of `Xv` and `Xm`, which
