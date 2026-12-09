@@ -192,7 +192,7 @@ fn complete_base_roundtrips_with_explicit_keyset_checkpoint_and_fee_preimages() 
     assert!(bytes.len() < licash::base::MAX_BASE_BYTES);
     let restored = Base::from_bytes(&bytes).unwrap();
     assert_eq!(restored.to_bytes(), bytes);
-    assert_eq!(restored.digest(), tagged_hash("licash/base/v7", &[&bytes]));
+    assert_eq!(restored.digest(), tagged_hash("licash/base/v8", &[&bytes]));
     assert_eq!(restored.parts().keyset.id(), base.parts().keyset.id());
     assert_eq!(
         restored.parts().chain.checkpoint.commitment(),
@@ -220,12 +220,25 @@ fn a_base_commits_to_her_keys_her_funded_part_and_where_the_default_pays_her_res
     let p = parts();
     let base = Base::new(p.clone()).unwrap();
     let bytes = base.to_bytes();
-    assert!(bytes.starts_with(b"LICASH-BASE\x07"));
-    // The form before, of contracts proven with RISC Zero, is not read.
-    let mut sixth = bytes.clone();
-    sixth[b"LICASH-BASE".len()] = 6;
-    assert!(Base::from_bytes(&sixth).is_err());
-    assert_eq!(base.digest(), tagged_hash("licash/base/v7", &[&bytes]));
+    assert!(bytes.starts_with(b"LICASH-BASE\x08"));
+    // The form before, of notes in denominations, is refused by name.
+    let mut seventh = bytes.clone();
+    seventh[b"LICASH-BASE".len()] = 7;
+    let e = Base::from_bytes(&seventh).unwrap_err().to_string();
+    assert!(
+        e.contains("of notes in denominations: the release before value notes plays it"),
+        "{e}"
+    );
+    // A form of a later release is told so, and another tag is just not a Base.
+    let mut ninth = bytes.clone();
+    ninth[b"LICASH-BASE".len()] = 9;
+    let e = Base::from_bytes(&ninth).unwrap_err().to_string();
+    assert!(e.contains("of a later release"), "{e}");
+    let mut other = bytes.clone();
+    other[0] ^= 1;
+    let e = Base::from_bytes(&other).unwrap_err().to_string();
+    assert!(e.contains("native Base tag"), "{e}");
+    assert_eq!(base.digest(), tagged_hash("licash/base/v8", &[&bytes]));
     let restored = Base::from_bytes(&bytes).unwrap();
     assert_eq!(restored.parts().holder_wots, [9; 32]);
     assert_eq!(restored.parts().funded, [7; 32]);
@@ -248,7 +261,7 @@ fn a_base_commits_to_her_keys_her_funded_part_and_where_the_default_pays_her_res
     let mut longer = bytes.clone();
     longer.push(0);
     assert!(Base::from_bytes(&longer).is_err());
-    for tag in 3..6u8 {
+    for tag in 3..7u8 {
         let mut old = bytes.clone();
         old[11] = tag;
         assert!(Base::from_bytes(&old).is_err(), "tag {tag}");

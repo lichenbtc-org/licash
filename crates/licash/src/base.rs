@@ -19,10 +19,13 @@ use crate::{
     Error,
 };
 
-/// The Base's tag and digest domain: the seventh form of it (its recipe
-/// names the Groth16 setup its proofs verify under), the only one read,
-/// whose rules the statement judges by.
-const BASE_TAG: &[u8] = b"LICASH-BASE\x07";
+/// The Base's form: the eighth (its notes carry any amount, value notes),
+/// the only one read, whose rules the statement judges by. The seventh and
+/// before are of notes in denominations: refused by name, played by the
+/// release before value notes.
+const BASE_FORM: u8 = 8;
+/// The Base's tag and digest domain ([`BASE_FORM`] last).
+const BASE_TAG: &[u8] = b"LICASH-BASE\x08";
 pub const MAX_BASE_BYTES: usize = 128_000;
 const MAX_MONEY: u64 = 2_100_000_000_000_000;
 /// The one graph a Base can name: Lichen's hub-proves graph, its
@@ -471,8 +474,18 @@ impl Base {
             return Err(bad("native Base byte limit"));
         }
         let mut reader = Reader(bytes);
-        if reader.take(BASE_TAG.len())? != BASE_TAG {
-            return Err(bad("native Base tag"));
+        let tag = reader.take(BASE_TAG.len())?;
+        if tag != BASE_TAG {
+            let (name, form) = tag.split_at(BASE_TAG.len() - 1);
+            return Err(match (name == &BASE_TAG[..BASE_TAG.len() - 1], form[0]) {
+                (true, form) if form < BASE_FORM => bad(&format!(
+                    "a Base of form {form}, of notes in denominations: the release before value notes plays it until the contract closes"
+                )),
+                (true, form) if form > BASE_FORM => {
+                    bad(&format!("a Base of form {form}, of a later release: update"))
+                }
+                _ => bad("native Base tag"),
+            });
         }
         let nonce = reader.array()?;
         let claim_key = reader.array()?;
@@ -563,7 +576,7 @@ impl Base {
     }
 
     pub fn digest(&self) -> [u8; 32] {
-        crypto::tagged_hash("licash/base/v7", &[&self.to_bytes()])
+        crypto::tagged_hash("licash/base/v8", &[&self.to_bytes()])
     }
 
     /// What each party checks of agreed terms before it garbles or funds:
