@@ -975,6 +975,7 @@ impl Host {
                 w.lnurl_invoice(pay, amount_msat);
             "pay_quote" false (code: String, amount_msat: Option<u64>) =>
                 w.pay_quote(code, amount_msat);
+            "pay_all_quote" false (code: String) => w.pay_all_quote(code);
             "pay_offers" false (code: String, amount_msat: Option<u64>) =>
                 w.pay_offers(code, amount_msat);
             "choose_pay_offer" false (code: String, amount_msat: Option<u64>, provider: String) =>

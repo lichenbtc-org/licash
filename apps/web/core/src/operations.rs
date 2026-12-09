@@ -151,6 +151,21 @@ pub fn pay_quote(
     })
 }
 
+/// [`pay_quote`] of all the notes at the one hub the code names holding the
+/// most, whole sat of it, as [`licash_mobile::sendall::all`] solves: paid
+/// then as any amount is.
+pub fn pay_all_quote(wallet: &WebWallet, code: &str) -> Result<PayQuote, Failure> {
+    let code: PaymentCode = code.trim().parse().map_err(Failure::invalid)?;
+    let all = licash_mobile::sendall::all(wallet, &code)?;
+    Ok(PayQuote {
+        hub: all.hub,
+        amount_msat: all.amount.msat(),
+        fee_msat: all.fee.msat(),
+        trusted: true,
+        ..PayQuote::default()
+    })
+}
+
 pub async fn pay(
     wallet: &WebWallet,
     text: &str,
