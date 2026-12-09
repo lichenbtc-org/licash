@@ -224,7 +224,6 @@ pub struct Scan {
 pub struct Hub {
     url: String,
     fee_base_msat: u64,
-    fee_ppm: u64,
     fee_output_msat: u64,
     deposits: Option<Range>,
     silent: bool,
@@ -256,12 +255,21 @@ impl From<licash_api::Fee> for Rate {
     }
 }
 
+/// A hub's flat fee on notes: no part per million.
+impl From<licash_api::SpendFee> for Rate {
+    fn from(fee: licash_api::SpendFee) -> Self {
+        Self {
+            base_msat: fee.base.msat(),
+            ppm: 0,
+        }
+    }
+}
+
 impl Hub {
     pub fn of(url: String, info: &licash_api::Info, network: ChainProfile) -> Self {
         Self {
             url,
             fee_base_msat: info.fees.spend.base.msat(),
-            fee_ppm: info.fees.spend.ppm,
             fee_output_msat: info.fees.output_msat.msat(),
             deposits: info.deposits.as_ref().map(|d| Range { min: d.min, max: d.max }),
             silent: info.tweaks.is_some(),
@@ -631,7 +639,6 @@ mod tests {
         let hub = Hub {
             url: "hub".into(),
             fee_base_msat: 0,
-            fee_ppm: 0,
             fee_output_msat: 0,
             deposits: None,
             silent: false,
@@ -646,7 +653,6 @@ mod tests {
             &[
                 "url",
                 "fee_base_msat",
-                "fee_ppm",
                 "fee_output_msat",
                 "deposits",
                 "silent",

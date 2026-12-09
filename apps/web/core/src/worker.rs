@@ -46,8 +46,7 @@ const WALLET: &str = "/licash/wallet.sqlite";
 const POOL_FILES: usize = 64;
 const SETTINGS: &str = "/licash/web.sqlite";
 /// The settings kept beside the wallet: whether its words are yet to be
-/// shown (`"1"`, only a wallet made here has it), and the most it pays to
-/// renew notes, in parts per million.
+/// shown (`"1"`, only a wallet made here has it).
 const WORDS_DUE: &str = "words_due";
 /// Whether the person is to be asked to write down the block the wallet began
 /// looking from, which a wallet made here learns after its words were shown
@@ -62,7 +61,6 @@ const WORDS_DUE: &str = "words_due";
 ///   are shown again;
 /// - cleared: the row is gone, as absent.
 const BIRTHDAY_DUE: &str = "birthday_due";
-const RENEW_PPM: &str = "renew_ppm";
 /// The block server of filters, as Android's `cdn`: "" for none, else a URL;
 /// none kept for the default.
 const CDN: &str = "cdn";
@@ -295,11 +293,6 @@ impl Worker {
             self.words_due = due.as_deref() == Some("1");
             let note = metadata::setting(SETTINGS, BIRTHDAY_DUE).ok().flatten();
             self.birthday_note = metadata::Note::of(note.as_deref());
-            // The renew limit kept for this wallet; the wallet's own until set.
-            let renew = metadata::setting(SETTINGS, RENEW_PPM).ok().flatten();
-            if let (Some(ppm), Some(wallet)) = (renew.and_then(|p| p.parse().ok()), &self.wallet) {
-                wallet.set_renew_limit(ppm);
-            }
         }
         // A page reloaded resumes an opening from its last step.
         #[cfg(feature = "vaults")]
@@ -1477,20 +1470,6 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let tip = WORKER.with_borrow(Worker::known_tip);
             fees::approve(w()?.as_ref(), Path::new(WALLET), tip, &hub, charged)?
         };
-        "optimization_quote" false (hub: String) => {
-            let tip = WORKER.with_borrow(Worker::known_tip);
-            fees::optimization_quote(w()?.as_ref(), Path::new(WALLET), tip, &hub)?
-        };
-        "optimize_notes" true (hub: String, max_fee_msat: u64) => {
-            let tip = WORKER.with_borrow(Worker::known_tip);
-            fees::optimize_notes(w()?.as_ref(), Path::new(WALLET), tip, &hub, max_fee_msat).await?
-        };
-        "renew_limit" false () => w()?.renew_limit();
-        "set_renew_limit" false (ppm: u32) => {
-            let wallet = w()?;
-            keep(RENEW_PPM, Some(&ppm.to_string()))?;
-            wallet.set_renew_limit(ppm);
-        };
         "logs" false () => weblog::LOG.recent();
         "export_logs" false () => export_logs();
         "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &[]).await;
@@ -1730,13 +1709,13 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "take_bearer" true (text: String, trust: bool) => {
             let wallet = w()?;
             let taken = bearers::take(wallet.as_ref(), &text, trust).await.map_err(Failure::from)?;
-            let _ = wallet.unlink().await;
+            let _ = wallet.refresh().await;
             taken
         };
         "recover_bearer" true (id: String) => {
             let wallet = w()?;
             let taken = bearers::recover(wallet.as_ref(), &id).await.map_err(Failure::from)?;
-            let _ = wallet.unlink().await;
+            let _ = wallet.refresh().await;
             taken
         };
         "bearers" false () => bearers::list(w()?.as_ref()).map_err(Failure::from)?;

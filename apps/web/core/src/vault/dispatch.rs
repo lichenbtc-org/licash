@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use licash_contracts::holder;
 use licash_mobile::{
-    contract_cap_at_least, contract_fee, contract_fit, contract_fundable, contract_max_cap,
-    contract_price, contract_room, contracts::PaidContractQuote, recoveries::DisputeTrial,
-    ContractRange, ContractTerms,
+    contract_cap_at_least, contract_fee, contract_fit, contract_max_cap, contract_price,
+    contract_room, contracts::PaidContractQuote, recoveries::DisputeTrial, ContractRange,
+    ContractTerms,
 };
 use licash_wallet::{Transport, Wallet};
 use serde::{de::DeserializeOwned, Deserialize};
@@ -183,34 +183,18 @@ where
             answer(contract_max_cap(range, coin), false)
         }
         "contract_fit" => {
-            let (range, blocks, coin, least_cap, inbound, dust, denominations, notes) = args!(
+            let (range, blocks, coin, least_cap, inbound, dust) = args!(
                 range: ContractRange,
                 blocks: u32,
                 coin: u64,
                 least_cap: u64,
                 inbound: u64,
-                dust: u64,
-                denominations: Vec<u64>,
-                notes: u32
+                dust: u64
             );
             answer(
-                contract_fit(
-                    range,
-                    blocks,
-                    coin,
-                    least_cap,
-                    inbound,
-                    dust,
-                    denominations,
-                    notes,
-                ),
+                contract_fit(range, blocks, coin, least_cap, inbound, dust),
                 false,
             )
-        }
-        "contract_fundable" => {
-            let (denominations, notes, wanted) =
-                args!(denominations: Vec<u64>, notes: u32, wanted: u64);
-            answer(contract_fundable(denominations, notes, wanted), false)
         }
         "open_contract" => {
             // `storage_risk_accepted` is read where the gates are ([`crate::vault::call`]).
@@ -578,15 +562,6 @@ mod tests {
         .await;
         let expected = contract_price(serde_json::from_value(range()).unwrap(), 4096, 26000, 0);
         assert_eq!(price.unwrap(), (json!(expected), false));
-        let fit = ask(
-            "contract_fundable",
-            json!({"denominations": [1, 2, 4], "notes": 3, "wanted": 6}),
-        )
-        .await;
-        assert_eq!(
-            fit.unwrap(),
-            (json!(contract_fundable(vec![1, 2, 4], 3, 6)), false)
-        );
         // What changes a contract, of none: refused, not made up.
         let error = ask("close_contract", json!({"id": "00".repeat(32)})).await;
         assert!(error.is_err());

@@ -1,9 +1,7 @@
-//! What the hubs charge, against what the wallet agreed to pay them, and the
-//! note optimization at those fees: the Android core's `fees_raised`,
-//! `approve_fees`, `optimization_quote` and `optimize_notes`
-//! (`apps/mobile/core/src/wallet/fees.rs` and `shaping.rs`), here over the
-//! SDK wallet and, for what the vaults agreed, the holder in the wallet's
-//! file.
+//! What the hubs charge, against what the wallet agreed to pay them: the
+//! Android core's `fees_raised` and `approve_fees`
+//! (`apps/mobile/core/src/wallet/fees.rs`), here over the SDK wallet and, for
+//! what the vaults agreed, the holder in the wallet's file.
 //!
 //! The ceilings a hub is held to come from the wallet's vaults
 //! ([`licash_contracts::holder::fees::agree`]): a build without vaults has
@@ -12,7 +10,7 @@
 
 use std::path::Path;
 
-use licash_mobile::{Fees, FeesRaised, NoteOptimization, Rate};
+use licash_mobile::{Fees, FeesRaised, Rate};
 use licash_wallet::{Msat, Transport, Wallet};
 
 use crate::views::Failure;
@@ -82,63 +80,11 @@ fn approved<T: Transport>(
     ))
 }
 
-/// A possible optimization at `hub`, as it last advertised its fees: no
-/// work started.
-pub fn optimization_quote<T: Transport>(
-    wallet: &Wallet<T>,
-    file: &Path,
-    tip: Option<u32>,
-    hub: &str,
-) -> Result<Option<NoteOptimization>, Failure> {
-    agree(wallet, file, tip);
-    Ok(wallet
-        .optimization_quote(hub)?
-        .map(|quote| optimization(quote, None)))
-}
-
-/// Optimize the notes at `hub` for at most `max_fee_msat`. None if no
-/// improvement is available or another optimization is pending.
-pub async fn optimize_notes<T: Transport>(
-    wallet: &Wallet<T>,
-    file: &Path,
-    tip: Option<u32>,
-    hub: &str,
-    max_fee_msat: u64,
-) -> Result<Option<NoteOptimization>, Failure> {
-    agree(wallet, file, tip);
-    let done = wallet
-        .optimize_notes(hub, Msat::from_msat(max_fee_msat))
-        .await?;
-    Ok(done.map(|done| optimization(done.quote, Some(done.id))))
-}
-
-/// Hold each hub to what the wallet's vaults agreed before its fees are
-/// judged, as the Android core does as it works the notes. Vaults that
-/// cannot be read hold every hub to no fee: a refusal then, not a failure
-/// here.
-#[cfg(feature = "vaults")]
-fn agree<T: Transport>(wallet: &Wallet<T>, file: &Path, tip: Option<u32>) {
-    let _ = licash_contracts::holder::fees::agree(wallet, file, tip);
-}
-
-#[cfg(not(feature = "vaults"))]
-fn agree<T: Transport>(_: &Wallet<T>, _: &Path, _: Option<u32>) {}
-
-fn optimization(quote: licash_wallet::OptimizationQuote, id: Option<String>) -> NoteOptimization {
-    NoteOptimization {
-        id,
-        hub: quote.hub,
-        value_msat: quote.value.msat(),
-        fee_msat: quote.fee.msat(),
-        notes_before: quote.notes_before as u64,
-        notes_after: quote.notes_after as u64,
-    }
-}
-
 fn shown(fees: &licash_api::Fees) -> Fees {
-    let rate = |fee: licash_api::Fee| Rate {
+    // A hub's fees on notes are flat: no part per million.
+    let rate = |fee: licash_api::SpendFee| Rate {
         base_msat: fee.base.msat(),
-        ppm: fee.ppm,
+        ppm: 0,
     };
     Fees {
         spend: rate(fees.spend),
@@ -148,10 +94,9 @@ fn shown(fees: &licash_api::Fees) -> Fees {
     }
 }
 
-fn fee(rate: Rate) -> licash_api::Fee {
-    licash_api::Fee {
+fn fee(rate: Rate) -> licash_api::SpendFee {
+    licash_api::SpendFee {
         base: Msat::from_msat(rate.base_msat),
-        ppm: rate.ppm,
     }
 }
 
@@ -190,14 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_unknown_has_no_optimization_to_quote() {
-        let dir = tempfile::tempdir().unwrap();
-        let wallet = wallet(&dir);
-        let file = dir.path().join("wallet.sqlite");
-        assert!(optimization_quote(&wallet, &file, None, "https://hub.test").is_err());
-    }
-
-    #[test]
     fn the_records_serialize_as_the_desktop_host_answers_them() {
         let charged = shown(&licash_api::Fees::default());
         let raised = FeesRaised {
@@ -213,21 +150,6 @@ mod tests {
                 "charged": {"spend": rate, "lock": rate, "refund": rate, "output_msat": 0},
                 "agreed": {"spend": rate, "lock": rate, "refund": rate, "output_msat": 0},
             })
-        );
-        let quote = optimization(
-            licash_wallet::OptimizationQuote {
-                hub: "https://hub.test".into(),
-                value: Msat::from_msat(5_000),
-                fee: Msat::from_msat(7),
-                notes_before: 4,
-                notes_after: 2,
-            },
-            None,
-        );
-        assert_eq!(
-            serde_json::to_value(quote).unwrap(),
-            json!({"id": null, "hub": "https://hub.test", "value_msat": 5000,
-                   "fee_msat": 7, "notes_before": 4, "notes_after": 2})
         );
     }
 }
