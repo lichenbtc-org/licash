@@ -260,7 +260,7 @@ which claims them with its own:
    bridge, its operator stops `run` and runs `licash-bridge export KEY
    --out FILE` with KEY the operator wallet's key there (`licash-wallet
    bridge show` names it), then `licash-wallet bridge import FILE`.
-2. The export freezes the bridge first: it pays, receives and unlinks
+2. The export freezes the bridge first: it pays and receives
    nothing from then on, and refuses to export only while a payment is
    being sent, before its lock is made. Each note is sealed to the
    wallet's key with its hold key; the export holds no seed.

@@ -132,7 +132,7 @@ async fn provider_over(
     if stock > 0 {
         let stock = mint::pay(
             hub,
-            (&dir.join("seed"), 6),
+            &dir.join("seed"),
             HUB,
             &wallet.address(),
             Msat::sats(stock),
@@ -186,11 +186,13 @@ impl Net {
     async fn stocked(config: Config, stock: u64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, 6).unwrap();
+        Hub::init(&seed, &db).unwrap();
         // 1 sat on a payment in notes.
         let policy = Policy {
             timing: TIMING,
-            spend: fee(1),
+            spend: licash_api::SpendFee {
+                base: Msat::sats(1),
+            },
             ..Policy::default()
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -353,7 +355,7 @@ impl Net {
         if amount > 0 {
             let paid = mint::pay(
                 &self.hub,
-                (&self.seed, 6),
+                &self.seed,
                 HUB,
                 &wallet.address(),
                 Msat::sats(amount),
