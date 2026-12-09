@@ -509,8 +509,6 @@ pub fn inspection<T: Transport>(
         hub_reserve: info.hub_reserve,
         claim_limit: info.claim_limit,
         note_limit: info.note_limit,
-        denominations: info.denominations,
-        denominations_msat: info.denominations_msat,
         keyset: info.keyset,
         graph_version: info.graph_version,
         program: info.program,
@@ -620,14 +618,12 @@ async fn quoted<T: Transport>(
         min_blocks: range.min_blocks.max(least),
         ..range
     };
-    let (denominations, funded_notes) = holder::funding_notes(&offer.quote);
     // The coin that would pay one: the smallest a contract takes whole.
     let coin = holder::smallest_fit(
         spare,
         &holder::Pricing::of(&terms),
         blocks,
         offer.quote.graph.dust,
-        (&denominations, funded_notes),
         range.min_cap,
         0,
     )
@@ -654,8 +650,6 @@ async fn quoted<T: Transport>(
         suggested_cap: u64::from(suggested_cap),
         suggested_blocks: suggested_blocks.max(shown.min_blocks),
         dust: offer.quote.graph.dust,
-        denominations,
-        funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
         exit_blocks: holder::windows(&offer).exit_blocks(),
         costly: costly_coins(&range, suggested_blocks, &coins),
     }))
@@ -937,17 +931,13 @@ fn suggested(range: &licash_api::ContractRange, coin: Option<u64>) -> (u32, u32)
 
 /// The contract within `range` over `blocks` that a coin of `coin` sat
 /// pays for and funds the rest of whole, asking no inbound ([`holder::fit`]),
-/// before its hub is asked: its keyset is not known until then, so notes
-/// of every power of two, as the hubs' are, and the dust of a taproot
-/// output.
+/// before its hub is asked, and the dust of a taproot output.
 fn absorbing(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> Option<holder::Fit> {
-    let wide: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
     holder::fit(
         &holder::Pricing { range, lends: None },
         blocks,
         coin,
         330,
-        (&wide, 32),
         range.min_cap,
         0,
     )
@@ -2118,10 +2108,8 @@ mod tests {
     #[test]
     fn a_contract_chosen_is_of_her_part_its_coin_takes_whole() {
         let range = crate::ContractRange::from(range());
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
-        let with = |coin, least, inbound| {
-            crate::contract_fit(range, 26_280, coin, least, inbound, 330, wide.clone(), 32)
-        };
+        let with =
+            |coin, least, inbound| crate::contract_fit(range, 26_280, coin, least, inbound, 330);
         let fit = |coin, least| with(coin, least, 0);
         let pays = |cap, funded: u64| funded + crate::contract_price(range, cap, 26_280, funded);
         // A coin of 70 k sat takes the least, 131 071 sat, all but the
@@ -2148,17 +2136,6 @@ mod tests {
         // Too small a coin for the least, or beyond the largest contract.
         assert_eq!(fit(23_000, 131_071), None);
         assert_eq!(fit(1_000_000_000, 131_071), None);
-        // A hub of notes 2 048 at most: 32 of them at most.
-        let twos: Vec<u64> = (0..12).map(|i| 1 << i).collect();
-        assert_eq!(crate::contract_fundable(twos.clone(), 32, 65_535), 64_512);
-        if let Some(rounded) =
-            crate::contract_fit(range, 26_280, 100_000, 131_071, 0, 330, twos.clone(), 32)
-        {
-            assert_eq!(
-                crate::contract_fundable(twos, 32, rounded.funded),
-                rounded.funded
-            );
-        }
     }
 
     #[test]

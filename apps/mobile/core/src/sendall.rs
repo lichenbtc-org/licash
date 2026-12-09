@@ -73,7 +73,7 @@ fn fit<T: Transport>(
         .into_iter()
         .find(|(url, _)| url == hub)
         .ok_or_else(|| LicashError::invalid(format!("no hub trusted is {hub}")))?;
-    let most = wallet.code_spending(&info).at_most(held);
+    let most = wallet.code_spending(&info).due(2);
     let sats = |n: u64| Msat::from_sat(n).unwrap_or(Msat::ZERO);
     let mut amount = sats(held.saturating_sub(most).sat_floor());
     let mut best: Option<(Msat, Msat)> = None;

@@ -59,7 +59,6 @@ mod recoveries;
 mod refunds;
 mod safety;
 pub mod samples;
-mod shaping;
 pub mod stats;
 mod vias;
 
@@ -73,7 +72,7 @@ pub use contacts::Contact;
 pub use devices::{FrozenHub, HubExport};
 pub use recoveries::DisputeTrial;
 pub use samples::BalanceSample;
-pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Unlink, Way};
+pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Way};
 
 /// The tweaks of the next blocks to look in for payments on Bitcoin,
 /// fetched ahead of a scan ([`Wallet::tweaks`]).
@@ -221,21 +220,6 @@ impl Wallet {
     /// from them looks from there.
     pub fn birthday(&self) -> Option<u32> {
         Some(self.kept().birthday).filter(|b| *b > 0)
-    }
-
-    /// Renew notes a hub no longer unlinks since it restarted, paying them
-    /// to the wallet itself, only if its fee on them is at most `ppm` parts
-    /// per million of their value, or the hub charges at most 1 sat base,
-    /// `ppm` millionths and 0.1 sat per output. Contract ceilings take
-    /// precedence. 0 renews them only for free. 1000 until set, for as long
-    /// as the wallet is open.
-    pub fn set_renew_limit(&self, ppm: u32) {
-        self.wallet.set_renew_limit(ppm);
-    }
-
-    /// The most it pays to renew notes ([`Wallet::set_renew_limit`]).
-    pub fn renew_limit(&self) -> u32 {
-        self.wallet.renew_limit()
     }
 }
 
@@ -865,7 +849,7 @@ impl Wallet {
         crate::holdings::visited(&self.wallet)
     }
 
-    /// How many notes of each denomination it can pay with, at each hub.
+    /// The notes it can pay with, at each hub.
     pub fn notes(&self) -> Result<Vec<Notes>, LicashError> {
         crate::holdings::notes(&self.wallet)
     }
@@ -1005,8 +989,8 @@ impl Wallet {
 
     /// [`Wallet::pay`], answered once its hub released the payment, kept
     /// there for the payee if [`Paid::kept`]: one it does not keep is sent
-    /// to the payee's mailbox, and its change unlinked, right after, in
-    /// the background. Neither delivered nor to hand over then, on its way
+    /// to the payee's mailbox, and what its hub knows refreshed, right after,
+    /// in the background. Neither delivered nor to hand over then, on its way
     /// to the mailbox: sent there again later ([`Wallet::resume`]) if no
     /// relay took it. Payments wait for it, as for a payment under way.
     pub fn pay_now(
@@ -1025,18 +1009,18 @@ impl Wallet {
                 let _delivering = self.delivering();
                 let started = Instant::now();
                 self.deliver();
-                self.unlink();
-                tracing::info!(took = ?started.elapsed(), "after paying, mailed what was due and unlinked");
+                self.refresh();
+                tracing::info!(took = ?started.elapsed(), "after paying, mailed what was due and refreshed");
             });
         if let Err(e) = after {
-            // Sent and unlinked on the next resume.
+            // Sent and refreshed on the next resume.
             tracing::warn!(%e, "after paying");
         }
         Ok(paid)
     }
 
     /// [`Wallet::collect`], answered once the payments are taken: their
-    /// notes unlinked right after, in the background, as after
+    /// notes refreshed right after, in the background, as after
     /// [`Wallet::pay_now`]. Payments wait for it, as for a payment under
     /// way.
     pub fn collect_now(self: Arc<Self>) -> Result<Vec<Activity>, LicashError> {
@@ -1050,11 +1034,11 @@ impl Wallet {
                 .spawn(move || {
                     let _delivering = self.delivering();
                     let started = Instant::now();
-                    self.unlink();
-                    tracing::info!(took = ?started.elapsed(), "after receiving, unlinked");
+                    self.refresh();
+                    tracing::info!(took = ?started.elapsed(), "after receiving, refreshed");
                 });
             if let Err(e) = after {
-                // Unlinked on the next resume.
+                // Refreshed on the next resume.
                 tracing::warn!(%e, "after receiving");
             }
         }
@@ -1114,7 +1098,7 @@ impl Wallet {
     }
 
     /// The payments the wallet's hubs keep for it, and those in its
-    /// mailbox, taken, each once, their notes still linked. Its hubs
+    /// mailbox, taken, each once, their notes as issued. Its hubs
     /// naming no relays, only those they keep.
     fn collecting(&self) -> Result<Vec<Activity>, LicashError> {
         let unavailable =
@@ -1168,7 +1152,7 @@ impl Wallet {
 
     /// [`Wallet::pay`], answered once its hub released the payment, kept
     /// there for the payee if it does: one it does not keep mailed to the
-    /// payee's mailbox and its change unlinked `now`, else neither, left
+    /// payee's mailbox and what its hub knows refreshed `now`, else neither, left
     /// to [`Wallet::deliver`] after.
     fn paying(
         &self,
@@ -1207,10 +1191,9 @@ impl Wallet {
         // Not kept at its hub: to the payee's mailbox at once if `now`.
         let mailed = (now && mailbox && !kept).then(|| self.deliver_now(&paid.paid.id));
         if now {
-            // Its change, linked to it until then.
-            let unlinking = Instant::now();
-            self.unlink();
-            tracing::info!(took = ?unlinking.elapsed(), "unlinked after paying");
+            let refreshing = Instant::now();
+            self.refresh();
+            tracing::info!(took = ?refreshing.elapsed(), "refreshed after paying");
         }
         // No mailbox to reach, or not reached: to hand over, whether its
         // hub keeps it or not.
@@ -1291,7 +1274,7 @@ impl Wallet {
             }
             received => received?,
         };
-        self.unlink();
+        self.refresh();
         let note = self.wallet.payment_note(&received.id)?;
         Ok(received_activity(&received, note.as_ref()))
     }
@@ -1330,7 +1313,7 @@ impl Wallet {
         let _timed = crate::log::timed("take_bearer");
         let _delivering = self.delivering();
         let taken = self.operation(bearers::take(&self.wallet, &text, trust))?;
-        self.unlink();
+        self.refresh();
         Ok(taken)
     }
 
@@ -1340,7 +1323,7 @@ impl Wallet {
         let _timed = crate::log::timed("recover_bearer");
         let _delivering = self.delivering();
         let taken = self.operation(bearers::recover(&self.wallet, &id))?;
-        self.unlink();
+        self.refresh();
         Ok(taken)
     }
 
@@ -1372,7 +1355,7 @@ impl Wallet {
         let _timed = crate::log::timed("collect");
         let received = self.collecting()?;
         if !received.is_empty() {
-            self.unlink();
+            self.refresh();
         }
         Ok(received)
     }
@@ -1421,7 +1404,7 @@ impl Wallet {
         for (id, reason) in &resumed.pending {
             tracing::info!(%id, %reason, "still pending");
         }
-        self.unlink();
+        self.refresh();
         self.deliver();
         // Not under it: payments need not wait for the hubs asked.
         drop(delivering);
@@ -2114,7 +2097,7 @@ impl Wallet {
                 .iter()
                 .find(|b| b.hub == url)
                 .map_or(Msat::ZERO, |b| b.available);
-            let needed = amount.saturating_add(self.wallet.code_spending(&info).at_most(amount));
+            let needed = amount.saturating_add(self.wallet.code_spending(&info).due(2));
             if most.is_none_or(|(_, a)| available > a) {
                 most = Some((needed, available));
             }
@@ -2128,10 +2111,11 @@ impl Wallet {
         }
     }
 
-    /// Unlink what can be: what is left stays linked until the next try.
-    fn unlink(&self) {
-        if let Err(e) = self.runtime.block_on(self.wallet.unlink()) {
-            tracing::warn!(%e, "some notes stay linked for now");
+    /// Refresh what can be: the notes their hub knows the amounts of stay
+    /// as they are until the next try.
+    fn refresh(&self) {
+        if let Err(e) = self.runtime.block_on(self.wallet.refresh()) {
+            tracing::warn!(%e, "some notes stay known to their hub for now");
         }
     }
 
@@ -2202,7 +2186,6 @@ fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile)
     Hub {
         url: url.to_owned(),
         fee_base_msat: info.fees.spend.base.msat(),
-        fee_ppm: info.fees.spend.ppm,
         fee_output_msat: info.fees.output_msat.msat(),
         deposits: info.deposits.as_ref().map(|d| Range {
             min: d.min,
@@ -2210,8 +2193,8 @@ fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile)
         }),
         silent: info.tweaks.is_some(),
         mailbox: !info.mailbox_relays(network).is_empty(),
-        lock_fee: rate(info.fees.lock),
-        refund_fee: rate(info.fees.refund),
+        lock_fee: flat(info.fees.lock),
+        refund_fee: flat(info.fees.refund),
         deposit_fee: info.deposits.as_ref().map(|d| rate(d.fee)),
         contracts: info.contracts.map(contract_terms),
     }
@@ -2238,6 +2221,14 @@ fn rate(fee: licash_api::Fee) -> Rate {
     Rate {
         base_msat: fee.base.msat(),
         ppm: fee.ppm,
+    }
+}
+
+/// A hub's flat fee on notes.
+fn flat(fee: licash_api::SpendFee) -> Rate {
+    Rate {
+        base_msat: fee.base.msat(),
+        ppm: 0,
     }
 }
 

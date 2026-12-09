@@ -11,12 +11,12 @@ use std::collections::{HashMap, HashSet};
 use bitcoin::{OutPoint, Txid};
 use licash_wallet::{
     Bearer, BearerState, CodeActivity, DepositState, Msat, PartTo, PaymentCode, PaymentNote,
-    PayoutProgress, PayoutState, Swap, SwapState, Transport, Unlinking,
+    PayoutProgress, PayoutState, Swap, SwapState, Transport,
 };
 
 use crate::{
-    onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, Linking,
-    LockStep, NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State, BEARER_MEMO,
+    onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, LockStep,
+    NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State, BEARER_MEMO,
     BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO, MOVE_REFUND_MEMO,
 };
 
@@ -67,10 +67,11 @@ pub fn history<T: Transport>(
     let mut history = Vec::new();
     let me = wallet.address();
     let notes = wallet.payment_notes()?;
-    // A payment to itself that pays no amount (an optimization) or renews
-    // notes is a line of notes kept in shape, told apart from the rest by
-    // its payee: the apps show them in advanced mode only. One that pays an
-    // amount to itself was asked for: it is shown as paid to oneself.
+    // A payment to itself that pays no amount of its own accord (a refresh of
+    // the notes its hub knew the amounts of, a reshaping) is a line of notes
+    // kept private, told apart from the rest by its payee: the apps show them
+    // in advanced mode only. One that pays an amount to itself was asked for:
+    // it is shown as paid to oneself.
     // A bearer note is the line of the payment that made it; the payment
     // that swept one into the wallet is a receipt, marked as one.
     let bearers = wallet.bearers()?;
@@ -87,7 +88,7 @@ pub fn history<T: Transport>(
         let to_self = sent.payee == me;
         let kind = match bearer {
             Some(_) => Kind::Bearer,
-            None if to_self && (sent.renewal || sent.is_optimization(&me)) => Kind::Optimized,
+            None if to_self && sent.maintenance => Kind::Refreshed,
             None if to_self => Kind::SentToSelf,
             None => Kind::Sent,
         };
@@ -273,7 +274,7 @@ pub fn notes_of<T: Transport>(
         | Kind::Received
         | Kind::Funded
         | Kind::Lightning
-        | Kind::Optimized
+        | Kind::Refreshed
         | Kind::SentToSelf
         | Kind::Bearer => vec![id.clone()],
         Kind::Moved => {
@@ -315,7 +316,6 @@ pub fn notes_of<T: Transport>(
                     to,
                     hub: hub.clone(),
                     amount_msat: part.amount.msat(),
-                    notes_msat: part.notes.iter().map(|n| n.msat()).collect(),
                 });
             }
         }
@@ -330,11 +330,7 @@ pub fn notes_of<T: Transport>(
         .collect();
     let line = |n: licash_wallet::NoteRecord| NoteLine {
         made_by_itself: itself.contains(&n.made_by),
-        linking: match n.unlinked {
-            Unlinking::Unlinked => Linking::Unlinked,
-            Unlinking::StaysLinked => Linking::StaysLinked,
-            _ => Linking::Linked,
-        },
+        known_to_hub: n.known_to_hub,
         id: n.id,
         hub: n.hub,
         amount_msat: n.amount.msat(),
@@ -361,7 +357,7 @@ pub fn details<T: Transport>(
 ) -> Result<Details, LicashError> {
     let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
     match kind {
-        Kind::Sent | Kind::Optimized | Kind::SentToSelf | Kind::Bearer => {
+        Kind::Sent | Kind::Refreshed | Kind::SentToSelf | Kind::Bearer => {
             let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
             let hub = sent.ok_or_else(unknown)?.hub;
             Ok(Details::Notes { hub })
