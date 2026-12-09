@@ -2215,6 +2215,8 @@ mod tests {
                 // No program is trusted there yet, so its hub quotes no
                 // graph of its own: of the one the signets quote.
                 quote.graph.id = licash::recovery::PI1_ALONE_FROM;
+                // Of a hub locking twice her reserve, as hers is afforded.
+                quote.graph.reserve_hub = 2 * crate::hub::terms::RESERVE_ALICE;
             }
             let offer = Offer {
                 bounds: timing.bounds(&quote),
@@ -2314,6 +2316,7 @@ mod tests {
                     // As its hub will quote it, once a program is trusted
                     // there: of the graph the signets quote.
                     quote.graph.id = licash::recovery::PI1_ALONE_FROM;
+                    quote.graph.reserve_hub = 2 * crate::hub::terms::RESERVE_ALICE;
                 }
                 quote.check(profile).unwrap();
                 let offer = Offer {
