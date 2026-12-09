@@ -480,8 +480,8 @@ internal fun status(ui: Ui, developer: Boolean): Pair<String, String?> {
 }
 
 /**
- * For those testing the app: the balance's notes, the log, what renewing
- * notes may cost, the light client's settings, and deleting the wallet.
+ * For those testing the app: the balance's notes, the log,
+ * the light client's settings, and deleting the wallet.
  */
 @Composable
 private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {

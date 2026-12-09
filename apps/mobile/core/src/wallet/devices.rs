@@ -3,7 +3,7 @@
 //! recoveries to claim should the hub stop cooperating: the phone needs
 //! no contract of its own there ([`licash_wallet::Wallet::export_hub`]).
 //! The hub is frozen on the phone meanwhile: it spends nothing there and
-//! unlinks nothing, and still receives. The other direction, notes
+//! refreshes nothing, and still receives. The other direction, notes
 //! another wallet exported to this one, is imported as a bridge's are
 //! ([`Wallet::import_notes`]).
 //!
