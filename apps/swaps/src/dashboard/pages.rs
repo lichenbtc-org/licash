@@ -39,16 +39,17 @@ struct Stock<'a> {
     /// What the swaps taken and not locked yet will lock there.
     reserved: i64,
     notes: usize,
-    unlinked: usize,
+    /// Of those, the notes their hub knows the amount of.
+    known: usize,
 }
 
 impl Stock<'_> {
     /// The most the provider can lock there now: what it holds, less what
     /// is reserved and the hub's fee, as it quotes it.
     fn free(&self) -> i64 {
+        // A lock's pay branch, to the payee and back to the provider.
         let fee = self.hub.info.as_ref().map_or(0, |i| {
-            let held = Msat::from_msat(self.held.max(0) as u64);
-            i64::try_from(i.fees.locking().at_most(held).msat()).unwrap_or(i64::MAX)
+            i64::try_from(i.fees.locking().due(2).msat()).unwrap_or(i64::MAX)
         });
         (self.held - self.reserved).saturating_sub(fee).max(0)
     }
@@ -79,10 +80,10 @@ impl<'a> Now<'a> {
                     .sum();
                 Stock {
                     hub,
-                    held: held.iter().map(|n| n.denom).sum(),
+                    held: held.iter().map(|n| n.amount).sum(),
                     reserved,
                     notes: held.len(),
-                    unlinked: held.iter().filter(|n| n.unlinked).count(),
+                    known: held.iter().filter(|n| n.known).count(),
                 }
             })
             .collect();
@@ -436,19 +437,19 @@ fn liquidity(state: &Now) -> Page {
         Unit::Sat,
         format!("{coins} coins unspent"),
     );
-    let (notes, unlinked) = (
+    let (notes, known) = (
         state.stock.iter().map(|s| s.notes).sum::<usize>(),
-        state.stock.iter().map(|s| s.unlinked).sum::<usize>(),
+        state.stock.iter().map(|s| s.known).sum::<usize>(),
     );
-    let unlinked = match notes {
-        0 => now_card("Unlinked", Some(0), Unit::Count, "no notes held"),
+    let known = match notes {
+        0 => now_card("Known to hubs", Some(0), Unit::Count, "no notes held"),
         n => now_card(
-            "Unlinked",
-            Some(unlinked as i64),
+            "Known to hubs",
+            Some(known as i64),
             Unit::Count,
             format!(
-                "{:.0}% of the {} notes held",
-                100.0 * unlinked as f64 / n as f64,
+                "{:.0}% of the {} notes held: refreshed to hide their amounts",
+                100.0 * known as f64 / n as f64,
                 grouped(n as i64)
             ),
         ),
@@ -471,7 +472,7 @@ fn liquidity(state: &Now) -> Page {
                     format!("to lock at {swapping} hubs"),
                 ),
                 on_chain,
-                unlinked,
+                known,
             ])],
             vec![
                 Panel::chart("Notes held", "stock", Measure::Level),

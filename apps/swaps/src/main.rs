@@ -896,13 +896,6 @@ enum Command {
         #[arg(long, env = "LICASH_SWAPS_STEP", default_value_t = 10,
               value_parser = clap::value_parser!(u64).range(1..))]
         step: u64,
-        /// Renew notes a hub no longer unlinks since it restarted, paying
-        /// them to the provider itself, only if its fee on them is at most
-        /// this many parts per million of their value, or its spending
-        /// schedule is at most 1 sat base, this rate and 0.1 sat per
-        /// output. Contract ceilings take precedence. 0 means free only.
-        #[arg(long, env = "LICASH_SWAPS_RENEW_PPM", default_value_t = licash_wallet::RENEW_PPM)]
-        renew_ppm: u32,
         /// Reach hubs, and Nostr relays, through this proxy, such as
         /// socks5h://127.0.0.1:9050 for Tor's (relays through SOCKS only).
         #[arg(long, env = "LICASH_SWAPS_PROXY")]
@@ -1057,7 +1050,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             trusted_proxies,
             terms,
             step,
-            renew_ppm,
             proxy,
             tor,
             onion,
@@ -1098,7 +1090,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 _ => Http::new(proxy.as_deref())?,
             };
             let provider = open(&data, transport, config)?;
-            provider.wallet().set_renew_limit(renew_ppm);
             let provider = match &source {
                 Some(source) => {
                     runtime.block_on(chain.watch(provider.wallet(), Some(source)))?;
@@ -1894,18 +1885,5 @@ mod tests {
         assert_eq!(provider.intake(), Some(Default::default()));
         let refused = contracts(&[]).keeper(&provider, None, dir.path());
         assert!(refused.is_err());
-    }
-
-    #[test]
-    fn renewals_default_to_1000_parts_per_million_unless_set() {
-        let renew = |args: &[&str]| {
-            let cli = Cli::try_parse_from([&["licash-swaps", "run"], args].concat()).unwrap();
-            match cli.command {
-                Command::Run { renew_ppm, .. } => renew_ppm,
-                _ => unreachable!("run"),
-            }
-        };
-        assert_eq!(renew(&[]), 1_000);
-        assert_eq!(renew(&["--renew-ppm", "0"]), 0);
     }
 }

@@ -638,8 +638,10 @@ pub async fn step<T: Transport + 'static>(provider: Arc<Provider<T>>, every: Dur
         }
         // Shared by standalone and hub-embedded providers. Maintenance
         // never prevents pending swaps from being advanced next round.
-        if let Err(e) = provider.wallet().maintain_notes().await {
-            tracing::info!("note maintenance deferred: {e}");
+        // The notes its hubs know the amounts of (swaps paid in public) are
+        // paid to itself, to hide them.
+        if let Err(e) = provider.wallet().refresh().await {
+            tracing::info!("refreshing the notes deferred: {e}");
         }
         match provider.check_stock() {
             Ok(short) => {
