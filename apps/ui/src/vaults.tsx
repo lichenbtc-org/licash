@@ -36,11 +36,16 @@ import {
   SETUP_STEPS,
   atBlock,
   balanceHub,
+  blockDay,
   blockSeconds,
   carriedOn,
   blocksSpan,
+  CASH_OUT_WHEN,
   checkInHours,
+  CLOSE_WHEN,
   closeFailure,
+  closeGets,
+  closeMeans,
   cover,
   costOf,
   OUTPUT_MEANS,
@@ -64,6 +69,7 @@ import {
   safetyStatus,
   sameHub,
   shownContract,
+  splitFraction,
   setupStep,
   SPLIT_FEE,
   SPLIT_INTEREST,
@@ -320,6 +326,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const details = useAnswer<ContractInspection>("contract_inspection", { id: c.id }, open ? 1 : 0);
   const tone = forced ? (forced.failed ? "error" : "tertiary") : here.failed ? "error" : here.on ? "primary" : "muted";
   const cost = costOf(c);
+  // Until when it protects, a date for everyone: its block too in advanced mode (Protect.kt `Unfolded`).
+  const until = advanced ? atBlock(c.protects_until, height, secs, Date.now() / 1000) : here.on ? blockDay(c.protects_until, height, secs, Date.now() / 1000) : null;
   return (
     <div class="vault" data-testid="contract">
       <button class="vault-head" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="contract-toggle">
@@ -384,18 +392,18 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
                 </Notice>
               ) : null}
+              {until ? <Line label="Protects until" value={until} /> : null}
               {here.held && plan ? (
                 <>
-                  <Line label="Recovery planning" value={safetyStatus(plan, height)} testid="planning" />
+                  <Line label="Come back by" value={safetyStatus(plan, height, secs, Date.now() / 1000, advanced)} testid="planning" />
                   <button class="link" onClick={() => setPlanning(true)} data-testid="planning-more">
-                    About recovery planning
+                    About coming back
                   </button>
                 </>
               ) : null}
               {advanced ? (
                 <>
                   <Line label="Paid from" value={`A coin of ${sat(c.paid_from)}`} />
-                  <Line label="Protects until" value={atBlock(c.protects_until, height, secs, Date.now() / 1000)} />
                   <Line label="Closes at" value={atBlock(c.closes_at, height, secs, Date.now() / 1000)} />
                   {c.funding ? <Copy compact label="Funding" text={c.funding} testid="contract-funding" /> : null}
                 </>
@@ -422,10 +430,10 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} close={() => setSheet(null)} /> : null}
       {sheet === "giveup" && recovery ? <GiveUpSheet r={recovery} close={() => setSheet(null)} /> : null}
       {planning && plan ? (
-        <Sheet title="Recovery planning" close={() => setPlanning(false)}>
-          <Line label="Your exit margin" value={`${plan.exit_margin} blocks`} />
+        <Sheet title="Come back by" close={() => setPlanning(false)}>
+          <Line label="Your exit margin" value={blocksSpan(plan.exit_margin, secs)} />
           <Line label="During a forced close" value={`Come online at least every ${checkInHours(plan.challenge_window, secs)} hours`} />
-          <Say text={`Planning only. Start earlier for confirmation time. Stay online: the wallet checks the hub's proof and must challenge a bad one within ${plan.challenge_window} blocks.`} />
+          <Say text={`A guide, not a promise. Come back earlier to leave time for confirmation. Stay online: the wallet checks the hub's proof and must challenge a bad one within ${blocksSpan(plan.challenge_window, secs)}.`} />
         </Sheet>
       ) : null}
     </div>
@@ -443,6 +451,7 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
     ["Your reserve", info.holder_reserve, "mine"],
     ["Hub reserve", info.hub_reserve, "hub"],
   ] as const;
+  const largest = Math.max(...parts.map(([, amount]) => amount));
   const lock = (
     <>
       <div class="line">
@@ -453,12 +462,21 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
           {sat(info.locked)}
         </span>
       </div>
-      <div class="split" data-testid="contract-split" role="img" aria-label="How the lock splits">
-        {parts.map(([label, amount, tone]) => (amount > 0 ? <span key={label} class={`split-${tone}`} style={{ flex: amount }} /> : null))}
+      {/* One bar each, each sized against the largest: told apart by color and by a name, never one bar of three. */}
+      <div class="split" data-testid="contract-split" role="group" aria-label="How the lock splits">
+        {parts.map(([label, amount, tone]) => (
+          <div key={label} class="split-item">
+            <div class="split-row">
+              <span class={`split-dot split-${tone}`} aria-hidden="true" />
+              <span class="split-label">{label}</span>
+              <span class="split-amount">{sat(amount)}</span>
+            </div>
+            <div class="split-track">
+              <span class={`split-part split-${tone}`} data-testid={`contract-split-${tone}`} style={{ width: `${splitFraction(amount, largest) * 100}%` }} />
+            </div>
+          </div>
+        ))}
       </div>
-      {parts.map(([label, amount]) => (
-        <Line key={label} label={label} value={sat(amount)} />
-      ))}
       {info.claim_limit < info.payout_pool ? (
         <div class="line">
           <span class="label">
@@ -561,7 +579,7 @@ function RecoverySteps(props: { r: Recovery; height: number; secs: number }) {
       {r.steps.map((step, i) => {
         const link = step.txid ? explorerLink(network, step.txid) : null;
         return (
-          <Step key={`${step.kind}-${i}`} mark={step.mark} title={stepTitle(step.kind)} detail={stepDetail(step, props.height, props.secs, now, r.proved) || undefined} last={i === r.steps.length - 1}>
+          <Step key={`${step.kind}-${i}`} mark={step.mark} title={stepTitle(step.kind, step.mark === "done")} detail={stepDetail(step, props.height, props.secs, now, r.proved) || undefined} last={i === r.steps.length - 1}>
             {step.txid ? <Copy compact label="Tx" text={step.txid} testid="recovery-step-txid" /> : null}
             {link ? <ExplorerLink label="View onchain" url={link} testid="recovery-step-explorer" /> : null}
           </Step>
@@ -612,15 +630,11 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
   const name = shortHost(c.hub);
   return (
     <Sheet title={`Close contract with ${name}`} close={props.close}>
-      <Say
-        text={
-          claimed > 0
-            ? `${name} pays you what you hold there, up to ${sat(c.cap)}, and your part of the contract's cost comes back with it: about ${sat(claimed)} onchain, in one transaction. It protects nothing from then on.`
-            : `You hold nothing at ${name}: closing brings your part of the contract's cost back onchain, and it protects nothing from then on.`
-        }
-      />
+      <div class="say-row">
+        <span class="say">{closeGets(claimed)}</span>
+        <Info title="Closing" text={closeMeans(name, c.cap, claimed, ends)} />
+      </div>
       {held > claimed ? <Say text={`${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name}, unprotected. Cash out first to take it too.`} /> : null}
-      {ends ? <Say text={`Otherwise it ends by itself in ${ends}.`} /> : null}
       {notesPending(c) ? <Say text={NOTES_UNRECEIVED} /> : null}
       {failure ? <Problem title="Couldn't close it" failure={{ ...failure, message: closeFailure(failure.message) }} /> : null}
       <Button
@@ -631,16 +645,20 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
         }}
         testid="end-close"
       />
+      <p class="hint">{CLOSE_WHEN}</p>
       {held > 0 ? (
-        <Button
-          label={`Cash out ${sat(held)} first`}
-          kind="quiet"
-          onClick={() => {
-            props.close();
-            router.push({ page: "send", sub: sendSub({ cashOut: c.hub }) });
-          }}
-          testid="end-cash-out"
-        />
+        <>
+          <Button
+            label={`Cash out ${sat(held)} first`}
+            kind="quiet"
+            onClick={() => {
+              props.close();
+              router.push({ page: "send", sub: sendSub({ cashOut: c.hub }) });
+            }}
+            testid="end-cash-out"
+          />
+          <p class="hint">{CASH_OUT_WHEN}</p>
+        </>
       ) : null}
       <Button label="Not now" kind="quiet" onClick={props.close} />
     </Sheet>

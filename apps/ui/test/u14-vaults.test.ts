@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { importedSays, importedWords } from "../src/settings-apps";
-import { atBlock, paidWaits } from "../src/vault-logic";
+import { atBlock, blockDay, paidWaits } from "../src/vault-logic";
 import { importedNotes, importSources } from "./fixtures";
 
 describe("a timelock's block, in advanced mode (Words.kt atBlock)", () => {
@@ -21,6 +21,19 @@ describe("a timelock's block, in advanced mode (Words.kt atBlock)", () => {
     expect(atBlock(912_864, 912_000, 600, now)).toBe("Block 912,864 · about Dec 11, 12:00 PM · in 6 days");
     // Of another year, its year said.
     expect(atBlock(912_000 + 52_560, 912_000, 600, now)).toContain("2027");
+  });
+});
+
+describe("a timelock's day, for everyone (Words.kt blockDay)", () => {
+  const now = new Date(2026, 11, 5, 12, 0).getTime() / 1000;
+  test("the date alone, with its year once another", () => {
+    expect(blockDay(912_864, 912_000, 600, now)).toBe("Dec 11");
+    expect(blockDay(912_000 + 52_560, 912_000, 600, now)).toBe("Dec 5, 2027");
+  });
+  test("none while the height is not known or once reached", () => {
+    expect(blockDay(912_345, 0, 600, now)).toBeNull();
+    expect(blockDay(912_345, 912_345, 600, now)).toBeNull();
+    expect(blockDay(912_000, 912_345, 600, now)).toBeNull();
   });
 });
 

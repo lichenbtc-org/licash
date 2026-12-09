@@ -26,6 +26,7 @@
   /* What the balance is told apart by: onchain, protected (--primary) and reserve (Theme.kt). */
   --onchain: #a85f00;
   --reserve: #3c63b5;
+  --hub-reserve: #7a4bc2;
   --outline: #c9c5ba;
   --outline-v: #ddd9ce;
   --error: #b3261e;
@@ -58,6 +59,7 @@
     --on-secondary-c: #ddedcc;
     --onchain: #f2a93b;
     --reserve: #8fb4ff;
+    --hub-reserve: #d0a8ff;
     --outline: #39423f;
     --outline-v: #2a3230;
     --error: #ff8a80;
@@ -1286,6 +1288,19 @@ textarea:focus {
   margin-bottom: 12px;
 }
 
+/* A line of a sheet with its (i) beside it. */
+.say-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.say-row .say {
+  flex: 1;
+  margin: 0;
+}
+
 @media (min-width: 960px) {
   .scrim {
     align-items: center;
@@ -1939,24 +1954,30 @@ textarea:focus {
   height: 6px;
   accent-color: var(--primary);
 }
+/* A lock's parts: one labeled bar each, the same colors as Theme.kt (Protect.kt `Lock`). */
 .split {
   display: flex;
-  height: 12px;
-  border-radius: 6px;
-  overflow: hidden;
-  margin: 4px 0;
-  background: var(--card);
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.split-item .split-track {
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 4px;
+}
+.split-item .split-part {
+  display: block;
+  height: 100%;
 }
 .split-pool {
   background: var(--primary);
 }
 .split-mine {
-  background: var(--tertiary, var(--primary));
-  opacity: 0.7;
+  background: var(--reserve);
 }
 .split-hub {
-  background: var(--secondary, var(--on-var));
-  opacity: 0.6;
+  background: var(--hub-reserve);
 }
 .link {
   align-self: flex-start;

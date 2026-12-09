@@ -56,10 +56,25 @@ export function atBlock(height: number, tip: number, blockSecs: number, now: num
   const left = height - tip;
   if (left <= 0) return `${block} · passed`;
   const at = new Date((now + left * blockSecs) * 1000);
-  const sameYear = at.getFullYear() === new Date(now * 1000).getFullYear();
-  const date = at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
   const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${block} · about ${date}, ${time} · in ${blocksSpan(left, blockSecs)}`;
+  return `${block} · about ${dateOf(at, now)}, ${time} · in ${blocksSpan(left, blockSecs)}`;
+}
+
+/** `at` as a date: `Dec 3`, with its year once it is not `now`'s. */
+function dateOf(at: Date, now: number): string {
+  const sameYear = at.getFullYear() === new Date(now * 1000).getFullYear();
+  return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+/**
+ * The day a timelock's block `height` is expected, for everyone: `Dec 3`, with
+ * its year once it is another, as `atBlock` says its date. Null while the `tip`
+ * is unknown (0), or once the block is reached (Words.kt `blockDay`).
+ */
+export function blockDay(height: number, tip: number, blockSecs: number, now: number): string | null {
+  const left = height - tip;
+  if (tip <= 0 || left <= 0) return null;
+  return dateOf(new Date((now + left * blockSecs) * 1000), now);
 }
 
 /** What a vault paid for with notes waits for: its coin of `value` sat onchain (Protect.kt `paidWaits`). */
@@ -264,7 +279,8 @@ const STEP_TITLES: Record<RecoveryStepKind, string> = {
   lost: "Lost",
 };
 
-export const stepTitle = (kind: RecoveryStepKind): string => STEP_TITLES[kind];
+/** A step's title: the hub's fold reads `Closing with the hub` until `done` (Words.kt `stepTitle`). */
+export const stepTitle = (kind: RecoveryStepKind, done = true): string => (kind === "fold" && !done ? "Closing with the hub" : STEP_TITLES[kind]);
 
 /**
  * What a step says under its title, joined by " · ": its amount, `Checks` for
@@ -296,7 +312,7 @@ export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
   const [stands, says]: [string, string | null] = (() => {
     switch (r.stage) {
       case "folding":
-        return ["Closing", "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
+        return ["Closing with the hub", "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
       case "claimed":
         return ["Forcing closed", wait ? `Final in ${wait}: it can be given up until then` : null];
       case "requesting":
@@ -396,7 +412,7 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
 }
 
 /** The button opening a contract at a hub: a new one once all that is held is protected, else it protects what is not (MoneyHub.kt `protectLabel`). */
-export const protectLabel = (cover: HubCover): string => (cover.protectedAll ? "Open a new contract" : "Protect");
+export const protectLabel = (cover: HubCover): string => (cover.protectedAll ? "New contract" : "Protect");
 
 /** What "Protected now" says: `held` alone (msat) when all of it counts as protected, else `covered` of it (MoneyHub.kt `protectedNow`). */
 export const protectedNow = (cover: HubCover, covered: number, held: number): string => (cover.protectedAll ? msat(held) : `${msatDigits(covered)} of ${msat(held)}`);
@@ -705,10 +721,34 @@ export function denominationsSaid(info: ContractInspection): string {
 /** What the smallest dispute output is (Protect.kt `OUTPUT_MEANS`). */
 export const OUTPUT_MEANS = "A claim through a dispute is paid in outputs of powers of two of this size; less than it is rounded down.";
 
-/** The status of her recovery planning (Safety.kt `safetyStatus`). */
-export function safetyStatus(s: ContractSafety, height: number): string {
-  if (height <= 0) return "Chain height unknown";
-  if (s.request_by === null) return "Margin does not fit this contract";
-  if (height > s.request_by) return "Inside your recovery margin";
-  return `Request should confirm by block ${s.request_by}`;
+/**
+ * The latest day to come back and act on a contract: its recovery request must
+ * be confirmed by then, not just started. The block itself only in advanced
+ * mode (Safety.kt `safetyStatus`).
+ */
+export function safetyStatus(s: ContractSafety, height: number, blockSecs: number, now: number, advanced = false): string {
+  if (height <= 0) return "Not known yet";
+  if (s.request_by === null) return "Contract too short for your margin";
+  if (height > s.request_by) return "Act now";
+  return (blockDay(s.request_by, height, blockSecs, now) ?? "Today") + (advanced ? ` · block ${s.request_by}` : "");
 }
+
+/** When to close and receive: to be done with the contract and all it holds (Protect.kt `CLOSE_WHEN`). */
+export const CLOSE_WHEN = "If you just want to be done with it.";
+
+/** When to cash out first: the contract is then left open, its reserve still hers until it ends (Protect.kt `CASH_OUT_WHEN`). */
+export const CASH_OUT_WHEN = "If you are in no hurry: the contract stays open, its reserve still yours.";
+
+/** What closing brings, in a line: about `claimed` sat onchain, or her part of the cost alone (Protect.kt `closeGets`). */
+export const closeGets = (claimed: number): string => (claimed > 0 ? `You get about ${sat(claimed)} onchain, in one transaction.` : "Your part of the contract's cost comes back onchain.");
+
+/** What closing does, once asked: what the hub pays, what protects no more, when it would end by itself (Protect.kt `closeMeans`). */
+export const closeMeans = (hub: string, cap: number, claimed: number, ends: string | null): string =>
+  (claimed > 0
+    ? `${hub} pays you what you hold there, up to ${sat(cap)}, and your part of the contract's cost comes back with it, in one transaction.`
+    : `You hold nothing at ${hub}: closing brings your part of the contract's cost back onchain.`) +
+  " It protects nothing from then on." +
+  (ends ? ` Otherwise it ends by itself in ${ends}.` : "");
+
+/** How much of a bar `amount` fills, `largest` the longest bar: whole for the largest, a sliver at least while there is any (Protect.kt `splitFraction`). */
+export const splitFraction = (amount: number, largest: number): number => (amount === 0 || largest === 0 ? 0 : Math.min(1, Math.max(0.02, amount / largest)));

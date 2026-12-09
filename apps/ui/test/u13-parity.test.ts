@@ -129,8 +129,8 @@ describe("a hub's page (MoneyHub.kt)", () => {
     expect(protectLabel(cover(0, 0, 0))).toBe("Protect");
     expect(protectLabel(cover(5_000, 0, 0))).toBe("Protect");
     expect(protectLabel(cover(5_000, 3_000, 4_096))).toBe("Protect");
-    expect(protectLabel(cover(3_000, 3_000, 4_096))).toBe("Open a new contract");
-    expect(protectLabel(cover(3_000, 3_000, 3_000))).toBe("Open a new contract");
+    expect(protectLabel(cover(3_000, 3_000, 4_096))).toBe("New contract");
+    expect(protectLabel(cover(3_000, 3_000, 3_000))).toBe("New contract");
   });
 
   test("a contract opening shows what it will put in until something is there", () => {

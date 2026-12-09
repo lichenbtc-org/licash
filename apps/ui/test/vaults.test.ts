@@ -25,7 +25,13 @@ import {
   marginOf,
   notOffered,
   renewing,
+  CASH_OUT_WHEN,
+  CLOSE_WHEN,
+  closeGets,
+  closeMeans,
   safetyStatus,
+  splitFraction,
+  stepTitle,
   quietStep,
   smallestContract,
   preparingSays,
@@ -162,7 +168,7 @@ describe("coverage", () => {
     const almost = hubCover("h", { hub: "h", available_msat: 7_842_000, pending_msat: 0 }, live, []);
     expect(almost).toMatchObject({ missing: 511, exposed: 0, protectedAll: true });
     expect(almost.says).toBe("All protected, room for 3,992,669 sat more");
-    expect(protectLabel(almost)).toBe("Open a new contract");
+    expect(protectLabel(almost)).toBe("New contract");
     expect(protectedNow(almost, 7_331_000, 7_842_000)).toBe("7,842 sat");
     expect(suggestProtecting(almost, { contracts: { cap: 100, range: null } } as unknown as Hub, null)).toBe(false);
     const least = hubCover("h", { hub: "h", available_msat: 7_843_000, pending_msat: 0 }, live, []);
@@ -337,11 +343,40 @@ describe("exits and consent", () => {
     expect(exitSays({ ...e, step: "needs_consent", uncovered: 5000 }, 0, 600)).toContain("5,000 sat");
     expect(exitSays({ ...e, step: "waiting", cash_at: 244 }, 100, 600)).toBe("Starts to close in 24 hours");
   });
-  test("recovery planning", () => {
-    expect(safetyStatus(safety, 0)).toBe("Chain height unknown");
-    expect(safetyStatus({ ...safety, request_by: null }, 5)).toBe("Margin does not fit this contract");
-    expect(safetyStatus({ ...safety, request_by: 100 }, 101)).toBe("Inside your recovery margin");
-    expect(safetyStatus({ ...safety, request_by: 100 }, 50)).toBe("Request should confirm by block 100");
+  test("the latest day to come back, in words and its block only in advanced mode (Safety.kt)", () => {
+    const now = new Date(2026, 11, 5, 12, 0).getTime() / 1000;
+    expect(safetyStatus(safety, 0, 600, now)).toBe("Not known yet");
+    expect(safetyStatus({ ...safety, request_by: null }, 5, 600, now)).toBe("Contract too short for your margin");
+    expect(safetyStatus({ ...safety, request_by: 100 }, 101, 600, now)).toBe("Act now");
+    expect(safetyStatus({ ...safety, request_by: 100 }, 101, 600, now, true)).toBe("Act now");
+    // 864 blocks of ten minutes: six days.
+    expect(safetyStatus({ ...safety, request_by: 964 }, 100, 600, now)).toBe("Dec 11");
+    expect(safetyStatus({ ...safety, request_by: 964 }, 100, 600, now, true)).toBe("Dec 11 · block 964");
+    // Equality still fits: today.
+    expect(safetyStatus({ ...safety, request_by: 100 }, 100, 600, now)).toBe("Today");
+  });
+  test("closing says what it brings and when to choose it over cashing out (Protect.kt)", () => {
+    expect(closeGets(3_000)).toBe("You get about 3,000 sat onchain, in one transaction.");
+    expect(closeGets(0)).toBe("Your part of the contract's cost comes back onchain.");
+    expect(closeMeans("Hub", 4_096, 3_000, "3 days")).toBe(
+      "Hub pays you what you hold there, up to 4,096 sat, and your part of the contract's cost comes back with it, in one transaction. It protects nothing from then on. Otherwise it ends by itself in 3 days.",
+    );
+    expect(closeMeans("Hub", 4_096, 0, null)).toBe("You hold nothing at Hub: closing brings your part of the contract's cost back onchain. It protects nothing from then on.");
+    expect(CLOSE_WHEN).toBe("If you just want to be done with it.");
+    expect(CASH_OUT_WHEN).toBe("If you are in no hurry: the contract stays open, its reserve still yours.");
+  });
+  test("each part of a lock has a bar sized against the largest (Protect.kt splitFraction)", () => {
+    expect(splitFraction(225_000, 225_000)).toBe(1);
+    expect(splitFraction(22_500, 225_000)).toBeCloseTo(0.1, 5);
+    expect(splitFraction(1, 225_000)).toBe(0.02);
+    expect(splitFraction(0, 225_000)).toBe(0);
+    expect(splitFraction(0, 0)).toBe(0);
+  });
+  test("a cooperative close is closing until it is done (Words.kt)", () => {
+    expect(forcing({ ...recovery, stage: "folding", irrevocable: true }, 100).stands).toBe("Closing with the hub");
+    expect(stepTitle("fold", false)).toBe("Closing with the hub");
+    expect(stepTitle("fold", true)).toBe("Closed with the hub");
+    expect(stepTitle("sweep", false)).toBe("Back onchain");
   });
 });
 
