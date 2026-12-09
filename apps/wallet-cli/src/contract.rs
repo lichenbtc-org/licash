@@ -985,8 +985,11 @@ fn recovery_text(r: &Recovery) -> String {
     text
 }
 
-/// What a step is called.
+/// What a step is called: the hub's fold reads `Closing` until it is done.
 fn step_title(step: &Step) -> &'static str {
+    if step.kind == StepKind::Fold && step.mark != Mark::Done {
+        return "Closing with the hub";
+    }
     match step.kind {
         StepKind::Claimed => "Claimed",
         StepKind::Request => "Request",
@@ -1486,7 +1489,16 @@ mod tests {
             amount: Some(5_400),
             ..done(StepKind::Fold)
         };
-        assert_eq!(line(fold, false), "  [x] Closed with the hub  5400 sat");
+        assert_eq!(
+            line(fold.clone(), false),
+            "  [x] Closed with the hub  5400 sat"
+        );
+        // Going on, it is not closed yet.
+        let closing = Step {
+            mark: Mark::Now,
+            ..fold
+        };
+        assert_eq!(line(closing, false), "  [>] Closing with the hub  5400 sat");
         let window = Step {
             by: Some(150),
             ..step(StepKind::AnswerWindow, Mark::Now)
