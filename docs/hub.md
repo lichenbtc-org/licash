@@ -13,21 +13,26 @@ licash-hub --data ./hub events --follow
 licash-hub --data ./hub dashboard
 ```
 
+<a id="what-the-hub-charges"></a>
 A hub charges for what it does unless told otherwise. A payment, and each
-branch of a lock, pays `base + ppm of the notes spent + a fee for each note
-made for others than the hub`: by default 0.1 sat, 100 ppm and 0.1 sat a
-note, to the millisatoshi (the ppm rounded up to one). `--spend-fee-base`
-and `--spend-fee-ppm` set the first two on a payment, `--lock-fee-*` and
-`--refund-fee-*` in a lock's pay and refund branches, `--output-fee-msat`
+branch of a lock, pays `base + a fee for each note made for others than the
+hub`, flat: the same whatever it moves, as the hub cannot read the amounts
+of the notes it spends. It is a public number in the spend (its `fee`), the
+hub counts it as its income in a table, and no note is paid to it. By
+default it is 0.1 sat and 0.1 sat a note, to the millisatoshi.
+`--spend-fee-base` sets the first on a payment, `--lock-fee-base` and
+`--refund-fee-base` in a lock's pay and refund branches, `--output-fee-msat`
 the fee on a note, in thousandths of a sat, for all three. A base is in
-sat, of up to three decimals (`--spend-fee-base 0.25`). A hub that ran
-without these flags charged nothing: upgraded, it charges the defaults
-(`run` logs what it charges as it starts), and 0 on each keeps it free.
+sat, of up to three decimals (`--spend-fee-base 0.25`); 0 on each keeps the
+hub free (`run` logs what it charges as it starts). The fees of deposits
+and of the swap providers keep their base and parts per million.
 
-Notes are of 1, 5, 10, 50, 100 and 500 msat below a sat, and of every
-power of two of sats above, so an amount is paid to the millisatoshi. Only
-on Bitcoin are amounts whole sats: a contract's cap and price, deposits,
-payouts, and a claim, which pays the notes it names to the sat below.
+A note is of any amount from a millisatoshi, as one note; its amount is
+known to its owner and hidden from the hub, except where it is issued in
+public (a deposit, a swap provider's lock, a mint). Only on Bitcoin are
+amounts whole sats: a contract's cap and price, deposits, payouts, and a
+claim, which pays the notes it names to the sat below. A wallet pays the
+notes the hub knows the amount of to itself (`refresh`) to hide them.
 
 Fees may change at any restart, but a wallet holding a recovery contract
 agreed to those charged as it opened, and no more: it stops paying a hub
@@ -39,9 +44,7 @@ done with it.
 
 `status` shows income, released payments and open locks. `status --details`
 adds the internal note and event counts; `status --json` keeps the full
-machine-readable statistics. `audit` lists the spends the ledger retired
-notes for that no contract's dispute can cite, and fails if there are any
-(see [Upgrading](#upgrading)). Normal text logs omit timestamps and Rust
+machine-readable statistics. Normal text logs omit timestamps and Rust
 targets. Configuration is diagnostic detail (`RUST_LOG=debug`); warnings
 remain visible. `--log json` retains structured logging.
 `RUST_LOG=info,tower_http::trace=debug` tells each request's method, path,
@@ -61,7 +64,8 @@ writes of the batch it committed, if it did (`batch`).
 (transfers, locks, deposits, and Lightning out and in recorded by earlier
 releases), their failures by
 reason and those under way, the fees earned, the notes outstanding and the
-collateral of the contracts that protect them, the notes' anonymity sets,
+collateral of the contracts that protect them, the value issued in public,
+the fees counted and paid out, and the excess if any,
 health checks, among them whether the hub at `--url` answers `/health`,
 and below the overview its recent events, newest first: each transfer,
 lock, payment, invoice, deposit and contract as it moved, and the hub's
@@ -255,12 +259,6 @@ database or file of an earlier layout (`deposits.sqlite`, `lightning.sqlite`,
 `hub.sqlite` of an earlier schema) is refused by name, never read nor
 replaced, and a hub is made anew.
 
-An output unlinks once, to whoever asks first with its capability (a payment's
-payer has it, having made the output). A payer may therefore use up her payee's
-single unlink: the note stays spendable and is never lost, but it stays linked
-to her spend. Unlinking is a privacy aid against a hub that colludes with
-payers, not a guarantee against a malicious payer.
-
 A spend's offer (its grant) its payer never released within a day is
 deleted, so that offers never made into spends cost no row for good; a
 wallet releasing it later offers the spend again. They are looked for
@@ -311,31 +309,34 @@ Lightning, and moving coins on Bitcoin into notes, are the swap providers'
 Bitcoin, for locks of their own notes at the hub. The hub charges for
 payments and locks, and for its contracts.
 
-The hub watches for notes made with its seed outside its ledger. It cannot
-tell one from its own, but it counts: once it retired more notes of a
-denomination than it ever issued to holders, some were forged. It looks
-every 30 seconds. On more such notes than it knows of, it alerts the
-operator, and the watch stays paused, telling of nothing more, until
-resumed. The hub pays nothing out itself (an earlier release paused its
-Lightning gateway with it): warn the providers paying its notes out. The
-dashboard's health shows it. Treat the seed as stolen: look at the alert
-and the ledger, then `licash-hub resume-payouts` resumes the watch,
-beside the running hub (within 30 seconds) or without it, taking what the
-ledger shows then as known. This tells late, only once forged notes
-outnumber all the outstanding notes of a denomination, and is no reason to
-keep the seed less safe. What it knows is in `<data>/payouts.json`
-(`baseline`, and `paused` with the reason). A hub that never ran the watch
-has none: it takes what its ledger shows at its first look as known,
-alerts if that is any, and pauses nothing. A file that does not read
-pauses, and is left as it is.
+The hub watches for value made with its seed outside its ledger. It cannot
+tell a note from its own, nor read its amount, but it counts what it knows
+in public: the value it issued (its own locks paid: deposits, swaps,
+mints), the fees it counted, what its locks paying it alone moved to a
+payment outside the ledger, and what it paid out on Bitcoin, which the
+hub's claims and cooperative closes tell it (`Hub::record_payout`). Spends
+move value between hidden amounts and keep it, so once more left the ledger
+than it ever issued, some was made outside it: the `excess`, in `status` and
+on the dashboard. It looks every 30 seconds. On more excess than it knows
+of, it alerts the operator, and the watch stays paused, telling of nothing
+more, until resumed. The hub pays nothing out itself: warn the providers
+paying its notes out. The dashboard's health shows it. Treat the seed as
+stolen: look at the alert and the ledger, then `licash-hub resume-payouts`
+resumes the watch, beside the running hub (within 30 seconds) or without it,
+taking what the ledger shows then as known. This tells late, only once such
+value exceeds all the hub's outstanding value, and is no reason to keep the
+seed less safe. What it knows is in `<data>/payouts.json` (`baseline`, the
+excess known in millisatoshis, and `paused` with the reason). A hub that
+never ran the watch has none: it takes what its ledger shows at its first
+look as known, alerts if that is any, and pauses nothing. A file that does
+not read pauses, and is left as it is.
 
-Only a hub that knows of no such note is told of forged ones alone. A
-`hub.sqlite` restored from an older copy shows the same as a theft: the
-notes it issued since that copy come back to it, never issued as far as it
-remembers (and it takes again those spent since). And once some are known,
-their count rises as holders spend the hub's own notes, so a resumed hub
-pauses again, and is resumed again, until the most there ever were are
-known. From then on it tells only of more of them.
+Only a hub that knows of no such excess is told of forged value alone. A
+`hub.sqlite` restored from an older copy shows the same as a theft: what it
+issued since that copy comes back to it, never issued as far as it
+remembers. And once some is known, the excess rises as holders spend the
+hub's own notes, so a resumed hub pauses again, and is resumed again, until
+the most there ever was is known. From then on it tells only of more.
 
 With `--tweaks` (and `--chain`), the hub indexes the silent payment
 (BIP352) tweaks of the chain's blocks from `--tweaks-from` (by default, the
@@ -934,13 +935,12 @@ it, and only its expiry is cited, if the statement takes it. A candidate its sta
 refuses, or that voids nothing but items not valid anyway, is left out
 alone, and the others cited. So that each spend is one it can cite, the
 hub releases and locks none of more than 64 notes or whose evidence (its
-notes and signed proposal) is over 64,000 bytes: refused as invalid
+signed proposal) is over 64,000 bytes: refused as invalid
 (`licash::spend::MAX_INPUTS`, `licash_hub::MAX_EVIDENCE_BYTES`), its notes
 not retired. A record its ledger holds against the claim and cannot cite
 (one it cannot read back, or one its statement cannot) is evidence lost:
 an alert names the contract and why at once, on the first round it
-decides, since nothing the hub does by itself will cite it. `licash-hub
-audit` lists such spends of a ledger beforehand. While its ledger gives it
+decides, since nothing the hub does by itself will cite it. While its ledger gives it
 no evidence (its scan behind the claim's block, a halt), it responds
 nothing and tries again at each poll; once half the blocks it may respond
 in are gone, an alert names the contract and why, and the hub answers on
@@ -1793,7 +1793,7 @@ is tied to now:
 ## Upgrading
 
 Stop the hub, back up `<data>` (see the backups above), replace the binary and start it
-again, except from a ledger of schema 4, 3, 2 or 1, whose hub is not replaced (below).
+again, except from a ledger of schema 5 or earlier, whose hub is not replaced (below).
 Before starting it:
 
 - Install every program of `sp1/programs/` (see `docs/sp1.md`): a contract
@@ -1889,91 +1889,19 @@ Before starting it:
   `--deposits` and `--lnd --receive`) at hubs whose users had these from
   the hub, restocked by contracts it funds.
 
-### From a ledger of schema 4
+### From a ledger of schema 5 or earlier
 
-A hub of note format v6 reads a `hub.sqlite` of ledger schema 5 only. It
-counts notes, fees and balances in millisatoshis, and issues notes of
-under a sat too (1 to 500 msat) under a keyset with keys for them; its
-API names amounts in msat (`amount_msat`, `base_msat`), so wallets and
-providers of an earlier release are refused rather than read a thousand
-times off. Its contracts open with snapshots of format 7 under a rebuilt
-RISC Zero program (refused since by the release that proves with SP1,
-above); an opening of format 6 or before, under way at the upgrade, is
-refused. A ledger of schema 4 is refused at start, saying
-so, and left as it is, as from schema 3 (below): its contracts end under
-the hub that opened them, which keeps its binary, its programs and its
-URL, and a Docker hub that follows `main` must be pinned to its own
-`sha-` tag first. The steps are those below: `licash-hub audit` reads
-ledgers of schema 1 to 5, and the swaps wallet of that release is of
-wallet schema 6, refused by this one: spend or pay out its notes with the
-old binary first.
-
-### From a ledger of schema 3
-
-A hub of note format v5 reads a `hub.sqlite` of ledger schema 4 only. A
-note's message is its denomination, owner key and hold key, without the
-nonce that made nothing unique that the one-time owner key did not, so
-every note identifier differs; it issues a blinded point once whatever
-its keyset, and its contracts run a rebuilt program. A ledger of schema 3
-is refused at start, saying so, and left as it is, as from schema 2
-(below): its contracts end under the hub that opened them, which keeps
-its binary, its programs and its URL, and a Docker hub that follows `main`
-must be pinned to its own `sha-` tag first. The steps are those below:
-`licash-hub audit` reads ledgers of schema 1 to 4, and the swaps wallet
-of that release is of wallet schema 5.
-
-### From a ledger of schema 2
-
-A hub of note format v4 reads a `hub.sqlite` of ledger schema 3 only. Its
-grants are ones anyone verifies, and it cites a spend against a claim by
-the signatures of the owners the claim relies on, so that its proof costs
-what the claim names, not what the spend took and made; its contracts run
-a rebuilt program (graph id 14). A ledger of schema 2 is refused at start,
-saying so, and left as it is. Nothing of it carries over, as from schema 1
-(below): its contracts end under the hub that opened them, which keeps its
-binary, its programs and its URL. A Docker hub that follows `main` would
-take the new image and refuse its ledger: pin it to its own `sha-` tag
-first.
-
-The steps are those below: stop new openings with
-`--contracts-max-live 1`, run `licash-hub audit` (it reads ledgers of
-schema 1 to 3), let every contract close, then make a hub anew with `init`
-in a new `<data>` and a new seed. The provider's swaps wallet,
-`<data>/swaps/wallet.sqlite`, is a wallet of the same release (wallet
-schema 4): spend or pay out its notes at the other hubs with the old
-binary, then move it aside with the rest of `<data>`.
-
-### From a ledger of schema 1
-
-A hub of note format v3 reads a `hub.sqlite` of ledger schema 2 only, and
-its contracts run a rebuilt program, whose statement reads no proposal of
-more than 64 inputs or 128 outputs a branch. Nothing of a schema 1 ledger
-carries over: its contracts end under the hub that opened them, which
-keeps its binary, its programs (none of them is kept in this checkout
-any more) and its URL, where its holders' wallets reach it. A Docker hub that
-follows `main` would take the new image and refuse its ledger: pin it to
-its own `sha-` tag first.
-
-1. On the old binary, stop new openings: restart it with
-   `--contracts-max-live 1`, which refuses an opening while any contract is
-   live.
-2. Find the spends its ledger retired notes for that no dispute can cite
-   (a release before refused none): `licash-hub audit` (read-only; beside
-   the running hub or without it, `--json` for a list). Each of these
-   spends' notes, claimed on Bitcoin, goes unanswered and its holder's
-   timeout pays her for it: the loss is the hub's. The command fails while
-   it finds any. Back up `hub.sqlite` with the list.
-3. Have every contract closed. The hub closes none by itself: each holder
-   closes hers early from her app (her claim folded into the close), or it
-   ends at its close height. Keep the old hub running, answering, until
-   each close and each claim under way is buried.
-4. Once holders have spent their notes of it down, stop it, move `<data>`
-   aside (keep it: its seed and ledger), and make a hub anew with `init` in
-   a new `<data>`, its programs installed. Never copy the old `seed` into
-   it: v3 derives the same note keys from a seed, and the new ledger's
-   empty spend log would accept the old notes' identifiers again.
-
-Contracts opened before keep their graph, program and reserve; only new openings take the new
-graph, and apps older than it open none until they are updated. Read the
-notes of each paragraph above that names a graph id or a release for what
-else an upgrade changes (fees, the header chain, the gateway's records).
+A hub of value notes (note format v7) reads a `hub.sqlite` of ledger schema 6
+only, and there is no migration. A note is of any amount, hidden from the
+hub, and a hub's fees on a spend or a branch of a lock are flat, so the
+ledger counts what it knows in public instead (see [Notes and
+fees](#what-the-hub-charges)): a ledger of schema 5 or earlier is refused at
+start, saying so, and left as it is, and its contracts end under the hub that
+opened them, which keeps its binary, its programs and its URL. A Docker hub
+that follows `main` must be pinned to its own `sha-` tag first. When they
+have closed, make a hub anew with `init` in a new `<data>` and a new seed;
+never copy the old `seed` into it. The swaps wallet of that release,
+`<data>/swaps/wallet.sqlite`, is of an earlier wallet schema, refused by this
+one: spend or pay out its notes with the old binary first. `licash-hub audit`
+and `init --max-pow` are gone, and so are the `--spend-fee-ppm`,
+`--lock-fee-ppm` and `--refund-fee-ppm` flags.

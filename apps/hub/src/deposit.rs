@@ -888,6 +888,25 @@ fn store_gone() -> Failure {
 }
 
 /// The refusal of a deposit `kept` as one too many.
+/// Whether the deposits `kept` and `asked`, in JSON, are one: the same but
+/// for the proofs of their outputs, which their payer proves anew at random
+/// each time she asks, and the hub verifies when it locks them.
+fn same_deposit(kept: &str, asked: &str) -> bool {
+    let blanked = |json: &str| -> Option<Deposit> {
+        let mut deposit: Deposit = serde_json::from_str(json).ok()?;
+        deposit
+            .receive
+            .outputs
+            .iter_mut()
+            .for_each(|o| o.proof = Hex(Vec::new()));
+        Some(deposit)
+    };
+    match (blanked(kept), blanked(asked)) {
+        (Some(kept), Some(asked)) => kept == asked,
+        _ => kept == asked,
+    }
+}
+
 fn unkept(kept: Kept) -> Failure {
     let detail = match kept {
         Kept::SourceFull => "too many deposits asked from this source and not paid: retry later",
@@ -1011,7 +1030,7 @@ impl Gateway {
         }
         let amount = outputs
             .iter()
-            .try_fold(Msat::ZERO, |sum, o| sum.checked_add(o.denomination()))
+            .try_fold(Msat::ZERO, |sum, o| sum.checked_add(o.0.amount()))
             .ok_or_else(|| Failure(Problem::invalid("the outputs overflow")))?;
         // Coins on Bitcoin pay whole satoshis, and so are notes of them.
         if !amount.is_whole_sat() {
@@ -1152,7 +1171,7 @@ impl Gateway {
             .get(&hash)
             .map_err(store_down)?
             .ok_or_else(store_gone)?;
-        if record.body != canonical {
+        if !same_deposit(&record.body, &canonical) {
             return Err(refused("another deposit under this hash"));
         }
         Ok(self.terms(&record))
@@ -1524,7 +1543,11 @@ impl Gateway {
                 .ok_or_else(store_gone)?
                 .terms()
                 .expiry();
-            if lock.proposal.outputs() != outputs.as_slice()
+            let wanted: Result<Vec<licash::spend::Output>, _> = outputs
+                .iter()
+                .map(|(output, masked, _)| licash::spend::Output::new(output.commitment(), *masked))
+                .collect();
+            if wanted.as_deref().ok() != Some(lock.proposal.outputs())
                 || !self.config.claims_in_time(expiry, lock_depth, timeout)
             {
                 let message = format!(
@@ -1992,7 +2015,7 @@ mod tests {
     fn only_closes_given_up_unbound_and_unpaid_are_let_go_of_in_time() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("hub.sqlite");
-        Hub::init(&dir.path().join("seed"), &db, 6).unwrap();
+        Hub::init(&dir.path().join("seed"), &db).unwrap();
         let store = Store::open(&db).unwrap();
         let (done, timeout) = (1_000, 500);
         // Given up, unbound and unpaid.

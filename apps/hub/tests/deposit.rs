@@ -102,7 +102,7 @@ impl Net {
     async fn waiting_for_cosigns(grace: std::time::Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, 12).unwrap();
+        Hub::init(&seed, &db).unwrap();
         let policy = Policy {
             timing: TIMING,
             ..Policy::default()
@@ -540,12 +540,29 @@ async fn short_deposit_lock(claimed_paid: bool) {
     let alice = net.wallet("alice");
     let deposit = alice.deposit(HUB, 3_000).await.unwrap();
     let (_, body) = net.asked("alice", &deposit.hash);
-    let ((keyset, ephemeral, hash), outputs) = (
+    let ((_, _, hash), outputs) = (
         body.receive.terms().unwrap(),
         body.receive.outputs().unwrap(),
     );
-    assert!(outputs.len() > 1);
-    let amount = outputs[0].denomination();
+    assert_eq!(outputs.len(), 1);
+    // A lock under the deposit's hash of less than it pays: its own
+    // output of 1,000 sat, proven public at the context of the hash.
+    let amount = Msat::sats(1_000);
+    let hub_keyset = net.hub.info().keysets[0].clone();
+    let e = licash::address::Ephemeral::random();
+    let derived = e
+        .derive(&alice.address(), amount, licash::claim::Branch::Pay, 0)
+        .unwrap();
+    let short = vec![(
+        licash::spend::FundedOutput::from_opening(&hub_keyset, derived.opening()).unwrap(),
+        derived.masked_amount(),
+        licash::value::public_prove(
+            hub_keyset.value(),
+            &licash::value::own_lock_context(&hash),
+            0,
+            derived.opening(),
+        ),
+    )];
     let terms = licash::spend::TimedTerms::new(
         ChainProfile::Core30DefaultRegtest,
         net.hub.checkpoint().unwrap().commitment(),
@@ -556,7 +573,7 @@ async fn short_deposit_lock(claimed_paid: bool) {
     .unwrap();
     let lock = net
         .hub
-        .lock_own(&keyset, ephemeral, vec![outputs[0]], terms)
+        .lock_own(hub_keyset.id(), e.public(), short, terms)
         .unwrap();
     let id = lock.proposal.id();
     let db = rusqlite::Connection::open(net.dir.path().join("hub.sqlite")).unwrap();

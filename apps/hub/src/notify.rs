@@ -153,18 +153,11 @@ pub fn message(event: &Event) -> Message {
             "Hub started",
             list(&[("Boot", short(&boot))]),
         ),
-        Some(Notice::Released {
-            proposal,
-            amount,
-            fee,
-        }) => Message::new(
+        // What moved is hidden from the hub: only its fee is told.
+        Some(Notice::Released { proposal, fee }) => Message::new(
             Priority::Low,
             "Spend released",
-            list(&[
-                ("Amount", sat(amount)),
-                ("Income", income(fee, amount)),
-                ("Proposal", short(&proposal)),
-            ]),
+            list(&[("Income", sat(fee)), ("Proposal", short(&proposal))]),
         ),
         Some(Notice::DoubleSpend { proposal, spent_by }) => Message::new(
             Priority::High,
@@ -183,12 +176,14 @@ pub fn message(event: &Event) -> Message {
         }) => Message::new(
             Priority::Low,
             "Lock admitted",
-            list(&[
-                ("Amount", sat(amount)),
-                ("Fee if paid", sat(fee)),
-                ("Expiry", format!("block {expiry}")),
-                ("Proposal", short(&proposal)),
-            ]),
+            list(&with_amount(
+                amount,
+                [
+                    ("Fee if paid", sat(fee)),
+                    ("Expiry", format!("block {expiry}")),
+                    ("Proposal", short(&proposal)),
+                ],
+            )),
         ),
         Some(Notice::Locked {
             proposal,
@@ -199,11 +194,13 @@ pub fn message(event: &Event) -> Message {
         }) => Message::new(
             Priority::Low,
             "Own lock admitted",
-            list(&[
-                ("Amount", sat(amount)),
-                ("Expiry", format!("block {expiry}")),
-                ("Proposal", short(&proposal)),
-            ]),
+            list(&with_amount(
+                amount,
+                [
+                    ("Expiry", format!("block {expiry}")),
+                    ("Proposal", short(&proposal)),
+                ],
+            )),
         ),
         Some(Notice::Settled {
             proposal,
@@ -218,11 +215,13 @@ pub fn message(event: &Event) -> Message {
             Message::new(
                 priority,
                 title,
-                list(&[
-                    ("Amount", sat(amount)),
-                    ("Income", income(fee, amount)),
-                    ("Proposal", short(&proposal)),
-                ]),
+                list(&with_amount(
+                    amount,
+                    [
+                        ("Income", income(fee, amount)),
+                        ("Proposal", short(&proposal)),
+                    ],
+                )),
             )
         }
         Some(Notice::Activated {
@@ -292,9 +291,25 @@ pub fn message(event: &Event) -> Message {
     }
 }
 
-/// The hub's `fee` of `amount`, and its rate.
-fn income(fee: Msat, amount: Msat) -> String {
-    msat_rate(i64::try_from(fee.msat()).unwrap_or(i64::MAX), amount)
+/// The hub's `fee`, and its rate of `amount` if the hub knows it.
+fn income(fee: Msat, amount: Option<Msat>) -> String {
+    match amount {
+        Some(amount) => msat_rate(i64::try_from(fee.msat()).unwrap_or(i64::MAX), amount),
+        None => sat(fee),
+    }
+}
+
+/// `fields`, led by the amount of a lock if the hub knows it: it does of
+/// its own locks and of those that pay it alone.
+fn with_amount<const N: usize>(
+    amount: Option<Msat>,
+    fields: [(&'static str, String); N],
+) -> Vec<(&'static str, String)> {
+    amount
+        .map(|a| ("Amount", sat(a)))
+        .into_iter()
+        .chain(fields)
+        .collect()
 }
 
 pub fn halted() -> Message {
@@ -331,7 +346,6 @@ mod tests {
             Notice::Started { boot: "b0".into() },
             Notice::Released {
                 proposal: "p1".into(),
-                amount: Msat::sats(10),
                 fee: Msat::sats(1),
             },
             Notice::DoubleSpend {
@@ -340,14 +354,14 @@ mod tests {
             },
             Notice::Locked {
                 proposal: "p3".into(),
-                amount: Msat::sats(8),
+                amount: Some(Msat::sats(8)),
                 fee: Msat::sats(1),
                 expiry: 900,
                 own: false,
             },
             Notice::Settled {
                 proposal: "p3".into(),
-                amount: Msat::sats(8),
+                amount: Some(Msat::sats(8)),
                 fee: Msat::sats(1),
                 branch: Settled::Refund,
             },
@@ -370,13 +384,10 @@ mod tests {
         assert_eq!(kinds, KINDS);
         let messages: Vec<_> = notices.iter().map(|n| message(&event(n))).collect();
         assert_eq!(messages[0].title, "Hub started");
-        // Wallets handle what a restart means for unlinking: no news to an operator.
+        // No news to an operator beyond the boot.
         assert_eq!(messages[0].body, "• Boot: b0");
         assert_eq!(messages[1].title, "Spend released");
-        assert_eq!(
-            messages[1].body,
-            "• Amount: 10 sat\n• Income: 1 sat (10.0%)\n• Proposal: p1"
-        );
+        assert_eq!(messages[1].body, "• Income: 1 sat\n• Proposal: p1");
         assert_eq!(messages[2].priority, Priority::High);
         assert_eq!(messages[2].body, "• Proposal: p2\n• Spent by: p1");
         assert_eq!(
@@ -401,7 +412,7 @@ mod tests {
         // Each own variant reads as its own message too.
         let own = Notice::Locked {
             proposal: "p4".into(),
-            amount: Msat::sats(2),
+            amount: Some(Msat::sats(2)),
             fee: Msat::sats(0),
             expiry: 7,
             own: true,
@@ -409,7 +420,7 @@ mod tests {
         assert_eq!(message(&event(&own)).title, "Own lock admitted");
         let paid = Notice::Settled {
             proposal: "p4".into(),
-            amount: Msat::sats(2),
+            amount: Some(Msat::sats(2)),
             fee: Msat::sats(0),
             branch: Settled::Pay,
         };
@@ -444,10 +455,11 @@ mod tests {
 
     #[test]
     fn amounts_read_in_sat_with_commas() {
-        let released = Notice::Released {
+        let released = Notice::Settled {
             proposal: "p".into(),
-            amount: Msat::sats(1_234_567),
+            amount: Some(Msat::sats(1_234_567)),
             fee: Msat::sats(1_235),
+            branch: Settled::Pay,
         };
         let body = message(&event(&released)).body;
         assert!(
@@ -468,10 +480,11 @@ mod tests {
 
     #[test]
     fn amounts_of_millisatoshis_read_to_the_millisatoshi() {
-        let released = Notice::Released {
+        let released = Notice::Settled {
             proposal: "p".into(),
-            amount: Msat::from_msat(1_500),
+            amount: Some(Msat::from_msat(1_500)),
             fee: Msat::from_msat(101),
+            branch: Settled::Pay,
         };
         let body = message(&event(&released)).body;
         assert!(

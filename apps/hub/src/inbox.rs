@@ -223,11 +223,8 @@ mod tests {
 
     fn receipt(n: u8) -> Receipt {
         Receipt {
-            release: licash_api::Release {
-                keyset: Hex(vec![n; 32]),
-                signed: Hex(vec![n; 8]),
-                notes: Vec::new(),
-            },
+            keyset: Hex(vec![n; 32]),
+            signed: Hex(vec![n; 8]),
             unlock: Hex(vec![n; 32]),
             note: None,
         }

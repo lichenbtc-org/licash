@@ -7361,7 +7361,7 @@ async fn hub_taking_deposits(
 )> {
     std::fs::create_dir_all(dir)?;
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
-    Hub::init(&seed, &db, 30)?;
+    Hub::init(&seed, &db)?;
     let hub = Arc::new(Hub::open(&seed, &db, Policy::default())?);
     let url = format!(
         "{}/wallet/harness?cookie={}",

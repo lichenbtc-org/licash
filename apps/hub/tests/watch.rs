@@ -18,7 +18,7 @@ use bitcoin::{consensus::serialize, hashes::Hash};
 use licash::{
     address::{Ephemeral, OwnerKeys},
     claim::Branch,
-    spend::{lock_hash, ChainProfile, Output, ProposalId, TimedTerms},
+    spend::{lock_hash, ChainProfile, ProposalId, TimedTerms},
 };
 use licash_chain_client::Source;
 use licash_hub::{Hub, Policy, Refusal, Timing};
@@ -96,7 +96,7 @@ impl Setup {
     async fn new(timing: Timing, height: u32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, 6).unwrap();
+        Hub::init(&seed, &db).unwrap();
         let policy = Policy {
             timing,
             ..Policy::default()
@@ -179,7 +179,16 @@ impl Setup {
         let d = e
             .derive(&payee, licash::Msat::sats(4), Branch::Pay, 0)
             .unwrap();
-        let pay = vec![Output::from_derivation(&d).unwrap()];
+        let pay = vec![(
+            licash::spend::FundedOutput::from_opening(&keyset, d.opening()).unwrap(),
+            d.masked_amount(),
+            licash::value::public_prove(
+                keyset.value(),
+                &licash::value::own_lock_context(&lock_hash(&SECRET)),
+                0,
+                d.opening(),
+            ),
+        )];
         let checkpoint = self.hub.checkpoint().unwrap().commitment();
         let terms = TimedTerms::new(
             ChainProfile::Core30DefaultRegtest,
