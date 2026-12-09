@@ -1,21 +1,20 @@
 //! The Licash hub engine: a hub's operations over its durable ledger.
 //!
 //! A hub holds one secret, a 32-byte seed in a file of its own, and derives
-//! from it its issuer keysets ([`IssuerKeys::from_seed`]), the unlock of
-//! each grant it offers, its own address, at which spends pay its fees, and
-//! the key it announces itself under on Nostr ([`Hub::nostr_secret`]) and
-//! those it claims deposits on Bitcoin with ([`Hub::deposit_secret`]).
-//! The database holds no secret: what the hub offered, which inputs it
-//! retired, which outputs it issued and what it answered. Every operation
-//! commits one transaction before it replies.
+//! from it its value keyset ([`IssuerKeys::from_seed`]), the unlock of each
+//! grant it offers, its own address, the key it announces itself under on
+//! Nostr ([`Hub::nostr_secret`]) and those it claims deposits on Bitcoin
+//! with ([`Hub::deposit_secret`]). The database holds no secret: what the
+//! hub offered, which identities it retired, which outputs it issued, what
+//! it earned and what it answered. Every operation commits one transaction
+//! before it replies.
 //!
-//! Unlink nonces derive from a key drawn at each start and never stored,
-//! and the hub also remembers what it answered since, so that neither a
-//! database restored or copied before a start nor one replaced under the
-//! running hub makes it answer twice under one nonce. A snapshot of the
-//! process's memory resumed twice would. Outputs issued before a restart
-//! can no longer be unlinked ([`Refusal::Expired`]); their holders keep
-//! the value and can swap them for fresh outputs.
+//! Notes are value notes (`docs/value-notes.md`): their amounts are hidden
+//! from the hub, which checks a spend's witness ([`SpendWitness`]) before it
+//! grants, records or locks anything, and retires its inputs by their
+//! identity `P ‖ Q`. A branch of a spend or a lock owes the hub a flat
+//! public fee ([`Policy`]), which the hub counts: its income is a counter,
+//! not notes.
 //!
 //! Timed locks ([`Hub::lock`]) pay on a preimage or refund once expired,
 //! as the hub's scan of Bitcoin decides ([`Hub::observe`]).
@@ -49,10 +48,10 @@ use licash::{
     amount::Msat,
     authorization::{Grant, PreparedGrant, SignedProposal, Unlock},
     chain::Checkpoint,
-    crypto::{scalar_from_hash, schnorr_sign, tagged_hash, Point, ScalarBytes, Signature},
-    note::{IssuerKeys, Keyset, Note},
-    spend::{Output, Proposal, ProposalId},
-    unlink::{self, Answer, Answered, Request},
+    claim::Branch,
+    crypto::{scalar_from_hash, schnorr_sign, tagged_hash, ScalarBytes, Signature},
+    note::{IssuerKeys, Keyset, Message},
+    spend::{Output, Proposal, ProposalId, SpendWitness},
 };
 use licash_api::Code;
 use rand_core::{OsRng, RngCore};
@@ -60,17 +59,12 @@ use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 use store::{now, setup_io, Store};
 
-pub use citable::{uncitable, Uncitable, MAX_EVIDENCE_BYTES};
+pub use citable::MAX_EVIDENCE_BYTES;
 pub use evidence::Found;
 pub use forwards::{Forward, Forwarded, LOCAL};
-pub use locks::{Lock, Settled, Timing};
+pub use locks::{own_lock_context, Lock, Settled, Timing, OWN_LOCK_PURPOSE};
 pub use minted::Minted;
-pub use records::{Excess, ForwardRecord, LockRecord, Movement, Notes, Unlinks};
-
-/// The largest denomination exponent a hub issues, 2^51 sat: its ledger
-/// keeps denominations as SQLite integers of millisatoshis, and a keyset
-/// holds at most 64 keys, the 6 below a satoshi included.
-pub const MAX_POW: u32 = 51;
+pub use records::{ForwardRecord, LockRecord, Movement, MovementKind, Totals};
 
 /// The most grants a hub process makes for one note: a payer abandoning a
 /// spend and trying again needs a few; anyone holding a note could
@@ -176,13 +170,6 @@ pub enum Refusal {
     Fee { due: Msat, paid: Msat },
     #[error("no offer for this proposal")]
     UnknownOffer,
-    /// Or not to the capability the request carries.
-    #[error("not issued by this hub")]
-    NotIssued,
-    #[error("already unlinked under another request")]
-    Unlinked,
-    #[error("unlinking closed by a hub restart: swap the note instead")]
-    Expired,
     #[error("cannot forward: {0}")]
     Forward(&'static str),
     #[error("a payment for the lock is under way")]
@@ -203,9 +190,6 @@ impl Refusal {
             Self::Reissued => Code::Reissued,
             Self::Fee { .. } => Code::Fee,
             Self::UnknownOffer => Code::UnknownOffer,
-            Self::NotIssued => Code::NotIssued,
-            Self::Unlinked => Code::Unlinked,
-            Self::Expired => Code::Expired,
             Self::NotALock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
@@ -227,20 +211,20 @@ impl Refusal {
 }
 
 /// A fee, as the hub advertises it: what it charges is what payers compute.
-pub use licash_api::Fee;
+pub use licash_api::{Fee, SpendFee};
 
-/// What the hub charges and the locks it admits. A spend pays its fee in
-/// outputs to the hub's address ([`Info::address`]), a lock in each branch.
+/// What the hub charges and the locks it admits. A spend names its fee
+/// publicly in its proposal ([`Proposal::fee`]), a lock in each branch: flat,
+/// whatever the amounts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
-    pub spend: Fee,
+    pub spend: SpendFee,
     /// In a lock's pay branch.
-    pub lock: Fee,
+    pub lock: SpendFee,
     /// In a lock's refund branch.
-    pub refund: Fee,
-    /// Charged besides for each note a spend or a branch of a lock makes
-    /// for others than the hub.
+    pub refund: SpendFee,
+    /// Charged besides for each output a spend or a branch of a lock makes.
     pub output_msat: Msat,
     pub timing: Timing,
 }
@@ -271,22 +255,20 @@ pub struct Info {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Notice {
-    /// The hub started. Outputs issued before can no longer be unlinked.
+    /// The hub started.
     Started { boot: String },
-    /// A spend was released: `amount` moved, `fee` of it to the hub.
-    Released {
-        proposal: String,
-        amount: Msat,
-        fee: Msat,
-    },
+    /// A spend was released, paying the hub `fee`: what moved is hidden.
+    Released { proposal: String, fee: Msat },
     /// The owners of inputs another spend retired signed `proposal`. Once
     /// per proposal.
     DoubleSpend { proposal: String, spent_by: String },
-    /// A lock of `amount` until `expiry` was admitted, paying `fee` to the
-    /// hub if it pays; `own` if the hub locked notes it issued itself.
+    /// A lock until `expiry` was admitted, paying `fee` to the hub if it
+    /// pays; `own` if the hub locked notes it issued itself. Its `amount` is
+    /// known of those, and of one that pays the hub alone.
     Locked {
         proposal: String,
-        amount: Msat,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        amount: Option<Msat>,
         fee: Msat,
         expiry: u32,
         own: bool,
@@ -294,7 +276,8 @@ pub enum Notice {
     /// A lock was paid or refunded, `fee` of it to the hub.
     Settled {
         proposal: String,
-        amount: Msat,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        amount: Option<Msat>,
         fee: Msat,
         branch: Settled,
     },
@@ -363,10 +346,11 @@ pub struct Stats {
     pub locks: u64,
     /// Locks neither paid nor refunded.
     pub open_locks: u64,
+    /// Identities retired.
     pub spent: u64,
+    /// Outputs issued.
     pub issued: u64,
-    pub unlinked: u64,
-    /// The value of the notes paid to the hub.
+    /// The fees counted: the hub's income.
     pub income: Msat,
     /// The last event's `seq`.
     pub events: u64,
@@ -409,9 +393,8 @@ impl Ledger {
             locks: count("SELECT count(*) FROM locks")?,
             open_locks: count("SELECT count(*) FROM locks WHERE settled IS NULL")?,
             spent: count("SELECT count(*) FROM spent")?,
-            issued: count("SELECT count(*) FROM issued WHERE boot IS NOT NULL")?,
-            unlinked: count("SELECT count(*) FROM issued WHERE answered IS NOT NULL")?,
-            income: Msat::from_msat(count("SELECT coalesce(sum(denom), 0) FROM income")?),
+            issued: count("SELECT count(*) FROM issued WHERE issued_at IS NOT NULL")?,
+            income: Msat::from_msat(count("SELECT coalesce(sum(fee), 0) FROM fees")?),
             events: count(LAST_EVENT)?,
         })
     }
@@ -462,15 +445,12 @@ pub struct Hub {
     secrets: Option<Secrets>,
     /// This process's public boot id, never stored.
     boot: [u8; 16],
-    /// What this process answered: the hash of each request by its output.
-    /// It outlives no nonce, so it is the authority over them.
-    answered: Mutex<HashMap<[u8; 32], [u8; 32]>>,
     /// How many grants this process made for each note not spent, its
-    /// identifier's bytes: [`MAX_OFFERS`] at most. Never stored, so
+    /// identity's bytes: [`MAX_OFFERS`] at most. Never stored, so
     /// nothing old is refused, and a restart forgets.
-    offers: Mutex<HashMap<[u8; 33], u8>>,
+    offers: Mutex<HashMap<[u8; 64], u8>>,
     /// [`Hub::offers`] of the offers their notes' owners signed.
-    held_offers: Mutex<HashMap<[u8; 33], u8>>,
+    held_offers: Mutex<HashMap<[u8; 64], u8>>,
     /// When this process last deleted the grants left unreleased too long.
     forgotten_at: Mutex<Option<Instant>>,
     policy: Policy,
@@ -486,8 +466,7 @@ pub struct Hub {
 
 /// What a hub derives from its seed and a standby does without: the keys it
 /// issues notes with, those of its own notes and identity, and the secrets
-/// of its grants' unlocks, its Nostr key, its deposits and its unlink
-/// nonces.
+/// of its grants' unlocks, its Nostr key and its deposits.
 struct Secrets {
     issuers: BTreeMap<[u8; 32], IssuerKeys>,
     owner: OwnerKeys,
@@ -496,8 +475,6 @@ struct Secrets {
     nostr: ([u8; 32], String),
     /// What each deposit's key derives from.
     deposit: [u8; 32],
-    /// This process's key of its unlink nonces, never stored.
-    boot_key: [u8; 32],
 }
 
 /// What a standby holds in place of the hub's seed
@@ -567,24 +544,20 @@ impl StandbyKeys {
 
 impl Hub {
     /// Create a hub: a fresh seed at `seed` and its ledger at `db`, with
-    /// keyset 0 of denominations 1 to `2^max_pow`. Neither may exist: a
-    /// ledger is never made again for a seed, whose spent notes it would
-    /// accept as unspent.
-    pub fn init(seed: &Path, db: &Path, max_pow: u32) -> Result<(), Error> {
-        if max_pow > MAX_POW {
-            return Err(Error::Setup(format!("max_pow above {MAX_POW}")));
-        }
+    /// keyset 0. Neither may exist: a ledger is never made again for a seed,
+    /// whose spent notes it would accept as unspent.
+    pub fn init(seed: &Path, db: &Path) -> Result<(), Error> {
         if db.exists() {
             return Err(Error::Setup(format!("{} exists", db.display())));
         }
         let mut secret = [0; 32];
         OsRng.fill_bytes(&mut secret);
-        let keys = IssuerKeys::from_seed(&secret, 0, max_pow)?;
+        let keys = IssuerKeys::from_seed(&secret, 0);
         write_seed(seed, &secret)?;
         let created = Store::create(db, |tx| {
             tx.execute(
-                "INSERT INTO keysets (id, idx, max_pow, created_at) VALUES (?1, 0, ?2, ?3)",
-                params![keys.id(), max_pow, now()],
+                "INSERT INTO keysets (id, idx, created_at) VALUES (?1, 0, ?2)",
+                params![keys.id(), now()],
             )?;
             Ok(())
         });
@@ -600,15 +573,12 @@ impl Hub {
         let secret = read_seed(seed)?;
         let store = Store::open(db)?;
         let (public, issuers, owner) = derived(&secret, &keyset_rows(&store)?)?;
-        let mut drawn = [0; 32];
-        OsRng.fill_bytes(&mut drawn);
         let secrets = Secrets {
             issuers,
             owner,
             unlock: tagged_hash("licash-hub/unlock", &[&secret]),
             nostr: nostr_key(tagged_hash("licash-hub/nostr", &[&secret]))?,
             deposit: tagged_hash("licash-hub/deposit", &[&secret]),
-            boot_key: tagged_hash("licash-hub/boot", &[&secret, &drawn]),
         };
         let hub = Self::over(store, public, Some(secrets), policy)?;
         hub.keep_unlocks()?;
@@ -627,7 +597,7 @@ impl Hub {
         let store = Store::open(db)?;
         let named = keyset_rows(&store)?;
         let held = |id: &[u8; 32]| keys.keysets.iter().any(|k| k.id() == id);
-        if keys.keysets.len() != named.len() || !named.iter().all(|(id, _, _)| held(id)) {
+        if keys.keysets.len() != named.len() || !named.iter().all(|(id, _)| held(id)) {
             return Err(Error::Setup(
                 "the standby keys do not match the database".into(),
             ));
@@ -673,7 +643,7 @@ impl Hub {
         policy: Policy,
     ) -> Result<Self, Error> {
         // By index: the first is the one it issues under.
-        let issuing = keyset_rows(&store)?.first().map(|(id, _, _)| *id);
+        let issuing = keyset_rows(&store)?.first().map(|(id, _)| *id);
         let issuing = issuing.ok_or_else(|| Error::Setup("the database has no keyset".into()))?;
         let newest = store.read(locks::newest_checkpoint)?;
         let mut boot = [0; 16];
@@ -688,7 +658,6 @@ impl Hub {
             witness: public.witness,
             secrets,
             boot,
-            answered: Mutex::default(),
             offers: Mutex::default(),
             held_offers: Mutex::default(),
             forgotten_at: Mutex::default(),
@@ -900,16 +869,6 @@ impl Hub {
         );
         Ok(ScalarBytes::from_scalar(&scalar_from_hash(&hash)).0)
     }
-
-    /// The secret of the unlink nonces of `proposal`'s outputs, for this
-    /// process only.
-    fn nonce_secret(&self, proposal: &[u8; 32]) -> Result<[u8; 32], Error> {
-        let boot_key = &self.secrets()?.boot_key;
-        Ok(tagged_hash(
-            "licash-hub/unlink-nonce",
-            &[boot_key, proposal],
-        ))
-    }
 }
 
 /// Keep `unlock`, the released grant `id`'s, in the ledger: once, the
@@ -931,8 +890,6 @@ fn notify(tx: &Savepoint<'_>, notice: &Notice) -> Result<(), Error> {
     Ok(())
 }
 
-/// `value` as an SQLite integer: an error beyond it, not a lesser amount.
-/// Denominations fit by [`MAX_POW`].
 /// The microseconds since `at`, `at` moved on to now: a request's stages
 /// timed one after another, for diagnostics.
 fn lap(at: &mut Instant) -> u64 {
@@ -942,6 +899,7 @@ fn lap(at: &mut Instant) -> u64 {
     u64::try_from(us).unwrap_or(u64::MAX)
 }
 
+/// `value` as an SQLite integer: an error beyond it, not a lesser amount.
 fn sql(value: u64) -> Result<i64, Error> {
     Ok(licash_store::sat(value)?)
 }
@@ -1025,15 +983,15 @@ type Derived = (StandbyKeys, BTreeMap<[u8; 32], IssuerKeys>, OwnerKeys);
 /// ([`keyset_rows`]): what the hub publishes with its witness key, the
 /// keys it issues with by keyset, and those of its own notes. Refused
 /// unless each keyset is the seed's.
-fn derived(secret: &[u8; 32], rows: &[([u8; 32], u32, u32)]) -> Result<Derived, Error> {
+fn derived(secret: &[u8; 32], rows: &[([u8; 32], u32)]) -> Result<Derived, Error> {
     let mut issuers = BTreeMap::new();
     let mut keysets = Vec::new();
-    for (id, index, max_pow) in rows {
-        let keys = IssuerKeys::from_seed(secret, *index, *max_pow)?;
+    for (id, index) in rows {
+        let keys = IssuerKeys::from_seed(secret, *index);
         if keys.id() != id {
             return Err(Error::Setup("the seed does not match the database".into()));
         }
-        keysets.push(keys.keyset()?);
+        keysets.push(keys.keyset().clone());
         issuers.insert(*id, keys);
     }
     let owner = OwnerKeys::from_seed(&tagged_hash("licash-hub/owner", &[secret]))?;
@@ -1045,15 +1003,15 @@ fn derived(secret: &[u8; 32], rows: &[([u8; 32], u32, u32)]) -> Result<Derived, 
     Ok((public, issuers, owner))
 }
 
-/// The ledger's keysets, by index: their ids, indices and largest powers.
-fn keyset_rows(store: &Store) -> Result<Vec<([u8; 32], u32, u32)>, Error> {
+/// The ledger's keysets, by index: their ids and indices.
+fn keyset_rows(store: &Store) -> Result<Vec<([u8; 32], u32)>, Error> {
     store.read(keyset_rows_in)
 }
 
-fn keyset_rows_in(conn: &rusqlite::Connection) -> Result<Vec<([u8; 32], u32, u32)>, Error> {
-    let mut rows = conn.prepare("SELECT id, idx, max_pow FROM keysets ORDER BY idx")?;
+fn keyset_rows_in(conn: &rusqlite::Connection) -> Result<Vec<([u8; 32], u32)>, Error> {
+    let mut rows = conn.prepare("SELECT id, idx FROM keysets ORDER BY idx")?;
     let rows = rows
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     if rows.is_empty() {
         return Err(Error::Setup("the database has no keyset".into()));
@@ -1085,21 +1043,22 @@ fn read_seed(path: &Path) -> Result<[u8; 32], Error> {
     Ok(seed)
 }
 
-/// Spends and unlinking.
+/// Spends.
 impl Hub {
-    /// The grant for `proposal`, spending `notes`: the hub's offer to issue
-    /// its outputs once their owners authorize it ([`Hub::release`]). The
-    /// same proposal gets the same offer.
-    pub fn offer(&self, proposal: &Proposal, notes: &[Note]) -> Result<Grant, Error> {
-        self.offer_held(proposal, notes, None)
+    /// The grant for `proposal`, whose inputs `witness` shows issued and
+    /// whose branches it shows balanced: the hub's offer to issue its
+    /// outputs once their owners authorize it ([`Hub::release`]). The same
+    /// proposal gets the same offer.
+    pub fn offer(&self, proposal: &Proposal, witness: &SpendWitness) -> Result<Grant, Error> {
+        self.offer_held(proposal, witness, None)
     }
 
-    /// [`Hub::offer`], signed by each of `notes`' hold key if `holds`, one
-    /// for each in their order ([`licash::offer`]): its owner's offer,
-    /// counted apart from those of anyone else knowing the notes. Refused
-    /// if one is not its note's.
+    /// [`Hub::offer`], signed by each input's hold key if `holds`, one for
+    /// each in their order ([`licash::offer`]): its owner's offer, counted
+    /// apart from those of anyone else knowing the notes. Refused if one is
+    /// not its note's.
     ///
-    /// The proposal and the holds are verified before any spent state is
+    /// The witness and the holds are verified before any spent state is
     /// consulted. An offer signed by its notes' hold keys is refused
     /// [`Refusal::Spent`] if one is spent by another proposal. One that is
     /// not never consults whether a note is spent: it is answered as if no
@@ -1111,7 +1070,7 @@ impl Hub {
     pub fn offer_held(
         &self,
         proposal: &Proposal,
-        notes: &[Note],
+        witness: &SpendWitness,
         holds: Option<&[Signature]>,
     ) -> Result<Grant, Error> {
         let mut at = Instant::now();
@@ -1120,14 +1079,15 @@ impl Hub {
             return Err(Refusal::Timed.into());
         }
         let id = proposal.id();
-        let ys = proposal.verify(keyset, notes)?;
+        witness.verify(keys.value(), proposal)?;
+        let ys: Vec<[u8; 64]> = proposal.inputs().iter().map(Message::to_bytes).collect();
         if let Some(holds) = holds {
-            if holds.len() != notes.len() {
+            if holds.len() != ys.len() {
                 let why = "an offer's holds are not one for each note";
                 return Err(licash::Error::Protocol(why.into()).into());
             }
-            for (note, sig) in notes.iter().zip(holds) {
-                licash::offer::verify(&id, note.message(), sig)?;
+            for (note, sig) in proposal.inputs().iter().zip(holds) {
+                licash::offer::verify(&id, note, sig)?;
             }
         }
         let verified_us = lap(&mut at);
@@ -1136,29 +1096,25 @@ impl Hub {
         // once the grant is made, as a spend may race. An unheld offer
         // never reads spent state, before or in the write below, so that
         // no answer or time of it depends on whether a note is spent.
-        if holds.is_some() {
-            let named = proposal
-                .inputs()
-                .iter()
-                .map(|message| message.identifier())
-                .collect::<Result<Vec<Point>, _>>()?;
-            if self.spent_by_other(&id, &named)? {
-                return Err(Refusal::Spent.into());
-            }
+        if holds.is_some() && self.spent_by_other(&id, &ys)? {
+            return Err(Refusal::Spent.into());
         }
         let checked_us = lap(&mut at);
         let counted = match holds {
             Some(_) => &self.held_offers,
             None => &self.offers,
         };
-        let (amount, fee, made) = self.charge(proposal)?;
-        let due = self.policy.fees().spending().due(amount, made);
-        if fee < due {
-            return Err(Refusal::Fee { due, paid: fee }.into());
+        let due = self.policy.fees().spending().due(proposal.outputs().len());
+        if proposal.fee() < due {
+            return Err(Refusal::Fee {
+                due,
+                paid: proposal.fee(),
+            }
+            .into());
         }
-        let full = |offers: &HashMap<[u8; 33], u8>| {
+        let full = |offers: &HashMap<[u8; 64], u8>| {
             ys.iter()
-                .any(|y| offers.get(&y.0).is_some_and(|n| *n >= MAX_OFFERS))
+                .any(|y| offers.get(y).is_some_and(|n| *n >= MAX_OFFERS))
         };
         self.forget_unreleased()?;
         // Refused before its grant is made, unless offered before: its
@@ -1171,9 +1127,7 @@ impl Hub {
         let mut salt = [0; 32];
         OsRng.fill_bytes(&mut salt);
         let unlock = self.unlock(keyset.id(), &id, &salt)?;
-        let grant =
-            PreparedGrant::derive(keys, proposal, unlock, &self.nonce_secret(id.as_bytes())?)?
-                .offer();
+        let grant = PreparedGrant::derive(keys, proposal, unlock)?.offer();
         let offer = grant.to_bytes()?;
         let derived_us = lap(&mut at);
         let (grant, new) = self.store.write(|tx| {
@@ -1181,9 +1135,7 @@ impl Hub {
                 let mut spent = claims::claimed(tx, &ys)?;
                 for y in &ys {
                     let by: Option<[u8; 32]> = tx
-                        .query_row("SELECT proposal FROM spent WHERE y = ?1", [&y.0], |r| {
-                            r.get(0)
-                        })
+                        .query_row("SELECT proposal FROM spent WHERE y = ?1", [y], |r| r.get(0))
                         .optional()?;
                     spent |= by.is_some_and(|by| &by != id.as_bytes());
                 }
@@ -1218,18 +1170,18 @@ impl Hub {
                 params![id.as_bytes(), keyset.id(), now()],
             )?;
             tx.execute(
-                "INSERT INTO grants (id, offer, salt, boot) VALUES (?1, ?2, ?3, ?4)",
-                params![id.as_bytes(), offer, salt, self.boot],
+                "INSERT INTO grants (id, offer, salt) VALUES (?1, ?2, ?3)",
+                params![id.as_bytes(), offer, salt],
             )?;
             // Its rows written: counted once its batch is, or the hub halts.
             for y in &ys {
-                *offers.entry(y.0).or_default() += 1;
+                *offers.entry(*y).or_default() += 1;
             }
             Ok((grant, true))
         })?;
         // Counts and times alone: nothing that tells the spend apart.
         tracing::debug!(
-            inputs = notes.len(),
+            inputs = ys.len(),
             outputs = proposal.outputs().len(),
             new,
             checked_us,
@@ -1282,51 +1234,39 @@ impl Hub {
         })
     }
 
-    /// The unlock of the offer `signed` authorizes, once the owners of
-    /// `notes` signed it: their inputs are retired and its outputs issued
-    /// first. A released spend gets its unlock again.
-    pub fn release(&self, signed: &SignedProposal, notes: &[Note]) -> Result<Unlock, Error> {
+    /// The unlock of the offer `signed` authorizes, once the owners of its
+    /// inputs signed it and `witness` shows it issued and balanced: their
+    /// identities are retired and its outputs issued first. A released spend
+    /// gets its unlock again.
+    pub fn release(
+        &self,
+        signed: &SignedProposal,
+        witness: &SpendWitness,
+    ) -> Result<Unlock, Error> {
         let mut at = Instant::now();
         let proposal = signed.proposal();
-        let (_, keyset) = self.keys(proposal.keyset_id())?;
+        let (keys, keyset) = self.keys(proposal.keyset_id())?;
         let id = proposal.id();
-        let offered: Option<(Vec<u8>, [u8; 32], [u8; 16])> = self.store.read(|c| {
+        let offered: Option<(Vec<u8>, [u8; 32])> = self.store.read(|c| {
             Ok(c.query_row(
-                "SELECT offer, salt, boot FROM grants WHERE id = ?1",
+                "SELECT offer, salt FROM grants WHERE id = ?1",
                 [id.as_bytes()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
         })?;
-        let (offer, salt, boot) = offered.ok_or(Refusal::UnknownOffer)?;
+        let (offer, salt) = offered.ok_or(Refusal::UnknownOffer)?;
         let unlock = self.unlock(keyset.id(), &id, &salt)?;
         let read_us = lap(&mut at);
-        Grant::from_bytes(&offer)?.verify_release(keyset, notes, signed, &unlock)?;
+        Grant::from_bytes(&offer)?.verify_release(keyset, signed, &unlock)?;
+        witness.verify(keys.value(), proposal)?;
         let verified_us = lap(&mut at);
-        // Refused once known not to be released already: one released is
+        // Refused once known not to be released already: one released gets
         // its unlock again, whatever this release would admit.
-        let citable = citable::Citable::check(keyset, signed, notes, Some(unlock));
+        let citable = citable::Citable::check(keyset, signed, Some(unlock));
         let citable_us = lap(&mut at);
-        let ys = proposal
-            .inputs()
-            .iter()
-            .map(|message| message.identifier())
-            .collect::<Result<Vec<Point>, _>>()?;
-        let (amount, fee, _) = self.charge(proposal)?;
-        let income = self
-            .secrets()?
-            .owner
-            .scan_key()
-            .receive(proposal)?
-            .iter()
-            .map(|r| {
-                let index = r.position as usize;
-                let note =
-                    signed.open_granted_output(keyset, notes, index, &r.derivation, &unlock)?;
-                Ok((r.position, note))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let received_us = lap(&mut at);
+        let ys: Vec<[u8; 64]> = proposal.inputs().iter().map(Message::to_bytes).collect();
+        let fee = proposal.fee();
         let mut spent_by = None;
         let released = self.store.write(|tx| {
             // Deleted meanwhile, left unreleased too long: unknown now.
@@ -1347,40 +1287,28 @@ impl Hub {
             }
             for (position, output) in (0i64..).zip(proposal.outputs()) {
                 let inserted = tx.execute(
-                    "INSERT INTO issued (keyset, denom, blinded, commitment, proposal, position, boot)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
+                    "INSERT INTO issued (commitment, keyset, proposal, position, issued_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
                     params![
+                        &output.commitment().0,
                         keyset.id(),
-                        sql(output.denomination().msat())?,
-                        &output.blinded().0,
-                        output.unlink_commitment(),
                         id.as_bytes(),
                         position,
-                        boot,
+                        now(),
                     ],
                 )?;
                 if inserted == 0 {
                     return Err(Refusal::Reissued.into());
                 }
             }
-            for (position, note) in &income {
-                tx.execute(
-                    "INSERT INTO income (proposal, position, denom, note) VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        id.as_bytes(),
-                        position,
-                        sql(note.message().denomination().msat())?,
-                        note.to_bytes()
-                    ],
-                )?;
-            }
             tx.execute(
                 "UPDATE grants SET signed = ?2, released_at = ?3 WHERE id = ?1",
                 params![id.as_bytes(), signed.to_bytes(), now()],
             )?;
             keep_unlock(tx, id.as_bytes(), &unlock)?;
+            count_fee(tx, &id, Branch::Pay, fee)?;
             let proposal = hex::encode(id.as_bytes());
-            notify(tx, &Notice::Released { proposal, amount, fee })?;
+            notify(tx, &Notice::Released { proposal, fee })?;
             Ok(true)
         });
         if let Some(by) = spent_by {
@@ -1400,37 +1328,35 @@ impl Hub {
         }
         // Counts and times alone: nothing that tells the spend apart.
         tracing::debug!(
-            inputs = notes.len(),
+            inputs = ys.len(),
             outputs = proposal.outputs().len(),
-            received = income.len(),
             read_us,
             verified_us,
             citable_us,
-            received_us,
             written_us = lap(&mut at),
             "release timed"
         );
         if released? {
-            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %amount, fee = %fee, "released");
+            tracing::info!(proposal = %hex::encode(id.as_bytes()), fee = %fee, "released");
             // Its notes spent: offered no more, not counted.
             for counted in [&self.offers, &self.held_offers] {
                 let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
                 for y in &ys {
-                    offers.remove(&y.0);
+                    offers.remove(y);
                 }
             }
         }
         Ok(unlock)
     }
 
-    /// Whether any of `identifiers` is spent by a proposal other than `id`.
-    /// Only for an offer verified and signed by its notes' hold keys
+    /// Whether any of `ys` is spent by a proposal other than `id`. Only for
+    /// an offer verified and signed by its notes' hold keys
     /// ([`Hub::offer_held`]): whether a note is spent goes to no one else.
-    fn spent_by_other(&self, id: &ProposalId, identifiers: &[Point]) -> Result<bool, Error> {
+    fn spent_by_other(&self, id: &ProposalId, ys: &[[u8; 64]]) -> Result<bool, Error> {
         self.store.read_current(|c| {
             let mut stmt = c.prepare_cached("SELECT proposal FROM spent WHERE y = ?1")?;
-            for y in identifiers {
-                let by: Option<[u8; 32]> = stmt.query_row([&y.0], |r| r.get(0)).optional()?;
+            for y in ys {
+                let by: Option<[u8; 32]> = stmt.query_row([y], |r| r.get(0)).optional()?;
                 if by.is_some_and(|by| &by != id.as_bytes()) {
                     return Ok(true);
                 }
@@ -1439,126 +1365,104 @@ impl Hub {
         })
     }
 
-    /// Whether each of the notes with these identifiers is spent: retired
-    /// by a released spend, a lock or a claim on Bitcoin. For the operator
-    /// and for tests: the hub serves it to no one, since anyone who knew a
-    /// note's identifier could learn its state. A holder is shown only
+    /// Whether each of the notes with these identities is spent: retired by
+    /// a released spend, a lock or a claim on Bitcoin. For the operator and
+    /// for tests: the hub serves it to no one, since anyone who knew a
+    /// note's identity could learn its state. A holder is shown only
     /// evidence of her own notes ([`Hub::inquire`]).
-    pub fn spent(&self, identifiers: &[Point]) -> Result<Vec<bool>, Error> {
+    pub fn spent(&self, identities: &[Message]) -> Result<Vec<bool>, Error> {
         self.store.read(|c| {
             let mut stmt = c.prepare_cached("SELECT 1 FROM spent WHERE y = ?1")?;
-            identifiers
+            identities
                 .iter()
-                .map(|y| Ok(stmt.exists([&y.0])? || claims::is_claimed(c, y)?))
+                .map(|message| {
+                    let y = message.to_bytes();
+                    Ok(stmt.exists([y])? || claims::is_claimed(c, &y)?)
+                })
                 .collect()
         })
     }
 
-    /// The answer to an unlink request for an output this hub issued since
-    /// it started, or the same answer again for the same request. Only the
-    /// holder of the output's capability learns more than [`Refusal::NotIssued`].
-    pub fn unlink(&self, request: &Request) -> Result<Answer, Error> {
-        let (keys, keyset) = self.keys(request.keyset())?;
-        keyset.key(request.denomination())?;
-        let denom = sql(request.denomination().msat())?;
-        let blinded = request.blinded();
-        let output_hash = tagged_hash(
-            "licash-hub/issued",
-            &[
-                keyset.id(),
-                &request.denomination().msat().to_be_bytes(),
-                &blinded.0,
-            ],
-        );
-        let request_hash = tagged_hash("licash-hub/unlink-request", &[&request.to_bytes()]);
-        self.store.write(|tx| {
-            type Row = ([u8; 32], [u8; 32], Option<[u8; 16]>, Option<Vec<u8>>);
-            let row: Option<Row> = tx
-                .query_row(
-                    "SELECT commitment, proposal, boot, answered FROM issued
-                     WHERE keyset = ?1 AND denom = ?2 AND blinded = ?3",
-                    params![keyset.id(), denom, &blinded.0],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )
-                .optional()?;
-            // A reserved output has no boot: it is not issued yet.
-            let (commitment, proposal, boot, stored) = row
-                .filter(|(commitment, ..)| *commitment == request.unlink_commitment())
-                .and_then(|(c, p, boot, s)| Some((c, p, boot?, s)))
-                .ok_or(Refusal::NotIssued)?;
-            let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
-            match (answered.get(&output_hash), stored) {
-                (Some(asked), _) if *asked != request_hash => Err(Refusal::Unlinked.into()),
-                // This process answered, and the database forgot.
-                (Some(_), None) => Err(Error::Halted),
-                (_, Some(stored)) => Answered::from_bytes(&stored)?
-                    .replay(request)
-                    .map_err(|_| Refusal::Unlinked.into()),
-                (None, None) => {
-                    if boot != self.boot {
-                        return Err(Refusal::Expired.into());
-                    }
-                    let output = Output::new(request.denomination(), blinded, commitment)?;
-                    let nonce =
-                        unlink::Nonce::derive(&self.nonce_secret(&proposal)?, keyset, &output)?;
-                    let record = nonce.answer(keys, request)?;
-                    let updated = tx.execute(
-                        "UPDATE issued SET answered = ?4
-                         WHERE keyset = ?1 AND denom = ?2 AND blinded = ?3 AND answered IS NULL",
-                        params![keyset.id(), denom, &blinded.0, record.to_bytes()],
-                    )?;
-                    if updated != 1 {
-                        return Err(Error::Halted);
-                    }
-                    answered.insert(output_hash, request_hash);
-                    Ok(record.answer())
-                }
-            }
-        })
-    }
-
-    /// What `proposal`, no lock, pays the hub in all: its outputs to the
-    /// hub's address, as its fee is counted. Not what it pays anyone else,
-    /// which the hub cannot tell from change.
+    /// What `proposal`, no lock, pays the hub: its public fee.
     pub fn fee_paid(&self, proposal: &Proposal) -> Result<Msat, Error> {
-        Ok(self.charge(proposal)?.1)
+        Ok(proposal.fee())
     }
 
     /// What `proposal` pays the hub beyond the fee the hub asks for the
     /// spend itself ([`Hub::offer`]): what it pays for something else.
-    /// Nothing of one with a lock, whose outputs the hub's fee does not
-    /// count.
+    /// Nothing of one with a lock, whose branches owe their own.
     pub fn paid_beyond_fee(&self, proposal: &Proposal) -> Result<Msat, Error> {
         if proposal.lock().is_some() {
             return Ok(Msat::ZERO);
         }
-        let (amount, fee, made) = self.charge(proposal)?;
-        let due = self.policy.fees().spending().due(amount, made);
-        Ok(fee.saturating_sub(due))
+        let due = self.policy.fees().spending().due(proposal.outputs().len());
+        Ok(proposal.fee().saturating_sub(due))
     }
 
-    /// The amount `proposal`, no lock, moves, the part of it paid to the
-    /// hub, and how many notes it makes for others.
-    fn charge(&self, proposal: &Proposal) -> Result<(Msat, Msat, usize), Error> {
-        let amount = proposal
-            .inputs()
-            .iter()
-            .fold(Msat::ZERO, |sum, m| sum.saturating_add(m.denomination()));
-        let received = self.secrets()?.owner.scan_key().receive(proposal)?;
-        let fee = received.iter().fold(Msat::ZERO, |sum, r| {
-            sum.saturating_add(r.derivation.message().denomination())
-        });
-        let made = proposal.outputs().len().saturating_sub(received.len());
-        Ok((amount, fee, made))
+    /// Record that the hub paid `amount` out on Bitcoin for `contract`, as
+    /// its operator learned it from the claim it answered or the cooperative
+    /// close it signed: once for each kind, the first told kept. The ledger
+    /// cannot read these amounts itself, and its totals ([`Ledger::totals`])
+    /// watch for more paid out than ever issued.
+    pub fn record_payout(
+        &self,
+        contract: &[u8; 32],
+        kind: Payout,
+        amount: Msat,
+    ) -> Result<(), Error> {
+        let kind = match kind {
+            Payout::Claim => "claim",
+            Payout::Fold => "fold",
+        };
+        self.store.write(|tx| {
+            tx.execute(
+                "INSERT INTO payouts (contract, kind, amount, at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO NOTHING",
+                params![contract, kind, sql(amount.msat())?, now()],
+            )?;
+            Ok(())
+        })
     }
+}
+
+/// What a payout the hub made on Bitcoin was for ([`Hub::record_payout`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Payout {
+    /// A claim a holder filed.
+    Claim,
+    /// The cooperative close of a contract.
+    Fold,
+}
+
+/// Count `fee`, the public fee of the `branch` of the proposal `id`, as the
+/// hub's income, once: in the transaction that issues the branch.
+pub(crate) fn count_fee(
+    tx: &Savepoint<'_>,
+    id: &ProposalId,
+    branch: Branch,
+    fee: Msat,
+) -> Result<(), Error> {
+    if fee.is_zero() {
+        return Ok(());
+    }
+    let branch = match branch {
+        Branch::Pay => 0,
+        Branch::Refund => 1,
+    };
+    tx.execute(
+        "INSERT INTO fees (proposal, branch, fee, at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT DO NOTHING",
+        params![id.as_bytes(), branch, sql(fee.msat())?, now()],
+    )?;
+    Ok(())
 }
 
 /// Whether `output` was issued or reserved before, under any keyset.
 fn issued(tx: &Savepoint<'_>, output: &Output) -> Result<bool, Error> {
     Ok(tx
         .query_row(
-            "SELECT 1 FROM issued WHERE blinded = ?1",
-            [&output.blinded().0],
+            "SELECT 1 FROM issued WHERE commitment = ?1",
+            [&output.commitment().0],
             |_| Ok(()),
         )
         .optional()?
@@ -1572,23 +1476,23 @@ fn issued(tx: &Savepoint<'_>, output: &Output) -> Result<bool, Error> {
 fn retire(
     tx: &Savepoint<'_>,
     id: &ProposalId,
-    spend: &citable::Citable<'_>,
+    spend: &citable::Citable,
 ) -> Result<Option<[u8; 32]>, Error> {
     let ys = spend.ys();
     if claims::claimed(tx, ys)? {
         tracing::warn!(proposal = %hex::encode(id.as_bytes()), "a spend of claimed notes refused");
         return Err(Refusal::Spent.into());
     }
-    for (position, (y, note)) in (0i64..).zip(ys.iter().zip(spend.notes())) {
+    for (position, y) in (0i64..).zip(ys) {
         let inserted = tx.execute(
-            "INSERT INTO spent (y, proposal, position, note) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO spent (y, proposal, position) VALUES (?1, ?2, ?3)
              ON CONFLICT DO NOTHING",
-            params![&y.0, id.as_bytes(), position, note.to_bytes()],
+            params![y, id.as_bytes(), position],
         )?;
         if inserted == 0 {
             return Ok(Some(tx.query_row(
                 "SELECT proposal FROM spent WHERE y = ?1",
-                [&y.0],
+                [y],
                 |r| r.get(0),
             )?));
         }

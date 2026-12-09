@@ -27,14 +27,14 @@ use crate::Error;
 
 pub(crate) use licash_store::now;
 
-/// The component the ledger's tables are, and its version. 5 issues notes
-/// of the note format v6, denominations and amounts in millisatoshis; a
-/// ledger of 4 holds v5 notes (a message without a nonce) counted in whole
-/// satoshis, one of 3 v4 notes, one of 2 v3 notes and grants, one of 1 v2
-/// notes, keysets and proofs: each is refused rather than read under the
-/// other rule.
+/// The component the ledger's tables are, and its version. 6 issues value
+/// notes (`docs/value-notes.md`): notes of any amount hidden in a
+/// commitment, spent by their identity `P ‖ Q`, flat fees counted in a table
+/// of their own. A ledger of 5 or before holds notes of fixed denominations
+/// and their unlinking: it is refused, untouched, and a hub of the build
+/// that wrote it finishes it.
 pub(crate) const COMPONENT: &str = "ledger";
-pub(crate) const VERSION: i64 = 5;
+pub(crate) const VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -46,7 +46,6 @@ CREATE TABLE meta (
 CREATE TABLE keysets (
     id BLOB PRIMARY KEY,
     idx INTEGER NOT NULL UNIQUE,
-    max_pow INTEGER NOT NULL,
     created_at INTEGER NOT NULL
 ) STRICT;
 -- Every proposal the hub served: a grant or a lock.
@@ -57,14 +56,12 @@ CREATE TABLE proposals (
     -- When a spend of its inputs by another proposal was first refused.
     double_spent_at INTEGER
 ) STRICT;
--- Offered grants. The unlock derives from the seed and the salt, the
--- unlink nonces from the boot that made the offer. Released once signed:
--- both or neither.
+-- Offered grants. The unlock derives from the seed and the salt. Released
+-- once signed: both or neither.
 CREATE TABLE grants (
     id BLOB PRIMARY KEY REFERENCES proposals (id),
     offer BLOB NOT NULL,
     salt BLOB NOT NULL,
-    boot BLOB NOT NULL,
     signed BLOB,
     released_at INTEGER,
     CHECK ((signed IS NULL) = (released_at IS NULL))
@@ -112,8 +109,9 @@ CREATE TABLE locks (
     proposal BLOB NOT NULL,
     signed BLOB NOT NULL,
     certificate BLOB NOT NULL,
-    -- In millisatoshis, as every amount and denomination here.
-    amount INTEGER NOT NULL CHECK (amount >= 0),
+    -- In millisatoshis, as every amount here: known of a lock the hub makes
+    -- of its own notes and of one that pays the hub alone, else hidden.
+    amount INTEGER CHECK (amount IS NULL OR amount >= 0),
     own INTEGER NOT NULL CHECK (own IN (0, 1)),
     preimage BLOB,
     settled TEXT CHECK (settled IN ('pay', 'refund')),
@@ -125,39 +123,44 @@ CREATE INDEX locks_hash ON locks (hash);
 CREATE UNIQUE INDEX own_locks ON locks (hash) WHERE own = 1;
 -- The own locks not settled yet, by expiry: those the hub may yet pay.
 CREATE INDEX live_own_locks ON locks (expiry_height, id) WHERE own = 1 AND settled IS NULL;
--- Each retired input, by its identifier, with the note that spent it.
+-- Each retired input, by its identity `P ‖ Q`, with the spend that retired
+-- it. A second spend of an identity is refused.
 CREATE TABLE spent (
-    y BLOB PRIMARY KEY,
+    y BLOB PRIMARY KEY CHECK (length(y) = 64),
     proposal BLOB NOT NULL REFERENCES proposals (id),
-    position INTEGER NOT NULL,
-    note BLOB NOT NULL
+    position INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX spent_proposal ON spent (proposal, position);
--- Each output the hub issued or, without a boot, reserved for a lock's
--- branch; a lock's with its issuance, and once answered, its unlink
--- record. A reserved output is issued to nobody else. A blinded point is
--- issued once under any keyset: one made again, as by an ephemeral key
--- used twice, is the same note, whose identifier does not name its keyset
--- and would be spent once.
+-- Each output the hub issued or, without `issued_at`, reserved for a lock's
+-- branch; a lock's with its issuance. A commitment is issued once under any
+-- keyset, to a spend or a lock: one made again, as by an ephemeral key used
+-- twice, is the same note.
 CREATE TABLE issued (
+    commitment BLOB PRIMARY KEY CHECK (length(commitment) = 33),
     keyset BLOB NOT NULL REFERENCES keysets (id),
-    denom INTEGER NOT NULL,
-    blinded BLOB NOT NULL,
-    commitment BLOB NOT NULL,
     proposal BLOB NOT NULL REFERENCES proposals (id),
     position INTEGER NOT NULL,
-    boot BLOB,
-    issuance BLOB CHECK (issuance IS NULL OR boot IS NOT NULL),
-    answered BLOB CHECK (answered IS NULL OR boot IS NOT NULL),
-    PRIMARY KEY (blinded)
+    issued_at INTEGER,
+    issuance BLOB CHECK (issuance IS NULL OR issued_at IS NOT NULL)
 ) STRICT;
--- Notes paid to the hub, a lock's refund branch from `REFUND_INDEX`.
-CREATE TABLE income (
+CREATE INDEX issued_proposal ON issued (proposal, position);
+-- What the hub earned: the public fee of a branch of a spend or a lock it
+-- served, counted once the branch is issued. Branch 0 pays, 1 refunds.
+CREATE TABLE fees (
     proposal BLOB NOT NULL REFERENCES proposals (id),
-    position INTEGER NOT NULL,
-    denom INTEGER NOT NULL,
-    note BLOB NOT NULL,
-    PRIMARY KEY (proposal, position)
+    branch INTEGER NOT NULL CHECK (branch IN (0, 1)),
+    fee INTEGER NOT NULL CHECK (fee >= 0),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (proposal, branch)
+) STRICT;
+-- What the hub paid out on Bitcoin, as its operator told it: a contract's
+-- claims or its cooperative close, once each.
+CREATE TABLE payouts (
+    contract BLOB NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('claim', 'fold')),
+    amount INTEGER NOT NULL CHECK (amount >= 0),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (contract, kind)
 ) STRICT;
 -- Payments the hub makes outside its ledger, such as over Lightning, for a
 -- lock that pays it only, settled by the preimage they buy. A pending one
@@ -191,7 +194,7 @@ CREATE TABLE events (
 -- against any other claim of it. Never deleted.
 CREATE TABLE claimed (
     contract BLOB NOT NULL,
-    y BLOB NOT NULL,
+    y BLOB NOT NULL CHECK (length(y) = 64),
     context BLOB NOT NULL,
     message BLOB NOT NULL,
     sig BLOB NOT NULL,
@@ -224,7 +227,7 @@ CREATE TABLE shown_locks (
 -- signed nothing: retired, spent by nothing else, with the first lock
 -- shown of it.
 CREATE TABLE shown_inputs (
-    y BLOB PRIMARY KEY,
+    y BLOB PRIMARY KEY CHECK (length(y) = 64),
     lock BLOB NOT NULL REFERENCES shown_locks (id)
 ) STRICT;
 ";
@@ -713,9 +716,10 @@ fn check_version(conn: &Connection) -> Result<(), Error> {
     match licash_store::component_version(conn, COMPONENT).map_err(setup)? {
         Some(VERSION) => Ok(()),
         Some(v) if v < VERSION => Err(Error::Setup(format!(
-            "database schema {v}, this hub reads {VERSION}: a ledger of an earlier release, \
-             left as it is. Run the release that wrote it until its contracts close, then \
-             make a hub anew with init in a new data directory (docs/hub.md, Upgrading)"
+            "database schema {v}, this hub reads {VERSION}: a ledger of a hub before value \
+             notes, left as it is. A hub of the build that wrote it must finish it: run that \
+             build until its contracts close, then make a hub anew with init in a new data \
+             directory (docs/value-notes.md)"
         ))),
         Some(v) => Err(Error::Setup(format!(
             "database schema {v}, this hub reads {VERSION}"
@@ -772,7 +776,7 @@ mod tests {
     fn made() -> (tempfile::TempDir, PathBuf, Arc<Store>) {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        crate::Hub::init(&seed, &db, 4).unwrap();
+        crate::Hub::init(&seed, &db).unwrap();
         let mut store = Store::open(&db).unwrap();
         // Batches cut by their writes alone, however slowly they run.
         store.batch_time = Duration::from_secs(3600);
@@ -1013,7 +1017,7 @@ mod tests {
     fn grants_left_unreleased_are_found_by_their_index() {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        crate::Hub::init(&seed, &db, 4).unwrap();
+        crate::Hub::init(&seed, &db).unwrap();
         let store = Store::open(&db).unwrap();
         let plan = store
             .read(|conn| {

@@ -1,38 +1,50 @@
 //! What a hub's ledger records over time, read back for its operator
-//! ([`Ledger`]): notes issued and retired, locks, payments outside the
-//! ledger and the chain as scanned. Read-only, as `Ledger` is.
+//! ([`Ledger`]): the value that entered and left, the fees counted, locks,
+//! payments outside the ledger and the chain as scanned. Read-only, as
+//! `Ledger` is.
+//!
+//! Notes' amounts are hidden from the hub, so what it records of value is
+//! what it knows in public: what it issued in public (the hub's own locks
+//! paid: deposits, receipts, mints), the fees it counted, what it paid out
+//! on Bitcoin (as its operator told it: [`crate::Hub::record_payout`]) and
+//! what locks paying it alone moved to a payment outside the ledger.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-
-use licash::{amount::Msat, note::Note};
+use licash::amount::Msat;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Ledger};
 
-/// A note issued or retired, when the ledger recorded it. Summed in order,
-/// these give the notes outstanding since the ledger began: in holders'
-/// hands, the hub's own (`hub`), or behind a lock, which is not a note yet.
+/// What a [`Movement`] moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MovementKind {
+    /// Value issued in public: the hub's own lock paid.
+    Issued,
+    /// A fee counted: a branch of a spend or a lock issued.
+    Fee,
+    /// A lock that pays the hub alone was paid: the value left for a
+    /// payment outside the ledger.
+    Forwarded,
+    /// Paid out on Bitcoin, as told ([`crate::Hub::record_payout`]).
+    PaidOut,
+}
+
+/// Value the ledger moved in public, when it recorded it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Movement {
     /// Unix seconds.
     pub at: u64,
-    /// The keyset's index.
-    pub keyset: u32,
-    pub denom: Msat,
-    /// Issued, else retired.
-    pub issued: bool,
-    /// A note paid to the hub: its income.
-    pub hub: bool,
-    /// A retired note whose evidence was of an unlinked issuance.
-    pub unlinked: bool,
+    pub kind: MovementKind,
+    pub amount: Msat,
 }
 
 /// A lock as admitted, and settled if it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockRecord {
     pub id: [u8; 32],
-    pub amount: Msat,
+    /// Known of the hub's own locks and of one paying the hub alone.
+    pub amount: Option<Msat>,
     /// Of notes the hub issued itself, backed by what the caller holds.
     pub own: bool,
     pub expiry: u32,
@@ -59,73 +71,35 @@ pub struct ForwardRecord {
     pub resolved_at: Option<u64>,
 }
 
-/// Of one keyset's notes of one denomination: how many outputs the hub
-/// answered an unlink for, and how many unlinked notes were retired since.
-/// Their difference bounds the unlinked notes outstanding from above: an
-/// answer does not prove its holder finished unlinking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unlinks {
-    pub keyset: u32,
-    pub denom: Msat,
-    pub answered: u64,
-    pub retired: u64,
+/// The ledger's value in public, summed ([`Ledger::totals`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Totals {
+    /// Issued in public.
+    pub issued: Msat,
+    /// Fees counted: the hub's income.
+    pub fees: Msat,
+    /// Left in payments outside the ledger.
+    pub forwarded: Msat,
+    /// Paid out on Bitcoin, as told.
+    pub paid_out: Msat,
+    /// Outputs issued, and identities retired by spends.
+    pub notes_issued: u64,
+    pub notes_retired: u64,
 }
 
-impl Unlinks {
-    fn none(keyset: u32, denom: Msat) -> Self {
-        Self {
-            keyset,
-            denom,
-            answered: 0,
-            retired: 0,
-        }
-    }
-}
-
-/// The ledger's notes over time ([`Ledger::notes`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Notes {
-    pub movements: Vec<Movement>,
-    /// By keyset then denomination.
-    pub unlinks: Vec<Unlinks>,
-}
-
-/// Of one keyset's notes of one denomination: how many more the ledger
-/// retired of holders than it issued them ([`Notes::excess`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Excess {
-    /// The keyset's index.
-    pub keyset: u32,
-    /// Named apart from the whole satoshis of earlier releases, so that
-    /// those kept do not read as millisatoshis.
-    #[serde(rename = "denom_msat")]
-    pub denom: Msat,
-    pub notes: u64,
-}
-
-impl Notes {
-    /// By keyset then denomination, the notes of holders retired beyond
-    /// those issued to them. A note is issued before it is retired, so
-    /// there are none while the ledger issued every note it took: any was
-    /// made with the keyset's secret outside it, as by whoever else holds
-    /// the hub's seed. The hub's own notes are left out: what such a note
-    /// pays the hub is issued too, and would hide it. None tells little:
-    /// such notes show only once more of a denomination were retired than
-    /// holders ever held of it.
-    pub fn excess(&self) -> Vec<Excess> {
-        let mut retired: BTreeMap<(u32, Msat), i64> = BTreeMap::new();
-        for m in self.movements.iter().filter(|m| !m.hub) {
-            *retired.entry((m.keyset, m.denom)).or_default() += if m.issued { -1 } else { 1 };
-        }
-        retired
-            .into_iter()
-            .filter(|(_, notes)| *notes > 0)
-            .map(|((keyset, denom), notes)| Excess {
-                keyset,
-                denom,
-                notes: notes as u64,
-            })
-            .collect()
+impl Totals {
+    /// How much more left the ledger than it ever issued: fees, payments
+    /// outside the ledger and payouts on Bitcoin, together beyond what was
+    /// issued in public. Spends move value between hidden amounts and keep
+    /// it, so there is none while every note the hub took was issued by it:
+    /// any was made with the keyset's secret outside it, as by whoever else
+    /// holds the hub's seed. Zero tells little: such value shows only once
+    /// more left than the hub ever issued.
+    pub fn excess(&self) -> Msat {
+        self.fees
+            .saturating_add(self.forwarded)
+            .saturating_add(self.paid_out)
+            .saturating_sub(self.issued)
     }
 }
 
@@ -156,104 +130,58 @@ impl Ledger {
             .map(|h| h as u32))
     }
 
-    /// Every note issued and retired, oldest first, and the unlinks
-    /// answered, read at one moment. A grant's notes move when it was
-    /// released; a lock's inputs when it was admitted, its branch's
-    /// outputs when it settled. An own lock's inputs were never notes, so
-    /// they do not move.
-    pub fn notes(&self) -> Result<Notes, Error> {
+    /// Every public movement of value, oldest first.
+    pub fn movements(&self) -> Result<Vec<Movement>, Error> {
         let tx = self.conn.unchecked_transaction()?;
-        let keysets: HashMap<Vec<u8>, u32> = {
-            let mut stmt = tx.prepare("SELECT id, idx FROM keysets")?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))?;
-            rows.collect::<Result<_, _>>()?
-        };
-        let index = |k: &[u8]| -> Result<u32, Error> {
-            keysets
-                .get(k)
-                .copied()
-                .ok_or_else(|| Error::Setup("a note of an unknown keyset".into()))
-        };
-        // The hub's own notes: by identifier, and by where each was issued.
-        let mut income: HashSet<Vec<u8>> = HashSet::new();
-        let mut paid_in: HashSet<(Vec<u8>, i64)> = HashSet::new();
-        {
-            let mut stmt = tx.prepare("SELECT proposal, position, note FROM income")?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                paid_in.insert((r.get(0)?, r.get(1)?));
-                let peek = Note::peek(&r.get::<_, Vec<u8>>(2)?)?;
-                income.insert(peek.message.identifier()?.0.to_vec());
-            }
-        }
         let mut movements = Vec::new();
-        let mut sets: HashMap<(u32, Msat), Unlinks> = HashMap::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT i.keyset, i.denom, i.proposal, i.position, i.answered IS NOT NULL,
-                        coalesce(g.released_at, l.settled_at)
-                 FROM issued i
-                 LEFT JOIN grants g ON g.id = i.proposal
-                 LEFT JOIN locks l ON l.id = i.proposal
-                 WHERE i.boot IS NOT NULL",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let keyset = index(&r.get::<_, Vec<u8>>(0)?)?;
-                let denom = Msat::from_msat(r.get::<_, i64>(1)? as u64);
-                if r.get::<_, bool>(4)? {
-                    sets.entry((keyset, denom))
-                        .or_insert_with(|| Unlinks::none(keyset, denom))
-                        .answered += 1;
-                }
-                let Some(at) = r.get::<_, Option<i64>>(5)? else {
-                    continue;
-                };
+        for (kind, sql) in [
+            (
+                MovementKind::Issued,
+                "SELECT settled_at, amount FROM locks
+                 WHERE own = 1 AND settled = 'pay' AND amount IS NOT NULL",
+            ),
+            (MovementKind::Fee, "SELECT at, fee FROM fees"),
+            (
+                MovementKind::Forwarded,
+                "SELECT resolved_at, amount FROM forwards WHERE state = 'paid'",
+            ),
+            (MovementKind::PaidOut, "SELECT at, amount FROM payouts"),
+        ] {
+            let mut stmt = tx.prepare(sql)?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (at, amount) = row?;
                 movements.push(Movement {
                     at: at as u64,
-                    keyset,
-                    denom,
-                    issued: true,
-                    hub: paid_in.contains(&(r.get(2)?, r.get(3)?)),
-                    unlinked: false,
+                    kind,
+                    amount: Msat::from_msat(amount as u64),
                 });
             }
         }
-        {
-            let mut stmt = tx.prepare(
-                "SELECT s.y, s.note, coalesce(g.released_at, p.created_at)
-                 FROM spent s
-                 JOIN proposals p ON p.id = s.proposal
-                 LEFT JOIN grants g ON g.id = s.proposal
-                 LEFT JOIN locks l ON l.id = s.proposal
-                 WHERE coalesce(l.own, 0) = 0",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let Some(at) = r.get::<_, Option<i64>>(2)? else {
-                    continue;
-                };
-                let peek = Note::peek(&r.get::<_, Vec<u8>>(1)?)?;
-                let (keyset, denom) = (index(&peek.keyset)?, peek.message.denomination());
-                if peek.unlinked {
-                    sets.entry((keyset, denom))
-                        .or_insert_with(|| Unlinks::none(keyset, denom))
-                        .retired += 1;
-                }
-                movements.push(Movement {
-                    at: at as u64,
-                    keyset,
-                    denom,
-                    issued: false,
-                    hub: income.contains(&r.get::<_, Vec<u8>>(0)?),
-                    unlinked: peek.unlinked,
-                });
-            }
-        }
-        movements.sort_by_key(|m| (m.at, !m.issued));
-        let mut unlinks: Vec<Unlinks> = sets.into_values().collect();
-        unlinks.sort_by_key(|u| (u.keyset, u.denom));
-        Ok(Notes { movements, unlinks })
+        movements.sort_by_key(|m| (m.at, m.kind));
+        Ok(movements)
+    }
+
+    /// The movements summed, with the notes issued and retired, read at one
+    /// moment.
+    pub fn totals(&self) -> Result<Totals, Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        let count = |sql: &str| -> Result<u64, Error> {
+            Ok(tx.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
+        };
+        Ok(Totals {
+            issued: Msat::from_msat(count(
+                "SELECT coalesce(sum(amount), 0) FROM locks
+                 WHERE own = 1 AND settled = 'pay' AND amount IS NOT NULL",
+            )?),
+            fees: Msat::from_msat(count("SELECT coalesce(sum(fee), 0) FROM fees")?),
+            forwarded: Msat::from_msat(count(
+                "SELECT coalesce(sum(amount), 0) FROM forwards WHERE state = 'paid'",
+            )?),
+            paid_out: Msat::from_msat(count("SELECT coalesce(sum(amount), 0) FROM payouts")?),
+            notes_issued: count("SELECT count(*) FROM issued WHERE issued_at IS NOT NULL")?,
+            notes_retired: count("SELECT count(*) FROM spent")?,
+        })
     }
 
     /// Every lock, oldest first.
@@ -267,7 +195,9 @@ impl Ledger {
                 r.get::<_, Vec<u8>>(0)?,
                 LockRecord {
                     id: [0; 32],
-                    amount: Msat::from_msat(r.get::<_, i64>(1)? as u64),
+                    amount: r
+                        .get::<_, Option<i64>>(1)?
+                        .map(|a| Msat::from_msat(a as u64)),
                     own: r.get::<_, i64>(2)? != 0,
                     expiry: r.get::<_, i64>(3)? as u32,
                     created_at: r.get::<_, i64>(4)? as u64,

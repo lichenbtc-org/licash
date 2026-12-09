@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 use licash::{
     authorization::{Authorization, SignedProposal},
     claim::UnsignedClaim,
-    crypto::{Point, Signature},
+    crypto::Signature,
     inquiry,
-    note::{Message, Note},
+    note::Message,
     recovery::{evidence_from_bytes, Evidence},
     spend::ProposalId,
 };
@@ -61,12 +61,12 @@ impl Hub {
     /// of its notes. Any of these not read back is left out alone and said.
     pub fn found(&self, claim: &UnsignedClaim) -> Result<Found, Error> {
         let parts = claim.parts();
-        let mut ys = Vec::new();
+        let mut ys: Vec<[u8; 64]> = Vec::new();
         for item in &parts.items {
-            ys.push(item.message().identifier()?);
+            ys.push(item.message().to_bytes());
         }
         for source in &parts.sources {
-            ys.extend(source.inputs().iter().copied());
+            ys.extend(source.inputs().iter().map(Message::to_bytes));
         }
         self.store.read(|c| {
             let mut evidence = Vec::new();
@@ -150,7 +150,7 @@ impl Hub {
             asked
                 .iter()
                 .map(|(note, _)| {
-                    let y = note.identifier()?;
+                    let y = note.to_bytes();
                     let mut evidence = Vec::new();
                     let served = spenders(c, &[y])?;
                     for id in &served {
@@ -179,7 +179,7 @@ impl Hub {
     fn shown(
         &self,
         c: &Connection,
-        ys: &[Point],
+        ys: &[[u8; 64]],
         served: &BTreeSet<ProposalId>,
         unread: &mut Vec<String>,
     ) -> Result<Vec<Evidence>, Error> {
@@ -189,7 +189,7 @@ impl Hub {
                 continue;
             }
             let read = self.keyset_of(&lock.keyset).and_then(|keyset| {
-                let read = evidence_from_bytes(keyset, u32::MAX as usize, &lock.evidence)?;
+                let read = evidence_from_bytes(keyset, &lock.evidence)?;
                 match <[Evidence; 1]>::try_from(read) {
                     Ok([spend @ Evidence::Spend { unlock: None, .. }]) => Ok(spend),
                     _ => Err(Error::Invalid(licash::Error::Protocol(
@@ -211,9 +211,8 @@ impl Hub {
         Ok(evidence)
     }
 
-    /// The spend `id` as its owners signed it, with the notes it retired in
-    /// order and, granted, its unlock: none if it is neither a lock nor a
-    /// released grant.
+    /// The spend `id` as its owners signed it and, granted, its unlock: none
+    /// if it is neither a lock nor a released grant.
     fn spend(&self, c: &Connection, id: &ProposalId) -> Result<Option<Evidence>, Error> {
         let signed: Option<Vec<u8>> = c
             .query_row(
@@ -233,13 +232,7 @@ impl Hub {
             |r| r.get(0),
         )?;
         let keyset = self.keyset_of(&keyset_id)?;
-        let mut stmt =
-            c.prepare_cached("SELECT note FROM spent WHERE proposal = ?1 ORDER BY position")?;
-        let notes = stmt
-            .query_map([id.as_bytes()], |r| r.get::<_, Vec<u8>>(0))?
-            .map(|bytes| Ok(Note::from_bytes(keyset, &bytes?)?))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let signed = SignedProposal::from_bytes(keyset, &notes, &signed)?;
+        let signed = SignedProposal::from_bytes(keyset, &signed)?;
         let unlock = match signed.authorization() {
             Authorization::Plain => None,
             // As kept at its release, by a ledger that has every one or
@@ -250,11 +243,7 @@ impl Hub {
                 |r| r.get(0),
             )?),
         };
-        Ok(Some(Evidence::Spend {
-            signed,
-            notes,
-            unlock,
-        }))
+        Ok(Some(Evidence::Spend { signed, unlock }))
     }
 }
 
@@ -282,12 +271,12 @@ fn against_timed(
 }
 
 /// The proposals that retired any of `ys`, each once, by id.
-fn spenders(c: &Connection, ys: &[Point]) -> Result<BTreeSet<ProposalId>, Error> {
+fn spenders(c: &Connection, ys: &[[u8; 64]]) -> Result<BTreeSet<ProposalId>, Error> {
     let mut stmt = c.prepare_cached("SELECT proposal FROM spent WHERE y = ?1")?;
     let mut ids = BTreeSet::new();
     for y in ys {
         if let Some(id) = stmt
-            .query_row([&y.0], |r| r.get::<_, [u8; 32]>(0))
+            .query_row([y], |r| r.get::<_, [u8; 32]>(0))
             .optional()?
         {
             ids.insert(ProposalId::from_bytes(id));

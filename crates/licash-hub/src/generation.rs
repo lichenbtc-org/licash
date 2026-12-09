@@ -209,7 +209,7 @@ mod tests {
     fn made() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, 4).unwrap();
+        Hub::init(&seed, &db).unwrap();
         (dir, seed, db)
     }
 

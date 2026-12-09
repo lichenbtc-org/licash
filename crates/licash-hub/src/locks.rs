@@ -10,23 +10,35 @@ use std::time::{Duration, Instant};
 
 use bitcoin::{block::Header, consensus::deserialize, hashes::Hash, Block};
 use licash::{
-    address::{Ephemeral, REFUND_INDEX},
+    address::{self, Ephemeral, REFUND_INDEX},
     amount::Msat,
     authorization::{Authorization, SignedProposal},
     chain::{activation_secret, Checkpoint},
     claim::Branch,
     crypto::{Point, Signature},
-    note::{MintResponse, Note},
     route::Hop,
     source::Certificate,
-    spend::{lock_hash, Output, Proposal, ProposalId, TimedLock, TimedTerms},
-    unlink::Nonce,
+    spend::{
+        lock_hash, FundedOutput, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
+    },
+    value::{self, public_verify, Issued, PublicProof, RANGE_BITS},
 };
 use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
-use crate::{forwards, notify, now, retire, sql, Error, Hub, Notice, Refusal};
+use crate::{count_fee, forwards, notify, now, retire, sql, Error, Hub, Notice, Refusal};
+
+/// The purpose of the public context a hub's own lock's outputs are proven
+/// under ([`own_lock_context`]).
+pub const OWN_LOCK_PURPOSE: &str = "lock";
+
+/// The context under which the amount of each output of the hub's own lock
+/// of `hash` is proven public ([`Hub::lock_own`]): at the output's position
+/// in the lock's pay branch.
+pub fn own_lock_context(hash: &[u8; 32]) -> [u8; 32] {
+    value::public_context(OWN_LOCK_PURPOSE, hash)
+}
 
 /// The timing of the locks a hub admits, in blocks unless named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,12 +357,17 @@ impl SyncedTip {
 
 /// Timed locks.
 impl Hub {
-    /// The certificate of the timed lock `signed` makes of `notes`, plainly
+    /// The certificate of the timed lock `signed` makes of the notes its
+    /// `witness` shows issued and balanced in both branches, plainly
     /// authorized: its inputs are retired and both branches' outputs
-    /// reserved. Its pay branch pays the hub [`crate::Policy::lock`], its
-    /// refund branch [`crate::Policy::refund`]. The same lock gets the
-    /// same certificate.
-    pub fn lock(&self, signed: &SignedProposal, notes: &[Note]) -> Result<Certificate, Error> {
+    /// reserved. Its pay branch owes the hub [`crate::Policy::lock`], its
+    /// refund branch [`crate::Policy::refund`], as the public fee each
+    /// names. The same lock gets the same certificate.
+    pub fn lock(
+        &self,
+        signed: &SignedProposal,
+        witness: &SpendWitness,
+    ) -> Result<Certificate, Error> {
         let proposal = signed.proposal();
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
         let timed = proposal.lock().ok_or(Refusal::NotALock)?;
@@ -362,32 +379,28 @@ impl Hub {
         if let Some(row) = self.store.read(|c| self.row(c, &id))? {
             return Ok(row.lock.certificate);
         }
-        // Verified as it would be cited, its owners' signatures and notes.
-        let citable = Citable::check(keyset, signed, notes, None)?;
-        let charge = self.lock_charge(proposal)?;
+        // Its inputs issued, its outputs in range, each branch balanced.
+        witness.verify(keys.value(), proposal)?;
+        // Verified as it would be cited, by its owners' signatures.
+        let citable = Citable::check(keyset, signed, None)?;
         let fees = self.policy.fees();
-        let made =
-            |branch: Branch, outputs: &[Output]| outputs.len().saturating_sub(charge.count(branch));
-        let (pay, refund) = (
-            made(Branch::Pay, proposal.outputs()),
-            made(Branch::Refund, timed.refund()),
-        );
         for (paid, due) in [
-            (charge.pay, fees.locking().due(charge.amount, pay)),
-            (charge.refund, fees.refunding().due(charge.amount, refund)),
+            (proposal.fee(), fees.locking().due(proposal.outputs().len())),
+            (timed.fee(), fees.refunding().due(timed.refund().len())),
         ] {
             if paid < due {
                 return Err(Refusal::Fee { due, paid }.into());
             }
         }
-        let certificate = Certificate::attest(keys, signed, notes)?;
+        let amount = self.pays_hub(proposal)?;
+        let certificate = Certificate::attest(keys, signed)?;
         let mut spent_by = None;
         let locked = self.store.write(|tx| {
             if let Some(row) = self.row(tx, &id)? {
                 return Ok((row.lock.certificate, false));
             }
             let decide_by = self.admit(tx, timed.terms())?;
-            self.record(tx, signed, &certificate, charge.amount, decide_by, false)?;
+            self.record(tx, signed, &certificate, amount, decide_by, false)?;
             if let Some(by) = retire(tx, &id, &citable)? {
                 spent_by = Some(by);
                 return Err(Refusal::Spent.into());
@@ -396,8 +409,8 @@ impl Hub {
                 tx,
                 &Notice::Locked {
                     proposal: hex::encode(id.as_bytes()),
-                    amount: charge.amount,
-                    fee: charge.pay,
+                    amount,
+                    fee: proposal.fee(),
                     expiry: timed.terms().expiry(),
                     own: false,
                 },
@@ -411,44 +424,72 @@ impl Hub {
         let (certificate, new) = locked?;
         if new {
             let expiry = timed.terms().expiry();
-            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %charge.amount, expiry, "locked");
+            tracing::info!(proposal = %hex::encode(id.as_bytes()), expiry, "locked");
         }
         Ok(certificate)
     }
 
-    /// Lock notes the hub issues itself, of `pay`'s denominations, to
-    /// `pay` under `terms`, with `ephemeral` the payee derived `pay` with;
-    /// the refund branch returns to the hub, which issues nothing on it.
-    /// The notes are backed by what the caller holds for the hash, such as
-    /// an accepted HTLC, which it must keep until the lock is settled or
-    /// refunded. One own lock per hash, ever: the same request gets it
-    /// again, settled or not, so that no retry backs a second payment with
-    /// what the caller holds.
+    /// Lock notes the hub issues itself to `pay` under `terms`, with
+    /// `ephemeral` the payee derived `pay` with: each output's amount is
+    /// public, and proven so under [`own_lock_context`] at its position
+    /// (`value::public_prove`). The refund branch returns to the hub, which
+    /// issues nothing on it, and neither branch pays a fee. The outputs
+    /// carry no mask of their amounts (they are public): their payee knows
+    /// them. The notes are backed by what the caller holds for the hash,
+    /// such as an accepted HTLC, which it must keep until the lock is
+    /// settled or refunded. One own lock per hash, ever: the same request
+    /// gets it again, settled or not, so that no retry backs a second
+    /// payment with what the caller holds.
     pub fn lock_own(
         &self,
         keyset: &[u8; 32],
         ephemeral: Point,
-        pay: Vec<Output>,
+        pay: Vec<(FundedOutput, PublicProof)>,
         terms: TimedTerms,
     ) -> Result<Lock, Error> {
-        self.lock_own_with(keyset, ephemeral, pay, terms, |_, _, _| Ok(()))
+        let (_, keyset) = self.keys(keyset)?;
+        let context = own_lock_context(terms.hash());
+        let mut outputs = Vec::new();
+        for (position, (output, proof)) in pay.iter().enumerate() {
+            let amount = output.amount();
+            if amount.is_zero() || amount.msat() >> RANGE_BITS != 0 {
+                return Err(Error::Invalid(licash::Error::Protocol(
+                    "an output of 1 msat to 2^48 - 1 msat".into(),
+                )));
+            }
+            let index = u32::try_from(position)
+                .map_err(|_| licash::Error::Protocol("outputs out of range".into()))?;
+            public_verify(
+                keyset.value(),
+                &context,
+                index,
+                amount.msat(),
+                &output.commitment(),
+                proof,
+            )?;
+            outputs.push((Output::new(output.commitment(), 0)?, amount));
+        }
+        let keyset = *keyset.id();
+        self.lock_own_with(&keyset, ephemeral, outputs, terms, |_, _, _| Ok(()))
     }
 
-    /// [`Hub::lock_own`], `within` called in the transaction that makes a
-    /// new lock, with its id and amount, and refusing it if it fails.
+    /// [`Hub::lock_own`] of `pay` outputs whose amounts the caller knows,
+    /// `within` called in the transaction that makes a new lock, with its id
+    /// and amount, and refusing it if it fails.
     pub(crate) fn lock_own_with(
         &self,
         keyset: &[u8; 32],
         ephemeral: Point,
-        pay: Vec<Output>,
+        pay: Vec<(Output, Msat)>,
         terms: TimedTerms,
         within: impl FnOnce(&Savepoint<'_>, &ProposalId, Msat) -> Result<(), Error>,
     ) -> Result<Lock, Error> {
         let (keys, keyset) = self.keys(keyset)?;
+        let outputs: Vec<Output> = pay.iter().map(|(output, _)| *output).collect();
         let same = |lock: &Lock| {
             lock.proposal.keyset_id() == keyset.id()
                 && lock.proposal.ephemeral() == ephemeral
-                && lock.proposal.outputs() == pay.as_slice()
+                && lock.proposal.outputs() == outputs.as_slice()
                 && *lock.terms() == terms
         };
         let existing = self.store.read(|c| self.own_lock(c, terms.hash()))?;
@@ -462,27 +503,32 @@ impl Hub {
         let owner = &self.secrets()?.owner;
         let address = self.address;
         let (minting, back) = (Ephemeral::random(), Ephemeral::random());
-        let (mut notes, mut owners, mut refund) = (Vec::new(), Vec::new(), Vec::new());
-        for (i, output) in pay.iter().enumerate() {
-            let denom = output.denomination();
-            let d = minting.derive(&address, denom, Branch::Pay, i)?;
-            let note = Nonce::new(keyset, &Output::from_derivation(&d)?)?
-                .issue(keys)?
-                .open(keyset, &d)?;
-            notes.push(note);
+        // Inputs of the hub's: identities no one else holds, never issued
+        // nor shown. The lock is the hub's word, certified by its key.
+        let (mut inputs, mut owners, mut refund) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, (_, amount)) in pay.iter().enumerate() {
+            let d = minting.derive(&address, *amount, Branch::Pay, i)?;
+            inputs.push(d.message().clone());
             owners.push(d.ownership().owner_secret(owner.spend_secret())?);
-            let r = back.derive(&address, denom, Branch::Refund, i)?;
-            refund.push(Output::from_derivation(&r)?);
+            let r = back.derive(&address, *amount, Branch::Refund, i)?;
+            refund.push(Output::from_derivation(keyset, &r)?);
         }
         let amount = pay
             .iter()
-            .fold(Msat::ZERO, |sum, o| sum.saturating_add(o.denomination()));
+            .fold(Msat::ZERO, |sum, (_, a)| sum.saturating_add(*a));
         let expiry = terms.expiry();
-        let lock = TimedLock::new(terms.clone(), refund)?;
-        let proposal = Proposal::new(keyset, &notes, ephemeral, pay.clone(), Some(lock))?;
-        let signed = SignedProposal::sign(keyset, proposal, &notes, Authorization::Plain, &owners)?;
-        let citable = Citable::check(keyset, &signed, &notes, None)?;
-        let certificate = Certificate::attest(keys, &signed, &notes)?;
+        let lock = TimedLock::new(terms.clone(), refund, Msat::ZERO)?;
+        let proposal = Proposal::new(
+            keyset,
+            inputs,
+            ephemeral,
+            outputs.clone(),
+            Msat::ZERO,
+            Some(lock),
+        )?;
+        let signed = SignedProposal::sign(keyset, proposal, Authorization::Plain, &owners)?;
+        let citable = Citable::check(keyset, &signed, None)?;
+        let certificate = Certificate::attest(keys, &signed)?;
         let id = signed.proposal().id();
         let terms = signed.proposal().lock().expect("a lock").terms();
         let lock = self.store.write(|tx| {
@@ -495,7 +541,7 @@ impl Hub {
             }
             let decide_by = self.admit(tx, terms)?;
             within(tx, &id, amount)?;
-            self.record(tx, &signed, &certificate, amount, decide_by, true)?;
+            self.record(tx, &signed, &certificate, Some(amount), decide_by, true)?;
             if retire(tx, &id, &citable)?.is_some() {
                 // Fresh notes: a spent one would be a broken ledger.
                 return Err(Error::Halted);
@@ -505,7 +551,7 @@ impl Hub {
                 tx,
                 &Notice::Locked {
                     proposal,
-                    amount,
+                    amount: Some(amount),
                     fee: Msat::ZERO,
                     expiry,
                     own: true,
@@ -522,7 +568,7 @@ impl Hub {
     /// hub, only while the lock has not expired or once an activation
     /// published the preimage in time: the payer may count on a refund.
     /// A payment under way for the lock is paid ([`Hub::forward`]).
-    pub fn settle(&self, id: &ProposalId, preimage: &[u8; 32]) -> Result<Vec<MintResponse>, Error> {
+    pub fn settle(&self, id: &ProposalId, preimage: &[u8; 32]) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
             keyset,
@@ -535,31 +581,17 @@ impl Hub {
         if lock_hash(preimage) != *terms.hash() {
             return Err(Refusal::Preimage.into());
         }
-        let (keys, keyset) = self.keys(&keyset)?;
+        let (keys, _) = self.keys(&keyset)?;
         // A replay issues nothing and commits nothing: the write below
         // stays the authority, should it race a first settlement.
         match self.store.read(|c| settled_of(c, id))? {
-            Some(Settled::Pay) => {
-                return self
-                    .store
-                    .read(|c| self.issued_branch(c, id, keyset, Branch::Pay));
-            }
+            Some(Settled::Pay) => return self.store.read(|c| issued_branch(c, id, Branch::Pay)),
             Some(Settled::Refund) => return Err(Refusal::Settled.into()),
             None => {}
         }
         let outputs = lock.proposal.outputs();
-        let charge = self.lock_charge(&lock.proposal)?;
-        let hub_payee = charge.count(Branch::Pay) == outputs.len();
-        let nonces = self.nonce_secret(id.as_bytes())?;
-        let issuances = outputs
-            .iter()
-            .map(|o| Nonce::derive(&nonces, keyset, o)?.issue(keys))
-            .collect::<Result<Vec<_>, _>>()?;
-        let income = if lock.own {
-            Vec::new()
-        } else {
-            charge.received(Branch::Pay, |i, d| issuances[i].open(keyset, d))?
-        };
+        let hub_payee = self.pays_hub(&lock.proposal)?.is_some();
+        let issuances = issue_all(keys, id, Branch::Pay, outputs)?;
         let synced = self.synced_tip();
         let settled = self.store.write(|tx| {
             match settled_of(tx, id)? {
@@ -577,14 +609,20 @@ impl Hub {
                     return Err(Refusal::Unsynced.into());
                 }
             }
-            self.issue(tx, id, keyset, outputs, &issuances, &income)?;
+            issue(tx, id, outputs, &issuances)?;
             tx.execute(
                 "UPDATE locks SET preimage = ?2, settled = 'pay', settled_at = ?3 WHERE id = ?1",
                 params![id.as_bytes(), preimage, now()],
             )?;
+            let fee = if lock.own {
+                Msat::ZERO
+            } else {
+                lock.proposal.fee()
+            };
+            count_fee(tx, id, Branch::Pay, fee)?;
             forwards::paid(tx, id, preimage)?;
             let proposal = hex::encode(id.as_bytes());
-            let (amount, fee) = (lock_amount(tx, id)?, charge.pay);
+            let amount = lock_amount(tx, id)?;
             notify(
                 tx,
                 &Notice::Settled {
@@ -599,15 +637,14 @@ impl Hub {
         if settled.is_some() {
             tracing::info!(proposal = %hex::encode(id.as_bytes()), "lock paid");
         }
-        self.store
-            .read(|c| self.issued_branch(c, id, keyset, Branch::Pay))
+        self.store.read(|c| issued_branch(c, id, Branch::Pay))
     }
 
     /// The issuances of the refund branch of lock `id`, once the scan shows
     /// it expired at depth unactivated, unless the hub paid it, or a
     /// payment for it is under way ([`Hub::forward`]). An own lock's refund
     /// returns to the hub, which issues nothing.
-    pub fn refund(&self, id: &ProposalId) -> Result<Vec<MintResponse>, Error> {
+    pub fn refund(&self, id: &ProposalId) -> Result<Vec<Issued>, Error> {
         self.refund_as(id, None)
     }
 
@@ -633,7 +670,7 @@ impl Hub {
         &self,
         id: &ProposalId,
         failed: Option<(&str, Msat, Option<&forwards::New<'_>>)>,
-    ) -> Result<Vec<MintResponse>, Error> {
+    ) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
             keyset,
@@ -643,31 +680,23 @@ impl Hub {
             .read(|c| self.row(c, id))?
             .ok_or(Refusal::UnknownLock)?;
         let terms = lock.terms().clone();
-        let (keys, keyset) = self.keys(&keyset)?;
+        let (keys, _) = self.keys(&keyset)?;
         // As in `settle`; a failed forward still records itself below.
         if failed.is_none() {
             match self.store.read(|c| settled_of(c, id))? {
                 Some(Settled::Refund) => {
-                    return self
-                        .store
-                        .read(|c| self.issued_branch(c, id, keyset, Branch::Refund));
+                    return self.store.read(|c| issued_branch(c, id, Branch::Refund));
                 }
                 Some(Settled::Pay) => return Err(Refusal::Settled.into()),
                 None => {}
             }
         }
-        let outputs = lock.proposal.lock().expect("a lock").refund();
-        let charge = self.lock_charge(&lock.proposal)?;
-        let (issuances, income) = if lock.own {
-            (Vec::new(), Vec::new())
+        let timed = lock.proposal.lock().expect("a lock");
+        let outputs = timed.refund();
+        let issuances = if lock.own {
+            Vec::new()
         } else {
-            let nonces = self.nonce_secret(id.as_bytes())?;
-            let issuances = outputs
-                .iter()
-                .map(|o| Nonce::derive(&nonces, keyset, o)?.issue(keys))
-                .collect::<Result<Vec<_>, _>>()?;
-            let income = charge.received(Branch::Refund, |i, d| issuances[i].open(keyset, d))?;
-            (issuances, income)
+            issue_all(keys, id, Branch::Refund, outputs)?
         };
         let refunded = self.store.write(|tx| {
             if let Some((_, _, Some(new))) = failed {
@@ -684,17 +713,16 @@ impl Hub {
                 None => expired(tx, id, &terms, anchor)?,
             }
             if !lock.own {
-                self.issue(tx, id, keyset, outputs, &issuances, &income)?;
+                issue(tx, id, outputs, &issuances)?;
             }
             tx.execute(
                 "UPDATE locks SET settled = 'refund', settled_at = ?2 WHERE id = ?1",
                 params![id.as_bytes(), now()],
             )?;
             let proposal = hex::encode(id.as_bytes());
-            let (amount, fee) = (
-                lock_amount(tx, id)?,
-                if lock.own { Msat::ZERO } else { charge.refund },
-            );
+            let amount = lock_amount(tx, id)?;
+            let fee = if lock.own { Msat::ZERO } else { timed.fee() };
+            count_fee(tx, id, Branch::Refund, fee)?;
             notify(
                 tx,
                 &Notice::Settled {
@@ -709,8 +737,7 @@ impl Hub {
         if refunded {
             tracing::info!(proposal = %hex::encode(id.as_bytes()), "lock refunded");
         }
-        self.store
-            .read(|c| self.issued_branch(c, id, keyset, Branch::Refund))
+        self.store.read(|c| issued_branch(c, id, Branch::Refund))
     }
 
     /// The hub's own locks it may yet pay ([`Hub::lock_own`]), whose
@@ -814,7 +841,7 @@ impl Hub {
         tx: &Savepoint<'_>,
         signed: &SignedProposal,
         certificate: &Certificate,
-        amount: Msat,
+        amount: Option<Msat>,
         decide_by: u32,
         own: bool,
     ) -> Result<(), Error> {
@@ -832,15 +859,13 @@ impl Hub {
         ] {
             for (i, output) in outputs.iter().enumerate() {
                 let inserted = tx.execute(
-                    "INSERT INTO issued (keyset, denom, blinded, commitment, proposal, position)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+                    "INSERT INTO issued (commitment, keyset, proposal, position)
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
                     params![
+                        &output.commitment().0,
                         proposal.keyset_id(),
-                        sql(output.denomination().msat())?,
-                        &output.blinded().0,
-                        output.unlink_commitment(),
                         id.as_bytes(),
-                        licash::address::index(branch, i)?,
+                        address::index(branch, i)?,
                     ],
                 )?;
                 if inserted == 0 {
@@ -869,7 +894,7 @@ impl Hub {
                 proposal.commitment_bytes(),
                 signed.to_bytes(),
                 certificate.to_bytes(),
-                sql(amount.msat())?,
+                amount.map(|a| sql(a.msat())).transpose()?,
                 own,
                 preimage,
             ],
@@ -939,127 +964,88 @@ impl Hub {
             .map(|row| row.lock))
     }
 
-    /// Fill the reserved `outputs` of lock `id` with their `issuances`,
-    /// and book the hub's `income` of them.
-    fn issue(
-        &self,
-        tx: &Savepoint<'_>,
-        id: &ProposalId,
-        keyset: &licash::note::Keyset,
-        outputs: &[Output],
-        issuances: &[MintResponse],
-        income: &[(u32, Note)],
-    ) -> Result<(), Error> {
-        for (output, issuance) in outputs.iter().zip(issuances) {
-            let updated = tx.execute(
-                "UPDATE issued SET boot = ?5, issuance = ?6
-                 WHERE keyset = ?1 AND denom = ?2 AND blinded = ?3 AND proposal = ?4
-                   AND boot IS NULL",
-                params![
-                    keyset.id(),
-                    sql(output.denomination().msat())?,
-                    &output.blinded().0,
-                    id.as_bytes(),
-                    self.boot,
-                    issuance.to_bytes(),
-                ],
-            )?;
-            if updated != 1 {
-                return Err(Error::Halted);
-            }
-        }
-        for (position, note) in income {
-            tx.execute(
-                "INSERT INTO income (proposal, position, denom, note) VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    id.as_bytes(),
-                    position,
-                    sql(note.message().denomination().msat())?,
-                    note.to_bytes()
-                ],
-            )?;
-        }
-        Ok(())
-    }
-
-    /// The stored issuances of `branch` of lock `id`, in output order.
-    fn issued_branch(
-        &self,
-        c: &Connection,
-        id: &ProposalId,
-        keyset: &licash::note::Keyset,
-        branch: Branch,
-    ) -> Result<Vec<MintResponse>, Error> {
-        let range = match branch {
-            Branch::Pay => (0, i64::from(REFUND_INDEX)),
-            Branch::Refund => (i64::from(REFUND_INDEX), i64::MAX),
-        };
-        let mut rows = c.prepare(
-            "SELECT issuance FROM issued
-             WHERE proposal = ?1 AND position >= ?2 AND position < ?3 AND issuance IS NOT NULL
-             ORDER BY position",
-        )?;
-        let rows = rows.query_map(params![id.as_bytes(), range.0, range.1], |r| {
-            r.get::<_, Vec<u8>>(0)
-        })?;
-        rows.map(|bytes| Ok(MintResponse::from_bytes(keyset, &bytes?)?))
-            .collect()
-    }
-
-    /// What `proposal`, a lock, moves, and the hub's outputs in each branch.
-    pub(crate) fn lock_charge(&self, proposal: &Proposal) -> Result<Charge, Error> {
-        let amount = proposal
-            .inputs()
+    /// What `proposal`, a lock, pays the hub if its pay branch is the hub's
+    /// alone: every output of it is one the hub's address derived at its
+    /// position and, unmasking the amount it carries, finds in the
+    /// commitment. The hub learns nothing else of a lock's amounts.
+    pub(crate) fn pays_hub(&self, proposal: &Proposal) -> Result<Option<Msat>, Error> {
+        let keyset = self.keyset_of(proposal.keyset_id())?;
+        let received = self.secrets()?.owner.scan_key().receive(keyset, proposal)?;
+        let pay: Vec<_> = received
             .iter()
-            .fold(Msat::ZERO, |sum, m| sum.saturating_add(m.denomination()));
-        let received = self.secrets()?.owner.scan_key().receive(proposal)?;
-        let value = |branch: Branch| {
-            received
-                .iter()
-                .filter(|r| r.branch == branch)
-                .fold(Msat::ZERO, |sum, r| {
-                    sum.saturating_add(r.derivation.message().denomination())
-                })
-        };
-        Ok(Charge {
-            amount,
-            pay: value(Branch::Pay),
-            refund: value(Branch::Refund),
-            received,
+            .filter(|r| r.branch == Branch::Pay)
+            .collect();
+        if pay.is_empty() || pay.len() != proposal.outputs().len() {
+            return Ok(None);
+        }
+        Ok(Some(pay.iter().fold(Msat::ZERO, |sum, r| {
+            sum.saturating_add(r.derivation.amount())
+        })))
+    }
+}
+
+/// The issuances of `outputs`, the `branch` of lock `id`'s, each at the
+/// lock's id and its position: the same whenever the hub makes them, so
+/// that a hub that stopped before storing them issues the same.
+fn issue_all(
+    keys: &licash::note::IssuerKeys,
+    id: &ProposalId,
+    branch: Branch,
+    outputs: &[Output],
+) -> Result<Vec<Issued>, Error> {
+    outputs
+        .iter()
+        .enumerate()
+        .map(|(i, output)| {
+            Ok(keys.value().issue(
+                id.as_bytes(),
+                address::index(branch, i)?,
+                &output.commitment(),
+            )?)
         })
-    }
+        .collect()
 }
 
-/// A lock's amount and the hub's outputs in it.
-pub(crate) struct Charge {
-    amount: Msat,
-    /// The value of the hub's outputs in each branch.
-    pub(crate) pay: Msat,
-    refund: Msat,
-    received: Vec<licash::address::Received>,
+/// Fill the reserved `outputs` of lock `id` with their `issuances`.
+fn issue(
+    tx: &Savepoint<'_>,
+    id: &ProposalId,
+    outputs: &[Output],
+    issuances: &[Issued],
+) -> Result<(), Error> {
+    for (output, issuance) in outputs.iter().zip(issuances) {
+        let updated = tx.execute(
+            "UPDATE issued SET issued_at = ?3, issuance = ?4
+             WHERE commitment = ?1 AND proposal = ?2 AND issued_at IS NULL",
+            params![
+                &output.commitment().0,
+                id.as_bytes(),
+                now(),
+                issuance.to_bytes()
+            ],
+        )?;
+        if updated != 1 {
+            return Err(Error::Halted);
+        }
+    }
+    Ok(())
 }
 
-impl Charge {
-    pub(crate) fn count(&self, branch: Branch) -> usize {
-        self.received.iter().filter(|r| r.branch == branch).count()
-    }
-
-    /// The hub's notes of `branch` as `open` makes them from the output's
-    /// position and derivation, by their position in the ledger.
-    fn received(
-        &self,
-        branch: Branch,
-        open: impl Fn(usize, &licash::note::Derivation) -> Result<Note, licash::Error>,
-    ) -> Result<Vec<(u32, Note)>, Error> {
-        self.received
-            .iter()
-            .filter(|r| r.branch == branch)
-            .map(|r| {
-                let position = licash::address::index(branch, r.position as usize)?;
-                Ok((position, open(r.position as usize, &r.derivation)?))
-            })
-            .collect()
-    }
+/// The stored issuances of `branch` of lock `id`, in output order.
+fn issued_branch(c: &Connection, id: &ProposalId, branch: Branch) -> Result<Vec<Issued>, Error> {
+    let range = match branch {
+        Branch::Pay => (0, i64::from(REFUND_INDEX)),
+        Branch::Refund => (i64::from(REFUND_INDEX), i64::MAX),
+    };
+    let mut rows = c.prepare(
+        "SELECT issuance FROM issued
+         WHERE proposal = ?1 AND position >= ?2 AND position < ?3 AND issuance IS NOT NULL
+         ORDER BY position",
+    )?;
+    let rows = rows.query_map(params![id.as_bytes(), range.0, range.1], |r| {
+        r.get::<_, Vec<u8>>(0)
+    })?;
+    rows.map(|bytes| Ok(Issued::from_bytes(&bytes?)?)).collect()
 }
 
 pub(crate) fn tip(c: &Connection) -> Result<Option<(u32, [u8; 32])>, Error> {
@@ -1182,11 +1168,12 @@ fn activated(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<bool, Er
     .is_some())
 }
 
-fn lock_amount(c: &Connection, id: &ProposalId) -> Result<Msat, Error> {
+/// The amount of lock `id`, if the hub knows it ([`Hub::pays_hub`]).
+fn lock_amount(c: &Connection, id: &ProposalId) -> Result<Option<Msat>, Error> {
     let msat = c.query_row(
         "SELECT amount FROM locks WHERE id = ?1",
         [id.as_bytes()],
-        |r| r.get::<_, i64>(0),
+        |r| r.get::<_, Option<i64>>(0),
     )?;
-    Ok(Msat::from_msat(msat as u64))
+    Ok(msat.map(|m| Msat::from_msat(m as u64)))
 }

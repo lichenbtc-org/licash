@@ -8,7 +8,8 @@ use licash::{
     address::{Address, Ephemeral},
     amount::Msat,
     claim::Branch,
-    spend::{lock_hash, Output, ProposalId, TimedTerms, MAX_INPUTS},
+    spend::{lock_hash, Output, ProposalId, TimedTerms},
+    value::RANGE_BITS,
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -24,8 +25,8 @@ pub struct Minted {
 }
 
 impl Hub {
-    /// Issue `amount` to `to`, fresh, of the issuing keyset's fewest
-    /// notes, by the hub's own lock under `terms`, whose hash is that of
+    /// Issue `amount` to `to`, fresh, as one note of the issuing keyset, by
+    /// the hub's own lock under `terms`, whose hash is that of
     /// `preimage`, recorded as minted in the transaction that locks it,
     /// and settled at once: the lock, for `to`'s wallet to claim with
     /// `preimage`. Refused if all the hub minted, this too, would come to
@@ -52,16 +53,15 @@ impl Hub {
             self.settle(&ProposalId::from_bytes(minted.lock), &minted.preimage)?;
             return Ok(lock);
         }
+        if amount.is_zero() || amount.msat() >> RANGE_BITS != 0 {
+            return Err(Error::Invalid(licash::Error::Protocol(
+                "a note of 1 msat to 2^48 - 1 msat".into(),
+            )));
+        }
         let keyset = self.issuing().clone();
-        let denoms = fewest(keyset.denominations(), amount)?;
         let ephemeral = Ephemeral::random();
-        let pay = denoms
-            .iter()
-            .enumerate()
-            .map(|(i, &denom)| {
-                Output::from_derivation(&ephemeral.derive(to, denom, Branch::Pay, i)?)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let derived = ephemeral.derive(to, amount, Branch::Pay, 0)?;
+        let pay = vec![(Output::from_derivation(&keyset, &derived)?, amount)];
         let lock = self.lock_own_with(
             keyset.id(),
             ephemeral.public(),
@@ -150,61 +150,4 @@ fn minted_under(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<Option<Mint
         })
     })
     .transpose()
-}
-
-/// The fewest notes of `denoms` that make `amount`, largest first:
-/// refused if none, or more than a lock's inputs, which the hub issues
-/// itself one a note, may be.
-fn fewest(denoms: impl DoubleEndedIterator<Item = Msat>, amount: Msat) -> Result<Vec<Msat>, Error> {
-    if amount.is_zero() {
-        return Err(Error::Invalid(licash::Error::Protocol(
-            "nothing to mint".into(),
-        )));
-    }
-    let mut left = amount;
-    let mut notes = Vec::new();
-    for denom in denoms.rev() {
-        while left >= denom {
-            left -= denom;
-            notes.push(denom);
-            if notes.len() > MAX_INPUTS {
-                return Err(Error::Invalid(licash::Error::Protocol(format!(
-                    "{amount} takes more than {MAX_INPUTS} notes: mint it in parts"
-                ))));
-            }
-        }
-    }
-    match left.is_zero() {
-        true => Ok(notes),
-        false => Err(Error::Invalid(licash::Error::Protocol(format!(
-            "the keyset cannot make {amount}"
-        )))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_fewest_notes_are_minted_largest_first() {
-        let denoms = licash::note::denominations(10).unwrap();
-        let notes = fewest(denoms.iter().copied(), Msat::from_msat(5_000_501)).unwrap();
-        let sats: Vec<u64> = notes.iter().map(|m| m.msat()).collect();
-        assert_eq!(
-            sats,
-            [
-                1_024_000, 1_024_000, 1_024_000, 1_024_000, 512_000, 256_000, 128_000, 8_000, 500,
-                1
-            ]
-        );
-    }
-
-    #[test]
-    fn nothing_and_too_many_notes_are_refused() {
-        let denoms = licash::note::denominations(2).unwrap();
-        assert!(fewest(denoms.iter().copied(), Msat::ZERO).is_err());
-        assert!(fewest(denoms.iter().copied(), Msat::sats(4 * 64)).is_ok());
-        assert!(fewest(denoms.iter().copied(), Msat::sats(4 * 64 + 4)).is_err());
-    }
 }
