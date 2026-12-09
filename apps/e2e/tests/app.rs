@@ -1356,9 +1356,7 @@ async fn handed_to_device(
     let entry = phone.scroll_to_id("recovery-device").await?;
     phone.tap_view(&entry).await?;
     phone.scroll_to_id("pairing-code").await?;
-    phone.fill_id("pairing-code", &pairing).await?;
-    // 143 characters typed through adb: some are lost now and then (seen in
-    // CI, "not a pairing code"), so typed again until whole.
+    // Type the long code in pieces from the first attempt.
     phone.retype_id("pairing-code", &pairing).await?;
     phone.tap_id("export-to-device").await?;
     let (notes, worth, imported) = imported_by(phone, &device).await?;

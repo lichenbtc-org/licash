@@ -451,23 +451,21 @@ impl Phone {
         Ok(())
     }
 
-    /// Tap the field tagged `id`, holding some text already, and type
-    /// `text` in its place, the keyboard hidden after.
+    /// Set the field tagged `id` to `text`, retrying if input is lost.
+    /// Leave the keyboard hidden after typing.
     pub async fn retype_id(&self, id: &str, text: &str) -> anyhow::Result<()> {
-        // Long text typed through adb loses characters now and then (seen
-        // in CI on a 143-character pairing code, its end missing), and a
-        // field read at once may not hold all that was typed yet: typed in
-        // pieces, read until it settles, and typed again if it lost some.
+        // adb can drop events during bursts. Select all and delete once:
+        // sending a backspace per character has left stale code in CI.
+        // Type in pieces and check the whole field once it settles.
         for _ in 0..3 {
-            let held = self.settled_id(id).await?;
-            if held == text {
+            if self.settled_id(id).await? == text {
                 return Ok(());
             }
             self.tap_id(id).await?;
             tokio::time::sleep(Duration::from_millis(500)).await;
-            // To its end (KEYCODE_MOVE_END), then deleted back to its start.
-            let deletes = vec!["67"; held.chars().count() + 1].join(" ");
-            self.shell(&format!("input keyevent 123 {deletes}")).await?;
+            self.shell("input keycombination -t 100 KEYCODE_CTRL_LEFT KEYCODE_A")
+                .await?;
+            self.shell("input keyevent KEYCODE_DEL").await?;
             let chars: Vec<char> = text.chars().collect();
             for piece in chars.chunks(32) {
                 self.type_text(&piece.iter().collect::<String>()).await?;
