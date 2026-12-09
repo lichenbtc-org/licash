@@ -2092,6 +2092,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     const LEAST: u64 = 131_071;
     // Her own part of the coin she is told to cash out for it.
     const PART: u64 = 1_000;
+    // What is moved into the balance for it, in sat. With no reserve of hers
+    // to take 25,000 sat of the coin, her part of it is that much larger: a
+    // coin of 100,000 would make her part more than the least cap, the hub
+    // funding none of it and charging no interest, which the rest of this
+    // is about. So much less is moved in, and her part stays below it.
+    const MOVED: u64 = 75_000;
     // What a coin spent whole may leave unpaid: less than an output is
     // worth.
     const DUST: u64 = 330;
@@ -2111,8 +2117,8 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let fallback = code.address.context("a fallback address")?;
     let held = phone.balance().await?;
     // The provider able to take it in at hub1.
-    eco.stock_at(eco.hub(1), 101_000).await?;
-    eco.send_to(&fallback.assume_checked().to_string(), 100_000)
+    eco.stock_at(eco.hub(1), MOVED + 1_000).await?;
+    eco.send_to(&fallback.assume_checked().to_string(), MOVED)
         .await?;
     // Worth protecting, its fee and interest well within half of it:
     // offered once in a block, on the page of what is on Bitcoin (Home
@@ -2128,7 +2134,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     .await?;
     phone.tap_id("coin-row").await?;
     phone.tap_id("move-in").await?;
-    until("protection offered for 100000", 300, || async {
+    until("protection offered for its coin", 300, || async {
         mine(eco).await?;
         Ok(phone.has("move-way-open").await?.then_some(()))
     })
@@ -2137,11 +2143,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_past_sheet_to("onchain").await?;
     phone.back_to("receive").await?;
     move_in(eco, phone).await?;
-    until("100000 moved into the balance", 300, || async {
+    until("its coin moved into the balance", 300, || async {
         mine(eco).await?;
         // Home's one line of what is going on: gone once nothing is.
         let busy = phone.has("status").await?;
-        Ok((!busy && phone.balance().await? > held + 90_000).then_some(()))
+        Ok((!busy && phone.balance().await? > held + MOVED - MOVED / 10).then_some(()))
     })
     .await?;
 
@@ -2160,11 +2166,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     let first = amount(&phone.by_id("quote-price", 10).await?.text);
     ensure!(first > OPENING, "{first} for {wanted}");
-    ensure!(
-        flow(phone, "flow-reserve").await? == RESERVE,
-        "a reserve other than {RESERVE} offered"
-    );
     let part = flow(phone, "flow-spend").await?;
+    // No reserve of hers to itemize in the flow picture: its end is not drawn.
+    ensure!(
+        !phone.has("flow-reserve").await?,
+        "a reserve itemized for a contract that has none"
+    );
     let asked = amount(&phone.by_id("contract-paid-with", 10).await?.text);
     let spent = first + RESERVE + part;
     ensure!(
@@ -2344,11 +2351,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Its reserve apart from its cost, hers, her part and the coin paying
     // it, in sight as one flow picture with what the hub protects then and
     // what it is for; its exact size and how long folded under More.
-    ensure!(
-        flow(phone, "flow-reserve").await? == RESERVE,
-        "a reserve other than {RESERVE} offered on {coin}"
-    );
     flow(phone, "flow-spend").await?;
+    ensure!(
+        !phone.has("flow-reserve").await?,
+        "a reserve itemized on {coin} for a contract that has none"
+    );
     phone.by_id("contract-flow", 10).await?;
     for shown in ["contract-after", "contract-paid-with", "segment Both"] {
         phone.by_id(shown, 10).await?;
