@@ -209,4 +209,33 @@ class DetailsTest {
         // An outpoint's colon left out of the file's name.
         assertEquals("licash-onchain-ab12", exportName(line(Kind.ONCHAIN).copy(id = "ab:12")))
     }
+
+    @Test
+    fun a_coin_moving_to_licash_shows_its_steps_from_the_coin_seen_to_added() {
+        val marks = { state: State, move: Details.Moved -> moveSteps(state, move).map { it.mark } }
+        // Its transaction not seen yet.
+        assertEquals(listOf(Mark.NOW, Mark.NEXT, Mark.NEXT), marks(State.PENDING, deposit(null)))
+        assertEquals("Waiting for its transaction", moveSteps(State.PENDING, deposit(null))[0].detail)
+        // Seen, 1 of 2 blocks: confirming says how far.
+        val confirming = moveSteps(State.PENDING, deposit(1u))
+        assertEquals(listOf(Mark.DONE, Mark.NOW, Mark.NEXT), confirming.map { it.mark })
+        assertEquals("1 of 2", confirming[1].detail)
+        // Confirmed: adding.
+        assertEquals(listOf(Mark.DONE, Mark.DONE, Mark.NOW), marks(State.PENDING, deposit(2u)))
+        assertEquals("Adding to your balance", moveSteps(State.PENDING, deposit(2u))[2].title)
+        // Done.
+        assertEquals(listOf(Mark.DONE, Mark.DONE, Mark.DONE), marks(State.DONE, deposit(2u)))
+        assertEquals("Added to your balance", moveSteps(State.DONE, deposit(2u))[2].title)
+    }
+
+    @Test
+    fun a_coin_that_did_not_move_says_so_and_is_given_back_if_it_was() {
+        val failed = moveSteps(State.FAILED, deposit(1u))
+        assertEquals(listOf(Mark.DONE, Mark.NEXT, Mark.FAILED), failed.map { it.mark })
+        assertEquals("Not added", failed[2].title)
+        val refunded = moveSteps(State.FAILED, deposit(1u).copy(refund = "r0"))
+        assertEquals("Given back onchain", refunded[2].title)
+        // Never seen: the first step is where it stopped.
+        assertEquals(listOf(Mark.FAILED, Mark.NEXT, Mark.FAILED), moveSteps(State.FAILED, deposit(null)).map { it.mark })
+    }
 }

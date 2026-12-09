@@ -2072,15 +2072,29 @@ class Engine(context: Context) {
     /** An address on Bitcoin of this wallet's, to cash out to. */
     suspend fun bitcoinAddress(): Result<String> = io { local { it.bitcoinAddress() } }
 
-    /** Move `coin` (`txid:vout`) on Bitcoin, whole and alone, into Licash now, one cashed out here too. */
-    suspend fun moveCoin(coin: String): Result<Activity> = io {
-        // Caught up first, however long: whoever asked waits, or leaves.
-        val light = caughtUp() ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
-        val moving = locked { it.moveCoinToLicash(GoChain(light), coin) }
-        refresh()
-        poke()
-        moving
-    }
+    /**
+     * Move `coin` (`txid:vout`) on Bitcoin, whole and alone, into Licash now,
+     * one cashed out here too: at `hub` if given, else where the market
+     * ranks first. Carried on by the engine, whoever asked leaving: the
+     * move is made or refused, never left half done. `stage` is told what
+     * it waits on, as it comes to it.
+     */
+    suspend fun moveCoin(coin: String, hub: String? = null, stage: (String) -> Unit = {}): Result<Activity> =
+        scope.async {
+            io {
+                // Caught up first, however long: whoever asked waits, or leaves.
+                val light = caughtUp(waits = { stage(MOVE_CATCHING_UP) }) ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
+                stage(MOVE_SETTING_UP)
+                val moving = locked { it.moveCoinToLicash(GoChain(light), coin, hub) }
+                refresh()
+                poke()
+                moving
+            }.onFailure {
+                // Said where she may have left: the sheet that asked shows it too, if still there.
+                AppLog.warn("moving coin $coin", it)
+                notices.tryEmit(Event("Not moved. ${explain(it)}"))
+            }
+        }.await()
 
     /**
      * Pay out as `quote` says: under way until its claim confirms. If its
@@ -2594,6 +2608,9 @@ class Engine(context: Context) {
         withContext(Dispatchers.IO) { runCatching { call() } }
 
     companion object {
+        /** What a move to Licash waits on, as it comes to it ([moveCoin]). */
+        const val MOVE_CATCHING_UP = "Waiting for Bitcoin to catch up"
+        const val MOVE_SETTING_UP = "Setting it up with the hub"
         private const val ROUND_MS = 20_000L
         private const val OPENING_TICK_MS = 2_000L
         private const val EAGER_MS = 4_000L

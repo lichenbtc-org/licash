@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.licash.core.Activity
 import org.licash.core.Holding
+import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.total
@@ -125,7 +126,7 @@ fun Home(
                 Total(ui) { money(null) }
                 Going(ui, money, history, open)
                 // One thing to do next, if any: a first vault guided.
-                Suggested(engine, ui, money, protect) { setup(null) }
+                Suggested(engine, ui, money, protect, open) { setup(null) }
                 FirstCatchUp(engine, ui)
             }
         }
@@ -242,10 +243,21 @@ private fun Going(ui: Ui, money: (String?) -> Unit, history: () -> Unit, open: (
  * beyond its vaults.
  */
 @Composable
-private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect: (String) -> Unit, setup: () -> Unit) {
+private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect: (String) -> Unit, open: (Activity) -> Unit, setup: () -> Unit) {
     var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
     LaunchedEffect(ui.balance, ui.contracts, ui.hubs) { engine.holdings().onSuccess { holdings = it } }
     var sheet by remember { mutableStateOf<Next?>(null) }
+    // The coins to move in, as its card's button asks: the chooser of where and how ([MoveCoinSheet]).
+    var coins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
+    var moving by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
+    // Before any step is looked for: once the coin moves, its card goes, and the sheet must stay to open the move.
+    if (moving) {
+        MoveCoinSheet(engine, ui, coins, dismiss = { moving = false }) {
+            moving = false
+            open(it)
+        }
+    }
     val unprotected = holdings.firstNotNullOfOrNull { h ->
         val cover = hubCover(h.hub, h, ui.contracts, emptyList())
         val terms = ui.hubs.find { sameHub(it.url, h.hub) }
@@ -286,7 +298,8 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     }
     StepCard(words, icon, tag) {
         when (next) {
-            is Next.OnBitcoin -> money(ON_BITCOIN)
+            // Its coin to move, here; else its page lists what is onchain.
+            is Next.OnBitcoin -> if (coins.isEmpty()) money(ON_BITCOIN) else moving = true
             is Next.Renew -> money(next.hub)
             is Next.Protect -> protect(next.hub)
             else -> sheet = next

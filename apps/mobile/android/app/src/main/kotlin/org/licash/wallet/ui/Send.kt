@@ -117,7 +117,8 @@ private sealed interface Step {
     data class Lnurl(val pay: LnurlPay) : Step
     data class Address(val address: String) : Step
     data class Payout(val quote: PayoutQuote, val asked: ULong? = null) : Step
-    data object Busy : Step
+    /** Working on `doing`, said as the stage it is in. */
+    data class Busy(val doing: String) : Step
     data object Quoting : Step
     data class PayingOut(val amount: ULong, val depth: UInt, val activity: Activity? = null) : Step
     /** To the code `code`, if one; `kept` at its hub for the payee to collect. */
@@ -189,7 +190,7 @@ fun Send(
     // What was typed in the first step's field.
     var typed by rememberSaveable { mutableStateOf("") }
     // Opened with a link: no camera to start.
-    var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy) }
+    var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy(READING)) }
     var empty by remember { mutableStateOf(false) }
     // The first step's other mode: bearer notes, in place of paying someone.
     var bearerMode by rememberSaveable { mutableStateOf(false) }
@@ -206,13 +207,14 @@ fun Send(
             back()
         }
     }
-    // Moving a coin without protection, the one she chooses of those held.
+    // Moving a coin to Licash, the one she chooses of those held.
     var movingCoin by remember { mutableStateOf(false) }
     var heldCoins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
-    if (movingCoin && heldCoins.isNotEmpty()) {
-        MoveCoinSheet(engine, heldCoins, dismiss = { movingCoin = false }) {
+    if (movingCoin) {
+        MoveCoinSheet(engine, ui, heldCoins, dismiss = { movingCoin = false }) {
             movingCoin = false
-            step = Step.Adding(it.amountMsat)
+            // Its progress page, if this screen can open one, else told it is being added.
+            progress?.invoke(it) ?: run { step = Step.Adding(it.amountMsat) }
         }
     }
     // This wallet's own address, once cashing out to it.
@@ -253,12 +255,12 @@ fun Send(
         )
 
     fun take(payment: String, trust: Boolean) {
-        step = Step.Busy
+        step = Step.Busy("Receiving it")
         scope.launch { step = taking(payment, trust) }
     }
 
     fun makeBearer(amount: ULong) {
-        step = Step.Busy
+        step = Step.Busy("Making the note")
         scope.launch {
             step = engine.makeBearer(null, amount).fold(
                 { Step.BearerMade(it) },
@@ -269,7 +271,7 @@ fun Send(
 
     // Trusting its hub, if it is not: said in the step, and agreed to by tapping.
     fun takeBearer(note: Scanned.Bearer) {
-        step = Step.Busy
+        step = Step.Busy("Taking the note")
         scope.launch {
             step = engine.takeBearer(note.text, !note.trusted).fold(
                 { Step.Received(it.amountMsat, if (note.madeHere) "Taken back" else "Received", it.feeMsat) },
@@ -314,7 +316,7 @@ fun Send(
     }
 
     fun read(text: String) {
-        step = Step.Busy
+        step = Step.Busy(READING)
         scope.launch {
             step = engine.scanned(text).fold(
                 { scanned ->
@@ -374,7 +376,7 @@ fun Send(
                     is LicashException.Pending -> Step.Later()
                     is LicashException.NoteUnkept -> Step.NoNote(code, amount, e.hub)
                     else -> unpaid(e, { step = Step.Paying(code, amount) }) {
-                        step = Step.Busy
+                        step = Step.Busy(PAYING)
                         scope.launch { step = paying(code, amount) }
                     }
                 }
@@ -382,7 +384,7 @@ fun Send(
         )
 
     fun pay(code: String, amount: ULong?) {
-        step = Step.Busy
+        step = Step.Busy(PAYING)
         scope.launch { step = paying(code, amount) }
     }
 
@@ -395,7 +397,7 @@ fun Send(
             step = engine.payQuote(s.code, amount).fold(
                 { quote ->
                     if (quote.trusted && quote.swapFrom == null && shown != null && quote.feeMsat <= shown) {
-                        step = Step.Busy
+                        step = Step.Busy(PAYING)
                         paying(s.code, amount)
                     } else {
                         Step.Review(s.code, amount, quote)
@@ -407,14 +409,14 @@ fun Send(
     }
 
     fun requoteInvoice(text: String) {
-        step = Step.Busy
+        step = Step.Busy("Getting a price")
         scope.launch {
             step = engine.invoiceQuote(text).fold({ Step.Invoice(text, it) }, { Step.Failed(explain(it)) })
         }
     }
 
     fun payInvoice(text: String, quote: InvoiceQuote) {
-        step = Step.Busy
+        step = Step.Busy(PAYING)
         scope.launch {
             step = engine.payInvoice(text, quote).fold(
                 { if (it.state == State.DONE) Step.Paid(it.amountMsat, it.feeMsat) else Step.Later(it) },
@@ -424,7 +426,7 @@ fun Send(
     }
 
     fun payOut(quote: PayoutQuote, asked: ULong?) {
-        step = Step.Busy
+        step = Step.Busy("Setting it up with the provider")
         scope.launch {
             step = engine.payOut(quote, asked).fold(
                 { Step.PayingOut(it.amountMsat, quote.depth, it) },
@@ -438,7 +440,7 @@ fun Send(
     // A sender's phone held against this one, if turned on: the bearer note it shows, read as scanned.
     TapReader(engine.prefs.tapToSend && cashOut == null && step == Step.Looking) { read(it) }
     // Each step after a wait tells how long it took.
-    val wait = rememberWait(step == Step.Busy || step == Step.Planning || step == Step.Quoting)
+    val wait = rememberWait(step is Step.Busy || step == Step.Planning || step == Step.Quoting)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(
             when {
@@ -538,8 +540,8 @@ fun Send(
                             is Step.Paying -> Paying(engine, ui, s, {
                                 NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it })
                             }) { amount, shown -> plan(s, amount, shown) }
-                            Step.Busy -> Middle("One moment…")
-                            Step.Planning -> Middle("One moment…")
+                            is Step.Busy -> Middle("${s.doing}…")
+                            Step.Planning -> Middle("Getting the price…")
                             is Step.Review -> Review(s.quote, payee(engine, s.code), s.through.takeIf { ui.developer }, { pay(s.code, s.amount) }) {
                                 // A swap first: any provider that could, to choose.
                                 if (ui.developer && s.quote.swapFrom != null) {
@@ -671,7 +673,7 @@ fun Send(
                                     raises(s.raised).joinToString("\n") { "${it.what}: ${it.now}, was ${it.agreed}" },
                                 "Approve and pay",
                                 {
-                                    step = Step.Busy
+                                    step = Step.Busy("Approving the new fee")
                                     scope.launch {
                                         engine.approveFees(s.raised).fold({ s.again() }, { step = Step.Failed(explain(it)) })
                                     }
@@ -700,7 +702,7 @@ fun Send(
                                     }
                                     val add = @Composable {
                                         BigButton(
-                                            if (protectable) "Move without protection" else "Move to Licash",
+                                            "Move to Licash",
                                             Modifier.fillMaxWidth().testTag("add-to-balance"),
                                             enabled = heldCoins.isNotEmpty(),
                                             quiet = protectable,
@@ -1451,6 +1453,10 @@ private fun TakeBearer(note: Scanned.Bearer, take: () -> Unit, back: () -> Unit)
         },
     )
 }
+
+/** What a step of reading and paying is doing, as the wait says it. */
+private const val READING = "Reading it"
+private const val PAYING = "Paying"
 
 /** Waiting on something quick: what, under a spinner. */
 @Composable

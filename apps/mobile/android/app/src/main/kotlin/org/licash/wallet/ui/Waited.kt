@@ -1,6 +1,11 @@
 package org.licash.wallet.ui
 
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,9 +15,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /**
@@ -63,12 +70,31 @@ fun rememberWait(waiting: Boolean): Wait {
 /** The wait of the screen shown, for the parts all its steps share. */
 val LocalWait = compositionLocalOf<Wait?> { null }
 
+/** Said while the work goes on without the screen: leaving it loses nothing. */
+const val LEAVE_SCREEN = "You can leave this screen"
+
 /**
- * Softly, under what is waited on, the seconds it lasts, ticking; once
- * over, how long it took. Nothing before any wait.
+ * What a wait shows, a line each, in order: the `stage` it is in, if the
+ * caller knows one, the seconds, and that the screen may be left.
+ */
+internal fun waitLines(stage: String?, seconds: String, leave: Boolean): List<String> =
+    listOfNotNull(stage, seconds, LEAVE_SCREEN.takeIf { leave })
+
+/**
+ * What is waited on, in one place: while it lasts, a spinner with the
+ * `stage` it is in (only one the code knows), the seconds ticking, and,
+ * `leave`, that the screen may be left because the work goes on without
+ * it. With neither, just the seconds, softly. Once over, how long it took.
+ * Nothing before any wait. The view's `Waited` (parts.tsx) says the same.
  */
 @Composable
-fun Waited(wait: Wait? = LocalWait.current, modifier: Modifier = Modifier, center: Boolean = false) {
+fun Waited(
+    wait: Wait? = LocalWait.current,
+    modifier: Modifier = Modifier,
+    center: Boolean = false,
+    stage: String? = null,
+    leave: Boolean = false,
+) {
     wait ?: return
     val since = wait.since
     val now by produceState(SystemClock.elapsedRealtime(), since) {
@@ -78,11 +104,30 @@ fun Waited(wait: Wait? = LocalWait.current, modifier: Modifier = Modifier, cente
         }
     }
     val says = wait.says(maxOf(now, since ?: 0L)) ?: return
-    Text(
-        says,
-        modifier = modifier.testTag("elapsed"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = if (center) TextAlign.Center else null,
-    )
+    val colors = MaterialTheme.colorScheme
+    val align = if (center) TextAlign.Center else null
+    if (since == null || (stage == null && !leave)) {
+        Text(
+            says,
+            modifier = modifier.testTag("elapsed"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            textAlign = align,
+        )
+        return
+    }
+    Row(modifier.testTag("waiting"), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, trackColor = colors.outlineVariant)
+        Column(Modifier.padding(start = 12.dp)) {
+            for (line in waitLines(stage, says, leave)) {
+                Text(
+                    line,
+                    modifier = if (line == says) Modifier.testTag("elapsed") else Modifier,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = align,
+                )
+            }
+        }
+    }
 }

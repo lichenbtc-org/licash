@@ -111,7 +111,7 @@ fun Money(
         val fail = { why: String -> error = why }
         when (at) {
             null -> Summary(engine, ui, held, notes, visited, go) { changed++ }
-            ON_BITCOIN -> OnBitcoin(engine, ui, go)
+            ON_BITCOIN -> OnBitcoin(engine, ui, open)
             else -> HubPage(
                 engine,
                 ui,
@@ -313,15 +313,15 @@ private fun Share(icon: ImageVector, tint: Color, label: String, amount: String,
 
 /**
  * What is held on Bitcoin, by where it stands, and what is on its way, and
- * its coins: each opens a sheet ([CoinSheet]) to protect it, send it or move
- * it to the balance unprotected.
+ * its coins: each opens a sheet ([CoinSheet]) to send it onchain or move it
+ * to Licash.
  */
 @Composable
-private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
+private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit) {
     val b = ui.balance
     // Coins on their way: whole sat, as on Bitcoin.
     val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
-    // The coins that can be sent whole: each opens its sheet (a contract, sending, moving).
+    // The coins that can be sent whole: each opens its sheet (sending, moving).
     var coins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
     var openCoin by remember { mutableStateOf<SendableCoin?>(null) }
     LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
@@ -354,11 +354,8 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
             }
         }
     }
-    openCoin?.let { CoinSheet(engine, ui, it, go) { openCoin = null } }
+    openCoin?.let { CoinSheet(engine, ui, it, open) { openCoin = null } }
 }
-
-/** What a hub's row under "Protect at" opens: its page, with what a vault there costs. */
-internal const val SEE_VAULT = "See what a contract costs there"
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
 internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe. Send it onchain one coin at a " +

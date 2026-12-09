@@ -57,4 +57,14 @@ class WaitedTest {
         assertEquals("12 s", lasted(12_300))
         assertEquals("2 min 05 s", lasted(125_000))
     }
+
+    @Test
+    fun aWaitSaysItsStageThenTheSecondsThenThatTheScreenMayBeLeft() {
+        assertEquals(listOf("Setting it up", "12 s"), waitLines("Setting it up", "12 s", leave = false))
+        assertEquals(listOf("12 s", "You can leave this screen"), waitLines(null, "12 s", leave = true))
+        assertEquals(
+            listOf("Waiting for Bitcoin to catch up", "3 s", "You can leave this screen"),
+            waitLines("Waiting for Bitcoin to catch up", "3 s", leave = true),
+        )
+    }
 }

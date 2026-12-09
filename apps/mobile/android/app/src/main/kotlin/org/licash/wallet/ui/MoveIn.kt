@@ -1,0 +1,263 @@
+package org.licash.wallet.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.licash.core.Activity
+import org.licash.core.ContractQuote
+import org.licash.core.ContractState
+import org.licash.core.DepositCoin
+import org.licash.core.Holding
+import org.licash.core.Hub
+import org.licash.core.HubRoom
+import org.licash.core.contractRoom
+import org.licash.core.SendableCoin
+import org.licash.wallet.Engine
+import org.licash.wallet.Ui
+import org.licash.wallet.explain
+import org.licash.wallet.sat
+
+// Moving one coin on Bitcoin to Licash, in one chooser: the hub it goes to,
+// then adding it to the balance there or opening a contract with it. One is
+// recommended, from what the live contracts at that hub have room for. The
+// view's move-in.tsx and move-in-logic.ts say the same.
+
+internal const val MOVE_COIN_TITLE = "Move to Licash"
+
+/** Said on the coin's own sheet, over its two actions. */
+internal const val MOVE_COIN_SAYS = "Move it to Licash to use it there."
+internal const val MOVE_COIN_CHOOSE = "Coin"
+internal const val MOVE_HUB_CHOOSE = "Hub"
+
+/** The two ways a coin moves: into the balance at a hub, or paying for a contract there. */
+internal enum class MoveWay(val title: String, val says: String) {
+    ADD("Add to balance", "Faster and cheaper"),
+    OPEN("Open a contract", "Protects it as well"),
+}
+
+internal fun moveCoinLabel(coin: SendableCoin) = "Move ${sat(coin.value)}"
+
+/** The coin moved when none is chosen: the largest (the first of equals). */
+internal fun largestCoin(coins: List<SendableCoin>): SendableCoin? =
+    coins.fold(null as SendableCoin?) { best, c -> if (best == null || c.value > best.value) c else best }
+
+/**
+ * The hubs a coin can move to: those that take deposits or open contracts, as they were
+ * added. Of none that say so, all: a swap provider may take the deposit for a hub that
+ * does not, and the core says if none does.
+ */
+internal fun moveHubs(hubs: List<Hub>): List<Hub> = hubs.filter { it.deposits != null || it.contracts != null }.ifEmpty { hubs }
+
+/**
+ * The hub a move is to start at, of `hubs` ([moveHubs]): the first whose live
+ * contracts have room for the coin (`rooms`, by URL, of [HubCover.room]), else
+ * the first that takes deposits itself, as the wallet picks without a choice,
+ * else the first. Null with none.
+ */
+internal fun defaultMoveHub(hubs: List<Hub>, rooms: Map<String, ULong>, coin: ULong): Hub? =
+    hubs.firstOrNull { (rooms[it.url] ?: 0uL) >= coin } ?: hubs.firstOrNull { it.deposits != null } ?: hubs.firstOrNull()
+
+/** The way recommended, and why in a line, if there are two to choose from. */
+internal data class MoveAdvice(val way: MoveWay, val why: String?)
+
+/**
+ * What to recommend for a coin at a hub: adding it when the live contracts
+ * there have room for it (`roomy`), else a contract of its own when the hub
+ * opens one for it (`canOpen`); with only adding left, nothing to say. `live`:
+ * the contracts there are more than none, to word what lacks.
+ */
+internal fun moveAdvice(roomy: Boolean, canOpen: Boolean, live: Boolean): MoveAdvice = when {
+    roomy -> MoveAdvice(MoveWay.ADD, "Your contract covers it")
+    canOpen -> MoveAdvice(MoveWay.OPEN, if (live) "Your contracts would not cover it" else "No contract covers it yet")
+    else -> MoveAdvice(MoveWay.ADD, null)
+}
+
+/**
+ * Whether a contract at `hub` can be opened with `coin`: the hub opens
+ * them and has room (its `room`, [noRoom]), and its quote takes this coin
+ * whole ([fitting]). Not before the quote is read.
+ */
+internal fun canOpenWith(
+    hub: Hub,
+    room: HubRoom?,
+    quote: ContractQuote?,
+    coin: SendableCoin,
+    fits: (ContractQuote) -> List<DepositCoin> = ::fitting,
+): Boolean = noRoom(hub.contracts != null, room) == null && quote != null && fits(quote).any { it.outpoint == coin.coin }
+
+/**
+ * Moving a coin to Licash, in words and a choice first. One coin moves
+ * whole: `coins` has her choose among several (the largest at first), else
+ * the one is fixed. Adding it carries on without the sheet (the engine does
+ * the move, [Engine.moveCoin]), so it may be left; it fails in words. Once
+ * made, `moved` is told the move, to follow it. Opening a contract goes on
+ * in the contract's own sheet. The view's move-in.tsx says the same.
+ */
+@Composable
+internal fun MoveCoinSheet(engine: Engine, ui: Ui, coins: List<SendableCoin>, dismiss: () -> Unit, moved: (Activity) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val feel = rememberFeel()
+    var chosen by remember { mutableStateOf(largestCoin(coins)?.coin) }
+    var hubUrl by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf<MoveWay?>(null) }
+    var moving by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
+    var quote by remember { mutableStateOf<ContractQuote?>(null) }
+    var opening by remember { mutableStateOf(false) }
+    val wait = rememberWait(moving)
+    // A coin spent meanwhile is no longer there to be chosen: the largest left.
+    // The coin is spent by its move: it stays shown, so the sheet is there to tell the move made.
+    val current = coins.find { it.coin == chosen } ?: largestCoin(coins)
+    val shown = remember { mutableStateOf(current) }
+    if (current != null) shown.value = current
+    val coin = shown.value ?: return
+    val hubs = moveHubs(ui.hubs)
+    LaunchedEffect(ui.balance, ui.contracts) { engine.holdings().onSuccess { holdings = it } }
+    val rooms = hubs.associate { h -> h.url to hubCover(h.url, holdings.find { sameHub(it.hub, h.url) }, ui.contracts, emptyList()).room }
+    val hub = hubs.find { it.url == hubUrl } ?: defaultMoveHub(hubs, rooms, coin.value)
+    // Its contract quote, read for the hub shown: none is known to fit before.
+    LaunchedEffect(hub?.url, hub?.contracts != null) {
+        quote = null
+        val h = hub
+        if (h != null && h.contracts != null) engine.contractQuote(h.url).onSuccess { quote = it }
+    }
+    val asked = quote
+    if (opening && asked != null) {
+        // The contract's own flow, for this coin: only closed, never declined.
+        OfferSheet(engine, asked, coin = coin.coin, dismiss = dismiss)
+        return
+    }
+    val roomy = hub != null && (rooms[hub.url] ?: 0uL) >= coin.value
+    val canOpen = hub != null && canOpenWith(hub, hub.contracts?.let(::contractRoom), quote, coin)
+    val live = hub != null && ui.contracts.any { sameHub(it.hub, hub.url) && it.state == ContractState.Protecting }
+    val advice = moveAdvice(roomy, canOpen, live)
+    val way = (picked?.takeIf { it == MoveWay.ADD || canOpen }) ?: advice.way
+    Sheet(MOVE_COIN_TITLE, dismiss = dismiss) {
+        Column(Modifier.testTag("move-coin")) {
+            if (coins.size > 1) {
+                Text(MOVE_COIN_CHOOSE, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (c in coins) {
+                        FilterChip(
+                            selected = c.coin == coin.coin,
+                            onClick = { chosen = c.coin },
+                            enabled = !moving,
+                            label = { Text(sat(c.value)) },
+                            modifier = Modifier.padding(end = 8.dp).testTag("move-coin-choice"),
+                        )
+                    }
+                }
+            }
+            coinWarning(coin)?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
+            if (hubs.size > 1) {
+                Text(MOVE_HUB_CHOOSE, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (h in hubs) {
+                        FilterChip(
+                            selected = h.url == hub?.url,
+                            onClick = { hubUrl = h.url; picked = null },
+                            enabled = !moving,
+                            label = { Text(engine.called(h.url)) },
+                            modifier = Modifier.padding(end = 8.dp).testTag("move-hub-choice"),
+                        )
+                    }
+                }
+            } else if (hub != null) {
+                Say("At ${engine.called(hub.url)}")
+            }
+            // Two to choose from once a contract can be opened with it: else adding is all there is.
+            if (canOpen) {
+                for (option in MoveWay.entries) {
+                    val recommended = option == advice.way && advice.why != null
+                    WayRow(
+                        option,
+                        selected = option == way,
+                        sub = if (recommended) advice.why!! else option.says,
+                        recommended = recommended,
+                        enabled = !moving,
+                    ) { picked = option }
+                }
+            }
+            error?.let { Problem(it) }
+            Spacer(Modifier.height(12.dp))
+            BigButton(
+                if (way == MoveWay.OPEN) "Continue" else moveCoinLabel(coin),
+                Modifier.fillMaxWidth().testTag("move-in-anyway"),
+                enabled = hub != null,
+                busy = moving,
+            ) {
+                if (way == MoveWay.OPEN) {
+                    opening = true
+                    return@BigButton
+                }
+                moving = true
+                error = null
+                stage = null
+                scope.launch {
+                    engine.moveCoin(coin.coin, hub?.url) { stage = it }
+                        .onSuccess {
+                            feel.confirm()
+                            moved(it)
+                        }
+                        .onFailure {
+                            error = explain(it)
+                            feel.reject()
+                        }
+                    moving = false
+                }
+            }
+            Waited(wait, Modifier.padding(top = 12.dp), stage = stage, leave = true)
+        }
+    }
+}
+
+/** One way of moving, to select: its title, a line under it, "Recommended" if it is. */
+@Composable
+private fun WayRow(way: MoveWay, selected: Boolean, sub: String, recommended: Boolean, enabled: Boolean, pick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = pick)
+            .padding(vertical = 4.dp).testTag("move-way-${way.name.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, onClick = null, enabled = enabled)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(way.title, style = MaterialTheme.typography.bodyLarge)
+                if (recommended) {
+                    Text(
+                        "Recommended",
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

@@ -8,8 +8,12 @@ import org.junit.Test
 import org.licash.core.CoinSendQuote
 import org.licash.core.CoinSent
 import org.licash.core.ContractQuote
+import org.licash.core.ContractTerms
 import org.licash.core.DepositCoin
-import org.licash.core.NoOffer
+import org.licash.core.Hub
+import org.licash.core.HubRoom
+import org.licash.core.Range
+import org.licash.core.Rate
 import org.licash.core.LicashException
 import org.licash.core.SendableCoin
 import org.licash.wallet.noNotesHeld
@@ -113,22 +117,19 @@ class CoinSendTest {
     )
 
     @Test
-    fun a_coin_is_offered_a_contract_only_when_one_takes_it_whole() {
+    fun a_contract_opens_with_a_coin_only_where_the_hub_has_room_and_one_takes_it_whole() {
         val takes = { _: ContractQuote -> listOf(DepositCoin(coin.coin, coin.value)) }
         val none = { _: ContractQuote -> emptyList<DepositCoin>() }
-        assertEquals(CoinContract.Open(quote2), coinContract(quote2, null, false, coin, takes))
-        // Offered, but not for this coin.
-        assertEquals(CoinContract.NoFit, coinContract(quote2, null, false, coin, none))
-        assertEquals(
-            CoinContract.NoFit,
-            coinContract(quote2, null, false, coin.copy(coin = "cd:0")) { listOf(DepositCoin(coin.coin, coin.value)) },
-        )
-        // Not offered: why, as far as the wallet found.
-        assertEquals(CoinContract.NotOffered(NoOffer.TooLittle), coinContract(null, NoOffer.TooLittle, false, coin, takes))
-        assertEquals(CoinContract.NotOffered(null), coinContract(null, null, false, coin, takes))
-        // A contract being opened: nothing said of one.
-        assertNull(coinContract(quote2, null, true, coin, takes))
-        assertNull(coinContract(null, NoOffer.NoHub, true, coin, takes))
+        val opens = hub(contracts = true)
+        assertTrue(canOpenWith(opens, HubRoom.OPEN, quote2, coin, takes))
+        // Offered, but not for this coin; or no quote read yet.
+        assertFalse(canOpenWith(opens, HubRoom.OPEN, quote2, coin, none))
+        assertFalse(canOpenWith(opens, HubRoom.OPEN, quote2, coin.copy(coin = "cd:0")) { listOf(DepositCoin(coin.coin, coin.value)) })
+        assertFalse(canOpenWith(opens, HubRoom.OPEN, null, coin, takes))
+        // A hub that opens none, or says it is full or cannot fund one.
+        assertFalse(canOpenWith(hub(contracts = false), null, quote2, coin, takes))
+        assertFalse(canOpenWith(opens, HubRoom.FULL, quote2, coin, takes))
+        assertFalse(canOpenWith(opens, HubRoom.UNFUNDED, quote2, coin, takes))
     }
 
     @Test
@@ -142,14 +143,50 @@ class CoinSendTest {
         assertEquals("Move 9,000 sat", moveCoinLabel(b))
     }
 
+    private fun hub(url: String = "https://hub.example", deposits: Boolean = false, contracts: Boolean = false) = Hub(
+        url = url, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = if (deposits) Range(1uL, 4_000uL) else null,
+        silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+        contracts = if (contracts) ContractTerms(4_096uL, 23_000uL, 1_005u, false, null) else null,
+    )
+
+    @Test
+    fun a_coin_moves_to_hubs_that_take_deposits_or_open_contracts() {
+        val a = hub("https://a.example", deposits = true)
+        val b = hub("https://b.example", contracts = true)
+        val none = hub("https://c.example")
+        assertEquals(listOf(a, b), moveHubs(listOf(a, none, b)))
+        // None says so: all, a swap provider may take it for one that does not.
+        assertEquals(listOf(none), moveHubs(listOf(none)))
+    }
+
+    @Test
+    fun the_hub_to_start_at_is_one_with_room_else_the_one_that_takes_deposits_else_the_first() {
+        val a = hub("https://a.example", contracts = true)
+        val b = hub("https://b.example", deposits = true, contracts = true)
+        val c = hub("https://c.example", deposits = true)
+        // A contract with room for the coin: its hub, whichever comes first.
+        assertEquals(c, defaultMoveHub(listOf(a, b, c), mapOf(c.url to 5_000uL), 5_000uL))
+        assertEquals(a, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 9_000uL, c.url to 9_000uL), 5_000uL))
+        // None: the first taking deposits, as the wallet picks alone, else the first.
+        assertEquals(b, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 4_999uL), 5_000uL))
+        assertEquals(a, defaultMoveHub(listOf(a), emptyMap(), 5_000uL))
+        assertNull(defaultMoveHub(emptyList(), emptyMap(), 5_000uL))
+    }
+
+    @Test
+    fun adding_is_recommended_when_the_contracts_have_room_else_a_contract_when_one_opens() {
+        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = true, live = true))
+        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = false, live = true))
+        assertEquals(MoveAdvice(MoveWay.OPEN, "Your contracts would not cover it"), moveAdvice(roomy = false, canOpen = true, live = true))
+        assertEquals(MoveAdvice(MoveWay.OPEN, "No contract covers it yet"), moveAdvice(roomy = false, canOpen = true, live = false))
+        // No contract to open: adding is all there is, nothing to recommend.
+        assertEquals(MoveAdvice(MoveWay.ADD, null), moveAdvice(roomy = false, canOpen = false, live = true))
+    }
+
     @Test
     fun the_move_words_are_the_views() {
-        assertEquals("Move without protection", MOVE_COIN_TITLE)
+        assertEquals("Move to Licash", MOVE_COIN_TITLE)
         assertEquals("Coin", MOVE_COIN_CHOOSE)
-        assertEquals(
-            "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. " +
-                "A contract recovers it onchain instead. The coin moves in whole, never joined with another.",
-            MOVE_COIN_SAYS,
-        )
+        assertEquals("Move it to Licash to use it there.", MOVE_COIN_SAYS)
     }
 }

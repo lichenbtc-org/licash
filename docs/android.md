@@ -205,27 +205,34 @@ the live contracts have room to cover whole (`liveRoom`) is never offered a
 contract: its card says to move it to Licash. It
 opens the page for what is on Bitcoin: its amount, where it stands, and
 its coins. Each coin's row opens that coin's sheet, which acts on that
-coin only: "Open a contract with it" when a contract takes it whole (else
-why none does, and each hub's protection to open, "See what a contract
-costs there"), "Send onchain", and "Move without protection", which says
-that the coin moves to the hub whole, with no contract to recover it, and
-warns first if it is the coin held back for a forced close's fees. That
+coin only: "Send onchain" and "Move to Licash", with one line over them.
+"Move to Licash" opens one chooser: the hub (the first whose live contracts
+have room for the coin, else the one that takes deposits, changeable among
+the hubs that take deposits or open contracts), then "Add to balance" or "Open
+a contract", one recommended with a line why ("Your contract covers it" when
+that hub's live contracts have room for the coin, else a contract when the hub
+opens one for it). "Open a contract" goes on in the contract's own sheet for
+that coin; "Add to balance" moves the coin to the chosen hub whole, and opens
+the move's page, which lists its steps (the coin sent, confirmed, added to the
+balance), as a cash-out's does. It warns first if the coin is held back for a
+forced close's fees. The card Home shows for bitcoin ready to move opens the same
+chooser. That
 page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:
 "Add to balance, protected" opens a contract for it first, whenever a hub
 opening them takes a coin held (offered unasked, or asked there and then),
-and "Move without protection", folded under More (or "Move to Licash" with
-no contract to open), moves in the coin she chooses, the largest at
-first; a coin still on its way gets no button, and with
+and "Move to Licash", folded under More (or not, with no contract to open),
+opens the chooser for the coin she chooses, the largest at first; a coin still on its way gets no button, and with
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.
 
-Every tap answers. A button doing work shows it, with the seconds; a sheet
-that starts work stays open on it and gives the reason in place if it
-fails; a close of a protection goes on in the background if the sheet is
-left. Moving notes to another hub (advanced mode, on a hub's page) opens
+Every tap answers. A button doing work shows it, with the seconds; a wait
+that knows its stage says it beside a spinner with the seconds, and says "You
+can leave this screen" where the work goes on without it (closing a
+protection, moving a coin: both are carried on by the app, not the sheet); a
+sheet that starts work gives the reason in place if it fails. Moving notes to another hub (advanced mode, on a hub's page) opens
 the move's line of the history once it starts, so its progress shows until
 it arrives. A payment's outcome, a finished action and a switch are felt as a
 short haptic, which follows the system's touch feedback setting and asks no

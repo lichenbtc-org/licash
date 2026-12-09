@@ -154,6 +154,7 @@ fun ActivityDetails(
             }
             SentIn(id, go)
         }
+        (details as? Details.Moved)?.let { MoveTimeline(activity, it) }
         Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], contract?.reserve, contract?.funded?.takeIf { it > 0uL }, notes, sentIn)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
@@ -319,6 +320,72 @@ private fun moving(activity: Activity, move: Details.Moved, blockSecs: UInt): St
     val depth = (move.depth ?: 1u).toInt()
     val left = depth - paid.confirmations.toInt()
     return if (left > 0) "Confirming, about ${minutes(left.toLong(), blockSecs)} min" else "Almost there"
+}
+
+/** A step of a coin moving to Licash, as the timeline draws it. */
+internal data class MoveStep(val mark: Mark, val title: String, val detail: String?, val tag: String)
+
+/**
+ * The steps of bitcoin moving into the balance, from what the wallet knows
+ * of it: its coin's transaction seen, confirmed as many blocks as the hub
+ * or provider waits for, then added. `state` failed: the last step says so,
+ * told given back if its coin was returned onchain (`refund`).
+ */
+internal fun moveSteps(state: State, move: Details.Moved): List<MoveStep> {
+    val failed = state == State.FAILED
+    val done = state == State.DONE
+    val paid = move.payment
+    val depth = move.depth?.toInt()
+    val seen = paid?.confirmations?.toInt() ?: 0
+    val confirmed = done || (paid != null && seen >= (depth ?: 1))
+    val sent = MoveStep(
+        mark = when {
+            paid != null || done -> Mark.DONE
+            failed -> Mark.FAILED
+            else -> Mark.NOW
+        },
+        title = if (paid != null || done) "Coin sent" else "Sending the coin",
+        detail = if (paid == null && !done && !failed) "Waiting for its transaction" else null,
+        tag = "step sent",
+    )
+    val confirming = MoveStep(
+        mark = when {
+            confirmed -> Mark.DONE
+            failed || paid == null -> Mark.NEXT
+            else -> Mark.NOW
+        },
+        title = "Confirmed",
+        detail = if (!confirmed && paid != null && !failed && depth != null) "$seen of $depth" else null,
+        tag = "step confirmed",
+    )
+    val added = MoveStep(
+        mark = when {
+            done -> Mark.DONE
+            failed -> Mark.FAILED
+            !confirmed -> Mark.NEXT
+            else -> Mark.NOW
+        },
+        title = when {
+            done -> "Added to your balance"
+            failed && move.refund != null -> "Given back onchain"
+            failed -> "Not added"
+            else -> "Adding to your balance"
+        },
+        detail = null,
+        tag = "step added",
+    )
+    return listOf(sent, confirming, added)
+}
+
+/** Bitcoin moving to Licash, step by step: the same timeline as a cash-out's ([PayoutTimeline]). */
+@Composable
+private fun MoveTimeline(activity: Activity, move: Details.Moved) {
+    val steps = moveSteps(activity.state, move)
+    Group("") {
+        steps.forEachIndexed { i, step ->
+            Step(step.mark, step.title, step.detail, last = i == steps.lastIndex, tag = step.tag)
+        }
+    }
 }
 
 /**

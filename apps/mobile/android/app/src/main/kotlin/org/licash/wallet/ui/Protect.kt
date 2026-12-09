@@ -620,7 +620,7 @@ internal fun ForceSheet(
             val trial = DisputeTrial(dispute && trying, overclaim && trying, contestAnyway && trying)
             force(trial)
         }
-        Waited(wait)
+        Waited(wait, leave = true)
         error?.let { Problem(it) }
     }
 }
@@ -878,7 +878,7 @@ internal fun EndSheet(
             ) { cashOut() }
             ChooseWhen(CASH_OUT_WHEN)
         }
-        Waited(wait)
+        Waited(wait, leave = true)
         error?.let { Problem(it) }
     }
 }
