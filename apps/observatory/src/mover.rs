@@ -788,10 +788,11 @@ impl<T: Transport + 'static> Mover<T> {
         let progress = Progress::default();
         let made = within(patience(plan.kind), self.carry(&plan, &progress)).await;
         let ended = store::now();
-        // Its change unlinked, as any wallet does after a payment: part of
-        // what it costs.
-        if let Err(e) = self.wallet.unlink().await {
-            tracing::debug!("unlinking after a move: {e}");
+        // The notes its hubs know the amounts of (a deposit or receipt
+        // paid in public) paid to itself, hiding them: part of what it
+        // costs.
+        if let Err(e) = self.wallet.refresh().await {
+            tracing::debug!("refreshing after a move: {e}");
         }
         // What it cost: what the wallet holds less, once what it locked is
         // known paid or refunded. If that takes too long, the quote, at

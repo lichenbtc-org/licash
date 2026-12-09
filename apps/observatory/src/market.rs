@@ -288,7 +288,14 @@ pub fn of_hub(id: &str, terms: &HubTerms) -> Vec<Offer> {
         let made = fees.output_msat.saturating_mul(2);
         out.push(offer(
             Way::Pay,
-            fee(fees.spend, made),
+            // Flat: the same whatever the amount, as the hub cannot read it.
+            fee(
+                Fee {
+                    base: fees.spend.base,
+                    ppm: 0,
+                },
+                made,
+            ),
             Msat::ZERO,
             None,
             None,

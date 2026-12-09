@@ -38,9 +38,9 @@ fn hub_info() -> Value {
         "keysets": [],
         "address": address(),
         "fees": {
-            "spend": {"base_msat": 1000, "ppm": 100},
-            "lock": {"base_msat": 1000, "ppm": 100},
-            "refund": {"base_msat": 1000, "ppm": 0},
+            "spend": {"base_msat": 1000},
+            "lock": {"base_msat": 1000},
+            "refund": {"base_msat": 1000},
             "output_msat": 100
         },
         "locks": null,
@@ -210,9 +210,9 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     assert_eq!(view.boards.latency.len(), 2);
 
     let fee = |what: &str| view.fees.iter().find(|f| f.what == what).unwrap().clone();
-    // 1 sat + 100 ppm of 10,000 sat, and 100 msat for each of the two
-    // notes made for others: the payee's and the change.
-    assert_eq!(fee("Pay in Licash").median, Some(Msat::from_msat(2_200)));
+    // 1 sat flat, and 100 msat for each of the two notes made for others:
+    // the payee's and the change.
+    assert_eq!(fee("Pay in Licash").median, Some(Msat::from_msat(1_200)));
     // 100 sat + 1,000 ppm of 10,000, and 400 for miners.
     assert_eq!(fee("Pay onchain").median, Some(Msat::sats(510)));
     assert_eq!(fee("Protect your notes").offered, 0);
@@ -226,7 +226,7 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     assert_eq!(pay.series.len(), 48);
     assert_eq!(
         pay.series.last().unwrap().fee,
-        Some(Msat::from_msat(2_200)),
+        Some(Msat::from_msat(1_200)),
         "the slot under way is what is said now"
     );
     // At one hub, taking nothing into it: its notes there move nobody's
@@ -384,8 +384,8 @@ async fn the_pages_show_what_was_seen() {
         .collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "reliability last");
     assert!(page.contains("What you can do with 10,000 sat"));
-    // Pay in Licash: 1 sat + 0.01% of 10,000, and 0.1 sat for each note made.
-    assert!(page.contains("2.2 sat"), "the hub's fee at the amount");
+    // Pay in Licash: 1 sat flat, and 0.1 sat for each note made.
+    assert!(page.contains("1.2 sat"), "the hub's fee at the amount");
     // Pay onchain: 100 sat + 0.10% of 10,000, and 400 for miners.
     assert!(page.contains("510 sat"));
     assert!(page.contains("Nobody offers it now"), "a way nobody offers");
@@ -467,7 +467,7 @@ async fn the_pages_show_what_was_seen() {
     assert_eq!(json["market"]["amount"], 10_000);
     let ways = json["market"]["ways"].as_array().unwrap();
     let pay = ways.iter().find(|w| w["way"] == "pay").unwrap();
-    assert_eq!(pay["quotes"][0]["fee"], 2.2);
+    assert_eq!(pay["quotes"][0]["fee"], 1.2);
     assert_eq!(pay["series"].as_array().unwrap().len(), 48);
     let (_, body) = get_page(router.clone(), "/signet/api/v1/view?amount=1000000").await;
     let json: Value = serde_json::from_str(&body).unwrap();
