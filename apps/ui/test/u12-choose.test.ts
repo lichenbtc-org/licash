@@ -56,7 +56,7 @@ const range: ContractRange = {
   year_blocks: 52_560,
 };
 const coin = { outpoint: "a:0", value: 300_000 };
-const quote = (over: Partial<ContractQuote> = {}): ContractQuote => ({ ...contractQuote, range, dust: 330, denominations: [1, 2, 4], funded_notes: 32, suggested_blocks: 26_280, coins: [coin], ...over });
+const quote = (over: Partial<ContractQuote> = {}): ContractQuote => ({ ...contractQuote, range, dust: 330, suggested_blocks: 26_280, coins: [coin], ...over });
 
 /** What the host answers, simply: a flat price, the cap asked or the least, all of a coin beyond its price her part. Not the core's (view.rs has that). */
 const PRICE = 5_000;
@@ -75,7 +75,7 @@ describe("the core's pricing is asked of the host, as named there", () => {
       calls.push([method, args]);
       return null as T;
     };
-    const q = quote({ denominations: [1, 2], funded_notes: 7, dust: 330 });
+    const q = quote({ dust: 330 });
     const t = termsOf(ask, q, range, 5_000);
     await t.fit(70_000, 131_071);
     await t.price(131_071, 1_000);
@@ -83,7 +83,7 @@ describe("the core's pricing is asked of the host, as named there", () => {
     await t.capAtLeast(400_000);
     await t.maxCap(70_000);
     expect(calls).toEqual([
-      ["contract_fit", { range, blocks: 5_000, coin: 70_000, least_cap: 131_071, inbound: 0, dust: 330, denominations: [1, 2], notes: 7 }],
+      ["contract_fit", { range, blocks: 5_000, coin: 70_000, least_cap: 131_071, inbound: 0, dust: 330 }],
       ["contract_price", { range, cap: 131_071, blocks: 5_000, funded: 1_000 }],
       ["contract_fee", { range, cap: 131_071, blocks: 5_000, funded: 1_000 }],
       ["contract_cap_at_least", { range, sat: 400_000 }],

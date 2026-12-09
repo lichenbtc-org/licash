@@ -5,8 +5,8 @@ import type { NoteLine, NotesOf } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
-const note = (amount_msat: number, i: number): NoteLine => ({ id: `n${i}-${amount_msat}`, hub: "https://hub.example", amount_msat, made_by: "x", made_by_itself: true, spent_by: null, linking: "linked", gone: false, added_at: 1_700_000_000 });
-const paid = (to: NotesOf["paid"][number]["to"], notes_msat: number[]): NotesOf["paid"][number] => ({ to, hub: "https://hub.example", amount_msat: notes_msat.reduce((s, n) => s + n, 0), notes_msat });
+const note = (amount_msat: number, i: number): NoteLine => ({ id: `n${i}-${amount_msat}`, hub: "https://hub.example", amount_msat, made_by: "x", made_by_itself: true, spent_by: null, known_to_hub: false, gone: false, added_at: 1_700_000_000 });
+const paid = (to: NotesOf["paid"][number]["to"], notes_msat: number[]): NotesOf["paid"][number] => ({ to, hub: "https://hub.example", amount_msat: notes_msat.reduce((s, n) => s + n, 0) });
 
 const from = (notes: NotesOf): Scenario => ({
   get state() {
@@ -33,7 +33,7 @@ export const scenariosNotes: Record<string, Scenario> = {
   }),
   // As received: no spent, the notes made the wallet's.
   "notes-flow-received": from({ spent: [], made: [4096, 1024, 1024, 128].map((a, i) => note(a * 1000, i)), paid: [] }),
-  // A note optimization: many in, few kept.
+  // A refresh: many in, few made.
   "notes-flow-many": from({
     spent: Array.from({ length: 14 }, (_, i) => note((1 << (i % 6)) * 1000, i)),
     made: [],

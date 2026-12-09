@@ -113,8 +113,8 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<A
       return `Moving ${msat(a.amount_msat)}`;
     case "contract":
       return "Opening a contract";
-    case "optimized":
-      return "Optimizing notes";
+    case "refreshed":
+      return "Refreshing notes";
     case "bearer":
       return "Making a bearer note";
     case "sent_to_self":

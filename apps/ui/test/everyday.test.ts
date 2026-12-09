@@ -20,7 +20,7 @@ describe("a line's day, as Android says it", () => {
 
 describe("the history's lines", () => {
   test("signs: out is minus, a swap none", () => {
-    expect([signOf("sent"), signOf("received"), signOf("swap"), signOf("optimized")]).toEqual(["−", "+", "", "−"]);
+    expect([signOf("sent"), signOf("received"), signOf("swap"), signOf("refreshed")]).toEqual(["−", "+", "", "−"]);
     // A bearer note made leaves the wallet; what comes back is a receipt.
     expect(signOf("bearer")).toBe("−");
     expect(signOf("sent_to_self")).toBe("−");
@@ -81,7 +81,7 @@ describe("stats figures", () => {
       event({ id: "5", flow: "received", amount_msat: 7_000_000, fee_msat: 0 }),
       event({ id: "6", at: NOW - 400 * 86_400 }),
     ];
-    const s = summarize(events, [], spanOf("month", NOW, 0));
+    const s = summarize(events, spanOf("month", NOW, 0));
     expect(s.events).toBe(5);
     expect(s.sent.licash).toEqual({ count: 1, amount: 1_000_000 });
     expect(s.sent.lightning?.count).toBe(1);
@@ -92,24 +92,24 @@ describe("stats figures", () => {
     expect(s.fees.unsplit).toBe(1000 + (5000 - 3000));
     expect(s.fees.sending).toEqual({ licash: 1000, lightning: 5000 });
     expect(paymentFees(s.fees)).toBe(6000);
-    expect(summarize(events, [], spanOf("all", NOW, 0)).events).toBe(6);
+    expect(summarize(events, spanOf("all", NOW, 0)).events).toBe(6);
   });
 
   test("what sending cost leaves out moving, upkeep and contracts", () => {
     const events = [
       event({ id: "1", fee_msat: 1000 }),
       event({ id: "2", flow: "moved", fee_msat: 500 }),
-      event({ id: "3", flow: "optimized", fee_msat: 300 }),
+      event({ id: "3", flow: "refreshed", fee_msat: 300 }),
       event({ id: "4", flow: "protection", way: "bitcoin", amount_msat: 10_000_000, fee_msat: 20_000_000 }),
     ];
-    const f = summarize(events, [], spanOf("month", NOW, 0)).fees;
+    const f = summarize(events, spanOf("month", NOW, 0)).fees;
     expect(f.total).toBe(20_001_800);
     expect(f.protection).toBe(20_000_000);
     expect(paymentFees(f)).toBe(1000);
   });
 
   test("the fixture's events summarize without throwing", () => {
-    expect(summarize(stats.events, stats.unlinks, spanOf("all", NOW, 0)).events).toBe(stats.events.length);
+    expect(summarize(stats.events, spanOf("all", NOW, 0)).events).toBe(stats.events.length);
   });
 
   test("took reads short", () => {
@@ -176,18 +176,18 @@ describe("home's next step", () => {
   });
 });
 
-describe("the lines of notes kept in shape", () => {
-  const lines: Activity[] = [{ ...history[0]!, kind: "sent" }, { ...history[0]!, kind: "optimized", id: "o" }];
+describe("the lines of notes refreshed", () => {
+  const lines: Activity[] = [{ ...history[0]!, kind: "sent" }, { ...history[0]!, kind: "refreshed", id: "o" }];
 
   test("are shown in advanced mode only, named as Android names them", () => {
     expect(shownHistory(lines, false).map((a) => a.kind)).toEqual(["sent"]);
     expect(shownHistory(lines, true)).toEqual(lines);
-    expect(titleOf({ kind: "optimized" })).toBe("Keeping notes in shape");
-    // An amount paid to oneself was asked for: always shown, and told apart from the reshaping.
+    expect(titleOf({ kind: "refreshed" })).toBe("Refreshing notes");
+    // An amount paid to oneself was asked for: always shown, and told apart from the refresh.
     const self: Activity[] = [...lines, { ...history[0]!, kind: "sent_to_self", id: "s" }];
     expect(shownHistory(self, false).map((a) => a.kind)).toEqual(["sent", "sent_to_self"]);
     expect(titleOf({ kind: "sent_to_self" })).toBe("Paid to yourself");
-    expect(costOnly("sent_to_self") && costOnly("optimized") && !costOnly("sent")).toBe(true);
+    expect(costOnly("sent_to_self") && costOnly("refreshed") && !costOnly("sent")).toBe(true);
     // Her part of a contract's coin has no line of its own: the old one is said plainly.
     expect(titleOf({ kind: "funded" })).toBe("From onchain");
   });

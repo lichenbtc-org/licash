@@ -27,7 +27,7 @@ export interface Capabilities {
   stateBundle: boolean;
   /** The recovery device's protected side: a pairing code, a hub's notes exported to another wallet and that hub frozen (`pairing_code`, `export_hub`, `exported_hubs`, `unfreeze_hub`). */
   recoveryDevice: boolean;
-  /** Advanced mode's extras: the renew limit, rescanning, the notes. */
+  /** Advanced mode's extras: rescanning, the notes. */
   advanced: boolean;
   /** A payment's details and notes (`details`, `notes_of`, `handover`). */
   details: boolean;

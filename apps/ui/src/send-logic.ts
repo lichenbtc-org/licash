@@ -289,32 +289,10 @@ export const RECEIVE_FIRST = "You pay from your balance, and it is empty. Receiv
 export const notEnough = (notes: number): string => (notes > 0 ? "Not enough in your balance" : "Your bitcoin isn't in Licash yet");
 
 /**
- * Words.kt `notesIn`: the fewest notes `amountMsat` is made in, a sat's
- * powers of two and the sub-sat denominations for the rest.
+ * The most a hub charges on paying `amount` msat: its flat fee, and its fee
+ * on the two notes a payment makes, the payee's and the change (Words.kt
+ * `payingUpTo`).
  */
-export function notesIn(amountMsat: number): number {
-  let sats = Math.floor(amountMsat / 1000);
-  let rest = amountMsat % 1000;
-  let notes = 0;
-  while (sats > 0) {
-    notes += sats % 2;
-    sats = Math.floor(sats / 2);
-  }
-  for (const d of [500, 100, 50, 10, 5, 1]) {
-    notes += Math.floor(rest / d);
-    rest %= d;
-  }
-  return notes;
-}
-
-/**
- * The most a hub charges on paying `amount` msat, said before the notes it
- * takes are known: its rate on the amount, and its fee on as many notes as
- * the amount and what is left of it can be made in (Words.kt `payingUpTo`).
- */
-export function payingUpTo(hub: Pick<Hub, "fee_base_msat" | "fee_ppm" | "fee_output_msat">, amount: number): number {
-  const whole = Math.floor(amount / 1000);
-  const bits = whole === 0 ? 0 : whole.toString(2).length;
-  const notes = 2 * (bits + notesIn(amount % 1000));
-  return Math.ceil((amount * hub.fee_ppm) / 1_000_000) + hub.fee_base_msat + hub.fee_output_msat * notes;
+export function payingUpTo(hub: Pick<Hub, "fee_base_msat" | "fee_output_msat">): number {
+  return hub.fee_base_msat + hub.fee_output_msat * 2;
 }

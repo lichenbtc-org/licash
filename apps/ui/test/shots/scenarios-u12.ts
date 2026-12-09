@@ -28,7 +28,6 @@ const range: ContractRange = {
   ppm_year_funded: 10_000,
   year_blocks: 1_051_200,
 };
-const POWERS = Array.from({ length: 32 }, (_, i) => 2 ** i);
 /** The hub the wallet holds notes at in the vault scenarios of scenarios.ts. */
 const HUB = "https://hub.mutinynet.example.org";
 const COIN = { outpoint: "ab".repeat(32) + ":0", value: 300_000 };
@@ -44,8 +43,6 @@ const quoteOf = (over: Partial<ContractQuote> = {}): ContractQuote => ({
   after_assert: 144,
   range,
   coins: [COIN],
-  denominations: POWERS,
-  funded_notes: 32,
   dust: 330,
   suggested_blocks: 52_560,
   suggested_cap: 131_071,

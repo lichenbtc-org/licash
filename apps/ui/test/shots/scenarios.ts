@@ -151,7 +151,6 @@ const hubAnswers = {
 const more = {
   ...hubAnswers,
   birthday: 2_500_123,
-  renew_limit: 1000,
   notes,
   cold,
   tor_status: { ...torStatus, ready: false, percent: 45, summary: "Building circuits: 45%" },
@@ -336,7 +335,7 @@ const many: Activity[] = [
   activity({ id: "a4", kind: "invoice", amount_msat: 1_500_000, at: at(days + 3600) }),
   activity({ id: "a5", kind: "moved", amount_msat: 50_000_000, fee_msat: 250_000, at: at(3 * days) }),
   activity({ id: "a6", kind: "payout", amount_msat: 80_000_000, fee_msat: 1_200_000, state: "failed", detail: "The provider could not pay it out", at: at(4 * days) }),
-  activity({ id: "a7", kind: "optimized", amount_msat: 0, fee_msat: 0, at: at(9 * days) }),
+  activity({ id: "a7", kind: "refreshed", amount_msat: 0, fee_msat: 0, at: at(9 * days) }),
   activity({ id: "a8", kind: "swap", amount_msat: 30_000_000, fee_msat: 90_000, at: at(40 * days) }),
   activity({ id: "a9", kind: "sent", amount_msat: 5_000_000, at: at(400 * days) }),
 ];
@@ -510,7 +509,7 @@ const HEIGHT = 899_000;
 const scanned = { ...open, scan: { from: 0, next: HEIGHT, height: HEIGHT, tweaks: false, found: 0, found_value: 0 } } as HostState;
 const HUB = "https://hub.mutinynet.example.org";
 const vault = (over: Record<string, unknown> = {}) => ({ ...contract, hub: HUB, state: { type: "protecting" }, step: null, transfer: null, mock: false, reserve: 1000, price: 1900, funded: 20_000, funded_received: true, covers_msat: 100_000_000, protects_until: HEIGHT + 20_000, renew_by: HEIGHT + 19_000, closes_at: HEIGHT + 22_000, ...over });
-const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, denominations: [1, 2, 4, 8], denominations_msat: [1, 2, 4, 8, 16, 32, 64, 125, 250, 500, 1000, 2000, 4000, 8000], keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40), payout_unit: 1, smallest_output: 512, extra_output: 2_048 };
+const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40), payout_unit: 1, smallest_output: 512, extra_output: 2_048 };
 const bitcoinCode = { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" };
 const vaulted = {
   ...wallet,
@@ -551,7 +550,7 @@ const protecting = (over: Record<string, unknown>) => ({ ...vaulted, contracts: 
 const forced = (over: Record<string, unknown>) => ({ ...vaulted, recoveries: [{ ...recovery, id: "c1", claimed: 80_000, notes: 6, ...over }] });
 const noVault = { ...vaulted, contracts: [] };
 // A hub choosing terms, whose keyset makes any part of a coin (the fixture's three notes do not): the sheet choosing them.
-const ranged = { ...contractQuote, denominations: Array.from({ length: 32 }, (_, i) => 2 ** i), funded_notes: 32, coins: [{ outpoint: "ab".repeat(32) + ":0", value: 300_000 }], suggested_blocks: 4320 };
+const ranged = { ...contractQuote, coins: [{ outpoint: "ab".repeat(32) + ":0", value: 300_000 }], suggested_blocks: 4320 };
 
 Object.assign(scenarios, {
   "vault-next-fund": { state: open, answers: empty },
@@ -573,14 +572,12 @@ Object.assign(scenarios, {
   "vaults-page": { state: scanned, answers: vaulted, script: toVaults },
   "vault-protected": { state: scanned, answers: vaulted, script: unfold() },
   "vault-close": { state: scanned, answers: vaulted, script: unfold("close-contract") },
-  // The technical details: every denomination, those below a sat too, and what a dispute pays out in.
+  // The technical details: what a dispute pays out in.
   "vault-technical": {
     state: scanned,
     answers: vaulted,
     script: async (page) => {
       await unfold("contract-technical")(page);
-      const said = await page.getByTestId("contract-denominations").innerText();
-      if (!said.includes("0.001, 0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.125, 0.25, 0.5, 1, 2, 4, 8 sat")) throw new Error(`denominations: ${said}`);
       for (const [id, want] of [["contract-unit", "1 sat"], ["contract-smallest-output", "512 sat"], ["contract-extra-output", "2,048 sat"]] as const) {
         if (!(await page.getByTestId(id).innerText()).includes(want)) throw new Error(`${id} is not ${want}`);
       }

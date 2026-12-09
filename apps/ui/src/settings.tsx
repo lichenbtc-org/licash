@@ -11,7 +11,7 @@ import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
 import { NoteList } from "./notes";
-import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
+import { Button, Entry, Field, Group, Host, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { BackgroundRows, useBackground } from "./background";
 import { useNotify } from "./notify";
 import { ExplorerChoice } from "./explorer";
@@ -25,7 +25,7 @@ import { Backup } from "./settings-backup";
 import { DeleteWallet, DeviceRows, ResetTor, ShowLog } from "./settings-device";
 import { HubPage, Hubs } from "./settings-hubs";
 import { Tour } from "./tour";
-import type { ColdStorage, Failure, HostState, Hub, TorStatus } from "./types";
+import type { ColdStorage, Failure, HostState, Hub, Notes, TorStatus } from "./types";
 
 declare const __VERSION__: string;
 declare const __COMMIT__: string;
@@ -445,10 +445,10 @@ function BalanceAndNotes() {
   );
 }
 
-/** For those testing the wallet: the notes held, and what renewing them may cost. */
+/** For those testing the wallet: the notes held. */
 function Advanced() {
   const core = useCore();
-  const notes = useAnswer<{ hub: string; denomination_msat: number; count: number }[]>("notes");
+  const notes = useAnswer<Notes[]>("notes");
   const state = useHostState();
   return (
     <>
@@ -458,52 +458,11 @@ function Advanced() {
         <NoteList notes={notes ?? []} hubs />
         {notes && !notes.length ? <p class="empty">None</p> : null}
       </Group>
-      <Group title="Renewing notes">
-        <RenewLimit />
-      </Group>
       {core.caps.vaults ? <RecoverySafety /> : null}
       <ExplorerChoice />
       {state?.problem ? <Problem title="Something is wrong" failure={state.problem} /> : null}
       {core.kind === "desktop" ? <DeleteWallet /> : null}
     </>
-  );
-}
-
-const RENEW_MEANS =
-  "A hub that restarted can no longer unlink the notes it issued before. The wallet swaps them for new ones there within this share, or if its fees are at most 1 sat base, this rate and 0.1 sat per output. Contracts' agreed fees take precedence. 0 means free only.";
-
-/** The most the wallet pays, on its own, to renew notes a hub that restarted can no longer unlink: in parts per million. */
-function RenewLimit() {
-  const core = useCore();
-  const current = useAnswer<number>("renew_limit");
-  const [ppm, setPpm] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const { failure, run } = useAction();
-  const text = ppm ?? (current === null ? "" : String(current));
-  const asked = /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
-  // As Android's: "Most to pay" with its (i), which says what it is; the field and its button on one row, its hint under.
-  return (
-    <div class="stack">
-      <p class="field-title">
-        Most to pay <Info title="Renewing notes" text={RENEW_MEANS} />
-      </p>
-      <div class="inline-add field-row">
-        <Field label="Parts per million">
-          <input inputMode="numeric" value={text} onInput={(e) => (setPpm(e.currentTarget.value), setSaved(false))} data-testid="renew-limit" />
-        </Field>
-        <Button
-          label={saved ? "Saved" : "Save"}
-          kind="quiet"
-          disabled={asked === null || saved}
-          onClick={async () => {
-            if ((await run(() => core.call("set_renew_limit", { ppm: asked }))) !== undefined) setSaved(true);
-          }}
-          testid="renew-save"
-        />
-      </div>
-      <p class="hint">{asked === null ? "0 for free renewals only" : `${asked / 10_000}% of the notes renewed`}</p>
-      {failure ? <Problem title="Couldn't save" failure={failure} /> : null}
-    </div>
   );
 }
 

@@ -162,9 +162,9 @@ export function charge(rate: { base_msat: number; ppm: number }): string {
   return `${msat(rate.base_msat)} + ${percent(rate.ppm)}`;
 }
 
-/** What a hub charges a payment in Licash: its rate, and a fee for each note it makes. */
-export function paying(hub: { fee_base_msat: number; fee_ppm: number; fee_output_msat: number }): string {
-  const rate = charge({ base_msat: hub.fee_base_msat, ppm: hub.fee_ppm });
+/** What a hub charges a payment in Licash: its flat fee, and a fee for each note it makes. */
+export function paying(hub: { fee_base_msat: number; fee_output_msat: number }): string {
+  const rate = charge({ base_msat: hub.fee_base_msat, ppm: 0 });
   if (hub.fee_output_msat === 0) return rate;
   const each = msat(hub.fee_output_msat);
   return rate === "None" ? `${each} a note` : `${rate} + ${each} a note`;

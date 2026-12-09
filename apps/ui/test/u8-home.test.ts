@@ -87,10 +87,10 @@ describe("what is going on", () => {
     expect(glance(input({ history: [sent] }))).toEqual({ type: "one", text: "Sending 42,000 sat", activity: sent, coming: false });
     expect(glance(input({ history: [line({ id: "b", kind: "invoice" })] }))).toMatchObject({ text: "Receiving 42,000 sat" });
     expect(glance(input({ history: [line({ id: "c", kind: "swap" })] }))).toMatchObject({ text: "Moving 42,000 sat" });
-    expect(glance(input({ history: [line({ id: "d", kind: "optimized" })] }))).toMatchObject({ text: "Optimizing notes" });
+    expect(glance(input({ history: [line({ id: "d", kind: "refreshed" })] }))).toMatchObject({ text: "Refreshing notes" });
     expect(glance(input({ history: [line({ id: "s", kind: "sent_to_self" })], advanced: false }))).toMatchObject({ text: "Paying yourself" });
-    // Notes kept in shape are told in advanced mode only.
-    expect(glance(input({ history: [line({ id: "d", kind: "optimized" })], advanced: false }))).toBeNull();
+    // Notes refreshed are told in advanced mode only.
+    expect(glance(input({ history: [line({ id: "d", kind: "refreshed" })], advanced: false }))).toBeNull();
   });
 
   test("a bearer note waiting is in limbo, not a payment under way", () => {

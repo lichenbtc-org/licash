@@ -129,7 +129,7 @@ function Summary() {
     ...(hubs ?? []).map((h) => ({ hub: h.url, ...(holdings?.find((x) => same(x.hub, h.url)) ?? { available_msat: 0, pending_msat: 0 }) })),
     ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
   ];
-  const noteCount = (notes ?? []).reduce((n, x) => n + x.count, 0);
+  const noteCount = (notes ?? []).length;
   // The rows of the card of holdings, read against each other: all to the same decimals (the hubs, then onchain, then what a contract being opened takes).
   const said = msatGroup([...held.map((h) => h.available_msat + h.pending_msat), balance.onchain * 1000, (onWay?.amount ?? 0) * 1000]);
   const visitedSaid = msatGroup((visited ?? []).map((h) => h.available_msat + h.pending_msat));

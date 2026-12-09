@@ -45,7 +45,6 @@ import type {
   LightningInvoice,
   LnurlPay,
   MoveQuote,
-  NoteOptimization,
   Notes,
   Paid,
   PaidContract,
@@ -161,7 +160,6 @@ export const found: FoundHub[] = [
     "hub": {
       "url": "https://hub.example",
       "fee_base_msat": 1000,
-      "fee_ppm": 0,
       "fee_output_msat": 0,
       "deposits": {
         "min": 1000,
@@ -389,9 +387,9 @@ export const holdings: Holding[] = [
 ];
 export const notes: Notes[] = [
   {
-    "count": 5,
-    "denomination_msat": 1000,
-    "hub": "https://hub.example"
+    "amount_msat": 5000,
+    "hub": "https://hub.example",
+    "known_to_hub": false
   }
 ];
 export const stats: Stats = {
@@ -408,13 +406,6 @@ export const stats: Stats = {
       "state": "done",
       "took": 2,
       "way": "licash"
-    }
-  ],
-  "unlinks": [
-    {
-      "amount_msat": 1000,
-      "at": 1700000000,
-      "waited": 60
     }
   ]
 };
@@ -483,14 +474,6 @@ export const feesRaised: FeesRaised[] = [
     "hub": "https://hub.example"
   }
 ];
-export const optimization: NoteOptimization = {
-  "fee_msat": 20,
-  "hub": "https://hub.example",
-  "id": null,
-  "notes_after": 3,
-  "notes_before": 9,
-  "value_msat": 5000
-};
 export const extraCodes: ExtraCode[] = [
   {
     "code": null,
@@ -608,15 +591,9 @@ export const contractQuote: ContractQuote = {
     }
   ],
   "costly": [],
-  "denominations": [
-    1,
-    2,
-    4
-  ],
   "download": 1000000,
   "dust": 330,
   "exit_blocks": 2016,
-  "funded_notes": 3,
   "hub": "https://hub.example",
   "lost_blocks": 600,
   "mock": false,
@@ -669,7 +646,6 @@ export const hubWithVaults: Hub = {
   },
   "fee_base_msat": 1000,
   "fee_output_msat": 0,
-  "fee_ppm": 0,
   "lock_fee": {
     "base_msat": 1000,
     "ppm": 100
@@ -703,7 +679,6 @@ export const hubWithFixedVault: Hub = {
   },
   "fee_base_msat": 1000,
   "fee_output_msat": 0,
-  "fee_ppm": 0,
   "lock_fee": {
     "base_msat": 1000,
     "ppm": 100
@@ -739,15 +714,9 @@ export const contractOffers: ContractOffer[] = [
         }
       ],
       "costly": [],
-      "denominations": [
-        1,
-        2,
-        4
-      ],
       "download": 1000000,
       "dust": 330,
       "exit_blocks": 2016,
-      "funded_notes": 3,
       "hub": "https://hub.example",
       "lost_blocks": 600,
       "mock": false,
@@ -782,17 +751,6 @@ export const contractOffers: ContractOffer[] = [
 export const inspection: ContractInspection = {
   "address": "bcrt1p...",
   "claim_limit": 10,
-  "denominations": [
-    1,
-    2
-  ],
-  "denominations_msat": [
-    125,
-    250,
-    500,
-    1000,
-    2000
-  ],
   "extra_output": 0,
   "graph_version": 1,
   "holder_reserve": 1000,
