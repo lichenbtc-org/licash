@@ -11,7 +11,7 @@ use licash_contract::wire::FundedNotes;
 use licash_wallet::{Error as WalletError, FundedNote, Transport, Wallet};
 
 use super::{fold::post, Store};
-use crate::{FundedIssued, FUNDED};
+use crate::{FundedAsk, FundedIssued, FUNDED};
 
 /// Ask the hub of each contract in `store` whose funded notes her wallet
 /// has not received for them, at `tip`: of one whose F is buried and
@@ -73,7 +73,13 @@ async fn collect_one<T: Transport>(
     }
     let hub = hub.trim_end_matches('/');
     let url = format!("{hub}{}", FUNDED.replace("{id}", &crate::hex_id(id)));
-    let answer = post(wallet, hub, &url, Vec::new()).await?;
+    let keyset = &holder
+        .base()
+        .context("the contract has no terms")?
+        .parts()
+        .keyset;
+    let ask = ask(wallet, keyset, id, &secrets.seed, notes)?;
+    let answer = post(wallet, hub, &url, ask.encode()).await?;
     let issued = FundedIssued::decode(&answer).context("the hub's issuance")?;
     let lock = hex::encode(issued.lock);
     // Not owed: her claim names them as funded notes already.
@@ -91,6 +97,32 @@ async fn collect_one<T: Transport>(
         "the hub issued her fewer funded notes than she funded: her recovery claims the rest"
     );
     Ok(false)
+}
+
+/// Her ask of the hub for the funded notes `notes` of contract `id`: the
+/// preimage of the lock that issues them, and for each of her outputs its
+/// masked amount and its proof at the context of that lock's hash, which
+/// only she, who derived them, can make.
+pub fn ask<T: Transport>(
+    wallet: &Wallet<T>,
+    keyset: &Keyset,
+    id: &[u8; 32],
+    seed: &[u8; 32],
+    notes: &FundedNotes,
+) -> Result<FundedAsk> {
+    let preimage = FundedAsk::preimage_of(seed, id);
+    let context = licash::value::own_lock_context(&licash::spend::lock_hash(&preimage));
+    let derived = wallet.funded_notes(keyset, &notes.ephemeral, &notes.outputs)?;
+    let outputs = derived
+        .iter()
+        .map(|note| {
+            let d = &note.derivation;
+            let proof =
+                licash::value::public_prove(keyset.value(), &context, note.index, d.opening());
+            (d.masked_amount(), proof)
+        })
+        .collect();
+    Ok(FundedAsk { preimage, outputs })
 }
 
 /// Whether her wallet holds every funded note of contract `id`, which

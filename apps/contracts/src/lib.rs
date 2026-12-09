@@ -38,6 +38,7 @@
 use anyhow::{bail, Result};
 use hex_literal::hex;
 use licash::spend::ChainProfile;
+use licash::value::PublicProof;
 use licash_contract::opening::{Bounds, Quote, Trust};
 use licash_contract::wire::{Reader, Writer};
 
@@ -131,8 +132,8 @@ pub fn dispute_digest(id: &[u8; 32]) -> [u8; 32] {
 /// (`licash_api::INQUIRE`), drops what it proves and asks again.
 pub const NOTES_REFUSED: &str = "her notes";
 
-/// POST (no body) once F of contract `id` (hex) is buried: her funded
-/// notes issued, the hub's [`FundedIssued`]; 409 until it issues them.
+/// POST her [`FundedAsk`] once F of contract `id` (hex) is buried: her
+/// funded notes issued, the hub's [`FundedIssued`]; 409 until it issues them.
 pub const FUNDED: &str = "/v1/contracts/openings/{id}/funded";
 
 /// Blocks after a contract's `close_height` at which the deposit that its
@@ -262,6 +263,56 @@ impl FoldAsk {
             amount,
             notes,
         })
+    }
+}
+
+/// What she asks the hub of her funded notes ([`FUNDED`]): the preimage
+/// she chose for the lock that issues them (hers alone until she asks:
+/// [`FundedAsk::preimage_of`]), and for each funded output, in the order
+/// of the contract's terms, its masked amount and the proof that it opens
+/// at the amount the terms name, under the context of the lock's hash
+/// ([`licash::value::own_lock_context`]). The same ask again is the same
+/// lock.
+#[derive(Clone, Debug)]
+pub struct FundedAsk {
+    pub preimage: [u8; 32],
+    pub outputs: Vec<(u64, PublicProof)>,
+}
+
+impl FundedAsk {
+    /// The preimage of contract `id` for the holder of `seed`: the same
+    /// every time, and known to no one else until she asks.
+    pub fn preimage_of(seed: &[u8; 32], id: &[u8; 32]) -> [u8; 32] {
+        licash::crypto::tagged_hash("licash/funded-preimage/v2", &[seed, id])
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer(Vec::new());
+        w.bytes(&self.preimage);
+        w.count(self.outputs.len());
+        for (masked, proof) in &self.outputs {
+            w.u64(*masked);
+            w.bytes(&proof.to_bytes());
+        }
+        w.0
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader(bytes);
+        let preimage = r.array()?;
+        let count = r.count(1)?;
+        if count > licash::spend::MAX_OUTPUTS {
+            bail!("proofs for {count} funded notes");
+        }
+        let outputs = (0..count)
+            .map(|_| {
+                let masked = r.u64()?;
+                let proof = PublicProof::from_bytes(&r.array::<96>()?)?;
+                Ok((masked, proof))
+            })
+            .collect::<Result<_>>()?;
+        r.end()?;
+        Ok(Self { preimage, outputs })
     }
 }
 
@@ -683,6 +734,22 @@ mod tests {
             ..ask
         };
         assert!(FoldAsk::decode(&many.encode()).is_err());
+    }
+
+    #[test]
+    fn a_funded_ask_reads_as_written_and_nothing_else() {
+        let proof = PublicProof::from_bytes(&[5; 96]).unwrap();
+        let ask = FundedAsk {
+            preimage: [7; 32],
+            outputs: vec![(3, proof), (4, proof)],
+        };
+        let bytes = ask.encode();
+        let read = FundedAsk::decode(&bytes).unwrap();
+        assert_eq!((read.preimage, read.outputs.len()), ([7; 32], 2));
+        assert_eq!(read.encode(), bytes);
+        assert!(FundedAsk::decode(&bytes[..bytes.len() - 1]).is_err());
+        assert!(FundedAsk::decode(&[bytes.as_slice(), &[0]].concat()).is_err());
+        assert!(FundedAsk::decode(&[]).is_err());
     }
 
     #[test]

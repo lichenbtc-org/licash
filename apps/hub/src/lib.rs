@@ -184,13 +184,11 @@ pub fn close_with_deposits(
 /// Her funded notes `issue` on `hub`'s ledger, by its own lock under the
 /// hash of her issue's preimage, settled at once: the lock's id. Of a lock
 /// under that hash already, that one, settled; else none unless `new`.
-/// The lock expires as late as the hub admits, though it never waits.
-///
-/// A new lock needs each output's public-amount proof under the lock's
-/// context ([`Hub::lock_own`]), and her masked amount, which a
-/// [`licash_contracts::hub::FundedIssue`] does not carry yet: until it does
-/// the ledger refuses to issue what it cannot verify.
-fn issue_funded(
+/// The lock expires as late as the hub admits, though it never waits. Each
+/// output's proof is verified at the context of the hash ([`Hub::lock_own`]),
+/// so a proof of another context, or one that does not open the commitment
+/// at the amount the contract's terms name, is declined and nothing issued.
+pub fn issue_funded(
     hub: &Hub,
     issue: &licash_contracts::hub::FundedIssue,
     new: bool,
@@ -199,9 +197,17 @@ fn issue_funded(
     let lock = match hub.own_lock_of(&hash)? {
         Some(lock) => lock,
         None if !new => return Ok(None),
-        None => anyhow::bail!(
-            "her funded notes name no public-amount proofs: the ledger issues none unproven"
-        ),
+        None => {
+            let terms = settled_terms(hub, hash)?;
+            let locked = hub.lock_own(&issue.keyset, issue.ephemeral, issue.outputs.clone(), terms);
+            match locked {
+                Ok(lock) => lock,
+                Err(e @ (Error::Invalid(_) | Error::Refused(licash_hub::Refusal::Exists))) => {
+                    return Err(licash_contracts::hub::Declined(e.to_string()).into())
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
     };
     let id = lock.proposal.id();
     hub.settle(&id, &issue.preimage)?;
