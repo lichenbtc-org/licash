@@ -1146,6 +1146,69 @@ fn withheld() -> Withheld {
     }
 }
 
+/// She spends each of the most notes a claim holds in a granted spend of its
+/// own and claims every one: the Hub's evidence is one granted spend for each
+/// item, each with an unlock its response must disclose. The disclosure has a
+/// slot for each, so the Hub can void every item and answer.
+#[test]
+fn every_item_of_the_most_a_claim_holds_is_voided_by_a_granted_spend_of_its_own() {
+    let o = open_with(7);
+    let keyset = o.base.parts().keyset.clone();
+    let most = licash::claim::MAX_ITEMS as u32;
+    let ds: Vec<_> = (0..most)
+        .map(|i| derive(SPEND, &hold(), 4, 23, i))
+        .collect();
+    let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
+    let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let evidence: Vec<_> = (0..most)
+        .map(|i| {
+            let paid = outd(&derive(41, &bob_hold, 4, 29, i));
+            let note = std::slice::from_ref(&notes[i as usize]);
+            let proposal = proposal(&keyset, note, point(43), vec![paid], None).unwrap();
+            let prepared = PreparedGrant::new(&o.issuer, &proposal).unwrap();
+            let signed = sign_with(
+                &keyset,
+                proposal,
+                note,
+                Authorization::Granted(Box::new(prepared.offer())),
+                &[owner(SPEND, 23, i)],
+            )
+            .unwrap();
+            let unlock = prepared.release(&keyset, &signed).unwrap();
+            Evidence::Spend {
+                signed,
+                unlock: Some(unlock),
+            }
+        })
+        .collect();
+    let items = ds.iter().map(settled_item).collect();
+    let amount = 4 * most;
+    let publication = Publication::sign(
+        claim(&o, items, vec![], vec![], &ds, amount),
+        &hold_keys(&ds),
+        LIMIT,
+    )
+    .unwrap();
+    let request = Request {
+        amount,
+        claim_digest: *publication.claim().digest(),
+    };
+    let witness = Witness {
+        notes,
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    // One slot for each of them, and the claim is owed nothing.
+    let posted = disclosures(&evidence).unwrap();
+    assert_eq!(posted.used, most as usize);
+    let owed = decide(&o, &request, &publication, &witness, &evidence, None).unwrap();
+    assert_eq!((owed.owed, owed.mask), (0, u64::MAX >> (64 - most)));
+    assert_eq!(owed.disclosures, posted);
+    // As many evidence as there are slots at most: none is dropped.
+    assert!(evidence.len() <= licash::disclosure::SLOTS);
+}
+
 #[test]
 fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
     let w = withheld();
