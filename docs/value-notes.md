@@ -101,8 +101,11 @@ hashing `Z` into the challenge without sending it. Per branch, with
 
 The owner signs under each input's `P` (BIP340) what she signs today: the
 digest of `id(S)` and, for a granted spend, the grant's head. An output's
-position `j` in `S` is the index its keys and blinding are derived at, so
-the order of outputs is part of `S`. Locks are not granted, as today.
+position `j` in `S` is the index its keys and blinding are derived at, and
+its issuance index is `address::index(branch, j)` (refund outputs from
+`2^31`), so the order of outputs is part of `S`. A branch is numbered 0
+(payment) or 1 (the lock's refund) in its balance proof, and input `i` is
+shown at index `i`. Locks are not granted, as today.
 `MAX_INPUTS = 64`, `MAX_OUTPUTS = 16`; a note holds at most `2^48 − 1`
 msat (about 2,814 BTC, far above a contract's cap).
 
@@ -120,17 +123,49 @@ statement, every commitment)`, one tag per relation (`licash/value/is`,
 
 ## Recovery
 
-A claim item of a settled note publishes `v, P, Q, s, U, V′` and `π_is` (or
-`Ṽ, T, t, π_seal`). The statement recomputes `C`, rejects `U = 0`, checks
-the proof and the hold signature, and counts `v`. Every other kind of item
-opens its output's `C` in the spend or the terms that name it.
+A claim item publishes `P ‖ Q`, `v` and `s` (105 bytes with its tag); of a
+pending item also its source, branch, position and preimage, of a funded
+item its position. Its kind says what makes `v` the note's:
 
-The statement no longer sees a spend's input values, so it caps what a
-spend gives back: the items it counts from the outputs of a spend `S`
-(fallbacks, and a lock's pay or refund outputs) are worth at most the
-values of `S`'s inputs that are items of the same claim, less the
-branch's fee. A lock of her own notes the hub never saw gives back no more
-than she put in.
+- A settled item (`Settled`): the filing's witness carries its issuance, the
+  context and index it is under (the issuing spend's id and the output's
+  index, or a public-issuance domain), and `(U, V′, π_is)` or the opened seal
+  `(Ṽ, T, t, π_seal)`. The statement recomputes `C`, rejects `U = 0`,
+  checks the proof and the hold signature, and counts `v`.
+- A pending item (`Pending`): it counts only if its recomputed `C` is the
+  commitment of output `index` of `branch` in the proposal the statement
+  holds for its source; a claim that opens an output to another amount or
+  blinding is ineligible.
+- A funded item (`Funded`): its recomputed `C` is the Base's committed output
+  at `index`.
+
+An output's issuance index is `address::index(branch, position)`: its
+position in its branch, refund outputs from `2^31`. It is also the index its
+keys and blinding are derived at, so the order of a spend's outputs is part
+of the spend.
+
+The statement no longer sees a spend's input values, so it caps what an
+uncertified source gives back: the items it counts from a branch of a spend
+`S` that no certificate vouches for (fallbacks of a Plain source, and a
+lock's pay or refund outputs) are worth together at most the values of
+`S`'s inputs that the claim shows, less that branch's fee. A Plain source's
+inputs are items of the claim (those not found invalid), whatever else
+voids them. A lock of her own notes has none as items (they would be
+counted twice), so its filing carries the issued notes of its inputs, in
+body order, verified as the filing is read. A certified source rests on the
+issuer's signature and has no cap. A lock of her own notes the hub never saw
+gives back no more than she put in.
+
+A funded note is a public-amount issuance, so the Base names each funded
+output's amount in the clear beside its commitment (41 bytes: `C ‖ v`), and
+commits to the list. The statement checks that the amounts sum exactly to
+her deposit, and that a funded item opens its output's `C` at the output's
+public amount.
+
+A spend cited as evidence needs no input note: whoever signed a spend of
+`P ‖ Q` gave that identity up, whatever it was worth. A second claim and a
+spend void a claimed note by its identity, so that two notes of one identity
+and two amounts void each other.
 
 ## Fees
 

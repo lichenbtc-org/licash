@@ -1,4 +1,4 @@
-//! Amounts of ecash. A note's denomination, a spend's value and a hub's fee
+//! Amounts of ecash. A note's amount, a spend's value and a hub's fee
 //! count millisatoshis ([`Msat`]); Bitcoin, and so a contract's cap and a
 //! claim's amount, counts whole satoshis. The two meet only through the
 //! conversions here, each of which names how it rounds.
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// Millisatoshis in a satoshi.
 pub const MSAT_PER_SAT: u64 = 1_000;
 
-/// An amount of ecash in millisatoshis: what a note's denomination counts.
+/// An amount of ecash in millisatoshis: what a note's amount counts.
 /// Serialized as the bare integer of millisatoshis.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

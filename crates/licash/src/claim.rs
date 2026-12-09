@@ -8,12 +8,13 @@
 use crate::{
     amount::MSAT_PER_SAT,
     chain::ActivationRef,
-    crypto::{tagged_hash, Point, ScalarBytes},
+    crypto::{tagged_hash, ScalarBytes},
     hold,
     note::{Keyset, Message},
     source::{self, Certificate},
     spend::{ProposalId, TimedTerms},
-    Error,
+    value::{Opening, RANGE_BITS},
+    Error, Msat,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,17 +58,18 @@ impl Branch {
     }
 }
 
-/// Source inputs are public Ys, never private payer note openings. Source
+/// Source inputs are public identities `P ‖ Q`, never private payer note
+/// openings. Source
 /// classes are explicit, not inferred from absent persisted admission data.
 #[derive(Clone)]
 pub enum Source {
     Plain {
         id: ProposalId,
-        inputs: Vec<Point>,
+        inputs: Vec<Message>,
     },
     OwnInputs {
         id: ProposalId,
-        inputs: Vec<Point>,
+        inputs: Vec<Message>,
         terms: TimedTerms,
     },
     Admitted(Certificate),
@@ -84,7 +86,7 @@ impl Source {
             Self::Admitted(cert) => cert.metadata().source_id(),
         }
     }
-    pub fn inputs(&self) -> &[Point] {
+    pub fn inputs(&self) -> &[Message] {
         match self {
             Self::Plain { inputs, .. } | Self::OwnInputs { inputs, .. } => inputs,
             Self::Admitted(cert) => cert.metadata().inputs(),
@@ -109,7 +111,7 @@ impl Source {
         if !matches!(self, Self::Admitted(_)) {
             bytes.extend(count(self.inputs().len())?);
             for input in self.inputs() {
-                bytes.extend(input.0);
+                bytes.extend(input.to_bytes());
             }
             if let Some(terms) = self.terms() {
                 bytes.extend(terms.to_bytes());
@@ -128,26 +130,39 @@ impl Source {
     }
 }
 
+/// A claimed note: its identity `P ‖ Q`, its amount (msat) and its blinding
+/// `s`, which together open its commitment `C = v·Xv + m·Xm + s·G`. What
+/// makes the amount the note's is the kind of item: a settled note's
+/// issuance, a pending or funded note's output `C` in the spend or Base
+/// that names it.
+///
 /// Actual claim positions, including fallbacks, remain the mask bit positions.
 #[derive(Clone)]
 pub enum Item {
-    Settled(Message),
+    Settled {
+        message: Message,
+        amount: Msat,
+        blinding: ScalarBytes,
+    },
+    /// Output `index` of `branch` of the source `source`.
     Pending {
         message: Message,
+        amount: Msat,
+        blinding: ScalarBytes,
         source: ProposalId,
         branch: Branch,
         index: u32,
-        blinding: ScalarBytes,
         preimage: Option<[u8; 32]>,
     },
-    /// A note the holder funded the contract with herself, of a v5 Base:
-    /// it opens output `index` of the outputs the Base commits to, with
-    /// `blinding`. Never a settled note, though worth its face: only its
-    /// spend or a second claim of it voids it.
+    /// A note the holder funded the contract with herself: it opens output
+    /// `index` of the outputs the Base commits to. Never a settled note,
+    /// though worth its face: only its spend or a second claim of it voids
+    /// it.
     Funded {
         message: Message,
-        index: u32,
+        amount: Msat,
         blinding: ScalarBytes,
+        index: u32,
     },
 }
 impl std::fmt::Debug for Item {
@@ -158,42 +173,67 @@ impl std::fmt::Debug for Item {
 impl Item {
     pub fn message(&self) -> &Message {
         match self {
-            Self::Settled(message)
+            Self::Settled { message, .. }
             | Self::Pending { message, .. }
             | Self::Funded { message, .. } => message,
         }
     }
+    pub fn amount(&self) -> Msat {
+        match self {
+            Self::Settled { amount, .. }
+            | Self::Pending { amount, .. }
+            | Self::Funded { amount, .. } => *amount,
+        }
+    }
+    pub fn blinding(&self) -> &ScalarBytes {
+        match self {
+            Self::Settled { blinding, .. }
+            | Self::Pending { blinding, .. }
+            | Self::Funded { blinding, .. } => blinding,
+        }
+    }
+    /// The note's opening `(v, P, Q, s)`.
+    pub fn opening(&self) -> Result<Opening, Error> {
+        Ok(Opening {
+            v: self.amount().msat(),
+            owner: *self.message().owner(),
+            hold: *self.message().hold(),
+            s: self.blinding().to_scalar()?,
+        })
+    }
+    /// The bytes after the kind's tag that every kind has:
+    /// `P ‖ Q ‖ v ‖ s`.
+    pub(crate) fn put_opening(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.message().to_bytes());
+        bytes.extend(self.amount().msat().to_be_bytes());
+        bytes.extend(self.blinding().0);
+    }
     fn encode(&self, bytes: &mut Vec<u8>) {
         bytes.push(match self {
-            Self::Settled(_) => 0,
+            Self::Settled { .. } => 0,
             Self::Pending { .. } => 1,
             Self::Funded { .. } => 2,
         });
-        bytes.extend(self.message().public_fields());
+        self.put_opening(bytes);
         match self {
-            Self::Settled(_) => {}
+            Self::Settled { .. } => {}
             Self::Pending {
                 source,
                 branch,
                 index,
-                blinding,
                 preimage,
                 ..
             } => {
                 bytes.extend(source.as_bytes());
                 bytes.push(branch.tag());
                 bytes.extend(index.to_be_bytes());
-                bytes.extend(blinding.0);
                 bytes.push(u8::from(preimage.is_some()));
                 if let Some(z) = preimage {
                     bytes.extend(z);
                 }
             }
-            Self::Funded {
-                index, blinding, ..
-            } => {
+            Self::Funded { index, .. } => {
                 bytes.extend(index.to_be_bytes());
-                bytes.extend(blinding.0);
             }
         }
     }
@@ -263,13 +303,16 @@ impl UnsignedClaim {
         let mut identifiers = BTreeSet::new();
         let mut settled = BTreeSet::new();
         for item in &parts.items {
-            keyset.key(item.message().denomination())?;
-            let y = item.message().identifier()?;
-            if !identifiers.insert(y) {
+            if item.amount().msat() >> RANGE_BITS != 0 {
+                return Err(bad("claim item amount out of range"));
+            }
+            item.blinding().to_scalar()?;
+            let identity = item.message();
+            if !identifiers.insert(identity.clone()) {
                 return Err(bad("duplicate claim item"));
             }
-            if matches!(item, Item::Settled(_)) {
-                settled.insert(y);
+            if matches!(item, Item::Settled { .. }) {
+                settled.insert(identity.clone());
             }
         }
         let mut required = identifiers.clone();
@@ -279,11 +322,8 @@ impl UnsignedClaim {
         let mut value = 0u128;
         for item in &parts.items {
             let fallback = match item {
-                Item::Settled(_) => false,
-                Item::Funded {
-                    index, blinding, ..
-                } => {
-                    blinding.to_scalar()?;
+                Item::Settled { .. } => false,
+                Item::Funded { index, .. } => {
                     if !funded.insert(*index) {
                         return Err(bad("duplicate claimed funded output"));
                     }
@@ -293,11 +333,9 @@ impl UnsignedClaim {
                     source,
                     branch,
                     index,
-                    blinding,
                     preimage,
                     ..
                 } => {
-                    blinding.to_scalar()?;
                     let metadata = sources
                         .get(source)
                         .ok_or_else(|| bad("missing claim source metadata"))?;
@@ -324,13 +362,13 @@ impl UnsignedClaim {
                         _ => return Err(bad("claim branch/preimage metadata")),
                     }
                     if matches!(metadata, Source::OwnInputs { .. }) {
-                        required.extend(metadata.inputs().iter().copied());
+                        required.extend(metadata.inputs().iter().cloned());
                     }
                     metadata.terms().is_none()
                 }
             };
             if !fallback {
-                value += u128::from(item.message().denomination().msat());
+                value += u128::from(item.amount().msat());
             }
         }
         // The amount is in whole satoshis, the notes' value in
@@ -347,7 +385,7 @@ impl UnsignedClaim {
         let mut timed_inputs = BTreeSet::new();
         for source in sources.values().filter(|source| source.terms().is_some()) {
             for input in source.inputs() {
-                if identifiers.contains(input) || !timed_inputs.insert(*input) {
+                if identifiers.contains(input) || !timed_inputs.insert(input.clone()) {
                     return Err(bad("overlapping timed claim value"));
                 }
             }
@@ -366,18 +404,9 @@ impl UnsignedClaim {
             activation_bytes.extend(activation.reference.to_bytes());
         }
         let hold_root = hold::authorization_root(&parts.authorizations, authorization_limit)?;
-        let held: BTreeMap<_, _> = parts
-            .authorizations
-            .iter()
-            .map(|message| Ok((message.identifier()?, message)))
-            .collect::<Result<_, Error>>()?;
-        if held.keys().copied().collect::<BTreeSet<_>>() != required {
+        let held: BTreeSet<_> = parts.authorizations.iter().cloned().collect();
+        if held != required {
             return Err(bad("claim Q-authorization set mismatch"));
-        }
-        for item in &parts.items {
-            if held.get(&item.message().identifier()?).copied() != Some(item.message()) {
-                return Err(bad("claim authorization opening mismatch"));
-            }
         }
         let mut item_bytes = count(parts.items.len())?.to_vec();
         for item in &parts.items {
@@ -392,19 +421,19 @@ impl UnsignedClaim {
             }
         }
         let body_root = tagged_hash(
-            "licash/claim-body/v2",
+            "licash/claim-body/v3",
             &[
                 &context.base,
                 &context.deposit,
                 keyset.id(),
                 &amount.to_be_bytes(),
-                &tagged_hash("licash/claim-items/v2", &[&item_bytes]),
+                &tagged_hash("licash/claim-items/v3", &[&item_bytes]),
                 &tagged_hash("licash/claim-source-references/v2", &[&source_bytes]),
                 &source::metadata_root(keyset, &certificates)?,
                 &tagged_hash("licash/claim-activations/v2", &[&activation_bytes]),
             ],
         );
-        let digest = tagged_hash("licash/claim/v3", &[&body_root, &hold_root]);
+        let digest = tagged_hash("licash/claim/v4", &[&body_root, &hold_root]);
         parts.sources = sources.into_values().collect();
         Ok(Self {
             context,

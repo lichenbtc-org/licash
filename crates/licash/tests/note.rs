@@ -1,10 +1,11 @@
+mod common;
+
+use common::mint;
 use k256::Scalar;
 use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes},
-    ec::Pt,
-    note::Evidence,
-    note::{Derivation, HoldRoot, Message, MESSAGE_BYTES},
+    note::{Derivation, HoldRoot, IssuerKeys, Message, Note, MESSAGE_BYTES},
 };
 
 fn point(key: u64) -> Point {
@@ -12,34 +13,34 @@ fn point(key: u64) -> Point {
 }
 
 fn derive(index: u32, hold: &HoldRoot) -> Derivation {
-    Derivation::derive(Msat::sats(1), point(17), hold.public(), &[23; 32], index).unwrap()
+    derive_amount(Msat::sats(1), index, hold)
+}
+
+fn derive_amount(amount: Msat, index: u32, hold: &HoldRoot) -> Derivation {
+    Derivation::derive(amount, point(17), hold.public(), &[23; 32], index).unwrap()
 }
 
 #[test]
-fn canonical_message_binds_amount_owner_and_hold_key() {
+fn canonical_message_is_the_owner_and_hold_key_and_no_amount() {
     let root = HoldRoot::from_scalar(Scalar::from(29u64)).unwrap();
     let output = derive(0, &root);
     let message = output.message();
     let bytes = message.to_bytes();
-    assert_eq!(MESSAGE_BYTES, 86);
-    assert_eq!(&bytes[..14], b"licash/note/v4");
-    // The denomination, 1 sat, in millisatoshis.
-    assert_eq!(&bytes[14..22], &1_000u64.to_be_bytes());
-    assert_eq!(&bytes[22..54], message.owner());
-    assert_eq!(&bytes[54..], message.hold());
+    assert_eq!(MESSAGE_BYTES, 64);
+    assert_eq!(&bytes[..32], message.owner());
+    assert_eq!(&bytes[32..], message.hold());
     assert_eq!(Message::from_bytes(&bytes).unwrap(), *message);
-    let y = message.identifier().unwrap();
-    for field in 0..3 {
+    // The identity is the same whatever the note is worth.
+    let other = derive_amount(Msat::sats(8), 0, &root);
+    assert_eq!(other.message(), message);
+    assert_ne!(other.opening().v, output.opening().v);
+    for field in 0..2 {
         let mut altered = bytes;
         match field {
-            0 => altered[14..22].copy_from_slice(&2u64.to_be_bytes()),
-            1 => altered[22..54].copy_from_slice(&point(31).x_only()),
-            _ => altered[54..].copy_from_slice(&point(37).x_only()),
+            0 => altered[..32].copy_from_slice(&point(31).x_only()),
+            _ => altered[32..].copy_from_slice(&point(37).x_only()),
         }
-        assert_ne!(
-            Message::from_bytes(&altered).unwrap().identifier().unwrap(),
-            y
-        );
+        assert_ne!(Message::from_bytes(&altered).unwrap(), *message);
     }
 }
 
@@ -48,20 +49,25 @@ fn invalid_encodings_do_not_acquire_default_authority() {
     let root = HoldRoot::from_seed(&[3; 32]).unwrap();
     let output = derive(0, &root);
     let bytes = output.message().to_bytes();
-    assert!(Message::from_bytes(&bytes[..85]).is_err());
+    assert!(Message::from_bytes(&bytes[..63]).is_err());
     let mut trailing = bytes.to_vec();
     trailing.push(0);
     assert!(Message::from_bytes(&trailing).is_err());
-    let mut wrong_tag = bytes;
-    wrong_tag[13] = b'1';
-    assert!(Message::from_bytes(&wrong_tag).is_err());
-    assert!(Message::new(Msat::sats(0), point(17).x_only(), point(29).x_only()).is_err());
-    assert!(Message::new(Msat::sats(1), [0xff; 32], point(29).x_only()).is_err());
-    assert!(Message::new(Msat::sats(1), point(17).x_only(), [0xff; 32]).is_err());
+    assert!(Message::new([0xff; 32], point(29).x_only()).is_err());
+    assert!(Message::new(point(17).x_only(), [0xff; 32]).is_err());
     assert!(
         Derivation::derive(Msat::sats(1), Point([0; 33]), root.public(), &[23; 32], 0).is_err()
     );
     assert!(Derivation::derive(Msat::sats(1), point(17), Point([0; 33]), &[23; 32], 0).is_err());
+    // An amount past 48 bits is not a note's.
+    assert!(Derivation::derive(
+        Msat::from_msat(1 << 48),
+        point(17),
+        root.public(),
+        &[23; 32],
+        0
+    )
+    .is_err());
 }
 
 #[test]
@@ -126,17 +132,14 @@ fn a_scan_agent_derives_hold_authority_without_the_spending_scalar() {
 }
 
 #[test]
-fn hold_root_rotation_changes_y_not_the_existing_spending_derivation() {
+fn hold_root_rotation_changes_the_identity_not_the_existing_spending_derivation() {
     let old = HoldRoot::from_seed(&[7; 32]).unwrap();
     let new = HoldRoot::from_seed(&[11; 32]).unwrap();
     let before = derive(2, &old);
     let after = derive(2, &new);
     assert_eq!(before.message().owner(), after.message().owner());
     assert_ne!(before.message().hold(), after.message().hold());
-    assert_ne!(
-        before.message().identifier().unwrap(),
-        after.message().identifier().unwrap()
-    );
+    assert_ne!(before.message(), after.message());
     assert!(after.hold_key(&old).is_err());
     assert!(
         before.hold_key(&old).is_ok(),
@@ -144,83 +147,120 @@ fn hold_root_rotation_changes_y_not_the_existing_spending_derivation() {
     );
 }
 
+/// A note derives its blinding from the shared secret and its index, so a
+/// wallet recovers `s` (and with the amount, `C`) from its seed.
 #[test]
-fn issuer_and_grant_evidence_verify_the_note_point() {
+fn a_blinding_is_derived_from_the_shared_secret_and_the_index() {
     let root = HoldRoot::from_seed(&[13; 32]).unwrap();
     let output = derive(3, &root);
-    let y = output
-        .message()
-        .identifier()
-        .unwrap()
-        .to_projective()
-        .unwrap();
-    let blinded = output.blinded().unwrap().to_projective().unwrap();
-    let r = output.blinding().to_scalar().unwrap();
-    let issuer = Scalar::from(31u64);
-    let key = crypto::generator_mul(&issuer);
-    let blind_sig = crypto::blind_sign(&issuer, &blinded);
-    let c = crypto::unblind(&blind_sig, &r, &key);
-    assert_eq!(c, y * issuer);
-    let convert =
-        |point: k256::ProjectivePoint| Pt::from_point(&Point::from_projective(&point)).unwrap();
-    let commit = crypto::dleq_commit(&Scalar::from(37u64), &blinded);
-    Evidence::Linked {
-        dleq: crypto::dleq_prove(&issuer, &blinded, &blind_sig),
-        blinding: *output.blinding(),
-        commit,
-    }
-    .verify(&convert(key), &convert(y), &convert(c))
-    .unwrap();
-    Evidence::Unlinked(crypto::dleq_prove(&issuer, &y, &c))
-        .verify(&convert(key), &convert(y), &convert(c))
-        .unwrap();
-    let unlock = Scalar::from(41u64);
-    let mask = crypto::generator_mul(&Scalar::from(43u64));
-    let (sealed, seal) = crypto::seal_prove(&issuer, &unlock, &blinded, &mask, &commit.to_bytes());
-    assert_eq!(sealed - mask * unlock, blind_sig);
-    Evidence::Granted {
-        seal,
-        blinding: *output.blinding(),
-        commit,
-        unlock: ScalarBytes::from_scalar(&unlock),
-        mask: Point::from_projective(&mask),
-    }
-    .verify(&convert(key), &convert(y), &convert(c))
-    .unwrap();
+    let expected = crypto::scalar_from_hash(&crypto::tagged_hash(
+        "licash/value/s",
+        &[&[23u8; 32], &3u32.to_be_bytes()],
+    ));
+    assert_eq!(output.blinding(), ScalarBytes::from_scalar(&expected));
+    assert_ne!(output.blinding(), derive(4, &root).blinding());
+    let keys = IssuerKeys::random();
+    let c = output.commitment(keys.keyset());
+    assert_eq!(c, output.opening().commitment(keys.keyset().value()));
+    // The same amount at another index commits differently.
+    assert_ne!(c, derive(4, &root).commitment(keys.keyset()));
 }
 
 #[test]
-fn all_32_outputs_have_independent_hold_keys_and_identifiers() {
+fn an_issued_note_verifies_only_for_its_own_opening_context_and_keyset() {
+    let keys = IssuerKeys::random();
+    let keyset = keys.keyset();
+    let root = HoldRoot::from_seed(&[13; 32]).unwrap();
+    let output = derive(3, &root);
+    let note = mint(&keys, &output);
+    note.verify(keyset).unwrap();
+    assert_eq!(note.amount(), Msat::sats(1));
+    assert_eq!(note.message(), output.message());
+    // Another keyset, a tampered amount, a tampered blinding, another
+    // context or index.
+    assert!(note.verify(IssuerKeys::random().keyset()).is_err());
+    let issued = *note.issued();
+    let mut opening = output.opening().clone();
+    opening.v += 1;
+    assert!(Note::new(keyset, &opening, *note.ctx(), note.index(), issued).is_err());
+    let mut opening = output.opening().clone();
+    opening.s += Scalar::ONE;
+    assert!(Note::new(keyset, &opening, *note.ctx(), note.index(), issued).is_err());
+    assert!(Note::new(keyset, output.opening(), [1; 32], note.index(), issued).is_err());
+    assert!(Note::new(keyset, output.opening(), *note.ctx(), 1, issued).is_err());
+    // An issuance of another note's commitment is not this note's.
+    let other = derive(4, &root);
+    assert!(Note::new(keyset, other.opening(), *note.ctx(), note.index(), issued).is_err());
+    // An amount past the range is no note's, whatever its proof says.
+    let mut wide = output.opening().clone();
+    wide.v = 1 << 48;
+    let issued = keys
+        .value()
+        .issue(&[5; 32], 0, &wide.commitment(keyset.value()))
+        .unwrap();
+    assert!(Note::new(keyset, &wide, [5; 32], 0, issued).is_err());
+}
+
+#[test]
+fn a_note_roundtrips_whole_and_compact_and_decodes_only_under_its_keyset() {
+    let keys = IssuerKeys::random();
+    let keyset = keys.keyset();
+    let root = HoldRoot::from_seed(&[13; 32]).unwrap();
+    let output = derive(3, &root);
+    let note = mint(&keys, &output);
+    let bytes = note.to_bytes();
+    assert_eq!(Note::from_bytes(keyset, &bytes).unwrap(), note);
+    assert!(Note::from_bytes(IssuerKeys::random().keyset(), &bytes).is_err());
+    for n in 0..bytes.len() {
+        assert!(Note::from_bytes(keyset, &bytes[..n]).is_err(), "{n}");
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(Note::from_bytes(keyset, &trailing).is_err());
+    let compact = note.to_compact_bytes();
+    assert_eq!(
+        Note::from_compact_bytes(
+            keyset,
+            note.message(),
+            note.amount(),
+            note.blinding(),
+            &compact
+        )
+        .unwrap(),
+        note
+    );
+    // A compact note is the note of the message, amount and blinding it is
+    // read with, and no other.
+    assert!(Note::from_compact_bytes(
+        keyset,
+        note.message(),
+        Msat::sats(2),
+        note.blinding(),
+        &compact
+    )
+    .is_err());
+    let other = derive(4, &root);
+    assert!(Note::from_compact_bytes(
+        keyset,
+        other.message(),
+        note.amount(),
+        note.blinding(),
+        &compact
+    )
+    .is_err());
+    assert_eq!(format!("{note:?}"), "Note(..)");
+}
+
+#[test]
+fn all_32_outputs_have_independent_hold_keys_and_identities() {
     let root = HoldRoot::from_seed(&[17; 32]).unwrap();
-    let mut identifiers = std::collections::BTreeSet::new();
+    let mut identities = std::collections::BTreeSet::new();
     let mut holds = std::collections::BTreeSet::new();
     for index in 0..32 {
         let output = derive(index, &root);
-        assert!(identifiers.insert(output.message().identifier().unwrap()));
+        assert!(identities.insert(output.message().clone()));
         assert!(holds.insert(*output.message().hold()));
         assert!(output.hold_key(&root).is_ok());
     }
-    assert_eq!(identifiers.len(), 32);
-}
-
-/// Y is a function of the message fields alone: remembering it changes
-/// neither equality nor what a copy or a re-decoded message computes.
-#[test]
-fn a_remembered_identifier_does_not_change_the_message() {
-    let fresh = || Message::new(Msat::sats(8), point(17).x_only(), point(29).x_only()).unwrap();
-    let (used, untouched) = (fresh(), fresh());
-    let y = used.identifier().unwrap();
-    assert_eq!(used.identifier().unwrap(), y);
-    assert!(used == untouched && used.to_bytes() == untouched.to_bytes());
-    assert_eq!(used.clone().identifier().unwrap(), y);
-    assert_eq!(untouched.identifier().unwrap(), y);
-    assert_eq!(
-        Message::from_bytes(&used.to_bytes())
-            .unwrap()
-            .identifier()
-            .unwrap(),
-        y
-    );
-    let other = Message::new(Msat::sats(8), point(17).x_only(), point(31).x_only()).unwrap();
-    assert!(other != used && other.identifier().unwrap() != y);
+    assert_eq!(identities.len(), 32);
 }

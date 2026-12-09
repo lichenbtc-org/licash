@@ -1,82 +1,22 @@
-//! Notes: the issuer's keyset, blind issuance, note identity, one-time owner
-//! keys and independent hold authority.
+//! Notes: the issuer's keyset, note identity, one-time owner keys,
+//! independent hold authority and held (issued) value notes
+//! (`docs/value-notes.md`; the credential cryptography is [`crate::value`]).
 
-use k256::{
-    elliptic_curve::hash2curve::{ExpandMsgXmd, GroupDigest},
-    ProjectivePoint, Scalar, Secp256k1,
-};
-use sha2::Sha256;
-use std::collections::{BTreeMap, BTreeSet};
-
-use serde::{Deserialize, Serialize};
+use k256::{ProjectivePoint, Scalar};
 
 use crate::{
     codec::Reader,
-    crypto::{
-        dleq_verify_blinded, dleq_verify_unblinded, generator_mul, scalar_from_hash,
-        seal_verify_opened, tagged_hash, Dleq, DleqCommit, Point, ScalarBytes, Seal,
-    },
+    crypto::{generator_mul, scalar_from_hash, tagged_hash, Point, ScalarBytes},
     ec::Pt,
+    value::{self, Issued, Opening, RANGE_BITS},
     Error, Msat,
 };
 
-const TAG: &[u8] = b"licash/note/v4";
-const NOTE_TAG: &[u8] = b"LICASH-NT\x06";
-const DST: &[u8] = b"LICASH-V2-secp256k1_XMD:SHA-256_SSWU_RO_";
-const KEYSET_TAG: &[u8] = b"LICASH-KS\x06";
-const ISSUED_TAG: &[u8] = b"LICASH-IS\x06";
-const MAX_KEYS: usize = 64;
+const NOTE_TAG: &[u8] = b"LICASH-NT\x07";
+const KEYSET_TAG: &[u8] = b"LICASH-KS\x07";
 
-/// The denominations below a satoshi every keyset of [`IssuerKeys`] has,
-/// in millisatoshis: decimal prices of a fraction of a sat in few notes,
-/// each dividing the next, and their largest the half of a satoshi.
-pub const SUB_SAT: [u64; 6] = [1, 5, 10, 50, 100, 500];
-
-/// The largest exponent of [`IssuerKeys`]'s whole-satoshi denominations,
-/// `2^p` sat each: the largest, 2^53 sat in millisatoshis, still fits an
-/// `i64`, which is how SQLite keeps it.
-pub const MAX_SAT_POW: u32 = 53;
-
-/// The denominations of a keyset of [`IssuerKeys`] of `max_pow`, smallest
-/// first: [`SUB_SAT`], then every power of two of satoshis to `2^max_pow`.
-pub fn denominations(max_pow: u32) -> Result<Vec<Msat>, Error> {
-    if max_pow > MAX_SAT_POW {
-        return Err(bad("denomination exponent past MAX_SAT_POW"));
-    }
-    let sub = SUB_SAT.iter().map(|msat| Msat::from_msat(*msat));
-    let whole = (0..=max_pow).map(|power| Msat::sats(1u64 << power));
-    Ok(sub.chain(whole).collect())
-}
-
-/// The fewest notes `amount` is made in, of [`SUB_SAT`] and every power of
-/// two of satoshis: what an estimate made before the notes are known
-/// counts. A keyset with no note that large makes more.
-pub fn fewest_notes(amount: Msat) -> usize {
-    let mut left = amount.sub_sat().msat();
-    let mut notes = amount.sat_floor().count_ones() as usize;
-    for denom in SUB_SAT.iter().rev() {
-        notes += (left / denom) as usize;
-        left %= denom;
-    }
-    notes
-}
-
-/// The most [`fewest_notes`] of any amount up to `value`, or more.
-pub fn most_notes(value: Msat) -> usize {
-    let sats = value.sat_floor();
-    if sats == 0 {
-        return (0..=value.msat())
-            .map(|m| fewest_notes(Msat::from_msat(m)))
-            .max()
-            .unwrap_or(0);
-    }
-    // Every power of two to the largest, and the most below a satoshi:
-    // 999 msat is 15 notes.
-    (u64::BITS - sats.leading_zeros()) as usize + fewest_notes(Msat::from_msat(999))
-}
-
-pub const PUBLIC_FIELDS_BYTES: usize = 8 + 32 + 32;
-pub const MESSAGE_BYTES: usize = TAG.len() + PUBLIC_FIELDS_BYTES;
+/// A note's identity `P ‖ Q`: its owner and hold keys, x-only.
+pub const MESSAGE_BYTES: usize = 64;
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -90,30 +30,16 @@ pub(crate) fn non_identity(point: &Point) -> Result<ProjectivePoint, Error> {
     Ok(decoded)
 }
 
-/// The note format, which every keyset id commits to. v3 is v2 with an
-/// issuance proof whose challenge hashes its base
-/// ([`crate::crypto::dleq_prove`]). v4 is v3 with grants anyone verifies
-/// ([`crate::authorization::Grant`]): a note opened from one carries its
-/// packet's proof ([`Evidence::Granted`]), and its owners sign the grant's
-/// head. v5 is v4 with a message of the denomination, owner key and hold
-/// key alone: the owner key is one-time, so a nonce made nothing unique
-/// that it did not. v6 is v5 with denominations of millisatoshis, not
-/// satoshis ([`Msat`]). A note, keyset or Base of an earlier format is
-/// refused by its framing and id, never verified under the other rule.
-fn format_commitment() -> [u8; 32] {
-    tagged_hash("licash/note-format/v6", &[TAG, DST, b"msat"])
-}
-
-/// Separately typed public issuer metadata. Its ID commits the exact note
-/// format/map as well as the denomination and credential keys.
-/// The issuer Schnorr key is also monetary admission authority for certified
-/// pending claims; it is not a low-trust metadata-signing key.
-/// Native denominations count millisatoshis ([`Msat`]), not per-contract
-/// exchange-rate units.
+/// Separately typed public issuer metadata: the credential keyset
+/// ([`value::Keyset`], the hub's `(X0, Xr, Xv, Xm)`) and the issuer's
+/// Schnorr key. Its ID commits to both.
+///
+/// The issuer Schnorr key is also monetary admission authority for
+/// certified pending claims; it is not a low-trust metadata-signing key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Keyset {
     id: [u8; 32],
-    keys: BTreeMap<Msat, Point>,
+    value: value::Keyset,
     issuer: [u8; 32],
 }
 
@@ -124,103 +50,48 @@ impl std::fmt::Debug for Keyset {
 }
 
 impl Keyset {
-    fn from_parts(keys: BTreeMap<Msat, Point>, issuer: [u8; 32]) -> Result<Self, Error> {
-        if keys.is_empty() || keys.len() > MAX_KEYS {
-            return Err(bad("denomination-key count"));
-        }
+    pub fn new(value: value::Keyset, issuer: [u8; 32]) -> Result<Self, Error> {
         k256::schnorr::VerifyingKey::from_bytes(&issuer).map_err(|_| Error::InvalidPoint)?;
-        let mut distinct = BTreeSet::from([issuer]);
-        let mut records = Vec::with_capacity(keys.len() * 41);
-        for (denom, key) in &keys {
-            if denom.is_zero() {
-                return Err(bad("zero note denomination"));
-            }
-            non_identity(key)?;
-            if !distinct.insert(key.x_only()) {
-                return Err(bad("reused signing key"));
-            }
-            records.extend(denom.msat().to_be_bytes());
-            records.extend(key.0);
-        }
-        let id = tagged_hash(
-            "licash/keyset/v3",
-            &[
-                &format_commitment(),
-                &issuer,
-                &(keys.len() as u32).to_be_bytes(),
-                &records,
-            ],
-        );
-        Ok(Self { id, keys, issuer })
+        let id = tagged_hash("licash/keyset/v4", &[&value.id(), &issuer]);
+        Ok(Self { id, value, issuer })
     }
 
     pub fn id(&self) -> &[u8; 32] {
         &self.id
     }
-    /// Admission authority on the certified branch, not denomination issuance
+
+    /// Admission authority on the certified branch, not credential issuance
     /// proof. Compromise can create capped pending liabilities on its own.
     pub fn issuer(&self) -> &[u8; 32] {
         &self.issuer
     }
-    pub fn key(&self, denom: Msat) -> Result<Point, Error> {
-        self.keys
-            .get(&denom)
-            .copied()
-            .ok_or(Error::UnknownDenomination(denom))
-    }
-    /// The denominations it issues, smallest first.
-    pub fn denominations(&self) -> impl DoubleEndedIterator<Item = Msat> + '_ {
-        self.keys.keys().copied()
+
+    /// The credential keyset the notes' commitments and proofs are under.
+    pub fn value(&self) -> &value::Keyset {
+        &self.value
     }
 
+    /// `LICASH-KS\x07 ‖ id ‖ issuer ‖ X0 ‖ Xr ‖ Xv ‖ Xm`.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = KEYSET_TAG.to_vec();
         bytes.extend(self.id);
         bytes.extend(self.issuer);
-        bytes.extend((self.keys.len() as u32).to_be_bytes());
-        for (denom, key) in &self.keys {
-            bytes.extend(denom.msat().to_be_bytes());
-            bytes.extend(key.0);
-        }
+        bytes.extend(self.value.to_bytes());
         bytes
     }
 
     /// Strict, bounded metadata parsing. No old keyset or missing ID is
     /// interpreted as this format. Secret-key import is deliberately absent.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let header = KEYSET_TAG.len() + 32 + 32 + 4;
-        if bytes.len() < header || &bytes[..KEYSET_TAG.len()] != KEYSET_TAG {
+        if bytes.len() != KEYSET_TAG.len() + 64 + value::KEYSET_BYTES
+            || &bytes[..KEYSET_TAG.len()] != KEYSET_TAG
+        {
             return Err(bad("keyset framing"));
         }
         let at = KEYSET_TAG.len();
-        let claimed_id: [u8; 32] = bytes[at..at + 32]
-            .try_into()
-            .expect("checked header length");
-        let issuer = bytes[at + 32..at + 64]
-            .try_into()
-            .expect("checked header length");
-        let count = u32::from_be_bytes(
-            bytes[at + 64..header]
-                .try_into()
-                .expect("checked header length"),
-        ) as usize;
-        if count == 0 || count > MAX_KEYS || bytes.len() != header + count * 41 {
-            return Err(bad("keyset length"));
-        }
-        let mut keys = BTreeMap::new();
-        let mut previous = 0;
-        for record in bytes[header..].as_chunks::<41>().0 {
-            let denom = u64::from_be_bytes(record[..8].try_into().expect("fixed record"));
-            if denom <= previous {
-                return Err(bad("noncanonical denomination order"));
-            }
-            previous = denom;
-            keys.insert(
-                Msat::from_msat(denom),
-                Point(record[8..].try_into().expect("fixed record")),
-            );
-        }
-        let keyset = Self::from_parts(keys, issuer)?;
+        let claimed_id: [u8; 32] = bytes[at..at + 32].try_into().expect("checked length");
+        let issuer = bytes[at + 32..at + 64].try_into().expect("checked length");
+        let keyset = Self::new(value::Keyset::from_bytes(&bytes[at + 64..])?, issuer)?;
         if keyset.id != claimed_id {
             return Err(bad("keyset ID mismatch"));
         }
@@ -228,14 +99,16 @@ impl Keyset {
     }
 }
 
-/// Issuer keys. This is not Hub state, an admission service or a
-/// durable issuance API. The Schnorr admission secret needs the same custody as denomination secrets:
-/// a certificate can acknowledge pending debt without producing an actual coin.
+/// Issuer keys: the hub's credential secrets and its admission secret. This
+/// is not Hub state, an admission service or a durable issuance API. The
+/// Schnorr admission secret needs the same custody as the credential
+/// secrets: a certificate can acknowledge pending debt without issuing a
+/// note.
 #[derive(Clone)]
 pub struct IssuerKeys {
-    notes: BTreeMap<Msat, Scalar>,
+    value: value::IssuerKey,
     issuer: Scalar,
-    id: [u8; 32],
+    keyset: Keyset,
 }
 
 impl std::fmt::Debug for IssuerKeys {
@@ -245,157 +118,65 @@ impl std::fmt::Debug for IssuerKeys {
 }
 
 impl IssuerKeys {
-    pub(crate) fn denomination_secret(&self, denom: Msat) -> Result<&Scalar, Error> {
-        self.notes
-            .get(&denom)
-            .ok_or(Error::UnknownDenomination(denom))
-    }
-
     pub(crate) fn issuer_secret(&self) -> &Scalar {
         &self.issuer
     }
 
-    /// The id of [`Self::keyset`], without deriving the public keys.
-    pub fn id(&self) -> &[u8; 32] {
-        &self.id
+    /// Random keys.
+    pub fn random() -> Self {
+        Self::from_seed(&crate::crypto::random_scalar().to_bytes().into(), 0)
     }
 
-    /// Random keys of the [`denominations`] of `max_pow`.
-    pub fn random(max_pow: u32) -> Result<Self, Error> {
-        let notes = denominations(max_pow)?
-            .into_iter()
-            .map(|denom| (denom, crate::crypto::random_scalar()))
-            .collect();
-        Self::from_secrets(notes, crate::crypto::random_scalar())
-    }
-
-    /// The keys of keyset `index` of an issuer seed, of the
-    /// [`denominations`] of `max_pow`. Each `(index, max_pow)` gives
+    /// The keys of keyset `index` of an issuer seed. Each index gives
     /// independent keys.
-    pub fn from_seed(seed: &[u8; 32], index: u32, max_pow: u32) -> Result<Self, Error> {
-        let path = [index.to_be_bytes(), max_pow.to_be_bytes()].concat();
-        let notes = denominations(max_pow)?
-            .into_iter()
-            .map(|denom| {
-                let hash = tagged_hash(
-                    "licash/issuer/denomination/v3",
-                    &[seed, &path, &denom.msat().to_be_bytes()],
-                );
-                (denom, scalar_from_hash(&hash))
-            })
-            .collect();
-        let issuer = tagged_hash("licash/issuer/admission/v3", &[seed, &path]);
-        Self::from_secrets(notes, scalar_from_hash(&issuer))
-    }
-
-    fn from_secrets(notes: BTreeMap<Msat, Scalar>, issuer: Scalar) -> Result<Self, Error> {
-        if issuer == Scalar::ZERO || notes.values().any(|k| *k == Scalar::ZERO) {
-            return Err(Error::InvalidScalar);
-        }
-        let public = notes
-            .iter()
-            .map(|(denom, k)| (*denom, Point::from_projective(&generator_mul(k))))
-            .collect();
-        let keyset = Keyset::from_parts(public, crate::crypto::x_only_pub(&issuer))?;
-        Ok(Self {
-            notes,
+    pub fn from_seed(seed: &[u8; 32], index: u32) -> Self {
+        let path = index.to_be_bytes();
+        let value_seed = tagged_hash("licash/issuer/value/v4", &[seed, &path]);
+        let issuer = scalar_from_hash(&tagged_hash("licash/issuer/admission/v4", &[seed, &path]));
+        let issuer = if issuer == Scalar::ZERO {
+            Scalar::ONE
+        } else {
+            issuer
+        };
+        let value = value::IssuerKey::from_seed(&value_seed);
+        let keyset = Keyset::new(*value.keyset(), crate::crypto::x_only_pub(&issuer))
+            .expect("derived keys are valid points");
+        Self {
+            value,
             issuer,
-            id: *keyset.id(),
-        })
-    }
-
-    pub fn keyset(&self) -> Result<Keyset, Error> {
-        let keys = self
-            .notes
-            .iter()
-            .map(|(denom, scalar)| (*denom, Point::from_projective(&generator_mul(scalar))))
-            .collect();
-        Keyset::from_parts(keys, crate::crypto::x_only_pub(&self.issuer))
-    }
-
-    /// Stateless curve/DLEQ primitive only. It does not record issuance,
-    /// promise unlinking, create accepted notes or replace durable Hub policy.
-    pub fn prove_blinded(&self, denom: Msat, blinded: Point) -> Result<BlindProof, Error> {
-        let key = self
-            .notes
-            .get(&denom)
-            .ok_or(Error::UnknownDenomination(denom))?;
-        let point = non_identity(&blinded)?;
-        let signature = crate::crypto::blind_sign(key, &point);
-        Ok(BlindProof {
-            keyset: self.id,
-            denom,
-            blinded,
-            signature: Point::from_projective(&signature),
-            proof: crate::crypto::dleq_prove(key, &point, &signature),
-        })
-    }
-}
-
-/// Proof of a blinded multiplication under an exact typed keyset/amount.
-/// This is not a receipt, grant, unlink round or issued-note type.
-#[derive(Clone, PartialEq, Eq)]
-pub struct BlindProof {
-    keyset: [u8; 32],
-    denom: Msat,
-    blinded: Point,
-    signature: Point,
-    proof: crate::crypto::Dleq,
-}
-
-impl std::fmt::Debug for BlindProof {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BlindProof(..)")
-    }
-}
-
-impl BlindProof {
-    /// Public proof data, not secret issuer or unlink authority.
-    pub fn dleq(&self) -> crate::crypto::Dleq {
-        self.proof
-    }
-
-    pub fn signature(&self) -> Point {
-        self.signature
-    }
-
-    /// Verify the exact request and unblind its curve point. No issued-note
-    /// or recovery entitlement is created by this primitive alone.
-    pub fn open_point(&self, keyset: &Keyset, output: &Derivation) -> Result<Point, Error> {
-        let denom = output.message().denomination();
-        self.verify(keyset, denom, &output.blinded()?)?;
-        let point = crate::crypto::unblind(
-            &self.signature.to_projective()?,
-            &output.blinding.to_scalar()?,
-            &keyset.key(denom)?.to_projective()?,
-        );
-        if point == ProjectivePoint::IDENTITY {
-            return Err(Error::InvalidPoint);
+            keyset,
         }
-        Ok(Point::from_projective(&point))
     }
 
-    pub fn verify(&self, keyset: &Keyset, denom: Msat, blinded: &Point) -> Result<(), Error> {
-        if &self.keyset != keyset.id() || self.denom != denom || &self.blinded != blinded {
-            return Err(bad("issuance context mismatch"));
-        }
-        crate::crypto::dleq_verify_blinded(
-            &self.proof,
-            &crate::ec::Pt::from_point(&keyset.key(denom)?)?,
-            &crate::ec::Pt::from_point(blinded)?,
-            &crate::ec::Pt::from_point(&self.signature)?,
-        )
+    pub fn keyset(&self) -> &Keyset {
+        &self.keyset
+    }
+
+    /// The credential secrets: what issues and checks witnesses.
+    pub fn value(&self) -> &value::IssuerKey {
+        &self.value
+    }
+
+    /// The id of [`Self::keyset`].
+    pub fn id(&self) -> &[u8; 32] {
+        self.keyset.id()
     }
 }
 
-/// An issuer-authenticated note, not a balance or recovery
-/// allocation. Ownership, unspent state and protection are separate checks.
+/// An issued note, held: its opening `(v, P, Q, s)`, its issuance
+/// `(U, V′, π_is)` or opened seal, and the context and index that issuance
+/// is under (the issuing spend's id and the output's index
+/// ([`crate::address::index`]), or a public-issuance domain of the caller's
+/// for a mint, a deposit or a funded note). Ownership, unspent state and
+/// protection are separate checks.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Note {
-    keyset: [u8; 32],
     message: Message,
-    signature: Point,
-    evidence: Evidence,
+    v: u64,
+    s: ScalarBytes,
+    ctx: [u8; 32],
+    index: u32,
+    issued: Issued,
 }
 
 impl std::fmt::Debug for Note {
@@ -404,147 +185,116 @@ impl std::fmt::Debug for Note {
     }
 }
 
+/// `ctx ‖ index ‖ issued`'s fixed head, before the issuance's own bytes.
+const COMPACT_HEAD: usize = 32 + 4;
+
 impl Note {
-    /// Validate externally supplied public note data under the exact named
-    /// keyset.
-    pub fn from_parts(
+    /// A note of `opening`, issued as `issued` under `ctx` at `index`,
+    /// verified under `keyset`.
+    pub fn new(
         keyset: &Keyset,
-        claimed_keyset: [u8; 32],
-        message: Message,
-        signature: Point,
-        evidence: Evidence,
+        opening: &Opening,
+        ctx: [u8; 32],
+        index: u32,
+        issued: Issued,
     ) -> Result<Self, Error> {
         let note = Self {
-            keyset: claimed_keyset,
-            message,
-            signature,
-            evidence,
+            message: Message::new(opening.owner, opening.hold)?,
+            v: opening.v,
+            s: ScalarBytes::from_scalar(&opening.s),
+            ctx,
+            index,
+            issued,
         };
         note.verify(keyset)?;
         Ok(note)
     }
 
-    pub fn keyset_id(&self) -> &[u8; 32] {
-        &self.keyset
-    }
     pub fn message(&self) -> &Message {
         &self.message
     }
-    pub fn signature(&self) -> Point {
-        self.signature
+    pub fn amount(&self) -> Msat {
+        Msat::from_msat(self.v)
     }
-    pub fn evidence(&self) -> &Evidence {
-        &self.evidence
+    /// The blinding `s`: private to the holder, public in a claim.
+    pub fn blinding(&self) -> &ScalarBytes {
+        &self.s
+    }
+    pub fn ctx(&self) -> &[u8; 32] {
+        &self.ctx
+    }
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+    pub fn issued(&self) -> &Issued {
+        &self.issued
     }
 
+    pub fn opening(&self) -> Result<Opening, Error> {
+        opening_of(&self.message, self.v, &self.s)
+    }
+
+    /// The credential's note ([`value::Note`]), for showing in a spend.
+    pub fn to_value(&self) -> Result<value::Note, Error> {
+        Ok(value::Note {
+            opening: self.opening()?,
+            issued: self.issued,
+        })
+    }
+
+    /// The note was issued: its amount is in range and its issuance proof
+    /// holds for its commitment, in its context, under `keyset`.
     pub fn verify(&self, keyset: &Keyset) -> Result<(), Error> {
-        if &self.keyset != keyset.id() {
-            return Err(bad("note keyset mismatch"));
-        }
-        non_identity(&self.signature)?;
-        self.evidence.verify(
-            &crate::ec::Pt::from_point(&keyset.key(self.message.denom)?)?,
-            &crate::ec::Pt::from_point(&self.message.identifier()?)?,
-            &crate::ec::Pt::from_point(&self.signature)?,
-        )
+        let opening = self.opening()?;
+        self.issued
+            .verify(&keyset.value, &self.ctx, self.index, &opening)
     }
 
-    /// `LICASH-NT\x04 ‖ keyset ‖ public fields ‖ C ‖ evidence`, the evidence
-    /// a tag (0 Unlinked, 1 Linked, 2 Granted) and its fields in order.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = NOTE_TAG.to_vec();
-        bytes.extend(self.keyset);
-        bytes.extend(self.message.public_fields());
-        bytes.extend(self.compact_tail());
+    /// `ctx ‖ index ‖ issued`: what a note's bytes say beyond what its holder
+    /// already has, its message, amount and blinding, as a filing's witness
+    /// of a settled item ([`Note::from_compact_bytes`]).
+    pub fn to_compact_bytes(&self) -> Vec<u8> {
+        let mut bytes = self.ctx.to_vec();
+        bytes.extend(self.index.to_be_bytes());
+        bytes.extend(self.issued.to_bytes());
         bytes
     }
 
-    /// `C ‖ evidence`: what a note's bytes say beyond what its holder
-    /// already has, its keyset and its message, as a filing's witness of a
-    /// settled item ([`Note::from_compact_bytes`]).
-    pub fn to_compact_bytes(&self) -> Vec<u8> {
-        self.compact_tail()
-    }
-
-    fn compact_tail(&self) -> Vec<u8> {
-        let mut bytes = self.signature.0.to_vec();
-        let put_dleq = |bytes: &mut Vec<u8>, d: &Dleq| {
-            bytes.extend(d.e.0);
-            bytes.extend(d.s.0);
-        };
-        match &self.evidence {
-            Evidence::Unlinked(dleq) => {
-                bytes.push(0);
-                put_dleq(&mut bytes, dleq);
-            }
-            Evidence::Linked {
-                dleq,
-                blinding,
-                commit,
-            } => {
-                bytes.push(1);
-                put_dleq(&mut bytes, dleq);
-                bytes.extend(blinding.0);
-                bytes.extend(commit.r1.0);
-                bytes.extend(commit.r2.0);
-            }
-            Evidence::Granted {
-                seal,
-                blinding,
-                commit,
-                unlock,
-                mask,
-            } => {
-                bytes.push(2);
-                bytes.extend(seal.to_bytes());
-                bytes.extend(blinding.0);
-                bytes.extend(commit.r1.0);
-                bytes.extend(commit.r2.0);
-                bytes.extend(unlock.0);
-                bytes.extend(mask.0);
-            }
-        }
+    /// `LICASH-NT\x07 ‖ P ‖ Q ‖ v ‖ s ‖ compact`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = NOTE_TAG.to_vec();
+        bytes.extend(self.message.to_bytes());
+        bytes.extend(self.v.to_be_bytes());
+        bytes.extend(self.s.0);
+        bytes.extend(self.to_compact_bytes());
         bytes
     }
 
     /// Decode `to_bytes` and verify the note under `keyset`, the issuer
-    /// keyset the caller expects (never one the bytes merely name).
+    /// keyset the caller expects.
     pub fn from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Self, Error> {
         let note = Self::decode(bytes)?;
         note.verify(keyset)?;
         Ok(note)
     }
 
-    /// Decode `to_bytes` and verify nothing: for a decoder that verifies
-    /// the note right after, with the spend it is an input of
-    /// ([`crate::authorization::SignedProposal::from_bytes`]), rather than
-    /// twice.
-    pub(crate) fn from_bytes_unverified(bytes: &[u8]) -> Result<Self, Error> {
-        Self::decode(bytes)
-    }
-
     /// What `to_bytes` say of a note, decoded but not verified: for a
     /// ledger reading back the notes it verified before keeping them. It
     /// proves nothing about the note.
-    pub fn peek(bytes: &[u8]) -> Result<Peek, Error> {
-        let note = Self::decode(bytes)?;
-        Ok(Peek {
-            keyset: note.keyset,
-            unlinked: matches!(note.evidence, Evidence::Unlinked(_)),
-            message: note.message,
-        })
+    pub fn from_bytes_unverified(bytes: &[u8]) -> Result<Self, Error> {
+        Self::decode(bytes)
     }
 
-    /// Decode `to_compact_bytes` as the note of `message` under `keyset`,
-    /// and verify it. Its keyset and message are the caller's, so no
-    /// bytes can name another.
+    /// Decode `to_compact_bytes` as the note of `message`, `amount` and
+    /// `blinding`, and verify it under `keyset`.
     pub fn from_compact_bytes(
         keyset: &Keyset,
-        message: Message,
+        message: &Message,
+        amount: Msat,
+        blinding: &ScalarBytes,
         bytes: &[u8],
     ) -> Result<Self, Error> {
-        let r = Reader::new(bytes, "note", &[])?;
-        let note = Self::decode_tail(r, *keyset.id(), message)?;
+        let note = Self::from_compact_unverified(message, amount, blinding, bytes)?;
         note.verify(keyset)?;
         Ok(note)
     }
@@ -553,237 +303,52 @@ impl Note {
     /// statement's decoding of a filing whose uncited notes it takes as
     /// they are, and verifies those the Hub cites as invalid
     /// ([`Note::verify`]). Never a note to rely on.
-    pub(crate) fn from_compact_unverified(
-        keyset: &Keyset,
-        message: Message,
+    pub fn from_compact_unverified(
+        message: &Message,
+        amount: Msat,
+        blinding: &ScalarBytes,
         bytes: &[u8],
     ) -> Result<Self, Error> {
-        let r = Reader::new(bytes, "note", &[])?;
-        Self::decode_tail(r, *keyset.id(), message)
+        if bytes.len() < COMPACT_HEAD {
+            return Err(bad("note truncated"));
+        }
+        Ok(Self {
+            message: message.clone(),
+            v: amount.msat(),
+            s: *blinding,
+            ctx: bytes[..32].try_into().expect("checked length"),
+            index: u32::from_be_bytes(bytes[32..COMPACT_HEAD].try_into().expect("checked length")),
+            issued: Issued::from_bytes(&bytes[COMPACT_HEAD..])?,
+        })
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes, "note", NOTE_TAG)?;
-        let claimed = r.array()?;
-        let message = Message::from_public_fields(r.take(PUBLIC_FIELDS_BYTES)?)?;
-        Self::decode_tail(r, claimed, message)
-    }
-
-    fn decode_tail(mut r: Reader, claimed: [u8; 32], message: Message) -> Result<Self, Error> {
-        let signature = Point(r.array()?);
-        let dleq = |r: &mut Reader| -> Result<Dleq, Error> {
-            Ok(Dleq {
-                e: ScalarBytes(r.array()?),
-                s: ScalarBytes(r.array()?),
-            })
-        };
-        let evidence = match r.byte()? {
-            0 => Evidence::Unlinked(dleq(&mut r)?),
-            1 => Evidence::Linked {
-                dleq: dleq(&mut r)?,
-                blinding: ScalarBytes(r.array()?),
-                commit: DleqCommit {
-                    r1: Point(r.array()?),
-                    r2: Point(r.array()?),
-                },
-            },
-            2 => Evidence::Granted {
-                seal: Seal::from_bytes(&r.array()?),
-                blinding: ScalarBytes(r.array()?),
-                commit: DleqCommit {
-                    r1: Point(r.array()?),
-                    r2: Point(r.array()?),
-                },
-                unlock: ScalarBytes(r.array()?),
-                mask: Point(r.array()?),
-            },
-            _ => return Err(bad("unknown note evidence")),
-        };
-        r.finish()?;
-        Ok(Self {
-            keyset: claimed,
-            message,
-            signature,
-            evidence,
-        })
+        let message = Message::from_bytes(&r.array::<MESSAGE_BYTES>()?)?;
+        let amount = Msat::from_msat(r.u64()?);
+        let blinding = ScalarBytes(r.array()?);
+        let head = NOTE_TAG.len() + MESSAGE_BYTES + 8 + 32;
+        Self::from_compact_unverified(&message, amount, &blinding, &bytes[head..])
     }
 }
 
-/// A note's keyset, message and kind of evidence as its bytes claim them,
-/// unverified ([`Note::peek`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Peek {
-    pub keyset: [u8; 32],
-    pub message: Message,
-    /// Whether its evidence is of an unlinked issuance.
-    pub unlinked: bool,
+fn opening_of(message: &Message, v: u64, s: &ScalarBytes) -> Result<Opening, Error> {
+    if v >> RANGE_BITS != 0 {
+        return Err(bad("note amount out of range"));
+    }
+    Ok(Opening {
+        v,
+        owner: message.owner,
+        hold: message.hold,
+        s: s.to_scalar()?,
+    })
 }
 
-/// A linked issuance of one output: the issuer's blind signature with its
-/// DLEQ proof, and the commitment of the unlink nonce drawn for the output
-/// ([`crate::unlink::Nonce::issue`]). The output's holder opens it into a
-/// note.
-#[derive(Clone, PartialEq, Eq)]
-pub struct MintResponse {
-    proof: BlindProof,
-    commit: crate::crypto::DleqCommit,
-}
-
-impl std::fmt::Debug for MintResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MintResponse(..)")
-    }
-}
-
-impl MintResponse {
-    pub(crate) fn new(proof: BlindProof, commit: crate::crypto::DleqCommit) -> Self {
-        Self { proof, commit }
-    }
-
-    pub fn proof(&self) -> &BlindProof {
-        &self.proof
-    }
-
-    /// `LICASH-IS\x04 ‖ keyset ‖ denomination ‖ B ‖ C' ‖ DLEQ ‖ R1 ‖ R2`.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let p = &self.proof;
-        let mut bytes = ISSUED_TAG.to_vec();
-        bytes.extend(p.keyset);
-        bytes.extend(p.denom.msat().to_be_bytes());
-        bytes.extend(p.blinded.0);
-        bytes.extend(p.signature.0);
-        bytes.extend(p.proof.e.0);
-        bytes.extend(p.proof.s.0);
-        bytes.extend(self.commit.r1.0);
-        bytes.extend(self.commit.r2.0);
-        bytes
-    }
-
-    /// Decode `to_bytes` and verify the proof under `keyset`, the issuer
-    /// keyset the caller expects. The nonce commitment is checked only for
-    /// its points' encodings: unlinking checks the rest.
-    pub fn from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader::new(bytes, "issuance", ISSUED_TAG)?;
-        let proof = BlindProof {
-            keyset: r.array()?,
-            denom: Msat::from_msat(r.u64()?),
-            blinded: Point(r.array()?),
-            signature: Point(r.array()?),
-            proof: Dleq {
-                e: ScalarBytes(r.array()?),
-                s: ScalarBytes(r.array()?),
-            },
-        };
-        let commit = crate::crypto::DleqCommit {
-            r1: Point(r.array()?),
-            r2: Point(r.array()?),
-        };
-        r.finish()?;
-        proof.verify(keyset, proof.denom, &proof.blinded)?;
-        non_identity(&commit.r1)?;
-        non_identity(&commit.r2)?;
-        Ok(Self { proof, commit })
-    }
-
-    pub fn open(&self, keyset: &Keyset, output: &Derivation) -> Result<Note, Error> {
-        let signature = self.proof.open_point(keyset, output)?;
-        // open_point has checked the exact derived target and its DLEQ; the
-        // unblinded Linked evidence represents that same verified equation.
-        Ok(Note {
-            keyset: self.proof.keyset,
-            message: output.message.clone(),
-            signature,
-            evidence: Evidence::Linked {
-                dleq: self.proof.proof,
-                blinding: output.blinding,
-                commit: self.commit,
-            },
-        })
-    }
-}
-
-#[derive(Clone)]
-struct IssuanceRecord {
-    proof: BlindProof,
-    unlink_nonce: Scalar,
-}
-
-impl IssuanceRecord {
-    fn response(&self) -> MintResponse {
-        let target = self
-            .proof
-            .blinded
-            .to_projective()
-            .expect("validated issuance target");
-        MintResponse {
-            proof: self.proof.clone(),
-            commit: crate::crypto::dleq_commit(&self.unlink_nonce, &target),
-        }
-    }
-}
-
-/// Mint-only in-memory statement-layer ledger. This is neither persistent
-/// authority nor a payment service. No holds, spends, claims or unlink answer
-/// exist here. Cloning preserves records, not cross-process exclusivity.
-#[derive(Clone)]
-pub struct MintLedger {
-    keys: IssuerKeys,
-    keyset: Keyset,
-    records: BTreeMap<Point, IssuanceRecord>,
-}
-
-impl std::fmt::Debug for MintLedger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MintLedger(..)")
-    }
-}
-
-impl MintLedger {
-    /// Explicit fresh keys and state, never a reset/import of old authority.
-    pub fn fresh(max_pow: u32) -> Result<Self, Error> {
-        let keys = IssuerKeys::random(max_pow)?;
-        let keyset = keys.keyset()?;
-        Ok(Self {
-            keys,
-            keyset,
-            records: BTreeMap::new(),
-        })
-    }
-
-    pub fn keyset(&self) -> &Keyset {
-        &self.keyset
-    }
-    pub fn issued_count(&self) -> usize {
-        self.records.len()
-    }
-
-    pub fn mint(&mut self, denom: Msat, blinded: Point) -> Result<MintResponse, Error> {
-        if let Some(record) = self.records.get(&blinded) {
-            if record.proof.denom != denom {
-                return Err(bad("blinded point already has different mint terms"));
-            }
-            return Ok(record.response());
-        }
-        let proof = self.keys.prove_blinded(denom, blinded)?;
-        let record = IssuanceRecord {
-            proof,
-            unlink_nonce: crate::crypto::random_scalar(),
-        };
-        // Record before producing the public commitment/answer. This is an
-        // in-memory ordering invariant, not a durable commit or restart claim.
-        self.records.insert(blinded, record);
-        Ok(self
-            .records
-            .get(&blinded)
-            .expect("just recorded issuance")
-            .response())
-    }
-}
-
-/// Public canonical message. Q is part of Y, not a detachable certificate.
-#[derive(Clone, PartialEq, Eq)]
+/// A note's public identity `P ‖ Q`: what the hub records spent and what a
+/// claim, a spend and a second claim name it by. Q is part of the identity,
+/// not a detachable certificate. Its amount is the holder's alone.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Message {
-    denom: Msat,
     owner: [u8; 32],
     hold: [u8; 32],
 }
@@ -795,18 +360,12 @@ impl std::fmt::Debug for Message {
 }
 
 impl Message {
-    pub fn new(denom: Msat, owner: [u8; 32], hold: [u8; 32]) -> Result<Self, Error> {
-        if denom.is_zero() {
-            return Err(bad("zero note denomination"));
-        }
+    pub fn new(owner: [u8; 32], hold: [u8; 32]) -> Result<Self, Error> {
         k256::schnorr::VerifyingKey::from_bytes(&owner).map_err(|_| Error::InvalidPoint)?;
         k256::schnorr::VerifyingKey::from_bytes(&hold).map_err(|_| Error::InvalidPoint)?;
-        Ok(Self { denom, owner, hold })
+        Ok(Self { owner, hold })
     }
 
-    pub fn denomination(&self) -> Msat {
-        self.denom
-    }
     pub fn owner(&self) -> &[u8; 32] {
         &self.owner
     }
@@ -814,75 +373,23 @@ impl Message {
         &self.hold
     }
 
+    /// `P ‖ Q`.
     pub fn to_bytes(&self) -> [u8; MESSAGE_BYTES] {
         let mut bytes = [0; MESSAGE_BYTES];
-        bytes[..TAG.len()].copy_from_slice(TAG);
-        bytes[TAG.len()..].copy_from_slice(&self.public_fields());
+        bytes[..32].copy_from_slice(&self.owner);
+        bytes[32..].copy_from_slice(&self.hold);
         bytes
     }
 
-    /// Compact public fields for an enclosing, explicitly versioned v2
-    /// carrier. Untagged fields alone are not a note or an issuer proof.
-    pub fn public_fields(&self) -> [u8; PUBLIC_FIELDS_BYTES] {
-        let mut bytes = [0; PUBLIC_FIELDS_BYTES];
-        bytes[..8].copy_from_slice(&self.denom.msat().to_be_bytes());
-        bytes[8..40].copy_from_slice(&self.owner);
-        bytes[40..].copy_from_slice(&self.hold);
-        bytes
-    }
-
-    pub fn from_public_fields(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() != PUBLIC_FIELDS_BYTES {
-            return Err(bad("public note field length"));
-        }
-        Self::new(
-            Msat::from_msat(u64::from_be_bytes(
-                bytes[..8].try_into().expect("checked field length"),
-            )),
-            bytes[8..40].try_into().expect("checked field length"),
-            bytes[40..].try_into().expect("checked field length"),
-        )
-    }
-
-    /// Exact framing, with no other tag, trailing data or default Q.
+    /// Exactly [`MESSAGE_BYTES`], both keys valid.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() != MESSAGE_BYTES || &bytes[..TAG.len()] != TAG {
+        if bytes.len() != MESSAGE_BYTES {
             return Err(bad("noncanonical note message"));
         }
-        Self::from_public_fields(&bytes[TAG.len()..])
-    }
-
-    /// Standard fixed-work SSWU mapping under licash's own domain.
-    ///
-    /// Y is a pure function of the message, and hashing to the curve is the
-    /// dominant cost of every predicate that names a note: a claim of 32
-    /// notes names each of them several times (as an item, under its hold
-    /// authorization, in the holder's evidence and in every spend the Hub
-    /// cites). The results are therefore remembered per thread, in a bounded
-    /// table that is emptied when full.
-    pub fn identifier(&self) -> Result<Point, Error> {
-        const REMEMBERED: usize = 1024;
-        thread_local! {
-            static IDENTIFIERS: std::cell::RefCell<BTreeMap<[u8; MESSAGE_BYTES], Point>> =
-                const { std::cell::RefCell::new(BTreeMap::new()) };
-        }
-        let bytes = self.to_bytes();
-        if let Some(point) = IDENTIFIERS.with_borrow(|known| known.get(&bytes).copied()) {
-            return Ok(point);
-        }
-        let point = Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(&[&bytes], &[DST])
-            .map_err(|_| bad("note hash-to-curve"))?;
-        if point == ProjectivePoint::IDENTITY {
-            return Err(Error::InvalidPoint);
-        }
-        let point = Point::from_projective(&point);
-        IDENTIFIERS.with_borrow_mut(|known| {
-            if known.len() >= REMEMBERED {
-                known.clear();
-            }
-            known.insert(bytes, point);
-        });
-        Ok(point)
+        Self::new(
+            bytes[..32].try_into().expect("checked field length"),
+            bytes[32..].try_into().expect("checked field length"),
+        )
     }
 }
 
@@ -950,8 +457,8 @@ fn hold_tweak(hold: &Point, spend: &Point, seed: &[u8; 32]) -> Scalar {
 }
 
 /// Private recovery-root witness, not a spending key or issuance credential.
-/// The seed is also unlink delegation material: keep it inside the holder
-/// witness. No raw export, persisted encoding or unlink-answer API is supplied.
+/// Keep it inside the holder witness. No raw export or persisted encoding
+/// is supplied.
 #[derive(Clone)]
 pub struct Ownership {
     seed: [u8; 32],
@@ -971,8 +478,8 @@ impl Ownership {
     }
 
     /// Recompute H("licash/tweak", compressed root, seed), then root+tG.
-    /// This checks only the owner field. Issuance, monetary denomination,
-    /// Q authorization and eligibility remain separate predicate obligations.
+    /// This checks only the owner field. Issuance, amount, Q authorization
+    /// and eligibility remain separate predicate obligations.
     pub fn verify(&self, root: &Point, message: &Message) -> Result<(), Error> {
         non_identity(root)?;
         if !owner_bound(
@@ -995,11 +502,6 @@ impl Ownership {
         let root = Point::from_projective(&generator_mul(spend));
         Ok(*spend + bound_tweak(&root, &self.seed).to_scalar()?)
     }
-
-    /// Public source-output linkage, not an unlink answer or release authority.
-    pub fn unlink_commitment(&self) -> [u8; 32] {
-        unlink_commitment(&self.seed)
-    }
 }
 
 /// Private output derivation. Sender and scan agent use public spend/hold
@@ -1010,7 +512,7 @@ pub struct Derivation {
     spend_root: Point,
     hold_root: Point,
     seed: [u8; 32],
-    blinding: ScalarBytes,
+    opening: Opening,
 }
 
 impl std::fmt::Debug for Derivation {
@@ -1021,12 +523,15 @@ impl std::fmt::Debug for Derivation {
 
 impl Derivation {
     pub fn derive(
-        denom: Msat,
+        amount: Msat,
         spend_root: Point,
         hold_root: Point,
         shared: &[u8; 32],
         index: u32,
     ) -> Result<Self, Error> {
+        if amount.msat() >> RANGE_BITS != 0 {
+            return Err(bad("note amount out of range"));
+        }
         let hold = non_identity(&hold_root)?;
         non_identity(&spend_root)?;
         let derived = derive_output(&spend_root, shared, index)?;
@@ -1034,20 +539,26 @@ impl Derivation {
         if point == ProjectivePoint::IDENTITY {
             return Err(Error::InvalidPoint);
         }
-        if derived.blinding.to_scalar()? == Scalar::ZERO {
+        let s = derived.blinding.to_scalar()?;
+        if s == Scalar::ZERO {
             return Err(Error::InvalidScalar);
         }
         let message = Message::new(
-            denom,
             derived.owner_point.x_only(),
             Point::from_projective(&point).x_only(),
         )?;
+        let opening = Opening {
+            v: amount.msat(),
+            owner: *message.owner(),
+            hold: *message.hold(),
+            s,
+        };
         Ok(Self {
             message,
             spend_root,
             hold_root,
             seed: derived.seed,
-            blinding: derived.blinding,
+            opening,
         })
     }
 
@@ -1057,34 +568,27 @@ impl Derivation {
         &self.message
     }
 
-    /// Private opening data for blinding/unblinding, never public hold data.
-    pub fn blinding(&self) -> &ScalarBytes {
-        &self.blinding
+    pub fn amount(&self) -> Msat {
+        Msat::from_msat(self.opening.v)
+    }
+
+    /// Private opening data, never public hold data.
+    pub fn opening(&self) -> &Opening {
+        &self.opening
+    }
+
+    /// The blinding `s`, derived from the shared secret and the index.
+    pub fn blinding(&self) -> ScalarBytes {
+        ScalarBytes::from_scalar(&self.opening.s)
+    }
+
+    /// The output's commitment `C = v·Xv + m·Xm + s·G` under `keyset`.
+    pub fn commitment(&self, keyset: &Keyset) -> Point {
+        self.opening.commitment(&keyset.value)
     }
 
     pub fn ownership(&self) -> Ownership {
         Ownership::from_seed(self.seed)
-    }
-
-    /// Public commitment to this output's private unlink authority. This
-    /// does not expose the capability or authorize an unlink answer.
-    pub fn unlink_commitment(&self) -> [u8; 32] {
-        unlink_commitment(&self.seed)
-    }
-
-    /// The private authority the commitment commits to, revealed to the
-    /// issuer only in an unlink request.
-    pub(crate) fn unlink_capability(&self) -> [u8; 32] {
-        unlink_capability(&self.seed)
-    }
-
-    pub fn blinded(&self) -> Result<Point, Error> {
-        let point = self.message.identifier()?.to_projective()?
-            + generator_mul(&self.blinding.to_scalar()?);
-        if point == ProjectivePoint::IDENTITY {
-            return Err(Error::InvalidPoint);
-        }
-        Ok(Point::from_projective(&point))
     }
 
     pub fn hold_key(&self, root: &HoldRoot) -> Result<ScalarBytes, Error> {
@@ -1097,95 +601,6 @@ impl Derivation {
         }
         Ok(ScalarBytes::from_scalar(&key))
     }
-}
-
-// Owner keys and issuance evidence (the paper's "Owner keys" and "Notes").
-
-/// What shows anyone that `C = k Y` for the denomination's key, without
-/// the key: a spend's recipient, a claim statement, a counter's checker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Evidence {
-    /// A DLEQ on `(Y, C)` itself, blinded at issuance (`Note::unlink`): it
-    /// shares nothing with what the hub issued, so a spend showing it is
-    /// not linked to the issuance.
-    Unlinked(Dleq),
-    /// The issuance's DLEQ on `(B_, C_)` and `B_`'s blinding `r`, with the
-    /// hub's commitment to unlink it. The hub kept `B_ = Y + rG`, so a spend
-    /// showing this is linked to the issuance: a fallback, while the hub has
-    /// not answered.
-    Linked {
-        dleq: Dleq,
-        blinding: ScalarBytes,
-        commit: DleqCommit,
-    },
-    /// Opened from a grant's packet (`crate::authorization::Grant`): the
-    /// packet's proof that it sealed the issuance on `B_` under the grant's
-    /// unlock `t` with the mask base `U` ([`Seal`]), with `B_`'s blinding,
-    /// `t`, `U` and the hub's unlink commitment. It shows `C = kY` to
-    /// anyone, whatever `U` is. Linked to the grant as `Linked` is to its
-    /// issuance; `Note::unlink` replaces it.
-    Granted {
-        seal: Seal,
-        blinding: ScalarBytes,
-        commit: DleqCommit,
-        unlock: ScalarBytes,
-        mask: Point,
-    },
-}
-
-impl Evidence {
-    pub fn verify(&self, key: &Pt, y: &Pt, c: &Pt) -> Result<(), Error> {
-        match self {
-            Evidence::Unlinked(d) => dleq_verify_blinded(d, key, y, c),
-            Evidence::Linked { dleq, blinding, .. } => {
-                dleq_verify_unblinded(dleq, key, y, c, &blinding.to_scalar()?)
-            }
-            Evidence::Granted {
-                seal,
-                blinding,
-                commit,
-                unlock,
-                mask,
-            } => seal_verify_opened(
-                seal,
-                key,
-                y,
-                c,
-                &blinding.to_scalar()?,
-                &*unlock.to_nonzero()?,
-                &Pt::from_point(mask)?,
-                &commit.to_bytes(),
-            ),
-        }
-    }
-
-    /// The blinding and unlink commitment of evidence the hub can still
-    /// link to what it signed; `None` once unlinked.
-    pub fn linked(&self) -> Option<(&ScalarBytes, &DleqCommit)> {
-        match self {
-            Evidence::Unlinked(_) => None,
-            Evidence::Linked {
-                blinding, commit, ..
-            }
-            | Evidence::Granted {
-                blinding, commit, ..
-            } => Some((blinding, commit)),
-        }
-    }
-}
-
-fn unlink_capability(seed: &[u8; 32]) -> [u8; 32] {
-    tagged_hash("licash/unlink-capability", &[seed])
-}
-
-/// Public output commitment to its private unlink authority. Separate
-/// domains keep the commitment, capability, and note derivations distinct.
-pub fn unlink_commitment(seed: &[u8; 32]) -> [u8; 32] {
-    unlink_commitment_of(&unlink_capability(seed))
-}
-
-pub(crate) fn unlink_commitment_of(capability: &[u8; 32]) -> [u8; 32] {
-    tagged_hash("licash/unlink-commitment", &[capability])
 }
 
 /// The one-time key's tweak for root `spend` and output seed `seed`:
@@ -1207,6 +622,7 @@ pub fn bound_tweak(spend: &Point, seed: &[u8; 32]) -> ScalarBytes {
 pub struct Derived {
     pub tweak: ScalarBytes,
     pub seed: [u8; 32],
+    /// `s = H_s("licash/value/s", shared ‖ j)`.
     pub blinding: ScalarBytes,
     pub owner_point: Point,
 }
@@ -1230,7 +646,7 @@ pub fn derive_output(recipient_spend: &Point, shared: &[u8; 32], j: u32) -> Resu
     let tweak = bound_tweak(recipient_spend, &seed).to_scalar()?;
     let owner = recipient_spend.to_projective()? + generator_mul(&tweak);
     let owner_point = Point::from_projective(&owner);
-    let blinding = scalar_from_hash(&tagged_hash("licash/blind", &[shared, &jb]));
+    let blinding = scalar_from_hash(&tagged_hash("licash/value/s", &[shared, &jb]));
     Ok(Derived {
         tweak: ScalarBytes::from_scalar(&tweak),
         seed,

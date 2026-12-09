@@ -9,15 +9,16 @@
 //!
 //! An output's derivation index is its position in its branch of the
 //! proposal; refund outputs of a timed lock count from [`REFUND_INDEX`], so
-//! no payment and refund output of one proposal share an index.
+//! no payment and refund output of one proposal share an index. It is also
+//! the output's issuance index ([`crate::value`]).
 
 use k256::{ProjectivePoint, Scalar};
 
 use crate::{
     claim::Branch,
     crypto::{generator_mul, random_scalar, scalar_from_hash, tagged_hash, Point},
-    note::{non_identity, Derivation, HoldRoot},
-    spend::{Output, Proposal},
+    note::{non_identity, Derivation, HoldRoot, Keyset},
+    spend::Proposal,
     Error, Msat,
 };
 
@@ -154,16 +155,16 @@ impl Ephemeral {
         shared(&self.0, &to.scan)
     }
 
-    /// The output of `denom` to `to` at `position` of `branch`.
+    /// The output of `amount` to `to` at `position` of `branch`.
     pub fn derive(
         &self,
         to: &Address,
-        denom: Msat,
+        amount: Msat,
         branch: Branch,
         position: usize,
     ) -> Result<Derivation, Error> {
         Derivation::derive(
-            denom,
+            amount,
             to.spend,
             to.hold,
             &self.shared(to)?,
@@ -218,17 +219,17 @@ impl ScanKey {
         shared(&self.scan, ephemeral)
     }
 
-    /// The expected output of `denom` at `position` of `branch` under the
+    /// The expected output of `amount` at `position` of `branch` under the
     /// proposal's ephemeral key.
     pub fn derive(
         &self,
         ephemeral: &Point,
-        denom: Msat,
+        amount: Msat,
         branch: Branch,
         position: usize,
     ) -> Result<Derivation, Error> {
         Derivation::derive(
-            denom,
+            amount,
             self.spend,
             self.hold,
             &self.shared(ephemeral)?,
@@ -236,28 +237,33 @@ impl ScanKey {
         )
     }
 
-    /// The outputs of `proposal`, in both branches, derived to this address:
-    /// those whose denomination, blinded point and unlink commitment are
-    /// exactly what this key derives at their position.
-    pub fn receive(&self, proposal: &Proposal) -> Result<Vec<Received>, Error> {
+    /// The outputs of `proposal`, in both branches, derived to this address
+    /// with the `amounts` the payer told it (the commitments hide them):
+    /// those whose commitment under `keyset` is exactly what this key
+    /// derives at their position, one amount tried after another. A payer
+    /// that sends an amount that is not the output's has it not received.
+    pub fn receive(
+        &self,
+        keyset: &Keyset,
+        proposal: &Proposal,
+        amounts: &[Msat],
+    ) -> Result<Vec<Received>, Error> {
         let shared = self.shared(&proposal.ephemeral())?;
-        let refund = proposal.lock().map(|lock| lock.refund()).unwrap_or(&[]);
         let mut received = Vec::new();
-        for (branch, outputs) in [(Branch::Pay, proposal.outputs()), (Branch::Refund, refund)] {
+        for (branch, outputs, _) in proposal.branches() {
             for (position, output) in outputs.iter().enumerate() {
-                let derivation = Derivation::derive(
-                    output.denomination(),
-                    self.spend,
-                    self.hold,
-                    &shared,
-                    index(branch, position)?,
-                )?;
-                if Output::from_derivation(&derivation)? == *output {
-                    received.push(Received {
-                        branch,
-                        position: position as u32,
-                        derivation,
-                    });
+                let index = index(branch, position)?;
+                for amount in amounts {
+                    let derivation =
+                        Derivation::derive(*amount, self.spend, self.hold, &shared, index)?;
+                    if derivation.commitment(keyset) == output.commitment() {
+                        received.push(Received {
+                            branch,
+                            position: position as u32,
+                            derivation,
+                        });
+                        break;
+                    }
                 }
             }
         }

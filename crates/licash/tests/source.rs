@@ -1,17 +1,16 @@
+mod common;
+
+use common::point;
 use k256::Scalar;
-use licash::Msat;
 use licash::{
     authorization::{Authorization, SignedProposal},
-    crypto::{self, Point, Signature},
-    note::Evidence,
-    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
+    crypto::{self, Signature},
+    note::{Derivation, HoldRoot, IssuerKeys, Message, MESSAGE_BYTES},
     source::{self, Certificate, Metadata},
     spend::{ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms, TIMED_TERMS_BYTES},
+    Msat,
 };
 
-fn point(key: u64) -> Point {
-    Point::from_projective(&crypto::generator_mul(&Scalar::from(key)))
-}
 fn derive(index: u32) -> Derivation {
     Derivation::derive(
         Msat::sats(4),
@@ -30,102 +29,104 @@ fn owner(index: u32) -> Scalar {
             .to_scalar()
             .unwrap()
 }
-fn fixture() -> (IssuerKeys, Keyset, Vec<Note>, SignedProposal) {
-    let keys = IssuerKeys::random(2).unwrap();
-    let keyset = keys.keyset().unwrap();
-    let notes: Vec<_> = [1, 0]
-        .into_iter()
-        .map(|i| {
-            let d = derive(i);
-            let proof = keys
-                .prove_blinded(Msat::sats(4), d.blinded().unwrap())
-                .unwrap();
-            Note::from_parts(
-                &keyset,
-                *keyset.id(),
-                d.message().clone(),
-                proof.open_point(&keyset, &d).unwrap(),
-                Evidence::Linked {
-                    dleq: proof.dleq(),
-                    blinding: *d.blinding(),
-                    commit: crypto::dleq_commit(
-                        &Scalar::from(71u64),
-                        &d.blinded().unwrap().to_projective().unwrap(),
-                    ),
-                },
-            )
-            .unwrap()
-        })
-        .collect();
-    let terms = TimedTerms::new(
+fn out(keys: &IssuerKeys, index: u32) -> Output {
+    Output::from_derivation(keys.keyset(), &derive(index)).unwrap()
+}
+fn terms() -> TimedTerms {
+    TimedTerms::new(
         ChainProfile::Core30DefaultRegtest,
         [31; 32],
         1_000,
         3,
         [41; 32],
     )
-    .unwrap();
-    let lock = TimedLock::new(
-        terms,
-        vec![
-            Output::from_derivation(&derive(12)).unwrap(),
-            Output::from_derivation(&derive(13)).unwrap(),
-        ],
-    )
-    .unwrap();
-    let proposal = Proposal::new(
-        &keyset,
-        &notes,
+    .unwrap()
+}
+
+/// A lock of two inputs (identities 1 then 0, so that the body order is not
+/// the sorted one), with its owners' signatures.
+fn fixture() -> (IssuerKeys, SignedProposal) {
+    let keys = IssuerKeys::random();
+    let signed = build(
+        &keys,
+        vec![1, 0],
         point(19),
-        vec![
-            Output::from_derivation(&derive(10)).unwrap(),
-            Output::from_derivation(&derive(11)).unwrap(),
-        ],
-        Some(lock),
+        true,
+        vec![10, 11],
+        vec![12, 13],
+    );
+    (keys, signed)
+}
+
+fn build(
+    keys: &IssuerKeys,
+    inputs: Vec<u32>,
+    eph: licash::crypto::Point,
+    locked: bool,
+    pay: Vec<u32>,
+    refund: Vec<u32>,
+) -> SignedProposal {
+    let lock = locked.then(|| {
+        TimedLock::new(
+            terms(),
+            refund.iter().map(|i| out(keys, *i)).collect(),
+            Msat::ZERO,
+        )
+        .unwrap()
+    });
+    let proposal = Proposal::new(
+        keys.keyset(),
+        inputs
+            .iter()
+            .map(|i| derive(*i).message().clone())
+            .collect(),
+        eph,
+        pay.iter().map(|i| out(keys, *i)).collect(),
+        Msat::ZERO,
+        lock,
     )
     .unwrap();
-    let signed = SignedProposal::sign(
-        &keyset,
-        proposal,
-        &notes,
-        Authorization::Plain,
-        &[owner(1), owner(0)],
-    )
-    .unwrap();
-    (keys, keyset, notes, signed)
+    let owners: Vec<_> = inputs.iter().map(|i| owner(*i)).collect();
+    SignedProposal::sign(keys.keyset(), proposal, Authorization::Plain, &owners).unwrap()
+}
+
+fn sorted_inputs(signed: &SignedProposal) -> Vec<Message> {
+    let mut inputs = signed.proposal().inputs().to_vec();
+    inputs.sort_unstable();
+    inputs
 }
 
 #[test]
 fn public_certificate_roundtrips_and_matches_its_private_authorized_source() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    cert.verify(&keyset).unwrap();
-    cert.verify_source(&keyset, &signed, &notes).unwrap();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    cert.verify(keyset).unwrap();
+    cert.verify_source(keyset, &signed).unwrap();
     let bytes = cert.to_bytes();
-    assert_eq!(Certificate::from_bytes(&keyset, &bytes).unwrap(), cert);
+    assert_eq!(Certificate::from_bytes(keyset, &bytes).unwrap(), cert);
     assert_eq!(cert.metadata().source_id(), signed.proposal().id());
     assert_eq!(cert.metadata().keyset_id(), keyset.id());
     assert_eq!(
         cert.metadata().terms(),
         signed.proposal().lock().unwrap().terms()
     );
-    let mut ys = signed.verify(&keyset, &notes).unwrap();
-    ys.sort_unstable();
-    assert_eq!(cert.metadata().inputs(), ys);
+    let ids = sorted_inputs(&signed);
+    assert_eq!(cert.metadata().inputs(), ids);
     let mut counted = 2u32.to_be_bytes().to_vec();
-    for y in &ys {
-        counted.extend(y.0);
+    for id in &ids {
+        counted.extend(id.to_bytes());
     }
     assert_eq!(
-        source::input_root(&ys).unwrap(),
-        crypto::tagged_hash("licash/source-inputs/v2", &[&counted])
+        source::input_root(&ids).unwrap(),
+        crypto::tagged_hash("licash/source-inputs/v3", &[&counted])
     );
     let message = crypto::tagged_hash(
         "licash/timed-lock-admission/v1",
         &[
             keyset.id(),
             signed.proposal().id().as_bytes(),
-            &source::input_root(&ys).unwrap(),
+            &source::input_root(&ids).unwrap(),
             &cert.metadata().terms().root(),
         ],
     );
@@ -135,11 +136,12 @@ fn public_certificate_roundtrips_and_matches_its_private_authorized_source() {
 }
 
 #[test]
-fn public_metadata_contains_ys_and_terms_not_the_payer_note_openings() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
+fn public_metadata_contains_identities_and_terms_not_the_payer_note_openings() {
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     let metadata = cert.metadata().unsigned_bytes();
-    let expected_len = 32 + 32 + 4 + 2 * 33 + TIMED_TERMS_BYTES;
+    let expected_len = 32 + 32 + 4 + 2 * MESSAGE_BYTES + TIMED_TERMS_BYTES;
     assert_eq!(metadata.len(), expected_len);
     assert_eq!(&metadata[..32], keyset.id());
     assert_eq!(&metadata[32..64], signed.proposal().id().as_bytes());
@@ -148,10 +150,13 @@ fn public_metadata_contains_ys_and_terms_not_the_payer_note_openings() {
         &metadata[metadata.len() - TIMED_TERMS_BYTES..],
         &cert.metadata().terms().to_bytes()
     );
-    for note in &notes {
-        for secret_field in [note.message().owner(), note.message().hold()] {
-            assert!(!metadata.windows(32).any(|window| window == secret_field));
-        }
+    // No blinding, no amount of the notes it spends.
+    for i in [0, 1] {
+        let d = derive(i);
+        assert!(!metadata.windows(32).any(|w| w == d.blinding().0));
+        assert!(!metadata
+            .windows(8)
+            .any(|w| w == d.opening().v.to_be_bytes()));
     }
     assert!(!metadata
         .windows(64)
@@ -160,11 +165,12 @@ fn public_metadata_contains_ys_and_terms_not_the_payer_note_openings() {
 
 #[test]
 fn certificate_rejects_changed_source_input_root_terms_issuer_and_keyset() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     let m = cert.metadata();
-    let other = IssuerKeys::random(2).unwrap().keyset().unwrap();
-    assert!(cert.verify(&other).is_err());
+    let other = IssuerKeys::random();
+    assert!(cert.verify(other.keyset()).is_err());
     for field in 0..8 {
         let mut inputs = m.inputs().to_vec();
         let mut terms = m.terms().to_bytes();
@@ -173,7 +179,7 @@ fn certificate_rejects_changed_source_input_root_terms_issuer_and_keyset() {
         match field {
             0 => source = ProposalId::from_bytes([43; 32]),
             1 => {
-                inputs[0] = point(47);
+                inputs[0] = derive(47).message().clone();
                 inputs.sort_unstable();
             }
             2 => terms[0] = 0,
@@ -191,21 +197,21 @@ fn certificate_rejects_changed_source_input_root_terms_issuer_and_keyset() {
         )
         .unwrap();
         assert!(
-            Certificate::from_parts(&keyset, changed, cert.signature()).is_err(),
+            Certificate::from_parts(keyset, changed, cert.signature()).is_err(),
             "field {field}"
         );
     }
-    assert!(Certificate::from_parts(&keyset, m.clone(), Signature([0; 64])).is_err());
+    assert!(Certificate::from_parts(keyset, m.clone(), Signature([0; 64])).is_err());
 }
 
 #[test]
-fn canonical_input_sets_are_nonempty_strictly_sorted_and_nonidentity() {
-    let (_, keyset, _, signed) = fixture();
+fn canonical_input_sets_are_nonempty_strictly_sorted() {
+    let (keys, signed) = fixture();
     let terms = signed.proposal().lock().unwrap().terms();
-    let mut inputs = vec![point(17), point(19)];
+    let mut inputs = vec![derive(0).message().clone(), derive(1).message().clone()];
     inputs.sort_unstable();
     assert!(Metadata::new(
-        *keyset.id(),
+        *keys.id(),
         signed.proposal().id(),
         inputs.clone(),
         terms.clone()
@@ -213,24 +219,23 @@ fn canonical_input_sets_are_nonempty_strictly_sorted_and_nonidentity() {
     .is_ok());
     for bad in [
         vec![],
-        vec![Point([0; 33])],
-        vec![Point([0xff; 33])],
-        vec![inputs[0], inputs[0]],
-        vec![inputs[1], inputs[0]],
+        vec![inputs[0].clone(), inputs[0].clone()],
+        vec![inputs[1].clone(), inputs[0].clone()],
     ] {
-        assert!(Metadata::new(*keyset.id(), signed.proposal().id(), bad, terms.clone()).is_err());
+        assert!(Metadata::new(*keys.id(), signed.proposal().id(), bad, terms.clone()).is_err());
     }
 }
 
 #[test]
 fn strict_certificate_framing_has_no_count_fallback() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     let body = cert.to_bytes();
     for n in 0..body.len() {
-        assert!(Certificate::from_bytes(&keyset, &body[..n]).is_err());
+        assert!(Certificate::from_bytes(keyset, &body[..n]).is_err());
     }
-    let tag_len = b"LICASH-SRC\x02".len();
+    let tag_len = b"LICASH-SRC\x03".len();
     for field in 0..8 {
         let mut changed = body.clone();
         let start = tag_len + 68;
@@ -239,95 +244,71 @@ fn strict_certificate_framing_has_no_count_fallback() {
             1 => changed.push(0),
             2 => changed[tag_len + 64..start].copy_from_slice(&u32::MAX.to_be_bytes()),
             3 => changed[tag_len + 64..start].fill(0),
-            4 => changed[start..start + 33].fill(0),
+            4 => changed[start..start + 64].fill(0xff),
             5 => {
-                let first = changed[start..start + 33].to_vec();
-                changed[start + 33..start + 66].copy_from_slice(&first);
+                let first = changed[start..start + 64].to_vec();
+                changed[start + 64..start + 128].copy_from_slice(&first);
             }
-            6 => changed[start + 66] = 2,
-            _ => changed[start + 66 + 37..start + 66 + 41].fill(0),
+            6 => changed[start + 128] = 2,
+            _ => changed[start + 128 + 37..start + 128 + 41].fill(0),
         }
-        assert!(Certificate::from_bytes(&keyset, &changed).is_err());
+        assert!(
+            Certificate::from_bytes(keyset, &changed).is_err(),
+            "{field}"
+        );
     }
 }
 
 #[test]
 fn public_attestation_does_not_replace_matching_the_actual_private_source() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    let p = signed.proposal();
-    let changed = Proposal::new(
-        &keyset,
-        &notes,
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    let other_source = build(
+        &keys,
+        vec![1, 0],
         point(53),
-        p.outputs().to_vec(),
-        p.lock().cloned(),
-    )
-    .unwrap();
-    let other_source = SignedProposal::sign(
-        &keyset,
-        changed,
-        &notes,
-        Authorization::Plain,
-        &[owner(1), owner(0)],
-    )
-    .unwrap();
-    cert.verify(&keyset).unwrap();
-    assert!(cert.verify_source(&keyset, &other_source, &notes).is_err());
-    assert!(cert.verify_source(&keyset, &signed, &notes[..1]).is_err());
-    let plain = Proposal::new(&keyset, &notes, point(19), p.outputs().to_vec(), None).unwrap();
-    let plain = SignedProposal::sign(
-        &keyset,
-        plain,
-        &notes,
-        Authorization::Plain,
-        &[owner(1), owner(0)],
-    )
-    .unwrap();
-    assert!(Certificate::attest(&keys, &plain, &notes).is_err());
-    assert!(Certificate::attest(&IssuerKeys::random(2).unwrap(), &signed, &notes).is_err());
+        true,
+        vec![10, 11],
+        vec![12, 13],
+    );
+    cert.verify(keyset).unwrap();
+    assert!(cert.verify_source(keyset, &other_source).is_err());
+    let plain = build(&keys, vec![1, 0], point(19), false, vec![10, 11], vec![]);
+    assert!(Certificate::attest(&keys, &plain).is_err());
+    assert!(Certificate::attest(&IssuerKeys::random(), &signed).is_err());
 }
 
 #[test]
 fn unsigned_source_set_roots_are_counted_order_independent_and_deduplicate_sources() {
-    let (keys, keyset, notes, signed) = fixture();
-    let a = Certificate::attest(&keys, &signed, &notes).unwrap();
-    let p = signed.proposal();
-    let changed = Proposal::new(
-        &keyset,
-        &notes,
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let a = Certificate::attest(&keys, &signed).unwrap();
+    let changed = build(
+        &keys,
+        vec![1, 0],
         point(59),
-        p.outputs().to_vec(),
-        p.lock().cloned(),
-    )
-    .unwrap();
-    let changed = SignedProposal::sign(
-        &keyset,
-        changed,
-        &notes,
-        Authorization::Plain,
-        &[owner(1), owner(0)],
-    )
-    .unwrap();
-    let b = Certificate::attest(&keys, &changed, &notes).unwrap();
-    let ab = source::metadata_root(&keyset, &[a.clone(), b.clone()]).unwrap();
+        true,
+        vec![10, 11],
+        vec![12, 13],
+    );
+    let b = Certificate::attest(&keys, &changed).unwrap();
+    let ab = source::metadata_root(keyset, &[a.clone(), b.clone()]).unwrap();
     assert_eq!(
-        source::metadata_root(&keyset, &[b.clone(), a.clone(), a.clone()]).unwrap(),
+        source::metadata_root(keyset, &[b.clone(), a.clone(), a.clone()]).unwrap(),
         ab
     );
-    assert_ne!(source::metadata_root(&keyset, &[a]).unwrap(), ab);
+    assert_ne!(source::metadata_root(keyset, &[a]).unwrap(), ab);
     assert_eq!(
-        source::metadata_root(&keyset, &[]).unwrap(),
+        source::metadata_root(keyset, &[]).unwrap(),
         crypto::tagged_hash("licash/claim-sources/v2", &[&0u32.to_be_bytes()])
     );
-    assert!(
-        source::metadata_root(&IssuerKeys::random(2).unwrap().keyset().unwrap(), &[b]).is_err()
-    );
+    assert!(source::metadata_root(IssuerKeys::random().keyset(), &[b]).is_err());
 }
 
 #[test]
 fn public_timed_term_codec_preserves_existing_proposal_commitment_bytes() {
-    let (_, _, _, signed) = fixture();
+    let (_, signed) = fixture();
     let terms = signed.proposal().lock().unwrap().terms();
     let mut old_encoding = vec![1u8];
     old_encoding.extend([31; 32]);
@@ -349,56 +330,26 @@ fn public_timed_term_codec_preserves_existing_proposal_commitment_bytes() {
 }
 
 #[test]
-fn receipt_body_and_owner_signatures_authenticate_without_payer_note_evidence() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
+fn receipt_body_and_owner_signatures_authenticate_without_any_payer_note() {
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     let body = signed.proposal().commitment_bytes();
     let signatures = signed.signatures().to_vec();
-    drop(notes);
     drop(signed);
     let received = Proposal::from_commitment_bytes(&body).unwrap();
-    let authenticated: Result<(), licash::Error> =
-        cert.authenticate_source(&keyset, &received, &signatures);
-    authenticated.unwrap();
-    // This path yields neither a Note nor a partly verified SignedProposal.
-    assert!(received.verify(&keyset, &[]).is_err());
-    assert!(
-        SignedProposal::from_parts(&keyset, received, &[], Authorization::Plain, signatures)
-            .is_err()
-    );
-}
-
-#[test]
-fn certified_authentication_keeps_every_strict_missing_note_check() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    cert.authenticate_source(&keyset, signed.proposal(), signed.signatures())
+    cert.authenticate_source(keyset, &received, &signatures)
         .unwrap();
-    assert!(signed.verify(&keyset, &[]).is_err());
-    assert!(cert.verify_source(&keyset, &signed, &[]).is_err());
-    assert!(Certificate::attest(&keys, &signed, &[]).is_err());
-    assert!(SignedProposal::from_parts(
-        &keyset,
-        signed.proposal().clone(),
-        &[],
-        Authorization::Plain,
-        signed.signatures().to_vec()
-    )
-    .is_err());
-    assert!(Proposal::new(
-        &keyset,
-        &[],
-        signed.proposal().ephemeral(),
-        signed.proposal().outputs().to_vec(),
-        signed.proposal().lock().cloned()
-    )
-    .is_err());
+    // The same body and signatures are the signed proposal itself: a
+    // certified source needs no note of the payer's at all.
+    SignedProposal::from_parts(keyset, received, Authorization::Plain, signatures).unwrap();
 }
 
 #[test]
 fn receipt_authentication_requires_all_owner_signatures_in_body_order() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     for signatures in [
         vec![],
         vec![signed.signatures()[0]],
@@ -407,45 +358,56 @@ fn receipt_authentication_requires_all_owner_signatures_in_body_order() {
         vec![Signature([0; 64]), signed.signatures()[1]],
     ] {
         assert!(cert
-            .authenticate_source(&keyset, signed.proposal(), &signatures)
+            .authenticate_source(keyset, signed.proposal(), &signatures)
             .is_err());
     }
 }
 
 #[test]
 fn a_valid_certificate_cannot_authenticate_a_different_authorized_source() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    let p = signed.proposal();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
     for field in 0..5 {
-        let mut eph = p.ephemeral();
-        let mut inputs = notes.clone();
-        let mut owners = vec![owner(1), owner(0)];
-        let mut outputs = p.outputs().to_vec();
-        let mut terms = p.lock().unwrap().terms().to_bytes();
-        let mut refunds = p.lock().unwrap().refund().to_vec();
+        let (mut eph, mut inputs) = (point(19), vec![1, 0]);
+        let (mut pay, mut refund) = (vec![10, 11], vec![12, 13]);
+        let mut expiry = 1_000;
         match field {
             0 => eph = point(53),
-            1 => {
-                inputs.reverse();
-                owners.reverse();
-            }
-            2 => outputs.reverse(),
-            3 => terms[36] ^= 1, // expiry, preserving a valid timed source
-            _ => refunds.reverse(),
+            1 => inputs.reverse(),
+            2 => pay.reverse(),
+            3 => expiry += 1,
+            _ => refund.reverse(),
         }
-        let proposal = Proposal::new(
-            &keyset,
-            &inputs,
-            eph,
-            outputs,
-            Some(TimedLock::new(TimedTerms::from_bytes(&terms).unwrap(), refunds).unwrap()),
+        let lock = TimedLock::new(
+            TimedTerms::new(
+                ChainProfile::Core30DefaultRegtest,
+                [31; 32],
+                expiry,
+                3,
+                [41; 32],
+            )
+            .unwrap(),
+            refund.iter().map(|i| out(&keys, *i)).collect(),
+            Msat::ZERO,
         )
         .unwrap();
-        let other = SignedProposal::sign(&keyset, proposal, &inputs, Authorization::Plain, &owners)
-            .unwrap();
+        let proposal = Proposal::new(
+            keyset,
+            inputs
+                .iter()
+                .map(|i| derive(*i).message().clone())
+                .collect(),
+            eph,
+            pay.iter().map(|i| out(&keys, *i)).collect(),
+            Msat::ZERO,
+            Some(lock),
+        )
+        .unwrap();
+        let owners: Vec<_> = inputs.iter().map(|i| owner(*i)).collect();
+        let other = SignedProposal::sign(keyset, proposal, Authorization::Plain, &owners).unwrap();
         assert_eq!(
-            cert.authenticate_source(&keyset, other.proposal(), other.signatures())
+            cert.authenticate_source(keyset, other.proposal(), other.signatures())
                 .unwrap_err(),
             licash::Error::Protocol("source certificate authorized-body mismatch".into()),
             "field {field}"
@@ -454,72 +416,33 @@ fn a_valid_certificate_cannot_authenticate_a_different_authorized_source() {
 }
 
 #[test]
-fn receipt_authentication_rechecks_the_expected_keyset_and_each_declared_denomination() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    let other = IssuerKeys::random(2).unwrap().keyset().unwrap();
+fn receipt_authentication_rechecks_the_expected_keyset() {
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    let other = IssuerKeys::random();
     assert!(cert
-        .authenticate_source(&other, signed.proposal(), signed.signatures())
+        .authenticate_source(other.keyset(), signed.proposal(), signed.signatures())
         .is_err());
     let mut bytes = signed.proposal().commitment_bytes();
-    let keyset_at = b"LICASH-SP\x02".len();
+    let keyset_at = b"LICASH-SP\x03".len();
     bytes[keyset_at..keyset_at + 32].copy_from_slice(other.id());
     let wrong_context = Proposal::from_commitment_bytes(&bytes).unwrap();
     assert_eq!(
-        cert.authenticate_source(&keyset, &wrong_context, signed.signatures())
+        cert.authenticate_source(keyset, &wrong_context, signed.signatures())
             .unwrap_err(),
-        licash::Error::Protocol("proposal input witness context".into())
+        licash::Error::Protocol("proposal keyset".into())
     );
-
-    // Keep each branch's total at eight while declaring unsupported seven
-    // and supported one. These context-free bodies must fail before signatures.
-    let input_at = keyset_at + 32 + 33 + 4;
-    let pay_at = input_at + 2 * licash::note::MESSAGE_BYTES + 4;
-    let refund_at = pay_at + 2 * (8 + 33 + 32) + 1 + TIMED_TERMS_BYTES + 4;
-    for (at, width) in [
-        (input_at, licash::note::MESSAGE_BYTES),
-        (pay_at, 8 + 33 + 32),
-        (refund_at, 8 + 33 + 32),
-    ] {
-        let mut bytes = signed.proposal().commitment_bytes();
-        let amount_at = if at == input_at {
-            at + b"licash/note/v4".len()
-        } else {
-            at
-        };
-        bytes[amount_at..amount_at + 8].copy_from_slice(&7_000u64.to_be_bytes());
-        bytes[amount_at + width..amount_at + width + 8].copy_from_slice(&1_000u64.to_be_bytes());
-        let unsupported = Proposal::from_commitment_bytes(&bytes).unwrap();
-        assert_eq!(
-            cert.authenticate_source(&keyset, &unsupported, signed.signatures())
-                .unwrap_err(),
-            licash::Error::UnknownDenomination(Msat::sats(7))
-        );
-    }
 }
 
 #[test]
 fn receipt_authentication_cannot_turn_an_untimed_source_into_timed_admission() {
-    let (keys, keyset, notes, signed) = fixture();
-    let cert = Certificate::attest(&keys, &signed, &notes).unwrap();
-    let plain = Proposal::new(
-        &keyset,
-        &notes,
-        point(19),
-        signed.proposal().outputs().to_vec(),
-        None,
-    )
-    .unwrap();
-    let plain = SignedProposal::sign(
-        &keyset,
-        plain,
-        &notes,
-        Authorization::Plain,
-        &[owner(1), owner(0)],
-    )
-    .unwrap();
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    let plain = build(&keys, vec![1, 0], point(19), false, vec![10, 11], vec![]);
     assert_eq!(
-        cert.authenticate_source(&keyset, plain.proposal(), plain.signatures())
+        cert.authenticate_source(keyset, plain.proposal(), plain.signatures())
             .unwrap_err(),
         licash::Error::Protocol("timed certificate needs a timed source".into())
     );

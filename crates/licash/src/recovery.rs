@@ -19,10 +19,10 @@ use crate::{
     base::{Base, GraphTerms},
     chain::{Activation, ActivationRef, Chain, Checkpoint, Inclusion},
     claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim, MAX_ITEMS},
-    crypto::{self, Point, ScalarBytes, Signature},
+    crypto::{self, ScalarBytes, Signature},
     disclosure::{Disclosures, SLOTS},
     hold::{self, Envelope, Record},
-    note::{Keyset, Message, Note, PUBLIC_FIELDS_BYTES},
+    note::{Keyset, Message, Note, MESSAGE_BYTES},
     request::Request,
     source::Certificate,
     spend::{
@@ -66,7 +66,7 @@ pub const CHAINED_FROM: u32 = 11;
 pub const OWN_CLAIMS_FROM: u32 = 12;
 
 /// The first graph id whose notes are of the note format v3, the issuance
-/// proof's challenge hashing its base ([`crate::crypto::dleq_prove`]), and
+/// proof's challenge hashing its base, and
 /// otherwise judged as [`OWN_CLAIMS_FROM`]'s. It names the change rather
 /// than selecting a rule: the Base of an earlier graph embeds a keyset of
 /// the format before, which this code no longer reads.
@@ -301,12 +301,8 @@ impl Publication {
         hold_keys: &[(Message, ScalarBytes)],
         limit: usize,
     ) -> Result<Self, Error> {
-        let mut entries = Vec::with_capacity(hold_keys.len());
-        for (message, key) in hold_keys {
-            entries.push((message.identifier()?, message.clone(), *key));
-        }
-        entries.sort_by_key(|(y, _, _)| *y);
-        let entries: Vec<_> = entries.into_iter().map(|(_, m, k)| (m, k)).collect();
+        let mut entries: Vec<_> = hold_keys.to_vec();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
         let envelope = Envelope::sign(claim.hold_context(), &entries, limit)?;
         envelope.verify(&claim.hold_context(), claim.hold_root(), limit)?;
         Ok(Self { claim, envelope })
@@ -335,25 +331,24 @@ impl Publication {
         bytes.extend(claim.amount().to_be_bytes());
         put_count(&mut bytes, parts.items.len());
         for item in &parts.items {
+            bytes.push(match item {
+                Item::Settled { .. } => 0,
+                Item::Pending { .. } => 1,
+                Item::Funded { .. } => 2,
+            });
+            item.put_opening(&mut bytes);
             match item {
-                Item::Settled(message) => {
-                    bytes.push(0);
-                    bytes.extend(message.public_fields());
-                }
+                Item::Settled { .. } => {}
                 Item::Pending {
-                    message,
                     source,
                     branch,
                     index,
-                    blinding,
                     preimage,
+                    ..
                 } => {
-                    bytes.push(1);
-                    bytes.extend(message.public_fields());
                     bytes.extend(source.as_bytes());
                     bytes.push(u8::from(*branch == Branch::Refund));
                     bytes.extend(index.to_be_bytes());
-                    bytes.extend(blinding.0);
                     match preimage {
                         None => bytes.push(0),
                         Some(z) => {
@@ -362,16 +357,7 @@ impl Publication {
                         }
                     }
                 }
-                Item::Funded {
-                    message,
-                    index,
-                    blinding,
-                } => {
-                    bytes.push(2);
-                    bytes.extend(message.public_fields());
-                    bytes.extend(index.to_be_bytes());
-                    bytes.extend(blinding.0);
-                }
+                Item::Funded { index, .. } => bytes.extend(index.to_be_bytes()),
             }
         }
         put_count(&mut bytes, parts.sources.len());
@@ -382,7 +368,7 @@ impl Publication {
                     bytes.extend(id.as_bytes());
                     put_count(&mut bytes, inputs.len());
                     for input in inputs {
-                        bytes.extend(input.0);
+                        bytes.extend(input.to_bytes());
                     }
                     if let Source::OwnInputs { terms, .. } = source {
                         bytes.extend(terms.to_bytes());
@@ -405,7 +391,7 @@ impl Publication {
         put_count(&mut bytes, records.len());
         for record in records {
             match format.compact() {
-                false => bytes.extend(record.message.public_fields()),
+                false => bytes.extend(record.message.to_bytes()),
                 // An item's own record is its index: the item names the
                 // message, and it is the first and only one that does.
                 true => match parts
@@ -419,7 +405,7 @@ impl Publication {
                     }
                     None => {
                         bytes.push(1);
-                        bytes.extend(record.message.public_fields());
+                        bytes.extend(record.message.to_bytes());
                     }
                 },
             }
@@ -472,9 +458,15 @@ impl Publication {
         let mut items = Vec::new();
         for _ in 0..r.count(MAX_ITEMS)? {
             let tag = r.byte()?;
-            let message = Message::from_public_fields(r.take(PUBLIC_FIELDS_BYTES)?)?;
+            let message = Message::from_bytes(r.take(MESSAGE_BYTES)?)?;
+            let amount = Msat::from_msat(u64::from_be_bytes(r.array()?));
+            let blinding = ScalarBytes(r.array()?);
             items.push(match tag {
-                0 => Item::Settled(message),
+                0 => Item::Settled {
+                    message,
+                    amount,
+                    blinding,
+                },
                 1 => {
                     let source = ProposalId::from_bytes(r.array()?);
                     let branch = match r.byte()? {
@@ -483,7 +475,6 @@ impl Publication {
                         _ => return Err(bad("native publication branch")),
                     };
                     let index = r.u32()?;
-                    let blinding = ScalarBytes(r.array()?);
                     let preimage = match r.byte()? {
                         0 => None,
                         1 => Some(r.array()?),
@@ -491,17 +482,19 @@ impl Publication {
                     };
                     Item::Pending {
                         message,
+                        amount,
+                        blinding,
                         source,
                         branch,
                         index,
-                        blinding,
                         preimage,
                     }
                 }
                 2 => Item::Funded {
                     message,
+                    amount,
+                    blinding,
                     index: r.u32()?,
-                    blinding: ScalarBytes(r.array()?),
                 },
                 _ => return Err(bad("native publication item tag")),
             });
@@ -514,7 +507,7 @@ impl Publication {
                     let id = ProposalId::from_bytes(r.array()?);
                     let mut inputs = Vec::new();
                     for _ in 0..r.count(limit)? {
-                        inputs.push(Point(r.array()?));
+                        inputs.push(Message::from_bytes(r.take(MESSAGE_BYTES)?)?);
                     }
                     if tag == 0 {
                         Source::Plain { id, inputs }
@@ -560,7 +553,7 @@ impl Publication {
                         .message()
                         .clone()
                 }
-                false => Message::from_public_fields(r.take(PUBLIC_FIELDS_BYTES)?)?,
+                false => Message::from_bytes(r.take(MESSAGE_BYTES)?)?,
             };
             records.push(Record {
                 message,
@@ -666,8 +659,11 @@ impl Held {
 }
 
 /// Holder's private evidence for one source: the complete owner-signed body.
-/// Plain/OwnInputs need input issuance evidence; certified (Admitted) sources
-/// use the issuer's admission signature instead of payer note evidence.
+/// A lock of her own notes (`OwnInputs`) needs its inputs' issued notes, in
+/// body order, which value what its outputs give back (`caps`); a Plain
+/// source's inputs are items of the claim, and certified (Admitted) sources
+/// use the issuer's admission signature instead of payer notes. For every
+/// other source `notes` is empty.
 #[derive(Clone)]
 pub enum SourceWitness {
     Signed {
@@ -700,14 +696,32 @@ impl SourceWitness {
                 },
             ) => cert.authenticate_source(keyset, proposal, signatures),
             (Source::Admitted(cert), Self::Signed { signed, notes }) => {
-                cert.verify_source(keyset, signed, notes)
+                if !notes.is_empty() {
+                    return Err(bad("notes of a certified source"));
+                }
+                cert.verify_source(keyset, signed)
             }
             (Source::Plain { .. } | Source::OwnInputs { .. }, Self::Signed { signed, notes }) => {
-                // Verified as the filing was decoded, its notes with it.
-                let mut inputs = signed.inputs_of(keyset, notes)?;
+                // The spend's inputs, which the owners signed for.
+                signed.verify(keyset)?;
+                let mut inputs = signed.proposal().inputs().to_vec();
                 inputs.sort_unstable();
                 if inputs != source.inputs() || lock_terms != source.terms() {
                     return Err(bad("source body differs from claimed metadata"));
+                }
+                // Of a lock of her own notes, each input's issued note, in
+                // body order (verified as the filing was decoded), so that
+                // what the lock's outputs may give back is what she put in.
+                let own = matches!(source, Source::OwnInputs { .. });
+                if !own && !notes.is_empty()
+                    || own
+                        && (notes.len() != signed.proposal().inputs().len()
+                            || notes
+                                .iter()
+                                .zip(signed.proposal().inputs())
+                                .any(|(note, input)| note.message() != input))
+                {
+                    return Err(bad("source input notes"));
                 }
                 Ok(())
             }
@@ -716,12 +730,9 @@ impl SourceWitness {
     }
 }
 
-fn opens(
-    output: &crate::spend::Output,
-    message: &Message,
-    blinding: &ScalarBytes,
-) -> Result<bool, Error> {
-    output.opened_by(message, blinding)
+/// Whether `item` opens `output`: its commitment is the output's.
+fn opens(keyset: &Keyset, output: &crate::spend::Output, item: &Item) -> Result<bool, Error> {
+    Ok(output.opened_by(keyset, &item.opening()?))
 }
 
 /// The Hub's evidence against a claim. Each evidence must void at least one
@@ -736,7 +747,6 @@ pub enum Evidence {
     /// retiring the payer's inputs releases the payee's outputs.
     Spend {
         signed: SignedProposal,
-        notes: Vec<Note>,
         unlock: Option<Unlock>,
     },
     /// A Q key that authorized this claim authorized a different claim too. It
@@ -788,7 +798,7 @@ fn signed_by(
     body: &[u8],
     signers: &[(u32, Signature)],
     grant: Option<&(GrantHead, Unlock)>,
-) -> Result<(ProposalId, BTreeSet<Point>), Error> {
+) -> Result<(ProposalId, BTreeSet<Message>), Error> {
     let id = body_id(body);
     let digest = match grant {
         None => plain_digest(&id),
@@ -807,7 +817,7 @@ fn signed_by(
     for (index, sig) in signers {
         let input = body_input(keyset.id(), body, *index)?;
         crypto::schnorr_verify(input.owner(), &digest, sig)?;
-        spent.insert(input.identifier()?);
+        spent.insert(input);
     }
     Ok((id, spent))
 }
@@ -824,28 +834,18 @@ fn signed_by(
 /// What it cites so costs the statement what the claim names, whatever the
 /// spend took and made: it decides on it exactly as on the spend whole.
 pub fn cite(claim: &UnsignedClaim, evidence: Evidence) -> Result<Evidence, Error> {
-    let Evidence::Spend {
-        signed,
-        notes: _,
-        unlock,
-    } = evidence
-    else {
+    let Evidence::Spend { signed, unlock } = evidence else {
         return Ok(evidence);
     };
     let parts = claim.parts();
-    let mut items = BTreeSet::new();
-    for item in &parts.items {
-        items.insert(item.message().identifier()?);
-    }
+    let items: BTreeSet<_> = parts.items.iter().map(Item::message).collect();
     let proposal = signed.proposal();
     let id = proposal.id();
-    let inputs = (proposal.inputs().iter())
-        .map(Message::identifier)
-        .collect::<Result<Vec<_>, _>>()?;
+    let inputs = proposal.inputs();
     let whole = (parts.sources.iter())
         .any(|s| matches!(s, Source::Plain { id: source, .. } if *source == id));
     let mut relied: BTreeSet<usize> = (0..inputs.len())
-        .filter(|&i| whole || items.contains(&inputs[i]))
+        .filter(|&i| whole || items.contains(&&inputs[i]))
         .collect();
     for source in parts.sources.iter().filter(|s| s.id() != id) {
         let shared = |i: &usize| source.inputs().contains(&inputs[*i]);
@@ -898,16 +898,8 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
     put_count(&mut bytes, evidence.len());
     for e in evidence {
         match e {
-            Evidence::Spend {
-                signed,
-                notes,
-                unlock,
-            } => {
+            Evidence::Spend { signed, unlock } => {
                 bytes.push(0);
-                put_count(&mut bytes, notes.len());
-                for note in notes {
-                    put_blob(&mut bytes, &note.to_bytes());
-                }
                 put_blob(&mut bytes, &signed.to_bytes());
                 match unlock {
                     None => bytes.push(0),
@@ -958,40 +950,28 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
     bytes
 }
 
-/// Strict canonical decoding of [`evidence_to_bytes`]: every note verified
-/// under `keyset`, every signed spend against its notes; of a spend cited
+/// Strict canonical decoding of [`evidence_to_bytes`]: every signed spend
+/// verified under `keyset` (its owners' signatures); of a spend cited
 /// by its signatures ([`Evidence::Signed`]) nothing is, here. Whether the
 /// evidence verifies and voids anything is [`owed`]'s to decide.
-pub fn evidence_from_bytes(
-    keyset: &Keyset,
-    limit: usize,
-    bytes: &[u8],
-) -> Result<Vec<Evidence>, Error> {
+pub fn evidence_from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Vec<Evidence>, Error> {
     let mut r = Reader(bytes);
     let mut evidence = Vec::new();
     for _ in 0..r.count(MAX_EVIDENCE)? {
         evidence.push(match r.byte()? {
             0 => {
-                // Verified once, as the spend's inputs it is read with.
-                let notes = (0..r.count(limit)?)
-                    .map(|_| Note::from_bytes_unverified(r.blob()?))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let signed = SignedProposal::from_bytes(keyset, &notes, r.blob()?)?;
+                let signed = SignedProposal::from_bytes(keyset, r.blob()?)?;
                 let unlock = match r.byte()? {
                     0 => None,
                     1 => Some(r.array()?),
                     _ => return Err(bad("evidence unlock tag")),
                 };
-                Evidence::Spend {
-                    signed,
-                    notes,
-                    unlock,
-                }
+                Evidence::Spend { signed, unlock }
             }
             1 => Evidence::SecondClaim {
                 context: hold::Context::from_bytes(&r.array()?),
                 record: Record {
-                    message: Message::from_bytes(r.take(crate::note::MESSAGE_BYTES)?)?,
+                    message: Message::from_bytes(r.take(MESSAGE_BYTES)?)?,
                     sig: Signature(r.array()?),
                 },
             },
@@ -1046,7 +1026,6 @@ pub fn disclosures(evidence: &[Evidence]) -> Result<Disclosures, Error> {
             Evidence::Spend {
                 signed,
                 unlock: Some(unlock),
-                ..
             } => (signed.proposal().id(), *unlock),
             Evidence::Signed {
                 body,
@@ -1082,10 +1061,12 @@ pub fn disclosures(evidence: &[Evidence]) -> Result<Disclosures, Error> {
 fn spent_by(
     keyset: &Keyset,
     signed: &SignedProposal,
-    notes: &[Note],
     unlock: Option<&Unlock>,
-) -> Result<BTreeSet<Point>, Error> {
-    let spent = signed.inputs_of(keyset, notes)?.into_iter().collect();
+) -> Result<BTreeSet<Message>, Error> {
+    let spent = signed.proposal().inputs().iter().cloned().collect();
+    if signed.proposal().keyset_id() != keyset.id() {
+        return Err(bad("a spend of another keyset"));
+    }
     match (signed.authorization(), unlock) {
         (Authorization::Plain, None) => {}
         (Authorization::Granted(grant), Some(unlock)) => grant.verify_unlock(keyset, unlock)?,
@@ -1115,18 +1096,16 @@ fn verify_second_claim(context: &hold::Context, record: &Record) -> Result<(), E
 /// and only on evidence it checked itself.
 pub fn voids_note(keyset: &Keyset, note: &Message, evidence: &Evidence) -> Result<bool, Error> {
     match evidence {
-        Evidence::Spend {
-            signed,
-            notes,
-            unlock,
-        } => Ok(spent_by(keyset, signed, notes, unlock.as_ref())?.contains(&note.identifier()?)),
+        Evidence::Spend { signed, unlock } => {
+            Ok(spent_by(keyset, signed, unlock.as_ref())?.contains(note))
+        }
         Evidence::Signed {
             body,
             signers,
             grant,
         } => Ok(signed_by(keyset, body, signers, grant.as_ref())?
             .1
-            .contains(&note.identifier()?)),
+            .contains(note)),
         Evidence::SecondClaim { context, record } => {
             verify_second_claim(context, record)?;
             Ok(&record.message == note)
@@ -1161,13 +1140,9 @@ fn void(
         match e {
             Evidence::Spend { .. } | Evidence::Signed { .. } => {
                 let (id, spent) = match e {
-                    Evidence::Spend {
-                        signed,
-                        notes,
-                        unlock,
-                    } => (
+                    Evidence::Spend { signed, unlock } => (
                         signed.proposal().id(),
-                        spent_by(keyset, signed, notes, unlock.as_ref())?,
+                        spent_by(keyset, signed, unlock.as_ref())?,
                     ),
                     Evidence::Signed {
                         body,
@@ -1185,14 +1160,14 @@ fn void(
                 }
                 executed.insert(id);
                 for (i, item) in items.iter().enumerate() {
-                    let own = spent.contains(&item.message().identifier()?);
+                    let own = spent.contains(item.message());
                     let shared = match item {
                         Item::Pending { source, branch, .. } => {
                             *source != id
                                 && !immune(source, branch)
                                 && sources[source].inputs().iter().any(|y| spent.contains(y))
                         }
-                        Item::Settled(_) | Item::Funded { .. } => false,
+                        Item::Settled { .. } | Item::Funded { .. } => false,
                     };
                     if own || shared {
                         mask |= 1 << i;
@@ -1209,14 +1184,13 @@ fn void(
                     return Err(bad("a claim of the same contract voids nothing"));
                 }
                 verify_second_claim(context, record)?;
-                let claimed = record.message.identifier()?;
                 for (i, item) in items.iter().enumerate() {
                     let locked = match item {
                         Item::Pending { source, .. } => matches!(
                             &sources[source],
-                            Source::OwnInputs { inputs, .. } if inputs.contains(&claimed)
+                            Source::OwnInputs { inputs, .. } if inputs.contains(&record.message)
                         ),
-                        Item::Settled(_) | Item::Funded { .. } => false,
+                        Item::Settled { .. } | Item::Funded { .. } => false,
                     };
                     if locked || item.message() == &record.message {
                         mask |= 1 << i;
@@ -1249,6 +1223,48 @@ fn void(
     Ok((mask, executed))
 }
 
+/// What an uncertified source's outputs may give back, per branch: the
+/// values of the source's inputs that the claim shows, less the branch's
+/// fee. The statement no longer sees a spend's amounts, so without this a
+/// lock of her own notes the Hub never saw, or a Plain fallback, could
+/// commit its outputs to more than its inputs held. A Plain source's inputs
+/// are items of the claim (those valid, whatever else voids them: the spend
+/// that takes them is what values the fallbacks); a lock of her own notes
+/// has its inputs' issued notes in its witness ([`SourceWitness`]), verified
+/// as the filing is. A certified source rests on the issuer's signature
+/// instead, and has no cap.
+fn caps(filing: &Filing, invalid: u32) -> BTreeMap<(ProposalId, Branch), u128> {
+    let claim = filing.publication.claim();
+    let items = &claim.parts().items;
+    let mut caps = BTreeMap::new();
+    for (source, witness) in claim.parts().sources.iter().zip(&filing.witness.sources) {
+        let held: u128 = match (source, witness) {
+            (Source::Plain { inputs, .. }, _) => items
+                .iter()
+                .enumerate()
+                .filter(|(i, item)| {
+                    invalid & (1 << i) == 0
+                        && matches!(item, Item::Settled { .. })
+                        && inputs.contains(item.message())
+                })
+                .map(|(_, item)| u128::from(item.amount().msat()))
+                .sum(),
+            (Source::OwnInputs { .. }, SourceWitness::Signed { notes, .. }) => notes
+                .iter()
+                .map(|note| u128::from(note.amount().msat()))
+                .sum(),
+            _ => continue,
+        };
+        for (branch, _, fee) in witness.proposal().branches() {
+            caps.insert(
+                (source.id(), branch),
+                held.saturating_sub(u128::from(fee.msat())),
+            );
+        }
+    }
+    caps
+}
+
 /// What no evidence voided: settled, funded and timed items, and the fallbacks of
 /// the Plain sources shown executed, in whole satoshis, the millisatoshis
 /// below one of their sum dropped, capped at the claim's amount. Under v4
@@ -1258,16 +1274,25 @@ fn void(
 /// refunded. And its Refund item counts only once the chain judged, to
 /// `judged`, reaches its expiry at depth: any activation is buried by
 /// then, so the Hub holds its preimage, and can't be owed the Pay later.
-fn live(claim: &UnsignedClaim, mask: u32, executed: &BTreeSet<ProposalId>, judged: u32) -> u32 {
+/// The items of an uncertified source's branch count at most what `caps`
+/// lets that branch give back.
+fn live(
+    claim: &UnsignedClaim,
+    mask: u32,
+    executed: &BTreeSet<ProposalId>,
+    judged: u32,
+    caps: &BTreeMap<(ProposalId, Branch), u128>,
+) -> u32 {
     let sources: BTreeMap<_, _> = claim.parts().sources.iter().map(|s| (s.id(), s)).collect();
     let activated: BTreeSet<_> = claim.parts().activations.iter().map(|a| a.source).collect();
     let mut live = 0u128;
+    let mut capped: BTreeMap<(ProposalId, Branch), u128> = BTreeMap::new();
     for (i, item) in claim.parts().items.iter().enumerate() {
         if mask & (1 << i) != 0 {
             continue;
         }
         let valued = match item {
-            Item::Settled(_) | Item::Funded { .. } => true,
+            Item::Settled { .. } | Item::Funded { .. } => true,
             Item::Pending { source, branch, .. } => match sources[source].terms() {
                 None => executed.contains(source),
                 Some(terms) => match branch {
@@ -1279,10 +1304,21 @@ fn live(claim: &UnsignedClaim, mask: u32, executed: &BTreeSet<ProposalId>, judge
                 },
             },
         };
-        if valued {
-            live += u128::from(item.message().denomination().msat());
+        if !valued {
+            continue;
+        }
+        let value = u128::from(item.amount().msat());
+        match item {
+            Item::Pending { source, branch, .. } if caps.contains_key(&(*source, *branch)) => {
+                *capped.entry((*source, *branch)).or_default() += value;
+            }
+            _ => live += value,
         }
     }
+    live += capped
+        .into_iter()
+        .map(|(key, sum)| sum.min(caps[&key]))
+        .sum::<u128>();
     let live = live / u128::from(MSAT_PER_SAT);
     u32::try_from(live.min(u128::from(claim.amount()))).expect("bounded by amount")
 }
@@ -1292,7 +1328,8 @@ fn live(claim: &UnsignedClaim, mask: u32, executed: &BTreeSet<ProposalId>, judge
 /// eligibility.
 #[derive(Clone)]
 pub struct Witness {
-    /// The issued note of each settled item, in item order.
+    /// The issued note of each settled item (its message, amount and
+    /// blinding the item's), in item order.
     pub notes: Vec<Note>,
     /// The body of each claimed source, in P's (source-id) order.
     pub sources: Vec<SourceWitness>,
@@ -1301,7 +1338,7 @@ pub struct Witness {
     /// Of a claim of funded items, every output its Base's holder funded,
     /// in order: what the Base commits to ([`crate::spend::funded_root`]).
     /// Else none.
-    pub funded: Vec<crate::spend::Output>,
+    pub funded: Vec<crate::spend::FundedOutput>,
 }
 
 /// An advertised activation's public evidence: its transaction's inclusion
@@ -1331,7 +1368,7 @@ pub struct ActivationWitness {
 /// claim, anywhere, voids its note in both ([`Evidence::SecondClaim`]).
 ///
 /// **Privacy.** W is public. Beyond P (each item's public fields, its
-/// sources and blindings), it shows each settled note's issuer signature and
+/// sources and blindings), it shows each settled note's issuance and
 /// evidence, each source's body (the payer's proposal, owner signatures and
 /// input notes, or the issuer's certificate) and each activation's
 /// inclusion: the Hub knew them all, and an observer learns the in-flight
@@ -1358,15 +1395,14 @@ impl Filing {
         let settled: Vec<_> = parts
             .items
             .iter()
-            .filter(|item| matches!(item, Item::Settled(_)))
-            .map(Item::message)
+            .filter(|item| matches!(item, Item::Settled { .. }))
             .collect();
         if witness.notes.len() != settled.len()
-            || witness
-                .notes
-                .iter()
-                .zip(settled)
-                .any(|(note, message)| note.message() != message)
+            || witness.notes.iter().zip(settled).any(|(note, item)| {
+                note.message() != item.message()
+                    || note.amount() != item.amount()
+                    || note.blinding() != item.blinding()
+            })
             || witness.sources.len() != parts.sources.len()
             || witness
                 .sources
@@ -1524,18 +1560,29 @@ impl Filing {
             // fewer than the items settled.
             true => {
                 let items = publication.claim().parts().items.iter();
-                let messages: Vec<_> = items
-                    .filter(|item| matches!(item, Item::Settled(_)))
-                    .map(Item::message)
+                let settled: Vec<_> = items
+                    .filter(|item| matches!(item, Item::Settled { .. }))
                     .collect();
-                if r.count(MAX_ITEMS)? != messages.len() {
+                if r.count(MAX_ITEMS)? != settled.len() {
                     return Err(bad("filing settled notes"));
                 }
-                messages
+                settled
                     .into_iter()
-                    .map(|message| match checked {
-                        true => Note::from_compact_bytes(keyset, message.clone(), r.blob()?),
-                        false => Note::from_compact_unverified(keyset, message.clone(), r.blob()?),
+                    .map(|item| {
+                        let (message, amount, blinding) =
+                            (item.message(), item.amount(), item.blinding());
+                        match checked {
+                            true => Note::from_compact_bytes(
+                                keyset,
+                                message,
+                                amount,
+                                blinding,
+                                r.blob()?,
+                            ),
+                            false => {
+                                Note::from_compact_unverified(message, amount, blinding, r.blob()?)
+                            }
+                        }
                     })
                     .collect::<Result<_, _>>()?
             }
@@ -1544,11 +1591,12 @@ impl Filing {
         for _ in 0..r.count(MAX_ITEMS)? {
             sources.push(match r.byte()? {
                 0 => {
-                    // Verified once, as the spend's inputs it is read with.
+                    // The input notes of a lock of her own notes, verified
+                    // once, as the filing is read.
                     let notes = (0..r.count(limit)?)
-                        .map(|_| Note::from_bytes_unverified(r.blob()?))
+                        .map(|_| Note::from_bytes(keyset, r.blob()?))
                         .collect::<Result<Vec<_>, _>>()?;
-                    let signed = SignedProposal::from_bytes(keyset, &notes, r.blob()?)?;
+                    let signed = SignedProposal::from_bytes(keyset, r.blob()?)?;
                     SourceWitness::Signed { signed, notes }
                 }
                 1 => SourceWitness::Certified {
@@ -1581,8 +1629,8 @@ impl Filing {
         let mut outputs = Vec::new();
         if funded {
             for _ in 0..r.count(MAX_ITEMS)? {
-                let bytes = r.take(crate::spend::OUTPUT_BYTES)?;
-                outputs.push(crate::spend::Output::from_bytes(bytes)?);
+                let bytes = r.take(crate::spend::FUNDED_OUTPUT_BYTES)?;
+                outputs.push(crate::spend::FundedOutput::from_bytes(bytes)?);
             }
         }
         if !r.0.is_empty() {
@@ -1688,13 +1736,12 @@ pub fn named(base: &Base, filed: &[u8]) -> Result<Named, Error> {
                 source,
                 branch: Branch::Refund,
                 index,
-                blinding,
                 ..
             } => {
                 *source == id
                     && holds(message)
                     && (lock.refund().get(*index as usize))
-                        .is_some_and(|output| opens(output, message, blinding).unwrap_or(false))
+                        .is_some_and(|output| opens(keyset, output, item).unwrap_or(false))
             }
             _ => false,
         })
@@ -1714,7 +1761,6 @@ pub fn named(base: &Base, filed: &[u8]) -> Result<Named, Error> {
                 && refunded(*id, lock);
             shown.then(|| Evidence::Spend {
                 signed: signed.clone(),
-                notes: notes.clone(),
                 unlock: None,
             })
         })
@@ -1755,35 +1801,29 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
             return Err(bad("funded outputs not those Base commits to"));
         }
         // What she funded is what the outputs are worth: no more is owed.
-        // Her part is whole satoshis, the outputs' millisatoshis.
-        let worth = Msat::checked_sum(funded.iter().map(|o| o.denomination()));
+        // Her part is whole satoshis, the outputs' public millisatoshis.
+        let worth = Msat::checked_sum(funded.iter().map(|o| o.amount()));
         if worth != Msat::from_sat(u64::from(parts.graph.deposit_units)) {
             return Err(bad("funded outputs not worth what she funded"));
         }
     }
     for item in &claim.parts().items {
-        let Item::Funded {
-            message,
-            index,
-            blinding,
-        } = item
-        else {
+        let Item::Funded { index, .. } = item else {
             continue;
         };
         let output = funded
             .get(*index as usize)
             .ok_or_else(|| bad("claimed funded output index"))?;
-        if !opens(output, message, blinding)? {
+        // Its amount is the output's public one, and it opens its commitment.
+        if !output.opened_by(&parts.keyset, &item.opening()?) {
             return Err(bad("funded item does not open its output"));
         }
     }
     for item in &claim.parts().items {
         let Item::Pending {
-            message,
             source,
             branch,
             index,
-            blinding,
             ..
         } = item
         else {
@@ -1799,7 +1839,7 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
         let output = outputs
             .get(*index as usize)
             .ok_or_else(|| bad("claimed source output index"))?;
-        if !opens(output, message, blinding)? {
+        if !opens(&parts.keyset, output, item)? {
             return Err(bad("pending item does not open its source output"));
         }
     }
@@ -1936,7 +1976,13 @@ fn judged(
     };
     let (mask, executed) = void(&parts.keyset, parts.graph.id, claim, evidence)?;
     Ok(Owed {
-        owed: live(claim, mask | invalid, &executed, chain.tip_height()),
+        owed: live(
+            claim,
+            mask | invalid,
+            &executed,
+            chain.tip_height(),
+            &caps(&filing, invalid),
+        ),
         mask,
         invalid,
         disclosures: disclosures(evidence)?,
@@ -1968,42 +2014,20 @@ fn invalid_items(filing: &Filing, keyset: &Keyset, flagged: Option<u32>) -> Resu
 }
 
 /// Whether item `i` of a lean filing is valid: its hold key signed the
-/// claim and, settled, its note is the issuer's, and, of a lock of her own
-/// inputs, so are the notes it spent, which the lock's outputs stand on.
+/// claim and, settled, its note is the issuer's (the notes a lock of her own
+/// notes stands on are verified with it, as the filing is eligible).
 fn item_valid(filing: &Filing, keyset: &Keyset, i: usize) -> Result<(), Error> {
-    let claim = filing.publication.claim();
-    let items = &claim.parts().items;
-    let check = |k: usize| -> Result<(), Error> {
-        filing
-            .publication
-            .envelope()
-            .verify_record(items[k].message())?;
-        if let Item::Settled(_) = &items[k] {
-            let at = items[..k]
-                .iter()
-                .filter(|item| matches!(item, Item::Settled(_)))
-                .count();
-            filing.witness.notes[at].verify(keyset)?;
-        }
-        Ok(())
-    };
-    check(i)?;
-    if let Item::Pending { source, .. } = &items[i] {
-        let spent = claim.parts().sources.iter().find_map(|s| match s {
-            Source::OwnInputs { id, inputs, .. } if id == source => Some(inputs),
-            _ => None,
-        });
-        for (k, item) in items.iter().enumerate() {
-            let on = matches!(item, Item::Settled(_))
-                && spent.is_some_and(|inputs| {
-                    item.message()
-                        .identifier()
-                        .is_ok_and(|y| inputs.contains(&y))
-                });
-            if on {
-                check(k)?;
-            }
-        }
+    let items = &filing.publication.claim().parts().items;
+    filing
+        .publication
+        .envelope()
+        .verify_record(items[i].message())?;
+    if let Item::Settled { .. } = &items[i] {
+        let at = items[..i]
+            .iter()
+            .filter(|item| matches!(item, Item::Settled { .. }))
+            .count();
+        filing.witness.notes[at].verify(keyset)?;
     }
     Ok(())
 }

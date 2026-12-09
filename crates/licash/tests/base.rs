@@ -127,7 +127,7 @@ fn parts() -> Parts {
         holder_wots: [9; 32],
         funded: [7; 32],
         claim_key: point(19).x_only(),
-        keyset: IssuerKeys::random(2).unwrap().keyset().unwrap(),
+        keyset: IssuerKeys::random().keyset().clone(),
         deposit,
         cap: 128,
         parties: [party(23), party(29)],
@@ -333,7 +333,7 @@ fn every_agreed_base_field_changes_the_independent_key_context() {
         match field {
             0 => p.nonce[0] ^= 1,
             2 => p.claim_key = point(41).x_only(),
-            3 => p.keyset = IssuerKeys::random(2).unwrap().keyset().unwrap(),
+            3 => p.keyset = IssuerKeys::random().keyset().clone(),
             4 => p.deposit[0] ^= 1,
             5 => p.cap -= 1,
             1 => p.graph.publication_window += 1,

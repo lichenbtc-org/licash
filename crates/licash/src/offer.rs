@@ -19,7 +19,7 @@ const TAG: &str = "licash/offer/v1";
 
 /// What an offer of `note` in the spend `proposal` signs.
 pub fn digest(proposal: &ProposalId, note: &Message) -> [u8; 32] {
-    crypto::tagged_hash(TAG, &[proposal.as_bytes(), &note.public_fields()])
+    crypto::tagged_hash(TAG, &[proposal.as_bytes(), &note.to_bytes()])
 }
 
 /// The signature of `note`'s hold key `key` on an offer of it in the spend
