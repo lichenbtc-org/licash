@@ -7,7 +7,7 @@ import { useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
-import { groupByDay, keyOf, shownHistory, signOf, timeOf } from "./everyday";
+import { costOnly, groupByDay, keyOf, shownHistory, signOf, timeOf } from "./everyday";
 import { middle, msat } from "./format";
 import { Icon, type IconName } from "./icons";
 import { BearerLine } from "./bearer";
@@ -35,6 +35,7 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
+    sent_to_self: "Paid to yourself",
   };
   return words[a.kind];
 }
@@ -48,6 +49,7 @@ function glyph(a: Item, coming: boolean): IconName {
       return "bolt";
     case "swap":
     case "optimized":
+    case "sent_to_self":
       return "swap";
     case "contract":
     case "closed":
@@ -62,7 +64,7 @@ function glyph(a: Item, coming: boolean): IconName {
   }
 }
 
-/** What an optimization cost, said as Android says it. */
+/** What an optimization or a payment to oneself cost, said as Android says it. */
 export function optimizationCost(fee: number, failed: boolean): string {
   return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msat(fee)}`;
 }
@@ -88,7 +90,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
       sub={sub.join(" · ")}
       icon={glyph(a, coming)}
       tone={failed ? "error" : sign === "+" && !under ? "primary" : a.kind === "swap" ? "secondary" : "secondary"}
-      value={a.kind === "optimized" ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`}
+      value={costOnly(a.kind) ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`}
       onClick={props.open}
       testid="activity"
     />

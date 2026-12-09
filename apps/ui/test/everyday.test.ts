@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costs, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { averaged, barOf, change, chartPaths, costOnly, costs, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
 import { titleOf } from "../src/activity";
 import { balance, history, stats } from "./fixtures";
 import type { Activity, StatEvent } from "../src/types";
@@ -34,6 +34,7 @@ describe("the history by day", () => {
     expect([signOf("sent"), signOf("received"), signOf("swap"), signOf("optimized")]).toEqual(["−", "+", "", "−"]);
     // A bearer note made leaves the wallet; what comes back is a receipt.
     expect(signOf("bearer")).toBe("−");
+    expect(signOf("sent_to_self")).toBe("−");
   });
 });
 
@@ -179,6 +180,11 @@ describe("the lines of notes kept in shape", () => {
     expect(shownHistory(lines, false).map((a) => a.kind)).toEqual(["sent"]);
     expect(shownHistory(lines, true)).toEqual(lines);
     expect(titleOf({ kind: "optimized" })).toBe("Keeping notes in shape");
+    // An amount paid to oneself was asked for: always shown, and told apart from the reshaping.
+    const self: Activity[] = [...lines, { ...history[0]!, kind: "sent_to_self", id: "s" }];
+    expect(shownHistory(self, false).map((a) => a.kind)).toEqual(["sent", "sent_to_self"]);
+    expect(titleOf({ kind: "sent_to_self" })).toBe("Paid to yourself");
+    expect(costOnly("sent_to_self") && costOnly("optimized") && !costOnly("sent")).toBe(true);
     // Her part of a contract's coin has no line of its own: the old one is said plainly.
     expect(titleOf({ kind: "funded" })).toBe("From onchain");
   });

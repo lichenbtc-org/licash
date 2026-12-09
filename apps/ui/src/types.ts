@@ -19,7 +19,8 @@ export type Kind =
   | "funded"
   | "closed"
   | "sent_onchain"
-  | "bearer";
+  | "bearer"
+  | "sent_to_self";
 
 export type Stage = "done" | "pending" | "failed";
 
