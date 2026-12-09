@@ -1749,6 +1749,17 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     phone.tap_id("copy-words").await?;
     phone.tap_id("copy-words-confirm").await?;
     phone.copied().await?;
+    // Back on the words, the button resting as Copied: tapping it leads nowhere (the warning is not asked again).
+    anyhow::ensure!(
+        phone.by_id("copy-words", 10).await?.text == "Copied",
+        "the copy button does not say Copied"
+    );
+    phone.tap_id("copy-words").await?;
+    phone.by_id("words-done", 10).await?;
+    anyhow::ensure!(
+        !phone.has("copy-words-confirm").await?,
+        "Copied asks the warning again"
+    );
     phone.tap_id("words-done").await?;
     phone.tap_id("backup-file").await?;
     phone.tap_id("save-backup").await?;

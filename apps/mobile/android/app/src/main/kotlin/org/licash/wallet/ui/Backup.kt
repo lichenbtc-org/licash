@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -48,7 +49,8 @@ import org.licash.wallet.at
 import org.licash.wallet.backupName
 import org.licash.wallet.digits
 import org.licash.wallet.explain
-import org.licash.wallet.phraseWords
+import org.licash.wallet.parsePhrase
+import org.licash.wallet.phraseCopy
 
 private const val ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money."
 
@@ -147,6 +149,7 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
     var copying by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     Sheet(if (copying) "Copy the words?" else "Recovery words", dismiss, secure = true) {
         val shown = words
         if (shown == null) {
@@ -168,7 +171,10 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
             Say(COPY_ADVICE)
             Spacer(Modifier.height(8.dp))
             BigButton("Copy anyway", Modifier.fillMaxWidth().testTag("copy-words-confirm")) {
-                scope.launch { clipboard.setClipEntry(ClipEntry(secret("Recovery words", shown.joinToString(" ")))) }
+                // The words and, on a line after them, the birthday: what the restore reads back.
+                val text = phraseCopy(shown, birthday)
+                scope.launch { clipboard.setClipEntry(ClipEntry(secret("Recovery words", text))) }
+                clearLater(context, text)
                 copying = false
                 copied = true
             }
@@ -176,23 +182,29 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
             BigButton("Back", Modifier.fillMaxWidth().testTag("copy-words-back"), quiet = true) { copying = false }
         } else {
             WordList(shown)
-            Spacer(Modifier.height(12.dp))
+            // The birthday is part of what is written down, so it sits right under the words.
             birthday?.let {
+                Spacer(Modifier.height(4.dp))
                 Line("Wallet birthday", "Block ${digits(it.toULong())}", tag = "birthday")
-                Say("Write it down with the words: restoring looks for your coins from there, much faster.")
+                Say(WRITE_DOWN)
             }
             Spacer(Modifier.height(4.dp))
             if (copied) Say(WORDS_COPIED)
             BigButton("Done", Modifier.fillMaxWidth().testTag("words-done"), onClick = dismiss)
             Spacer(Modifier.height(8.dp))
+            // Once copied, the button says so and rests: tapped again it would ask the same warning again.
             BigButton(
                 if (copied) "Copied" else "Copy words",
                 Modifier.fillMaxWidth().testTag("copy-words"),
                 quiet = true,
+                enabled = !copied,
             ) { copying = true }
         }
     }
 }
+
+/** Said under the words and the birthday shown: both are written down. */
+internal const val WRITE_DOWN = "Write down the words and the birthday."
 
 /** Said before the words are copied: why a copy is worse than paper. */
 internal const val COPY_WARNING =
@@ -338,7 +350,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
             Entry("Recovery words", sub = "Your keys only", tag = "restore-words") { if (!busy) typing = true }
             return@Sheet
         }
-        val words = phraseWords(text)
+        val words = parsePhrase(text).words
         val shown = found
         val chosen = folder
         if (chosen != null && shown != null) {
@@ -373,7 +385,17 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
         )
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it; error = null },
+            onValueChange = { v ->
+                // The copied words come with a `birthday BLOCK` line: it fills the birthday, the field keeps the words.
+                val pasted = parsePhrase(v)
+                if (pasted.birthday != null) {
+                    born = pasted.birthday.toString()
+                    text = pasted.words.joinToString(" ")
+                } else {
+                    text = v
+                }
+                error = null
+            },
             modifier = Modifier.fillMaxWidth().height(160.dp).testTag("phrase"),
             label = { Text("24 words") },
             supportingText = { Text("${words.size} of $PHRASE_WORDS") },

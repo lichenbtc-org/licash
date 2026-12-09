@@ -7,11 +7,11 @@ import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
-import { BACKUP_BOTH, WORDS_NOT_VAULT } from "./backup-says";
+import { BACKUP_BOTH, WORDS_NOT_VAULT, WRITE_DOWN, parsePhrase, phraseCopy } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
 import { canReadFolder, chooseBackupFolder } from "./folder-read";
-import { WORDS_COPIED, copySecret } from "./secret-copy";
+import { COPY_ADVICE, COPY_WARNING, WORDS_COPIED, copySecret } from "./secret-copy";
 import { Actions, Button, Entry, Group, Notice, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
@@ -54,10 +54,28 @@ export function Phrase(props: { close: () => void }) {
   const [words, setWords] = useState<string[] | null>(null);
   const [birthday, setBirthday] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  // The second warning, before the words are copied (Android's `copying`).
+  const [copying, setCopying] = useState(false);
   const { failure, run } = useAction();
   return (
-    <Sheet title="Recovery words" close={props.close}>
-      {words ? (
+    <Sheet title={words && copying ? "Copy the words?" : "Recovery words"} close={props.close}>
+      {words && copying ? (
+        <>
+          <Notice text={COPY_WARNING} testid="copy-warning" />
+          <Say text={COPY_ADVICE} />
+          <Button
+            label="Copy anyway"
+            onClick={async () => {
+              // The words and, on a line after them, the birthday: what the restore reads back.
+              await copySecret(phraseCopy(words, birthday));
+              setCopying(false);
+              setCopied(true);
+            }}
+            testid="copy-words-confirm"
+          />
+          <Button label="Back" kind="quiet" onClick={() => setCopying(false)} testid="copy-words-back" />
+        </>
+      ) : words ? (
         <>
           <ol class="words" data-testid="words">
             {words.map((word, i) => (
@@ -70,20 +88,12 @@ export function Phrase(props: { close: () => void }) {
                 <span class="label">Wallet birthday</span>
                 <span class="value">Block {birthday.toLocaleString("en-US")}</span>
               </div>
-              <Say text="Write it down with the words: restoring looks for your coins from there, much faster." />
+              <Say text={WRITE_DOWN} />
             </>
           ) : null}
           {copied ? <Say text={WORDS_COPIED} /> : null}
           <Button label="Done" onClick={props.close} testid="words-done" />
-          <Button
-            label={copied ? "Copied" : "Copy words"}
-            kind="quiet"
-            onClick={async () => {
-              await copySecret(words.join(" "));
-              setCopied(true);
-            }}
-            testid="copy-words"
-          />
+          <Button label={copied ? "Copied" : "Copy words"} kind="quiet" disabled={copied} onClick={() => setCopying(true)} testid="copy-words" />
         </>
       ) : (
         <>
@@ -211,9 +221,10 @@ export function RestoreFromFile(props: {
   const [repeated, setRepeated] = useState("");
   const picking = useAction();
   const restoring = useAction();
-  const count = words.trim().split(/\s+/).filter(Boolean).length;
+  // The birthday line copying the words adds is not a word (it has no field here: the files hold it).
+  const phrase = parsePhrase(words).words;
+  const count = phrase.split(/\s+/).filter(Boolean).length;
   const network = props.making().network as Network;
-  const phrase = words.trim().toLowerCase();
   const chainAndTor = () => {
     const { chain, tor } = props.making();
     return { ...(chain ? { chain } : {}), ...(tor ? { tor } : {}) };

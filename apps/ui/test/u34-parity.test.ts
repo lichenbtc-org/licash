@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Core } from "../src/core";
 import { MOST_FILES, canReadFolder, chooseBackupFolder, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
+import { parsePhrase, phraseCopy } from "../src/backup-says";
 import { SECRET_KEPT_MS, URI_COPIED, WORDS_COPIED, copySecret, type Board } from "../src/secret-copy";
 
 const file = (name: string, text: string): Entry => ({ kind: "file", name, getFile: async () => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer }) });
@@ -80,6 +81,25 @@ describe("a secret copied", () => {
     expect(SECRET_KEPT_MS).toBe(60_000);
     expect(WORDS_COPIED).toContain("clear the clipboard by copying any other text");
     expect(URI_COPIED).toContain("Copied for a minute");
+  });
+});
+
+describe("the words copied carry the birthday (Backup.kt phraseCopy, parsePhrase)", () => {
+  const words = ["abandon", "ability", "zoo"];
+  test("the words, then a line birthday BLOCK in plain digits", () => {
+    expect(phraseCopy(words, 800_000)).toBe("abandon ability zoo\nbirthday 800000");
+    expect(phraseCopy(words, null)).toBe("abandon ability zoo");
+  });
+  test("pasted back, the line is the birthday and not a word", () => {
+    expect(parsePhrase(phraseCopy(words, 800_000))).toEqual({ words: "abandon ability zoo", birthday: "800000" });
+    expect(parsePhrase(" Abandon ability\n zoo\n\n Birthday:  block 7 ")).toEqual({ words: "abandon ability\n zoo", birthday: "7" });
+    expect(parsePhrase("birthday 800,000\nabandon ability zoo")).toEqual({ words: "abandon ability zoo", birthday: "800000" });
+  });
+  test("words alone read as before; a birthday that is no block number is dropped with its line", () => {
+    expect(parsePhrase("abandon ability zoo")).toEqual({ words: "abandon ability zoo", birthday: null });
+    expect(parsePhrase("abandon birthday")).toEqual({ words: "abandon", birthday: null });
+    expect(parsePhrase("abandon birthday 99999999999")).toEqual({ words: "abandon", birthday: null });
+    expect(parsePhrase("abandon birthday 0")).toEqual({ words: "abandon", birthday: null });
   });
 });
 

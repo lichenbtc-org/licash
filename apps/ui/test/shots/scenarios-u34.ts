@@ -96,9 +96,13 @@ export const scenariosU34: Record<string, Scenario> = {
       });
       await scenarios["settings-backup-words-shown"]!.script!(page);
       await page.getByTestId("copy-words").click();
+      await page.getByTestId("copy-warning").waitFor();
+      await page.getByTestId("copy-words-confirm").click();
       await page.getByText("The words are now on your clipboard").waitFor();
+      if (!(await page.getByTestId("copy-words").isDisabled())) throw new Error("Copied is not tapped again");
       const copied = await page.evaluate(() => (globalThis as unknown as { __clip: string }).__clip);
-      if (copied.split(" ").length !== 24) throw new Error(`copied: ${copied}`);
+      // The 24 words, then the birthday on a line of its own.
+      if (!/^(\S+ ){23}\S+\nbirthday \d+$/.test(copied)) throw new Error(`copied: ${copied}`);
     },
   }),
   // Advanced's way to the balance and its notes.

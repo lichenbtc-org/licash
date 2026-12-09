@@ -59,6 +59,10 @@ describe("the meanings behind an (i) are Android's", () => {
     ["ContractFlow.kt", "FLOW_FEE", "contract-flow.tsx"],
     ["ContractFlow.kt", "FLOW_NETWORK", "contract-flow.tsx"],
     ["ContractFlow.kt", "FLOW_ROOM", "contract-flow.tsx"],
+    ["Backup.kt", "COPY_WARNING", "secret-copy.ts"],
+    ["Backup.kt", "COPY_ADVICE", "secret-copy.ts"],
+    ["Backup.kt", "WORDS_COPIED", "secret-copy.ts"],
+    ["Backup.kt", "WRITE_DOWN", "backup-says.ts"],
   ] as const) {
     test(`${name}`, async () => expect(await viewSource(view)).toContain(flat(await androidWords(file, name))));
   }
