@@ -39,13 +39,13 @@ class CoverageTest {
             contract(one, 8_192uL, 0uL, ContractState.Confirming),
             contract(two, 4_096uL, 4_096_000uL),
         )
-        val notes = listOf(Notes(one, 1_024_000uL, 2uL), Notes(one, 512_000uL, 3uL), Notes(two, 64_000uL, 9uL))
+        val notes = listOf(Notes(one, 1_024_000uL, false), Notes(one, 512_000uL, true), Notes(two, 64_000uL, false))
         val cover = hubCover(one, Holding(one, 4_000_000uL, 1_000_000uL), contracts, notes)
-        assertEquals(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 5uL), cover)
+        assertEquals(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL), cover)
         assertEquals(2_000uL, cover.missing)
         assertEquals(1_096uL, cover.room)
         assertEquals("3,000 of 5,000 sat protected, 2,000 sat not", cover.says)
-        assertEquals("5 notes", cover.noteWords)
+        assertEquals("2 notes", cover.noteWords)
     }
 
     @Test
