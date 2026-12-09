@@ -197,6 +197,7 @@ fn the_view_reads_what_the_host_answers() {
             covered_msat: 0,
             reserved: 0,
             fees: 0,
+            opening_coins: 0,
         },
     );
     fixtures += &constant(

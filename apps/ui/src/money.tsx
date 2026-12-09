@@ -10,7 +10,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, percent, protection } from "./everyday";
-import { OPENING_ROW, onTheWay, openingHub, safeSplit, settingUpContract } from "./home-logic";
+import { OPENING_ROW, onTheWay, onchainRows, openingHub, safeSplit, settingUpContract } from "./home-logic";
 import { digits, msat, msatDigits, msatGroup, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar, Value } from "./parts";
@@ -37,7 +37,7 @@ const ON_BITCOIN_MEANS =
   "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
 /** What bitcoin being opened into a contract is, said on a tap (Money.kt `OPENING_MEANS`). */
 const OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting.";
-const ADD_ONCHAIN = "Move it to Licash, protected or not";
+const ADD_ONCHAIN = "Move it to Licash";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
@@ -96,8 +96,9 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
           <span key={x.tone} class={`gauge-${x.tone}`} style={{ flex: x.amount }} />
         ))}
       </div>
-      <Share icon="shield" tone="primary" label="Protected by contracts" amount={said[0]} testid="protected" means={PROTECTED_MEANS} />
-      <Share icon="shieldOff" tone="muted" label="Not protected" amount={said[1]} testid="credit" means={NOT_PROTECTED_MEANS} />
+      {/* A share holding nothing is not a row: nothing to read there. */}
+      {contracts > 0 ? <Share icon="shield" tone="primary" label="Protected by contracts" amount={said[0]} testid="protected" means={PROTECTED_MEANS} /> : null}
+      {exposed(p) > 0 ? <Share icon="shieldOff" tone="muted" label="Not protected" amount={said[1]} testid="credit" means={NOT_PROTECTED_MEANS} /> : null}
       {props.children}
       {split.bitcoin > 0 ? <Share icon="bitcoin" tone="onchain" label="Onchain" amount={said[2]} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
       {split.opening > 0 ? <Share icon="bitcoin" tone="opening" label={coming?.label ?? OPENING_ROW} amount={said[3]} testid="safe-opening" means={OPENING_MEANS} /> : null}
@@ -232,15 +233,7 @@ function OnBitcoin() {
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money-onchain"><TopBar title="Onchain" back={back}><Info title="Onchain" text={ON_BITCOIN_MEANS} /></TopBar></main>;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
-  const rows: [string, number, string][] = (
-    [
-      ["In your wallet", balance.onchain, "kept"],
-      ["Of it, kept for fees", balance.fees, "fees"],
-      ["Being added", balance.moving, "moving"],
-      ["Change coming back", balance.opening, "change"],
-      ["Arriving", coming, "coming"],
-    ] as [string, number, string][]
-  ).filter((r) => r[1] > 0);
+  const rows = onchainRows(balance, coming);
   return (
     <main class="page" data-testid="money-onchain">
       <TopBar title="Onchain" back={back}>

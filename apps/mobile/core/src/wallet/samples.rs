@@ -239,6 +239,7 @@ pub fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
                 // Not recorded: samples predate it.
                 reserved: 0,
                 fees: 0,
+                opening_coins: 0,
             },
         })
     })?;

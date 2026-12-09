@@ -76,6 +76,11 @@ pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
             .saturating_add(hub.pending.msat());
     }
     onchain::count_held(wallet, chain_tip(wallet), &mut balance)?;
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
+    balance.opening_coins =
+        licash_mobile::sending::deposited(wallet, &onchain::opening_coins(wallet, now)?)?;
     Ok(balance)
 }
 

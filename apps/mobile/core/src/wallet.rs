@@ -658,6 +658,7 @@ impl Wallet {
             }
         }
         balance.moving += self.confirmed_moves(&reserved)?;
+        balance.opening_coins = sending::deposited(&self.wallet, &self.opening_coins()?)?;
         let kept = self.kept_coins()?;
         balance.kept = kept.iter().map(|(_, value)| value).sum();
         balance.kept += kept_aside;
