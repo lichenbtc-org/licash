@@ -12,7 +12,7 @@ use std::{
 use anyhow::{ensure, Context};
 use licash::Msat;
 use licash_e2e::{
-    phone::{amount, legend_in, msat_amount, Phone, View},
+    phone::{amount, msat_amount, Phone, View},
     until, Eco, OUTSIDE,
 };
 use licash_nostr::{wallet, Route};
@@ -24,17 +24,11 @@ use serde_json::json;
 /// so between reading a balance and looking again, a few sat may go.
 const NOTES_UPKEEP: u64 = 50;
 
-/// The rows of a contract offer's breakdown, by the labels the app gives
-/// them: each is a label and an amount beside it, with no tag of its own to
-/// read ([`Phone::legend`]).
-const LEGEND_OPENING: &str = "Opening fee";
-const LEGEND_INTEREST: &str = "Interest";
-const LEGEND_RESERVE: &str = "Reserve, stays yours";
-const LEGEND_BALANCE: &str = "Into your balance";
-
-/// The sat in the offer's breakdown row `label`, waiting for it.
-async fn legend(phone: &Phone, label: &str) -> anyhow::Result<u64> {
-    Ok(amount(&phone.legend(label, 10).await?.text))
+/// The sat in the offer's flow picture at the end tagged `id` (`flow-spend`,
+/// `flow-reserve`, `flow-fee`, `flow-room`), waiting for it: an end of
+/// nothing is not drawn.
+async fn flow(phone: &Phone, id: &str) -> anyhow::Result<u64> {
+    Ok(amount(&phone.by_id(id, 10).await?.text))
 }
 
 // Five tests, each from a fresh app, so that CI runs them side by side,
@@ -2159,10 +2153,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let first = amount(&phone.by_id("quote-price", 10).await?.text);
     ensure!(first > OPENING, "{first} for {wanted}");
     ensure!(
-        legend(phone, LEGEND_RESERVE).await? == RESERVE,
+        flow(phone, "flow-reserve").await? == RESERVE,
         "a reserve other than {RESERVE} offered"
     );
-    let part = legend(phone, LEGEND_BALANCE).await?;
+    let part = flow(phone, "flow-spend").await?;
     let asked = amount(&phone.by_id("contract-paid-with", 10).await?.text);
     let spent = first + RESERVE + part;
     ensure!(
@@ -2335,14 +2329,14 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         ensure!(!phone.has(gone).await?, "{gone:?} on {coin}");
     }
     // Its reserve apart from its cost, hers, her part and the coin paying
-    // it, in sight as one breakdown with what the hub protects then and
+    // it, in sight as one flow picture with what the hub protects then and
     // what it is for; its exact size and how long folded under More.
     ensure!(
-        legend(phone, LEGEND_RESERVE).await? == RESERVE,
+        flow(phone, "flow-reserve").await? == RESERVE,
         "a reserve other than {RESERVE} offered on {coin}"
     );
-    legend(phone, LEGEND_BALANCE).await?;
-    phone.by_id("breakdown-bar", 10).await?;
+    flow(phone, "flow-spend").await?;
+    phone.by_id("contract-flow", 10).await?;
     for shown in ["contract-after", "contract-paid-with", "segment Both"] {
         phone.by_id(shown, 10).await?;
     }
@@ -2359,7 +2353,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
             || async {
                 let views = phone.views().await?;
                 let of = |id: &str| views.iter().find(|v| v.id == id).map(|v| amount(&v.text));
-                let funded = legend_in(&views, LEGEND_BALANCE).map(|v| amount(&v.text));
+                let funded = of("flow-spend");
                 let (Some(funded), Some(paid)) = (funded, of("quote-price")) else {
                     return Ok(None);
                 };
@@ -2374,22 +2368,18 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     };
     let (funded, paid) = fit(1_000).await?;
     eprintln!("{coin} pays {paid} and funds {funded} of {cap}");
-    // Itemized in the breakdown: the hub's fee, and its interest, which with
-    // the fee is the whole cost.
+    // The hub's fee, its opening fee and its interest, is the whole cost,
+    // and more than the opening fee alone.
+    let fee = flow(phone, "flow-fee").await?;
     ensure!(
-        legend(phone, LEGEND_OPENING).await? == 10_000,
-        "an opening fee other than 10,000 sat"
-    );
-    let interest = legend(phone, LEGEND_INTEREST).await?;
-    ensure!(
-        interest == paid - OPENING,
-        "{interest} of interest, {paid} for the cost and {OPENING} for opening it, on {} of {cap}",
+        fee == paid && fee > OPENING,
+        "{fee} of hub fee, {paid} for the cost and {OPENING} for opening it, on {} of {cap}",
         cap - funded
     );
     // The hub's part, in sight; none on her part, its only coin, nothing to
     // say against it.
     ensure!(
-        amount(&phone.by_id("contract-hub-part", 10).await?.text) == cap - funded,
+        flow(phone, "flow-room").await? == cap - funded,
         "a hub's part other than {} of {cap}",
         cap - funded
     );
