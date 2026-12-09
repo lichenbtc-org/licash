@@ -30,7 +30,7 @@ fn context() -> Context {
     Context {
         base: [31; 32],
         deposit: [37; 36],
-        cap: 128,
+        cap: 4 * licash::claim::MAX_ITEMS as u32,
     }
 }
 fn canonical(mut messages: Vec<Message>) -> Vec<Message> {
@@ -128,26 +128,34 @@ fn admitted(cert: Certificate) -> Parts {
 }
 
 #[test]
-fn complete_settled_metadata_binds_thirty_two_independent_q_authorizations() {
+fn complete_settled_metadata_binds_the_most_independent_q_authorizations() {
+    const MOST: usize = licash::claim::MAX_ITEMS;
     let keys = IssuerKeys::random().keyset().clone();
-    let claim = UnsignedClaim::new(context(), &keys, 128, settled(32), 32).unwrap();
+    let claim = UnsignedClaim::new(
+        context(),
+        &keys,
+        4 * MOST as u32,
+        settled(MOST as u32),
+        MOST,
+    )
+    .unwrap();
     let root = HoldRoot::from_seed(&[7; 32]).unwrap();
-    let mut entries: Vec<_> = (0..32)
+    let mut entries: Vec<_> = (0..MOST as u32)
         .map(|i| {
             let d = derive(i);
             (d.message().clone(), d.hold_key(&root).unwrap())
         })
         .collect();
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let a = Envelope::sign(claim.hold_context(), &entries, 32).unwrap();
-    let b = Envelope::sign(claim.hold_context(), &entries, 32).unwrap();
+    let a = Envelope::sign(claim.hold_context(), &entries, MOST).unwrap();
+    let b = Envelope::sign(claim.hold_context(), &entries, MOST).unwrap();
     assert_ne!(a.to_bytes(), b.to_bytes());
-    a.verify(&claim.hold_context(), claim.hold_root(), 32)
+    a.verify(&claim.hold_context(), claim.hold_root(), MOST)
         .unwrap();
-    b.verify(&claim.hold_context(), claim.hold_root(), 32)
+    b.verify(&claim.hold_context(), claim.hold_root(), MOST)
         .unwrap();
-    assert_eq!(claim.amount(), 128);
-    assert_eq!(claim.parts().items.len(), 32);
+    assert_eq!(claim.amount(), 4 * MOST as u32);
+    assert_eq!(claim.parts().items.len(), MOST);
     assert_eq!(claim.keyset_id(), keys.id());
     assert_eq!(claim.context(), &context());
     assert_eq!(format!("{claim:?}"), "UnsignedClaim(..)");
@@ -497,9 +505,9 @@ fn malformed_or_unreferenced_components_and_invalid_amounts_fail_closed() {
         (0, settled(1)),
         (5, settled(1)),
         (4, settled(0)),
-        (4, settled(33)),
+        (4, settled(licash::claim::MAX_ITEMS as u32 + 1)),
     ] {
-        assert!(UnsignedClaim::new(context(), &keyset, amount, parts, 33).is_err());
+        assert!(UnsignedClaim::new(context(), &keyset, amount, parts, 65).is_err());
     }
     let mut duplicate = settled(2);
     duplicate.items[1] = duplicate.items[0].clone();

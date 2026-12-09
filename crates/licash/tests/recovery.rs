@@ -1,4 +1,4 @@
-//! Recovery without Bitcoin Core: the 32-item publication, its filing, and
+//! Recovery without Bitcoin Core: the publication of the most items, its filing, and
 //! what the Hub's statement decides it is owed.
 
 use bitcoin::{
@@ -32,6 +32,8 @@ use licash::{
 const SEED: [u8; 32] = [7; 32];
 const SPEND: u64 = 17;
 const LIMIT: usize = 128;
+/// What a base funds at most: 4 for each of the most items a claim names.
+const CAP: u32 = 4 * licash::claim::MAX_ITEMS as u32;
 fn point(value: u64) -> Point {
     Point::from_projective(&crypto::generator_mul(&Scalar::from(value)))
 }
@@ -61,7 +63,7 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
         claim_key: point(19).x_only(),
         keyset,
         deposit,
-        cap: 128,
+        cap: CAP,
         parties: [party(23), party(29)],
         graph: GraphTerms {
             id,
@@ -2557,7 +2559,7 @@ fn a_base_funds_at_most_its_cap_and_something() {
         0,
     ))];
     let mut parts = funded_base(&issuer, &outputs, 4).parts().clone();
-    for (units, funded) in [(0, [1; 32]), (129, [1; 32]), (4, [0; 32])] {
+    for (units, funded) in [(0, [1; 32]), (CAP + 1, [1; 32]), (4, [0; 32])] {
         parts.graph.deposit_units = units;
         parts.funded = funded;
         assert!(Base::new(parts.clone()).is_err(), "{units}");
@@ -4083,7 +4085,7 @@ fn a_settled_items_issuance_verifies_in_recovery_and_a_tampered_amount_fails() {
     assert!(tampered.verify(&keyset).is_err());
 }
 
-/// The most a claim of settled notes is: 32 items, each with its hold
+/// The most a claim of settled notes is: [`licash::claim::MAX_ITEMS`] items, each with its hold
 /// record and the witness of a note issued under a grant (an opened seal,
 /// the larger issuance). A statement reads at most
 /// [`recovery::MAX_PUBLICATION_BYTES`] of it.
@@ -4092,12 +4094,13 @@ fn the_most_a_claim_of_settled_notes_is_fits_the_publication_limit() {
     use licash::value::{ISSUED_PLAIN_BYTES, ISSUED_SEALED_BYTES};
     for id in [7, recovery::COMPACT_FROM, recovery::LEAN_FROM] {
         let o = open_at(id);
-        let (filing, _, _) = settled(&o, 32);
+        let (filing, _, _) = settled(&o, licash::claim::MAX_ITEMS as u32);
         let format = Format::of(&o.base);
         let bytes = filing.to_bytes(format);
         // Each note's issuance of this fixture is the plain one; a sealed
         // one is longer by the difference, in a blob of its own.
-        let worst = bytes.len() + 32 * (ISSUED_SEALED_BYTES - ISSUED_PLAIN_BYTES);
+        let worst =
+            bytes.len() + licash::claim::MAX_ITEMS * (ISSUED_SEALED_BYTES - ISSUED_PLAIN_BYTES);
         assert!(
             worst <= recovery::MAX_PUBLICATION_BYTES,
             "graph {id}: {worst} bytes"

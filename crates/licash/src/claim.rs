@@ -19,7 +19,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_ITEMS: usize = 32;
+pub const MAX_ITEMS: usize = 64;
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
 }
