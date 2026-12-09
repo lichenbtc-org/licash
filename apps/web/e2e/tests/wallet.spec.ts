@@ -748,7 +748,7 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     await expect(e.getByRole("dialog")).toHaveCount(0);
     // Moved into Licash through the stack's swap provider, a block at a time.
     // Its button opens the chooser of where and how, else the onchain page lists the coin, whose own sheet does.
-    // Adding the coin to the balance is all this stack offers.
+    // A value note takes any amount, so a contract can be opened with the coin too: it is added to the balance here.
     await e.getByTestId("next-step-go").click();
     const chooser = e.getByTestId("move-in-anyway");
     await expect(chooser.or(e.getByTestId("coin-row"))).toBeVisible();
@@ -756,6 +756,8 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
       await e.getByTestId("coin-row").click();
       await e.getByTestId("move-in").click();
     }
+    // The two ways show once the hub's quote is read, and the contract is the one advised: pick adding.
+    await e.getByTestId("move-way-add").click();
     await chooser.click();
     // The move's own page opens, with its steps.
     await expect(e.getByTestId("move-steps")).toBeVisible();
