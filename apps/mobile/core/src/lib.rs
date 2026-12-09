@@ -1447,7 +1447,9 @@ pub enum Kind {
     /// Notes moved from one of the wallet's hubs to another, through a
     /// swap provider: `amount` reaching the other hub, `fee` on top.
     Swap,
-    /// Notes rearranged at a hub: no amount paid away, only a fee.
+    /// Notes rearranged at a hub: no amount paid away, only a fee. A renewal
+    /// of notes is one too. (An amount paid to the wallet itself is
+    /// [`Kind::SentToSelf`].)
     Optimized,
     /// Her part of the coin a recovery contract took, issued to her as
     /// notes at its hub once its funding confirmed: a receipt, by its id.
@@ -1476,6 +1478,11 @@ pub enum Kind {
     /// note's, its `fee` what taking it cost (the hub's, and what its notes
     /// left unswept), so the balance rose by `amount` less `fee`.
     Bearer,
+    /// A payment of an amount to the wallet's own address: nothing left the
+    /// wallet but its `fee`, which is what it cost. Told apart from
+    /// [`Kind::Optimized`], which pays no amount (a reshaping or a renewal
+    /// the wallet did for itself).
+    SentToSelf,
 }
 
 /// The `detail` of the line of a bearer note made here and taken back.

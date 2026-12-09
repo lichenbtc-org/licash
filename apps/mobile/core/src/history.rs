@@ -67,10 +67,10 @@ pub fn history<T: Transport>(
     let mut history = Vec::new();
     let me = wallet.address();
     let notes = wallet.payment_notes()?;
-    // A payment to itself (an optimization, a renewal, notes of the exact
-    // amounts a payment needs) is a line of notes kept in shape, told
-    // apart from the rest by its payee: the apps show them in advanced
-    // mode only.
+    // A payment to itself that pays no amount (an optimization) or renews
+    // notes is a line of notes kept in shape, told apart from the rest by
+    // its payee: the apps show them in advanced mode only. One that pays an
+    // amount to itself was asked for: it is shown as paid to oneself.
     // A bearer note is the line of the payment that made it; the payment
     // that swept one into the wallet is a receipt, marked as one.
     let bearers = wallet.bearers()?;
@@ -84,10 +84,12 @@ pub fn history<T: Transport>(
         .collect();
     for sent in wallet.sends()? {
         let bearer = made.get(sent.id.as_str());
-        let kind = match (bearer, sent.payee == me) {
-            (Some(_), _) => Kind::Bearer,
-            (None, true) => Kind::Optimized,
-            (None, false) => Kind::Sent,
+        let to_self = sent.payee == me;
+        let kind = match bearer {
+            Some(_) => Kind::Bearer,
+            None if to_self && (sent.renewal || sent.is_optimization(&me)) => Kind::Optimized,
+            None if to_self => Kind::SentToSelf,
+            None => Kind::Sent,
         };
         let (state, detail) = match bearer {
             Some(b) => bearer_state(b),
@@ -269,6 +271,7 @@ pub fn notes_of<T: Transport>(
         | Kind::Funded
         | Kind::Lightning
         | Kind::Optimized
+        | Kind::SentToSelf
         | Kind::Bearer => vec![id.clone()],
         Kind::Moved => {
             let deposit = wallet.deposits()?.into_iter().find(|d| d.hash == id);
@@ -355,7 +358,7 @@ pub fn details<T: Transport>(
 ) -> Result<Details, LicashError> {
     let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
     match kind {
-        Kind::Sent | Kind::Optimized | Kind::Bearer => {
+        Kind::Sent | Kind::Optimized | Kind::SentToSelf | Kind::Bearer => {
             let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
             let hub = sent.ok_or_else(unknown)?.hub;
             Ok(Details::Notes { hub })

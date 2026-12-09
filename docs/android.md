@@ -377,8 +377,10 @@ wake lock (an hour at most) so the download does not halt with the screen
 off. In advanced mode only, History shows each
 remint as "Keeping notes in shape",
 its fee alone, with how many notes went in and how many it
-keeps; the drawing of any line's notes says how many went in and out and
-how many of those out it kept. In advanced mode, a line's "Export as JSON"
+keeps. An amount paid to the wallet's own address is "Paid to yourself", in
+every mode, its fee alone shown as its cost. The drawing of any line's notes
+says how many went in and out and how many of those out it kept (its change;
+the hub's fee is one bar, not notes). In advanced mode, a line's "Export as JSON"
 shares everything known of it (the line, its details and its notes, each
 by its id) for debugging, after saying what it reveals. A
 remint the app makes unasked never costs more than the surplus notes it

@@ -152,6 +152,10 @@ class DetailsTest {
         assertEquals("From onchain", title(line(Kind.FUNDED), coming = false))
         assertFalse(paid(line(Kind.FUNDED)))
         assertEquals("Keeping notes in shape", title(line(Kind.OPTIMIZED), coming = false))
+        // An amount paid to itself was asked for: it costs its fee, and pays out.
+        assertEquals("Paid to yourself", title(line(Kind.SENT_TO_SELF), coming = false))
+        assertTrue(paid(line(Kind.SENT_TO_SELF)))
+        assertTrue(costOnly(line(Kind.SENT_TO_SELF)) && costOnly(line(Kind.OPTIMIZED)) && !costOnly(line(Kind.SENT)))
     }
 
     @Test

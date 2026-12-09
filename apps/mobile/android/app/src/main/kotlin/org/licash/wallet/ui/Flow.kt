@@ -50,12 +50,13 @@ internal fun bits(amount: ULong): Int = 64 - amount.countLeadingZeroBits()
 
 /**
  * What `notes` spent and made, drawn: the parts paid, payee first; or,
- * none paid (as received), the notes made the wallet's. Nothing to draw,
- * `null`.
+ * none paid (as received), the notes made the wallet's. The hub's fee is
+ * one bar, not notes: the hub's notes are not the wallet's to count. Nothing
+ * to draw, `null`.
  */
 internal fun flowOf(notes: NotesOf): Flow? {
     val spent = notes.spent.map { it.amountMsat }
-    val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map { Bucket(it.to, it.amountMsat, it.notesMsat) }
+    val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map { Bucket(it.to, it.amountMsat, if (it.to == PaidTo.HUB) emptyList() else it.notesMsat) }
     val out = paid.ifEmpty {
         notes.made.takeIf { it.isNotEmpty() }
             ?.let { made -> listOf(Bucket(null, made.sumOf { it.amountMsat }, made.map { it.amountMsat })) }
@@ -69,14 +70,14 @@ private fun notes(count: Int): String = if (count == 1) "1 note" else "$count no
 
 /**
  * How many notes `flow` spent and made, not to count its bars: `41 notes
- * in, 22 out (3 kept).`, those out the wallet's own (its change, or paid to
- * itself) said kept, if any; or, none spent (as received), `2 notes
- * made.`. Under way, a part whose notes are not made yet counts none.
+ * in, 22 out (3 kept).`, those out the wallet's change said kept, if any;
+ * or, none spent (as received), `2 notes made.`. The hub's fee is no
+ * notes. Under way, a part whose notes are not made yet counts none.
  */
 internal fun inAndOut(flow: Flow): String {
     val out = flow.out.sumOf { it.notes.size }
     if (flow.spent.isEmpty()) return "${notes(out)} made."
-    val kept = flow.out.filter { it.to == PaidTo.KEPT || it.to == PaidTo.ITSELF }.sumOf { it.notes.size }
+    val kept = flow.out.filter { it.to == PaidTo.KEPT }.sumOf { it.notes.size }
     return "${notes(flow.spent.size)} in, $out out" + (if (kept > 0) " ($kept kept)." else ".")
 }
 
@@ -195,7 +196,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
             val title = "${shortTo(activity.kind, bucket.to)} · ${msat(bucket.amount)}"
             label(measurer, title, small.copy(color = color), rightEdge, y + text, w - rightEdge)
             y += HEAD.toPx()
-            val faint = pending && bucket.notes.isEmpty()
+            val faint = pending && bucket.notes.isEmpty() && bucket.to != PaidTo.HUB
             for (amount in notes) {
                 val len = length(amount)
                 curve(middle, Offset(rightEdge, y + row / 2), color.copy(alpha = if (faint) 0.25f else 0.55f))

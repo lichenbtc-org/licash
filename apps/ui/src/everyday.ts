@@ -10,7 +10,9 @@ import type { Activity, Balance, BalancePoint, BalanceSample, Kind, StatEvent, U
 
 const INCOMING: Kind[] = ["received", "onchain", "invoice", "moved", "funded"];
 /** Whether a line paid out, rather than in (Details.kt `paid`). */
-export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "optimized", "bearer"].includes(kind);
+export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "optimized", "bearer", "sent_to_self"].includes(kind);
+/** Whether a line costs its fee and pays nothing away: it shows that cost, not an amount (Details.kt `costOnly`). */
+export const costOnly = (kind: Kind): boolean => kind === "optimized" || kind === "sent_to_self";
 export const isIncoming = (kind: Kind): boolean => INCOMING.includes(kind);
 
 /** The sign before an amount: none for a swap, `−` for what went out. */

@@ -117,7 +117,7 @@ fun ActivityDetails(
         }
         Text(
             figureFraction(
-                if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
+                if (costOnly(activity)) optimizationCost(activity.feeMsat, activity.state)
                 else "$sign${msat(activity.amountMsat)}",
             ),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("amount"),
@@ -245,6 +245,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
         Kind.OPTIMIZED -> "Keeping notes in shape"
+        Kind.SENT_TO_SELF -> "Paid to yourself"
         Kind.CLOSED -> "Contract closed"
         Kind.BEARER -> if (activity.state == State.PENDING) "Bearer note, waiting" else "Bearer note"
     }
@@ -253,7 +254,11 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
     activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
-        activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED || activity.kind == Kind.BEARER
+        activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED || activity.kind == Kind.BEARER ||
+        activity.kind == Kind.SENT_TO_SELF
+
+/** Whether it costs its fee and pays nothing away: it shows that cost, not an amount. */
+internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.OPTIMIZED || activity.kind == Kind.SENT_TO_SELF
 
 /** What a wait for a block is, said the same way wherever one shows. */
 private const val CONFIRMING = "Confirming, about 10 min"
@@ -608,7 +613,7 @@ private fun Summary(
                 Line("To", name(details.to))
                 if (developer) Line("Through", host(details.provider))
             }
-            else -> if (activity.kind == Kind.SENT || activity.kind == Kind.BEARER) {
+            else -> if (activity.kind == Kind.SENT || activity.kind == Kind.BEARER || activity.kind == Kind.SENT_TO_SELF) {
                 costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 (details as? Details.Notes)?.let { Line("From", name(it.hub)) }
             } else {

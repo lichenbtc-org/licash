@@ -26,24 +26,24 @@ export const bits = (amount: number): number => (amount < 1 ? 0 : Math.floor(Mat
 
 const ORDER: PaidTo[] = ["payee", "itself", "hub", "kept"];
 
-/** What `notes` spent and made, drawn: the parts paid, payee first; or, none paid (as received), the notes made the wallet's. Nothing to draw, null. */
+/** What `notes` spent and made, drawn: the parts paid, payee first; or, none paid (as received), the notes made the wallet's. The hub's fee is one bar, not notes. Nothing to draw, null. */
 export function flowOf(notes: NotesOf): Flow | null {
   const spent = notes.spent.map((n) => n.amount_msat);
   const paid = notes.paid
     .filter((p) => p.amount_msat > 0)
     .sort((a, b) => ORDER.indexOf(a.to) - ORDER.indexOf(b.to))
-    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.notes_msat }));
+    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.to === "hub" ? [] : p.notes_msat }));
   const out = paid.length ? paid : notes.made.length ? [{ to: null, amount: notes.made.reduce((s, n) => s + n.amount_msat, 0), notes: notes.made.map((n) => n.amount_msat) }] : [];
   return spent.length === 0 && out.length === 0 ? null : { spent, out };
 }
 
 const notesWord = (count: number): string => (count === 1 ? "1 note" : `${count} notes`);
 
-/** How many notes `flow` spent and made, not to count its bars: `41 notes in, 22 out (3 kept).`, or, none spent, `2 notes made.` (Flow.kt `inAndOut`). */
+/** How many notes `flow` spent and made, not to count its bars: `41 notes in, 22 out (3 kept).` (kept: the wallet's change; the hub's fee is no notes), or, none spent, `2 notes made.` (Flow.kt `inAndOut`). */
 export function inAndOut(flow: Flow): string {
   const out = flow.out.reduce((s, b) => s + b.notes.length, 0);
   if (flow.spent.length === 0) return `${notesWord(out)} made.`;
-  const kept = flow.out.filter((b) => b.to === "kept" || b.to === "itself").reduce((s, b) => s + b.notes.length, 0);
+  const kept = flow.out.filter((b) => b.to === "kept").reduce((s, b) => s + b.notes.length, 0);
   return `${notesWord(flow.spent.length)} in, ${out} out${kept > 0 ? ` (${kept} kept).` : "."}`;
 }
 

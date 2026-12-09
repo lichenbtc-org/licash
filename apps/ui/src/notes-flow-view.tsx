@@ -70,7 +70,7 @@ function Drawing(props: { activity: Activity; flow: Flow }) {
       </text>,
     );
     y += HEAD;
-    const faint = pending && b.notes.length === 0;
+    const faint = pending && b.notes.length === 0 && b.to !== "hub";
     notes.forEach((amount, i) => {
       const len = barLength(amount, most, longest);
       curves.push(<path key={`c${g}-${i}`} d={curve(middle.x, middle.y, rightEdge, y + ROW / 2)} fill="none" style={{ stroke: color }} stroke-width={1.5} opacity={faint ? 0.25 : 0.55} />);

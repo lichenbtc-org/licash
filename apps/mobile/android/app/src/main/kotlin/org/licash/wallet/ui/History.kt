@@ -193,7 +193,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
+            if (costOnly(activity)) optimizationCost(activity.feeMsat, activity.state)
             else "$sign${msat(activity.amountMsat)}",
             style = Amounts,
             color = when {
@@ -212,7 +212,7 @@ private fun glyph(activity: Activity, coming: Boolean, failed: Boolean): ImageVe
     coming -> Glyphs.down
     else -> when (activity.kind) {
         Kind.LIGHTNING, Kind.INVOICE -> Glyphs.bolt
-        Kind.SWAP, Kind.OPTIMIZED -> Glyphs.swap
+        Kind.SWAP, Kind.OPTIMIZED, Kind.SENT_TO_SELF -> Glyphs.swap
         Kind.CONTRACT, Kind.CLOSED -> Glyphs.shield
         Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN, Kind.BEARER -> Glyphs.up
         Kind.RECEIVED, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> Glyphs.down

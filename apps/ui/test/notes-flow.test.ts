@@ -27,13 +27,18 @@ describe("what is drawn", () => {
     const flow = flowOf({ spent: [], made: [note(2000), note(1000)], paid: [] })!;
     expect(flow.out).toEqual([{ to: null, amount: 3000, notes: [2000, 1000] }]);
   });
+  test("the hub's fee is one bar, not notes, and no note out", () => {
+    const flow = flowOf({ spent: [note(8000)], made: [], paid: [paid("payee", [4000, 2000]), paid("hub", [16, 4, 2, 1]), paid("kept", [1977])] })!;
+    expect(flow.out[1]).toEqual({ to: "hub", amount: 23, notes: [] });
+    expect(inAndOut(flow)).toBe("1 note in, 3 out (1 kept).");
+  });
   test("spent and none made yet is drawn", () => expect(flowOf({ spent: [note(1000)], made: [], paid: [] })).toEqual({ spent: [1000], out: [] }));
 });
 
 describe("what is said", () => {
   test("in and out, with those kept", () => {
     const flow = flowOf({ spent: [note(8000), note(1000)], made: [], paid: [paid("payee", [4000]), paid("kept", [2000, 1000]), paid("itself", [500])] })!;
-    expect(inAndOut(flow)).toBe("2 notes in, 4 out (3 kept).");
+    expect(inAndOut(flow)).toBe("2 notes in, 4 out (2 kept).");
   });
   test("none kept, one in", () => expect(inAndOut(flowOf({ spent: [note(8000)], made: [], paid: [paid("payee", [8000])] })!)).toBe("1 note in, 1 out."));
   test("none spent: made", () => {

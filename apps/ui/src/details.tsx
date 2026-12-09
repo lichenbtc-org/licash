@@ -9,7 +9,7 @@ import { titleOf, optimizationCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
 import { ShowBearer } from "./bearer";
-import { keyOf, paidOut, signOf } from "./everyday";
+import { costOnly, keyOf, paidOut, signOf } from "./everyday";
 import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export";
 import { ExplorerLink } from "./explorer";
 import { canShare, saveFile, shareFile, toBase64 } from "./files";
@@ -207,7 +207,7 @@ export function DetailsPage() {
     <main class="page" data-testid="details">
       <TopBar title={titleOf(activity, isComing)} back={back} />
       <div class="figures heading" data-testid="amount">
-        {activity.kind === "optimized" ? (
+        {costOnly(activity.kind) ? (
           <span class="figure-number small">
             <Value value={optimizationCost(activity.fee_msat, failed)} />
           </span>
@@ -395,7 +395,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
         );
         break;
       default:
-        if (a.kind === "sent" || a.kind === "bearer") {
+        if (a.kind === "sent" || a.kind === "bearer" || a.kind === "sent_to_self") {
           rows = (
             <>
               {costs()}

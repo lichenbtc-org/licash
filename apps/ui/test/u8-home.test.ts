@@ -88,6 +88,7 @@ describe("what is going on", () => {
     expect(glance(input({ history: [line({ id: "b", kind: "invoice" })] }))).toMatchObject({ text: "Receiving 42,000 sat" });
     expect(glance(input({ history: [line({ id: "c", kind: "swap" })] }))).toMatchObject({ text: "Moving 42,000 sat" });
     expect(glance(input({ history: [line({ id: "d", kind: "optimized" })] }))).toMatchObject({ text: "Optimizing notes" });
+    expect(glance(input({ history: [line({ id: "s", kind: "sent_to_self" })], advanced: false }))).toMatchObject({ text: "Paying yourself" });
     // Notes kept in shape are told in advanced mode only.
     expect(glance(input({ history: [line({ id: "d", kind: "optimized" })], advanced: false }))).toBeNull();
   });
