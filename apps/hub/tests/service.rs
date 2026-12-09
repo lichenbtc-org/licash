@@ -13,25 +13,23 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use licash::{
-    address::{Address, Ephemeral, OwnerKeys},
+    address::{self, Address, Ephemeral, OwnerKeys},
     amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
-    note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
-    spend::{lock_hash, ChainProfile, Output, Proposal, TimedLock, TimedTerms},
-    unlink::{Nonce, Session},
+    crypto::tagged_hash,
+    note::{Derivation, IssuerKeys, Keyset, Note},
+    spend::{lock_hash, ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms},
 };
 use licash_api::{
     Code, Evidenced, Hex, Info, Inquire, Issued, Lock, LockState, Locked, Locks, Offer, Offered,
-    Problem, Refund, Release, Released, Settle, Settled, Unlink, Unlinked,
+    Problem, Refund, Release, Released, Settle, Settled, SpendFee,
 };
-use licash_hub::{Fee, Hub, Policy};
+use licash_hub::{Hub, Policy};
 use licash_hub_service::notify::Notifier;
 use licash_notify::Timing;
 use serde::de::DeserializeOwned;
 use tower::ServiceExt;
-
-const MAX_POW: u32 = 6;
 
 struct Service {
     dir: tempfile::TempDir,
@@ -41,12 +39,14 @@ struct Service {
     keyset: Keyset,
 }
 
+fn sats(n: u64) -> Msat {
+    Msat::sats(n)
+}
+
+/// A hub charging `fee` sat flat on a spend.
 fn service(fee: u64) -> Service {
     service_with(Policy {
-        spend: Fee {
-            base: Msat::sats(fee),
-            ppm: 0,
-        },
+        spend: SpendFee { base: sats(fee) },
         ..Policy::default()
     })
 }
@@ -54,12 +54,12 @@ fn service(fee: u64) -> Service {
 fn service_with(policy: Policy) -> Service {
     let dir = tempfile::tempdir().unwrap();
     let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-    Hub::init(&seed, &db, MAX_POW).unwrap();
+    Hub::init(&seed, &db).unwrap();
     let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
     let mut secret = [0; 32];
     hex::decode_to_slice(std::fs::read_to_string(&seed).unwrap().trim(), &mut secret).unwrap();
-    let keys = IssuerKeys::from_seed(&secret, 0, MAX_POW).unwrap();
-    let keyset = keys.keyset().unwrap();
+    let keys = IssuerKeys::from_seed(&secret, 0);
+    let keyset = keys.keyset().clone();
     Service {
         dir,
         app: licash_hub_service::router(hub.clone(), Default::default()),
@@ -115,31 +115,28 @@ impl Service {
         serde_json::from_slice(&body).unwrap()
     }
 
-    fn mint(&self, to: &OwnerKeys, denom: u64) -> Coin {
-        mint_under(&self.keys, &self.keyset, to, denom)
+    fn mint(&self, to: &OwnerKeys, amount: u64) -> Coin {
+        mint_under(&self.keys, to, sats(amount))
     }
 }
 
-/// A note of `denom` sat.
-fn mint_under(keys: &IssuerKeys, keyset: &Keyset, to: &OwnerKeys, denom: u64) -> Coin {
-    let denom = Msat::sats(denom);
+/// A note held, with what its owner needs to spend it.
+#[derive(Clone)]
+struct Coin {
+    note: Note,
+    derivation: Derivation,
+    owner: OwnerKeys,
+}
+
+/// A note of `amount` to `to`, as issued before the hub's ledger began.
+fn mint_under(keys: &IssuerKeys, to: &OwnerKeys, amount: Msat) -> Coin {
     let d = Ephemeral::random()
-        .derive(&to.address(), denom, Branch::Pay, 0)
+        .derive(&to.address(), amount, Branch::Pay, 0)
         .unwrap();
-    let output = Output::from_derivation(&d).unwrap();
-    let proof = keys.prove_blinded(denom, output.blinded()).unwrap();
-    let note = Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: Nonce::new(keyset, &output).unwrap().commit().unwrap(),
-        },
-    )
-    .unwrap();
+    let c = d.commitment(keys.keyset());
+    let ctx = tagged_hash("test/mint", &[&c.0]);
+    let issued = keys.value().issue(&ctx, 0, &c).unwrap();
+    let note = Note::new(keys.keyset(), d.opening(), ctx, 0, issued).unwrap();
     Coin {
         note,
         derivation: d,
@@ -147,15 +144,16 @@ fn mint_under(keys: &IssuerKeys, keyset: &Keyset, to: &OwnerKeys, denom: u64) ->
     }
 }
 
-struct Coin {
-    note: Note,
-    derivation: Derivation,
-    owner: OwnerKeys,
+/// A spend of `coin` to `outputs`, paying the hub `fee` sat, with the
+/// derivations of its outputs and what proves it.
+struct Spend {
+    proposal: Proposal,
+    outputs: Vec<Derivation>,
+    witness: SpendWitness,
 }
 
-/// A spend of `coin` to `outputs`, with the derivations of its outputs.
-fn spend(keyset: &Keyset, coin: &Coin, outputs: &[(Address, u64)]) -> (Proposal, Vec<Derivation>) {
-    spend_with(&Ephemeral::random(), keyset, coin, outputs)
+fn spend(keyset: &Keyset, coin: &Coin, outputs: &[(Address, u64)], fee: u64) -> Spend {
+    spend_with(&Ephemeral::random(), keyset, coin, outputs, fee)
 }
 
 /// [`spend`], under the ephemeral key `e`.
@@ -164,24 +162,38 @@ fn spend_with(
     keyset: &Keyset,
     coin: &Coin,
     outputs: &[(Address, u64)],
-) -> (Proposal, Vec<Derivation>) {
+    fee: u64,
+) -> Spend {
     let outputs: Vec<_> = outputs
         .iter()
         .enumerate()
-        .map(|(i, (to, denom))| e.derive(to, Msat::sats(*denom), Branch::Pay, i).unwrap())
+        .map(|(i, (to, amount))| e.derive(to, sats(*amount), Branch::Pay, i).unwrap())
         .collect();
     let proposal = Proposal::new(
         keyset,
-        std::slice::from_ref(&coin.note),
+        vec![coin.note.message().clone()],
         e.public(),
         outputs
             .iter()
-            .map(|d| Output::from_derivation(d).unwrap())
+            .map(|d| Output::from_derivation(keyset, d).unwrap())
             .collect(),
+        sats(fee),
         None,
     )
     .unwrap();
-    (proposal, outputs)
+    let openings: Vec<_> = outputs.iter().map(|d| d.opening().clone()).collect();
+    let witness = SpendWitness::prove(
+        keyset,
+        &proposal,
+        &[coin.note.to_value().unwrap()],
+        &openings,
+    )
+    .unwrap();
+    Spend {
+        proposal,
+        outputs,
+        witness,
+    }
 }
 
 fn sign(
@@ -195,14 +207,7 @@ fn sign(
         .ownership()
         .owner_secret(coin.owner.spend_secret())
         .unwrap();
-    SignedProposal::sign(
-        keyset,
-        proposal.clone(),
-        std::slice::from_ref(&coin.note),
-        authorization,
-        &[secret],
-    )
-    .unwrap()
+    SignedProposal::sign(keyset, proposal.clone(), authorization, &[secret]).unwrap()
 }
 
 fn owner(seed: u8) -> OwnerKeys {
@@ -211,6 +216,26 @@ fn owner(seed: u8) -> OwnerKeys {
 
 fn json(value: &impl serde::Serialize) -> String {
     serde_json::to_string(value).unwrap()
+}
+
+impl Service {
+    /// `spend` offered through the API, signed under its grant.
+    async fn granted(&self, coin: &Coin, spend: &Spend) -> SignedProposal {
+        let offered: Offered = self
+            .post(
+                licash_api::OFFER,
+                &Offer::new(&spend.proposal, &spend.witness),
+            )
+            .await;
+        let grant = offered.decode().unwrap();
+        grant.verify(&self.keyset, &spend.proposal).unwrap();
+        sign(
+            &self.keyset,
+            coin,
+            &spend.proposal,
+            Authorization::Granted(Box::new(grant)),
+        )
+    }
 }
 
 /// A holder's setup is paid for by a spend that pays the hub its fee for
@@ -222,34 +247,32 @@ async fn a_spend_that_pays_the_hub_beyond_its_fee_pays_for_a_setup() {
     use axum::http::StatusCode;
 
     let service = service(2);
-    let (keyset, address) = (&service.keyset, service.info().await.address);
+    let keyset = &service.keyset;
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
-    let notes = vec![coin.note.clone()];
-    let signed_spend = |outputs: &[(Address, u64)]| {
-        let (proposal, _) = spend(keyset, &coin, outputs);
-        let grant = service.hub.offer(&proposal, &notes).unwrap();
+    let signed_spend = |outputs: &[(Address, u64)], fee: u64| {
+        let spend = spend(keyset, &coin, outputs, fee);
+        let grant = service.hub.offer(&spend.proposal, &spend.witness).unwrap();
         let signed = sign(
             keyset,
             &coin,
-            &proposal,
+            &spend.proposal,
             Authorization::Granted(Box::new(grant)),
         );
-        (proposal, Release::new(&signed, &notes))
+        (
+            spend.proposal.clone(),
+            Release::new(&signed, &spend.witness),
+        )
     };
-    // 6 to the hub, the fee of the spend 2: 4 beyond.
-    let (proposal, release) = signed_spend(&[(bob.address(), 2), (address, 4), (address, 2)]);
-    let (other, _) = spend(
-        keyset,
-        &coin,
-        &[(bob.address(), 4), (bob.address(), 2), (address, 2)],
-    );
+    // 6 sat to the hub, the fee of the spend 2: 4 beyond.
+    let (proposal, release) = signed_spend(&[(bob.address(), 2)], 6);
+    let other = spend(keyset, &coin, &[(bob.address(), 4), (bob.address(), 2)], 2);
     let refused = licash_hub_service::pay_setup(&service.hub, &release, 5).unwrap_err();
     assert_eq!(refused.status, StatusCode::PAYMENT_REQUIRED, "{refused:?}");
     // Not released: the coin is not retired, another spend of it is offered.
-    let y = [coin.note.message().identifier().unwrap()];
+    let y = [coin.note.message().clone()];
     assert_eq!(service.hub.spent(&y).unwrap(), [false]);
-    service.hub.offer(&other, &notes).unwrap();
+    service.hub.offer(&other.proposal, &other.witness).unwrap();
     let id = licash_hub_service::pay_setup(&service.hub, &release, 4).unwrap();
     assert_eq!(id, *proposal.id().as_bytes());
     // Released: the coin is retired (an unheld offer is never told so).
@@ -260,24 +283,23 @@ async fn a_spend_that_pays_the_hub_beyond_its_fee_pays_for_a_setup() {
         id
     );
     // A spend paying too little for the next ask is refused again.
-    let coin = service.mint(&alice, 4);
-    let (proposal, _) = spend(keyset, &coin, &[(address, 4)]);
-    let notes = vec![coin.note.clone()];
-    let grant = service.hub.offer(&proposal, &notes).unwrap();
+    let coin = service.mint(&alice, 6);
+    let spend = spend(keyset, &coin, &[(bob.address(), 1)], 5);
+    let grant = service.hub.offer(&spend.proposal, &spend.witness).unwrap();
     let signed = sign(
         keyset,
         &coin,
-        &proposal,
+        &spend.proposal,
         Authorization::Granted(Box::new(grant)),
     );
-    let release = Release::new(&signed, &notes);
-    // 4 to the hub, its fee 2: 2 beyond, 3 asked.
-    let short = licash_hub_service::pay_setup(&service.hub, &release, 3).unwrap_err();
+    let release = Release::new(&signed, &spend.witness);
+    // 5 to the hub, its fee 2: 3 beyond, 4 asked.
+    let short = licash_hub_service::pay_setup(&service.hub, &release, 4).unwrap_err();
     assert_eq!(short.status, StatusCode::PAYMENT_REQUIRED, "{short:?}");
 }
 
 #[tokio::test]
-async fn a_wallet_spends_and_unlinks_through_the_api() {
+async fn a_wallet_spends_through_the_api() {
     let service = service(2);
     let (status, body) = service
         .call(Method::GET, licash_hub_service::HEALTH, None)
@@ -285,39 +307,26 @@ async fn a_wallet_spends_and_unlinks_through_the_api() {
     assert_eq!((status, &body[..]), (StatusCode::OK, &b"ok"[..]));
     let info = service.info().await;
     assert_eq!(info.keysets().unwrap(), vec![service.keyset.clone()]);
-    let fee = licash_api::Fee {
-        base: Msat::sats(2),
-        ppm: 0,
-    };
-    assert_eq!(info.fees.spend, fee);
+    assert_eq!(info.fees.spend, SpendFee { base: sats(2) });
     let keyset = &service.keyset;
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
-    let (proposal, outputs) = spend(
+    let spend = spend(
         keyset,
         &coin,
-        &[(bob.address(), 4), (alice.address(), 2), (info.address, 2)],
+        &[(bob.address(), 4), (alice.address(), 2)],
+        2,
     );
-    let notes = vec![coin.note.clone()];
 
-    let offered: Offered = service
-        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-        .await;
-    let grant = offered.decode().unwrap();
-    grant.verify(keyset, &proposal).unwrap();
-    let signed = sign(
-        keyset,
-        &coin,
-        &proposal,
-        Authorization::Granted(Box::new(grant)),
-    );
+    let signed = service.granted(&coin, &spend).await;
     let released: Released = service
-        .post(licash_api::RELEASE, &Release::new(&signed, &notes))
+        .post(licash_api::RELEASE, &Release::new(&signed, &spend.witness))
         .await;
     let unlock = released.decode().unwrap();
     let paid = signed
-        .open_granted_output(keyset, &notes, 0, &outputs[0], &unlock)
+        .open_granted_output(keyset, 0, &spend.outputs[0], &unlock)
         .unwrap();
+    assert_eq!(paid.amount(), sats(4));
     // The hub proves the spend to the holder who signs for the note: the
     // spent coin shows its spend, the new note nothing; a signature of
     // another's note shows nothing, and is refused.
@@ -351,13 +360,6 @@ async fn a_wallet_spends_and_unlinks_through_the_api() {
         )
         .await;
     assert_eq!(late.code, Code::Invalid);
-
-    let session = Session::start(keyset, &paid, &outputs[0]).unwrap();
-    let unlinked: Unlinked = service
-        .post(licash_api::UNLINK, &Unlink::new(session.request()))
-        .await;
-    let unlinked = session.finish(keyset, &unlinked.decode().unwrap()).unwrap();
-    assert!(matches!(unlinked.evidence(), Evidence::Unlinked(_)));
 }
 
 /// An offer and its release are timed by stage, as a diagnostic: counts
@@ -390,19 +392,17 @@ async fn an_offer_and_its_release_are_timed_by_stage() {
     let keyset = &service.keyset;
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
-    let fee_to = service.info().await.address;
-    let outputs = [(bob.address(), 4), (alice.address(), 2), (fee_to, 2)];
-    let (proposal, _) = spend(keyset, &coin, &outputs);
-    let notes = vec![coin.note.clone()];
-    let offered: Offered = service
-        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-        .await;
-    let grant = offered.decode().unwrap();
-    let authorization = Authorization::Granted(Box::new(grant));
-    let signed = sign(keyset, &coin, &proposal, authorization);
+    let spend = spend(
+        keyset,
+        &coin,
+        &[(bob.address(), 4), (alice.address(), 2)],
+        2,
+    );
+    let signed = service.granted(&coin, &spend).await;
     let _: Released = service
-        .post(licash_api::RELEASE, &Release::new(&signed, &notes))
+        .post(licash_api::RELEASE, &Release::new(&signed, &spend.witness))
         .await;
+    let proposal = &spend.proposal;
 
     let seen = SEEN.get_or_init(Mutex::default).lock().unwrap().clone();
     let seen = String::from_utf8(seen).unwrap();
@@ -416,7 +416,7 @@ async fn an_offer_and_its_release_are_timed_by_stage() {
     told(&[
         "offer timed",
         "inputs=1",
-        "outputs=3",
+        "outputs=2",
         "new=true",
         "checked_us=",
         "verified_us=",
@@ -427,12 +427,10 @@ async fn an_offer_and_its_release_are_timed_by_stage() {
     told(&[
         "release timed",
         "inputs=1",
-        "outputs=3",
-        "received=1",
+        "outputs=2",
         "read_us=",
         "verified_us=",
         "citable_us=",
-        "received_us=",
         "written_us=",
     ]);
     told(&["ran off the async workers", "queued_us=", "ran_us="]);
@@ -456,85 +454,57 @@ async fn an_offer_and_its_release_are_timed_by_stage() {
 async fn refusals_are_problems_with_their_codes() {
     let service = service(1);
     let keyset = &service.keyset;
-    let address = service.info().await.address;
     let (alice, bob) = (owner(1), owner(2));
     let problem = |path, body| service.problem(path, body);
 
     let coin = service.mint(&alice, 8);
-    let notes = vec![coin.note.clone()];
-    let (unpaid, _) = spend(keyset, &coin, &[(bob.address(), 8)]);
-    let offer = json(&Offer::new(&unpaid, &notes));
+    let unpaid = spend(keyset, &coin, &[(bob.address(), 8)], 0);
+    let offer = json(&Offer::new(&unpaid.proposal, &unpaid.witness));
     assert_eq!(problem(licash_api::OFFER, offer).await.code, Code::Fee);
 
-    let (paid, _) = spend(
-        keyset,
-        &coin,
-        &[(bob.address(), 4), (bob.address(), 2), (address, 2)],
-    );
+    let paid = spend(keyset, &coin, &[(bob.address(), 7)], 1);
     // Signed for a grant the hub never offered.
-    let foreign = licash::authorization::PreparedGrant::new(&service.keys, &paid)
+    let foreign = licash::authorization::PreparedGrant::new(&service.keys, &paid.proposal)
         .unwrap()
         .offer();
     let signed = sign(
         keyset,
         &coin,
-        &paid,
+        &paid.proposal,
         Authorization::Granted(Box::new(foreign)),
     );
-    let release = json(&Release::new(&signed, &notes));
+    let release = json(&Release::new(&signed, &paid.witness));
     assert_eq!(
         problem(licash_api::RELEASE, release).await.code,
         Code::UnknownOffer
     );
 
     // Two spends of one coin: the second is refused as spent.
-    let (rival, _) = spend(
-        keyset,
-        &coin,
-        &[(alice.address(), 4), (alice.address(), 2), (address, 2)],
-    );
-    let mut signed = Vec::new();
-    for proposal in [&paid, &rival] {
-        let offered: Offered = service
-            .post(licash_api::OFFER, &Offer::new(proposal, &notes))
-            .await;
-        let grant = offered.decode().unwrap();
-        signed.push(sign(
-            keyset,
-            &coin,
-            proposal,
-            Authorization::Granted(Box::new(grant)),
-        ));
+    let rival = spend(keyset, &coin, &[(alice.address(), 7)], 1);
+    let mut released = Vec::new();
+    for spend in [&paid, &rival] {
+        released.push((service.granted(&coin, spend).await, spend));
     }
     let _: Released = service
-        .post(licash_api::RELEASE, &Release::new(&signed[0], &notes))
+        .post(
+            licash_api::RELEASE,
+            &Release::new(&released[0].0, &released[0].1.witness),
+        )
         .await;
-    let release = json(&Release::new(&signed[1], &notes));
+    let release = json(&Release::new(&released[1].0, &released[1].1.witness));
     let refused = problem(licash_api::RELEASE, release).await;
     assert_eq!(
         refused,
         Problem::new(Code::Spent, "refused: an input is already spent")
     );
 
-    let other = IssuerKeys::random(MAX_POW).unwrap();
-    let other_keyset = other.keyset().unwrap();
-    let elsewhere = mint_under(&other, &other_keyset, &alice, 8);
-    let (proposal, _) = spend(&other_keyset, &elsewhere, &[(bob.address(), 8)]);
-    let offer = json(&Offer::new(
-        &proposal,
-        std::slice::from_ref(&elsewhere.note),
-    ));
+    let other = IssuerKeys::random();
+    let elsewhere = mint_under(&other, &alice, sats(8));
+    let strange = spend(other.keyset(), &elsewhere, &[(bob.address(), 8)], 0);
+    let offer = json(&Offer::new(&strange.proposal, &strange.witness));
     assert_eq!(
         problem(licash_api::OFFER, offer).await.code,
         Code::UnknownKeyset
-    );
-
-    let never = service.mint(&bob, 4);
-    let session = Session::start(keyset, &never.note, &never.derivation).unwrap();
-    let unlink = json(&Unlink::new(session.request()));
-    assert_eq!(
-        problem(licash_api::UNLINK, unlink).await.code,
-        Code::NotIssued
     );
 }
 
@@ -543,14 +513,14 @@ async fn malformed_bodies_are_invalid() {
     let service = service(0);
     for body in [
         "not json".to_owned(),
-        r#"{"request":"0g"}"#.to_owned(),
-        r#"{"request":"00"}"#.to_owned(),
+        r#"{"proposal":"0g"}"#.to_owned(),
+        r#"{"proposal":"00","witness":"00"}"#.to_owned(),
         format!(
-            r#"{{"request":"{}"}}"#,
+            r#"{{"proposal":"{}"}}"#,
             "00".repeat(licash_hub_service::BODY_LIMIT)
         ),
     ] {
-        let problem = service.problem(licash_api::UNLINK, body).await;
+        let problem = service.problem(licash_api::OFFER, body).await;
         assert_eq!(problem.code, Code::Invalid, "{problem:?}");
     }
     let (status, body) = service.call(Method::POST, licash_api::OFFER, None).await;
@@ -586,7 +556,7 @@ async fn a_wallet_in_a_web_page_may_ask_and_read() {
     assert_eq!(info.status(), StatusCode::OK);
     assert_eq!(info.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     let refused = ask(
-        Request::post(licash_api::UNLINK).header(header::CONTENT_TYPE, "application/json"),
+        Request::post(licash_api::OFFER).header(header::CONTENT_TYPE, "application/json"),
         Body::from("not json"),
     )
     .await;
@@ -599,8 +569,8 @@ async fn a_halted_hub_is_unhealthy_and_serves_nothing() {
     let service = service(0);
     let alice = owner(1);
     let coin = service.mint(&alice, 8);
-    let (proposal, _) = spend(&service.keyset, &coin, &[(alice.address(), 8)]);
-    let offer = json(&Offer::new(&proposal, std::slice::from_ref(&coin.note)));
+    let spend = spend(&service.keyset, &coin, &[(alice.address(), 8)], 0);
+    let offer = json(&Offer::new(&spend.proposal, &spend.witness));
     // The database changed under the hub, as a restored backup would.
     rusqlite::Connection::open(service.dir.path().join("hub.sqlite"))
         .unwrap()
@@ -631,8 +601,8 @@ async fn a_hub_responding_only_serves_its_health_alone() {
     assert_eq!(status, StatusCode::OK);
     let alice = owner(1);
     let coin = service.mint(&alice, 8);
-    let (proposal, _) = spend(&service.keyset, &coin, &[(alice.address(), 8)]);
-    let offer = json(&Offer::new(&proposal, std::slice::from_ref(&coin.note)));
+    let spend = spend(&service.keyset, &coin, &[(alice.address(), 8)], 0);
+    let offer = json(&Offer::new(&spend.proposal, &spend.witness));
     let (status, _) = service
         .call(Method::POST, licash_api::OFFER, Some(offer))
         .await;
@@ -697,15 +667,10 @@ async fn the_operator_hears_of_spends_a_halt_and_the_stop() {
 
     let alice = owner(1);
     let coin = service.mint(&alice, 8);
-    let (proposal, _) = spend(&service.keyset, &coin, &[(owner(2).address(), 8)]);
-    let notes = vec![coin.note.clone()];
-    let offered: Offered = service
-        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-        .await;
-    let grant = Authorization::Granted(Box::new(offered.decode().unwrap()));
-    let signed = sign(&service.keyset, &coin, &proposal, grant);
+    let first = spend(&service.keyset, &coin, &[(owner(2).address(), 8)], 0);
+    let signed = service.granted(&coin, &first).await;
     let _: Released = service
-        .post(licash_api::RELEASE, &Release::new(&signed, &notes))
+        .post(licash_api::RELEASE, &Release::new(&signed, &first.witness))
         .await;
     until("released", || titles.lock().unwrap().len() == 1).await;
     assert_eq!(titles.lock().unwrap()[0], "north: Spend released");
@@ -715,9 +680,12 @@ async fn the_operator_hears_of_spends_a_halt_and_the_stop() {
         .unwrap()
         .execute("UPDATE meta SET seq = seq + 7", [])
         .unwrap();
-    let (proposal, _) = spend(&service.keyset, &coin, &[(alice.address(), 8)]);
+    let again = spend(&service.keyset, &coin, &[(alice.address(), 8)], 0);
     service
-        .problem(licash_api::OFFER, json(&Offer::new(&proposal, &notes)))
+        .problem(
+            licash_api::OFFER,
+            json(&Offer::new(&again.proposal, &again.witness)),
+        )
         .await;
     until("halted", || titles.lock().unwrap().len() == 2).await;
     assert_eq!(titles.lock().unwrap()[1], "north: Hub halted");
@@ -756,10 +724,10 @@ impl Service {
 }
 
 /// A timed lock of `coin`: `pay` on the preimage of `SECRET`'s hash, else
-/// `refund`, each with the derivations of its outputs.
+/// `refund`, each with the derivations of its outputs and its public fee.
 struct Locking {
     signed: SignedProposal,
-    notes: Vec<Note>,
+    witness: SpendWitness,
     pay: Vec<Derivation>,
     refund: Vec<Derivation>,
 }
@@ -767,30 +735,50 @@ struct Locking {
 fn locking(
     keyset: &Keyset,
     coin: &Coin,
-    pay: &[(Address, u64)],
-    refund: &[(Address, u64)],
+    pay: (&[(Address, u64)], u64),
+    refund: (&[(Address, u64)], u64),
     terms: TimedTerms,
 ) -> Locking {
     let e = Ephemeral::random();
     let derive = |outputs: &[(Address, u64)], branch| -> Vec<Derivation> {
         (0..)
             .zip(outputs)
-            .map(|(i, (to, denom))| e.derive(to, Msat::sats(*denom), branch, i).unwrap())
+            .map(|(i, (to, amount))| e.derive(to, sats(*amount), branch, i).unwrap())
             .collect()
     };
-    let (pay, refund) = (derive(pay, Branch::Pay), derive(refund, Branch::Refund));
+    let (pay_fee, refund_fee) = (sats(pay.1), sats(refund.1));
+    let (pay, refund) = (derive(pay.0, Branch::Pay), derive(refund.0, Branch::Refund));
     let outputs = |ds: &[Derivation]| -> Vec<Output> {
         ds.iter()
-            .map(|d| Output::from_derivation(d).unwrap())
+            .map(|d| Output::from_derivation(keyset, d).unwrap())
             .collect()
     };
-    let lock = TimedLock::new(terms, outputs(&refund)).unwrap();
-    let notes = vec![coin.note.clone()];
-    let proposal = Proposal::new(keyset, &notes, e.public(), outputs(&pay), Some(lock)).unwrap();
+    let lock = TimedLock::new(terms, outputs(&refund), refund_fee).unwrap();
+    let proposal = Proposal::new(
+        keyset,
+        vec![coin.note.message().clone()],
+        e.public(),
+        outputs(&pay),
+        pay_fee,
+        Some(lock),
+    )
+    .unwrap();
+    let openings: Vec<_> = pay
+        .iter()
+        .chain(&refund)
+        .map(|d| d.opening().clone())
+        .collect();
+    let witness = SpendWitness::prove(
+        keyset,
+        &proposal,
+        &[coin.note.to_value().unwrap()],
+        &openings,
+    )
+    .unwrap();
     let signed = sign(keyset, coin, &proposal, Authorization::Plain);
     Locking {
         signed,
-        notes,
+        witness,
         pay,
         refund,
     }
@@ -809,13 +797,32 @@ fn terms(locks: &Locks, expiry: u32, depth: u32) -> TimedTerms {
     .unwrap()
 }
 
+/// The notes of `ds` the hub issued for the lock `id`'s `branch`, verified.
+fn opened(
+    keyset: &Keyset,
+    id: &licash::spend::ProposalId,
+    branch: Branch,
+    issued: &Issued,
+    ds: &[Derivation],
+) -> Vec<Note> {
+    let issued = issued.decode().unwrap();
+    assert_eq!(issued.len(), ds.len());
+    issued
+        .into_iter()
+        .zip(ds)
+        .enumerate()
+        .map(|(i, (issued, d))| {
+            let index = address::index(branch, i).unwrap();
+            Note::new(keyset, d.opening(), *id.as_bytes(), index, issued).unwrap()
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_lock_is_paid_or_refunded_through_the_api() {
     let service = service_with(Policy {
-        lock: Fee {
-            base: Msat::sats(1),
-            ppm: 0,
-        },
+        lock: SpendFee { base: sats(1) },
+        refund: SpendFee { base: sats(1) },
         timing: licash_hub::Timing {
             window: 20,
             reaction: 2,
@@ -842,11 +849,7 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     });
     let _notifying = tokio::spawn(notifier.run(service.hub.clone()));
     let info = service.info().await;
-    let fee = licash_api::Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    };
-    assert_eq!(info.fees.lock, fee);
+    assert_eq!(info.fees.lock, SpendFee { base: sats(1) });
     assert!(info.locks.is_none());
     let mut chain = chain::Chain::new();
     service.follow(&mut chain, 3);
@@ -857,15 +860,17 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     assert_eq!((locks.window, locks.reaction, locks.min_depth), (20, 2, 1));
 
     let (alice, bob) = (owner(1), owner(2));
-    let pay = [(bob.address(), 4), (bob.address(), 2), (info.address, 2)];
-    let refund = [(alice.address(), 8)];
+    // 4 and 3 to Bob and 1 to the hub if it pays; 7 to Alice and 1 if it
+    // refunds.
+    let pay = [(bob.address(), 4), (bob.address(), 3)];
+    let refund = [(alice.address(), 7)];
     let coin = service.mint(&alice, 8);
-    let l = locking(keyset, &coin, &pay, &refund, terms(&locks, 6, 1));
+    let l = locking(keyset, &coin, (&pay, 1), (&refund, 1), terms(&locks, 6, 1));
     let id = l.signed.proposal().id();
     let locked: Locked = service
-        .post(licash_api::LOCK, &Lock::new(&l.signed, &l.notes))
+        .post(licash_api::LOCK, &Lock::new(&l.signed, &l.witness))
         .await;
-    locked.decode(keyset, &l.signed, &l.notes).unwrap();
+    locked.decode(keyset, &l.signed).unwrap();
     let path = licash_api::lock_state(&id);
     let state: LockState = service.get(&path).await.unwrap();
     let view = state
@@ -877,15 +882,15 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     );
 
     // A lock is not offered, a plain spend not locked.
-    let offer = json(&Offer::new(l.signed.proposal(), &l.notes));
+    let offer = json(&Offer::new(l.signed.proposal(), &l.witness));
     assert_eq!(
         service.problem(licash_api::OFFER, offer).await.code,
         Code::Timed
     );
     let other = service.mint(&alice, 4);
-    let (plain, _) = spend(keyset, &other, &[(bob.address(), 4)]);
-    let plain = sign(keyset, &other, &plain, Authorization::Plain);
-    let body = json(&Lock::new(&plain, std::slice::from_ref(&other.note)));
+    let plain = spend(keyset, &other, &[(bob.address(), 3)], 1);
+    let plain_signed = sign(keyset, &other, &plain.proposal, Authorization::Plain);
+    let body = json(&Lock::new(&plain_signed, &plain.witness));
     assert_eq!(
         service.problem(licash_api::LOCK, body).await.code,
         Code::NotALock
@@ -904,10 +909,7 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     let paid: Issued = service
         .post(licash_api::SETTLE, &Settle::new(&id, &SECRET))
         .await;
-    let paid = paid.decode(keyset).unwrap();
-    for (issued, d) in paid.iter().zip(&l.pay[..2]) {
-        issued.open(keyset, d).unwrap();
-    }
+    opened(keyset, &id, Branch::Pay, &paid, &l.pay);
     let late = json(&Refund::new(&id));
     assert_eq!(
         service.problem(licash_api::REFUND, late).await.code,
@@ -919,10 +921,10 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
 
     // Another expires at depth and is refunded.
     let coin = service.mint(&alice, 8);
-    let l = locking(keyset, &coin, &pay, &refund, terms(&locks, 5, 1));
+    let l = locking(keyset, &coin, (&pay, 1), (&refund, 1), terms(&locks, 5, 1));
     let id = l.signed.proposal().id();
     let _: Locked = service
-        .post(licash_api::LOCK, &Lock::new(&l.signed, &l.notes))
+        .post(licash_api::LOCK, &Lock::new(&l.signed, &l.witness))
         .await;
     service.follow(&mut chain, 6);
     let expired = json(&Settle::new(&id, &SECRET));
@@ -931,9 +933,7 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
         Code::LockExpired
     );
     let refunded: Issued = service.post(licash_api::REFUND, &Refund::new(&id)).await;
-    refunded.decode(keyset).unwrap()[0]
-        .open(keyset, &l.refund[0])
-        .unwrap();
+    opened(keyset, &id, Branch::Refund, &refunded, &l.refund);
     let state: LockState = service.get(&licash_api::lock_state(&id)).await.unwrap();
     assert_eq!(
         (state.settled, state.preimage),
@@ -962,8 +962,14 @@ async fn locks_out_of_the_hubs_terms_or_view_are_problems() {
     let pay = [(owner(2).address(), 8)];
     let refund = [(alice.address(), 8)];
     let lock = |terms| {
-        let l = locking(keyset, &service.mint(&alice, 8), &pay, &refund, terms);
-        json(&Lock::new(&l.signed, &l.notes))
+        let l = locking(
+            keyset,
+            &service.mint(&alice, 8),
+            (&pay, 0),
+            (&refund, 0),
+            terms,
+        );
+        json(&Lock::new(&l.signed, &l.witness))
     };
     let unknown = licash_api::lock_state(&licash::spend::ProposalId::from_bytes([1; 32]));
     assert_eq!(
@@ -1060,28 +1066,20 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
     let e = Ephemeral::random();
-    let (proposal, outputs) = spend_with(
+    let paying = spend_with(
         &e,
         keyset,
         &coin,
-        &[(bob.address(), 4), (alice.address(), 2), (info.address, 2)],
+        &[(bob.address(), 4), (alice.address(), 2)],
+        2,
     );
-    let notes = vec![coin.note.clone()];
-    let offered: Offered = service
-        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-        .await;
-    let grant = offered.decode().unwrap();
-    let signed = sign(
-        keyset,
-        &coin,
-        &proposal,
-        Authorization::Granted(Box::new(grant)),
-    );
+    let signed = service.granted(&coin, &paying).await;
+    let proposal = &paying.proposal;
     let shared = e.shared(&bob.address()).unwrap();
     let (keep, ack) = Keep::new(&shared, &proposal.id());
     // A note of another size is refused, before anything is released.
     let odd = inbox::Release {
-        release: Release::new(&signed, &notes),
+        release: Release::new(&signed, &paying.witness),
         keep: Some(keep.clone().with_note(Some(vec![9; 16]))),
     };
     let problem = service.problem(licash_api::RELEASE, json(&odd)).await;
@@ -1089,7 +1087,7 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     let note = vec![9; inbox::NOTE_SEALED];
     let keep = keep.with_note(Some(note.clone()));
     let release = inbox::Release {
-        release: Release::new(&signed, &notes),
+        release: Release::new(&signed, &paying.witness),
         keep: Some(keep.clone()),
     };
     let released: inbox::Released = service.post(licash_api::RELEASE, &release).await;
@@ -1125,8 +1123,8 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     let payment = taken.payments[0].clone().unwrap().at("http://hub.example");
     assert_eq!(payment.note, Some(Hex(note)), "the note kept with it");
     let lookup = |id: &[u8; 32]| (id == keyset.id()).then_some(keyset);
-    let (paid, paid_notes, unlock) = payment.decode(lookup).unwrap();
-    paid.open_granted_output(keyset, &paid_notes, 0, &outputs[0], &unlock)
+    let (paid, unlock) = payment.decode(lookup).unwrap();
+    paid.open_granted_output(keyset, 0, &paying.outputs[0], &unlock)
         .unwrap();
 
     // Alice hears of it only once Bob tells his ack.
@@ -1185,36 +1183,22 @@ async fn a_payment_paying_less_than_keeping_asks_is_released_but_not_kept() {
     assert_eq!(terms.kept_for, 1461 * 24 * 60 * 60);
     let keyset = service.keyset.clone();
     let (alice, bob) = (owner(1), owner(2));
-    // Each spend of 16 sat pays Bob 4, the hub `fee` and Alice the rest,
-    // in notes of powers of two.
+    // Each spend of 16 sat pays Bob 4, the hub `fee` and Alice the rest.
     let pay = async |fee: u64| {
         let coin = service.mint(&alice, 16);
         let e = Ephemeral::random();
-        let (proposal, _) = spend_with(
+        let paying = spend_with(
             &e,
             &keyset,
             &coin,
-            &[
-                (bob.address(), 4),
-                (alice.address(), 8),
-                (alice.address(), 4 - fee),
-                (info.address, fee),
-            ]
-            .into_iter()
-            .filter(|&(_, d)| d > 0)
-            .collect::<Vec<_>>(),
+            &[(bob.address(), 4), (alice.address(), 12 - fee)],
+            fee,
         );
-        let notes = vec![coin.note.clone()];
-        let offered: Offered = service
-            .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-            .await;
-        let grant = offered.decode().unwrap();
-        let auth = Authorization::Granted(Box::new(grant));
-        let signed = sign(&keyset, &coin, &proposal, auth);
+        let signed = service.granted(&coin, &paying).await;
         let shared = e.shared(&bob.address()).unwrap();
         let release = inbox::Release {
-            release: Release::new(&signed, &notes),
-            keep: Some(Keep::new(&shared, &proposal.id()).0),
+            release: Release::new(&signed, &paying.witness),
+            keep: Some(Keep::new(&shared, &paying.proposal.id()).0),
         };
         let released: inbox::Released = service.post(licash_api::RELEASE, &release).await;
         (released, inbox::tag(&shared))
@@ -1244,26 +1228,18 @@ async fn a_hub_keeping_no_payments_releases_without_keeping() {
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
     let e = Ephemeral::random();
-    let (proposal, _) = spend_with(
+    let paying = spend_with(
         &e,
         keyset,
         &coin,
-        &[(bob.address(), 4), (alice.address(), 2), (info.address, 2)],
+        &[(bob.address(), 4), (alice.address(), 2)],
+        2,
     );
-    let notes = vec![coin.note.clone()];
-    let offered: Offered = service
-        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
-        .await;
-    let signed = sign(
-        keyset,
-        &coin,
-        &proposal,
-        Authorization::Granted(Box::new(offered.decode().unwrap())),
-    );
+    let signed = service.granted(&coin, &paying).await;
     let shared = e.shared(&bob.address()).unwrap();
     let release = inbox::Release {
-        release: Release::new(&signed, &notes),
-        keep: Some(Keep::new(&shared, &proposal.id()).0),
+        release: Release::new(&signed, &paying.witness),
+        keep: Some(Keep::new(&shared, &paying.proposal.id()).0),
     };
     let (status, body) = service
         .call(Method::POST, licash_api::RELEASE, Some(json(&release)))
@@ -1338,20 +1314,27 @@ async fn the_operator_mints_to_an_address_within_what_the_hub_lent() {
     let view = state
         .decode(|k| (k == keyset.id()).then_some(keyset))
         .unwrap();
-    let ours = alice.scan_key().receive(&view.proposal).unwrap();
+    let ours = alice.scan_key().receive(keyset, &view.proposal).unwrap();
     let paid: Issued = service
         .post(licash_api::SETTLE, &Settle::new(&id, &secret))
         .await;
-    let paid = paid.decode(keyset).unwrap();
+    let issued = paid.decode().unwrap();
     let notes: Vec<Note> = ours
         .iter()
         .map(|r| {
-            paid[r.position as usize]
-                .open(keyset, &r.derivation)
-                .unwrap()
+            let index = address::index(r.branch, r.position as usize).unwrap();
+            let issuance = issued[r.position as usize];
+            Note::new(
+                keyset,
+                r.derivation.opening(),
+                *id.as_bytes(),
+                index,
+                issuance,
+            )
+            .unwrap()
         })
         .collect();
-    let sum: Msat = notes.iter().map(|n| n.message().denomination()).sum();
+    let sum: Msat = notes.iter().map(Note::amount).sum();
     assert_eq!(sum, Msat::sats(21));
 
     // An ask altered after it was tagged mints nothing.
