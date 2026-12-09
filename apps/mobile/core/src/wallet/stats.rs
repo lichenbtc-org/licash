@@ -3,8 +3,7 @@
 //! nothing grouped by period (the app does that, in its own time zone).
 //!
 //! The history's lines are the one definition of an amount and a fee, so
-//! the two never disagree; this adds what the history hides (renewals and
-//! exact-note payments, which cost fees), what it cannot say (the coins
+//! the two never disagree; this adds what it cannot say (the coins
 //! paid on Bitcoin that are spent now, when each operation ended, the
 //! parts of a fee) and the balance at past times, replayed from the
 //! records. Nothing here writes, and nothing is stored: a wallet from an
@@ -70,12 +69,8 @@ pub enum Flow {
     /// Money the wallet moved between its own places: Bitcoin into notes, or
     /// notes from one hub to another.
     Moved,
-    /// Notes reminted at a hub to a better shape.
-    Optimized,
-    /// Notes renewed, since their hub restarted and no longer unlinks them.
-    Renewed,
-    /// Notes paid to the wallet itself for the amounts a payment needed.
-    Normalized,
+    /// Notes paid to the wallet itself, as their hub knew their amounts.
+    Refreshed,
     /// A recovery contract bought.
     Protection,
 }
@@ -110,23 +105,11 @@ pub struct StatEvent {
     pub network_fee_msat: Option<u64>,
 }
 
-/// Notes that finished unlinking.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "native", derive(uniffi::Record))]
-pub struct Unlink {
-    /// When, in seconds since 1970.
-    pub at: i64,
-    /// Seconds from when the notes came.
-    pub waited: u64,
-    pub amount_msat: u64,
-}
-
 /// All of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Stats {
     pub events: Vec<StatEvent>,
-    pub unlinks: Vec<Unlink>,
 }
 
 /// What the wallet held at a time, in msat.
@@ -221,36 +204,14 @@ pub fn stats<T: Transport>(
         own,
         ..records
     };
-    // A renewal, or an amount paid to itself, is a line of the history and
-    // an event of its own kind.
-    let hidden = hidden_sends(wallet, &records)?;
-    let hidden_ids: HashSet<String> = hidden.iter().map(|e| e.id.clone()).collect();
     let mut events = Vec::new();
     for line in history {
-        let own = matches!(line.kind, Kind::Optimized | Kind::SentToSelf);
-        if own && hidden_ids.contains(&line.id) {
-            continue;
-        }
         if let Some(event) = line_event(&line, &records) {
             events.push(event);
         }
     }
-    events.extend(hidden);
     events.extend(coin_events(&records, fundings, time_of));
-    let unlinks = records
-        .journal
-        .notes
-        .iter()
-        .filter_map(|n| {
-            let at = n.unlinked_at?;
-            Some(Unlink {
-                at,
-                waited: at.saturating_sub(n.added_at).max(0) as u64,
-                amount_msat: n.amount.msat(),
-            })
-        })
-        .collect();
-    Ok(Stats { events, unlinks })
+    Ok(Stats { events })
 }
 
 /// What a contract holds of the wallet's money that is neither a coin nor
@@ -371,50 +332,6 @@ fn replay(
             }
         })
         .collect()
-}
-
-/// The payments to itself that are lines of the history as optimizations
-/// are, but events of their own kind here: renewals and notes paid for the
-/// amounts a payment needs. Each costs its hub's fee.
-fn hidden_sends<T: Transport>(
-    wallet: &licash_wallet::Wallet<T>,
-    records: &Records,
-) -> Result<Vec<StatEvent>, LicashError> {
-    let me = wallet.address();
-    let mut events = Vec::new();
-    for sent in wallet.sends()? {
-        if sent.payee != me || sent.is_optimization(&me) {
-            continue;
-        }
-        let flow = match records.journal.renewals.contains(&sent.id) {
-            true => Flow::Renewed,
-            false => Flow::Normalized,
-        };
-        let state = match sent.state {
-            licash_wallet::State::Done => State::Done,
-            licash_wallet::State::Abandoned(_) => State::Failed,
-            _ => State::Pending,
-        };
-        let fee = if state == State::Done {
-            sent.fee.msat()
-        } else {
-            0
-        };
-        events.push(StatEvent {
-            took: took(state, sent.created_at, records.journal.ended.get(&sent.id)),
-            id: sent.id,
-            flow,
-            way: Way::Licash,
-            state,
-            at: Some(sent.created_at),
-            amount_msat: sent.amount.msat(),
-            fee_msat: fee,
-            hub_fee_msat: Some(fee),
-            provider_fee_msat: None,
-            network_fee_msat: None,
-        });
-    }
-    Ok(events)
 }
 
 /// The coins paid to the wallet on Bitcoin, spent or not, but its own
@@ -551,10 +468,9 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
-        // An event of its own kind, from its send (`hidden_sends`).
-        Kind::SentToSelf => return None,
-        Kind::Optimized => {
-            event.flow = Flow::Optimized;
+        // An amount paid to itself costs only its fee, as a refresh does.
+        Kind::Refreshed | Kind::SentToSelf => {
+            event.flow = Flow::Refreshed;
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
@@ -851,7 +767,7 @@ mod tests {
                 spent_at: None,
                 claimed_by: None,
                 gone_at: None,
-                unlinked_at: None,
+                known_to_hub: false,
             }],
             ..Journal::default()
         };
@@ -917,7 +833,7 @@ mod tests {
                 spent_at: None,
                 claimed_by: Some(id),
                 gone_at: None,
-                unlinked_at: None,
+                known_to_hub: false,
             }],
             ..Journal::default()
         };

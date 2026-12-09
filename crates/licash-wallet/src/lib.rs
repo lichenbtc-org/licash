@@ -485,9 +485,9 @@ pub struct Sent {
     pub fee: Msat,
     pub state: State,
     pub created_at: i64,
-    /// Whether it renewed the wallet's own notes ([`Wallet::journal`]'s
-    /// `renewals`), a payment to itself nobody asked for.
-    pub renewal: bool,
+    /// Whether it was the wallet's notes paid to itself to keep them in
+    /// shape ([`Wallet::refresh`], [`Wallet::reshape`]), which nobody asked for.
+    pub maintenance: bool,
 }
 
 /// Where a payment stands.
@@ -2654,7 +2654,7 @@ impl<T: Transport> Wallet<T> {
         self.store.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT s.id, r.url, s.payee, s.amount, s.fee, s.release IS NOT NULL,
-                    s.done_at IS NOT NULL, s.abandoned, s.created_at, s.renewal
+                    s.done_at IS NOT NULL, s.abandoned, s.created_at, s.maintenance
                  FROM sends s JOIN reach r ON r.hub = s.hub
                  WHERE ?1 IS NULL OR s.key = ?1
                  ORDER BY s.created_at DESC, s.rowid DESC",
@@ -2678,7 +2678,7 @@ impl<T: Transport> Wallet<T> {
                 ))
             })?;
             rows.map(|row| {
-                let (id, hub, payee, amount, fee, state, created_at, renewal) = row?;
+                let (id, hub, payee, amount, fee, state, created_at, maintenance) = row?;
                 Ok(Sent {
                     id: hex::encode(id),
                     hub,
@@ -2687,7 +2687,7 @@ impl<T: Transport> Wallet<T> {
                     fee: msat(fee),
                     state,
                     created_at,
-                    renewal,
+                    maintenance,
                 })
             })
             .collect()

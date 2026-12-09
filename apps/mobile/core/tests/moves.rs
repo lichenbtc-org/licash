@@ -30,7 +30,7 @@ use licash::{
     amount::Msat,
     spend::{lock_hash, ChainProfile},
 };
-use licash_api::{swaps, Code, Fee, Payment, Problem};
+use licash_api::{swaps, Code, Fee, Payment, Problem, SpendFee};
 use licash_hub::{Hub, Policy, Timing};
 use licash_hub_service::Services;
 use licash_lightning::fake::{Fake, Outcome};
@@ -43,8 +43,6 @@ use licash_swaps::{Config, Provider};
 use licash_transport::Http;
 use licash_wallet::PaymentCode;
 use nostr_sdk::prelude::MockRelay;
-
-const MAX_POW: u32 = 6;
 
 /// Short, as the wallet CLI's tests have it.
 const TIMING: Timing = Timing {
@@ -104,10 +102,9 @@ impl Hubs {
         for (name, window) in [("a", SOURCE_WINDOW), ("b", TIMING.window)] {
             let seed = dir.path().join(format!("{name}.seed"));
             let db = dir.path().join(format!("{name}.sqlite"));
-            Hub::init(&seed, &db, MAX_POW).unwrap();
-            let fee = Fee {
+            Hub::init(&seed, &db).unwrap();
+            let fee = SpendFee {
                 base: Msat::sats(1),
-                ppm: 0,
             };
             let policy = Policy {
                 spend: fee,
@@ -195,7 +192,6 @@ impl Hubs {
         let served = &self.hubs[i];
         mint::paid(
             (&served.hub, &served.seed, &served.url),
-            MAX_POW,
             to,
             Msat::sats(amount),
         )

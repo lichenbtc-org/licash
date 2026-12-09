@@ -69,7 +69,7 @@ pub use wallet::{
     backup_file_most, find_backup, state_bundle_most, wallet_exists, AppTerms, BalancePoint,
     BalanceSample, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
     ConnectedApp, Contact, DisputeTrial, ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount,
-    HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
+    HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Wallet, Way,
 };
 
 pub use bearers::{BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
@@ -271,9 +271,8 @@ impl LicashError {
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Hub {
     pub url: String,
-    /// Its fee on a payment: `base` plus `ppm` millionths of it.
+    /// Its flat fee on a payment.
     pub fee_base_msat: u64,
-    pub fee_ppm: u64,
     /// And, on a payment or a lock, for each note it makes for others
     /// than the hub, in thousandths of a sat.
     pub fee_output_msat: u64,
@@ -512,9 +511,8 @@ pub struct ContractFit {
 }
 
 /// The contract within `range` over `blocks` that a coin of `coin` sat
-/// pays for whole: her part the most the coin pays beside the price, as
-/// many notes of her hub's `denominations` as a claim names (`notes`)
-/// making it exactly, and leaving less than `dust`; its cap the smallest of
+/// pays for whole: her part the most the coin pays beside the price, one
+/// funded note of any amount, and leaving less than `dust`; its cap the smallest of
 /// her part and `inbound` sat more (liquidity asked of the hub, at its
 /// interest), `least_cap` sat at least. With no inbound, the hub funds
 /// nothing of it but what makes a cap. No change comes back from a coin,
@@ -530,10 +528,7 @@ pub fn contract_fit(
     least_cap: u64,
     inbound: u64,
     dust: u64,
-    denominations: Vec<u64>,
-    notes: u32,
 ) -> Option<ContractFit> {
-    let notes = usize::try_from(notes).unwrap_or(usize::MAX);
     let range = range.api();
     let fitted = licash_contracts::holder::fit(
         &licash_contracts::holder::Pricing {
@@ -543,7 +538,6 @@ pub fn contract_fit(
         blocks,
         coin,
         dust,
-        (&denominations, notes),
         sat32(least_cap),
         sat32(inbound),
     )?;
@@ -553,22 +547,14 @@ pub fn contract_fit(
     })
 }
 
-/// What a holder's funding of `wanted` sat rounds down to: as much as her
-/// hub's `denominations` make in `notes` notes, those a claim names should
-/// the hub never issue them.
-#[cfg(feature = "vaults")]
-#[cfg_attr(feature = "native", uniffi::export)]
-pub fn contract_fundable(denominations: Vec<u64>, notes: u32, wanted: u64) -> u64 {
-    let notes = usize::try_from(notes).unwrap_or(usize::MAX);
-    licash_contracts::holder::fundable(&denominations, notes, wanted)
-}
-
 /// `sat` as a contract's terms count it: none past a `u32` is offered.
 fn sat32(sat: u64) -> u32 {
     u32::try_from(sat).unwrap_or(u32::MAX)
 }
 
-/// A fee: `base_msat` plus `ppm` millionths of what it is on.
+/// A fee: `base_msat` plus `ppm` millionths of what it is on. A hub's own
+/// fees on notes are flat (`ppm` is 0 there); those of swaps, Lightning and
+/// deposits are not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Rate {
@@ -599,19 +585,6 @@ pub struct FeesRaised {
     /// The most the wallet agreed to: its fees as the wallet's contracts
     /// there opened, or approved since.
     pub agreed: Fees,
-}
-
-/// A note optimization, previewed with no `id` or completed with one.
-/// `value` is reminted, not paid away; only `fee` leaves the balance.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "native", derive(uniffi::Record))]
-pub struct NoteOptimization {
-    pub id: Option<String>,
-    pub hub: String,
-    pub value_msat: u64,
-    pub fee_msat: u64,
-    pub notes_before: u64,
-    pub notes_after: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -979,16 +952,10 @@ pub struct ContractInspection {
     pub hub_reserve: u64,
     pub claim_limit: u32,
     pub note_limit: u32,
-    pub denominations: Vec<u64>,
     pub keyset: String,
     pub graph_version: u32,
     /// The image id of the program the hub proves its answers with.
     pub program: String,
-    /// All of its denominations in msat, those below a sat too: empty as
-    /// an older host answers, then `denominations` are all there is.
-    #[serde(default)]
-    #[cfg_attr(feature = "native", uniffi(default = []))]
-    pub denominations_msat: Vec<u64>,
     /// What a claim through a dispute is paid in, in sat: the payout's
     /// unit, its smallest output (a claim is paid in outputs of it times
     /// powers of two, less is rounded down), and its output beyond the
@@ -1049,11 +1016,6 @@ pub struct ContractQuote {
     /// The least an output of its funding holds: change less than this
     /// goes to its fee.
     pub dust: u64,
-    /// What she may fund of one herself is made of: its hub's
-    /// denominations, `funded_notes` of them at most
-    /// ([`contract_fundable`]).
-    pub denominations: Vec<u64>,
-    pub funded_notes: u32,
     /// The most blocks a recovery without the hub takes, if it fails her
     /// notes: its windows to respond, to be contested, to prove, to be
     /// challenged and to answer in, as the hub chose them. What she weighs
@@ -1129,13 +1091,15 @@ pub struct Holding {
     pub pending_msat: u64,
 }
 
-/// How many notes of one denomination the wallet can pay with at a hub.
+/// A note the wallet can pay with at a hub.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Notes {
     pub hub: String,
-    pub denomination_msat: u64,
-    pub count: u64,
+    pub amount_msat: u64,
+    /// Whether the hub knows its amount: the wallet pays it to itself
+    /// (refreshes it) next time.
+    pub known_to_hub: bool,
 }
 
 /// A Lightning invoice to pay from notes at `hub`: `amount` it asks, and
@@ -1447,8 +1411,6 @@ pub struct NotesPaid {
     pub to: PaidTo,
     pub hub: String,
     pub amount_msat: u64,
-    /// The amounts of the notes made for it, the largest first.
-    pub notes_msat: Vec<u64>,
 }
 
 /// Whom a part of a payment pays.
@@ -1470,36 +1432,23 @@ pub enum PaidTo {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct NoteLine {
-    /// Its identifier at its hub, in hex: the same once unlinked.
+    /// Its identifier at its hub, in hex.
     pub id: String,
     pub hub: String,
     pub amount_msat: u64,
     /// The payment, lock or receipt that made it, in hex.
     pub made_by: String,
-    /// Made by a payment of the wallet to itself, for notes of the
-    /// amounts it needed: not a line of the history.
+    /// Made by a payment of the wallet to itself, a refresh: not a line of
+    /// the history.
     pub made_by_itself: bool,
     /// The payment or lock that spends it, in hex, if any.
     pub spent_by: Option<String>,
-    pub linking: Linking,
+    /// Whether its hub knows its amount: it was issued in public.
+    pub known_to_hub: bool,
     /// Spent by a copy of the wallet, as its hub showed: never here.
     pub gone: bool,
     /// When the wallet got it, in seconds since the Unix epoch.
     pub added_at: i64,
-}
-
-/// Whether a note's hub can tell which payment it came from when it is
-/// spent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "native", derive(uniffi::Enum))]
-#[serde(rename_all = "snake_case")]
-pub enum Linking {
-    /// As issued: its hub can tell. The wallet unlinks it next time.
-    Linked,
-    /// Signed again blindly by its hub: it cannot tell.
-    Unlinked,
-    /// Its hub refused to unlink it: it stays linked.
-    StaysLinked,
 }
 
 /// A payment made.
@@ -1591,10 +1540,10 @@ pub enum Kind {
     /// Notes moved from one of the wallet's hubs to another, through a
     /// swap provider: `amount` reaching the other hub, `fee` on top.
     Swap,
-    /// Notes rearranged at a hub: no amount paid away, only a fee. A renewal
-    /// of notes is one too. (An amount paid to the wallet itself is
-    /// [`Kind::SentToSelf`].)
-    Optimized,
+    /// Notes paid to the wallet itself, as their hub knew their amounts
+    /// (refreshed), or reshaped: no amount paid away, only a fee. (An amount
+    /// paid to the wallet itself when asked is [`Kind::SentToSelf`].)
+    Refreshed,
     /// Her part of the coin a recovery contract took, issued to her as
     /// notes at its hub once its funding confirmed: a receipt, by its id.
     /// No longer a line of the history, which tells it in its contract's
@@ -1624,8 +1573,8 @@ pub enum Kind {
     Bearer,
     /// A payment of an amount to the wallet's own address: nothing left the
     /// wallet but its `fee`, which is what it cost. Told apart from
-    /// [`Kind::Optimized`], which pays no amount (a reshaping or a renewal
-    /// the wallet did for itself).
+    /// [`Kind::Refreshed`], which the wallet did for itself (a refresh or a
+    /// reshaping).
     SentToSelf,
 }
 

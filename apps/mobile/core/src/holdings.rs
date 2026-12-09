@@ -1,5 +1,5 @@
 //! What the wallet holds at each hub: its balances in notes there, those at
-//! hubs it only visited, and how many notes of each denomination. Over the
+//! hubs it only visited, and the notes it holds there. Over the
 //! SDK's wallet on any transport, for the native wallet (`crate::Wallet`)
 //! and the browser's to share.
 
@@ -33,15 +33,15 @@ pub fn visited<T: Transport>(
     Ok(held.map(holding).collect())
 }
 
-/// How many notes of each denomination it can pay with, at each hub.
+/// The notes it can pay with, at each hub.
 pub fn notes<T: Transport>(wallet: &licash_wallet::Wallet<T>) -> Result<Vec<Notes>, LicashError> {
     Ok(wallet
         .notes()?
         .into_iter()
         .map(|n| Notes {
             hub: n.hub,
-            denomination_msat: n.denomination.msat(),
-            count: n.count,
+            amount_msat: n.amount.msat(),
+            known_to_hub: n.known_to_hub,
         })
         .collect())
 }

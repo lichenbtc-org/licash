@@ -71,9 +71,10 @@ impl Wallet {
 }
 
 fn shown(fees: &licash_api::Fees) -> Fees {
-    let rate = |fee: licash_api::Fee| Rate {
+    // A hub's fees on notes are flat: no part per million.
+    let rate = |fee: licash_api::SpendFee| Rate {
         base_msat: fee.base.msat(),
-        ppm: fee.ppm,
+        ppm: 0,
     };
     Fees {
         spend: rate(fees.spend),
@@ -83,9 +84,8 @@ fn shown(fees: &licash_api::Fees) -> Fees {
     }
 }
 
-fn fee(rate: Rate) -> licash_api::Fee {
-    licash_api::Fee {
+fn fee(rate: Rate) -> licash_api::SpendFee {
+    licash_api::SpendFee {
         base: crate::msat(rate.base_msat),
-        ppm: rate.ppm,
     }
 }
