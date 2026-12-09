@@ -14,7 +14,7 @@ use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 use licash_contracts::holder::{self, Ask, Contract, Fate, Node, Phase};
-use licash_contracts::hub::terms::Range;
+use licash_contracts::hub::terms::{Range, RESERVE_ALICE};
 use licash_contracts::hub::{Openings, Witnesses};
 use licash_hub::{Hub, Policy};
 use licash_hub_service::{deposit, watch, Services};
@@ -578,12 +578,12 @@ async fn a_wallet_quoted_before_the_hub_surcharged_opens_on_a_quote_asked_again(
     )?;
     wallet.add_hub(&url).await?;
     wallet.watch_silent(None, rt.height()?)?;
-    for sats in [COIN, 40_000] {
+    for sats in [COIN, 50_000] {
         let to = wallet.fallback_address()?.script_pubkey();
         rt.fund(&to, Amount::from_sat(sats))?;
     }
     rt.mine(1)?;
-    ensure!(scan(&wallet, &chain).await? == COIN + 40_000);
+    ensure!(scan(&wallet, &chain).await? == COIN + 50_000);
     let ask = Ask {
         max_price: 60_000,
         ..ask()
@@ -597,7 +597,7 @@ async fn a_wallet_quoted_before_the_hub_surcharged_opens_on_a_quote_asked_again(
     )
     .await?;
     ensure!(
-        first.phase == Phase::Funded && first.price == 28_000,
+        first.phase == Phase::Funded && first.price == PRICE,
         "{first:?}"
     );
 
@@ -629,19 +629,25 @@ async fn a_wallet_quoted_before_the_hub_surcharged_opens_on_a_quote_asked_again(
 }
 
 /// The opening fee of every hub here, before its surcharge: the fee these
-/// tests' coins are sized by, a fixed contract's price 28 000 sat, the
-/// default once. What a hub charges by default is pinned by its terms' own
-/// tests.
+/// tests' coins are sized by. What a hub charges by default is pinned by its
+/// terms' own tests.
 const OPENING_FEE: u64 = 3_000;
 
+/// A fixed contract's price here (regtest's mock quotes a graph with her
+/// reserve): her reserve and the opening fee.
+const PRICE: u64 = RESERVE_ALICE + OPENING_FEE;
+
+/// What her asks pay at most: the price and a little interest over it.
+const MAX_PRICE: u64 = PRICE + 2_000;
+
 /// A coin an opening spends whole, no change coming back: a fixed contract's
-/// price, 28 000 sat, and what is left of it hers to fund, in notes.
-const COIN: u64 = 29_000;
+/// price and what is left of it hers to fund, in notes.
+const COIN: u64 = PRICE + 1_000;
 
 fn ask() -> Ask {
     Ask {
         blocks: 300,
-        max_price: 30_000,
+        max_price: MAX_PRICE,
         cap: None,
         inbound: 0,
         deposit: None,
@@ -671,7 +677,7 @@ async fn a_wallet_opens_contracts_at_a_hub_and_sees_them_confirm() -> Result<()>
     let info = wallet.add_hub(&url).await?;
     let offered = info.contracts.context("no contracts in the hub's info")?;
     let range = offered.range;
-    ensure!(offered.mock && range.min_cap == 131_071 && range.reserve + range.fee == 28_000);
+    ensure!(offered.mock && range.min_cap == 131_071 && range.reserve + range.fee == PRICE);
     // With none open and its wallet funded, its info says it has room
     // for one: what a wallet chooses a hub by before paying a deposit.
     ensure!(
@@ -697,18 +703,18 @@ async fn a_wallet_opens_contracts_at_a_hub_and_sees_them_confirm() -> Result<()>
 
     // Asked to pay more than she would: refused, nothing kept.
     let cheap = Ask {
-        max_price: 22_999,
+        max_price: PRICE - 5_001,
         ..ask()
     };
     let refused = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, cheap).await;
-    ensure!(format!("{:#}", refused.unwrap_err()).contains("28000 sat to open"));
+    ensure!(format!("{:#}", refused.unwrap_err()).contains(&format!("{PRICE} sat to open")));
 
     // Opened on the smaller coin: F signed whole, broadcast, her coin
     // reserved for it.
     let tip = rt.height()?;
     let first = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask()).await?;
     ensure!(first.phase == Phase::Funded, "{first:?}");
-    ensure!(first.mock && first.cap == 131_071 && first.price == 28_000);
+    ensure!(first.mock && first.cap == 131_071 && first.price == PRICE);
     ensure!(first.value == COIN && first.abandoned.is_none());
     ensure!((first.close_height, first.assert_height) == (tip + 300, tip + 134));
     let f = first.funding.context("no F")?;
@@ -874,10 +880,10 @@ async fn a_wallet_opens_a_contract_of_terms_it_chose_on_a_small_coin() -> Result
     ensure!(chosen.min_cap == 131_071);
     // The least cap over 1 000 blocks: 1% a year of it over the fee.
     let least_price = chosen.price(131_071, 1_000, 0);
-    ensure!(least_price == 28_000 + 24, "{least_price}");
+    ensure!(least_price == PRICE + 24, "{least_price}");
     // 2^21 - 1 sat over 2 000 blocks: 1% a year of it over the fixed fee.
     let price = chosen.price(2_097_151, 2_000, 0);
-    ensure!(price == 28_000 + 798, "{price}");
+    ensure!(price == PRICE + 798, "{price}");
 
     // Asked of terms she chose: those exactly, a graph as wide as them.
     let offer = holder::offer(&wallet, &url, (2_097_151, 2_000), 0).await?;
@@ -1019,7 +1025,7 @@ async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelop
     let opened = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask()).await?;
     let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
 
-    // 3 000 sat of notes at the hub: 7 of them.
+    // 3 000 sat of notes at the hub: one.
     let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 3_000)?;
     wallet.receive(&payment)?;
     let available = |w: &Wallet<Http>| -> Result<u64> {
@@ -1063,7 +1069,7 @@ async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelop
     );
     // Her notes, and what she funded it with, not issued her.
     ensure!(
-        (forced.claimed, forced.notes) == (3_000 + opened.funded, 7),
+        (forced.claimed, forced.notes) == (3_000 + opened.funded, 1),
         "{forced:?}"
     );
     ensure!(forced.error.is_none(), "{forced:?}");
@@ -1176,19 +1182,20 @@ async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelop
     let w = &p.input[2].witness;
     let script = w.nth(1).context("no leaf")?;
     ensure!(
-        w.len() == 3 && script.len() > 1_000 && script.last() == Some(&0x68),
-        "P reveals no envelope: {w:?}"
+        w.len() == 3 && script.len() > 500 && script.last() == Some(&0x68),
+        "P reveals no envelope: {} B in {w:?}",
+        script.len()
     );
     // The reserve's model weighs C and P as measured, as the nulldata's was.
-    let model = licash_contracts::reserve::leaf_publication_vsize(7);
-    let most = licash_contracts::reserve::leaf_publication_vsize(7 + opened.funded.count_ones());
+    let model = licash_contracts::reserve::leaf_publication_vsize(1);
+    let most = licash_contracts::reserve::leaf_publication_vsize(2);
     let weighed = (c.vsize() + p.vsize()) as u64;
     ensure!(
         (model - 20..=most).contains(&weighed),
         "C and P weigh {weighed} vB, the model {model} to {most}"
     );
     eprintln!(
-        "leaf, 7 notes: R {} vB, C {} vB (fee {}), P {} vB (fee {}), envelope {} B",
+        "leaf, 1 note: R {} vB, C {} vB (fee {}), P {} vB (fee {}), envelope {} B",
         r.vsize(),
         c.vsize(),
         fee_of(&rt, &c)?,
@@ -1253,13 +1260,13 @@ async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelop
         after == before + paid,
         "{before} then {after}, {paid} swept"
     );
-    // Her claim's bits (3 000 rounded down to 2 560) and all her 25 000,
+    // Her claim's bits (3 000 rounded down to 2 560) and all her reserve,
     // her purse (P's, taken already) refunded, less the sweep's fee (its
     // bits' witnesses are large): the hub, only silent, gets its 100 000
     // back less what the links took, her purse among it (its graph id 8's
     // `request_timeout`).
     ensure!(
-        paid > 2_560 + 25_000 - 3_000 && paid < 2_560 + 25_000,
+        paid > 2_560 + RESERVE_ALICE - 3_000 && paid < 2_560 + RESERVE_ALICE,
         "{paid} swept"
     );
     let timeout = timed_out.timeout.context("no timeout")?;
@@ -1274,7 +1281,12 @@ async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelop
     // After the bits and her reserve, last.
     let last = outputs.last().and_then(|o| o["value"].as_f64());
     let back = (last.context("no output")? * 1e8).round() as u64;
-    ensure!((70_000..80_000).contains(&back), "the hub's {back} back");
+    // Of its 100 000, less her reserve and the links' fees.
+    let hub_lock = 100_000 - RESERVE_ALICE;
+    ensure!(
+        (hub_lock - 5_000..hub_lock + 5_000).contains(&back),
+        "the hub's {back} back"
+    );
     eprintln!("swept {paid} sat to her wallet");
     // Nothing more to do.
     let over = recovery::advance(&wallet, &chain, &mine.join("wallet.sqlite"), rate).await?;
@@ -1306,11 +1318,11 @@ async fn a_holder_claims_the_notes_she_funded_that_a_silent_hub_never_issued() -
     )?;
     wallet.add_hub(&url).await?;
     wallet.watch_silent(None, rt.height()?)?;
-    // The price of a hub's one contract, 28 000 sat, and 3 000 hers.
+    // The price of a hub's one contract, and 3 000 hers.
     let to = wallet.fallback_address()?.script_pubkey();
-    rt.fund(&to, Amount::from_sat(31_000))?;
+    rt.fund(&to, Amount::from_sat(PRICE + 3_000))?;
     rt.mine(1)?;
-    ensure!(scan(&wallet, &chain).await? == 31_000);
+    ensure!(scan(&wallet, &chain).await? == PRICE + 3_000);
     let opened = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask()).await?;
     ensure!(
         opened.funded == 3_000 && !opened.funded_received,
@@ -1416,7 +1428,11 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
     let kept = Wallet::create(&bridged.join("wallet.sqlite"), &[11; 32], regtest, losing)?;
     kept.add_hub(&url).await?;
     licash_bridge::Bridge::init(&kept)?;
-    kept.receive(&pay(&hub, &at.join("seed"), &url, &kept.address(), 2_000)?)?;
+    // In two notes, one for each lock: a lock spends a note whole, and the
+    // change of its pay branch is hers only once it is paid.
+    for _ in 0..2 {
+        kept.receive(&pay(&hub, &at.join("seed"), &url, &kept.address(), 1_000)?)?;
+    }
     // Two payments of the bridge's stuck on the hub: a lock it certified,
     // never settled, and one whose request it never saw.
     while !watch::step(&hub, &source).await? {}
@@ -1499,7 +1515,7 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         forced.stage == Stage::Published && forced.error.is_none(),
         "{forced:?}"
     );
-    let notes = 7 + exported.notes as usize;
+    let notes = 1 + exported.notes as usize;
     ensure!(
         (forced.claimed, forced.notes) == (3_000 + held + opened.funded, notes),
         "{forced:?}"
@@ -1550,9 +1566,9 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
     ensure!(scan(&wallet, &chain).await? == before + paid);
     // As her notes alone would, but of the claim's bits for 5 000, 4 096
     // at least: more than her 3 000 alone could sweep (2 560 of bits and
-    // her 25 000).
+    // her reserve).
     ensure!(
-        paid > 2_560 + 25_000 && paid < 5_000 + 25_000,
+        paid > 2_560 + RESERVE_ALICE && paid < 5_000 + RESERVE_ALICE,
         "{paid} swept"
     );
     // Over: discarded, every note and lock claimed and kept, the bridge's
@@ -1967,7 +1983,7 @@ async fn a_hub_ends_a_contract_no_one_exited_by_default_at_its_close() -> Result
     let value = funding["vout"][0]["value"]
         .as_f64()
         .context("no contract output")?;
-    let share = (value * 1e8).round() as u64 - 25_000;
+    let share = (value * 1e8).round() as u64 - RESERVE_ALICE;
     let ours: serde_json::Value = chain
         .0
         .rpc("listunspent", serde_json::json!([1, 1]))
@@ -2064,7 +2080,7 @@ async fn a_holder_closes_her_contract_early_with_the_hub_and_gets_her_reserve_ba
 
     // Her reserve and her funded notes' value at her wallet; the hub's share
     // less the fee at its own.
-    ensure!(scan(&wallet, &chain).await? == 25_000 + opened.funded);
+    ensure!(scan(&wallet, &chain).await? == RESERVE_ALICE + opened.funded);
     let fold: serde_json::Value = chain
         .0
         .rpc(
@@ -2078,7 +2094,7 @@ async fn a_holder_closes_her_contract_early_with_the_hub_and_gets_her_reserve_ba
     let sats = |v: &serde_json::Value| (v["value"].as_f64().unwrap_or(0.0) * 1e8).round() as u64;
     let outs = fold["vout"].as_array().context("no outputs")?;
     ensure!(
-        outs.len() == 2 && sats(&outs[0]) == 25_000 + opened.funded,
+        outs.len() == 2 && sats(&outs[0]) == RESERVE_ALICE + opened.funded,
         "{fold}"
     );
     let funding: serde_json::Value = chain
@@ -2089,7 +2105,7 @@ async fn a_holder_closes_her_contract_early_with_the_hub_and_gets_her_reserve_ba
         )
         .await?;
     let value = sats(&funding["vout"][0]);
-    let fee = value - 25_000 - opened.funded - sats(&outs[1]);
+    let fee = value - RESERVE_ALICE - opened.funded - sats(&outs[1]);
     ensure!((1..2_000).contains(&fee), "a fee of {fee}: {fold}");
 
     // The hub posts no default, now or at the close, and ends it.
@@ -2099,7 +2115,7 @@ async fn a_holder_closes_her_contract_early_with_the_hub_and_gets_her_reserve_ba
     rt.mine(u64::from(close) - u64::from(rt.height()?) + 1)?;
     let round = openings.answer_requests().await?;
     ensure!(round == Default::default(), "{round:?}");
-    ensure!(scan(&wallet, &chain).await? == 25_000 + opened.funded);
+    ensure!(scan(&wallet, &chain).await? == RESERVE_ALICE + opened.funded);
     Ok(())
 }
 
@@ -2214,6 +2230,8 @@ async fn a_holder_closes_her_contract_on_her_notes_and_its_fold_pays_them_to_her
     let keyset = *n.hub.info().keysets[0].id();
     let notes = wallet.claimed_notes(&id, &keyset)?;
     ensure!(notes.is_empty(), "claimed before she closed");
+    // Her cap and her reserve.
+    let owed = 131_071 + RESERVE_ALICE;
 
     let txid = holder::close(wallet, chain, &mine.join("wallet.sqlite"), &id).await?;
     // Her notes left her balance and are claimed in a close awaiting its
@@ -2249,17 +2267,17 @@ async fn a_holder_closes_her_contract_on_her_notes_and_its_fold_pays_them_to_her
     let fold = rt.get_tx(&txid)?;
     ensure!(fold.output.len() == 2, "{fold:?}");
     ensure!(
-        fold.output[0].value.to_sat() == 131_071 + 25_000,
+        fold.output[0].value.to_sat() == 131_071 + RESERVE_ALICE,
         "{fold:?}"
     );
-    ensure!(scan(wallet, chain).await? == before + 156_071);
+    ensure!(scan(wallet, chain).await? == before + owed);
     let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
     let done = recovery::advance(wallet, chain, &mine.join("wallet.sqlite"), rate).await?;
     ensure!(
         done.len() == 1
             && done[0].stage == Stage::Done
             && done[0].fold == Some(txid)
-            && done[0].received == Some(156_071)
+            && done[0].received == Some(owed)
             && done[0].claimed == 131_071,
         "{done:?}"
     );
@@ -2271,7 +2289,7 @@ async fn a_holder_closes_her_contract_on_her_notes_and_its_fold_pays_them_to_her
     rt.mine(u64::from(n.contract.close_height) - u64::from(rt.height()?) + 1)?;
     let round = n.openings.answer_requests().await?;
     ensure!(round == Default::default(), "{round:?}");
-    ensure!(scan(wallet, chain).await? == before + 156_071);
+    ensure!(scan(wallet, chain).await? == before + owed);
     Ok(())
 }
 
@@ -2574,7 +2592,7 @@ async fn a_hub_is_paid_its_share_of_a_default_at_its_payout_wallet() -> Result<(
     let value = funding["vout"][0]["value"]
         .as_f64()
         .context("no contract output")?;
-    let share = (value * 1e8).round() as u64 - 25_000;
+    let share = (value * 1e8).round() as u64 - RESERVE_ALICE;
     let coins: serde_json::Value = cold.rpc("listunspent", serde_json::json!([1])).await?;
     let coins = coins.as_array().context("no coins")?;
     ensure!(coins.len() == 1, "{coins:?}");
@@ -2617,7 +2635,7 @@ async fn a_hub_is_paid_its_share_of_a_fold_at_its_payout_wallet() -> Result<()> 
 
     let txid = holder::close(&wallet, &chain, &mine.join("wallet.sqlite"), &opened.id).await?;
     rt.mine(1)?;
-    ensure!(scan(&wallet, &chain).await? == 25_000 + opened.funded);
+    ensure!(scan(&wallet, &chain).await? == RESERVE_ALICE + opened.funded);
     let fold: serde_json::Value = source
         .rpc(
             "getrawtransaction",
@@ -3159,6 +3177,12 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
 /// default ([`Openings::quote_before_slim`]).
 static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
 
+/// The coins a stale holder of the slim graph keeps on Bitcoin, beside the
+/// one that opens her contract: one to pay her forced close's fees at the
+/// most notes a claim files (some 40 700 sat at 2 sat/vB), and one set aside
+/// for a challenge (64 000 sat).
+const SLIM_SPARE: [u64; 2] = [50_000, 70_000];
+
 /// Of `seed`, a stale holder of a hub that quotes the slim graph.
 fn slim_seed(seed: [u8; 32]) {
     SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
@@ -3287,15 +3311,22 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
-    if SLIM
+    let slim = SLIM
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .contains(&seed)
-    {
+        .contains(&seed);
+    if slim {
         openings.quote_slim();
     }
     let chain = Node(source.clone());
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &[COIN, COIN]).await?;
+    // Of the slim graph her own coin pays the forced close: its fees at the
+    // widest filing and a coin set aside for a challenge, beside the coin
+    // that opens the contract.
+    let coins = match slim {
+        true => vec![COIN, SLIM_SPARE[0], SLIM_SPARE[1]],
+        false => vec![COIN, COIN],
+    };
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &coins).await?;
     let chosen = Ask {
         cap: Some(131_071),
         inbound: 0,
@@ -3328,7 +3359,7 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
     wallet.send(&url, &bob, Msat::sats(32_768)).await?;
     let left = available(&wallet)?;
-    ensure!(left < 131_072, "{left} left");
+    ensure!(left < 131_072 + opened.funded, "{left} left");
     drop(wallet);
 
     // Restored, the copy claims the note paid away too.
@@ -6362,7 +6393,9 @@ async fn answered_unproved(seed: [u8; 32], shape: Asserted, slim: bool) -> Resul
     s.rt.mine(1)?;
     scan(&s.wallet, &s.chain).await?;
     let done = played(&s, |_| true).await?;
-    let assertion = done.assertion.context("no assertion")?;
+    let assertion = done
+        .assertion
+        .with_context(|| format!("no assertion: {done:?}"))?;
     // What it carries of the proof: π1's, and no π3 and π2 below it.
     let witness = &s.rt.get_tx(&assertion)?.input[0].witness;
     ensure!(
@@ -7210,8 +7243,8 @@ async fn her_contracts_at_a_hub_each_claim_their_share_of_her_notes() -> Result<
     let [first, later] = both;
     ensure!(first.cap == 131_071 && later.cap == 131_071);
     let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
-    // 65 536 twice, 32 768 and 16 384: within their caps together, the
-    // first taking the three smaller, which fit its cap, the later the
+    // 65 536 twice and 49 152: within their caps together, the first taking
+    // the two that fit its cap, 49 152 and one of 65 536, the later the
     // other 65 536.
     for sat in [65_536, 65_536, 49_152] {
         let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), sat)?;
@@ -7253,7 +7286,7 @@ async fn her_contracts_at_a_hub_each_claim_their_share_of_her_notes() -> Result<
     )
     .await?;
     ensure!(
-        (forced.claimed, forced.notes) == (114_688 + first.funded, 3),
+        (forced.claimed, forced.notes) == (114_688 + first.funded, 2),
         "{forced:?}"
     );
     ensure!(available(&wallet)? == 0);
@@ -7378,7 +7411,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let price = range.price(cap, 300, funded);
     let ask = Ask {
         blocks: 300,
-        max_price: 30_000,
+        max_price: MAX_PRICE,
         cap: None,
         inbound: 0,
         deposit: Some(coin),
@@ -7481,7 +7514,7 @@ async fn a_providers_keeper_opens_the_first_contract_at_a_hub_where_told_to() ->
     rt.mine(1)?;
     let provider = Arc::new(Provider::create(wallet, SwapsConfig::default())?);
     let settings = Settings {
-        max_price: Some(30_000),
+        max_price: Some(MAX_PRICE),
         open_cap: Some(131_071),
         scan: true,
         ..Settings::new(0, 0, "open-contract {hub}".into())
@@ -7509,7 +7542,7 @@ async fn a_providers_keeper_opens_the_first_contract_at_a_hub_where_told_to() ->
     );
     let opened = holder::list(&mine.join("wallet.sqlite"))?;
     ensure!(opened.len() == 1 && opened[0].hub == url, "{opened:?}");
-    ensure!(opened[0].cap == 131_071 && opened[0].price <= 30_000);
+    ensure!(opened[0].cap == 131_071 && opened[0].price <= MAX_PRICE);
 
     // Once: being opened, then live, its cap taken in.
     let plan = keeper.round().await?;
@@ -7572,7 +7605,7 @@ async fn a_providers_keeper_restocks_a_hub_of_a_coin_leaving_enough_on_chain() -
     rt.mine(1)?;
     let provider = Arc::new(Provider::create(wallet, SwapsConfig::default())?);
     let settings = Settings {
-        max_price: Some(30_000),
+        max_price: Some(MAX_PRICE),
         open_cap: Some(131_071),
         restock_below: Some(1_000_000),
         keep_on_chain: 100_000,
@@ -7601,7 +7634,7 @@ async fn a_providers_keeper_restocks_a_hub_of_a_coin_leaving_enough_on_chain() -
         .find(|c| c.id != opened[0].id || c.value != 60_000);
     let restock = restock.context("no restock")?;
     ensure!(
-        restock.value == 90_000 && restock.price <= 30_000,
+        restock.value == 90_000 && restock.price <= MAX_PRICE,
         "{opened:?}"
     );
     let events = provider.events(0, 1_000)?;
@@ -7842,7 +7875,7 @@ async fn a_providers_keeper_holds_its_intake_to_its_contracts_and_replaces_them(
         timeout_slack: slack,
         day,
         successor_lead: lead,
-        max_price: Some(30_000),
+        max_price: Some(MAX_PRICE),
         scan: true,
         ..Settings::new(0, 0, "open-contract {hub}".into())
     };
@@ -7925,7 +7958,7 @@ async fn a_providers_keeper_holds_its_intake_to_its_contracts_and_replaces_them(
         .find(|c| c.id != first.id)
         .context("no successor")?;
     ensure!(
-        second.since >= renew_at && second.cap == 131_071 && second.price <= 30_000,
+        second.since >= renew_at && second.cap == 131_071 && second.price <= MAX_PRICE,
         "{second:?}"
     );
     let plan = keeper.round().await?;
