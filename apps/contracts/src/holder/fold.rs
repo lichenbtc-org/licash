@@ -90,7 +90,7 @@ const RETRIES: usize = 4;
 #[derive(Debug)]
 struct NotesRefused {
     reason: String,
-    notes: Vec<[u8; 33]>,
+    notes: Vec<[u8; 64]>,
 }
 
 impl std::fmt::Display for NotesRefused {
@@ -113,7 +113,7 @@ fn notes_refused(error: anyhow::Error, claim: &recovery::FoldClaim) -> anyhow::E
     }
     anyhow::Error::new(NotesRefused {
         reason: format!("{error:#}"),
-        notes: claim.notes.iter().map(|y| y.0).collect(),
+        notes: claim.notes.clone(),
     })
 }
 
@@ -175,7 +175,8 @@ async fn close_once<T: Transport, C: Chain>(
     // Her funded notes, while owed, are hers only through the contract:
     // a fold would give them up.
     if contract.funded > 0 && !contract.funded_received {
-        let owed = super::funded::unreceived(wallet, holder.funded_notes())?;
+        let base = holder.base().context("its terms are not signed")?;
+        let owed = super::funded::unreceived(wallet, &base.parts().keyset, holder.funded_notes())?;
         ensure!(
             owed.is_empty(),
             "the notes she funded it with are not received yet: closed early, they would be lost"

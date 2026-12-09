@@ -1057,8 +1057,8 @@ fn finish_giving_up<T: Transport>(wallet: &Wallet<T>, store: &Store, id: &[u8; 3
 pub(super) struct FoldClaim {
     pub filing: Filing,
     pub amount: u32,
-    /// The notes it names, each by its identifier.
-    pub notes: Vec<licash::crypto::Point>,
+    /// The notes it names, each by its identity P ‖ Q.
+    pub notes: Vec<[u8; 64]>,
     /// Taken by this close, not by one before: given back should it not
     /// go on to sign its fold ([`give_up`]).
     pub fresh: bool,
@@ -1526,7 +1526,7 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         }
         let parts = self.o.base.parts();
         let keyset = *parts.keyset.id();
-        let funded = super::funded::unreceived(self.wallet, self.o.funded.as_ref())?;
+        let funded = super::funded::unreceived(self.wallet, &parts.keyset, self.o.funded.as_ref())?;
         let mut notes = self.wallet.claimed_notes(&self.id, &keyset)?;
         let mut locks = self.wallet.claimed_locks(&self.id, &keyset)?;
         if notes.is_empty() && locks.is_empty() {
@@ -1619,9 +1619,7 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
             // be owed whole.
             let dropped = self.wallet.void_imported(&self.id, why)?;
             if !dropped.is_empty() {
-                notes.retain(|n| {
-                    (n.note.message().identifier()).map_or(true, |y| !dropped.contains(&y.0))
-                });
+                notes.retain(|n| !dropped.contains(&n.note.message().to_bytes()));
                 if !(notes.is_empty() && locks.is_empty() && funded.is_empty()) {
                     state.amount = self.amount(&notes, &funded, &locks);
                     sound = self.sound(&notes, &funded, &locks, tip).await?;
@@ -1684,8 +1682,8 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
     /// what is left of the cap is claimed for that much. Below a satoshi,
     /// their sum is claimed for nothing more.
     fn amount(&self, notes: &[ClaimNote], funded: &[FundedNote], locks: &[LockClaim]) -> u32 {
-        let held: Msat = (notes.iter().map(|n| n.note.message().denomination()))
-            .chain(funded.iter().map(|f| f.derivation.message().denomination()))
+        let held: Msat = (notes.iter().map(|n| n.note.amount()))
+            .chain(funded.iter().map(|f| f.derivation.amount()))
             .chain(locks.iter().map(|r| r.value))
             .fold(Msat::ZERO, Msat::saturating_add);
         self.o
@@ -1710,7 +1708,7 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         let mine = others.into_iter().chain([this]);
         let mut slots = claims::claim_slots(mine, &terms);
         let owed = (funded.iter())
-            .map(|f| f.derivation.message().denomination())
+            .map(|f| f.derivation.amount())
             .fold(Msat::ZERO, Msat::saturating_add)
             .sat_ceil();
         for slot in slots.iter_mut().filter(|s| s.id == self.id) {
@@ -1734,20 +1732,24 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         // In the claim's order of sources, which their witnesses follow.
         let mut locks = locks.to_vec();
         locks.sort_by_key(|r| r.id);
-        let messages: Vec<_> = notes.iter().map(|n| n.note.message().clone()).collect();
         let mut keys = self.wallet.hold_keys(notes)?;
         keys.extend((funded.iter()).map(|f| (f.derivation.message().clone(), f.hold_key)));
         keys.extend(locks.iter().flat_map(|r| r.keys.iter().cloned()));
         let mut authorizations: Vec<_> = keys.iter().map(|(m, _)| m.clone()).collect();
-        authorizations.sort_by_key(|m| m.identifier().ok());
-        let items = (messages.into_iter().map(Item::Settled))
-            .chain(funded.iter().map(|f| Item::Funded {
-                message: f.derivation.message().clone(),
-                index: f.index,
-                blinding: *f.derivation.blinding(),
-            }))
-            .chain(locks.iter().flat_map(|r| r.items.iter().cloned()))
-            .collect();
+        authorizations.sort();
+        let items = (notes.iter().map(|n| Item::Settled {
+            message: n.note.message().clone(),
+            amount: n.note.amount(),
+            blinding: *n.note.blinding(),
+        }))
+        .chain(funded.iter().map(|f| Item::Funded {
+            message: f.derivation.message().clone(),
+            amount: f.derivation.amount(),
+            index: f.index,
+            blinding: f.derivation.blinding(),
+        }))
+        .chain(locks.iter().flat_map(|r| r.items.iter().cloned()))
+        .collect();
         let witnessed = match funded.is_empty() {
             true => vec![],
             false => (self.o.funded.as_ref())
@@ -3244,11 +3246,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         let bytes = super::fold::post(self.wallet, hub, &url, body).await?;
         let evidence = match bytes.is_empty() {
             true => Vec::new(),
-            false => licash::recovery::evidence_from_bytes(
-                &parts.keyset,
-                parts.limits.max_authorizations as usize,
-                &bytes,
-            )?,
+            false => licash::recovery::evidence_from_bytes(&parts.keyset, &bytes)?,
         };
 
         // The headers through her publication's block, from Base's checkpoint.
@@ -4052,7 +4050,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
 /// What `notes` and `locks` leave of `slot`'s cap and count.
 fn left_of(slot: &ClaimSlot, notes: &[ClaimNote], locks: &[LockClaim]) -> (u64, usize) {
     // In whole satoshis, rounded up, as the wallet counts them against it.
-    let held = (notes.iter().map(|n| n.note.message().denomination()))
+    let held = (notes.iter().map(|n| n.note.amount()))
         .chain(locks.iter().map(|l| l.value))
         .fold(Msat::ZERO, Msat::saturating_add)
         .sat_ceil();
@@ -4076,7 +4074,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             return Ok(None);
         }
         let held = (notes.iter())
-            .map(|n| n.note.message().denomination())
+            .map(|n| n.note.amount())
             .fold(Msat::ZERO, Msat::saturating_add)
             .sat_floor();
         let mut state = State {
@@ -4106,8 +4104,8 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     fn claim_of_fold(&self, state: &State) -> Result<FoldClaim> {
         let filing = self.filing_of(state)?;
         let notes = (filing.publication().claim().parts().items.iter())
-            .map(|item| item.message().identifier())
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .map(|item| item.message().to_bytes())
+            .collect();
         Ok(FoldClaim {
             filing,
             amount: state.amount,

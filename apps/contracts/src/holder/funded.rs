@@ -5,6 +5,7 @@
 //! hold, and no fold gives them up.
 
 use anyhow::{Context as _, Result};
+use licash::note::Keyset;
 use licash_contract::opening::{Context, Fate, Holder};
 use licash_contract::wire::FundedNotes;
 use licash_wallet::{Error as WalletError, FundedNote, Transport, Wallet};
@@ -15,10 +16,7 @@ use crate::{FundedIssued, FUNDED};
 /// Ask the hub of each contract in `store` whose funded notes her wallet
 /// has not received for them, at `tip`: of one whose F is buried and
 /// which she neither forced closed nor folded. Those received are kept
-/// as such, and unlinked at once, as any notes received are: issued in
-/// the open, their hub would tell them apart when spent. A hub not
-/// issuing yet is asked again next time, and notes it does not unlink
-/// now are asked again by the wallet's next unlinking.
+/// as such. A hub not issuing yet is asked again next time.
 pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip: u32) {
     let ids = match store.funded_unreceived() {
         Ok(ids) => ids,
@@ -37,7 +35,6 @@ pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip
             return;
         }
     };
-    let mut received = false;
     for c in contracts.iter().filter(|c| ids.contains(&c.id)) {
         let forced = store.recovery(&c.id).map(|r| r.is_some());
         if c.fate != Some(Fate::Live) || c.folded.is_some() || !matches!(forced, Ok(false)) {
@@ -47,15 +44,9 @@ pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip
         match collect_one(wallet, store, &c.id, &c.hub, tip).await {
             Ok(true) => {
                 tracing::info!(%id, funded = c.funded, "her funded notes received");
-                received = true;
             }
             Ok(false) => {}
             Err(e) => tracing::info!(%id, "her funded notes not received yet: {e:#}"),
-        }
-    }
-    if received {
-        if let Err(e) = wallet.unlink().await {
-            tracing::info!("her funded notes stay linked for now: {e}");
         }
     }
 }
@@ -125,13 +116,14 @@ fn held<T: Transport>(
 /// what her claim names them by. None of one funding none.
 pub fn unreceived<T: Transport>(
     wallet: &Wallet<T>,
+    keyset: &Keyset,
     notes: Option<&FundedNotes>,
 ) -> Result<Vec<FundedNote>> {
     let Some(notes) = notes else {
         return Ok(vec![]);
     };
     let held = wallet.funded_held(&notes.ephemeral, &notes.outputs)?;
-    let all = wallet.funded_notes(&notes.ephemeral, &notes.outputs)?;
+    let all = wallet.funded_notes(keyset, &notes.ephemeral, &notes.outputs)?;
     Ok(all
         .into_iter()
         .zip(held)

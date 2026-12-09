@@ -70,29 +70,19 @@ impl World {
 /// A filing of one note of 4 sat under the contract's keyset, as her
 /// wallet's recovery makes (`Run::filing`), its claim of 4.
 fn one_note_filing(o: &Opening) -> Filing {
-    use licash::note::{Derivation, Evidence, HoldRoot, IssuerKeys, Note};
+    use licash::note::{Derivation, HoldRoot, IssuerKeys, Note};
     let p = o.base.parts();
     let point =
         |n: u64| licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&n.into()));
-    let issuer = IssuerKeys::from_seed(&[7; 32], 0, 3).unwrap();
+    let issuer = IssuerKeys::from_seed(&[7; 32], 0);
     let hold = HoldRoot::from_seed(&[7; 32]).unwrap();
     let d = Derivation::derive(Msat::sats(4), point(41), hold.public(), &[3; 32], 0).unwrap();
-    let blinded = d.blinded().unwrap();
-    let proof = issuer
-        .prove_blinded(d.message().denomination(), blinded)
+    // Issued in public, as a mint does: the Hub saw its amount.
+    let ctx = [0xAB; 32];
+    let issued = (issuer.value())
+        .issue(&ctx, 0, &d.commitment(&p.keyset))
         .unwrap();
-    let note = Note::from_parts(
-        &p.keyset,
-        *p.keyset.id(),
-        d.message().clone(),
-        proof.open_point(&p.keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: licash::crypto::dleq_commit(&71u64.into(), &blinded.to_projective().unwrap()),
-        },
-    )
-    .unwrap();
+    let note = Note::new(&p.keyset, d.opening(), ctx, 0, issued).unwrap();
     let limit = p.limits.max_authorizations as usize;
     let claim = claim::UnsignedClaim::new(
         claim::Context {
@@ -103,7 +93,11 @@ fn one_note_filing(o: &Opening) -> Filing {
         &p.keyset,
         4,
         claim::Parts {
-            items: vec![Item::Settled(d.message().clone())],
+            items: vec![Item::Settled {
+                message: d.message().clone(),
+                amount: d.amount(),
+                blinding: d.blinding(),
+            }],
             sources: vec![],
             activations: vec![],
             authorizations: vec![d.message().clone()],

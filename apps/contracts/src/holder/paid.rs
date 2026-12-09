@@ -21,7 +21,7 @@ use licash_wallet::{
 
 use super::chain::Chain;
 use super::store::Store;
-use super::{fees, fit, fundable, funding_notes, least_offer, open_at, Ask, Fit, Pricing, RESUMES};
+use super::{fees, fit, least_offer, open_at, Ask, Fit, Pricing, RESUMES};
 
 /// Her part of a contract paid for with notes, in sat, at least: what the
 /// coin holds beyond the price. Room for her claim of it to pay a higher
@@ -85,8 +85,8 @@ pub async fn coin<T: Transport>(
     floor: u64,
 ) -> Result<Coin> {
     let (blocks, inbound) = (ask.blocks, ask.inbound);
-    let planned = move |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
-        plan(pricing, blocks, dust, notes, (least, inbound, floor))
+    let planned = move |pricing: &Pricing, dust: u64, least: u32| {
+        plan(pricing, blocks, dust, (least, inbound, floor))
     };
     sized(wallet, hub, ask, planned).await
 }
@@ -102,20 +102,20 @@ pub async fn coin_worth<T: Transport>(
     value: u64,
 ) -> Result<Coin> {
     let (blocks, inbound) = (ask.blocks, ask.inbound);
-    let fitted = move |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
-        fit(pricing, blocks, value, dust, notes, least, inbound).map(|fitted| (value, fitted))
+    let fitted = move |pricing: &Pricing, dust: u64, least: u32| {
+        fit(pricing, blocks, value, dust, least, inbound).map(|fitted| (value, fitted))
     };
     sized(wallet, hub, ask, fitted).await
 }
 
 /// The coin to pay for to open a contract at `hub` as `ask`ed, of the value
-/// and contract `size` chooses of its terms: of its pricing, dust, funding
-/// notes and least cap.
+/// and contract `size` chooses of its terms: of its pricing, dust and
+/// least cap.
 async fn sized<T: Transport>(
     wallet: &Wallet<T>,
     hub: &str,
     ask: Ask,
-    size: impl FnOnce(&Pricing, u64, (&[u64], usize), u32) -> Option<(u64, Fit)>,
+    size: impl FnOnce(&Pricing, u64, u32) -> Option<(u64, Fit)>,
 ) -> Result<Coin> {
     ensure!(
         ask.deposit.is_none(),
@@ -149,12 +149,10 @@ async fn sized<T: Transport>(
         now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
         "{hub} takes no deposits, which her reserve returns to: no contract opens there"
     );
-    let (denominations, notes) = funding_notes(&least_offer.quote);
     let pricing = Pricing::of(&contracts);
     let dust = least_offer.quote.graph.dust;
     let least = ask.cap.unwrap_or(0);
-    let notes = (&denominations[..], notes);
-    let (value, fitted) = size(&pricing, dust, notes, least)
+    let (value, fitted) = size(&pricing, dust, least)
         .context("no contract of this hub to pay for: none of the cap asked")?;
     let price = pricing.price(fitted.cap, ask.blocks, fitted.funded);
     ensure!(
@@ -239,15 +237,10 @@ fn plan(
     pricing: &Pricing,
     blocks: u32,
     dust: u64,
-    (denominations, notes): (&[u64], usize),
     (least, inbound, floor): (u32, u32, u64),
 ) -> Option<(u64, Fit)> {
-    let makes = |f: u64| fundable(denominations, notes, f) == f;
     let mut funded = PART;
     for _ in 0..PLANS {
-        while funded <= u64::from(licash_api::MAX_CAP) && !makes(funded) {
-            funded += 1;
-        }
         let part = u32::try_from(funded).ok()?;
         let cap = pricing.cap_for(u64::MAX, funded + u64::from(inbound), least)?;
         // Her part more, for the hub to lend the rest.
@@ -268,15 +261,7 @@ fn plan(
             continue;
         }
         // As the opening fits it.
-        match fit(
-            pricing,
-            blocks,
-            value,
-            dust,
-            (denominations, notes),
-            least,
-            inbound,
-        ) {
+        match fit(pricing, blocks, value, dust, least, inbound) {
             Some(fitted) => return Some((value, fitted)),
             None => funded += 1,
         }
@@ -457,16 +442,13 @@ mod tests {
     /// contract: the hub funds the rest, as much as it lends.
     #[test]
     fn a_coin_paid_for_is_the_price_and_her_part_of_the_smallest_contract() {
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         let range = range();
-        // Notes of 16 sat at the least: her part the next they make.
-        let coarse: Vec<u64> = (4..32).map(|i| 1 << i).collect();
         let pricing = Pricing {
             range: &range,
             lends: None,
         };
-        let (_, fitted) = plan(&pricing, 52_560, 330, (&coarse, 32), (0, 0, 0)).unwrap();
-        assert_eq!(u64::from(fitted.funded), PART + 8);
+        let (_, fitted) = plan(&pricing, 52_560, 330, (0, 0, 0)).unwrap();
+        assert_eq!(u64::from(fitted.funded), PART);
         // A hub lending 100 000 sat of one: her part the rest of the
         // least cap. Lending none but what rounds it up: all of it.
         for lends in [100_000, 0] {
@@ -474,23 +456,20 @@ mod tests {
                 range: &range,
                 lends: Some(lends),
             };
-            let (value, fitted) = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, 0)).unwrap();
+            let (value, fitted) = plan(&pricing, 52_560, 330, (0, 0, 0)).unwrap();
             assert_eq!(fitted.cap, range.min_cap, "{lends}");
             assert!(pricing.lends(fitted.cap, fitted.funded), "{lends}");
             assert!(fitted.funded - (range.min_cap - lends) < 330, "{lends}");
             let pays = u64::from(fitted.funded) + range.price(fitted.cap, 52_560, fitted.funded);
             assert!(value - pays < 330, "{value} for {pays}");
-            assert_eq!(
-                fit(&pricing, 52_560, value, 330, (&wide, 32), 0, 0),
-                Some(fitted)
-            );
+            assert_eq!(fit(&pricing, 52_560, value, 330, 0, 0), Some(fitted));
         }
 
         let pricing = Pricing {
             range: &range,
             lends: None,
         };
-        let (value, fitted) = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, 0)).unwrap();
+        let (value, fitted) = plan(&pricing, 52_560, 330, (0, 0, 0)).unwrap();
         assert_eq!(
             (fitted.cap, u64::from(fitted.funded)),
             (range.min_cap, PART)
@@ -499,7 +478,7 @@ mod tests {
         assert!(value - pays < 330, "{value} for {pays}");
         // Of a larger cap asked: the smallest of it at least, the coin
         // large enough for it.
-        let (value, larger) = plan(&pricing, 52_560, 330, (&wide, 32), (200_000, 0, 0)).unwrap();
+        let (value, larger) = plan(&pricing, 52_560, 330, (200_000, 0, 0)).unwrap();
         assert!(larger.cap >= 200_000);
         assert!(value * u64::from(range.per_coin) >= u64::from(larger.cap));
     }
@@ -509,24 +488,20 @@ mod tests {
     /// On Mutinynet one paid out 31,760 sat at least, not 24,466.
     #[test]
     fn a_coin_paid_for_is_worth_the_least_a_provider_pays_out() {
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         let range = range();
         let pricing = Pricing {
             range: &range,
             lends: None,
         };
-        let (usual, planned) = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, 0)).unwrap();
+        let (usual, planned) = plan(&pricing, 52_560, 330, (0, 0, 0)).unwrap();
         let floor = usual + 7_294;
-        let (value, fitted) = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, floor)).unwrap();
+        let (value, fitted) = plan(&pricing, 52_560, 330, (0, 0, floor)).unwrap();
         assert!(value >= floor && value - floor < 330, "{value} for {floor}");
         assert_eq!(fitted.cap, planned.cap);
         assert!(fitted.funded > planned.funded + 7_000, "{fitted:?}");
-        assert_eq!(
-            fit(&pricing, 52_560, value, 330, (&wide, 32), 0, 0),
-            Some(fitted)
-        );
+        assert_eq!(fit(&pricing, 52_560, value, 330, 0, 0), Some(fitted));
         // A floor below the usual coin changes nothing.
-        let lower = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, usual - 1));
+        let lower = plan(&pricing, 52_560, 330, (0, 0, usual - 1));
         assert_eq!(lower, Some((usual, planned)));
     }
 
@@ -535,23 +510,19 @@ mod tests {
     /// Bumped by about all of her part, it fits none: the coin is hers.
     #[test]
     fn a_coin_paid_for_fits_its_contract_however_its_claim_was_bumped() {
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         let range = range();
         let pricing = Pricing {
             range: &range,
             lends: None,
         };
-        let (value, planned) = plan(&pricing, 52_560, 330, (&wide, 32), (0, 0, 0)).unwrap();
+        let (value, planned) = plan(&pricing, 52_560, 330, (0, 0, 0)).unwrap();
         // The hub's interest rising as her part falls: a little less than
         // her part is room to spare.
         for less in [1, 100, PART / 2] {
-            let fitted = fit(&pricing, 52_560, value - less, 330, (&wide, 32), 0, 0).unwrap();
+            let fitted = fit(&pricing, 52_560, value - less, 330, 0, 0).unwrap();
             assert_eq!(fitted.cap, planned.cap, "{less} sat less");
             assert!(fitted.funded < planned.funded);
         }
-        assert_eq!(
-            fit(&pricing, 52_560, value - PART, 330, (&wide, 32), 0, 0),
-            None
-        );
+        assert_eq!(fit(&pricing, 52_560, value - PART, 330, 0, 0), None);
     }
 }

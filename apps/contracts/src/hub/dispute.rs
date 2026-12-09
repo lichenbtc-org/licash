@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::block::Header;
 use bitcoin::{Amount, Block, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction, TxOut};
+use licash::amount::Msat;
 use licash::base::Base;
 use licash::claim::UnsignedClaim;
 use licash::disclosure::Disclosures;
@@ -93,8 +94,10 @@ pub type KeepCheckpoint = dyn Fn(&licash::chain::Checkpoint) -> Result<()> + Sen
 /// claim in a contract names ([`Openings::claims_with`]): spent by nothing
 /// else from then on. Again is nothing new. The claim as the contract's
 /// statement reads it ([`recovery::named`]): every note she signed for,
-/// whether or not each item of hers is valid.
-pub type Claims = dyn Fn(&[u8; 32], &Named) -> Result<()> + Send + Sync;
+/// whether or not each item of hers is valid. It is told too the amount
+/// the claim asks the hub to pay on Bitcoin, which the ledger cannot read
+/// from the notes (it records it as a payout).
+pub type Claims = dyn Fn(&[u8; 32], &Named, Msat) -> Result<()> + Send + Sync;
 
 /// A coin's first spend, once found: its block's height and it.
 type Spend = Option<(u32, Transaction)>;
@@ -456,7 +459,7 @@ impl Openings {
         &self,
         id: &[u8; 32],
         hers: lichen_btc::musig::PubNonce,
-        asked: Option<(u32, Vec<licash::crypto::Point>)>,
+        asked: Option<(u32, Vec<[u8; 64]>)>,
     ) -> Result<FoldOffer, Refused> {
         let standing = self.standing(id).await?;
         let (hub, o) = (&standing.0, &standing.1);
@@ -466,7 +469,7 @@ impl Openings {
                 let ledger = self.fold_ledger.get().ok_or_else(|| {
                     Refused::unavailable("this hub's ledger holds no claims for folds")
                 })?;
-                let claim = super::fold::Claim::asked(o, amount, notes).map_err(Refused::bad)?;
+                let claim = super::fold::Claim::asked(o, amount, &notes).map_err(Refused::bad)?;
                 (ledger.claimable)(id, &claim.notes)
                     .map_err(|e| Refused::bad(format!("{}: {e:#}", crate::NOTES_REFUSED)))?;
                 Some(claim)
@@ -551,7 +554,7 @@ impl Openings {
                 let publication = claim
                     .filed(o, filed)
                     .map_err(|e| Refused::bad(format!("her claim: {e:#}")))?;
-                (ledger.retire)(id, &publication)
+                (ledger.retire)(id, &publication, claim.msat(o))
                     .map_err(|e| Refused::bad(format!("{}: {e:#}", crate::NOTES_REFUSED)))?;
             }
         }
@@ -825,7 +828,9 @@ impl Openings {
         match self.claimed(id, o, r, r_at, tip).await {
             Ok(None) => {}
             Ok(Some(Some(named))) => {
-                if let Err(e) = claims(id, &named) {
+                let unit = o.base.parts().graph.unit_sats;
+                let asked = Msat::sats(u64::from(named.claim().amount()) * unit);
+                if let Err(e) = claims(id, &named, asked) {
                     if self.once(id, "unretired") {
                         self.alert(&format!(
                             "contract {}: her claimed notes are not retired, so the hub may \
@@ -4314,8 +4319,7 @@ fn pinned_evidence(o: &HubOpening, bytes: &[u8]) -> Result<Vec<Evidence>> {
         return Ok(Vec::new());
     }
     let p = o.base.parts();
-    recovery::evidence_from_bytes(&p.keyset, p.limits.max_authorizations as usize, bytes)
-        .map_err(|e| anyhow!("the pinned evidence: {e}"))
+    recovery::evidence_from_bytes(&p.keyset, bytes).map_err(|e| anyhow!("the pinned evidence: {e}"))
 }
 
 pub(super) fn tagged(id: &[u8; 32], tag: &[u8]) -> [u8; 32] {
