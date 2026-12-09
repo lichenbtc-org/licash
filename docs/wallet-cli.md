@@ -122,6 +122,11 @@ for its payee and one of change, for the hub's flat fee. A wallet keeps
 what it is paid as it is, so a backup taken before a payment does not know
 the change, and `notes check` takes it from the hub as above.
 
+A lock's change is held with it until the lock settles. When the change is
+worth more than a payment to itself costs, the wallet first splits off what
+the lock spends, if both fees fit the command's fee ceiling, and its quote
+counts that split.
+
 A hub knows the amount of a note issued in public (a deposit, a payment
 received over Lightning) or named in a close that did not complete. The
 wallet pays such notes to itself, in one spend a hub, so that it holds

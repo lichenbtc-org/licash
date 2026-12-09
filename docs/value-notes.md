@@ -86,7 +86,7 @@ that each commits to 0 or 1, and `PK{(m, s′): C − Σ 2^i·B_i = m·Xm + s′
 One challenge `e` over the whole transcript; each bit's OR-proof (Cramer,
 Damgård, Schoenmakers) is `B_i, e_i0, s_i0, s_i1` with `e_i1 = e − e_i0`:
 about 6.2 kB an output. The bytes
-start with a version byte so that another range proof (the paper's
+start with a version byte so that another range proof (ePrint 2024/1552's
 designated-verifier one, Example 7.8) can replace it under a new keyset.
 
 ## Spend
@@ -196,6 +196,6 @@ spend stays unlinked to its inputs). Spends and cooperative closes reveal
 no such link. Commitments bind, and forgery and
 range and balance soundness hold, under the discrete logarithm assumption
 on secp256k1 (MAC unforgeability in the algebraic group model under 3-DL,
-paper Theorem 5.1). The hub knows the logarithms of `Xv` and `Xm`, which
+ePrint 2024/1552, Theorem 5.1). The hub knows the logarithms of `Xv` and `Xm`, which
 lets it open its own commitments two ways, and nothing more: the holder's
 evidence is her signatures and openings.
