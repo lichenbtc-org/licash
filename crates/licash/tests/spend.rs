@@ -14,7 +14,7 @@ use licash::{
 
 const TAG: &[u8] = b"LICASH-SP\x03";
 const HEADER: usize = TAG.len() + 32 + 33;
-const OUT_BYTES: usize = 33;
+const OUT_BYTES: usize = 41;
 
 fn derive(msat: u64, index: u32) -> Derivation {
     Derivation::derive(
@@ -299,7 +299,7 @@ fn output_commitment_and_ephemeral_are_bound() {
     let f = fixture(false);
     let keyset = f.keys.keyset();
     let proposal = &f.proposal;
-    let altered = Output::new(point(53)).unwrap();
+    let altered = Output::new(point(53), 7).unwrap();
     let next = Proposal::new(
         keyset,
         proposal.inputs().to_vec(),
@@ -321,9 +321,21 @@ fn output_commitment_and_ephemeral_are_bound() {
     .unwrap();
     assert_ne!(other_eph.id(), proposal.id());
     assert_eq!(altered.commitment(), point(53));
-    assert!(Output::new(Point([0; 33])).is_err());
+    assert!(Output::new(Point([0; 33]), 0).is_err());
     assert_eq!(Output::from_bytes(&altered.to_bytes()).unwrap(), altered);
     assert!(Output::from_bytes(&altered.to_bytes()[..32]).is_err());
+    assert_eq!(altered.masked_amount(), 7);
+    // The masked amount is in the body: another mask is another spend.
+    let remasked = Proposal::new(
+        keyset,
+        proposal.inputs().to_vec(),
+        point(19),
+        vec![Output::new(point(53), 8).unwrap(), proposal.outputs()[1]],
+        Msat::from_msat(100),
+        None,
+    )
+    .unwrap();
+    assert_ne!(remasked.id(), next.id());
 }
 
 #[test]
@@ -420,7 +432,7 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
     let keyset = f.keys.keyset();
     let outputs = |n: usize| -> Vec<Output> {
         (0..n as u64)
-            .map(|i| Output::new(point(100 + i)).unwrap())
+            .map(|i| Output::new(point(100 + i), 0).unwrap())
             .collect()
     };
     let inputs = |n: u32| -> Vec<_> { (0..n).map(|i| derive(1, i).message().clone()).collect() };
@@ -440,7 +452,7 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
     let lock = TimedLock::new(
         terms(None),
         (0..MAX_OUTPUTS as u64)
-            .map(|i| Output::new(point(300 + i)).unwrap())
+            .map(|i| Output::new(point(300 + i), 0).unwrap())
             .collect(),
         Msat::ZERO,
     )

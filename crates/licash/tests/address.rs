@@ -79,13 +79,9 @@ fn payment(keys: &IssuerKeys, alice: &OwnerKeys, bob: &OwnerKeys) -> (Ephemeral,
     (e, proposal)
 }
 
-/// What `scan` finds of `proposal`, told these amounts the payer paid.
+/// What `scan` finds of `proposal`, from the proposal alone.
 fn found(keys: &IssuerKeys, scan: &ScanKey, proposal: &Proposal) -> Vec<(Branch, u32, Msat)> {
-    let told: Vec<_> = [4_000, 1_900, 2_000, 7_900, 5]
-        .into_iter()
-        .map(Msat::from_msat)
-        .collect();
-    scan.receive(keys.keyset(), proposal, &told)
+    scan.receive(keys.keyset(), proposal)
         .unwrap()
         .into_iter()
         .map(|r| (r.branch, r.position, r.derivation.amount()))
@@ -144,15 +140,43 @@ fn each_party_recognizes_exactly_its_outputs_in_both_branches() {
         ]
     );
     assert!(found(&issuer, carol.scan_key(), &proposal).is_empty());
-    // A commitment hides its amount: an amount that is not the output's
-    // recognizes nothing, and the keyset it is read under must be the hub's.
-    let wrong = [Msat::from_msat(4_001)];
-    assert!(bob
-        .scan_key()
-        .receive(issuer.keyset(), &proposal, &wrong)
-        .unwrap()
-        .is_empty());
+    // The keyset it is read under must be the hub's.
     assert!(found(&IssuerKeys::random(), bob.scan_key(), &proposal).is_empty());
+    // The amount is the one the output's mask says, and it is the output's
+    // commitment that must match: a wrong mask is an output not received,
+    // whether it moves the amount a little or out of a note's range.
+    let lock = proposal.lock().unwrap().clone();
+    for flip in [1u64, 1 << 62] {
+        let mut outputs = proposal.outputs().to_vec();
+        let first = outputs[0];
+        outputs[0] = Output::new(first.commitment(), first.masked_amount() ^ flip).unwrap();
+        let remasked = Proposal::new(
+            issuer.keyset(),
+            proposal.inputs().to_vec(),
+            proposal.ephemeral(),
+            outputs,
+            proposal.fee(),
+            Some(lock.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            found(&issuer, bob.scan_key(), &remasked),
+            vec![(Branch::Pay, 2, Msat::from_msat(2_000))]
+        );
+    }
+    // The mask is the shared secret's: `v XOR` the first 8 bytes of the
+    // tagged hash of the secret and the output's index.
+    let received = bob.scan_key().receive(issuer.keyset(), &proposal).unwrap();
+    let shared = bob.scan_key().shared(&proposal.ephemeral()).unwrap();
+    let hash = crypto::tagged_hash("licash/value/amount", &[&shared, &0u32.to_be_bytes()]);
+    assert_eq!(
+        proposal.outputs()[0].masked_amount(),
+        4_000 ^ u64::from_be_bytes(hash[..8].try_into().unwrap())
+    );
+    assert_eq!(
+        licash::note::mask_amount(&shared, 0, proposal.outputs()[0].masked_amount()),
+        received[0].derivation.amount().msat()
+    );
 }
 
 #[test]
@@ -204,11 +228,7 @@ fn received_outputs_open_spend_and_hold_under_the_owner_keys() {
     let (alice, bob) = (keys(1), keys(2));
     let issuer = IssuerKeys::random();
     let (_, proposal) = payment(&issuer, &alice, &bob);
-    let told = [Msat::from_msat(4_000), Msat::from_msat(2_000)];
-    let received = bob
-        .scan_key()
-        .receive(issuer.keyset(), &proposal, &told)
-        .unwrap();
+    let received = bob.scan_key().receive(issuer.keyset(), &proposal).unwrap();
     assert_eq!(received.len(), 2);
     for received in received {
         let d = &received.derivation;

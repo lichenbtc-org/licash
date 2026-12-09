@@ -17,7 +17,7 @@ use k256::{ProjectivePoint, Scalar};
 use crate::{
     claim::Branch,
     crypto::{generator_mul, random_scalar, scalar_from_hash, tagged_hash, Point},
-    note::{non_identity, Derivation, HoldRoot, Keyset},
+    note::{mask_amount, non_identity, Derivation, HoldRoot, Keyset},
     spend::Proposal,
     Error, Msat,
 };
@@ -237,33 +237,30 @@ impl ScanKey {
         )
     }
 
-    /// The outputs of `proposal`, in both branches, derived to this address
-    /// with the `amounts` the payer told it (the commitments hide them):
-    /// those whose commitment under `keyset` is exactly what this key
-    /// derives at their position, one amount tried after another. A payer
-    /// that sends an amount that is not the output's has it not received.
-    pub fn receive(
-        &self,
-        keyset: &Keyset,
-        proposal: &Proposal,
-        amounts: &[Msat],
-    ) -> Result<Vec<Received>, Error> {
+    /// The outputs of `proposal`, in both branches, derived to this address:
+    /// each output's amount is unmasked under the shared secret
+    /// ([`crate::note::mask_amount`]), and the output is received only if the
+    /// commitment this key derives at its position, under `keyset`, with
+    /// that amount, is exactly the output's. A wrong mask, or an amount out
+    /// of a note's range, is an output not received.
+    pub fn receive(&self, keyset: &Keyset, proposal: &Proposal) -> Result<Vec<Received>, Error> {
         let shared = self.shared(&proposal.ephemeral())?;
         let mut received = Vec::new();
         for (branch, outputs, _) in proposal.branches() {
             for (position, output) in outputs.iter().enumerate() {
                 let index = index(branch, position)?;
-                for amount in amounts {
-                    let derivation =
-                        Derivation::derive(*amount, self.spend, self.hold, &shared, index)?;
-                    if derivation.commitment(keyset) == output.commitment() {
-                        received.push(Received {
-                            branch,
-                            position: position as u32,
-                            derivation,
-                        });
-                        break;
-                    }
+                let amount = Msat::from_msat(mask_amount(&shared, index, output.masked_amount()));
+                let Ok(derivation) =
+                    Derivation::derive(amount, self.spend, self.hold, &shared, index)
+                else {
+                    continue;
+                };
+                if derivation.commitment(keyset) == output.commitment() {
+                    received.push(Received {
+                        branch,
+                        position: position as u32,
+                        derivation,
+                    });
                 }
             }
         }
