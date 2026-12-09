@@ -55,6 +55,7 @@ import org.licash.wallet.at
 import org.licash.wallet.explain
 import org.licash.wallet.share
 import org.licash.wallet.msat
+import org.licash.wallet.msatGroup
 
 /**
  * Stats: what came in and went out in a day, week, month, year or all of
@@ -172,7 +173,7 @@ private fun Overview(s: Summary) {
     Text("Fees paid", Modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
         Text(
-            if (s.fees.total == 0uL) "None" else msat(s.fees.total),
+            figureFraction(if (s.fees.total == 0uL) "None" else msat(s.fees.total)),
             Modifier.testTag("stats-fees"),
             style = Heading,
         )
@@ -193,24 +194,31 @@ private fun Balance(points: List<BalancePoint>, developer: Boolean) {
     val change = change(points) ?: return
     Group("Balance") {
         Chart(points)
-        Line("At the start", msat(change.start), tag = "stats-start")
-        Line("At the end", msat(change.end), tag = "stats-end")
+        // The card's amounts, read against each other: all to the same decimals.
+        val (start, end, by) = msatGroup(listOf(change.start, change.end, change.by))
+        Line("At the start", start, tag = "stats-start")
+        Line("At the end", end, tag = "stats-end")
         val sign = if (change.up) "+" else "−"
         Line(
             "Change",
-            if (change.by == 0uL) "None" else "$sign${msat(change.by)}",
+            if (change.by == 0uL) "None" else "$sign$by",
             tag = "stats-change",
             share = share(change.by, change.start),
         )
         val last = points.last()
         More("Where it was") {
-            Line("In Licash", msat(last.licashMsat))
+            val said = msatGroup(
+                listOf(last.licashMsat) + last.hubs.map { it.amountMsat } +
+                    listOf(last.bitcoinMsat, points.maxOf { it.total }, points.minOf { it.total }),
+            )
+            Line("In Licash", said[0])
             // A hub is named by its host, as everywhere: in basic mode too, as that is its name.
             // Under In Licash, which is what a hub holds.
-            last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), msat(it.amountMsat), Modifier.padding(start = 16.dp)) }
-            if (last.bitcoinMsat > 0uL) Line("Onchain", msat(last.bitcoinMsat))
-            Line("Most", msat(points.maxOf { it.total }))
-            Line("Least", msat(points.minOf { it.total }))
+            last.hubs.forEachIndexed { i, hub -> Line(org.licash.wallet.ui.name(hub.hub), said[1 + i], Modifier.padding(start = 16.dp)) }
+            val rest = 1 + last.hubs.size
+            if (last.bitcoinMsat > 0uL) Line("Onchain", said[rest])
+            Line("Most", said[rest + 1])
+            Line("Least", said[rest + 2])
             if (developer) Line("Read at", digits(points.size.toULong()) + " moments")
         }
     }
@@ -230,8 +238,9 @@ private fun Protected(samples: List<BalanceSample>?, unread: Boolean, shown: Spa
             samples.isNullOrEmpty() -> Say("Written down from the day this version first ran: nothing yet.")
             a == null -> Say("Nothing was written down ${if (period == Period.ALL) "yet" else "in this " + period.word.lowercase()}.")
             else -> {
-                Line("Protected, on average", msat(a.protected), tag = "stats-protected", share = ppmShare(a.ppm))
-                Line("Not protected, on average", msat(a.unprotected), tag = "stats-unprotected", share = ppmShare(1_000_000L - a.ppm))
+                val (protected, unprotected) = msatGroup(listOf(a.protected, a.unprotected))
+                Line("Protected, on average", protected, tag = "stats-protected", share = ppmShare(a.ppm))
+                Line("Not protected, on average", unprotected, tag = "stats-unprotected", share = ppmShare(1_000_000L - a.ppm))
                 if (a.recorded < a.spanSecs) {
                     val pct = a.recorded * 100 / a.spanSecs
                     Line("Written down for", if (pct == 0L) "under 1% of it" else "$pct% of it", tag = "stats-recorded")
@@ -318,17 +327,21 @@ private fun Spending(s: Summary, developer: Boolean) {
     val f = s.fees
     if (f.total == 0uL) return
     Group("Fees by purpose") {
-        f.sending.forEach { (way, fee) ->
-            Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", msat(fee), share = share(fee, s.sent[way]?.amount ?: 0uL))
+        // The purposes are read against each other, and so are who was paid: each list to the same decimals (a row not shown holds none).
+        val ways = f.sending.entries.toList()
+        val said = msatGroup(ways.map { it.value } + listOf(f.moving, f.upkeep, f.protection))
+        ways.forEachIndexed { i, (way, fee) ->
+            Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", said[i], share = share(fee, s.sent[way]?.amount ?: 0uL))
         }
-        if (f.moving > 0uL) Line("Moving", msat(f.moving), share = share(f.moving, s.moved.amount))
-        if (f.upkeep > 0uL) Line("Keeping notes in shape", msat(f.upkeep), share = share(f.upkeep, s.reshaped.amount))
-        if (f.protection > 0uL) Line("Contracts", msat(f.protection), share = share(f.protection, s.covered.amount))
+        if (f.moving > 0uL) Line("Moving", said[ways.size], share = share(f.moving, s.moved.amount))
+        if (f.upkeep > 0uL) Line("Keeping notes in shape", said[ways.size + 1], share = share(f.upkeep, s.reshaped.amount))
+        if (f.protection > 0uL) Line("Contracts", said[ways.size + 2], share = share(f.protection, s.covered.amount))
         More("Who was paid") {
-            Line("Hubs", msat(f.hub), tag = "paid-hubs")
-            if (f.provider > 0uL) Line("Swap providers", msat(f.provider))
-            if (f.network > 0uL) Line("Bitcoin's miners", msat(f.network))
-            if (f.unsplit > 0uL) Line("Not itemized", msat(f.unsplit))
+            val (hubs, providers, miners, unsplit) = msatGroup(listOf(f.hub, f.provider, f.network, f.unsplit))
+            Line("Hubs", hubs, tag = "paid-hubs")
+            if (f.provider > 0uL) Line("Swap providers", providers)
+            if (f.network > 0uL) Line("Bitcoin's miners", miners)
+            if (f.unsplit > 0uL) Line("Not itemized", unsplit)
         }
         if (developer) {
             val parts = listOfNotNull(

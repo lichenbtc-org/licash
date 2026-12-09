@@ -48,6 +48,7 @@ import org.licash.wallet.gained
 import org.licash.wallet.host
 import org.licash.wallet.key
 import org.licash.wallet.msat
+import org.licash.wallet.msatGroup
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
 import org.licash.wallet.share
@@ -115,8 +116,10 @@ fun ActivityDetails(
             else -> "+"
         }
         Text(
-            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
-            else "$sign${msat(activity.amountMsat)}",
+            figureFraction(
+                if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
+                else "$sign${msat(activity.amountMsat)}",
+            ),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("amount"),
             style = Heading,
         )
@@ -473,8 +476,10 @@ private fun Summary(
         // What it cost on top, and what it came to: nothing of one that failed.
         val costs = @Composable { breakdown: FeeBreakdown ->
             if (!failed) {
-                FeeLine("Fee", activity.feeMsat, activity.amountMsat, breakdown = breakdown)
-                if (activity.feeMsat > 0uL) Line("Total", msat(activity.amountMsat + activity.feeMsat), tag = "total")
+                // The fee and the total, read against each other: to the same decimals.
+                val (fee, total) = msatGroup(listOf(activity.feeMsat, activity.amountMsat + activity.feeMsat))
+                FeeLine("Fee", activity.feeMsat, activity.amountMsat, value = if (activity.feeMsat == 0uL) "None" else fee, breakdown = breakdown)
+                if (activity.feeMsat > 0uL) Line("Total", total, tag = "total")
             }
         }
         // A contract's money back, a coin on Bitcoin: from where, not from whom.
@@ -542,8 +547,9 @@ private fun Summary(
             } else {
                 // A note taken: its amount as it was, less what taking it cost.
                 if (activity.kind == Kind.RECEIVED && !failed && activity.feeMsat > 0uL) {
-                    FeeLine("Fee", activity.feeMsat, activity.amountMsat, breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
-                    Line("Added to your balance", msat(activity.gained), tag = "gained")
+                    val (fee, gained) = msatGroup(listOf(activity.feeMsat, activity.gained))
+                    FeeLine("Fee", activity.feeMsat, activity.amountMsat, value = fee, breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
+                    Line("Added to your balance", gained, tag = "gained")
                 }
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
                 if (activity.kind == Kind.OPTIMIZED) {

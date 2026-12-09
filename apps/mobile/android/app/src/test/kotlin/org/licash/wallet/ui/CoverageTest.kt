@@ -99,6 +99,8 @@ class CoverageTest {
         assertEquals("7,331.15 sat", protectedNow(all, 7_331_000uL, 7_331_150uL))
         val some = all.copy(held = 9_000uL)
         assertEquals("7,331 of 9,000 sat", protectedNow(some, 7_331_000uL, 9_000_000uL))
+        // Compared, so to the same decimals.
+        assertEquals("7,331.000 of 7,331.150 sat", protectedNow(some, 7_331_000uL, 7_331_150uL))
     }
 
     @Test

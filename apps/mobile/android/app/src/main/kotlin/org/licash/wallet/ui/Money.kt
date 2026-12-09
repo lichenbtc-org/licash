@@ -46,6 +46,7 @@ import org.licash.wallet.explain
 import org.licash.wallet.digits
 import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.msat
+import org.licash.wallet.msatGroup
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
 
@@ -154,7 +155,7 @@ private fun Summary(
     var joinError by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
     val joinWait = rememberWait(joining)
-    Text(msat(share.total), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+    Text(figureFraction(msat(share.total)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     if (share.total > 0uL) {
         // Licash first: what contracts protect, then what is not; then Bitcoin held, safe apart from
         // protected by contracts (bitcoin held protects once it pays for a contract) and what a
@@ -174,8 +175,10 @@ private fun Summary(
             Part(split.opening, colors.onchain.copy(alpha = OPENING_FAINT))
             Part(split.reserved, colors.reserve)
         }
-        Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, contracts, "protected", PROTECTED_MEANS)
-        Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.exposed, "credit", NOT_PROTECTED_MEANS)
+        // The rows of one card, read against each other: all to the same decimals (a row not shown holds none).
+        val said = msatGroup(listOf(contracts, share.exposed, split.bitcoin, split.opening, split.reserved))
+        Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, said[0], "protected", PROTECTED_MEANS)
+        Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, said[1], "credit", NOT_PROTECTED_MEANS)
         // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
         if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
             Entry(
@@ -186,25 +189,29 @@ private fun Summary(
             )
         }
         if (split.bitcoin > 0uL) {
-            Share(Glyphs.bitcoin, colors.onchain, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
+            Share(Glyphs.bitcoin, colors.onchain, "Onchain", said[2], "safe-onchain", SAFE_ONCHAIN_MEANS)
         }
         if (split.opening > 0uL) {
-            Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming?.first ?: OPENING_ROW, split.opening, "safe-opening", OPENING_MEANS)
+            Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming?.first ?: OPENING_ROW, said[3], "safe-opening", OPENING_MEANS)
         }
         if (split.reserved > 0uL) {
-            Share(Glyphs.vault, colors.reserve, RESERVE_HELD, split.reserved, "reserve-held", RESERVE_MEANS)
+            Share(Glyphs.vault, colors.reserve, RESERVE_HELD, said[4], "reserve-held", RESERVE_MEANS)
         }
     }
     // Notes are how it is held, not what: counted in advanced mode only.
     // In line with the total above it, not the groups' insides.
     if (ui.developer) Line("Notes", digits(noteCount(notes)), Modifier.padding(horizontal = 4.dp), tag = "note-count")
+    // What a contract being opened takes, apart: it is not onchain any more.
+    val onWay = onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))
     Group("") {
-        held.forEach { holding ->
+        // The rows of this card, read against each other: all to the same decimals.
+        val said = msatGroup(held.map { it.availableMsat + it.pendingMsat } + satToMsat(b.onchain) + satToMsat(onWay?.second ?: 0uL))
+        held.forEachIndexed { i, holding ->
             // How much of it its contracts cover, and the notes it is in.
             val cover = hubCover(holding.hub, holding, ui.contracts, notes)
             Entry(
                 engine.called(holding.hub),
-                value = msat(holding.availableMsat + holding.pendingMsat),
+                value = said[i],
                 sub = listOfNotNull(cover.says, cover.noteWords.takeIf { ui.developer && cover.notes > 0uL })
                     .joinToString(" · ").ifEmpty { null },
                 tag = "holding",
@@ -216,24 +223,24 @@ private fun Summary(
         // Where bitcoin held is added to the balance: said, since nothing else leads here.
         Entry(
             "Onchain",
-            value = sat(b.onchain),
+            value = said[held.size],
             sub = ADD_ONCHAIN.takeIf { b.onchain > 0uL && b.moving == 0uL && ui.opening == null },
             tag = "onchain",
             onClick = { go(ON_BITCOIN) },
         )
-        // What a contract being opened takes, apart: it is not onchain any more.
-        onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))?.let { (label, amount) ->
+        onWay?.let { (label, _) ->
             Divider()
-            Entry(label, value = sat(amount), tag = "opening", onClick = { go(ON_BITCOIN) })
+            Entry(label, value = said[held.size + 1], tag = "opening", onClick = { go(ON_BITCOIN) })
         }
     }
     if (visited.isNotEmpty()) {
         Group("Not in your balance") {
+            val said = msatGroup(visited.map { it.availableMsat + it.pendingMsat })
             visited.forEachIndexed { i, holding ->
                 if (i > 0) Divider()
                 Entry(
                     name(holding.hub),
-                    value = msat(holding.availableMsat + holding.pendingMsat),
+                    value = said[i],
                     tag = "visited",
                     onClick = { adding = holding.hub },
                 )
@@ -291,16 +298,16 @@ private fun RowScope.Part(msat: ULong, color: Color) {
     if (msat > 0uL) Box(Modifier.weight(msat.toFloat()).fillMaxHeight().background(color))
 }
 
-/** A share of the balance: its glyph and name, how much in msat, and what it means on a tap. */
+/** A share of the balance: its glyph and name, how much (said), and what it means on a tap. */
 @Composable
-private fun Share(icon: ImageVector, tint: Color, label: String, amount: ULong, tag: String, means: String) {
+private fun Share(icon: ImageVector, tint: Color, label: String, amount: String, tag: String, means: String) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = tint)
         Spacer(Modifier.width(12.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Info(label, means)
         Spacer(Modifier.weight(1f))
-        Text(msat(amount), modifier = Modifier.testTag(tag), style = Amounts)
+        Text(withFraction(amount, quiet = MaterialTheme.colorScheme.onSurfaceVariant), modifier = Modifier.testTag(tag), style = Amounts)
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
 import org.licash.core.Contract
@@ -37,7 +38,7 @@ import org.licash.wallet.carriedOn
 import org.licash.wallet.explain
 import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.msat
-import org.licash.wallet.msatDigits
+import org.licash.wallet.msatGroup
 
 /** Under the grayed balance of a hub whose contract is still opening. */
 internal const val AFTER_OPENING = "After it opens"
@@ -51,10 +52,14 @@ internal fun protectLabel(cover: HubCover): String =
 
 /**
  * What "Protected now" says: `held` alone (msat) when all of it counts as
- * protected ([HubCover.protectedAll]), else `covered` of it.
+ * protected ([HubCover.protectedAll]), else `covered` of it, both to the same
+ * decimals (`7,331.000 of 7,331.150 sat`).
  */
-internal fun protectedNow(cover: HubCover, covered: ULong, held: ULong): String =
-    if (cover.protectedAll) msat(held) else "${msatDigits(covered)} of ${msat(held)}"
+internal fun protectedNow(cover: HubCover, covered: ULong, held: ULong): String {
+    if (cover.protectedAll) return msat(held)
+    val (part, whole) = msatGroup(listOf(covered, held))
+    return "${part.removeSuffix(" sat")} of $whole"
+}
 
 /**
  * What the contracts opening put in her balance at a hub, in msat, while
@@ -181,7 +186,8 @@ internal fun HubPage(
     val incoming = incomingMsat(covers, holding.availableMsat)
     if (incoming > 0uL) {
         Text(
-            msat(incoming),
+            // Its color is already the quiet one.
+            withFraction(msat(incoming), 0.5.em),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("hub-projected"),
             style = Heading,
             color = MaterialTheme.colorScheme.outline,
@@ -193,7 +199,7 @@ internal fun HubPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else {
-        Text(msat(holding.availableMsat), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+        Text(figureFraction(msat(holding.availableMsat)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     }
     if (holding.pendingMsat > 0uL) Line("Settling", msat(holding.pendingMsat), Modifier.padding(horizontal = 4.dp))
     // How much of it its contracts cover, what they leave out, the room they have left.

@@ -1,5 +1,7 @@
 package org.licash.wallet.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -32,3 +34,8 @@ internal fun withFraction(value: String, size: TextUnit = 0.8.em, quiet: Color =
         append(unit)
     }
 }
+
+/** An amount as a figure (a heading): its decimals at half the size, in the quiet color (the web's `.figure-number .fraction`). */
+@Composable
+internal fun figureFraction(value: String): AnnotatedString =
+    withFraction(value, 0.5.em, MaterialTheme.colorScheme.onSurfaceVariant)

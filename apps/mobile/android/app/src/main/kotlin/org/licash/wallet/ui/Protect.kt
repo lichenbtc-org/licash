@@ -68,6 +68,7 @@ import org.licash.wallet.safetyStatus
 import org.licash.wallet.checkInHours
 import org.licash.wallet.msat
 import org.licash.wallet.msatDigits
+import org.licash.wallet.msatGroup
 import org.licash.wallet.satToMsat
 
 /**
@@ -310,18 +311,20 @@ private fun Unfolded(
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
     // Of what its hub holds, those ending first covering first.
-    if (cover.on) Line("Covers now", msat(c.coversMsat), tag = "covers")
+    // What was paid, its reserve apart where its terms are read: hers, in her balance.
+    val known = c.reserve?.takeIf { it <= c.price }
+    val cost = c.price - (known ?: 0uL)
+    // The amounts of this card, read against each other: all to the same decimals (a row not shown holds none).
+    val said = msatGroup(listOf(if (cover.on) c.coversMsat else 0uL, satToMsat(cost), satToMsat(known ?: 0uL)))
+    if (cover.on) Line("Covers now", said[0], tag = "covers")
     if (cover.ends != null) Line("Ends by itself in", cover.ends)
     if (!cover.failed) {
-        // What was paid, its reserve apart where its terms are read: hers, in her balance.
-        val known = c.reserve?.takeIf { it <= c.price }
         if (known == null) {
-            Line("Paid", sat(c.price), tag = "contract-paid")
+            Line("Paid", said[1], tag = "contract-paid")
         } else {
-            val cost = c.price - known
             // A plain row: what it is made of is shown once, in the opening's bar.
-            Line("Cost", sat(cost), tag = "contract-cost", share = share(satToMsat(cost), satToMsat(c.cap)))
-            if (known > 0uL) Line("Reserve, stays yours", sat(known), tag = "contract-reserve")
+            Line("Cost", said[1], tag = "contract-cost", share = share(satToMsat(cost), satToMsat(c.cap)))
+            if (known > 0uL) Line("Reserve, stays yours", said[2], tag = "contract-reserve")
         }
     }
     // What she funded of it herself: hers once issued, else its recovery claims it.
