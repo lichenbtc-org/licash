@@ -25,9 +25,9 @@ import {
   type Summary,
   type Tally,
 } from "./everyday";
-import { digits, msat, msatDigits, share } from "./format";
+import { digits, msat, msatDigits, msatGroup, share } from "./format";
 import { Icon } from "./icons";
-import { Entry, Group, Host, Line, More, Segmented, Sheet, TopBar } from "./parts";
+import { Entry, Group, Host, Line, More, Segmented, Sheet, TopBar, Value } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import type { BalancePoint, BalanceSample, Stats as StatsRecords, Way } from "./types";
@@ -141,7 +141,7 @@ function Overview(props: { s: Summary }) {
       <span class="overline">Fees paid</span>
       <div class="figures heading">
         <span class="figure-number" data-testid="stats-fees">
-          {props.s.fees.total === 0 ? "None" : msatDigits(props.s.fees.total)}
+          <Value value={props.s.fees.total === 0 ? "None" : msatDigits(props.s.fees.total)} />
         </span>
         {props.s.fees.total === 0 ? null : <span class="figure-unit"> sat</span>}
         {part ? <span class="quiet-part" data-testid="stats-fees-share"> · {part} of what you sent</span> : null}
@@ -174,23 +174,27 @@ function BalanceGroup(props: { points: BalancePoint[]; advanced: boolean }) {
   if (!c) return null;
   const last = props.points[props.points.length - 1]!;
   const totals = props.points.map(totalOf);
+  // The amounts of a list, read against each other: all to the same decimals (Stats.kt).
+  const [start, end, by] = msatGroup([c.start, c.end, c.by]) as [string, string, string];
+  const where = msatGroup([last.licash_msat, ...last.hubs.map((h) => h.amount_msat), last.bitcoin_msat, Math.max(...totals), Math.min(...totals)]);
+  const rest = 1 + last.hubs.length;
   return (
     <Group title="Balance">
       <Chart points={props.points} />
-      <Line label="At the start" value={msat(c.start)} testid="stats-start" />
-      <Line label="At the end" value={msat(c.end)} testid="stats-end" />
-      <Line label="Change" value={c.by === 0 ? "None" : `${c.up ? "+" : "−"}${msat(c.by)}`} quiet={share(c.by, c.start) ?? undefined} testid="stats-change" />
+      <Line label="At the start" value={start} testid="stats-start" />
+      <Line label="At the end" value={end} testid="stats-end" />
+      <Line label="Change" value={c.by === 0 ? "None" : `${c.up ? "+" : "−"}${by}`} quiet={share(c.by, c.start) ?? undefined} testid="stats-change" />
       <More label="Where it was">
-        <Line label="In Licash" value={msat(last.licash_msat)} />
+        <Line label="In Licash" value={where[0]!} />
         {/* Under In Licash, which is what a hub holds. */}
-        {last.hubs.map((h) => (
+        {last.hubs.map((h, i) => (
           <div class="nested" key={h.hub}>
-            <Line label={<Host url={h.hub} />} value={msat(h.amount_msat)} />
+            <Line label={<Host url={h.hub} />} value={where[1 + i]!} />
           </div>
         ))}
-        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={msat(last.bitcoin_msat)} /> : null}
-        <Line label="Most" value={msat(Math.max(...totals))} />
-        <Line label="Least" value={msat(Math.min(...totals))} />
+        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={where[rest]!} /> : null}
+        <Line label="Most" value={where[rest + 1]!} />
+        <Line label="Least" value={where[rest + 2]!} />
         {props.advanced ? <Line label="Read at" value={`${digits(props.points.length)} moments`} /> : null}
       </More>
     </Group>
@@ -210,10 +214,11 @@ function Protected(props: { samples: BalanceSample[] | null | "unread"; shown: R
     if (!a) body = <p class="say">Nothing was written down {props.period === "all" ? "yet" : `in this ${word}`}.</p>;
     else {
       const pct = Math.floor((a.recorded * 100) / a.spanSecs);
+      const [protectedSaid, unprotectedSaid] = msatGroup([a.protected, a.unprotected]) as [string, string];
       body = (
         <>
-          <Line label="Protected, on average" value={msat(a.protected)} quiet={ppmShare(a.ppm) ?? undefined} testid="stats-protected" />
-          <Line label="Not protected, on average" value={msat(a.unprotected)} quiet={ppmShare(1_000_000 - a.ppm) ?? undefined} testid="stats-unprotected" />
+          <Line label="Protected, on average" value={protectedSaid} quiet={ppmShare(a.ppm) ?? undefined} testid="stats-protected" />
+          <Line label="Not protected, on average" value={unprotectedSaid} quiet={ppmShare(1_000_000 - a.ppm) ?? undefined} testid="stats-unprotected" />
           {a.recorded < a.spanSecs ? <Line label="Written down for" value={pct === 0 ? "under 1% of it" : `${pct}% of it`} testid="stats-recorded" /> : null}
           {a.since > props.shown.start ? <Line label="Since" value={new Date(a.since * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })} testid="stats-since" /> : null}
         </>
@@ -297,19 +302,23 @@ function Spending(props: { s: Summary; advanced: boolean }) {
   const f = s.fees;
   if (f.total === 0) return null;
   const upkeep: [string, Costs | null][] = [["Optimizing", s.optimizing], ["Renewing", s.renewing], ["Exact notes", s.normalizing]];
+  // The purposes are read against each other, and so are who was paid: each list to the same decimals (a row not shown holds none; Stats.kt `Spending`).
+  const ways = WAYS.filter((w) => f.sending[w]);
+  const said = msatGroup([...ways.map((w) => f.sending[w]!), f.moving, f.upkeep, f.protection]);
+  const [hubs, providers, miners, unsplit] = msatGroup([f.hub, f.provider, f.network, f.unsplit]) as [string, string, string, string];
   return (
     <Group title="Fees by purpose">
-      {WAYS.filter((w) => f.sending[w]).map((w) => (
-        <Line key={w} label={`Sending ${lower(SAID[w])}`} value={msat(f.sending[w]!)} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
+      {ways.map((w, i) => (
+        <Line key={w} label={`Sending ${lower(SAID[w])}`} value={said[i]!} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
       ))}
-      {f.moving > 0 ? <Line label="Moving" value={msat(f.moving)} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
-      {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={msat(f.upkeep)} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
-      {f.protection > 0 ? <Line label="Contracts" value={msat(f.protection)} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
+      {f.moving > 0 ? <Line label="Moving" value={said[ways.length]!} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
+      {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
+      {f.protection > 0 ? <Line label="Contracts" value={said[ways.length + 2]!} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
-        <Line label="Hubs" value={msat(f.hub)} testid="paid-hubs" />
-        {f.provider > 0 ? <Line label="Swap providers" value={msat(f.provider)} /> : null}
-        {f.network > 0 ? <Line label="Bitcoin's miners" value={msat(f.network)} /> : null}
-        {f.unsplit > 0 ? <Line label="Not itemized" value={msat(f.unsplit)} /> : null}
+        <Line label="Hubs" value={hubs} testid="paid-hubs" />
+        {f.provider > 0 ? <Line label="Swap providers" value={providers} /> : null}
+        {f.network > 0 ? <Line label="Bitcoin's miners" value={miners} /> : null}
+        {f.unsplit > 0 ? <Line label="Not itemized" value={unsplit} /> : null}
       </More>
       {props.advanced && upkeep.some(([, c]) => c) ? (
         <More label="Note upkeep">

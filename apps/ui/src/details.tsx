@@ -19,9 +19,9 @@ import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
 import { explorerLink } from "./send-logic";
-import { digits, middle, msat, msatDigits, sat, shortHost } from "./format";
+import { digits, middle, msat, msatDigits, msatGroup, sat, shortHost } from "./format";
 import { useAdvanced } from "./prefs";
-import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar } from "./parts";
+import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar, Value } from "./parts";
 import { useRouter } from "./router";
 import type { Activity, Contract, Details, NotesOf, PayoutSteps } from "./types";
 
@@ -92,8 +92,8 @@ const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-US",
 const shorten = (address: string) => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
 
 /** A fee line: its amount and its share of what it is charged on; a tap opens what it is made of. */
-function Fee(props: { label: string; fee: number; of: number; parts?: FeeBreakdown; testid?: string }) {
-  return <FeeLine label={props.label} fee={props.fee} amount={props.of} value={props.fee > 0 ? msat(props.fee) : "None"} parts={props.parts ?? recordedFee(props.of, props.fee)} testid={props.testid ?? "fee"} />;
+function Fee(props: { label: string; fee: number; of: number; said?: string; parts?: FeeBreakdown; testid?: string }) {
+  return <FeeLine label={props.label} fee={props.fee} amount={props.of} value={props.fee > 0 ? (props.said ?? msat(props.fee)) : "None"} parts={props.parts ?? recordedFee(props.of, props.fee)} testid={props.testid ?? "fee"} />;
 }
 
 export function DetailsPage() {
@@ -158,12 +158,13 @@ export function DetailsPage() {
       <TopBar title={titleOf(activity, isComing)} back={back} />
       <div class="figures heading" data-testid="amount">
         {activity.kind === "optimized" ? (
-          <span class="figure-number small">{optimizationCost(activity.fee_msat, failed)}</span>
+          <span class="figure-number small">
+            <Value value={optimizationCost(activity.fee_msat, failed)} />
+          </span>
         ) : (
           <>
             <span class="figure-number">
-              {sign}
-              {msatDigits(activity.amount_msat)}
+              <Value value={`${sign}${msatDigits(activity.amount_msat)}`} />
             </span>
             <span class="figure-unit"> sat</span>
           </>
@@ -230,13 +231,17 @@ export function DetailsPage() {
 function Summary(props: { activity: Activity; details: Details | null; contract?: Contract | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null; sentIn?: { open: (() => void) | null } | null; sentLink?: string | null }) {
   const { activity: a, details: d, advanced } = props;
   const failed = a.state === "failed";
-  const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) =>
-    failed ? null : (
+  // The fee and the total, read against each other: to the same decimals (Details.kt).
+  const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) => {
+    if (failed) return null;
+    const [said, total] = msatGroup([fee, a.amount_msat + fee]) as [string, string];
+    return (
       <>
-        <Fee label="Fee" fee={fee} of={a.amount_msat} parts={parts} testid="fee" />
-        {fee > 0 ? <Line label="Total" value={msat(a.amount_msat + fee)} testid="total" /> : null}
+        <Fee label="Fee" fee={fee} of={a.amount_msat} said={said} parts={parts} testid="fee" />
+        {fee > 0 ? <Line label="Total" value={total} testid="total" /> : null}
       </>
     );
+  };
   const hub = (label: string, url: string, testid?: string) => <Line label={label} value={<Host url={url} />} testid={testid} />;
   let rows: preact.ComponentChildren = null;
   if (a.kind === "closed") {

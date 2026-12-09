@@ -5,7 +5,7 @@
 // step about vaults (NextStep.kt). Nothing here draws or asks.
 
 import { LEAST_PAYOUT } from "./everyday";
-import { digits, msat, msatDigits, sat } from "./format";
+import { digits, msat, msatDigits, msatGroup, sat } from "./format";
 import type {
   Balance,
   Contract,
@@ -414,8 +414,12 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
 /** The button opening a contract at a hub: a new one once all that is held is protected, else it protects what is not (MoneyHub.kt `protectLabel`). */
 export const protectLabel = (cover: HubCover): string => (cover.protectedAll ? "New contract" : "Protect");
 
-/** What "Protected now" says: `held` alone (msat) when all of it counts as protected, else `covered` of it (MoneyHub.kt `protectedNow`). */
-export const protectedNow = (cover: HubCover, covered: number, held: number): string => (cover.protectedAll ? msat(held) : `${msatDigits(covered)} of ${msat(held)}`);
+/** What "Protected now" says: `held` alone (msat) when all of it counts as protected, else `covered` of it, both to the same decimals (`7,331.000 of 7,331.150 sat`; MoneyHub.kt `protectedNow`). */
+export function protectedNow(cover: HubCover, covered: number, held: number): string {
+  if (cover.protectedAll) return msat(held);
+  const [part, whole] = msatGroup([covered, held]) as [string, string];
+  return `${part.replace(/ sat$/, "")} of ${whole}`;
+}
 
 /** How much more the live contracts could cover in all, over the hubs `holdings` lists: each hub's room, once (Coverage.kt `liveRoom`). */
 export function liveRoom(contracts: Contract[], holdings: Holding[]): number {

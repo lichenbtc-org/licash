@@ -175,6 +175,8 @@ describe("coverage", () => {
     expect(least).toMatchObject({ missing: 512, exposed: 512, protectedAll: false });
     expect(least.says).toBe("7,331 of 7,843 sat protected, 512 sat not");
     expect(protectedNow(least, 7_331_000, 7_843_000)).toBe("7,331 of 7,843 sat");
+    // Compared, so to the same decimals.
+    expect(protectedNow(least, 7_331_000, 7_331_150)).toBe("7,331.000 of 7,331.150 sat");
     // Nothing protected, or no contract: any amount is said.
     expect(hubCover("h", { hub: "h", available_msat: 100_000, pending_msat: 0 }, [protecting({ hub: "h", cap: 4_000, covers_msat: 0 })], []).says).toBe("100 sat not protected");
     expect(hubCover("h", { hub: "h", available_msat: 100_000, pending_msat: 0 }, [], []).says).toBe("Not protected");

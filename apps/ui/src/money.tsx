@@ -11,9 +11,9 @@ import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, percent, protection } from "./everyday";
 import { OPENING_ROW, onTheWay, openingHub, safeSplit, settingUpContract } from "./home-logic";
-import { digits, msat, msatDigits, sat, shortHost } from "./format";
+import { digits, msat, msatDigits, msatGroup, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
-import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
+import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar, Value } from "./parts";
 import { COINS_GROUP, coinRow } from "./coin-send-logic";
 import { sendSub } from "./send-logic";
 import { CoinSheet } from "./coin-sheet";
@@ -51,7 +51,8 @@ export function Money() {
   return at === "onchain" ? <OnBitcoin /> : <Summary />;
 }
 
-function Share(props: { icon: IconName; tone: string; label: string; amount: number; testid: string; means: string }) {
+/** A share of the balance: `amount` as it is said (to the decimals of the rows it is read against). */
+function Share(props: { icon: IconName; tone: string; label: string; amount: string; testid: string; means: string }) {
   return (
     <div class="share-row">
       <span class={`share-icon ${props.tone}`}>
@@ -60,7 +61,7 @@ function Share(props: { icon: IconName; tone: string; label: string; amount: num
       <span class="share-label">{props.label}</span>
       <Info title={props.label} text={props.means} />
       <span class="share-amount" data-testid={props.testid}>
-        {msat(props.amount)}
+        <Value value={props.amount} />
       </span>
     </div>
   );
@@ -79,6 +80,8 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
   const split = safeSplit(p, balance.onchain * 1000, (coming?.amount ?? 0) * 1000);
   // Licash first: what contracts protect, then what is not, then Bitcoin held, the reserve last. What is not protected and under the least payout reads as protected: it is in that row (Money.kt `Summary`).
   const contracts = split.contracts + (p.open - exposed(p));
+  // The rows of one card, read against each other: all to the same decimals (a row not shown holds none).
+  const said = msatGroup([contracts, exposed(p), split.bitcoin, split.opening, split.reserved]) as [string, string, string, string, string];
   const parts = [
     { tone: "own", amount: contracts },
     { tone: "open", amount: exposed(p) },
@@ -93,12 +96,12 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
           <span key={x.tone} class={`gauge-${x.tone}`} style={{ flex: x.amount }} />
         ))}
       </div>
-      <Share icon="shield" tone="primary" label="Protected by contracts" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
-      <Share icon="shieldOff" tone="muted" label="Not protected" amount={exposed(p)} testid="credit" means={NOT_PROTECTED_MEANS} />
+      <Share icon="shield" tone="primary" label="Protected by contracts" amount={said[0]} testid="protected" means={PROTECTED_MEANS} />
+      <Share icon="shieldOff" tone="muted" label="Not protected" amount={said[1]} testid="credit" means={NOT_PROTECTED_MEANS} />
       {props.children}
-      {split.bitcoin > 0 ? <Share icon="bitcoin" tone="onchain" label="Onchain" amount={split.bitcoin} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
-      {split.opening > 0 ? <Share icon="bitcoin" tone="opening" label={coming?.label ?? OPENING_ROW} amount={split.opening} testid="safe-opening" means={OPENING_MEANS} /> : null}
-      {split.reserved > 0 ? <Share icon="vault" tone="reserve" label="In reserve" amount={split.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
+      {split.bitcoin > 0 ? <Share icon="bitcoin" tone="onchain" label="Onchain" amount={said[2]} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
+      {split.opening > 0 ? <Share icon="bitcoin" tone="opening" label={coming?.label ?? OPENING_ROW} amount={said[3]} testid="safe-opening" means={OPENING_MEANS} /> : null}
+      {split.reserved > 0 ? <Share icon="vault" tone="reserve" label="In reserve" amount={said[4]} testid="reserve-held" means={RESERVE_MEANS} /> : null}
     </div>
   );
 }
@@ -126,11 +129,16 @@ function Summary() {
     ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
   ];
   const noteCount = (notes ?? []).reduce((n, x) => n + x.count, 0);
+  // The rows of the card of holdings, read against each other: all to the same decimals (the hubs, then onchain, then what a contract being opened takes).
+  const said = msatGroup([...held.map((h) => h.available_msat + h.pending_msat), balance.onchain * 1000, (onWay?.amount ?? 0) * 1000]);
+  const visitedSaid = msatGroup((visited ?? []).map((h) => h.available_msat + h.pending_msat));
   return (
     <main class="page" data-testid="money">
       <TopBar title="Balance" back={back} />
       <div class="figures heading" data-testid="money-total">
-        <span class="figure-number">{msatDigits(p.total)}</span>
+        <span class="figure-number">
+          <Value value={msatDigits(p.total)} />
+        </span>
         <span class="figure-unit"> sat</span>
       </div>
       {p.total > 0 && core.caps.vaults ? (
@@ -143,7 +151,7 @@ function Summary() {
       ) : null}
       {advanced && notes ? <Line label="Notes" value={String(noteCount)} testid="note-count" /> : null}
       <Group>
-        {held.map((h) => {
+        {held.map((h, i) => {
           // How much of it its vaults cover, and the notes it is in (counted in advanced mode only).
           const cover = hubCover(h.hub, h, allContracts ?? [], notes ?? []);
           const sub = [cover.says, advanced && cover.notes > 0 ? `${cover.notes === 1 ? "1 note" : `${digits(cover.notes)} notes`}` : null].filter(Boolean).join(" · ");
@@ -151,7 +159,7 @@ function Summary() {
             <div key={h.hub}>
               <Entry
                 title={<Host url={h.hub} />}
-                value={msat(h.available_msat + h.pending_msat)}
+                value={said[i]}
                 sub={core.caps.vaults && sub ? sub : undefined}
                 onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
                 testid="holding"
@@ -162,13 +170,13 @@ function Summary() {
         })}
         <Entry
           title="Onchain"
-          value={sat(balance.onchain)}
+          value={said[held.length]}
           sub={balance.onchain > 0 && balance.moving === 0 ? ADD_ONCHAIN : undefined}
           onClick={() => router.push({ page: "money", sub: "onchain" })}
           testid="onchain"
         />
         {/* What a contract being opened takes, apart: it is not onchain any more. */}
-        {onWay ? <Entry title={onWay.label} value={sat(onWay.amount)} onClick={() => router.push({ page: "money", sub: "onchain" })} testid="opening" /> : null}
+        {onWay ? <Entry title={onWay.label} value={said[held.length + 1]} onClick={() => router.push({ page: "money", sub: "onchain" })} testid="opening" /> : null}
       </Group>
       {core.caps.vaults ? (
         <>
@@ -180,8 +188,8 @@ function Summary() {
       ) : null}
       {visited && visited.length ? (
         <Group title="Not in your balance">
-          {visited.map((h) => (
-            <Entry key={h.hub} title={<Host url={h.hub} />} value={msat(h.available_msat + h.pending_msat)} onClick={() => setAdding(h.hub)} testid="visited" />
+          {visited.map((h, i) => (
+            <Entry key={h.hub} title={<Host url={h.hub} />} value={visitedSaid[i]} onClick={() => setAdding(h.hub)} testid="visited" />
           ))}
         </Group>
       ) : null}
@@ -303,14 +311,18 @@ function HubHeld(props: { url: string; protect: boolean }) {
       {incoming > 0 ? (
         <>
           <div class="figures heading projected" data-testid="hub-projected">
-            <span class="figure-number">{msatDigits(incoming)}</span>
+            <span class="figure-number">
+              <Value value={msatDigits(incoming)} />
+            </span>
             <span class="figure-unit"> sat</span>
           </div>
           <p class="quiet">{AFTER_OPENING}</p>
         </>
       ) : (
         <div class="figures heading" data-testid="hub-held">
-          <span class="figure-number">{msatDigits(available)}</span>
+          <span class="figure-number">
+            <Value value={msatDigits(available)} />
+          </span>
           <span class="figure-unit"> sat</span>
         </div>
       )}

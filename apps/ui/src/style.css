@@ -1815,6 +1815,10 @@ textarea:focus {
   white-space: nowrap;
 }
 
+.share-amount .fraction {
+  color: var(--on-var);
+}
+
 .share-icon {
   display: inline-flex;
   color: var(--primary);

@@ -12,7 +12,7 @@ import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useDeclined, useFittin
 import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
 import type { IconName } from "./icons";
-import { digits, host, msat, sat, share, shortHost } from "./format";
+import { digits, host, msat, msatGroup, sat, share, shortHost } from "./format";
 import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
@@ -326,6 +326,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const details = useAnswer<ContractInspection>("contract_inspection", { id: c.id }, open ? 1 : 0);
   const tone = forced ? (forced.failed ? "error" : "tertiary") : here.failed ? "error" : here.on ? "primary" : "muted";
   const cost = costOf(c);
+  // The amounts of this card, read against each other: all to the same decimals (a row not shown holds none; Protect.kt `Unfolded`).
+  const said = msatGroup([here.on ? c.covers_msat : 0, (cost ? cost.cost : c.price) * 1000, (cost?.reserve ?? 0) * 1000]) as [string, string, string];
   // Until when it protects, a date for everyone: its block too in advanced mode (Protect.kt `Unfolded`).
   const until = advanced ? atBlock(c.protects_until, height, secs, Date.now() / 1000) : here.on ? blockDay(c.protects_until, height, secs, Date.now() / 1000) : null;
   return (
@@ -373,16 +375,16 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
           ) : (
             <>
               {c.state.type === "failed" ? <Line label="Why" value={c.state.reason} /> : null}
-              {here.on ? <Line label="Covers now" value={msat(c.covers_msat)} testid="covers" /> : null}
+              {here.on ? <Line label="Covers now" value={said[0]} testid="covers" /> : null}
               {here.ends ? <Line label="Ends by itself in" value={here.ends} /> : null}
               {!here.failed ? (
                 cost ? (
                   <>
-                    <Line label="Cost" value={sat(cost.cost)} quiet={share(cost.cost * 1000, c.cap * 1000) ?? undefined} testid="contract-cost" />
-                    {cost.reserve > 0 ? <Line label="Reserve, stays yours" value={sat(cost.reserve)} testid="contract-reserve" /> : null}
+                    <Line label="Cost" value={said[1]} quiet={share(cost.cost * 1000, c.cap * 1000) ?? undefined} testid="contract-cost" />
+                    {cost.reserve > 0 ? <Line label="Reserve, stays yours" value={said[2]} testid="contract-reserve" /> : null}
                   </>
                 ) : (
-                  <Line label="Paid" value={sat(c.price)} testid="contract-paid" />
+                  <Line label="Paid" value={said[1]} testid="contract-paid" />
                 )
               ) : null}
               {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
