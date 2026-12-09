@@ -18,6 +18,12 @@
 //! node makes the invoice under the wallet's hash, asking exactly the
 //! amount and its fee. Once it is paid the provider locks notes of its own
 //! to the wallet at the hub, which the wallet claims with the preimage.
+//! The provider is asked to lock to a one-time address, one for each
+//! invoice, derived from the seed and a number stored with the receipt, so
+//! that it cannot tell which receipts are one wallet's; a wallet restored
+//! from an older backup may take a number again and reuse an address, with
+//! no funds at risk. A wallet of a code (a Lightning Address, a donation
+//! link) keeps that code's address: it is tied to the code by design.
 //! The provider is recorded beside the invoice, in a table made when first
 //! used: a wallet's file of an older version holds hub invoices alone,
 //! followed as they were.

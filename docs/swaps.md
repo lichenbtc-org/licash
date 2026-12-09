@@ -2,7 +2,11 @@
 
 `licash-swaps` serves a swap provider (`crates/licash-swaps`) over the HTTP
 API of `licash_api::swaps`: clients swap notes at one hub for notes at
-another, with a timed lock at each under the client's hash.
+another, with a timed lock at each under the client's hash. The provider
+is asked to lock to a one-time address of the client's, one for each
+swap, invoice or deposit, never the address the client reuses, so it sees
+the hash, amount and timing of its lock and cannot link requests to one
+wallet by address.
 `licash-swaps --help` lists the commands, flags and environment variables.
 
 ```sh
@@ -251,7 +255,9 @@ With `--lnd` and `--receive`, it also takes payments over Lightning for
 wallets, as a hub's gateway does, so that a wallet can be paid over
 Lightning at a hub without one. Its info names the terms under `receive`.
 A wallet asks (`POST /v1/swaps/receive`) for an invoice of `amount_msat` under
-a hash of its own, to its address at a hub the provider swaps at; the
+a hash of its own, to an address at a hub the provider swaps at (a
+one-time address of the wallet's, one for each request, never the one it
+reuses); the
 invoice asks the amount and the provider's fee (`--receive-fee-base`, 2
 sat, and `--receive-fee-ppm`, 5000, the hub's fee on the lock included),
 from `--receive-min` (100 sat) to `--receive-max` (1,000,000 sat), and
@@ -264,8 +270,11 @@ Lightning Addresses. Once the invoice is paid,
 the provider locks the amount to the wallet under that hash, for at most 15
 blocks; the wallet claims it with the preimage, which the hub shows the
 provider, who settles. Unclaimed, the lock is refunded once expired and the
-payment fails back to its payer. Nothing is trusted to the provider, but it
-sees which receipts go to one wallet's address. The lock expires early
+payment fails back to its payer. Nothing is trusted to the provider, and it
+cannot tell which receipts go to one wallet: the address it is given is
+used once, derived from the wallet's seed and a number it stores (a wallet
+restored from an older backup may take a number again, and so reuse an
+address, at no risk to its funds). The lock expires early
 enough for the provider to force the preimage out on Bitcoin, should the
 hub keep it, and settle 18 blocks before the HTLCs expire: the invoice's
 final CLTV delta is the hub's lead (the hub's depth and reaction, the refund
@@ -374,7 +383,8 @@ With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
 wallets, paid on in notes: hubs take new deposits only to return a
 contract's reserve, so coins become notes through providers. Its info names
 the terms under `deposits`. A wallet asks (`POST /v1/swaps/deposit`) for a
-deposit locking `amount` to its address at a hub the provider swaps at,
+deposit locking `amount` to a one-time address of the wallet's at a hub the
+provider swaps at,
 under a hash of its own and its refund key; the provider answers the
 address of an HTLC claimed with its own key and the wallet's preimage, or
 refunded to the wallet after a timeout, and the exact amount to pay: the

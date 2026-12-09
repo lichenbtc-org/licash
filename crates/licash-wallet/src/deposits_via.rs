@@ -4,7 +4,9 @@
 //! the preimage, as a hub's own deposit. The provider looks for no coin:
 //! the wallet finds the payment in the blocks it follows and tells the
 //! provider of it once deep enough ([`Wallet::follow_deposits_through`]),
-//! which checks it there before it locks.
+//! which checks it there before it locks. The provider is asked to lock to
+//! a one-time address of the wallet's, one for each deposit, never the
+//! address it reuses (`receive_owners`).
 //!
 //! Recorded as the hub's deposits are, their payment refunded alike after
 //! the timeout ([`Wallet::deposits_to_refund`]), and the provider each was

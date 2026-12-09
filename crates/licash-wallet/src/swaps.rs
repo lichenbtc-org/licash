@@ -8,6 +8,13 @@
 //! that lock and claims it, revealing the preimage that pays the provider
 //! its own lock in turn. If the provider never locks, the wallet's lock is
 //! refunded once expired, as [`Wallet::resume`] follows it.
+//!
+//! The provider is asked to lock to a one-time address of the wallet's, one
+//! for each swap, never the address it reuses: it sees the hash, the
+//! amount and the timing of its lock, and nothing that links two swaps to
+//! one wallet. The address is derived from the seed and a number stored
+//! with the swap (`receive_owners`), so a retry asks the same one and a
+//! restored wallet derives it again.
 
 use licash::{
     amount::Msat,

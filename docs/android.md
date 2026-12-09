@@ -546,8 +546,16 @@ still holds it and must hand it over), and paid on to the wallet's own
 code after a delay of between 1 and 30 minutes, a different one for each
 payment, less the hub's fee: an amount below that fee waits for more. The
 history shows each payment at the code, named "To" it, its fee
-that of moving it to the balance. A Lightning invoice is always asked
-for the wallet's own, whichever identity the Licash tab shows.
+that of moving it to the balance. A Lightning invoice needs no identity
+for privacy: it is always asked through the wallet's own, whichever
+identity the Licash tab shows, and the swap provider is asked to pay a
+one-time address, never the wallet's reusable one. There is one address
+per request, derived from the seed and a number the wallet stores, so a
+wallet restored from the seed derives them again and finds what they were
+paid; one restored from an older backup may take a number again and so
+reuse an address (no funds at risk, only the link it lets the provider
+draw). A Lightning Address or a donation link stays tied to its reusable
+code.
 "Share my address" may share a separate
 code instead ("Share as"). Each code is kept in a wallet file of its own
 beside the wallet's (`wallet.sqlite.codes/`), deleted with it, outside
