@@ -785,3 +785,17 @@ impl licash_wallet::Blocks for View {
         std::future::ready(block.ok_or_else(|| format!("no block {hash}")))
     }
 }
+
+/// The address of the one-time owner `n` of the wallet of `seed`, as its
+/// seed derives it: what a restored wallet derives again, and what a swap
+/// provider is asked to pay.
+pub fn one_time_address(seed: u8, n: u32) -> Vec<u8> {
+    use licash::crypto::tagged_hash;
+    let receive = tagged_hash("licash/receive/seed", &[&[seed; 32]]);
+    let owner = tagged_hash("licash/receive/owner", &[&receive, &n.to_be_bytes()]);
+    licash::address::OwnerKeys::from_seed(&owner)
+        .unwrap()
+        .address()
+        .to_bytes()
+        .to_vec()
+}

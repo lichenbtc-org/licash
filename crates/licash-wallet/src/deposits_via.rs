@@ -144,7 +144,8 @@ impl<T: Transport> Wallet<T> {
     /// Ask the provider at `provider` for a deposit on Bitcoin locking
     /// notes worth `amount` to this wallet at the hub at `url`: where to
     /// pay, and how much, its fee and its claim's miners on top. The
-    /// provider sees the amount and the wallet's address.
+    /// provider sees the amount and a one-time address of the wallet's,
+    /// never the one it reuses.
     /// [`Wallet::follow_deposits_through`] tells it of the payment once
     /// deep enough, and claims the notes it locks.
     pub async fn deposit_through(
@@ -171,14 +172,6 @@ impl<T: Transport> Wallet<T> {
         OsRng.fill_bytes(&mut preimage);
         let refund = random_key();
         let hash = lock_hash(&preimage);
-        let body = DepositRequest {
-            hub: info.address,
-            address: self.address(),
-            amount,
-            hash: Hex(hash.to_vec()),
-            refund: Hex(x_only(&refund).serialize().to_vec()),
-        };
-        let body = serde_json::to_string(&body).map_err(invalid)?;
         // A payment confirms after the tip the provider saw, which the
         // hub's may trail.
         let from = height.saturating_sub(TIP_MARGIN);
@@ -186,6 +179,16 @@ impl<T: Transport> Wallet<T> {
         self.store.write(|tx| {
             licash_store::component_in(tx, VIA_COMPONENT, VIA_VERSION, VIA_SCHEMA)
                 .map_err(|e| Error::Setup(e.to_string()))?;
+            // A one-time address, its number kept with the row the body is
+            // stored in: asked again, the provider is sent this one.
+            let body = DepositRequest {
+                hub: info.address,
+                address: self.address_for_request(tx, &hash)?,
+                amount,
+                hash: Hex(hash.to_vec()),
+                refund: Hex(x_only(&refund).serialize().to_vec()),
+            };
+            let body = serde_json::to_string(&body).map_err(invalid)?;
             tx.execute(
                 "INSERT INTO deposits
                      (hash, hub, preimage, refund_key, amount, pays, body, created_at)
@@ -482,12 +485,13 @@ impl<T: Transport> Wallet<T> {
         // at the hub allow ([`Wallet::guard_reveals`]).
         let lock = hex::encode(lock.as_bytes());
         let least = Msat::from_sat(amount).unwrap_or(Msat::MAX);
+        let owner = self.owner_of_request(hash)?;
         let claimed = match self.tip()? {
             Some(_) => {
-                self.claim_protected(url, &lock, &preimage, least, None)
+                self.claim_protected(url, &lock, &preimage, least, owner)
                     .await
             }
-            None => self.claim_paying(url, &lock, &preimage, least, None).await,
+            None => self.claim_paying(url, &lock, &preimage, least, owner).await,
         };
         match claimed {
             Ok(_) | Err(Error::AlreadyReceived) => {}

@@ -245,6 +245,9 @@ impl<T: Transport> Wallet<T> {
                     now()
                 ],
             )?;
+            // The one-time owner the provider is asked to pay, kept with
+            // the swap: each retry asks for the same address.
+            self.address_for_request(tx, &hash)?;
             Ok(())
         };
         let total = amount.saturating_add(fee);
@@ -321,6 +324,7 @@ impl<T: Transport> Wallet<T> {
             return Ok(());
         }
         let from_hub = record.from.0;
+        let owner = self.owner_of_request(hash)?;
         let lock: Option<[u8; 32]> = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT id FROM locks WHERE hash = ?1 AND hub = ?2
@@ -371,7 +375,7 @@ impl<T: Transport> Wallet<T> {
         // hub said it just now, its lock looked at unsettled.
         let info = self.hub(&record.from.1)?.1;
         let seen = info.locks.map_or(0, |l| l.height);
-        match (self.claim_seen(&record.to, &theirs, &record.preimage, seen, None)).await {
+        match (self.claim_seen(&record.to, &theirs, &record.preimage, seen, owner)).await {
             Ok(_) | Err(Error::AlreadyReceived) => {}
             Err(e @ (Error::Invalid(_) | Error::PaysNothing)) => {
                 return self.fail_swap(hash, &format!("the provider's lock was not claimed: {e}"));
@@ -405,11 +409,12 @@ impl<T: Transport> Wallet<T> {
         // each over Tor.
         let (_, from_info) = self.hub(&record.from.1)?;
         let (_, to_info) = self.hub(&record.to)?;
+        let owner = self.owner_of_request(hash)?;
         let request = swaps::Request::new(
             &from_info.address,
             id,
             &to_info.address,
-            &self.address(),
+            &self.owner_keys(owner)?.address(),
             record.amount,
         );
         let swap: swaps::Swap = match self.post(provider, swaps::SWAPS, &request).await {
@@ -450,7 +455,7 @@ impl<T: Transport> Wallet<T> {
             .map_err(|p| unavailable(provider, p))?
             .ok_or_else(|| unavailable(provider, "a swap locked without its lock"))?;
         let key = hex::encode(theirs.as_bytes());
-        let incoming = match self.incoming(&record.to, &key).await {
+        let incoming = match self.incoming_for(&record.to, &key, owner).await {
             Ok(incoming) => incoming,
             Err(Error::PaysNothing) => {
                 self.fail_swap(hash, "the provider's lock pays this wallet nothing")?;

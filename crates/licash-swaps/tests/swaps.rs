@@ -22,7 +22,7 @@ use licash_api::{
 };
 use licash_swaps::{Config, Issuer, Notice, Provider, Stage};
 use licash_wallet::{Error, Response, SwapLimits, SwapState, Transport, Wallet};
-use net::{Fault, Link, Net};
+use net::{one_time_address, Fault, Link, Net};
 
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
@@ -627,6 +627,42 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     assert_eq!(theirs.unwrap().unwrap().state, swaps::State::Done);
 }
 
+/// The one-time address the client asks its provider to pay for its swap
+/// number `n`: the main address is not what a swap request carries.
+fn one_time(n: u32) -> licash::address::Address {
+    licash::address::Address::from_bytes(&one_time_address(0xc1, n)).unwrap()
+}
+
+/// What the provider is asked to pay is a one-time address, derived from
+/// the seed, not the one the client reuses; the notes it pays are spent as
+/// any.
+#[tokio::test]
+async fn a_swap_asks_its_provider_to_pay_a_one_time_address_whose_notes_are_spendable() {
+    let eco = Eco::new(200).await;
+    let swap = eco
+        .client
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    let file = rusqlite::Connection::open(eco.dir.path().join("provider.sqlite")).unwrap();
+    let address: Vec<u8> = file
+        .query_row("SELECT address FROM provider_swaps", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(address, one_time_address(0xc1, 0));
+    assert_ne!(address, eco.client.address().to_bytes().to_vec());
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
+    let to = eco.provider().wallet().address();
+    eco.client.send(B, &to, Msat::sats(15)).await.unwrap();
+    assert!(held(&eco.client, B) <= Msat::sats(5));
+}
+
 #[tokio::test]
 async fn a_swap_below_a_satoshi_moves_to_the_millisatoshi() {
     let eco = Eco::new(200).await;
@@ -1018,7 +1054,7 @@ async fn a_swap_asked_again_answers_where_it_stands_and_a_hash_serves_once() {
         .await
         .unwrap();
     let provider = eco.provider();
-    let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
+    let (a, b, me) = (eco.address(A), eco.address(B), one_time(0));
     let id = lock_id(swap.lock.as_ref().unwrap());
     let request = Request::new(&a, &id, &b, &me, Msat::sats(20));
     let again = provider.take(&request).await.unwrap();
@@ -1310,7 +1346,7 @@ async fn a_client_reveals_nothing_for_a_lock_that_does_not_pay_it_the_swap() {
         let eco = Eco::new(200).await;
         let provider = eco.provider();
         let payer = provider.wallet();
-        let me = eco.client.address();
+        let me = one_time(0);
         let swap = eco.pending(20).await;
         let hash = hash_of(&swap);
         let (lock, why) = match lie {
@@ -1372,7 +1408,7 @@ async fn a_client_reveals_nothing_for_a_lock_its_hub_says_is_not_expired_yet() {
     let payer = provider.wallet();
     let swap = eco.pending(20).await;
     let height = eco.net.view(B).height();
-    let me = eco.client.address();
+    let me = one_time(0);
     let lock = payer.lock(B, &me, Msat::sats(20), hash_of(&swap), Some(height + 8));
     let lock = lock.await.unwrap();
     // A is 6 blocks on, B behind it: 3 blocks are left as A sees it.

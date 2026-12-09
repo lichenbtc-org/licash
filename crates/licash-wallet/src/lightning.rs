@@ -1271,9 +1271,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         // The provider's lock at the hub, claimed as the hub's own would be.
         let lock = hex::encode(lock.as_bytes());
-        let owner = self
-            .store
-            .read(|c| crate::receive_owners::request_owner(c, hash))?;
+        let owner = self.owner_of_request(hash)?;
         match self
             .claim_paying(url, &lock, &preimage, amount, owner)
             .await

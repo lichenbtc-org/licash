@@ -24,7 +24,7 @@ use licash_swaps::{
 };
 use licash_wallet::{InvoiceState, Response, Transport, Wallet};
 use lightning_invoice::Bolt11Invoice;
-use net::{Fault, Link, Net};
+use net::{one_time_address, Fault, Link, Net};
 
 const A: &str = "http://a.test";
 const FEE: Fee = Fee {
@@ -1121,19 +1121,6 @@ async fn a_provider_makes_an_invoice_asking_what_the_wallet_names_once() {
         refused(provider.receive(&uncommitted, None).await),
         Code::Declined
     );
-}
-
-/// The address of the one-time owner `n` of the wallet of `seed`, as its
-/// seed derives it: what a restored wallet derives again.
-fn one_time_address(seed: u8, n: u32) -> Vec<u8> {
-    use licash::crypto::tagged_hash;
-    let receive = tagged_hash("licash/receive/seed", &[&[seed; 32]]);
-    let owner = tagged_hash("licash/receive/owner", &[&receive, &n.to_be_bytes()]);
-    licash::address::OwnerKeys::from_seed(&owner)
-        .unwrap()
-        .address()
-        .to_bytes()
-        .to_vec()
 }
 
 fn hash_of(invoice: &licash_wallet::Invoice) -> [u8; 32] {

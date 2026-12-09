@@ -670,12 +670,23 @@ impl<T: Transport> Wallet<T> {
     /// pay branch pays this wallet, under which hash, until when, and where
     /// it stands. [`Error::PaysNothing`] unless it pays this wallet.
     pub async fn incoming(&self, url: &str, id: &str) -> Result<Incoming, Error> {
+        self.incoming_for(url, id, None).await
+    }
+
+    /// [`Wallet::incoming`] of what the lock pays the one-time `owner`,
+    /// or the main owner if none.
+    pub(crate) async fn incoming_for(
+        &self,
+        url: &str,
+        id: &str,
+        owner: Option<u32>,
+    ) -> Result<Incoming, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
         let (_, info, _, view) = self.lock_view(&url, &id).await?;
         let proposal = &view.proposal;
         let outputs = proposal.outputs();
-        let received = self.owner.scan_key().receive(proposal)?;
+        let received = self.owner_keys(owner)?.scan_key().receive(proposal)?;
         let amount = (received.iter().filter(|r| r.branch == Branch::Pay))
             .map(|r| outputs[r.position as usize].denomination())
             .try_fold(Msat::ZERO, Msat::checked_add)

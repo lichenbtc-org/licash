@@ -23,7 +23,7 @@ use licash_api::{
 };
 use licash_swaps::{Chain, Config, DepositState, DepositTerms, Notice, Provider, RECEIVE_BLOCKS};
 use licash_wallet::{Blocks, Response, Transport, Wallet};
-use net::{Fault, Link, Net, View};
+use net::{one_time_address, Fault, Link, Net, View};
 
 const A: &str = "http://a.test";
 const FEE: Fee = Fee {
@@ -952,6 +952,34 @@ async fn a_wallet_deposits_on_bitcoin_through_a_provider_and_claims_its_notes() 
     let (followed, _) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
     assert!(followed.is_empty());
     assert!(wallet.deposits_to_refund(terms.timeout).unwrap().is_empty());
+}
+
+/// What the provider is asked to pay is a one-time address, derived from
+/// the seed, not the one the wallet reuses; the notes of its lock are spent
+/// as any.
+#[tokio::test]
+async fn a_deposit_asks_its_provider_to_pay_a_one_time_address_whose_notes_are_spendable() {
+    let eco = Eco::new(TERMS).await;
+    let wallet = eco.client(0x6c).await;
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    eco.pay_to(&terms.address, terms.pays);
+    eco.mine(TERMS.depth).await;
+    let (_, pending) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    let file = rusqlite::Connection::open(eco._dir.path().join("wallet.sqlite")).unwrap();
+    let address: Vec<u8> = file
+        .query_row("SELECT address FROM provider_deposits", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(address, one_time_address(0x6c, 0));
+    assert_ne!(address, wallet.address().to_bytes().to_vec());
+    let held = || -> Msat { wallet.balance().unwrap().iter().map(|b| b.available).sum() };
+    assert_eq!(held(), Msat::sats(1_000));
+    wallet
+        .send(A, &eco.payee.address(), Msat::sats(900))
+        .await
+        .unwrap();
+    assert!(held() <= Msat::sats(100));
 }
 
 /// A wallet asking where a deposit stands that its provider canceled and

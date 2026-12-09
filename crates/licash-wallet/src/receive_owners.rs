@@ -133,6 +133,11 @@ impl<T: Transport> Wallet<T> {
         Ok(self.owner_keys(Some(owner))?.address())
     }
 
+    /// The one-time owner the request of `hash` was made to, if any.
+    pub(crate) fn owner_of_request(&self, hash: &[u8; 32]) -> Result<Option<u32>, Error> {
+        self.store.read(|c| request_owner(c, hash))
+    }
+
     /// The keys of `owner`: the main owner's if none, else the one-time
     /// owner's of that number, kept once derived.
     pub(crate) fn owner_keys(&self, owner: Option<u32>) -> Result<Cow<'_, OwnerKeys>, Error> {
