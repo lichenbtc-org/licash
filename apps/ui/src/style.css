@@ -612,6 +612,20 @@ button.entry:hover .entry-title {
   font-weight: 400;
 }
 
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  color: var(--on-var);
+  font-size: 0.875rem;
+}
+
+.waiting-text {
+  display: flex;
+  flex-direction: column;
+}
+
 .spinner {
   flex: none;
   width: 18px;
@@ -1388,6 +1402,14 @@ textarea:focus {
 
 .step.now .mark {
   border-color: var(--primary);
+}
+
+.step.failed .mark {
+  border-color: var(--error);
+}
+
+.step.failed .entry-title {
+  color: var(--error);
 }
 
 .step-text {
@@ -3623,4 +3645,34 @@ body {
   font-variant-numeric: tabular-nums;
   color: var(--on-var);
   white-space: nowrap;
+}
+
+/* ---- Moving a coin: the two ways, one recommended ---- */
+
+.ways {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.way {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.way-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recommended {
+  color: var(--primary);
+  font-size: 0.75rem;
+  margin-left: 8px;
 }

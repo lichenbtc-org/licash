@@ -12,6 +12,8 @@ import { amountText, host, middle, msatDigits, shortHost, splitFraction } from "
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
 import { isLicashCode, shortCode } from "./send-logic";
+import { ticking } from "./vault-logic";
+import { waitLines } from "./waited-logic";
 import { copySecret } from "./secret-copy";
 import { canShare, shareText } from "./share";
 import type { Failure } from "./types";
@@ -225,14 +227,33 @@ export function Actions(props: { children: ComponentChildren; row?: boolean; inl
   return <div class={`actions${props.row ? " row" : ""}${props.inline ? " inline" : ""}${props.follow ? " follow" : ""}`}>{props.children}</div>;
 }
 
-/** The seconds a wait has lasted, once past a few. */
-export function Waited() {
+/**
+ * What is waited on, in one place (Waited.kt): inline, the seconds it has
+ * lasted, once past a few. Given a `stage` (only one the code knows) or
+ * `leave` (the work goes on without this screen), an area of its own: a
+ * spinner, the stage, the seconds ticking and that the screen may be left.
+ */
+export function Waited(props: { stage?: string | null; leave?: boolean }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const started = Date.now();
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => clearInterval(timer);
   }, []);
+  if (props.stage || props.leave) {
+    return (
+      <div class="waiting" role="status" data-testid="waiting">
+        <span class="spinner" aria-hidden="true" />
+        <div class="waiting-text">
+          {waitLines(props.stage, ticking(seconds), !!props.leave).map((line) => (
+            <span key={line} data-testid={line === ticking(seconds) ? "elapsed" : undefined}>
+              {line}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return seconds >= 3 ? <span class="waited"> {seconds} s</span> : null;
 }
 
@@ -454,7 +475,7 @@ export function Outcome(props: {
 }
 
 /** A step of a timeline: a mark, its title and what it says. */
-export function Step(props: { mark: "done" | "now" | "next"; title: string; detail?: string; last?: boolean; children?: ComponentChildren }) {
+export function Step(props: { mark: "done" | "now" | "next" | "failed"; title: string; detail?: string; last?: boolean; children?: ComponentChildren }) {
   return (
     <div class={`step ${props.mark}${props.last ? " last" : ""}`}>
       <span class="mark" aria-hidden="true">

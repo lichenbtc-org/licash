@@ -747,11 +747,18 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     await e.locator(".scrim").click({ position: { x: 4, y: 4 } });
     await expect(e.getByRole("dialog")).toHaveCount(0);
     // Moved into Licash through the stack's swap provider, a block at a time.
+    // Its button opens the chooser of where and how, else the onchain page lists the coin, whose own sheet does.
+    // Adding the coin to the balance is all this stack offers.
     await e.getByTestId("next-step-go").click();
-    // The coin is moved from its own sheet: Move without protection, then confirmed.
-    await e.getByTestId("coin-row").click();
-    await e.getByTestId("move-in").click();
-    await e.getByTestId("move-in-anyway").click();
+    const chooser = e.getByTestId("move-in-anyway");
+    await expect(chooser.or(e.getByTestId("coin-row"))).toBeVisible();
+    if (!(await chooser.isVisible())) {
+      await e.getByTestId("coin-row").click();
+      await e.getByTestId("move-in").click();
+    }
+    await chooser.click();
+    // The move's own page opens, with its steps.
+    await expect(e.getByTestId("move-steps")).toBeVisible();
     // Home says nothing is left on Bitcoin once the notes are in: the coin no longer waits there.
     await e.getByRole("button", { name: "Home" }).click();
     await expect

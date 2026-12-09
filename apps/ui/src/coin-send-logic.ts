@@ -4,7 +4,7 @@
 
 import { feeOf, sat } from "./format";
 import { noNotesHeld, noPayout, shortAddress } from "./send-logic";
-import type { CoinSendQuote, CoinSent, ContractOffer, ContractQuote, DepositCoin, Failure, NoOffer, SendableCoin } from "./types";
+import type { CoinSendQuote, CoinSent, Failure, SendableCoin } from "./types";
 
 export const COIN_SEND_TITLE = "Send this coin onchain";
 export const COIN_SEND_SAYS = "The whole coin goes to one address, the fee taken from it. Nothing is left over.";
@@ -20,35 +20,6 @@ export const coinWarning = (c: SendableCoin): string | null => (c.fee_coin ? COI
 
 /** The group of the coins that can be sent, on the onchain page. */
 export const COINS_GROUP = "Coins";
-
-// ---- One coin's sheet: what can be done with it ----
-
-export const MOVE_COIN_TITLE = "Move without protection";
-/** Said before a coin moves to the hub with no contract to recover it: the risk, in words. */
-export const MOVE_COIN_SAYS =
-  "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. A contract recovers it onchain instead. The coin moves in whole, never joined with another.";
-export const MOVE_COIN_CHOOSE = "Coin";
-export const moveCoinLabel = (c: SendableCoin): string => `Move ${sat(c.value)}`;
-
-/** The coin moved when none is chosen: the largest (the first of equals). */
-export const largestCoin = (coins: SendableCoin[]): SendableCoin | null => coins.reduce<SendableCoin | null>((best, c) => (!best || c.value > best.value ? c : best), null);
-
-/**
- * What a coin's sheet says of a contract for it: `open` it (the offer is
- * quoted and a contract takes this coin whole), `no-fit` (offered, but none
- * takes this coin whole), `not-offered` with the reason, or nothing: no
- * contracts here, or the fit still being worked out.
- */
-export type CoinContract = { kind: "open"; quote: ContractQuote } | { kind: "no-fit" } | { kind: "not-offered"; why: NoOffer | null } | null;
-
-export function coinContract(vaults: boolean, offer: ContractOffer | null, fits: DepositCoin[] | null, coin: SendableCoin): CoinContract {
-  if (!vaults) return null;
-  if (offer?.type === "quoted") {
-    if (!fits) return null;
-    return fits.some((f) => f.outpoint === coin.coin) ? { kind: "open", quote: offer.quote } : { kind: "no-fit" };
-  }
-  return { kind: "not-offered", why: offer?.why ?? null };
-}
 
 /** A coin's row: its amount, and under it "Arriving" while it is in no block (none is shown then, as the core lists only coins found in one). */
 export const coinRow = (c: SendableCoin): { title: string; sub: string | null } => ({ title: sat(c.value), sub: c.height > 0 ? null : "Arriving" });

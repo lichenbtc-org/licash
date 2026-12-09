@@ -11,7 +11,7 @@ import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./part
 import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo, payoutRangeSaid } from "./send-logic";
 import { OfferSheet } from "./choose";
-import { MoveCoinSheet } from "./coin-sheet";
+import { MoveCoinSheet } from "./move-in";
 import type { Activity, ContractQuote, Hub, PayoutRange, SendableCoin } from "./types";
 
 /**
@@ -121,7 +121,7 @@ export function AddFirst(props: {
   const protectable = props.offered !== null;
   const add = (
     <Button
-      label={protectable ? "Move without protection" : "Move to Licash"}
+      label="Move to Licash"
       kind={protectable ? "quiet" : "primary"}
       onClick={() => setMoving(true)}
       disabled={!coins?.length}

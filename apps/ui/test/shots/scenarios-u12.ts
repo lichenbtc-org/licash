@@ -238,28 +238,30 @@ export const scenariosU12: Record<string, Scenario> = {
     await click(page, "protect-it");
     await page.getByTestId("quote-cap").waitFor();
   }),
-  // Money's Onchain page: its coins; a coin's sheet has the offer, or why none is and where to see what each hub asks.
+  // Money's Onchain page: its coins; a coin's sheet sends it or moves it, and the move's chooser has the offer.
   "choose-onchain-offer": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
   }),
-  "choose-onchain-offer-sheet": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: coinsHeld }, async (page) => {
+  "choose-onchain-offer-sheet": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, contract_quote: quoteOf(), contract_room: "open", sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
     await click(page, "coin-row");
-    await click(page, "offer-protect");
+    await click(page, "move-in");
+    await page.getByTestId("move-way-open").waitFor();
+    await click(page, "move-in-anyway");
     await page.getByTestId("quote-cap").waitFor();
   }),
   "choose-onchain-none": over("vault-next-onchain-busy", { sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
     await click(page, "coin-row");
-    await page.getByTestId("not-offered").waitFor();
+    await page.getByTestId("coin-sheet").waitFor();
   }),
-  // A coin no contract takes whole: told so on its sheet, which still sends or moves it.
+  // A coin no contract takes whole: its sheet still sends or moves it.
   "choose-onchain-no-fit": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: [...coinsHeld, { coin: "cd".repeat(32) + ":1", value: 1_000, height: 100, fee_coin: false }] }, async (page) => {
     await toOnchain(page);
     await page.getByTestId("coin-row").last().click();
-    await page.getByTestId("not-offered").waitFor();
+    await page.getByTestId("coin-sheet").waitFor();
   }),
-  // Moving a coin without protection: the risk said, the coin named on the button, the fee coin warned about.
+  // Moving a coin to Licash: the coin named on the button, the fee coin warned about.
   "choose-onchain-move": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: [{ ...coinsHeld[0]!, fee_coin: true }] }, async (page) => {
     await toOnchain(page);
     await click(page, "coin-row");

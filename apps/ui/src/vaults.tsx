@@ -13,7 +13,9 @@ import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
 import type { IconName } from "./icons";
 import { digits, host, msat, msatGroup, sat, share, shortHost } from "./format";
-import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { MoveCoinSheet } from "./move-in";
+import { keyOf } from "./everyday";
+import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar, Waited } from "./parts";
 import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
@@ -104,6 +106,7 @@ import type {
   Notes,
   PaidContractQuote,
   Recovery,
+  SendableCoin,
 } from "./types";
 
 const VAULT_MEANS = "A contract locks bitcoin onchain beside yours at a hub. If the hub ever stops, the app claims what you hold there from it, up to what the contract covers.";
@@ -203,6 +206,9 @@ export function VaultStepCard(props: { next: Next }) {
   const [offering, setOffering] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // The coins to move in, as the card's button asks: the chooser of where and how (Home.kt `MoveCoinSheet`).
+  const coins = useAnswer<SendableCoin[]>("sendable_coins");
+  const [moving, setMoving] = useState(false);
   const words = stepWords(props.next);
   // The birthday written down: the wallet forgets it was to be asked, and Home asks its answers again.
   const noted = async () => {
@@ -230,7 +236,8 @@ export function VaultStepCard(props: { next: Next }) {
   const go = () => {
     const n = props.next;
     if (n.type === "fund") router.push({ page: "vaults", sub: "fund" });
-    else if (n.type === "onchain") router.push({ page: "money", sub: "onchain" });
+    // Its coin to move, here; else its page lists what is onchain.
+    else if (n.type === "onchain") (coins?.length ? setMoving(true) : router.push({ page: "money", sub: "onchain" }));
     else if (n.type === "confirm") setOffering(true);
     else if (n.type === "backup") setBackingUp(true);
     else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
@@ -243,6 +250,16 @@ export function VaultStepCard(props: { next: Next }) {
       </StepCard>
       {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}
       {backingUp ? <Phrase close={() => setBackingUp(false)} /> : null}
+      {moving && coins?.length ? (
+        <MoveCoinSheet
+          coins={coins}
+          close={() => setMoving(false)}
+          moved={(activity) => {
+            setMoving(false);
+            router.push({ page: "details", sub: keyOf(activity) });
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -626,6 +643,8 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
   const router = useRouter();
   const holdings = useAnswer<Holding[]>("holdings");
   const { failure, run } = useAction();
+  // The close goes on without this sheet (the call is the core's), so it may be left (Protect.kt `EndSheet`).
+  const [closing, setClosing] = useState(false);
   const held = Math.floor(((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000));
   const claimed = Math.min(held, c.cap);
   const ends = cover(c, props.height, props.secs).ends;
@@ -643,10 +662,16 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
         label="Close and receive"
         disabled={notesPending(c)}
         onClick={async () => {
-          if ((await run(() => core.call("close_contract", { id: c.id }))) !== undefined) props.close();
+          setClosing(true);
+          try {
+            if ((await run(() => core.call("close_contract", { id: c.id }))) !== undefined) props.close();
+          } finally {
+            setClosing(false);
+          }
         }}
         testid="end-close"
       />
+      {closing ? <Waited leave /> : null}
       <p class="hint">{CLOSE_WHEN}</p>
       {held > 0 ? (
         <>
@@ -677,6 +702,7 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
   const [fees, setFees] = useState<{ read: boolean; fees: ForceCloseFees | null }>({ read: false, fees: null });
   const [trial, setTrial] = useState<DisputeTrial>({ dispute: false, overclaim: false, contest_anyway: false });
   const [started, setStarted] = useState(false);
+  const [forcing, setForcing] = useState(false);
   const { failure, run } = useAction();
   if (!started) {
     setStarted(true);
@@ -709,11 +735,17 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
         label="Force close"
         kind="danger"
         onClick={async () => {
-          const done = await run(() => core.call("force_close_contract", { id: c.id, trial: trying ? trial : { dispute: false, overclaim: false, contest_anyway: false } }));
-          if (done !== undefined) props.close();
+          setForcing(true);
+          try {
+            const done = await run(() => core.call("force_close_contract", { id: c.id, trial: trying ? trial : { dispute: false, overclaim: false, contest_anyway: false } }));
+            if (done !== undefined) props.close();
+          } finally {
+            setForcing(false);
+          }
         }}
         testid="force-close-confirm"
       />
+      {forcing ? <Waited leave /> : null}
       <Button label="Not now" kind="quiet" onClick={props.close} />
     </Sheet>
   );

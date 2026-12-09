@@ -11,20 +11,27 @@ import {
   COIN_SEND_SAYS,
   COIN_SEND_TITLE,
   COIN_SENDING_SAYS,
-  MOVE_COIN_CHOOSE,
-  MOVE_COIN_SAYS,
-  MOVE_COIN_TITLE,
-  coinContract,
-  largestCoin,
-  moveCoinLabel,
   coinQuoteRows,
   coinRow,
   coinWarning,
   coinSentOutcome,
   coinsInstead,
 } from "../src/coin-send-logic";
+import {
+  MOVE_COIN_CHOOSE,
+  MOVE_COIN_SAYS,
+  MOVE_COIN_TITLE,
+  MOVE_HUB_CHOOSE,
+  MOVE_SETTING_UP,
+  canOpenWith,
+  defaultMoveHub,
+  largestCoin,
+  moveAdvice,
+  moveCoinLabel,
+  moveHubs,
+} from "../src/move-in-logic";
 import { noNotesHeld } from "../src/send-logic";
-import type { CoinSendQuote, ContractOffer, Failure, SendableCoin } from "../src/types";
+import type { CoinSendQuote, ContractQuote, Failure, Hub, SendableCoin } from "../src/types";
 
 const coin: SendableCoin = { coin: `${"ab".repeat(32)}:1`, value: 123_456, height: 800_000, fee_coin: false };
 const quote: CoinSendQuote = { to: "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry", pays: 120_000, fee: 3_456, fee_rate: 12.5 };
@@ -47,30 +54,53 @@ describe("the coin held back for a forced close's fees", () => {
   });
 });
 
-describe("a coin's sheet says of a contract for it", () => {
-  const quoted = { type: "quoted", quote: { hub: "https://hub.example", coins: [] } } as unknown as ContractOffer;
+describe("a contract opens with a coin", () => {
+  const hub = (url: string, over: Partial<Hub> = {}): Hub =>
+    ({ url, deposits: null, contracts: null, fee_base_msat: 0, fee_ppm: 0, fee_output_msat: 0, silent: false, mailbox: false, lock_fee: { base_msat: 0, ppm: 0 }, refund_fee: { base_msat: 0, ppm: 0 }, deposit_fee: null, ...over }) as Hub;
+  const opens = hub("https://hub.example", { contracts: { cap: 4096 } as never });
+  const quote = { hub: "https://hub.example" } as ContractQuote;
   const fits = [{ outpoint: coin.coin, value: coin.value }];
-  test("open one where the offer is quoted and a contract takes this coin whole", () => {
-    expect(coinContract(true, quoted, fits, coin)).toEqual({ kind: "open", quote: (quoted as { quote: unknown }).quote as never });
+  test("only where the hub has room and its quote takes this coin whole", () => {
+    expect(canOpenWith(opens, "open", quote, fits, coin)).toBe(true);
+    expect(canOpenWith(opens, "open", quote, [{ outpoint: "other:0", value: 1 }], coin)).toBe(false);
+    expect(canOpenWith(opens, "open", quote, [], coin)).toBe(false);
   });
-  test("that none takes this coin whole where the offer is quoted for another", () => {
-    expect(coinContract(true, quoted, [{ outpoint: "other:0", value: 1 }], coin)).toEqual({ kind: "no-fit" });
-    expect(coinContract(true, quoted, [], coin)).toEqual({ kind: "no-fit" });
+  test("not before the quote or the room is read", () => {
+    expect(canOpenWith(opens, "open", null, fits, coin)).toBe(false);
+    expect(canOpenWith(opens, "open", quote, null, coin)).toBe(false);
+    expect(canOpenWith(opens, null, quote, fits, coin)).toBe(false);
   });
-  test("nothing while it is worked out which coins fit", () => {
-    expect(coinContract(true, quoted, null, coin)).toBeNull();
+  test("not at a hub that opens none, or says it is full or cannot fund", () => {
+    expect(canOpenWith(hub("https://a.example"), "open", quote, fits, coin)).toBe(false);
+    expect(canOpenWith(opens, "full", quote, fits, coin)).toBe(false);
+    expect(canOpenWith(opens, "unfunded", quote, fits, coin)).toBe(false);
   });
-  test("why none is offered, the reason or none known", () => {
-    expect(coinContract(true, { type: "not_offered", why: { type: "too_little" } }, null, coin)).toEqual({ kind: "not-offered", why: { type: "too_little" } });
-    expect(coinContract(true, null, null, coin)).toEqual({ kind: "not-offered", why: null });
+  test("a coin moves to hubs that take deposits or open contracts", () => {
+    const a = hub("https://a.example", { deposits: { min: 1, max: 4000 } });
+    expect(moveHubs([a, hub("https://c.example"), opens])).toEqual([a, opens]);
+    // None says so: all, a swap provider may take it for one that does not.
+    expect(moveHubs([hub("https://c.example")])).toEqual([hub("https://c.example")]);
   });
-  test("nothing where there are no contracts", () => {
-    expect(coinContract(false, quoted, fits, coin)).toBeNull();
-    expect(coinContract(false, null, null, coin)).toBeNull();
+  test("the hub to start at is one with room, else the one taking deposits, else the first", () => {
+    const a = hub("https://a.example", { contracts: { cap: 1 } as never });
+    const b = hub("https://b.example", { deposits: { min: 1, max: 4000 }, contracts: { cap: 1 } as never });
+    const c = hub("https://c.example", { deposits: { min: 1, max: 4000 } });
+    expect(defaultMoveHub([a, b, c], { [c.url]: 5000 }, 5000)).toBe(c);
+    expect(defaultMoveHub([a, b, c], { [a.url]: 9000, [c.url]: 9000 }, 5000)).toBe(a);
+    expect(defaultMoveHub([a, b, c], { [a.url]: 4999 }, 5000)).toBe(b);
+    expect(defaultMoveHub([a], {}, 5000)).toBe(a);
+    expect(defaultMoveHub([], {}, 5000)).toBeNull();
+  });
+  test("adding is recommended when the contracts have room, else a contract when one opens", () => {
+    expect(moveAdvice(true, true, true)).toEqual({ way: "add", why: "Your contract covers it" });
+    expect(moveAdvice(true, false, true)).toEqual({ way: "add", why: "Your contract covers it" });
+    expect(moveAdvice(false, true, true)).toEqual({ way: "open", why: "Your contracts would not cover it" });
+    expect(moveAdvice(false, true, false)).toEqual({ way: "open", why: "No contract covers it yet" });
+    expect(moveAdvice(false, false, true)).toEqual({ way: "add", why: null });
   });
 });
 
-describe("moving a coin without protection", () => {
+describe("moving a coin to Licash", () => {
   const coins: SendableCoin[] = [
     { ...coin, coin: "a:0", value: 10_000 },
     { ...coin, coin: "b:0", value: 90_000 },
@@ -80,11 +110,10 @@ describe("moving a coin without protection", () => {
     expect(largestCoin(coins)!.coin).toBe("b:0");
     expect(largestCoin([])).toBeNull();
   });
-  test("its button names the coin, and the risk is said in words, whole coin never joined", () => {
+  test("its button names the coin, and the sheet says one short line", () => {
     expect(moveCoinLabel(coins[1]!)).toBe("Move 90,000 sat");
-    expect(MOVE_COIN_SAYS).toContain("it is lost");
-    expect(MOVE_COIN_SAYS).toContain("moves in whole, never joined with another");
-    expect(MOVE_COIN_SAYS).not.toContain("largest");
+    expect(MOVE_COIN_SAYS).toBe("Move it to Licash to use it there.");
+    expect(MOVE_COIN_TITLE).toBe("Move to Licash");
   });
   test("the fee coin is warned about as it is when sent", () => {
     expect(coinWarning({ ...coins[0]!, fee_coin: true })).toBe(COIN_FEE_COIN_SAYS);
@@ -96,7 +125,9 @@ describe("Money's onchain page leaves what is done with a coin to the coin", () 
     const page = await Bun.file("src/money.tsx").text();
     const sheet = await Bun.file("src/coin-sheet.tsx").text();
     for (const id of ["offer-protect", "move-in", "move-in-anyway", "not-offered", "protect-at"]) expect(page).not.toContain(`"${id}"`);
-    for (const id of ["offer-protect", "coin-send", "move-in", "move-in-anyway", "not-offered", "protect-at"]) expect(sheet).toContain(`testid="${id}"`);
+    for (const id of ["coin-send", "move-in"]) expect(sheet).toContain(`testid="${id}"`);
+    // The contract, the hub and the way are chosen in the move's chooser, not on the coin's sheet.
+    for (const id of ["offer-protect", "protect-at"]) expect(sheet).not.toContain(`"${id}"`);
     expect(page).toContain("<CoinSheet");
   });
   test("a contract opened from a coin is not declined, only closed", async () => {
@@ -168,12 +199,21 @@ describe("the words are Android's", () => {
     ["COINS_INSTEAD_ACTION", COINS_INSTEAD_ACTION],
     ["SEE_COINS", SEE_COINS],
     ["COIN_FEE_COIN_SAYS", COIN_FEE_COIN_SAYS],
-    ["MOVE_COIN_TITLE", MOVE_COIN_TITLE],
-    ["MOVE_COIN_SAYS", MOVE_COIN_SAYS],
-    ["MOVE_COIN_CHOOSE", MOVE_COIN_CHOOSE],
   ] as const) {
     test(name, async () => expect(flat(await androidWords("CoinSend.kt", name))).toBe(flat(view)));
   }
+  for (const [name, view] of [
+    ["MOVE_COIN_TITLE", MOVE_COIN_TITLE],
+    ["MOVE_COIN_SAYS", MOVE_COIN_SAYS],
+    ["MOVE_COIN_CHOOSE", MOVE_COIN_CHOOSE],
+    ["MOVE_HUB_CHOOSE", MOVE_HUB_CHOOSE],
+  ] as const) {
+    test(name, async () => expect(flat(await androidWords("MoveIn.kt", name))).toBe(flat(view)));
+  }
+  test("what a move waits on is said as the engine says it", async () => {
+    const engine = await Bun.file(`${ANDROID}/../Engine.kt`).text();
+    expect(engine).toContain(`MOVE_SETTING_UP = "${MOVE_SETTING_UP}"`);
+  });
   test("the Money page's line on adding", async () => {
     const view = flat(await Bun.file("src/money.tsx").text());
     expect(view).toContain(flat(`const ADD_ONCHAIN = "${await androidWords("Money.kt", "ADD_ONCHAIN")}"`));
@@ -184,10 +224,10 @@ describe("the page of a payment that finds too little to pay with says the same 
   test("its buttons and the way to the coins", async () => {
     const kotlin = await Bun.file(`${ANDROID}/Send.kt`).text();
     const view = await Bun.file("src/send-short.tsx").text();
-    for (const label of ["Move to Licash", "Move without protection"]) {
-      expect(kotlin).toContain(`"${label}"`);
-      expect(view).toContain(`"${label}"`);
-    }
+    expect(kotlin).toContain('"Move to Licash"');
+    expect(view).toContain('"Move to Licash"');
+    expect(kotlin).not.toContain("Move without protection");
+    expect(view).not.toContain("Move without protection");
     // The coins button beside them, tagged the same.
     expect(kotlin).toContain('testTag("see-coins")');
     expect(view).toContain('testid="see-coins"');
@@ -198,13 +238,30 @@ describe("a coin's sheet says the same on both", () => {
   test("its buttons and tags", async () => {
     const kotlin = await Bun.file(`${ANDROID}/CoinSend.kt`).text();
     const view = await Bun.file("src/coin-sheet.tsx").text();
-    for (const label of ["Open a contract with it", "Send onchain", "Protect at", "Couldn't move it"]) {
+    for (const label of ["Send onchain", "Move to Licash"]) {
       expect(view).toContain(`"${label}"`);
+      expect(kotlin).toContain(`"${label}"`);
     }
-    for (const label of ["Open a contract with it", "Send onchain", "Protect at"]) expect(kotlin).toContain(`"${label}"`);
-    for (const id of ["coin-sheet", "move-coin", "move-coin-choice", "move-coin-fee-coin", "move-in-anyway", "offer-protect", "coin-send", "move-in", "not-offered", "protect-at"]) {
+    for (const id of ["coin-sheet", "coin-send", "move-in"]) {
       expect(kotlin.includes(`testTag("${id}")`) || kotlin.includes(`tag = "${id}"`)).toBe(true);
       expect(view).toContain(`testid="${id}"`);
+    }
+  });
+  test("the chooser's labels and tags", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/MoveIn.kt`).text();
+    const view = await Bun.file("src/move-in.tsx").text();
+    const logic = await Bun.file("src/move-in-logic.ts").text();
+    for (const label of ["Add to balance", "Open a contract", "Recommended", "Couldn't move it"]) {
+      if (label !== "Couldn't move it") expect(kotlin).toContain(`"${label}"`);
+      expect(view + logic).toContain(label);
+    }
+    for (const id of ["move-coin", "move-coin-choice", "move-coin-fee-coin", "move-hub-choice", "move-in-anyway"]) {
+      expect(kotlin).toContain(`testTag("${id}")`);
+      expect(view.includes(`data-testid="${id}"`) || view.includes(`testid="${id}"`)).toBe(true);
+    }
+    for (const reason of ["Your contract covers it", "Your contracts would not cover it", "No contract covers it yet"]) {
+      expect(kotlin).toContain(`"${reason}"`);
+      expect(logic).toContain(`"${reason}"`);
     }
   });
 });

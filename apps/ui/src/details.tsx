@@ -78,6 +78,56 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
   }
 }
 
+/** A step of a coin moving to Licash, as the timeline draws it (Details.kt `MoveStep`). */
+export interface MoveStep {
+  mark: "done" | "now" | "next" | "failed";
+  title: string;
+  detail: string | null;
+}
+
+/**
+ * The steps of bitcoin moving into the balance, from what the wallet knows of it: its coin's
+ * transaction seen, confirmed as many blocks as the hub or provider waits for, then added.
+ * Failed: the last step says so, told given back if its coin was returned onchain (Details.kt `moveSteps`).
+ */
+export function moveSteps(state: Activity["state"], move: Extract<Details, { type: "moved" }>): MoveStep[] {
+  const failed = state === "failed";
+  const done = state === "done";
+  const paid = move.payment;
+  const depth = move.depth;
+  const seen = paid?.confirmations ?? 0;
+  const confirmed = done || (!!paid && seen >= (depth ?? 1));
+  return [
+    {
+      mark: paid || done ? "done" : failed ? "failed" : "now",
+      title: paid || done ? "Coin sent" : "Sending the coin",
+      detail: !paid && !done && !failed ? "Waiting for its transaction" : null,
+    },
+    {
+      mark: confirmed ? "done" : failed || !paid ? "next" : "now",
+      title: "Confirmed",
+      detail: !confirmed && paid && !failed && depth !== null ? `${seen} of ${depth}` : null,
+    },
+    {
+      mark: done ? "done" : failed ? "failed" : !confirmed ? "next" : "now",
+      title: done ? "Added to your balance" : failed ? (move.refund ? "Given back onchain" : "Not added") : "Adding to your balance",
+      detail: null,
+    },
+  ];
+}
+
+/** Bitcoin moving to Licash, step by step: the same timeline as a cash-out's. */
+function MoveTimeline(props: { activity: Activity; move: Extract<Details, { type: "moved" }> }) {
+  const steps = moveSteps(props.activity.state, props.move);
+  return (
+    <div class="timeline" data-testid="move-steps">
+      {steps.map((step, i) => (
+        <Step key={step.title} mark={step.mark} title={step.title} detail={step.detail ?? undefined} last={i === steps.length - 1} />
+      ))}
+    </div>
+  );
+}
+
 /** What a payout under way needs of its owner, if anything: the app open before its time runs out. */
 export function needsOf(a: Activity, p: PayoutSteps, advanced: boolean, secs = 600): string | null {
   const by = p.claim_by;
@@ -175,6 +225,7 @@ export function DetailsPage() {
       </p>
       {needs ? <p class="needs" data-testid="needs">{needs}</p> : null}
       {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
+      {details?.type === "moved" ? <MoveTimeline activity={activity} move={details} /> : null}
       <Group>
         <Summary activity={activity} details={details} contract={contract} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} sentIn={sentIn} sentLink={sentLink} />
       </Group>
