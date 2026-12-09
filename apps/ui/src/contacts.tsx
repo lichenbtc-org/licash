@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { keyOf } from "./everyday";
+import { keyOf, signOf } from "./everyday";
 import { Icon } from "./icons";
 import { Button, Copy, Entry, Field, Group, Problem, Sheet, Say, TopBar } from "./parts";
 import { useRouter } from "./router";
@@ -94,17 +94,60 @@ export function SaveContact(props: { code: string; payer?: boolean; saved?: () =
   );
 }
 
-/** The contacts to pay, by name: a tap picks one; none, nothing. */
+/** How many contacts show before the rest are behind "All contacts" (Contacts.kt `INLINE_CONTACTS`). */
+const INLINE_CONTACTS = 3;
+
+/**
+ * The `limit` contacts to show first: those paid most recently, as the history
+ * says (`names` are its lines' contacts, by line, newest first), then the rest
+ * in the order the wallet gives them (Contacts.kt `recentContacts`).
+ */
+export function recentContacts(contacts: Contact[], history: Activity[], names: Record<string, string>, limit = INLINE_CONTACTS): Contact[] {
+  const byName = new Map(contacts.map((c) => [c.name, c]));
+  const paid = history.filter((a) => signOf(a.kind) === "−").map((a) => names[keyOf(a)]);
+  const recent = [...new Set(paid)].flatMap((n) => (n && byName.has(n) ? [byName.get(n)!] : []));
+  return [...new Set([...recent, ...contacts])].slice(0, limit);
+}
+
+/** The contacts with `query` in their name, whatever its case: all while it is blank (Contacts.kt `matching`). */
+export const matching = (all: Contact[], query: string): Contact[] => all.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
+
+/** The contacts to pay, by name: the last paid first, the rest behind "All contacts", which searches them; a tap picks one; none, nothing. */
 export function ContactPicker(props: { pick: (c: Contact) => void }) {
   const core = useCore();
   const contacts = useAnswer<Contact[]>("contacts");
+  const history = useAnswer<Activity[]>("history");
+  const names = useContactNames(history);
+  const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
   if (!core.caps.contacts || !contacts?.length) return null;
+  const recent = recentContacts(contacts, history ?? [], names);
+  const row = (c: Contact, pick: () => void) => <Entry key={c.name} title={c.name} icon="person" onClick={pick} testid={`contact ${c.name}`} />;
+  const close = () => {
+    setAll(false);
+    setQuery("");
+  };
   return (
-    <Group title="Contacts">
-      {contacts.map((c) => (
-        <Entry key={c.name} title={c.name} icon="person" onClick={() => props.pick(c)} testid={`contact ${c.name}`} />
-      ))}
-    </Group>
+    <>
+      <Group title="Contacts">
+        {recent.map((c) => row(c, () => props.pick(c)))}
+        {contacts.length > recent.length ? <Entry title="All contacts" onClick={() => setAll(true)} testid="all-contacts" /> : null}
+      </Group>
+      {all ? (
+        <Sheet title="Contacts" close={close}>
+          <Field label="Search">
+            <input value={query} onInput={(e) => setQuery(e.currentTarget.value)} autoComplete="off" data-testid="contact-search" />
+          </Field>
+          {matching(contacts, query).map((c) =>
+            row(c, () => {
+              close();
+              props.pick(c);
+            }),
+          )}
+          {!matching(contacts, query).length ? <p class="quiet center">No one by that name</p> : null}
+        </Sheet>
+      ) : null}
+    </>
   );
 }
 

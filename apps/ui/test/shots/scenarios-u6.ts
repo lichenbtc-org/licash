@@ -75,10 +75,9 @@ const waiting = { id: "b2", made: true, hub: HUB, amount_msat: 25_000_000, state
 export const scenariosU6: Record<string, Scenario> = {
   "send-bearer-take": over("details-sent", () => ({ scanned: bearer }), paste("LICASH-BEARER-TEXT", (p) => p.getByTestId("send-bearer").waitFor())),
   "bearer-list": over("details-sent", () => ({ bearers: [waiting, { ...waiting, id: "b3", made: false, state: "received", text: null, created_at: waiting.created_at - 86400 }], check_bearers: [], bearer_frames: ["LICASH-BEARER-TEXT"], bearer_frame_ms: 200 }), async (p) => {
-    await toSend(p);
-    await p.getByTestId("mode-bearer").click();
-    await p.getByTestId("more-bearers").click();
-    await p.getByTestId("bearers-page").waitFor();
+    await p.getByTestId("to-activity").first().click();
+    await p.getByTestId("filter-pending").click();
+    await p.getByTestId("activity-page").waitFor();
   }),
   "send-paste-file": over("details-sent", () => ({}), toSend),
   "send-address-amount": over("details-sent", () => ({ scanned: quote }), paste(ADDRESS, (p) => p.getByTestId("send-address").waitFor())),

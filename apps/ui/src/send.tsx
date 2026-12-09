@@ -4,7 +4,7 @@
 // payment pasted is taken.
 
 import { useEffect, useState } from "preact/hooks";
-import { BearerTake, SendBearer } from "./bearer";
+import { BearerTake, MakeBearer } from "./bearer";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
@@ -24,9 +24,9 @@ import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import {
   ADDING,
+  ADDRESS_OR_INVOICE,
   BEARER_NOTE,
   FINISHES_BY_ITSELF,
-  TO_SOMEONE,
   addable,
   arrives,
   explain,
@@ -96,6 +96,7 @@ export function Send() {
   const [advanced] = useAdvanced();
   const intent = sendIntent(router.route.sub);
   const cashOut = intent.cashOut ?? null;
+  const bearerOnly = intent.bearerOnly ?? false;
   const secs = blockSeconds(state?.network ?? null);
   const hubs = useAnswer<Hub[]>("hubs");
   const back = () => router.pop();
@@ -217,6 +218,8 @@ export function Send() {
       if (cashOut && scanned.type !== "bitcoin") {
         return fail({ kind: "invalid", message: "To cash out, scan or paste an onchain address." }, "Not an onchain address");
       }
+      // Taking a bearer note: nothing else is read.
+      if (bearerOnly && scanned.type !== "bearer") return fail({ kind: "invalid", message: "This is not a bearer note." }, "Not a bearer note");
       switch (scanned.type) {
         case "visit":
           // Their hub is not one of this wallet's: asked first.
@@ -319,7 +322,7 @@ export function Send() {
 
   // An image pasted into the field or dropped on it: its code read; null, something else dropped.
   const [scanning, setScanning] = useState(false);
-  // The first step's other mode: bearer notes, in place of paying someone (Send.kt `bearerMode`).
+  // The first step's other mode: a bearer note made, in place of paying (Send.kt `bearerMode`).
   const [bearerMode, setBearerMode] = useState(false);
   const image = useImageTarget(async (file) => {
     setFailure(null);
@@ -336,7 +339,7 @@ export function Send() {
     core.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
   }, [code]);
 
-  const header = <TopBar title={cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
+  const header = <TopBar title={bearerOnly ? "Take a bearer note" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
   const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
   const several = (hubs?.length ?? 0) > 1;
   // Whom a code pays: a contact's name, else the code shortened.
@@ -346,12 +349,12 @@ export function Send() {
     case "paste": {
       // Money in text, for whoever has it, is a mode of its own: not what most come for.
       const modes =
-        cashOut || intent.own ? null : (
+        cashOut || intent.own || bearerOnly ? null : (
           <Segmented
             name="mode"
             label="Send to"
             options={[
-              { value: "someone", label: TO_SOMEONE, testid: "mode-someone" },
+              { value: "someone", label: ADDRESS_OR_INVOICE, testid: "mode-someone" },
               { value: "bearer", label: BEARER_NOTE, testid: "mode-bearer" },
             ]}
             chosen={bearerMode ? "bearer" : "someone"}
@@ -359,13 +362,8 @@ export function Send() {
           />
         );
       if (modes && bearerMode) {
-        return (
-          <main class="page" data-testid="send">
-            {header}
-            {modes}
-            <SendBearer />
-          </main>
-        );
+        // Straight to an amount; past notes are in Activity.
+        return <MakeBearer header={header} modes={modes} done={back} />;
       }
       return (
         <main class="page" data-testid="send">
@@ -386,12 +384,12 @@ export function Send() {
               />
             </Actions>
           ) : null}
-          <Field label={cashOut ? "Or an address to pay" : "Pay to"}>
+          <Field label={bearerOnly ? "Bearer note" : cashOut ? "Or an address to pay" : "Address or invoice"}>
             <textarea
               rows={4}
               value={text}
               onInput={(e) => setText(e.currentTarget.value)}
-              placeholder={cashOut ? "A Bitcoin address" : "A Licash or Bitcoin address, a Lightning invoice or address"}
+              placeholder={bearerOnly ? "A bearer note" : cashOut ? "A Bitcoin address" : "A Licash or Bitcoin address, a Lightning invoice or address"}
               spellcheck={false}
               autoComplete="off"
               data-testid="pay-to"
@@ -406,7 +404,7 @@ export function Send() {
             {typeof navigator !== "undefined" && navigator.clipboard?.readText ? (
               <Button label="Paste" kind="quiet" onClick={() => void navigator.clipboard.readText().then((t) => t.trim() && setText(t.trim()), () => {})} testid="paste" />
             ) : null}
-            {cashOut ? null : (
+            {cashOut || bearerOnly ? null : (
               <PickFile
                 label="Open a payment file"
                 testid="open-file"
@@ -417,7 +415,7 @@ export function Send() {
               />
             )}
           </Actions>
-          {cashOut ? null : <ContactPicker pick={(c) => setText(c.code)} />}
+          {cashOut || bearerOnly ? null : <ContactPicker pick={(c) => setText(c.code)} />}
           {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} continuous={!cashOut} /> : null}
         </main>
       );

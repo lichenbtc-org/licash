@@ -9,7 +9,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 
-export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts" | "vaults" | "bearer";
+export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts" | "vaults";
 
 export interface Route {
   page: Page;
@@ -17,7 +17,7 @@ export interface Route {
    * The sub-page of `page`, if it has them: `settings` / `hubs`; for
    * `details`, the line of the history, `kind:id`; for `money`, `onchain`;
    * for `vaults`, `fund` (the guide to a first vault) or `protect` (open one);
-   * for `receive`, `onchain` (opens on Onchain); for `bearer`, none (the list of bearer notes) or `make` (make one).
+   * for `receive`, `onchain` (opens on Onchain);
    */
   sub?: string;
 }
@@ -28,8 +28,6 @@ export interface Route {
  */
 export function parentOf(route: Route): Route | null {
   if (route.page === "details" || route.page === "stats") return { page: "activity" };
-  // Bearer notes are Send's more: up from them is Send, and from making one, the list of them.
-  if (route.page === "bearer") return route.sub ? { page: "bearer" } : { page: "send" };
   if (route.sub) return { page: route.page };
   return route.page === "home" ? null : { page: "home" };
 }

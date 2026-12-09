@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { breakdown, feeParts, highFee, invoiceFee, payoutFee, relativeFee, usualFeeMsat } from "../src/fees";
-import { BEARER_NOTE, FIXED_PART, TO_SOMEONE, arrives, bitcoinLink, btc, explorerAddressLink, explorerLink, sendIntent, sendSub, isLicashCode, shortAddress, shortCode, takes, takesWords } from "../src/send-logic";
+import { BEARER_NOTE, FIXED_PART, ADDRESS_OR_INVOICE, arrives, bitcoinLink, btc, explorerAddressLink, explorerLink, sendIntent, sendSub, isLicashCode, shortAddress, shortCode, takes, takesWords } from "../src/send-logic";
 import { invoiceQuote, payout } from "./fixtures";
 import type { LnurlPay } from "../src/types";
 
@@ -96,8 +96,8 @@ describe("words and links", () => {
     expect(shortCode(mine.slice(1))).toBe("licash1…k3x9mw…qpzry9");
   });
 
-  test("the first step has a mode for paying someone and one for bearer notes (Send.kt TO_SOMEONE, BEARER_NOTE)", () => {
-    expect([TO_SOMEONE, BEARER_NOTE]).toEqual(["To someone", "Bearer note"]);
+  test("the first step has a mode for an address or invoice and one for bearer notes (Send.kt ADDRESS_OR_INVOICE, BEARER_NOTE)", () => {
+    expect([ADDRESS_OR_INVOICE, BEARER_NOTE]).toEqual(["Address or invoice", "Bearer note"]);
   });
 
   test("a bitcoin address or a short text keeps its two ends", () => {

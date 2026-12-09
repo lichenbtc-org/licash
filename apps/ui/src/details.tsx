@@ -8,6 +8,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { titleOf, optimizationCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
+import { ShowBearer } from "./bearer";
 import { keyOf, paidOut, signOf } from "./everyday";
 import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export";
 import { ExplorerLink } from "./explorer";
@@ -228,7 +229,6 @@ export function DetailsPage() {
 /** What it cost, where it went or came from, and when: its amount is above. */
 function Summary(props: { activity: Activity; details: Details | null; contract?: Contract | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null; sentIn?: { open: (() => void) | null } | null; sentLink?: string | null }) {
   const { activity: a, details: d, advanced } = props;
-  const router = useRouter();
   const failed = a.state === "failed";
   const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) =>
     failed ? null : (
@@ -344,7 +344,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
             <>
               {costs()}
               {d?.type === "notes" ? hub("From", d.hub) : null}
-              {a.kind === "bearer" ? <Entry title="Bearer notes" sub="Where each one stands, and taking one back" onClick={() => router.push({ page: "bearer" })} testid="bearers-open" /> : null}
+              {a.kind === "bearer" && a.state === "pending" ? <ShowBearer id={a.detail} /> : null}
             </>
           );
         } else {

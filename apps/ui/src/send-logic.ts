@@ -16,6 +16,8 @@ export interface SendIntent {
   link?: string;
   /** This wallet's own address `link` pays, said so. */
   own?: string;
+  /** Only a bearer note to take, scanned or pasted: no paying, no making. */
+  bearerOnly?: boolean;
 }
 
 const SEND = "send:";
@@ -27,6 +29,7 @@ export function sendSub(intent: SendIntent): string | undefined {
   if (intent.amount !== undefined) params.set("amount", String(intent.amount));
   if (intent.link) params.set("link", intent.link);
   if (intent.own) params.set("own", intent.own);
+  if (intent.bearerOnly) params.set("take", "bearer");
   return params.size ? SEND + params.toString() : undefined;
 }
 
@@ -40,6 +43,7 @@ export function sendIntent(sub: string | undefined): SendIntent {
     amount: params.has("amount") && Number.isInteger(amount) && amount > 0 ? amount : undefined,
     link: params.get("link") ?? undefined,
     own: params.get("own") ?? undefined,
+    bearerOnly: params.get("take") === "bearer" || undefined,
   };
 }
 
@@ -58,8 +62,8 @@ export const FIXED_PART = 1_000;
 /** A long address, its ends shown. */
 export const shortAddress = (address: string): string => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
 
-/** The modes of Send's first step: paying someone, by scan, paste or contact, and bearer notes, made or looked up (Send.kt `TO_SOMEONE`, `BEARER_NOTE`). */
-export const TO_SOMEONE = "To someone";
+/** The modes of Send's first step: an address or invoice, scanned, pasted, typed or picked from the contacts, and a bearer note made (Send.kt `ADDRESS_OR_INVOICE`, `BEARER_NOTE`). */
+export const ADDRESS_OR_INVOICE = "Address or invoice";
 export const BEARER_NOTE = "Bearer note";
 
 /**

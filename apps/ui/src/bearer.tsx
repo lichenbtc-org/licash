@@ -1,8 +1,8 @@
 // Bearer notes: money kept in a text or a QR code, which whoever has it can
-// take. A secondary way to send and receive, under Send's More: made here
+// take. A secondary way to send and receive: made in Send's bearer note mode
 // (an amount, its fee, the risk said, then the code, animated when it is too
-// long for one frame), listed with where each stands, taken back while it
-// waits, and taken when scanned or pasted. Nothing is taken back by itself,
+// long for one frame), shown and taken back from Activity while waiting, and
+// taken when scanned or pasted. Nothing is taken back by itself,
 // and a note never expires.
 
 import type { ComponentChildren } from "preact";
@@ -11,10 +11,9 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
-import { msat, msatOf, shortHost, ago } from "./format";
-import { Icon } from "./icons";
-import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Outcome, Problem, Qr, Sheet, TopBar } from "./parts";
-import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, isWaiting, newestFirst, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { msat, msatOf, shortHost } from "./format";
+import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet } from "./parts";
+import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { useRouter } from "./router";
 import { explain } from "./send-logic";
 import type { Activity, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
@@ -70,40 +69,26 @@ function BearerNote(props: { text: string }) {
   );
 }
 
-/** What Send offers in its bearer note mode: a bearer note made, and those made or taken. */
-export function SendBearer() {
-  const router = useRouter();
-  const go = (sub?: string) => router.push({ page: "bearer", sub });
-  return (
-    <Group>
-      <Entry title="Send as a bearer note" sub="A code anyone who has it can take" onClick={() => go("make")} testid="more-bearer-make" />
-      <Entry title="Bearer notes" sub="Those waiting, and what became of them" onClick={() => go()} testid="more-bearers" />
-    </Group>
-  );
-}
-
-/** The bearer notes pages: the list, and making one. */
-export function Bearers() {
-  const router = useRouter();
-  return router.route.sub === "make" ? <MakeBearer /> : <BearerList />;
-}
-
 // ---- Making ----
 
 type Making = { at: "amount" } | { at: "review"; amountMsat: number } | { at: "made"; item: BearerItem };
 
-function MakeBearer() {
-  const router = useRouter();
+/**
+ * Send's bearer note mode: an amount first, under `modes` (the segment that
+ * chose it), then the fee and the risk, then the note made. `done` leaves.
+ */
+export function MakeBearer(props: { header: ComponentChildren; modes: ComponentChildren; done: () => void }) {
   const [step, setStep] = useState<Making>({ at: "amount" });
   const [amount, setAmount] = useState("");
   const typed = msatOf(amount);
   const amountMsat = typed !== null && typed > 0 ? typed : null;
-  const header = <TopBar title="Bearer note" back={() => router.pop()} />;
+  const header = props.header;
   switch (step.at) {
     case "amount":
       return (
         <main class="page" data-testid="bearer-amount">
           {header}
+          {props.modes}
           <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
           <Actions follow>
             <Button label="Review" onClick={() => setStep({ at: "review", amountMsat: amountMsat! })} disabled={!amountMsat} testid="review" />
@@ -116,7 +101,7 @@ function MakeBearer() {
       return (
         <main class="page" data-testid="bearer-made">
           {header}
-          <MadeNote item={step.item} done={() => router.pop()} list={() => router.replace({ page: "bearer" })} />
+          <MadeNote item={step.item} done={props.done} />
         </main>
       );
   }
@@ -167,11 +152,7 @@ function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; ba
         {quote ? <Line label="Hub" value={<Host url={quote.hub} />} testid="hub" /> : null}
         {plan ? <Line label="Fee to take it" value={plan.takeFee} testid="take-fee" /> : null}
       </Group>
-      {plan?.warning ? (
-        <p class="hint error center" data-testid="not-takeable">
-          {plan.warning}
-        </p>
-      ) : null}
+      {plan?.warning ? <Notice title="Not worth taking" text={plan.warning} testid="not-takeable" /> : null}
       <p class="line-text center wrap" data-testid="bearer-warning">
         {BEARER_WARNING}
       </p>
@@ -185,7 +166,7 @@ function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; ba
 }
 
 /** What making a note came to: its code if it waits, else where it stands. */
-function MadeNote(props: { item: BearerItem; done: () => void; list: () => void }) {
+function MadeNote(props: { item: BearerItem; done: () => void }) {
   const item = props.item;
   if (isWaiting(item)) {
     return (
@@ -215,76 +196,63 @@ function MadeNote(props: { item: BearerItem; done: () => void; list: () => void 
     );
   }
   return (
-    <Outcome mark="waiting" title={stateWords(item)} line="Its code shows under Bearer notes once it is made.">
-      <Button label="Bearer notes" onClick={props.list} testid="bearers-open" />
-      <Button label="Done" kind="quiet" onClick={props.done} testid="done" />
+    <Outcome mark="waiting" title={stateWords(item)} line="Its code shows in Activity once it is made.">
+      <Button label="Done" onClick={props.done} testid="done" />
     </Outcome>
   );
 }
 
-// ---- The list ----
+// ---- Waiting ----
 
-function BearerList() {
+/**
+ * A bearer note waiting, opened from its line of Activity, `id` its id: its
+ * code, and taking it back, asked first. The hubs are asked once on opening
+ * whether it was taken (offline, what the wallet knows stays).
+ */
+export function BearerLine(props: { id: string; close: () => void }) {
   const core = useCore();
-  const router = useRouter();
   const [again, setAgain] = useState(0);
   const items = useAnswer<BearerItem[]>("bearers", undefined, again);
-  const [checking, setChecking] = useState(false);
-  const [soft, setSoft] = useState<Failure | null>(null);
+  const [checked, setChecked] = useState(false);
+  // Asked of the hubs, never acted on: a note is only taken back when its owner says so.
+  useEffect(() => {
+    core.call("check_bearers").then(
+      () => {},
+      () => {},
+    ).finally(() => {
+      setChecked(true);
+      setAgain((n) => n + 1);
+    });
+  }, [core]);
   // The note opened, as it was: the list changing under its result (taken back) leaves the sheet as it is.
   const [open, setOpen] = useState<BearerItem | null>(null);
-  // Asked of the hubs, never acted on: a note is only taken back when its owner says so.
-  const check = async () => {
-    setChecking(true);
-    setSoft(null);
-    try {
-      await core.call("check_bearers");
-    } catch (e) {
-      setSoft(failureOf(e));
-    } finally {
-      setChecking(false);
-      setAgain((n) => n + 1);
-    }
-  };
+  const found = items?.find((i) => i.id === props.id) ?? null;
+  // Only once the hubs were asked: one taken meanwhile is not shown as waiting.
   useEffect(() => {
-    void check();
-  }, [core]);
-  const list = newestFirst(items ?? []);
-  const now = Date.now() / 1000;
+    if (found && checked && !open && isWaiting(found)) setOpen(found);
+  }, [found, checked]);
+  if (open) return <WaitingSheet item={open} close={props.close} changed={() => setAgain((n) => n + 1)} />;
+  if (!checked || !items) return null;
   return (
-    <main class="page" data-testid="bearers-page">
-      <TopBar title="Bearer notes" back={() => router.pop()}>
-        <button class="icon-button" aria-label="Check again" disabled={checking} aria-busy={checking} onClick={() => void check()} data-testid="bearers-refresh">
-          <Icon name="refresh" />
-        </button>
-      </TopBar>
-      {soft ? (
-        <p class="hint center wrap" data-testid="bearers-soft">
-          Couldn't check just now: {explain(soft)}
-        </p>
-      ) : null}
-      {items && !list.length ? <p class="empty start" data-testid="bearers-none">No bearer notes yet</p> : null}
-      {list.length ? (
-        <Group>
-          {list.map((i) => (
-            <Entry
-              key={i.id}
-              title={msat(i.amount_msat)}
-              sub={`${stateWords(i)} · ${ago(i.created_at, now)}`}
-              wrap
-              icon={i.state === "failed" ? "warning" : i.made ? "up" : "down"}
-              tone={i.state === "failed" ? "error" : "secondary"}
-              onClick={isWaiting(i) ? () => setOpen(i) : undefined}
-              testid="bearer-row"
-            />
-          ))}
-        </Group>
-      ) : null}
-      <Actions follow>
-        <Button label="Send as a bearer note" onClick={() => router.push({ page: "bearer", sub: "make" })} testid="bearer-new" />
-      </Actions>
-      {open ? <WaitingSheet item={open} close={() => setOpen(null)} changed={() => setAgain((n) => n + 1)} /> : null}
-    </main>
+    <Sheet title="Bearer note" close={props.close}>
+      <p class="line-text center wrap" data-testid="bearer-gone">
+        {found ? stateWords(found) : "No longer waiting"}
+      </p>
+      <Button label="Done" onClick={props.close} testid="done" />
+    </Sheet>
+  );
+}
+
+/** A bearer note waiting, `id`: a row that shows its code, to hand over or take back. */
+export function ShowBearer(props: { id: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Group>
+        <Entry title="Show or take back" onClick={() => setOpen(true)} testid="bearer-show" />
+      </Group>
+      {open ? <BearerLine id={props.id} close={() => setOpen(false)} /> : null}
+    </>
   );
 }
 

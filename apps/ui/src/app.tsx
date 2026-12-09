@@ -5,7 +5,6 @@ import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
-import { Bearers } from "./bearer";
 import { CloseGuard } from "./keep-open";
 import { latestAnswer } from "./latest-answer";
 import { LinkWatch } from "./link-watch";
@@ -164,8 +163,6 @@ function Shell({ state }: { state: HostState }) {
         return <Receive />;
       case "send":
         return <Send key={router.route.sub ?? ""} />;
-      case "bearer":
-        return <Bearers key={router.route.sub ?? ""} />;
       case "activity":
         return <Activity />;
       case "details":

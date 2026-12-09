@@ -4,8 +4,7 @@ import { netOf } from "../src/everyday";
 import { doing } from "../src/home-logic";
 import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
 import { TAKE_BEARER, fileWay } from "../src/receive-logic";
-import { sendSub } from "../src/send-logic";
-import { depthOf } from "../src/motion";
+import { sendIntent, sendSub } from "../src/send-logic";
 import { parentOf, Router, type HistoryHost } from "../src/router";
 import type { Activity, BearerItem, BearerScanned, BearerState } from "../src/types";
 
@@ -130,7 +129,7 @@ describe("taking a note, or taking it back", () => {
   });
 });
 
-describe("the bearer notes pages in the router", () => {
+describe("Take a bearer note in Receive", () => {
   function fakeWindow(): HistoryHost {
     const entries: unknown[] = [null];
     let at = 0;
@@ -157,39 +156,21 @@ describe("the bearer notes pages in the router", () => {
     };
   }
 
-  test("up from the list is Send, up from making one is the list", () => {
-    expect(parentOf({ page: "bearer" })).toEqual({ page: "send" });
-    expect(parentOf({ page: "bearer", sub: "make" })).toEqual({ page: "bearer" });
-  });
-
-  test("they are a page deeper than Home, and back leads where the person came from", () => {
-    expect(depthOf({ page: "bearer" })).toBe(1);
-    const router = new Router(fakeWindow());
-    router.push({ page: "send" });
-    router.push({ page: "bearer" });
-    router.push({ page: "bearer", sub: "make" });
-    expect(router.route).toEqual({ page: "bearer", sub: "make" });
-    router.pop();
-    expect(router.route).toEqual({ page: "bearer" });
-    router.pop();
-    expect(router.route).toEqual({ page: "send" });
-  });
-
-  test("Take a bearer note in Receive opens a plain Send, and back from it is Receive", () => {
+  test("opens its own screen, which reads a bearer note and nothing else, and back from it is Receive", () => {
     expect(TAKE_BEARER.label).toBe("Take a bearer note");
-    expect(sendSub({})).toBeUndefined();
+    expect<string | undefined>(TAKE_BEARER.route.sub).toBe(sendSub({ bearerOnly: true }));
+    expect(sendIntent(TAKE_BEARER.route.sub)).toEqual({ cashOut: undefined, amount: undefined, link: undefined, own: undefined, bearerOnly: true });
+    expect(sendIntent(sendSub({})).bearerOnly).toBeUndefined();
     const router = new Router(fakeWindow());
     router.push({ page: "receive" });
     router.push(TAKE_BEARER.route);
-    expect(router.route).toEqual({ page: "send" });
+    expect(router.route).toEqual({ page: "send", sub: "send:take=bearer" });
     router.pop();
     expect(router.route).toEqual({ page: "receive" });
   });
 
-  test("a reload on the list has Send above it", () => {
-    const router = new Router(fakeWindow(), { page: "bearer" });
-    router.pop();
-    expect(router.route).toEqual({ page: "send" });
+  test("a reload on it has Send above it", () => {
+    expect(parentOf(TAKE_BEARER.route)).toEqual({ page: "send" });
   });
 });
 

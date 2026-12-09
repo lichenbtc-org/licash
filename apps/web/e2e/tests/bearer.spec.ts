@@ -87,7 +87,6 @@ async function makeNote(page: Page, sats: number): Promise<number> {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("to-send").click();
   await page.getByTestId("mode-bearer").click();
-  await page.getByTestId("more-bearer-make").click();
   await page.getByTestId("amount").fill(String(sats));
   await page.getByTestId("review").click();
   await expect(page.getByTestId("bearer-review")).toBeVisible({ timeout: MINUTE });
@@ -108,14 +107,12 @@ async function makeNote(page: Page, sats: number): Promise<number> {
   return satsIn(fee);
 }
 
-/** Home, then Send's Bearer note mode, then the list of notes, once its first check is over. */
-async function openList(page: Page) {
+/** Home, then Activity's Pending filter: the notes waiting are lines of it. */
+async function openPending(page: Page) {
   await page.getByRole("button", { name: "Home" }).click();
-  await page.getByTestId("to-send").click();
-  await page.getByTestId("mode-bearer").click();
-  await page.getByTestId("more-bearers").click();
-  await expect(page.getByTestId("bearers-page")).toBeVisible();
-  await expect(page.getByTestId("bearers-refresh")).toBeEnabled({ timeout: MINUTE });
+  await page.getByTestId("to-activity").first().click();
+  await expect(page.getByTestId("activity-page")).toBeVisible();
+  await page.getByTestId("filter-pending").click();
 }
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -179,13 +176,14 @@ test("2. a bearer note is made from Send's Bearer note mode: its code and its te
   await expect.poll(async () => aliceFunds - (await balanceOf(a)), { timeout: MINUTE }).toBeGreaterThanOrEqual(FIRST);
 });
 
-test("3. the list says the note is waiting, and its line in the history is pending", async () => {
-  await openList(a);
-  await expect(a.getByTestId("bearer-row")).toHaveCount(1);
-  await expect(a.getByTestId("bearer-row").first()).toContainText("Waiting");
-  await expect(a.getByTestId("bearer-row").first()).toContainText(String(FIRST).replace(/(\d)(\d{3})$/, "$1,$2"));
+test("3. Activity's Pending filter lists the note as waiting, and its line is pending", async () => {
+  await openPending(a);
+  const row = a.getByTestId("activity").filter({ hasText: "Bearer note" });
+  await expect(row).toHaveCount(1);
+  await expect(row.first()).toContainText("Waiting");
+  await expect(row.first()).toContainText(String(FIRST).replace(/(\d)(\d{3})$/, "$1,$2"));
   await a.getByRole("button", { name: "Home" }).click();
-  await expect(a.getByTestId("activity").first()).toContainText("Bearer note, waiting");
+  await expect(a.getByTestId("activity").first()).toContainText("Waiting");
   // Its details say the fee quoted at the review, exactly.
   await a.getByTestId("activity").first().click();
   await expect(a.getByTestId("fee")).toBeVisible();
@@ -238,12 +236,11 @@ test("4. the second wallet pastes the text, is shown the note and its fee, and t
 
 test("5. the first wallet finds its note claimed, and its line is done", async () => {
   test.setTimeout(4 * MINUTE);
-  await openList(a);
-  await expect(async () => {
-    await a.getByTestId("bearers-refresh").click();
-    await expect(a.getByTestId("bearers-refresh")).toBeEnabled({ timeout: MINUTE });
-    await expect(a.getByTestId("bearer-row").first()).toContainText("Claimed by someone", { timeout: 5_000 });
-  }).toPass({ timeout: 3 * MINUTE });
+  await openPending(a);
+  // Opening it asks the hubs: the note is claimed, not waiting.
+  await a.getByTestId("activity").filter({ hasText: "Waiting" }).click();
+  await expect(a.getByTestId("bearer-gone")).toContainText("Claimed by someone", { timeout: 3 * MINUTE });
+  await a.getByTestId("done").click();
   await a.getByRole("button", { name: "Home" }).click();
   const line = a.getByTestId("activity").first();
   await expect(line).toContainText("Bearer note");
@@ -261,8 +258,8 @@ test("6. a second note is taken back from the list, and its money returns less t
   await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBeLessThanOrEqual(made);
   const held = await balanceOf(a);
 
-  await openList(a);
-  const waiting = a.getByTestId("bearer-row").filter({ hasText: "Waiting" });
+  await openPending(a);
+  const waiting = a.getByTestId("activity").filter({ hasText: "Waiting" });
   await expect(waiting).toHaveCount(1);
   await waiting.click();
   await a.getByTestId("take-back").click();
@@ -270,8 +267,9 @@ test("6. a second note is taken back from the list, and its money returns less t
   await a.getByTestId("take-back-confirm").click();
   await expect(a.getByText("Taken back").first()).toBeVisible({ timeout: 3 * MINUTE });
   await a.getByTestId("done").click();
-  await expect(a.getByTestId("bearer-row").filter({ hasText: "Taken back" })).toHaveCount(1);
-  await expect(a.getByTestId("bearer-row").filter({ hasText: "Waiting" })).toHaveCount(0);
+  await expect(a.getByTestId("activity").filter({ hasText: "Waiting" })).toHaveCount(0);
+  await a.getByTestId("filter-all").click();
+  await expect(a.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: "Taken back" })).toHaveCount(1);
 
   // The money is back, the fees of making and taking back the only loss.
   await a.getByRole("button", { name: "Home" }).click();
