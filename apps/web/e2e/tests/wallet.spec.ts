@@ -299,13 +299,11 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
   test.setTimeout(6 * MINUTE);
   const before = await balanceOf(b);
   await b.getByTestId("to-receive").click();
-  // Which identity is paid is picked in More ways, as Android's.
-  await b.getByTestId("other-ways").click();
+  // Which identity is paid is picked on the Licash tab, which says it, as Android's.
   await b.getByTestId("which-code").click();
   await b.getByTestId("new-code").click();
   await b.getByTestId("code-label").fill("Shop");
   await b.getByTestId("create-code").click();
-  await b.getByTestId("other-ways").click();
   await expect(b.getByTestId("which-code")).toContainText("Shop", { timeout: MINUTE });
   // Escape closes the sheet once it listens, which a fast press can beat: pressed until it is gone.
   await expect
@@ -317,8 +315,7 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
       { timeout: MINUTE },
     )
     .toBe(0);
-  // The identity is picked in the Other tab: its code is on the Licash tab.
-  await b.getByTestId("way-licash").click();
+  // Its code is on the Licash tab.
   await expect
     .poll(async () => (await b.getByTestId("address").textContent()) ?? "", { timeout: MINUTE })
     .not.toBe(bobCode);

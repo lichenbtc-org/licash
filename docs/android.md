@@ -392,9 +392,12 @@ wallet. Receive says the provider's fee taken.
 Receive has a tab each for the Licash address (the wallet's payment code,
 as the app calls it everywhere: its hubs, and its silent
 payment address), Lightning (asking an amount first) and Onchain (the bare
-address any wallet pays, handed out only once asked for); the code alone, the
-silent payment address alone, which identity the code is of, a bearer note
-to take and a payment file to open are under a fourth tab, Other.
+address any wallet pays, handed out only once asked for), each asking an
+amount of its own, none reaching another; the code alone, the
+silent payment address alone, a bearer note
+to take and a payment file to open are under a fourth tab, Other. A shown
+invoice is replaced by "New invoice", which asks the amount again and sends nothing
+to the provider: the old one expires on its own.
 Once a swap provider announced on the hubs' relays takes donations
 (`licash-swaps run` with `--lnd` and `--lnurl-url URL`) at a hub of the code, Other also
 offers a donation address: a static LNURL any Lightning wallet pays, again
@@ -527,7 +530,7 @@ wallet's Bitcoin (closed early with the hub, or forced closed), from the
 contract at its hub, rather than a coin received. The move set up to take
 its reserve back as notes when it closes is no line until a close pays it.
 
-Receive, showing the Licash code, lets the user pick which identity: the
+Receive, showing the Licash code, says which identity it is of, in a chip above it, and lets the user pick another: the
 main one (the wallet's own code), or an anonymous identity, a separate
 code made there under a name only the user sees, the sheet staying open
 with the seconds counted while its hubs are asked. A separate code has keys of its own, derived from the seed by its
@@ -539,11 +542,8 @@ still holds it and must hand it over), and paid on to the wallet's own
 code after a delay of between 1 and 30 minutes, a different one for each
 payment, less the hub's fee: an amount below that fee waits for more. The
 history shows each payment at the code, named "To" it, its fee
-that of moving it to the balance. A Lightning invoice asked of a swap
-provider may pay an identity too ("Identity" in the Other tab): the provider learns that code's address, never the
-wallet's own, so two invoices of different identities share no address.
-Its notes are taken by that code, followed while shown and as its code is
-collected, and paid on to the wallet's own code as any payment to it.
+that of moving it to the balance. A Lightning invoice is always asked
+for the wallet's own, whichever identity the Licash tab shows.
 "Share my address" may share a separate
 code instead ("Share as"). Each code is kept in a wallet file of its own
 beside the wallet's (`wallet.sqlite.codes/`), deleted with it, outside

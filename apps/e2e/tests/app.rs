@@ -303,7 +303,7 @@ async fn separate_code(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Resul
     let own = phone.code().await?;
     phone.tap_id("receive").await?;
     phone.wait("QR code", 30).await?;
-    phone.tap_id("segment Other").await?;
+    // Picked on the Licash tab, which says it.
     phone.tap_id("which-code").await?;
     phone.tap_id("new-code").await?;
     // Typed, the keyboard not hidden after: in a sheet, Escape closes the
@@ -393,7 +393,8 @@ async fn lightning(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         .find(|n| *n + receive.due(*n) <= asked)
         .context("no amount fits 4000 with its fee")?;
     phone.tap_id("receive").await?;
-    phone.tap_id("set-amount").await?;
+    // Its own tab, asking its own amount: the editor opens at once.
+    phone.tap_id("segment Lightning").await?;
     phone.tap_id("amount").await?;
     phone.type_text("4000").await?;
     // A memo for the payer: the provider puts one in its invoices.
