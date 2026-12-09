@@ -2,7 +2,7 @@
 //! each paying the next while it takes in what the last paid it. What
 //! they measure (payments a second, each one's time) is printed; what they
 //! check is that every payment lands once, and that the notes paid in
-//! less the hub's fees are what the wallets hold after.
+//! less the hub's flat fees are what the wallets hold after.
 //!
 //! The quick one runs with the rest. The sweep, many wallets at once to
 //! find where the hub stops keeping up, is ignored:
@@ -22,15 +22,15 @@ use licash_hub_service::Services;
 use licash_transport::Http;
 use licash_wallet::Wallet;
 
-/// The largest note the hub's keyset makes: 2^16 sat.
-const NOTE_POW: u32 = 16;
+mod mint;
+
 /// What each payment pays.
 const AMOUNT: Msat = Msat::sats(100);
 
 /// A hub service on a port of its own, of `dir`: its URL and the hub.
 async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
-    Hub::init(&seed, &db, NOTE_POW)?;
+    Hub::init(&seed, &db)?;
     let hub = Arc::new(Hub::open(&seed, &db, Policy::default())?);
     // Regtest's genesis, for it to prove its identity there.
     let genesis = bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header;
@@ -176,7 +176,7 @@ fn hub_cpu() -> Option<Duration> {
 }
 
 /// A payment of `amount` to `to` at `hub` (seed file `seed`, reached at
-/// `url`), its fee paid, from notes its keys made for someone outside any
+/// `url`), its fee paid, from a note its keys made for someone outside any
 /// wallet.
 fn pay(
     hub: &Hub,
@@ -185,77 +185,7 @@ fn pay(
     to: &licash::address::Address,
     amount: Msat,
 ) -> Result<licash_api::Payment> {
-    use licash::address::{Ephemeral, OwnerKeys};
-    use licash::authorization::{Authorization, SignedProposal};
-    use licash::claim::Branch;
-    use licash::note::{Evidence, IssuerKeys, Note};
-    use licash::spend::{Output, Proposal};
-    use licash::unlink::Nonce;
-
-    let mut bytes = [0; 32];
-    hex::decode_to_slice(std::fs::read_to_string(seed)?.trim(), &mut bytes)?;
-    let keys = IssuerKeys::from_seed(&bytes, 0, NOTE_POW)?;
-    let keyset = keys.keyset()?;
-    // Largest first: of the keyset's denominations, the fewest notes.
-    let split = |mut amount: Msat| {
-        let mut denoms = Vec::new();
-        for d in keyset.denominations().rev() {
-            while amount >= d {
-                denoms.push(d);
-                amount = amount.saturating_sub(d);
-            }
-        }
-        denoms
-    };
-    let info = hub.info();
-    let made = split(amount).len();
-    let total = amount + info.policy.fees().spending().due(amount, made);
-    let payer = OwnerKeys::from_seed(&[0xfa; 32])?;
-    let mut inputs = Vec::new();
-    for denom in split(total) {
-        let d = Ephemeral::random().derive(&payer.address(), denom, Branch::Pay, 0)?;
-        let output = Output::from_derivation(&d)?;
-        let proof = keys.prove_blinded(denom, output.blinded())?;
-        let note = Note::from_parts(
-            &keyset,
-            *keyset.id(),
-            d.message().clone(),
-            proof.open_point(&keyset, &d)?,
-            Evidence::Linked {
-                dleq: proof.dleq(),
-                blinding: *d.blinding(),
-                commit: Nonce::new(&keyset, &output)?.commit()?,
-            },
-        )?;
-        inputs.push((note, d));
-    }
-    let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
-    let ephemeral = Ephemeral::random();
-    let to_hub = split(total.saturating_sub(amount))
-        .into_iter()
-        .map(|d| (d, &info.address));
-    let outputs = split(amount)
-        .into_iter()
-        .map(|d| (d, to))
-        .chain(to_hub)
-        .enumerate()
-        .map(|(i, (d, to))| Output::from_derivation(&ephemeral.derive(to, d, Branch::Pay, i)?))
-        .collect::<Result<Vec<_>, _>>()?;
-    let proposal = Proposal::new(&keyset, &notes, ephemeral.public(), outputs, None)?;
-    let grant = hub.offer(&proposal, &notes)?;
-    let owners = inputs
-        .iter()
-        .map(|(_, d)| d.ownership().owner_secret(payer.spend_secret()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let signed = SignedProposal::sign(
-        &keyset,
-        proposal,
-        &notes,
-        Authorization::Granted(Box::new(grant)),
-        &owners,
-    )?;
-    let unlock = hub.release(&signed, &notes)?;
-    Ok(licash_api::Payment::new(url, &signed, &notes, &unlock))
+    Ok(mint::pay(hub, seed, url, to, amount))
 }
 
 fn available(wallet: &Wallet<Http>) -> Result<Msat> {
@@ -276,10 +206,8 @@ struct Ring {
     /// Each payment's time, sorted.
     times: Vec<Duration>,
     paying: Io,
-    /// Their notes unlinked after.
-    unlinking: Unlinking,
-    /// The hub's ledger uses as they paid, then as they unlinked.
-    ledger: [Vec<ledger::Use>; 2],
+    /// The hub's ledger uses as they paid.
+    ledger: Vec<ledger::Use>,
 }
 
 impl Ring {
@@ -331,26 +259,7 @@ impl Ring {
             self.wallets,
             per(&self.paying, self.payments)
         );
-        let u = &self.unlinking;
-        let cpu = match u.hub_cpu {
-            Some(cpu) => format!(
-                ", hub CPU {:.2} ms a note",
-                cpu.as_secs_f64() * 1000.0 / u.notes.max(1) as f64
-            ),
-            None => String::new(),
-        };
-        eprintln!(
-            "{:>4} wallets: {:>5} notes unlinked after ({} refused, tried again), {:.1} a payment, in {:>6.2} s, {:>7.1}/s{cpu}, a note {}",
-            self.wallets,
-            u.notes,
-            u.refused,
-            u.notes as f64 / self.payments.max(1) as f64,
-            u.elapsed.as_secs_f64(),
-            u.notes as f64 / u.elapsed.as_secs_f64(),
-            per(&u.io, u.notes),
-        );
-        ledger::show("paying", &self.ledger[0], self.elapsed);
-        ledger::show("unlinking", &self.ledger[1], u.elapsed);
+        ledger::show("paying", &self.ledger, self.elapsed);
     }
 }
 
@@ -374,7 +283,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
             n.parse().context("LICASH_STRESS_PREFILL")?,
         )?;
     }
-    let fee = hub.info().policy.fees().spending().due(AMOUNT, 2);
+    let fee = hub.info().policy.fees().spending().due(2);
     // The wallets' files in memory where it can be: theirs are on other
     // devices, their syncs not queued with the hub's on its disk.
     let shm = Path::new("/dev/shm");
@@ -471,7 +380,6 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     // What is left in each inbox, now every payment is made.
     let mut times = Vec::new();
     let (mut failed, mut received, mut fees, mut held) = (0, 0, Msat::ZERO, Msat::ZERO);
-    let mut parties = Vec::new();
     for (wallet, mut inbox, t, f, r) in done {
         received += r;
         while let Ok(p) = inbox.try_recv() {
@@ -482,7 +390,6 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         failed += f;
         fees += wallet.sends()?.iter().map(|s| s.fee).sum::<Msat>();
         held += available(&wallet)?;
-        parties.push(wallet);
     }
     times.sort();
     let payments = times.len();
@@ -495,48 +402,6 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         "{held} held and {fees} in fees of {paid_in} paid in"
     );
 
-    // Then the notes each payment made, change and received, unlinked by
-    // every wallet at once, as each would after its payments.
-    let before = linked(files.path(), wallets)?;
-    ledger::take();
-    let (start, cpu) = (Instant::now(), crate::hub_cpu());
-    let (wrote, size) = (written(), ledger_size(dir.path()));
-    // A hub too busy refuses some: counted, each wallet trying again soon.
-    let tasks: Vec<_> = (parties.into_iter())
-        .map(|wallet| {
-            tokio::spawn(async move {
-                let mut refused = 0;
-                loop {
-                    match wallet.unlink().await {
-                        Ok(_) => break anyhow::Ok(refused),
-                        Err(e) if e.to_string().contains("too busy") => {
-                            refused += 1;
-                            tokio::time::sleep(Duration::from_millis(100)).await;
-                        }
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-            })
-        })
-        .collect();
-    let mut refused = 0;
-    for task in tasks {
-        refused += task.await??;
-    }
-    let unlinking_ledger = ledger::take();
-    let unlinked = before - linked(files.path(), wallets)?;
-    let unlinking = Unlinking {
-        notes: unlinked,
-        refused,
-        io: Io {
-            written: written().zip(wrote).map(|(after, before)| after - before),
-            grown: ledger_size(dir.path()).saturating_sub(size),
-        },
-        elapsed: start.elapsed(),
-        hub_cpu: crate::hub_cpu()
-            .zip(cpu)
-            .map(|(after, before)| after.saturating_sub(before)),
-    };
     Ok(Ring {
         wallets,
         payments,
@@ -546,15 +411,14 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         wallets_cpu,
         times,
         paying,
-        unlinking,
-        ledger: [paying_ledger, unlinking_ledger],
+        ledger: paying_ledger,
     })
 }
 
 /// `payments` payments made up, released, in the hub's ledger at `db`: as
 /// in a hub's that served them, their rows keyed at random, to measure one
-/// no longer small. Each spends four notes and issues seven, its grant
-/// 10 KiB.
+/// no longer small. Each spends four identities and issues seven notes,
+/// its grant 10 KiB.
 fn prefill(db: &Path, payments: i64) -> Result<()> {
     let mut file = rusqlite::Connection::open(db)?;
     let tx = file.transaction()?;
@@ -570,20 +434,20 @@ fn prefill(db: &Path, payments: i64) -> Result<()> {
         [&keyset],
     )?;
     tx.execute(
-        "INSERT INTO grants (id, offer, salt, boot, signed, released_at)
-         SELECT id, randomblob(4000), randomblob(32), randomblob(16), randomblob(6000), unixepoch()
+        "INSERT INTO grants (id, offer, salt, signed, released_at)
+         SELECT id, randomblob(4000), randomblob(32), randomblob(6000), unixepoch()
          FROM made",
         [],
     )?;
     tx.execute(
         "WITH RECURSIVE p(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM p WHERE i < 3)
-         INSERT INTO spent SELECT randomblob(33), id, i, randomblob(250) FROM made, p",
+         INSERT INTO spent SELECT randomblob(64), id, i FROM made, p",
         [],
     )?;
     tx.execute(
         "WITH RECURSIVE p(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM p WHERE i < 6)
-         INSERT INTO issued (keyset, denom, blinded, commitment, proposal, position)
-         SELECT ?1, 1, randomblob(33), randomblob(33), id, i FROM made, p",
+         INSERT INTO issued (commitment, keyset, proposal, position, issued_at, issuance)
+         SELECT randomblob(33), ?1, id, i, unixepoch(), randomblob(130) FROM made, p",
         [&keyset],
     )?;
     tx.execute("DROP TABLE made", [])?;
@@ -710,37 +574,11 @@ mod ledger {
     }
 }
 
-/// The notes the `wallets` wallets in `held` hold that their hub could
-/// still tell the issuance of: as [`Wallet::unlink`] finds them.
-fn linked(held: &Path, wallets: usize) -> Result<usize> {
-    let mut linked = 0;
-    for i in 0..wallets {
-        let file = rusqlite::Connection::open(held.join(format!("w{i}.sqlite")))?;
-        linked += file.query_row(
-            "SELECT count(*) FROM notes WHERE spent_by IS NULL AND gone_at IS NULL AND unlinked = 0",
-            [],
-            |row| row.get::<_, i64>(0),
-        )? as usize;
-    }
-    Ok(linked)
-}
-
 /// What the hub wrote: to storage, and its ledger's growth.
 #[derive(Debug)]
 struct Io {
     written: Option<u64>,
     grown: u64,
-}
-
-/// What a ring's unlinking measured.
-#[derive(Debug)]
-struct Unlinking {
-    notes: usize,
-    /// Unlinkings the hub refused, too busy, each tried again.
-    refused: usize,
-    io: Io,
-    elapsed: Duration,
-    hub_cpu: Option<Duration>,
 }
 
 /// The address of the wallet [`ring`] makes `i`th (mod `wallets`).
