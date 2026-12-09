@@ -63,16 +63,16 @@ hub's prover lacking one responds to no contested claim of its contracts
 
 | Network | Program | Id |
 |---|---|---|
-| signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `5003bc6eb0d6867d49dea90c24b8cf2593868836c7c1f7336caef201281f6b17` |
-| signet | `hp` (the Hub's statement), new contracts (graph id 18, the slim graph, `SIGNET_SLIM`) | `002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3` |
-| signet | `hp` (the Hub's statement), contracts opened until the slim graph (graph id 17, the hub's disclosure counted only within the publication window, `SIGNET_DISCLOSE_BY`; those opened before on graph id 16; note format v6, of millisatoshis) | `006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2` |
+| signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d` |
+| signet | `hp` (the Hub's statement), value notes (graph id 19 and on, Base `\x08`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
 
-The move to SP1 was a reset (Base v7, opening state 8): no contract opened
-under RISC Zero is read or proven by this release, so `SIGNET_BEFORE` holds
-only `006df8db…`, the program of the contracts opened before the slim graph. The RISC Zero ones are played by the release before, whose hub image
-holds their programs, until they end ([Upgrading](hub.md#upgrading)); a
-hub of this release refuses to start on a store holding one, and wallets
-list them as opened under RISC Zero.
+Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
+was: no contract opened before is read or proven by this release, so
+`SIGNET_BEFORE` is empty and the programs of the contracts before (`hp`
+`002cc80c…` and `006df8db…`, `chain` `5003bc6e…`) are no longer kept here.
+They are played by the release before, whose hub image holds them, until
+those contracts end ([Upgrading](hub.md#upgrading)); a hub of this release
+refuses to start on a store holding one.
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a
@@ -93,7 +93,7 @@ To name new ones, build them from a commit, rebuild them in another checkout
 to see the same ids, copy each `sp1/guests/<name>.elf` to
 `sp1/programs/<id>.elf`, and name them in `apps/contracts`, moving the
 programs named before to `SIGNET_BEFORE` for the contracts opened under them
-(none at a reset whose build reads no earlier Base). Formatting a guest's
+(none at a reset whose build reads no earlier Base, as value notes). Formatting a guest's
 source moves the lines its panics name, which are in its ELF: a new id.
 
 A change of the format of notes, spends, Bases or the statement's input
@@ -261,22 +261,91 @@ advance: the fee, not a coin held, bounds it.
 
 ## Measured
 
-Gas is SP1's model of what proving a run costs (`hp-exec` prints it), which
-the hub plans with as cycles:
+Gas is SP1's model of what proving a run costs (`hp-exec` prints it as
+"cycles"), which the hub plans with as cycles. Measured by executing program
+`00bfbfef…` (and `51c88711…` for the chain) on this checkout's exports
+(`export_`), December 2026. A claim names 64 items at most
+(`licash::claim::MAX_ITEMS`, 32 before): the 64-item inputs (`-64`) are the
+most a statement is run on, and the 32-item ones are those of the table
+before, run again on the new program.
 
-| Input | Gas |
-|---|---|
-| answered (`bench.bin`: 32 settled notes, a 16-note spend cited by her signatures, 15 headers) | 65.4 M |
-| answered, of notes she funded her contract with | 76.9 M |
-| worst evidence, each of 32 notes spent alone to one output | 70.6 M |
-| worst evidence, each of 32 notes in a spend of 64 inputs and 128 outputs | 84.1 M |
-| answered, chained (6 headers) | 51.1 M |
-| a batch of the chain, 4 headers | 0.3 M |
-| the same, verifying the batch before | 1.6 M |
+| Input | Gas, 64 items | Gas, 32 items | Before value notes (32) |
+|---|---|---|---|
+| answered (32 settled notes in `bench.bin`, a 16-note spend cited by her signatures, 15 headers; `answered-64`: 64 notes, a 32-note spend) | 76.2 M | 40.9 M | 65.4 M |
+| answered, of notes she funded her contract with | | 26.0 M | 76.9 M |
+| answered, a cap paid by a rest output | | 40.8 M | |
+| worst evidence, each note spent alone to one output (`worst-alone`, `worst-alone-64`) | 84.1 M | 46.1 M | 70.6 M |
+| worst evidence, each note in a spend of 64 inputs and 16 outputs (`worst`, `worst-64`) | 92.4 M | 50.4 M | 84.1 M (64 inputs, 128 outputs) |
+| the most evidence a statement reads, 128 (`worst-128`, below) | 109.7 M | | |
+| answered, chained (6 headers, verifying a proof of the chain) | | 17.9 M (not run again) | 51.1 M |
+| a batch of the chain, 4 headers | | 0.3 M | 0.3 M |
+| the same, verifying the batch before (5 headers) | | 1.6 M (not run again) | 1.6 M |
+| a flagged settled item (its issuance proof checked), beyond one not flagged | | 0.28 to 0.52 M | |
 
-Most of it is the notes' hashes to the curve, whose field arithmetic SP1
-does not accelerate (RISC Zero's k256 did: the answered input of funded
-notes took 40.6 M cycles there).
+The chained answered input and the chain's second batch need a proof of the
+chain program, which a CPU makes in minutes and tens of GB: they were not run
+again on the chain program built with the 64-slot disclosures (`51c88711…`,
+`24ee3a3c…` before it), whose first batch costs the same 0.33 M (the figures
+are of the build before it, which the statement's cost does not depend on).
+
+The 64-item inputs weigh 47 712 bytes (`answered-64`), 60 332
+(`worst-alone-64`) and 357 740 (`worst-64`: 310 016 of its spends' bodies),
+against 27 574, 33 829 and 182 533 at 32 items. Gas rises about as the items
+do (1.9x for the answered input at twice the notes), the statement's cost
+being its notes' and their spends'. The worst cases' shape is the one before
+for as many notes, and `worst-64` is 64 evidence, each voiding its own note.
+
+The items a statement voids or flags are bit masks of 64 bits (`Owed::mask`,
+`HubInput::invalid`: 8 bytes under a lean filing, 4 at 32 items). Her
+publication's worst case is 39 454 bytes at 64 settled notes with sealed
+issuances (graph 7's legacy filing; 28 190 of graphs 9 and 10's, the compact
+and lean), under `MAX_PUBLICATION_BYTES` (64 000), as
+`the_most_a_claim_of_settled_notes_is_fits_the_publication_limit` checks.
+
+**Evidence.** A statement's input carries 128 evidence at most
+(`recovery::MAX_EVIDENCE`, twice the items). A claim of 64 items can use 64
+distinct ones at most: each must void an item not voided before, or be the
+spend of a plain source, which values its fallback, and a plain source takes
+two items (the note it spends and its output) for the one spend and the one
+voiding of its output that they allow. (Argued, not proven; the decoder's 128
+is what the code relies on.) The evidence reaches 128 only by repeating: a plain
+source's spend, cited again, values its fallback again and is not refused
+(`worst-128`: 31 sources of one note each, each spend cited four times, and
+another spend of the last note; 109.7 M, 81 518 bytes). The repeats add
+secrets to the disclosure none, so no input needs more slots than it has
+distinct sources, but the statement reads 128, and that is its worst case.
+
+**Disclosure.** The Hub's response discloses the unlock of each granted spend
+and the preimage of each Pay it cites, one 32-byte slot for each source, so a
+claim whose 64 notes are each spent in a granted spend of its own needs 64
+(`every_item_of_the_most_a_claim_holds_is_voided_by_a_granted_spend_of_its_own`:
+it was refused at 32 slots, with the Hub able to cite 32 of the 64 spends).
+`disclosure::SLOTS` is `recovery::MAX_EVIDENCE` (128): no more secrets than
+evidence, however the limits move. A disclosure is the Hub's own spend of the
+response's slot, which carries its bytes in a fee coin it makes for them, so
+its size costs the graph nothing: the lean format writes only the slots used
+(64 bytes for two secrets, 2 048 for 64), a quarter of a vB each in the
+witness, so 64 secrets weigh 512 vB (256 for 32 before) besides the
+transaction's own; the padded legacy formats write all 128 (4 096 bytes).
+
+The "worst" inputs change shape from before value notes: `MAX_OUTPUTS` is 16
+now (it was 128), so the largest spend a proposal may hold is 64 inputs and 16
+outputs (`worst`: 182 533 input bytes). The statement no longer hashes a note
+to the curve, which was most of the cost before (SP1 does not accelerate that
+field arithmetic): `hp-exec` of the answered input of funded notes (26.0 M)
+is under the answered one's (40.9 M) by its spends, and the worst inputs
+cost more than the answered one by their spends of their own (one for each
+note). A flagged settled item (the lean filing's issuance check,
+`licash_hp::flagged`) costs 0.28 to 0.52 M beyond the same item unflagged
+(17.3 M against 16.7 M here, on a filing of 32 settled items, 16 of them
+spent, one forged; it varies with the note's bytes, `flagged.bin` and
+`unflagged.bin` of the export). The chain's batches are of the chain
+program, which no note enters.
+
+The times below were measured before value notes, on the gas of the "before" column; they
+are not measured again, and a CPU proof of
+`answered` was not made. Of the chain program, `chain-prove` of its two
+batches took 209 s and 293 s on the CPU (32 threads), December 2026.
 
 On an RTX 3090 (24 GB): the answered input proves in 73 s (13 s more for
 its program's setup once a process), a chained statement in 59 s, a batch of
@@ -311,8 +380,9 @@ outputs, as `a_slim_graph_opens_and_the_hub_proves_the_dispute` weighs it
 An uncontested response is a `request`, her publication, a `respond` and
 its terminal; the proof and its 28 kvB are for a contest alone.
 
-Each way a forced close ends, her publication at 32 settled notes, the
-hub's disclosure at its most (1 024 bytes), fee inputs and payout sweeps
+Each way a forced close ends, her publication at 32 settled notes (measured
+before the limit became 64, not again at 64), the
+hub's disclosure at its most (1 024 bytes of 32 secrets, graph 16's test; 64 now weigh 2 048 bytes, the Hub's own fee coin's), fee inputs and payout sweeps
 left out (`each_exit_weighs_its_transactions_and_its_largest_carrier_in_leaf_envelopes`,
 of graph 16). Her publication P reveals her
 filing in a leaf envelope (13 411 bytes of witness) of a coin her

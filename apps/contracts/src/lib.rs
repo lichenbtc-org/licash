@@ -490,8 +490,8 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// `sp1/programs/<id>.elf`: the contracts opened under one are
 /// proven with it alone, so none named here or in [`SIGNET_BEFORE`] is
 /// to go while this build reads their Bases. A contract keeps its program
-/// when this one changes. Its notes are of the note format v6, of
-/// millisatoshis and denominations below a sat, and its
+/// when this one changes. Its notes are value notes (Base `\x08`: a
+/// hidden amount under a range proof), and its
 /// hub cites spends by their owners' signatures (graph id
 /// [`licash::recovery::SIGNED_FROM`]). Its Base's cap is any its payout
 /// pays exactly, a rest output past the graph's bits, and it reads `b` and
@@ -503,7 +503,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// the payout's outputs is no response it proves. It reads the slim graph's
 /// Base too ([`SIGNET_SLIM`]).
 pub const SIGNET: [u8; 32] =
-    hex!("002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3");
+    hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -568,21 +568,17 @@ pub const SIGNET_SLIM: bool = true;
 /// (`sp1/build-guest.sh chain`). The hub proves the header chain with it,
 /// and keeps the program in `sp1/programs/` as it keeps the statements.
 pub const CHAIN: [u8; 32] =
-    hex!("5003bc6eb0d6867d49dea90c24b8cf2593868836c7c1f7336caef201281f6b17");
+    hex!("51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d");
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
-/// did are played still if of a Base this build reads. `006df8db…`, of the
-/// graphs up to id 17 (contracts opened until the slim graph's program),
-/// whose guest refuses the slim graph's Base. None before it: the trial was
-/// reset when contracts moved from RISC Zero to SP1 (Base v7), and this
-/// build reads no Base of a contract proven with RISC Zero. Those contracts
-/// (of `9bdbd731dd60…`, `3862a008eae4…` and the programs before them, kept
-/// in `r0/programs/` up to the commit that moved) are played by the release
-/// before alone.
-pub const SIGNET_BEFORE: [[u8; 32]; 1] = [hex!(
-    "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2"
-)];
+/// did are played still if of a Base this build reads. None: value notes
+/// (Base `\x08`, notes of a hidden amount) were a reset, and this build reads
+/// no Base of a contract proven with a program before them. Those contracts
+/// (of `002cc80cabd3…` and `006df8db48316…`, kept in `sp1/programs/` up to the
+/// commit that moved, and of the RISC Zero programs before in `r0/programs/`)
+/// are played by the release before alone.
+pub const SIGNET_BEFORE: [[u8; 32]; 0] = [];
 
 /// The programs contracts on `profile` opened under before the one they
 /// open under now ([`trust`]): played still, of a Base this build reads.
@@ -769,19 +765,14 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3"),
+            hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
-        // Emptied at the note format v3, v4 and v5, and at the move to SP1
-        // (Base v7), whose builds read no earlier Base: otherwise a program
-        // contracts opened under is never to go. The slim graph's program
-        // moved the one of graphs up to 17 here.
-        assert_eq!(
-            SIGNET_BEFORE,
-            [hex!(
-                "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2"
-            )]
-        );
+        // Emptied at the note format v3, v4 and v5, at the move to SP1
+        // (Base v7) and at value notes (Base v8), whose builds read no
+        // earlier Base: otherwise a program contracts opened under is never
+        // to go.
+        assert_eq!(SIGNET_BEFORE, [] as [[u8; 32]; 0]);
     }
 
     #[test]

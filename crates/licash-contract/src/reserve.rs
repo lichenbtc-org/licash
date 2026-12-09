@@ -221,14 +221,15 @@ mod tests {
             (19_670 + 330 + 330) * 1_000 / (2_160 + 3_341 + terminal_vsize(&g))
         );
         // More notes, a lower rate; the widest filing, the least.
-        assert!(affordable_rate(&g, 32) < affordable_rate(&g, 7));
-        assert_eq!(affordable_rate_at_most(&g), affordable_rate(&g, 32));
+        let most = licash::claim::MAX_ITEMS as u32;
+        assert!(affordable_rate(&g, most) < affordable_rate(&g, 7));
+        assert_eq!(affordable_rate_at_most(&g), affordable_rate(&g, most));
         // The purse is half the hub's reserve at most: a larger reserve of
         // hers than that buys no rate.
         let capped = terms(9, 400_000, 100_000);
         assert_eq!(
-            affordable_rate(&capped, 32),
-            (50_000 + 660) * 1_000 / forced_close_vsize(&capped, 32)
+            affordable_rate(&capped, most),
+            (50_000 + 660) * 1_000 / forced_close_vsize(&capped, most)
         );
         // None of the purse if the reserve is dust.
         assert!(affordable_rate(&terms(9, 400, 100_000), 7) < 1_000);
@@ -286,28 +287,29 @@ mod tests {
                 assert!(affordable_rate_at_most(&terms(id, alice - 1, 2 * alice)) <= afforded);
             }
         }
-        // 10 sat/vB at the widest compact filing, of a graph of the least
-        // cap: about 170 k sat of hers (160 k at note format v3, a note 32 vB
-        // less; 180 k at v4, 32 more), 12 k more of the largest.
+        // 10 sat/vB at the widest compact filing (64 notes), of a graph of
+        // the least cap: about 300 k sat of hers (170 k at 32 notes, 129 k
+        // less), 12 k more of the largest.
         let mut g = terms(9, 0, 0);
         g.bits = 17;
-        assert_eq!(reserve_for(&g, 10_000), 161_990 + 10 * 32 * 32 - 2_580);
+        assert_eq!(reserve_for(&g, 10_000), 298_610);
         g.bits = 31;
-        assert_eq!(reserve_for(&g, 10_000), 161_990 + 10 * 32 * 32 + 9_460);
-        // 3 sat/vB in leaf envelopes: some 22 k sat of the least cap, 26 k
-        // of the largest. A hub's 25 k affords it to a cap of 27 bits.
+        assert_eq!(reserve_for(&g, 10_000), 310_650);
+        // 3 sat/vB in leaf envelopes: some 32 k sat of the least cap, 36 k
+        // of the largest (22 k and 26 k at 32 notes). A hub's 35 k affords it
+        // to a cap of 28 bits.
         let mut g = terms(15, 0, 0);
         g.low_bits = 9;
         g.bits = 17;
-        assert_eq!(reserve_for(&g, 3_000), 22_248);
+        assert_eq!(reserve_for(&g, 3_000), 32_040);
         g.bits = 31;
-        assert_eq!(reserve_for(&g, 3_000), 25_860);
-        g.reserve_alice = 25_000;
+        assert_eq!(reserve_for(&g, 3_000), 35_652);
+        g.reserve_alice = 35_000;
         g.reserve_hub = 100_000;
-        assert_eq!(affordable_rate_at_most(&g), 2_901);
-        g.bits = 27;
-        assert!(affordable_rate_at_most(&g) >= 3_000);
+        assert_eq!(affordable_rate_at_most(&g), 2_945);
         g.bits = 28;
+        assert!(affordable_rate_at_most(&g) >= 3_000);
+        g.bits = 29;
         assert!(affordable_rate_at_most(&g) < 3_000);
     }
 
@@ -329,7 +331,7 @@ mod tests {
         assert!(quote.check(ChainProfile::Core30Signet).is_ok());
         let error = quote.check(ChainProfile::Core30Mainnet).unwrap_err();
         assert!(
-            error.to_string().contains("forced close 1.2 sat/vB"),
+            error.to_string().contains("forced close 0.7 sat/vB"),
             "{error}"
         );
         quote.graph.reserve_alice = reserve_for(&quote.graph, 3_000);
@@ -338,7 +340,7 @@ mod tests {
         quote.graph.reserve_alice -= 1_000;
         assert!(quote.check(ChainProfile::Core30Mainnet).is_err());
         // In leaf envelopes, 20 000 of hers affords less than the floor
-        // still, of the least cap; 25 000 more.
+        // still, of the least cap; 35 000 more.
         quote.graph.id = 15;
         quote.graph.low_bits = 9;
         quote.graph.bits = 17;
@@ -346,19 +348,19 @@ mod tests {
         quote.graph.reserve_alice = 20_000;
         let error = quote.check(ChainProfile::Core30Mainnet).unwrap_err();
         assert!(
-            error.to_string().contains("forced close 2.7 sat/vB"),
+            error.to_string().contains("forced close 1.9 sat/vB"),
             "{error}"
         );
-        quote.graph.reserve_alice = 25_000;
+        quote.graph.reserve_alice = 35_000;
         assert!(quote.check(ChainProfile::Core30Mainnet).is_ok());
-        // Of a cap of 27 bits at most: of 31, 2.9 sat/vB.
+        // Of a cap of 28 bits at most: of 31, 2.9 sat/vB.
         quote.graph.bits = 31;
         let error = quote.check(ChainProfile::Core30Mainnet).unwrap_err();
         assert!(
             error.to_string().contains("forced close 2.9 sat/vB"),
             "{error}"
         );
-        quote.graph.bits = 27;
+        quote.graph.bits = 28;
         assert!(quote.check(ChainProfile::Core30Mainnet).is_ok());
     }
 }

@@ -2661,7 +2661,10 @@ mod tests {
             (vec![output(8), output(4), output(1)], "worth 13"),
             (vec![output(11)], "worth 11"),
             (vec![], "1 to"),
-            ((0..33).map(|_| output(1)).collect(), "1 to"),
+            (
+                (0..=licash::claim::MAX_ITEMS).map(|_| output(1)).collect(),
+                "1 to",
+            ),
         ] {
             let other = wire::Open {
                 funded: wire::FundedNotes {
@@ -3304,7 +3307,7 @@ mod tests {
 
     /// Writes the stored states of a funded opening of graph
     /// `LICASH_FIXTURE_GRAPH` and program `LICASH_FIXTURE_PROGRAM`
-    /// (`tests/generations/base7-graph<id>-<program>/`,
+    /// (`tests/generations/base8-graph<id>-<program>/`,
     /// read by `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
     /// bytes `Hub::to_bytes` and `Holder::to_bytes` give, which the hub's
     /// store and the holder's keep as they are. Run once, when the
@@ -3322,7 +3325,7 @@ mod tests {
         let (a, h, _, _) = funded_opening(&testing::base_at(&[graph as u8; 32], graph));
         let program = std::env::var("LICASH_FIXTURE_PROGRAM").expect("LICASH_FIXTURE_PROGRAM");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "tests/generations/base7-graph{graph}-{}",
+            "tests/generations/base8-graph{graph}-{}",
             &program[..8]
         ));
         let digest = h.signed().unwrap().base.digest();

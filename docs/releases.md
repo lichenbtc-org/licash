@@ -87,21 +87,25 @@ the break is intended, said in the commit, and served both ways as above.
 ## Contract generations
 
 A contract is played under the rules it opened under, as long as it lives:
-its Base's form (`LICASH-BASE\x08`; the generations below named `base7` are of form 7) and graph version (3), its graph id
+its Base's form (`LICASH-BASE\x08`) and graph version (3), its graph id
 (the rules `licash::recovery` gates by `*_FROM`), its statement program and
 the chain program that one verifies, the setup its proofs verify under, and
 the transactions Lichen's graph builds for it at the pinned revision. Those
 together are its generation, named as
-`base7-graph17-006df8db`. The slim graph, which hubs quote by default, is
-`base7-graph18-002cc80c`: the holder has no reserve, so she pays a forced
-close from her own coins on Bitcoin ([sp1.md](sp1.md#measured)). No build
-since beta-1 opened a graph before 16, and none plays one now.
+`base8-graph19-00bfbfef` (its Base's form, graph and program). Graph 19, which hubs
+quote, is program `00bfbfef` with chain program `51c88711`: the slim graph
+(no reserve of the holder's, no default close deposit, π1 signed with
+Winternitz, so a forced close is paid from her own coins on Bitcoin and
+weighs less, [sp1.md](sp1.md#measured)) over value notes
+([value-notes.md](value-notes.md)), whose claims name 64 items at most
+(`licash::claim::MAX_ITEMS`; the statement's masks of the items it voids or
+flags are 64 bits, and a response's disclosure has 128 slots).
 
-Value notes ([value-notes.md](value-notes.md)) are a reset: graphs 16 to 18
-are played by the build before, their fixtures are retired here, and graph 19
-is the first generation of value notes. Its fixtures wait for its statement
-program id (an SP1 build); `crates/licash-contract/tests/generations.rs` says
-how to write them then.
+Value notes are a reset: graphs 16 to 18 (programs `006df8db` and
+`002cc80c`) are played by the build before, and their fixtures are retired
+here. Graph 19, the first generation of value notes, is frozen in
+`crates/licash-contract/tests/generations/base8-graph19-00bfbfef`;
+`crates/licash-contract/tests/generations.rs` says how to write the next.
 
 Every build plays (pays, closes, recovers from, disputes and proves) every
 generation a build since beta-1 opened contracts of while any such contract

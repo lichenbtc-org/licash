@@ -28,15 +28,13 @@
 //!   `src/opening.rs`.
 //!
 //! Value notes reset the contracts (docs/value-notes.md): the generations
-//! before were retired, and graph 19 is the first with value notes. Its
-//! directory is named by the statement program that reads its Base, which only
-//! an SP1 build gives, so it is not frozen yet: [`GENERATIONS`] is empty until
-//! then, and `generation_19_is_frozen` (ignored) says so. To add it, build the
+//! before were retired, and graph 19 is the first with value notes, frozen
+//! under statement program `00bfbfef…`. To add a generation, build its
 //! program, then run the three writers with `LICASH_FIXTURES_WRITE=1
-//! LICASH_FIXTURE_GRAPH=19 LICASH_FIXTURE_PROGRAM=<program id, 64 hex>`:
+//! LICASH_FIXTURE_GRAPH=<id> LICASH_FIXTURE_PROGRAM=<program id, 64 hex>`:
 //! `write_generation` here, `write_generation_rows` in `src/opening.rs` (lib
 //! tests) and `chained::write_generation_inputs` in
-//! crates/licash-hp/tests/statement.rs, then add `(19, "<program id>")` to
+//! crates/licash-hp/tests/statement.rs, then add `(<id>, "<program id>")` to
 //! [`GENERATIONS`].
 //!
 //! Not frozen here:
@@ -61,7 +59,10 @@ use lichen_btc::bitcoin::{OutPoint, Txid};
 /// program that reads its Base (`SIGNET` of apps/contracts when it was
 /// added, 64 hex digits). Its directory is [`name`]'s. Adding one is adding
 /// a line and a directory.
-const GENERATIONS: [(u32, &str); 0] = [];
+const GENERATIONS: [(u32, &str); 1] = [(
+    19,
+    "00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a",
+)];
 
 fn program(graph: u32) -> &'static str {
     GENERATIONS
@@ -73,7 +74,7 @@ fn program(graph: u32) -> &'static str {
 
 /// The directory name of a generation of `graph` and `program`.
 fn name_of(graph: u32, program: &str) -> String {
-    format!("base7-graph{graph}-{}", &program[..8])
+    format!("base8-graph{graph}-{}", &program[..8])
 }
 
 fn name(graph: u32) -> String {
@@ -331,12 +332,8 @@ fn the_stored_states_of_every_generation_are_read_and_written_as_stored() {
     }
 }
 
-/// Stands for the freeze of graph 19, the first generation of value notes,
-/// which waits for its statement program: the id of the program a build of
-/// `sp1/` gives, which its directory is named by. Until then the generation
-/// tests above have nothing to read.
+/// Graph 19, the first generation of value notes, is frozen.
 #[test]
-#[ignore = "graph 19 needs its statement program id, which only an SP1 build gives (docs/sp1.md); see the module docs for the three writers to run then"]
 fn generation_19_is_frozen() {
     assert!(
         GENERATIONS.iter().any(|(graph, _)| *graph == 19),
