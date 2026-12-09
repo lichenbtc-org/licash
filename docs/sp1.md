@@ -64,13 +64,12 @@ hub's prover lacking one responds to no contested claim of its contracts
 | Network | Program | Id |
 |---|---|---|
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `5003bc6eb0d6867d49dea90c24b8cf2593868836c7c1f7336caef201281f6b17` |
-| signet | `hp` (the Hub's statement), new contracts (graph id 18, the slim graph: no reserve of hers, no default close, `SIGNET_SLIM`; its rules for graphs 16 and 17 are the program below's; a contract opened under that one is proven with it alone) | `002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3` |
+| signet | `hp` (the Hub's statement), new contracts (graph id 18, the slim graph, `SIGNET_SLIM`) | `002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3` |
 | signet | `hp` (the Hub's statement), contracts opened until the slim graph (graph id 17, the hub's disclosure counted only within the publication window, `SIGNET_DISCLOSE_BY`; those opened before on graph id 16; note format v6, of millisatoshis) | `006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2` |
 
 The move to SP1 was a reset (Base v7, opening state 8): no contract opened
 under RISC Zero is read or proven by this release, so `SIGNET_BEFORE` holds
-only the program before the slim graph's (`006df8db…`), which the contracts opened until graph id 17 are proven
-with. The RISC Zero ones are played by the release before, whose hub image
+only `006df8db…`, the program of the contracts opened before the slim graph. The RISC Zero ones are played by the release before, whose hub image
 holds their programs, until they end ([Upgrading](hub.md#upgrading)); a
 hub of this release refuses to start on a store holding one, and wallets
 list them as opened under RISC Zero.
@@ -293,7 +292,7 @@ A dispute's cost is its notes', then its headers', and
 almost none of it is Bitcoin's. A dispute's transactions weigh
 (`a_dispute_is_made_of_transactions_of_known_size`):
 
-| Transaction | vB | graph 18 |
+| Transaction | graphs 16 and 17, vB | graph 18, vB |
 |---|---|---|
 | `request` | 2 154 | 2 103 |
 | `respond` | 491 | 435 |
@@ -302,16 +301,12 @@ almost none of it is Bitcoin's. A dispute's transactions weigh
 | `challenge_assert` | 20 717 | 17 037 |
 | a terminal with its fee coin | 625 to 668 | 582 to 633 |
 
-From graph 18 the hub signs π1 with a Winternitz key (`lichen_babe::reveal::WotsKey`,
-131 digits) where it signed each of 254 two-bit digits with a Lamport
-preimage, and the payouts' bit outputs have two leaves, not three
-(`Terms::no_equiv`). Her reserve is none (`licash::recovery::reserve_free`): no purse
-in `request` (one output less), and a default that pays the hub alone. The
-graph 18 column is of a graph of 17 bits and a payout of 9 outputs, as
-`a_slim_graph_opens_and_the_hub_proves_the_dispute` weighs it (with
-`--nocapture`), the others as `a_dispute_is_made_of_transactions_of_known_size`
-does. A contested path ends at 17 037 vB in its largest transaction against
-20 717, an asserted and unchallenged one at 3 369 against 7 700.
+From graph 18 the hub signs π1 with one Winternitz key where it signed each
+two-bit digit with a Lamport preimage, the payouts' bit outputs have no
+equivocation leaf, and the holder has no reserve: `request` has no purse
+output. The graph 18 column is of a graph of 17 bits and a payout of 9
+outputs, as `a_slim_graph_opens_and_the_hub_proves_the_dispute` weighs it
+(with `--nocapture`).
 
 An uncontested response is a `request`, her publication, a `respond` and
 its terminal; the proof and its 28 kvB are for a contest alone.
@@ -321,7 +316,7 @@ hub's disclosure at its most (1 024 bytes), fee inputs and payout sweeps
 left out (`each_exit_weighs_its_transactions_and_its_largest_carrier_in_leaf_envelopes`,
 of graph 16). Her publication P reveals her
 filing in a leaf envelope (13 411 bytes of witness) of a coin her
-commitment C made of her purse: C and P weigh 3 921 vB (779 at one note,
+commitment C made of her purse (of her own coins from graph 18): C and P weigh 3 921 vB (779 at one note,
 1 488 at eight).
 
 | Path | Transactions | vB in all | Largest |

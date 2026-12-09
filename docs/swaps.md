@@ -380,8 +380,8 @@ does not follow them either. Before running one, drop `--chain-via` and set
 `in notes` (`in_notes` in `status --json`).
 
 With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
-wallets, paid on in notes: hubs take new deposits only to return a
-contract's reserve, so coins become notes through providers. Its info names
+wallets, paid on in notes: hubs take new deposits only to return an
+older contract's reserve, so coins become notes through providers. Its info names
 the terms under `deposits`. A wallet asks (`POST /v1/swaps/deposit`) for a
 deposit locking `amount` to a one-time address of the wallet's at a hub the
 provider swaps at,

@@ -371,8 +371,8 @@ of any other size. Payers ask a hub not naming it to keep none.
 
 With `--deposit-sweep-address ADDRESS` (and `--chain`), the hub takes
 deposits on Bitcoin: a payment to a deposit's address, once confirmed,
-locks the hub's own notes to its payer. It takes new ones only to return a
-contract's reserve on its default close (below): notes enter a hub through
+locks the hub's own notes to its payer. It takes new ones only to return the
+reserve of a contract of graph 17 or before on its default close (below): notes enter a hub through
 its contracts, and coins become notes through swap providers taking
 deposits ([swaps](swaps.md)). A plain deposit, which returns no reserve,
 asked of an earlier release is still answered and followed to the end, but a
@@ -588,16 +588,9 @@ signet and 60,000 on Bitcoin's network and Mutinynet), and
 Mutinynet's 1,051,200; 50,000, 5% a year, by default) of the part of the cap the hub lends: its own bitcoin locked is
 what it charges for, not its reserve or fee.
 
-From graph 18 a hub quotes the holder a reserve of 0 sat: nothing of hers is
-locked in the contract, and opening it costs the opening fee and her deposit
-(her part of the cap, which joins her balance). A wallet reads the reserve
-from the quote and says none (it never assumes 25,000 sat), and a contract of
-an earlier graph keeps its reserve and its words. With no reserve there is
-nothing of hers to pay a forced close's fees: they are paid from her own coins
-on Bitcoin, so a wallet refuses to start one while it holds too few, and where
-the hub does not fold a close in time it holds her claim in Folding, asking
-for coins by the block the close must start by, and starts it once they
-arrive.
+From graph 18 the holder has no reserve: her forced close is paid from her
+own coins on Bitcoin, and her wallet starts one only while it holds enough
+(`contract force-close` in [wallet-cli.md](wallet-cli.md)).
 
 A holder funds her part of the cap (`&funded=SAT`): her coin is spent whole
 in F, paying the price and, as that part, all the rest of it but less than
@@ -626,10 +619,9 @@ enough. The app and `licash-wallet` open by default a contract of the
 deposit alone, less its price; a wallet asks for more room to receive, the
 hub lending it at its interest if it lends that much; a wallet opens
 unasked no contract whose fee and interest are more than half the coin
-paying it. A hub that takes no deposits (`--deposit-sweep-address`) opens
-no contract and says so at startup: every contract's default returns the
-holder's reserve to a deposit of the hub's (below), up to graph 17: a contract
-of graph 18 has no reserve and no such deposit.
+paying it. At a hub that takes no deposits (`--deposit-sweep-address`) a
+wallet opens no contract of graph 17 or before, whose default returns the
+holder's reserve to a deposit of the hub's (below).
 
 What the hub lent, its operator may have it mint: `licash-hub mint --to
 ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
@@ -815,7 +807,8 @@ cost more pays the difference, which is why that window is two days. The
 hub's own transactions pay their fees from its wallet's fee coins, not from
 the reserve. A contract lasts 1,296 blocks (nine days) at least, and its cap
 is 268,435,454 sat at most, the widest whose forced close the holder's 25,000
-sat reserve affords at 3 sat/vB (from graph 18 she has none, and her coins pay). No contract opens on Bitcoin's network yet:
+sat reserve of graph 17 affords at 3 sat/vB (kept for graph 18, whose forced
+close her own coins pay). No contract opens on Bitcoin's network yet:
 no program is trusted there, and a hub started with `--contracts` on it
 refuses to run.
 
@@ -977,9 +970,7 @@ alone if it bears out, which pays her what it says once her contest window
 has passed and which the hub posts itself, no proof made. Contested, the
 hub proves that statement and asserts the proof; challenged, it answers
 with a kept instance, on the proof it asserted (pinned in `hub.sqlite`
-before it signs). The assertion carries π1's signed digits alone (no graph
-before 16 is built: there π2 and π3 rode beside them, unchecked by its leaf,
-for whoever relays or mines it to replace). A holder finding no proof
+before it signs). The assertion carries π1's signed digits alone. A holder finding no proof
 on chain that verifies asks the hub for the π2 and π3 of its proof
 (`/v1/contracts/openings/{id}/proof`, under a signature of her claim key
 over the assertion's txid, 96 bytes back) and leaves the assertion alone if
@@ -1051,8 +1042,7 @@ otherwise or her signatures made again, is answered as pinned. One mined
 again claiming another `b` or `E`, its txid the same (she signed two), is
 signed nothing more, and the operator is told: her payout of another `b` the
 hub takes whole by `equiv_b` with her two signatures, before her outputs'
-wait ends (from graph 18 a payout has no `equiv_b` leaves, and this is not
-needed). Of the same `b` and another `E`, a contract of graph id 16 on has
+wait ends (up to graph 17). Of the same `b` and another `E`, a contract of graph id 16 on has
 the hub post its signed response again, which reads the txid alone: its
 statement owes a claim nothing whose `E` her one-time key signed twice, the
 other signature shown in its input with no evidence. Her
@@ -1814,11 +1804,11 @@ Before starting it:
   version, as after a downgrade, is refused and left as it is. A database or
   file of a layout before beta-1 is refused by name, never read nor
   replaced.
-- On signet and Mutinynet this release quotes graph id 17 (the hub's
-  disclosure counted only within the publication window), under the same
-  program: no new program to install. Contracts opened before keep graph
-  id 16 and its rule until they end. A wallet of a release before refuses
-  a quote of graph id 17, so upgrade the apps your users run with it.
+- On signet and Mutinynet this release quotes the slim generation, under a
+  new program ([releases.md](releases.md#contract-generations)): install it
+  first. Contracts opened before keep their generation until they end. A
+  wallet of a release before refuses the quote, so upgrade the apps your
+  users run with it.
 - This release proves with SP1, not RISC Zero (docs/sp1.md): its contracts
   open under Base v7, and it reads no contract opened under RISC Zero. It
   refuses to start on a contracts store (format 4 or earlier) holding a
@@ -1982,8 +1972,7 @@ its own `sha-` tag first.
    it: v3 derives the same note keys from a seed, and the new ledger's
    empty spend log would accept the old notes' identifiers again.
 
-Contracts opened before keep their graph, program and reserve (graph 18's is none: a
-hub that quotes it quotes a reserve of 0 sat); only new openings take the new
+Contracts opened before keep their graph, program and reserve; only new openings take the new
 graph, and apps older than it open none until they are updated. Read the
 notes of each paragraph above that names a graph id or a release for what
 else an upgrade changes (fees, the header chain, the gateway's records).

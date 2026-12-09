@@ -768,6 +768,11 @@ licash-wallet onchain scan        # coins paid on Bitcoin
 
 ## Protection
 
+What this section says of a contract's reserve (paid with its price, back
+at its close, paying a forced close's fees) is of contracts of graph 17 and
+before. A contract of graph 18, which hubs quote now, has none: the price
+is the hub's alone, and a forced close is paid from her own coins on Bitcoin.
+
 A hub's page sets up protection, a recovery contract, at the hubs that open
 them (`licash-hub run --contracts`: under the mock authority on regtest,
 where such a contract protects nothing, and of genuine programs on signet and Mutinynet).
@@ -885,10 +890,8 @@ says what the claim is owed, and must prove it on Bitcoin by a deadline the
 row shows: the app checks the hub's proof, challenges one that does not
 verify, and is paid what the outcome says. Its publication's
 fees come from the contract's reserve, more only once she allows it (see
-below); from graph 18 a contract has no reserve, its fees come from her own
-coins on Bitcoin, the app refuses to start a forced close without them, and a
-close the hub failed to fold waits in Folding until she adds coins by its
-deadline. A coin for a challenge's fee, when the wallet
+below); without a reserve the app starts no forced close until her coins
+cover it, and a close the hub failed to fold waits in Folding for them. A coin for a challenge's fee, when the wallet
 holds none to set aside, is cashed out of notes at the richest hub to the
 wallet's own silent payment address through a swap provider. Before she
 forces a close, the sheet checks its fees against the rates the explorer
@@ -953,15 +956,9 @@ closes: it is not offered for a new contract nor added to the balance on
 its own, and the Money screen shows it as kept for fees. Nothing records
 it: a forced close may spend it, and so may she, by choosing it.
 
-A forced close's claim pays its fee from the contract's reserve (none from
-graph 18: her coins pay it), never more on its own. The core tells each forced
-close and each exit its contract's reserve (`Recovery.reserve`,
-`ContractExit.reserve`, read from its stored quote like `Contract.reserve`:
-0 for none, absent when unknown), and the words follow it: with none, the
-Closing row, the notice of a close with the hub and the one after paying out
-say that only her notes come back and that her coins carry a close on, and
-the fee notice says her coins pay the claim, not a reserve; with one, or
-unknown, they say as before. Should fees on Bitcoin outrun it, the row says so, a
+A forced close's claim pays its fee from the contract's reserve, never more
+on its own. Of a contract with none, the Closing row and the close notices
+say that only her notes come back and that her coins pay the close. Should fees on Bitcoin outrun it, the row says so, a
 notification asks her to act, and Allow a higher fee lets her set a total
 fee for the claim, the rest from her coins on Bitcoin: it must be in a
 block within its window, about an hour, or the notes it claimed are lost.

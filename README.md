@@ -49,9 +49,8 @@ Bitcoin with BABE.
 
 A hub charges a fee to open a contract, and interest on any bitcoin it
 locks up beside yours when you protect more than you deposit. Each hub
-sets its own prices, and the wallet shows them before you open. You also
-put in a small reserve for the Bitcoin fees of a recovery, which comes back
-to you if you never need it.
+sets its own prices, and the wallet shows them before you open. A recovery
+on Bitcoin, if you ever need one, is paid from your own coins there.
 
 Think of it as a checking account: keep your savings in cold storage, and
 spend from Licash.
