@@ -1,7 +1,7 @@
 //! Holders' claims on Bitcoin, as the ledger keeps them.
 //!
-//! A claim published in a recovery contract names notes, each by its hold
-//! key signing the claim. Once the hub reads a claim, no spend takes a note
+//! A claim published in a recovery contract names notes, each by its identity
+//! `P ‖ Q` and its hold key signing the claim. Once the hub reads a claim, no spend takes a note
 //! it names so, ever: whatever her dispute pays her, she gave the notes up
 //! for it. Each claimed note is also evidence against any other claim of it
 //! ([`Evidence::SecondClaim`]), so no note is paid twice across contracts.
@@ -25,7 +25,7 @@
 use std::collections::BTreeSet;
 
 use licash::{
-    crypto::{Point, Signature},
+    crypto::Signature,
     hold::{self, Record},
     note::Message,
     recovery::{evidence_to_bytes, Evidence, Held, Publication},
@@ -56,27 +56,23 @@ impl Hub {
         let records = held
             .records()
             .iter()
-            .map(|record| Ok((record.message.identifier()?, record)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let by_hold: BTreeSet<Point> = records.iter().map(|(y, _)| *y).collect();
+            .map(|record| (record.message.to_bytes(), record))
+            .collect::<Vec<_>>();
+        let by_hold: BTreeSet<[u8; 64]> = records.iter().map(|(y, _)| *y).collect();
         let mut locks = Vec::new();
         for lock in shown {
             let Evidence::Spend {
                 signed,
-                notes,
                 unlock: None,
             } = lock
             else {
                 continue;
             };
-            let mut ys = Vec::new();
-            for note in notes {
-                let y = note.message().identifier()?;
-                if !by_hold.contains(&y) {
-                    ys.push(y);
-                }
-            }
             let proposal = signed.proposal();
+            let ys: Vec<[u8; 64]> = (proposal.inputs().iter())
+                .map(|message| message.to_bytes())
+                .filter(|y| !by_hold.contains(y))
+                .collect();
             let bytes = evidence_to_bytes(std::slice::from_ref(lock));
             locks.push((proposal.id(), *proposal.keyset_id(), ys, bytes));
         }
@@ -87,7 +83,7 @@ impl Hub {
                 for y in ys {
                     let spent = tx
                         .prepare_cached("SELECT 1 FROM spent WHERE y = ?1")?
-                        .exists([&y.0])?;
+                        .exists([y])?;
                     if !spent && !is_shown(tx, y)? {
                         fresh.push(y);
                     }
@@ -103,7 +99,7 @@ impl Hub {
                 for y in fresh {
                     by_lock += tx.execute(
                         "INSERT INTO shown_inputs (y, lock) VALUES (?1, ?2)",
-                        params![&y.0, id.as_bytes()],
+                        params![y, id.as_bytes()],
                     )?;
                 }
             }
@@ -114,7 +110,7 @@ impl Hub {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
                     params![
                         contract,
-                        &y.0,
+                        y,
                         &context[..],
                         &record.message.to_bytes()[..],
                         &record.sig.0[..],
@@ -143,8 +139,9 @@ impl Hub {
     /// Whether the notes `ys` may be claimed by the cooperative close of
     /// `contract`: none spent, none claimed by another contract. A read:
     /// nothing is retired ([`Hub::claim_for_fold`]).
-    pub fn fold_claimable(&self, contract: &[u8; 32], ys: &[Point]) -> Result<(), Error> {
-        self.store.read(|c| open_to_fold(c, contract, None, ys))
+    pub fn fold_claimable(&self, contract: &[u8; 32], notes: &[Message]) -> Result<(), Error> {
+        let ys: Vec<[u8; 64]> = notes.iter().map(Message::to_bytes).collect();
+        self.store.read(|c| open_to_fold(c, contract, None, &ys))
     }
 
     /// Retire the notes that `publication`, the claim `contract` is closed
@@ -165,9 +162,9 @@ impl Hub {
         let records = envelope
             .records()
             .iter()
-            .map(|record| Ok((record.message.identifier()?, record)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let ys: Vec<Point> = records.iter().map(|(y, _)| *y).collect();
+            .map(|record| (record.message.to_bytes(), record))
+            .collect::<Vec<_>>();
+        let ys: Vec<[u8; 64]> = records.iter().map(|(y, _)| *y).collect();
         let held = self.store.write(|tx| {
             open_to_fold(tx, contract, Some(&context), &ys)?;
             let mut held = 0;
@@ -177,7 +174,7 @@ impl Hub {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
                     params![
                         contract,
-                        &y.0,
+                        y,
                         &context[..],
                         &record.message.to_bytes()[..],
                         &record.sig.0[..],
@@ -200,15 +197,15 @@ fn open_to_fold(
     c: &Connection,
     contract: &[u8; 32],
     context: Option<&[u8; hold::CONTEXT_BYTES]>,
-    ys: &[Point],
+    ys: &[[u8; 64]],
 ) -> Result<(), Error> {
     let mut spent = c.prepare_cached("SELECT 1 FROM spent WHERE y = ?1")?;
     let mut claims = c.prepare_cached("SELECT contract, context FROM claimed WHERE y = ?1")?;
     for y in ys {
-        if spent.exists([&y.0])? || is_shown(c, y)? {
+        if spent.exists([y])? || is_shown(c, y)? {
             return Err(Refusal::Spent.into());
         }
-        let rows = claims.query_map([&y.0], |r| {
+        let rows = claims.query_map([y], |r| {
             Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, Vec<u8>>(1)?))
         })?;
         for row in rows {
@@ -224,16 +221,16 @@ fn open_to_fold(
 
 /// Whether a claim on Bitcoin retired `y`: by its hold key's signature,
 /// or by a lock it showed.
-pub(crate) fn is_claimed(c: &Connection, y: &Point) -> Result<bool, Error> {
+pub(crate) fn is_claimed(c: &Connection, y: &[u8; 64]) -> Result<bool, Error> {
     Ok(c.prepare_cached("SELECT 1 FROM claimed WHERE y = ?1")?
-        .exists([&y.0])?
+        .exists([y])?
         || is_shown(c, y)?)
 }
 
 /// Whether a claim on Bitcoin gave `y` up by a lock alone.
-fn is_shown(c: &Connection, y: &Point) -> Result<bool, Error> {
+fn is_shown(c: &Connection, y: &[u8; 64]) -> Result<bool, Error> {
     Ok(c.prepare_cached("SELECT 1 FROM shown_inputs WHERE y = ?1")?
-        .exists([&y.0])?)
+        .exists([y])?)
 }
 
 /// A lock a claim showed, as kept: its keyset and its evidence's bytes.
@@ -248,7 +245,7 @@ pub(crate) struct Shown {
 /// warning, and said in `unread`: the others are evidence all the same.
 pub(crate) fn shown(
     c: &Connection,
-    ys: &[Point],
+    ys: &[[u8; 64]],
     unread: &mut Vec<String>,
 ) -> Result<Vec<Shown>, Error> {
     let mut stmt = c.prepare_cached(
@@ -258,7 +255,7 @@ pub(crate) fn shown(
     let mut seen = BTreeSet::new();
     let mut locks = Vec::new();
     for y in ys {
-        let rows = stmt.query_map([&y.0], |r| {
+        let rows = stmt.query_map([y], |r| {
             Ok(Shown {
                 id: ProposalId::from_bytes(r.get(0)?),
                 keyset: r.get(1)?,
@@ -273,7 +270,7 @@ pub(crate) fn shown(
                     }
                 }
                 Err(e) => {
-                    let note = hex::encode(y.0);
+                    let note = hex::encode(y);
                     tracing::warn!(%note, "a lock a claim showed not read back: {e}");
                     unread.push(format!("a lock a claim showed of the note {note}: {e}"));
                 }
@@ -284,7 +281,7 @@ pub(crate) fn shown(
 }
 
 /// Whether a claim on Bitcoin retired any of `ys`.
-pub(crate) fn claimed(c: &Connection, ys: &[Point]) -> Result<bool, Error> {
+pub(crate) fn claimed(c: &Connection, ys: &[[u8; 64]]) -> Result<bool, Error> {
     for y in ys {
         if is_claimed(c, y)? {
             return Ok(true);
@@ -299,7 +296,7 @@ pub(crate) fn claimed(c: &Connection, ys: &[Point]) -> Result<bool, Error> {
 /// one claim the ledger cannot cite is no reason to cite none.
 pub(crate) fn second_claims(
     c: &Connection,
-    ys: &[Point],
+    ys: &[[u8; 64]],
     context: &hold::Context,
     unread: &mut Vec<String>,
 ) -> Result<Vec<Evidence>, Error> {
@@ -310,7 +307,7 @@ pub(crate) fn second_claims(
     )?;
     let mut evidence = Vec::new();
     for y in ys {
-        let rows = stmt.query_map(params![&y.0, &own[..]], |r| {
+        let rows = stmt.query_map(params![y, &own[..]], |r| {
             Ok((
                 r.get::<_, [u8; hold::CONTEXT_BYTES]>(0)?,
                 r.get::<_, Vec<u8>>(1)?,
@@ -322,7 +319,7 @@ pub(crate) fn second_claims(
                 Some(e) => evidence.push(e),
                 None => unread.push(format!(
                     "another claim of the note {} does not read back",
-                    hex::encode(y.0)
+                    hex::encode(y)
                 )),
             }
         }
@@ -331,11 +328,11 @@ pub(crate) fn second_claims(
 }
 
 /// Each claim of the note `y`, whichever: its hold key's signature of it.
-pub(crate) fn claims_of(c: &Connection, y: &Point) -> Result<Vec<Evidence>, Error> {
+pub(crate) fn claims_of(c: &Connection, y: &[u8; 64]) -> Result<Vec<Evidence>, Error> {
     let mut stmt = c.prepare_cached(
         "SELECT context, message, sig FROM claimed WHERE y = ?1 ORDER BY contract",
     )?;
-    let rows = stmt.query_map([&y.0], |r| {
+    let rows = stmt.query_map([y], |r| {
         Ok((
             r.get::<_, [u8; hold::CONTEXT_BYTES]>(0)?,
             r.get::<_, Vec<u8>>(1)?,
@@ -348,7 +345,7 @@ pub(crate) fn claims_of(c: &Connection, y: &Point) -> Result<Vec<Evidence>, Erro
 /// A row of `claimed` of the note `y` as evidence: none, with a warning, of
 /// one that does not read back.
 fn cited(
-    y: &Point,
+    y: &[u8; 64],
     row: rusqlite::Result<([u8; hold::CONTEXT_BYTES], Vec<u8>, [u8; 64])>,
 ) -> Option<Evidence> {
     let read = row
@@ -357,7 +354,7 @@ fn cited(
     match read {
         Ok(evidence) => Some(evidence),
         Err(e) => {
-            tracing::warn!(note = %hex::encode(y.0), "a claim of a note not cited: {e}");
+            tracing::warn!(note = %hex::encode(y), "a claim of a note not cited: {e}");
             None
         }
     }

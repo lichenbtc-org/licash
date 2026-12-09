@@ -112,15 +112,13 @@ impl Hub {
         if lock.own {
             return Err(Refusal::Forward("the hub's own lock").into());
         }
-        let outputs = lock.proposal.outputs();
-        let charge = self.lock_charge(&lock.proposal)?;
-        if charge.count(licash::claim::Branch::Pay) != outputs.len() {
+        let Some(pays) = self.pays_hub(&lock.proposal)? else {
             return Err(Refusal::Forward("the lock pays others than the hub").into());
-        }
-        if charge.pay < least {
+        };
+        if pays < least {
             return Err(Refusal::Fee {
                 due: least,
-                paid: charge.pay,
+                paid: pays,
             }
             .into());
         }
@@ -134,7 +132,7 @@ impl Hub {
             expiry: terms.expiry(),
             request,
             node,
-            amount: charge.pay,
+            amount: pays,
             synced: self.synced_tip(),
         })
     }
