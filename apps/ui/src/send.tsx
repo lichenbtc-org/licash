@@ -455,6 +455,12 @@ export function Send() {
           amount={amount}
           set={setAmount}
           next={(asked) => void quote({ type: "code", amount_msat: null, notes: true }, asked)}
+          all={() =>
+            void attempt(async () => {
+              const all = await short(() => core.call<PayQuote>("pay_all_quote", { code: pasted }));
+              if (all) setStep({ at: "code", quote: all, amountMsat: all.amount_msat });
+            })
+          }
         />
       );
     case "address": {

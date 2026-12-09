@@ -1707,6 +1707,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "bearers" false () => bearers::list(w()?.as_ref()).map_err(Failure::from)?;
         "check_bearers" true () => bearers::check(w()?.as_ref()).await.map_err(Failure::from)?;
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
+        "pay_all_quote" false (code: String) => ops::pay_all_quote(w()?.as_ref(), &code)?;
         // The web wallet pays at a hub the code names, never after a swap: one
         // way, through no provider.
         "pay_fee" false (code: String, amount_msat: Option<u64>) =>

@@ -31,6 +31,8 @@ export function TypedAmount(props: {
   set: (amount: string) => void;
   /** Go on with `msat` typed. */
   next: (msat: number) => void;
+  /** Go on with all the notes at the one hub the code names holding the most. */
+  all: () => void;
 }) {
   const core = useCore();
   const revision = useHostState()?.revision ?? -1;
@@ -91,6 +93,7 @@ export function TypedAmount(props: {
         <Button label={props.visit ? "Continue" : "Pay"} onClick={() => {
             if (amount) props.next(amount);
           }} disabled={!amount} testid="review" />
+        {props.visit ? null : <Button label="Send all" kind="quiet" onClick={props.all} testid="all" />}
       </Actions>
     </main>
   );

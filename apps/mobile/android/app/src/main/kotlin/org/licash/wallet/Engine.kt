@@ -1918,6 +1918,10 @@ class Engine(context: Context) {
     suspend fun payQuote(code: String, amountMsat: ULong?): Result<PayQuote> =
         io { local { it.payQuote(code, amountMsat) } }
 
+    /** What paying all the notes at one hub the code names costs: the amount is the quote's. */
+    suspend fun payAllQuote(code: String): Result<PayQuote> =
+        io { local { it.payAllQuote(code) } }
+
     /** Every way of paying `code`: through each swap provider that could. */
     suspend fun payOffers(code: String, amountMsat: ULong?): Result<List<PayOffer>> =
         io { local { it.payOffers(code, amountMsat) } }

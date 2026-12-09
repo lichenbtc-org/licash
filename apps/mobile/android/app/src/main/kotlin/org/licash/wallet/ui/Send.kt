@@ -408,6 +408,18 @@ fun Send(
         }
     }
 
+    // All the notes at one hub the code names, reviewed with the amount
+    // quoted: the payment is held to it, refused if the notes changed.
+    fun planAll(s: Step.Paying) {
+        step = Step.Planning
+        scope.launch {
+            step = engine.payAllQuote(s.code).fold(
+                { quote -> Step.Review(s.code, quote.amountMsat, quote) },
+                { e -> tooLittle(e) },
+            )
+        }
+    }
+
     fun requoteInvoice(text: String) {
         step = Step.Busy("Getting a price")
         scope.launch {
@@ -539,7 +551,7 @@ fun Send(
                             }
                             is Step.Paying -> Paying(engine, ui, s, {
                                 NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it })
-                            }) { amount, shown -> plan(s, amount, shown) }
+                            }, { planAll(s) }) { amount, shown -> plan(s, amount, shown) }
                             is Step.Busy -> Middle("${s.doing}…")
                             Step.Planning -> Middle("Getting the price…")
                             is Step.Review -> Review(s.quote, payee(engine, s.code), s.through.takeIf { ui.developer }, { pay(s.code, s.amount) }) {
@@ -844,6 +856,13 @@ private fun Facts(facts: List<Fact>) {
 }
 
 /**
+ * Whether paying a code in notes offers "Send all": one that names no
+ * amount, at a hub of the wallet's. Not one it asks an amount of, nor a hub
+ * only visited, whose notes are not the wallet's.
+ */
+internal fun offersAll(asked: ULong?, visit: Boolean): Boolean = asked == null && !visit
+
+/**
  * A code to pay in notes: the amount it asks, or one typed straight in.
  * The keyboard's action only hides it: the button pays. At a hub not
  * added, what it costs is told next, once known.
@@ -854,6 +873,7 @@ private fun Paying(
     ui: Ui,
     s: Step.Paying,
     noting: @Composable () -> Unit,
+    all: () -> Unit,
     pay: (amount: ULong?, shown: ULong?) -> Unit,
 ) {
     var amount by remember { mutableStateOf(s.asked?.toLong()) }
@@ -907,6 +927,11 @@ private fun Paying(
         Spacer(Modifier.height(24.dp))
         BigButton(if (s.visit) "Continue" else "Pay", Modifier.fillMaxWidth().testTag("confirm"), enabled = amount != null) {
             pay(if (s.asked == null) amount?.toULong() else null, exact)
+        }
+        // A code that names no amount, at a hub of yours: all the notes there.
+        if (offersAll(s.asked, s.visit)) {
+            Spacer(Modifier.height(12.dp))
+            BigButton("Send all", Modifier.fillMaxWidth().testTag("all"), quiet = true) { all() }
         }
     }
 }
