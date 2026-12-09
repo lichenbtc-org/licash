@@ -240,6 +240,20 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     const refused = (await workerCall(page, "recover_closes", { hub_address: "zz", close_root: hub!.close_root, from: 0 })) as { failed?: { kind: string } };
     expect(refused.failed?.kind).toBe("invalid");
 
+    // The notes she funded it with are in her wallet first: the hub issues them once its F is 3 deep, which the page's
+    // "Protecting" (F buried once) does not wait for, and a quote of paying with notes needs the notes to pay with: with
+    // none yet, no provider is offered, whatever it pays out ("no swap provider found pays ... sat out").
+    await expect
+      .poll(
+        async () => {
+          await mineToFunded(page);
+          const listed = (await workerCall(page, "contracts")) as { ok?: { funded_received: boolean }[] };
+          return listed.ok?.[0]?.funded_received ?? false;
+        },
+        { timeout: 5 * MINUTE, intervals: [10_000] },
+      )
+      .toBe(true);
+
     // Paying for a vault with notes is served. A vault of graph 18 asks no reserve of her and no deposit for a default, so
     // its coin is the opening's price and a small part of hers, which the notes she holds cover and a provider of this
     // stack pays out on Bitcoin: the quote is made, priced, with nothing of a reserve in it.
