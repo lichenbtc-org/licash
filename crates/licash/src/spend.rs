@@ -608,6 +608,32 @@ fn branch_number(branch: Branch) -> u32 {
     }
 }
 
+/// `f` of each item, in order: one thread per item but the first where
+/// threads exist, so that the range proofs of a spend's outputs run side by
+/// side. The work and the results are those of `items.iter().map(f)`.
+#[cfg(not(target_arch = "wasm32"))]
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let Some((first, rest)) = items.split_first() else {
+        return Vec::new();
+    };
+    std::thread::scope(|scope| {
+        let f = &f;
+        let spawned: Vec<_> = rest.iter().map(|x| scope.spawn(move || f(x))).collect();
+        let mut out = vec![f(first)];
+        out.extend(spawned.into_iter().map(|t| match t.join() {
+            Ok(r) => r,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }));
+        out
+    })
+}
+
+/// Browsers have no threads to spawn.
+#[cfg(target_arch = "wasm32")]
+fn par_map<T, R>(items: &[T], f: impl Fn(&T) -> R) -> Vec<R> {
+    items.iter().map(f).collect()
+}
+
 impl SpendWitness {
     /// The payer's witness of `proposal`: `inputs` are the notes it spends,
     /// in body order, and `outputs` the openings of its outputs, the
@@ -644,7 +670,7 @@ impl SpendWitness {
             return Err(bad("an opening for each output"));
         }
         let held: u128 = inputs.iter().map(|n| u128::from(n.opening.v)).sum();
-        let (mut range, mut balance) = (Vec::new(), Vec::new());
+        let (mut jobs, mut balance) = (Vec::new(), Vec::new());
         let mut rest = outputs;
         for (branch, outs, fee) in branches {
             let (openings, tail) = rest.split_at(outs.len());
@@ -657,8 +683,7 @@ impl SpendWitness {
                 if !output.opened_by(keyset, opening) {
                     return Err(bad("opening is not the proposal's output"));
                 }
-                let index = address::index(branch, position)?;
-                range.push(value::range_prove(vks, &ctx, index, opening)?);
+                jobs.push((branch, position, opening));
             }
             balance.push(value::balance_prove(
                 vks,
@@ -670,6 +695,11 @@ impl SpendWitness {
                 fee.msat(),
             )?);
         }
+        let range = par_map(&jobs, |&(branch, position, opening)| {
+            value::range_prove(vks, &ctx, address::index(branch, position)?, opening)
+        })
+        .into_iter()
+        .collect::<Result<_, _>>()?;
         Ok(Self {
             shown,
             range,
@@ -696,13 +726,22 @@ impl SpendWitness {
             let m = value::note_m(identity.owner(), identity.hold());
             ds.push(shown.verify(key, &ctx, index_u32(i)?, &m)?);
         }
+        let mut jobs = Vec::new();
         let mut proofs = self.range.iter();
+        for (branch, outs, _) in &branches {
+            for (position, output) in outs.iter().enumerate() {
+                let proof = proofs.next().expect("counted above");
+                jobs.push((*branch, position, &output.commitment, proof));
+            }
+        }
+        let mut ranges = par_map(&jobs, |&(branch, position, c, proof)| {
+            value::range_verify(vks, &ctx, address::index(branch, position)?, c, proof)
+        })
+        .into_iter();
         for ((branch, outs, fee), balance) in branches.into_iter().zip(&self.balance) {
             let mut cs = Vec::new();
-            for (position, output) in outs.iter().enumerate() {
-                let index = address::index(branch, position)?;
-                let proof = proofs.next().expect("counted above");
-                value::range_verify(vks, &ctx, index, &output.commitment, proof)?;
+            for output in outs {
+                ranges.next().expect("counted above")?;
                 cs.push(output.commitment);
             }
             value::balance_verify(
