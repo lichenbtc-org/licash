@@ -1,24 +1,33 @@
 use licash::{
-    address::{Ephemeral, OwnerKeys},
+    address::{index, Ephemeral, OwnerKeys},
     amount::Msat,
     authorization::{Authorization, PreparedGrant, SignedProposal},
     claim::Branch,
     crypto::{schnorr_sign, tagged_hash, Signature},
-    note::{fewest_notes, Derivation, Evidence, IssuerKeys, Keyset, Note},
+    note::{Derivation, IssuerKeys, Keyset, Note},
     source::Certificate,
-    spend::{lock_hash, ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms},
-    unlink::{Nonce, Session},
+    spend::{
+        lock_hash, ChainProfile, FundedOutput, Output, Proposal, ProposalId, SpendWitness,
+        TimedLock, TimedTerms,
+    },
+    value::{public_prove, public_verify, PublicProof},
 };
 use licash_api::{
     rate, Code, ContractRange, Contracts, Fee, Fees, Hex, Info, Inquire, Inquired, Issued, Lock,
     LockState, Locked, Offer, Offered, Payment, Pinned, Problem, Refund, Release, Released, Settle,
-    Settled, Unlink, Unlinked,
+    Settled, SpendFee,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
 fn json<T: Serialize + DeserializeOwned>(value: &T) -> T {
     serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
 }
+
+/// The public fee of each branch of the fixture's spends.
+const FEE: Msat = Msat::from_msat(200);
+
+/// The context and index the fixture's input is issued under.
+const MINT_CTX: [u8; 32] = [0xAB; 32];
 
 struct Fixture {
     keys: IssuerKeys,
@@ -27,51 +36,53 @@ struct Fixture {
     input: (Note, Derivation),
     proposal: Proposal,
     outputs: Vec<Derivation>,
+    witness: SpendWitness,
 }
 
-fn note(keys: &IssuerKeys, keyset: &Keyset, d: &Derivation) -> Note {
-    let output = Output::from_derivation(d).unwrap();
-    let proof = keys
-        .prove_blinded(d.message().denomination(), output.blinded())
+/// The note of `d`, issued in public as a hub's mint does.
+fn note(keys: &IssuerKeys, d: &Derivation) -> Note {
+    let issued = keys
+        .value()
+        .issue(&MINT_CTX, 0, &d.commitment(keys.keyset()))
         .unwrap();
-    Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: Nonce::new(keyset, &output).unwrap().commit().unwrap(),
-        },
-    )
-    .unwrap()
+    Note::new(keys.keyset(), d.opening(), MINT_CTX, 0, issued).unwrap()
 }
 
 fn fixture() -> Fixture {
-    let keys = IssuerKeys::random(3).unwrap();
-    let keyset = keys.keyset().unwrap();
+    let keys = IssuerKeys::random();
+    let keyset = keys.keyset().clone();
     let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
     let d = Ephemeral::random()
         .derive(&owner.address(), Msat::sats(8), Branch::Pay, 0)
         .unwrap();
-    let input = (note(&keys, &keyset, &d), d);
+    let input = (note(&keys, &d), d);
     let e = Ephemeral::random();
     let outputs: Vec<_> = (0..2)
         .map(|i| {
-            e.derive(&owner.address(), Msat::sats(4), Branch::Pay, i)
+            e.derive(&owner.address(), Msat::from_msat(3_900), Branch::Pay, i)
                 .unwrap()
         })
         .collect();
     let proposal = Proposal::new(
         &keyset,
-        std::slice::from_ref(&input.0),
+        vec![input.0.message().clone()],
         e.public(),
         outputs
             .iter()
-            .map(|d| Output::from_derivation(d).unwrap())
+            .map(|d| Output::from_derivation(&keyset, d).unwrap())
             .collect(),
+        FEE,
         None,
+    )
+    .unwrap();
+    let witness = SpendWitness::prove(
+        &keyset,
+        &proposal,
+        &[input.0.to_value().unwrap()],
+        &outputs
+            .iter()
+            .map(|d| d.opening().clone())
+            .collect::<Vec<_>>(),
     )
     .unwrap();
     Fixture {
@@ -81,6 +92,7 @@ fn fixture() -> Fixture {
         input,
         proposal,
         outputs,
+        witness,
     }
 }
 
@@ -88,12 +100,10 @@ fn fixture() -> Fixture {
 fn bodies_carry_the_canonical_bytes_through_json() {
     let f = fixture();
     let lookup = |id: &[u8; 32]| (id == f.keyset.id()).then_some(&f.keyset);
-    let notes = vec![f.input.0.clone()];
 
     let fees = Fees {
-        spend: Fee {
+        spend: SpendFee {
             base: Msat::sats(1),
-            ppm: 2,
         },
         ..Fees::default()
     };
@@ -107,22 +117,26 @@ fn bodies_carry_the_canonical_bytes_through_json() {
     assert_eq!(info.address, f.owner.address());
     assert_eq!(info.fees, fees);
 
-    let offer = json(&Offer::new(&f.proposal, &notes));
-    let (proposal, decoded) = offer.decode(lookup).unwrap();
+    let offer = json(&Offer::new(&f.proposal, &f.witness));
+    let (proposal, witness) = offer.decode(lookup).unwrap();
     assert_eq!(proposal.id(), f.proposal.id());
-    assert_eq!(decoded, notes);
+    assert_eq!(witness, f.witness);
+    // The hub verifies the witness it is sent; it need not keep it.
+    witness.verify(f.keys.value(), &proposal).unwrap();
     assert_eq!(offer.holds().unwrap(), None);
     assert!(!serde_json::to_string(&offer).unwrap().contains("holds"));
-    // Signed by its notes' owner: one signature each, kept as made.
+    // Signed by its inputs' hold keys: one signature each, kept as made.
     let holds = vec![licash::crypto::Signature([5; 64])];
-    let held = json(&Offer::held(&f.proposal, &notes, &holds));
+    let held = json(&Offer::held(&f.proposal, &f.witness, &holds));
     assert_eq!(held.holds().unwrap(), Some(holds));
+    assert!(held.decode(lookup).is_ok());
     let mut short = held.clone();
     short.holds.as_mut().unwrap()[0].0.pop();
     assert_eq!(short.holds().unwrap_err().code, Code::Invalid);
+    // Not one for each input.
     let mut more = held.clone();
     more.holds.as_mut().unwrap().push(Hex(vec![0; 64]));
-    assert_eq!(more.holds().unwrap_err().code, Code::Invalid);
+    assert_eq!(more.decode(lookup).unwrap_err().code, Code::Invalid);
 
     let prepared = PreparedGrant::new(&f.keys, &f.proposal).unwrap();
     let grant = prepared.offer();
@@ -140,28 +154,24 @@ fn bodies_carry_the_canonical_bytes_through_json() {
     let signed = SignedProposal::sign(
         &f.keyset,
         f.proposal.clone(),
-        &notes,
         Authorization::Granted(Box::new(grant)),
         &[secret],
     )
     .unwrap();
-    let (back, decoded) = json(&Release::new(&signed, &notes)).decode(lookup).unwrap();
+    let (back, decoded) = json(&Release::new(&signed, &f.witness))
+        .decode(lookup)
+        .unwrap();
     assert_eq!(back.to_bytes(), signed.to_bytes());
-    assert_eq!(decoded, notes);
-    let unlock = prepared.release(&f.keyset, &notes, &signed).unwrap();
+    assert_eq!(decoded, f.witness);
+    let unlock = prepared.release(&f.keyset, &signed).unwrap();
     assert_eq!(json(&Released::new(&unlock)).decode().unwrap(), unlock);
 
-    // The payee's view of it.
-    let payment = json(&Payment::new(
-        "http://hub.example",
-        &signed,
-        &notes,
-        &unlock,
-    ));
+    // The payee's view of it: no witness, the grant's unlock.
+    let payment = json(&Payment::new("http://hub.example", &signed, &unlock));
     assert_eq!(payment.hub, "http://hub.example");
-    let (paid, paid_notes, paid_unlock) = payment.decode(lookup).unwrap();
+    let (paid, paid_unlock) = payment.decode(lookup).unwrap();
     assert_eq!(paid.to_bytes(), signed.to_bytes());
-    assert_eq!((paid_notes, paid_unlock), (notes.clone(), unlock));
+    assert_eq!(paid_unlock, unlock);
     let mut wrong = payment.clone();
     wrong.unlock = Hex(vec![0; 32]);
     assert_eq!(wrong.decode(lookup).unwrap_err().code, Code::Invalid);
@@ -170,18 +180,14 @@ fn bodies_carry_the_canonical_bytes_through_json() {
     let fields = serde_json::to_value(&payment).unwrap();
     let mut keys: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["hub", "keyset", "notes", "signed", "unlock"]);
+    assert_eq!(keys, ["hub", "keyset", "signed", "unlock"]);
 
+    // The payee opens the output it derived to a note issued under the
+    // grant's seal.
     let paid = signed
-        .open_granted_output(&f.keyset, &notes, 0, &f.outputs[0], &unlock)
+        .open_granted_output(&f.keyset, 0, &f.outputs[0], &unlock)
         .unwrap();
-    let session = Session::start(&f.keyset, &paid, &f.outputs[0]).unwrap();
-    let request = json(&Unlink::new(session.request())).decode().unwrap();
-    assert_eq!(&request, session.request());
-    let nonce = prepared.unlink_nonces().remove(0);
-    let answer = nonce.answer(&f.keys, &request).unwrap().answer();
-    let answer = json(&Unlinked::new(&answer)).decode().unwrap();
-    session.finish(&f.keyset, &answer).unwrap();
+    assert_eq!(paid.amount(), Msat::from_msat(3_900));
 
     let note = f.input.0.message().clone();
     let signature = Signature([3; 64]);
@@ -219,24 +225,22 @@ fn an_inquiry_asks_of_whole_notes_and_a_bounded_number() {
 #[test]
 fn malformed_and_foreign_bodies_are_problems() {
     let f = fixture();
-    let notes = vec![f.input.0.clone()];
     let none = |_: &[u8; 32]| None;
     assert_eq!(
-        Offer::new(&f.proposal, &notes)
+        Offer::new(&f.proposal, &f.witness)
             .decode(none)
             .unwrap_err()
             .code,
         Code::UnknownKeyset
     );
     let lookup = |id: &[u8; 32]| (id == f.keyset.id()).then_some(&f.keyset);
-    let mut offer = Offer::new(&f.proposal, &notes);
+    let mut offer = Offer::new(&f.proposal, &f.witness);
     offer.proposal.0.pop();
     assert_eq!(offer.decode(lookup).unwrap_err().code, Code::Invalid);
-    let mut offer = Offer::new(&f.proposal, &notes);
-    offer.notes[0].0[20] ^= 1;
+    // A witness is the length its proposal's shape says.
+    let mut offer = Offer::new(&f.proposal, &f.witness);
+    offer.witness.0.pop();
     assert_eq!(offer.decode(lookup).unwrap_err().code, Code::Invalid);
-    assert!(serde_json::from_str::<Unlink>(r#"{"request":"0g"}"#).is_err());
-    assert!(serde_json::from_str::<Unlink>(r#"{"request":7}"#).is_err());
     let short = Released {
         unlock: Hex(vec![0; 31]),
     };
@@ -244,13 +248,9 @@ fn malformed_and_foreign_bodies_are_problems() {
     let release = Release {
         keyset: Hex(vec![0; 31]),
         signed: Hex(vec![]),
-        notes: vec![],
+        witness: Hex(vec![]),
     };
     assert_eq!(release.decode(lookup).unwrap_err().code, Code::Invalid);
-    let unlinked = Unlinked {
-        answer: Hex(vec![0xff; 32]),
-    };
-    assert_eq!(unlinked.decode().unwrap_err().code, Code::Invalid);
 }
 
 #[test]
@@ -270,8 +270,6 @@ fn problems_and_their_statuses_are_the_wire_contract() {
         (Code::Spent, "spent", 409),
         (Code::Reissued, "reissued", 409),
         (Code::Fee, "fee", 409),
-        (Code::Unlinked, "unlinked", 409),
-        (Code::Expired, "expired", 409),
         (Code::UnknownLock, "unknown_lock", 404),
         (Code::NotALock, "not_a_lock", 409),
         (Code::Checkpoint, "checkpoint", 409),
@@ -288,6 +286,12 @@ fn problems_and_their_statuses_are_the_wire_contract() {
         assert_eq!(serde_json::to_string(&code).unwrap(), format!("\"{name}\""));
         assert_eq!(code.status(), status);
     }
+    // The unlinking codes are gone: a hub of an older build says them, and
+    // they read as a refusal of a later version.
+    for gone in ["unlinked", "expired"] {
+        let code: Code = serde_json::from_str(&format!("\"{gone}\"")).unwrap();
+        assert_eq!(code, Code::Unknown);
+    }
     assert_eq!(licash_api::OFFER, "/v1/offer");
     let id = ProposalId::from_bytes([0xab; 32]);
     let path = licash_api::lock_state(&id);
@@ -296,24 +300,26 @@ fn problems_and_their_statuses_are_the_wire_contract() {
     assert_eq!(licash_api::lock_id("ab").unwrap_err().code, Code::Invalid);
     assert_eq!(licash_api::lock_id("zz").unwrap_err().code, Code::Invalid);
     // Info and fees of a hub that predates locks.
-    let fees: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1,"ppm":0}}"#).unwrap();
-    assert_eq!((fees.lock, fees.refund), (Fee::default(), Fee::default()));
+    let fees: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1}}"#).unwrap();
+    assert_eq!(
+        (fees.lock, fees.refund),
+        (SpendFee::default(), SpendFee::default())
+    );
     // A fee of a hub counting whole satoshis is not read as millisatoshis.
-    assert!(serde_json::from_str::<Fees>(r#"{"spend":{"base":1,"ppm":0}}"#).is_err());
+    assert!(serde_json::from_str::<Fees>(r#"{"spend":{"base":1}}"#).is_err());
     assert_eq!(format!("{:?}", Hex(vec![1, 2])), "Hex(2 bytes)");
 }
 
 #[test]
 fn fees_compare_and_combine_each_with_its_like() {
-    let fee = |base, ppm| Fee {
+    let fee = |base| SpendFee {
         base: Msat::from_msat(base),
-        ppm,
     };
     let m = Msat::from_msat;
     let agreed = Fees {
-        spend: fee(1, 100),
-        lock: fee(1, 100),
-        refund: fee(1, 100),
+        spend: fee(1),
+        lock: fee(1),
+        refund: fee(1),
         output_msat: m(100),
     };
     assert!(!agreed.above(&agreed));
@@ -321,28 +327,16 @@ fn fees_compare_and_combine_each_with_its_like() {
     // One raised is above, whatever else went down.
     for raised in [
         Fees {
-            spend: fee(2, 0),
-            ..agreed
+            spend: fee(2),
+            ..Fees::default()
         },
         Fees {
-            spend: fee(0, 101),
-            ..agreed
+            lock: fee(2),
+            ..Fees::default()
         },
         Fees {
-            lock: fee(2, 100),
-            ..agreed
-        },
-        Fees {
-            lock: fee(1, 101),
-            ..agreed
-        },
-        Fees {
-            refund: fee(2, 100),
-            ..agreed
-        },
-        Fees {
-            refund: fee(1, 101),
-            ..agreed
+            refund: fee(2),
+            ..Fees::default()
         },
         Fees {
             output_msat: m(101),
@@ -357,109 +351,110 @@ fn fees_compare_and_combine_each_with_its_like() {
         assert!(!raised.least(&agreed).above(&raised));
     }
     let other = Fees {
-        spend: fee(0, 500),
-        lock: fee(3, 0),
-        refund: fee(1, 100),
+        spend: fee(0),
+        lock: fee(3),
+        refund: fee(1),
         output_msat: Msat::ZERO,
     };
     assert_eq!(
         agreed.least(&other),
         Fees {
-            spend: fee(0, 100),
-            lock: fee(1, 0),
-            refund: fee(1, 100),
+            spend: fee(0),
+            lock: fee(1),
+            refund: fee(1),
             output_msat: Msat::ZERO,
         }
     );
     assert_eq!(
         agreed.most(&other),
         Fees {
-            spend: fee(1, 500),
-            lock: fee(3, 100),
-            refund: fee(1, 100),
+            spend: fee(1),
+            lock: fee(3),
+            refund: fee(1),
             output_msat: m(100),
         }
     );
 }
 
 #[test]
-fn a_fee_is_exact_in_millisatoshis_on_value_and_on_the_notes_made() {
+fn a_fee_is_flat_in_millisatoshis_and_on_the_outputs_made() {
     let m = Msat::from_msat;
+    let fee = |base| SpendFee { base: m(base) };
     let fees = Fees {
-        spend: Fee {
-            base: m(100),
-            ppm: 100,
-        },
-        lock: Fee {
-            base: m(200),
-            ppm: 0,
-        },
-        refund: Fee {
-            base: m(300),
-            ppm: 0,
-        },
+        spend: fee(100),
+        lock: fee(200),
+        refund: fee(300),
         output_msat: m(100),
     };
     let spend = fees.spending();
-    // 100 msat, and 100 ppm of 10 sat, 1 msat: each note made adds 100.
-    assert_eq!(spend.due(Msat::sats(10), 0), m(101));
-    assert_eq!(spend.due(Msat::sats(10), 4), m(501));
-    // The part on value rounds up to the millisatoshi.
-    assert_eq!(spend.due(m(10_001), 0), m(102));
-    assert_eq!(spend.due(m(1), 0), m(101));
-    // Each branch of a lock its own fee on value, the same on notes.
-    assert_eq!(fees.locking().due(Msat::ZERO, 5), m(700));
-    assert_eq!(fees.refunding().due(Msat::ZERO, 5), m(800));
-    // No part on the notes made is the fee on value alone.
+    // The base, and each output a branch makes adds its own: nothing of
+    // what the notes are worth, which the hub never sees.
+    assert_eq!(spend.due(0), m(100));
+    assert_eq!(spend.due(4), m(500));
+    // Each branch of a lock its own base, the same on outputs.
+    assert_eq!(fees.locking().due(5), m(700));
+    assert_eq!(fees.refunding().due(5), m(800));
+    // No part on the outputs made is the base alone.
     let plain = Fees {
         output_msat: Msat::ZERO,
         ..fees
     };
-    assert_eq!(
-        plain.spending().due(m(10_001), 64),
-        fees.spend.due(m(10_001))
-    );
+    assert_eq!(plain.spending().due(64), m(100));
     assert_eq!(
         Fees {
             output_msat: Msat::MAX,
             ..fees
         }
         .spending()
-        .due(m(8), usize::MAX),
+        .due(usize::MAX),
         Msat::MAX
     );
+    // At least what a hub asks to keep a payment.
+    assert_eq!(spend.at_least(m(1_000)).due(1), m(1_000));
+    assert_eq!(spend.at_least(m(10)).due(1), m(200));
 
-    // Before the notes are known: as many as two parts of the value can
-    // take, each in its fewest notes.
-    assert_eq!(spend.at_most(Msat::ZERO), m(100));
-    // 4 msat is 4 notes, the most of any amount up to 7.
-    assert_eq!(spend.at_most(m(7)), m(101 + 2 * 4 * 100));
-    for value in (0..20_000u64).step_by(7) {
-        for payee in (0..=value).step_by(13) {
-            let notes = fewest_notes(m(payee)) + fewest_notes(m(value - payee));
-            assert!(spend.due(m(value), notes) <= spend.at_most(m(value)));
-        }
-    }
-    assert_eq!(
-        plain.spending().at_most(m(10_001)),
-        fees.spend.due(m(10_001))
-    );
-
-    // One that charges none on notes says nothing of it.
-    let old: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1,"ppm":0}}"#).unwrap();
+    // One that charges none on outputs says nothing of it.
+    let old: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1}}"#).unwrap();
     assert_eq!(old.output_msat, Msat::ZERO);
     assert!(!serde_json::to_string(&plain).unwrap().contains("output"));
     let said = serde_json::to_string(&fees).unwrap();
     assert!(said.contains(r#""output_msat":100"#), "{said}");
     assert!(said.contains(r#""base_msat":100"#), "{said}");
+    assert!(!said.contains("ppm"), "{said}");
     assert_eq!(serde_json::from_str::<Fees>(&said).unwrap(), fees);
+}
+
+/// What a swap provider, a Lightning gateway or a deposit charges is on an
+/// amount its charger sees: a base and parts per million, unlike the hub's
+/// flat fee on a spend ([`SpendFee`]).
+#[test]
+fn a_fee_on_an_amount_its_charger_sees_is_a_base_and_parts_per_million() {
+    let m = Msat::from_msat;
+    let fee = Fee {
+        base: m(100),
+        ppm: 100,
+    };
+    // 100 ppm of 10 sat is 1 msat, rounded up to the millisatoshi.
+    assert_eq!(fee.due(Msat::sats(10)), m(101));
+    assert_eq!(fee.due(m(10_001)), m(102));
+    assert_eq!(fee.due(m(1)), m(101));
+    assert_eq!(fee.due_sat(10_000), Some(2));
+    assert_eq!(fee.due_sat(u64::MAX), None);
+    let total = m(1_000_000);
+    let most = fee.most_within(total).unwrap();
+    assert!(most + fee.due(most) <= total);
+    assert!(most + m(1) + fee.due(most + m(1)) > total);
+    assert_eq!(fee.most_within(m(99)), None);
+    assert_eq!(
+        serde_json::to_value(fee).unwrap(),
+        serde_json::json!({"base_msat": 100, "ppm": 100})
+    );
 }
 
 #[test]
 fn lock_bodies_carry_a_lock_and_its_settlement() {
     let f = fixture();
     let lookup = |id: &[u8; 32]| (id == f.keyset.id()).then_some(&f.keyset);
-    let notes = vec![f.input.0.clone()];
     let preimage = [7; 32];
     let terms = TimedTerms::new(
         ChainProfile::Core30DefaultRegtest,
@@ -475,37 +470,64 @@ fn lock_bodies_carry_a_lock_and_its_settlement() {
         .ownership()
         .owner_secret(f.owner.spend_secret())
         .unwrap();
-    // A lock of the fixture's outputs, refunding to a fresh output.
+    // A lock of the fixture's outputs, refunding to a fresh output, each
+    // branch paying the public fee.
     let lock = || {
         let back = Ephemeral::random()
-            .derive(&f.owner.address(), Msat::sats(8), Branch::Refund, 0)
+            .derive(
+                &f.owner.address(),
+                Msat::from_msat(7_800),
+                Branch::Refund,
+                0,
+            )
             .unwrap();
-        let refund = vec![Output::from_derivation(&back).unwrap()];
+        let refund = vec![Output::from_derivation(&f.keyset, &back).unwrap()];
         let proposal = Proposal::new(
             &f.keyset,
-            &notes,
+            vec![f.input.0.message().clone()],
             f.proposal.ephemeral(),
             f.proposal.outputs().to_vec(),
-            Some(TimedLock::new(terms.clone(), refund).unwrap()),
+            FEE,
+            Some(TimedLock::new(terms.clone(), refund, FEE).unwrap()),
         )
         .unwrap();
-        SignedProposal::sign(&f.keyset, proposal, &notes, Authorization::Plain, &[secret]).unwrap()
+        let openings: Vec<_> = (f.outputs.iter().chain([&back]))
+            .map(|d| d.opening().clone())
+            .collect();
+        let witness = SpendWitness::prove(
+            &f.keyset,
+            &proposal,
+            &[f.input.0.to_value().unwrap()],
+            &openings,
+        )
+        .unwrap();
+        let signed =
+            SignedProposal::sign(&f.keyset, proposal, Authorization::Plain, &[secret]).unwrap();
+        (signed, witness)
     };
-    let signed = lock();
+    let (signed, witness) = lock();
     // A plain spend pays no one through a payment.
-    let plain = Payment::new("h", &signed, &notes, &[0; 32]);
+    let plain = Payment::new("h", &signed, &[0; 32]);
     assert_eq!(plain.decode(lookup).unwrap_err().code, Code::Invalid);
-    let (decoded, decoded_notes) = json(&Lock::new(&signed, &notes)).decode(lookup).unwrap();
+    let (decoded, decoded_witness) = json(&Lock::new(&signed, &witness)).decode(lookup).unwrap();
     assert_eq!(decoded.to_bytes(), signed.to_bytes());
-    assert_eq!(decoded_notes, notes);
+    assert_eq!(decoded_witness, witness);
+    // Both of its branches are witnessed.
+    decoded_witness
+        .verify(f.keys.value(), decoded.proposal())
+        .unwrap();
+    // A witness of another proposal's shape is refused.
+    let mut short = Lock::new(&signed, &witness);
+    short.witness.0.truncate(short.witness.0.len() - 96);
+    assert_eq!(short.decode(lookup).unwrap_err().code, Code::Invalid);
 
-    let certificate = Certificate::attest(&f.keys, &signed, &notes).unwrap();
+    let certificate = Certificate::attest(&f.keys, &signed).unwrap();
     let locked = json(&Locked::new(&certificate));
-    let checked = locked.decode(&f.keyset, &signed, &notes).unwrap();
+    let checked = locked.decode(&f.keyset, &signed).unwrap();
     assert_eq!(checked.to_bytes(), certificate.to_bytes());
     // Another lock's certificate is refused.
-    let foreign = Certificate::attest(&f.keys, &lock(), &notes).unwrap();
-    let wrong = Locked::new(&foreign).decode(&f.keyset, &signed, &notes);
+    let foreign = Certificate::attest(&f.keys, &lock().0).unwrap();
+    let wrong = Locked::new(&foreign).decode(&f.keyset, &signed);
     assert_eq!(wrong.unwrap_err().code, Code::Invalid);
 
     let id = signed.proposal().id();
@@ -564,19 +586,28 @@ fn lock_bodies_carry_a_lock_and_its_settlement() {
     };
     assert_eq!(short.decode().unwrap_err().code, Code::Invalid);
 
+    // The hub issues each output of a branch under the lock's id, at the
+    // index its position has; a payee makes a note of its opening.
+    let id = *signed.proposal().id().as_bytes();
     let issuances: Vec<_> = signed
         .proposal()
         .outputs()
         .iter()
-        .map(|o| Nonce::new(&f.keyset, o).unwrap().issue(&f.keys).unwrap())
+        .enumerate()
+        .map(|(i, o)| {
+            let at = index(Branch::Pay, i).unwrap();
+            f.keys.value().issue(&id, at, &o.commitment()).unwrap()
+        })
         .collect();
-    let decoded = json(&Issued::new(&issuances)).decode(&f.keyset).unwrap();
-    for (issuance, d) in decoded.iter().zip(&f.outputs) {
-        issuance.open(&f.keyset, d).unwrap();
+    let decoded = json(&Issued::new(&issuances)).decode().unwrap();
+    assert_eq!(decoded, issuances);
+    for (i, (issuance, d)) in decoded.iter().zip(&f.outputs).enumerate() {
+        let at = index(Branch::Pay, i).unwrap();
+        Note::new(&f.keyset, d.opening(), id, at, *issuance).unwrap();
     }
     let mut broken = Issued::new(&issuances);
     broken.issuances[0].0.pop();
-    assert_eq!(broken.decode(&f.keyset).unwrap_err().code, Code::Invalid);
+    assert_eq!(broken.decode().unwrap_err().code, Code::Invalid);
 }
 
 #[test]
@@ -1209,15 +1240,85 @@ fn a_memo_is_its_words_one_space_apart_short_and_printable() {
     }
 }
 
+/// The fixture's outputs as a receipt asks for them: each with its public
+/// amount and the proof that its commitment opens to it, under `FUNDED_CTX`.
+const FUNDED_CTX: [u8; 32] = [5; 32];
+
+fn funded(f: &Fixture) -> Vec<(FundedOutput, PublicProof)> {
+    (f.outputs.iter().enumerate())
+        .map(|(i, d)| {
+            let output = FundedOutput::from_opening(&f.keyset, d.opening()).unwrap();
+            let proof = public_prove(f.keyset.value(), &FUNDED_CTX, i as u32, d.opening());
+            (output, proof)
+        })
+        .collect()
+}
+
+#[test]
+fn a_receipts_outputs_name_their_amounts_with_the_proof_they_open_to_them() {
+    use licash_api::{LockOutput, Receive};
+    let f = fixture();
+    let outputs = funded(&f);
+    let receive = json(&Receive::new(
+        f.keyset.id(),
+        &Ephemeral::random().public(),
+        &outputs,
+        &[5; 32],
+    ));
+    let wire = serde_json::to_value(&receive).unwrap();
+    let first = &wire["outputs"][0];
+    assert_eq!(first["amount_msat"], 3_900);
+    let mut fields: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    assert_eq!(fields, ["amount_msat", "commitment", "proof"]);
+    assert!(!wire.to_string().contains("denomination"));
+    let decoded = receive.outputs().unwrap();
+    assert_eq!(decoded.len(), 2);
+    for (i, ((output, proof), (made, _))) in decoded.iter().zip(&outputs).enumerate() {
+        assert_eq!(output, made);
+        // What the hub checks before it issues the output in public.
+        public_verify(
+            f.keyset.value(),
+            &FUNDED_CTX,
+            i as u32,
+            output.amount().msat(),
+            &output.commitment(),
+            proof,
+        )
+        .unwrap();
+        // Not at another amount.
+        assert!(public_verify(
+            f.keyset.value(),
+            &FUNDED_CTX,
+            i as u32,
+            output.amount().msat() + 1,
+            &output.commitment(),
+            proof,
+        )
+        .is_err());
+    }
+    // An amount past a note's range, a short proof or a bad point are
+    // problems.
+    let mut huge = receive.clone();
+    huge.outputs[0].amount = Msat::MAX;
+    assert_eq!(huge.outputs().unwrap_err().code, Code::Invalid);
+    let mut short = receive.clone();
+    short.outputs[1].proof.0.pop();
+    assert_eq!(short.outputs().unwrap_err().code, Code::Invalid);
+    let mut bad: LockOutput = receive.outputs[0].clone();
+    bad.commitment = Hex(vec![0; 33]);
+    assert_eq!(bad.decode().unwrap_err().code, Code::Invalid);
+    // As many as a lock has inputs, at most.
+    let mut many = receive.clone();
+    many.outputs = vec![receive.outputs[0].clone(); licash::spend::MAX_INPUTS + 1];
+    assert_eq!(many.outputs().unwrap_err().code, Code::Invalid);
+}
+
 #[test]
 fn a_receipt_says_a_memo_only_if_asked_and_only_as_a_memo_is_made() {
     use licash_api::Receive;
     let f = fixture();
-    let outputs: Vec<Output> = f
-        .outputs
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs = funded(&f);
     let ephemeral = Ephemeral::random().public();
     let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
     // Without, the same bytes as before memos: a hub's stored receipts stay its own.
@@ -1241,11 +1342,7 @@ fn a_receipt_says_a_memo_only_if_asked_and_only_as_a_memo_is_made() {
 fn an_exact_receipt_asks_its_total_and_commits_to_a_description_hash() {
     use licash_api::{receivable, Fee, Receive, MAX_RECEIVE_SURPLUS};
     let f = fixture();
-    let outputs: Vec<Output> = f
-        .outputs
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs = funded(&f);
     let ephemeral = Ephemeral::random().public();
     let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
     // Without, the same bytes as before: a hub's stored receipts stay its own.
@@ -1303,11 +1400,7 @@ fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
         Deposit, DepositStatus, Depositing, Deposits, Funding, Receive, ReceiveState, ReceiveStatus,
     };
     let f = fixture();
-    let outputs: Vec<Output> = f
-        .outputs
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs = funded(&f);
     let ephemeral = Ephemeral::random().public();
     let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
     let deposit = Deposit {
@@ -1416,12 +1509,7 @@ fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
 /// a Nostr key, proved by `signer`'s spend key.
 fn proved_info(owner: &OwnerKeys, signer: &OwnerKeys) -> Info {
     let keysets: Vec<Keyset> = (0..2)
-        .map(|i| {
-            IssuerKeys::from_seed(&[7; 32], i, 3)
-                .unwrap()
-                .keyset()
-                .unwrap()
-        })
+        .map(|i| IssuerKeys::from_seed(&[7; 32], i).keyset().clone())
         .collect();
     let mut info = Info::new(&keysets, owner.address(), Fees::default(), None);
     info.nostr = Some(hex::encode([9; 32]));
@@ -1485,10 +1573,8 @@ fn a_hub_proves_its_identity_and_nothing_else() {
     changed.keysets.reverse();
     refused(changed, "the keysets reordered");
     let mut changed = info.clone();
-    let third = IssuerKeys::from_seed(&[7; 32], 2, 3).unwrap();
-    changed
-        .keysets
-        .push(Hex(third.keyset().unwrap().to_bytes()));
+    let third = IssuerKeys::from_seed(&[7; 32], 2);
+    changed.keysets.push(Hex(third.keyset().to_bytes()));
     refused(changed, "a keyset added");
     let mut changed = info.clone();
     changed.proof.as_mut().unwrap().0[10] ^= 1;
@@ -1503,9 +1589,8 @@ fn a_hub_proves_its_identity_and_nothing_else() {
     // What it does not sign may change.
     let mut changed = info.clone();
     changed.relays = vec!["wss://relay.example".into()];
-    changed.fees.spend = Fee {
+    changed.fees.spend = SpendFee {
         base: Msat::sats(5),
-        ppm: 0,
     };
     assert_eq!(changed.proved(signet), Ok(true));
 }
@@ -1821,11 +1906,7 @@ fn a_fixed_payment_locks_the_most_notes_it_covers() {
 fn a_close_deposit_names_its_payment_and_the_block_it_is_watched_until() {
     use licash_api::{CloseTerms, Deposit, Receive};
     let f = fixture();
-    let outputs: Vec<Output> = f
-        .outputs
-        .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
-        .collect();
+    let outputs = funded(&f);
     let ephemeral = Ephemeral::random().public();
     let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
     let close = Deposit {

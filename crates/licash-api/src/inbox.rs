@@ -41,9 +41,9 @@ pub const ACKS: &str = "/v1/inbox/acks";
 pub const DEFAULT_KEPT_FOR: i64 = 4 * 365 * 24 * 60 * 60 + 24 * 60 * 60;
 
 /// What a hub asks to keep a payment for its payee, as its
-/// [`crate::Info::keeping`] tells: that the spend pay it at least
-/// `min_fee` in all, its fee counted, which prices what it stores without
-/// its learning what the payee is paid. A payment paying less is released
+/// [`crate::Info::keeping`] tells: that the spend's public fee be at least
+/// `min_fee` in all, its flat fee counted, which prices what it stores
+/// without its learning what the payee is paid. A payment paying less is released
 /// all the same, not kept ([`Released::kept`]): its payer mails it or
 /// hands it over. Whoever keeps payments may ask so, of what is paid to
 /// it.
@@ -243,8 +243,9 @@ pub struct Taken {
 /// knows.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Receipt {
-    #[serde(flatten)]
-    pub release: crate::Release,
+    /// The keyset the spend names, and the signed spend ([`Payment`]).
+    pub keyset: Hex,
+    pub signed: Hex,
     pub unlock: Hex,
     /// Its [`Keep::note`], if its payer sent one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,7 +257,8 @@ impl Receipt {
     pub fn at(self, hub: &str) -> Payment {
         Payment {
             hub: hub.to_owned(),
-            release: self.release,
+            keyset: self.keyset,
+            signed: self.signed,
             unlock: self.unlock,
             note: self.note,
         }

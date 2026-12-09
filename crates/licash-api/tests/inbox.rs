@@ -11,7 +11,7 @@ fn release() -> Release {
     Release {
         keyset: Hex(vec![1; 32]),
         signed: Hex(vec![2; 40]),
-        notes: vec![Hex(vec![3; 10])],
+        witness: Hex(vec![3; 10]),
     }
 }
 
@@ -132,14 +132,17 @@ fn malformed_asks_are_invalid() {
 #[test]
 fn a_payment_kept_is_one_at_the_hub_its_payee_takes_it_at() {
     let receipt = Receipt {
-        release: release(),
+        keyset: Hex(vec![1; 32]),
+        signed: Hex(vec![2; 40]),
         unlock: Hex(vec![7; 32]),
         note: None,
     };
     let read: Receipt = serde_json::from_str(&text(&receipt)).unwrap();
     let payment = read.at("http://hub.example");
     assert_eq!(payment.hub, "http://hub.example");
-    assert_eq!(text(&payment.release), text(&release()));
+    // The payee gets the spend and its unlock, not the witness the hub keeps.
+    assert_eq!(payment.keyset, release().keyset);
+    assert_eq!(payment.signed, release().signed);
     assert_eq!(payment.unlock, Hex(vec![7; 32]));
     assert_eq!(payment.note, None);
     assert_eq!(inbox::feed(42), "/v1/inbox?after=42");
@@ -157,7 +160,8 @@ fn a_note_goes_with_its_payment_and_is_of_one_size() {
         assert_eq!(odd.decode().unwrap_err().code, Code::Invalid, "{size}");
     }
     let receipt = Receipt {
-        release: release(),
+        keyset: Hex(vec![1; 32]),
+        signed: Hex(vec![2; 40]),
         unlock: Hex(vec![7; 32]),
         note: noted.note.clone(),
     };
