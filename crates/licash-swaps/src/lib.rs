@@ -588,8 +588,9 @@ pub struct Provider<T: Transport> {
     /// Swaps in hand, by the client's lock.
     busy: Mutex<HashSet<[u8; 32]>>,
     /// Held while one request is checked against what the provider holds
-    /// and recorded.
-    taking: Mutex<()>,
+    /// and recorded, and while its wallet pays its notes to itself
+    /// ([`Provider::step`]): what it holds is not known between the two.
+    taking: tokio::sync::Mutex<()>,
     /// The hubs the operator was told the provider holds too little at.
     short: Mutex<HashSet<String>>,
     /// The hubs the operator was told usual wallets refuse its lead at.
@@ -804,7 +805,7 @@ impl<T: Transport> Provider<T> {
             store: Arc::new(store),
             config,
             busy: Mutex::default(),
-            taking: Mutex::default(),
+            taking: tokio::sync::Mutex::default(),
             short: Mutex::default(),
             long: Mutex::default(),
             short_on_chain: Default::default(),
@@ -1435,7 +1436,8 @@ impl<T: Transport> Provider<T> {
             expiry_from: incoming.expiry,
             expiry,
         };
-        self.record(request, &key, &terms, &to_info, own_address.is_some())?;
+        self.record(request, &key, &terms, &to_info, own_address.is_some())
+            .await?;
         tracing::info!(id = %hex::encode(key), %from, %to, amount = %request.amount, %fee, expiry, "swap accepted");
         self.lock(&key).await.map_err(unavailable)?;
         Ok(self
@@ -1481,7 +1483,7 @@ impl<T: Transport> Provider<T> {
     /// enough at hub `to` beside the swaps it has yet to lock there. Into
     /// its `own` hub, if it may yet take as many of hub `from`'s notes, its
     /// lock's ephemeral secret with it.
-    fn record(
+    async fn record(
         &self,
         request: &Request,
         id: &[u8; 32],
@@ -1489,7 +1491,7 @@ impl<T: Transport> Provider<T> {
         to_info: &licash_api::Info,
         own: bool,
     ) -> Result<(), Problem> {
-        let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+        let _taking = self.taking.lock().await;
         self.admit(terms.from, terms.paid)?;
         // A hub issues its own lock: it pays from no stock of its notes.
         if !(own && self.issuer.is_some()) {
@@ -1763,8 +1765,13 @@ impl<T: Transport> Provider<T> {
         }
         // Notes whose hub knows what they were worth (issued in public) are
         // paid to the wallet itself, so that a swap's notes are not known.
-        if let Err(e) = self.wallet.refresh().await {
-            tracing::warn!("notes stay known to their hubs for now: {e}");
+        // Held back from what a request is checked against: while they are
+        // in flight the wallet does not count them as available.
+        {
+            let _taking = self.taking.lock().await;
+            if let Err(e) = self.wallet.refresh().await {
+                tracing::warn!("notes stay known to their hubs for now: {e}");
+            }
         }
         // Of payouts, those whose clients claimed their coins only: the rest
         // follow the chain (Provider::follow_payouts).

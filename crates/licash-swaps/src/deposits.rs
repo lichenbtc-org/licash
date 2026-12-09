@@ -546,7 +546,7 @@ impl<T: Transport> Provider<T> {
         let max_open = i64::try_from(terms.max_open).unwrap_or(i64::MAX);
         let claim_key = random_key();
         {
-            let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+            let _taking = self.taking.lock().await;
             let free = self
                 .stock()
                 .map_err(unavailable)?
@@ -843,7 +843,7 @@ impl<T: Transport> Provider<T> {
                 // timed out. Recorded before locking: a lock made, then the
                 // provider stopped, is looked for, never made again blindly.
                 let enough = {
-                    let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+                    let _taking = self.taking.lock().await;
                     let free = self
                         .stock()?
                         .into_iter()
