@@ -121,7 +121,18 @@ impl Net {
     /// Her ask for the notes of contract `id`, and what the hub issues of
     /// it given the outputs of `terms`.
     fn issue(&self, id: &[u8; 32], notes: &FundedNotes, terms: &[FundedOutput]) -> FundedIssue {
-        let asked = ask(&self.wallet, &self.keyset, id, &[9; 32], notes).unwrap();
+        self.issue_with(&[9; 32], id, notes, terms)
+    }
+
+    /// [`Net::issue`] of a holder whose seed is `seed`: another preimage.
+    fn issue_with(
+        &self,
+        seed: &[u8; 32],
+        id: &[u8; 32],
+        notes: &FundedNotes,
+        terms: &[FundedOutput],
+    ) -> FundedIssue {
+        let asked = ask(&self.wallet, &self.keyset, id, seed, notes).unwrap();
         // As the hub reads it off the wire.
         let asked = FundedAsk::decode(&asked.encode()).unwrap();
         FundedIssue {
@@ -214,4 +225,24 @@ async fn a_commitment_not_in_the_terms_is_declined_and_nothing_issued() {
     let more = net.funded(3_001);
     let issue = net.issue(&[4; 32], &notes, &more.outputs);
     declined(issue_funded(&net.hub, &issue, true));
+}
+
+#[tokio::test]
+async fn an_ask_under_another_preimage_after_the_notes_issued_is_declined() {
+    let net = net().await;
+    let notes = net.funded(3_000);
+    let issue = net.issue(&[1; 32], &notes, &notes.outputs);
+    let lock = issue_funded(&net.hub, &issue, true).unwrap().unwrap();
+    // Her proofs at the context of another preimage's hash: valid, yet the
+    // notes of the contract are issued already.
+    let other = net.issue_with(&[8; 32], &[1; 32], &notes, &notes.outputs);
+    assert_ne!(other.preimage, issue.preimage);
+    let why = declined(issue_funded(&net.hub, &other, true));
+    assert!(!why.is_empty());
+    let hash = licash::spend::lock_hash(&other.preimage);
+    assert!(net.hub.own_lock_of(&hash).unwrap().is_none());
+    // Nor does asking without leave to issue find another lock.
+    assert_eq!(issue_funded(&net.hub, &other, false).unwrap(), None);
+    // The first ask is still answered by its lock.
+    assert_eq!(issue_funded(&net.hub, &issue, true).unwrap(), Some(lock));
 }
