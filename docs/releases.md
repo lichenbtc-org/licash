@@ -97,6 +97,12 @@ together are its generation, named as
 close from her own coins on Bitcoin ([sp1.md](sp1.md#measured)). No build
 since beta-1 opened a graph before 16, and none plays one now.
 
+Value notes ([value-notes.md](value-notes.md)) are a reset: graphs 16 to 18
+are played by the build before, their fixtures are retired here, and graph 19
+is the first generation of value notes. Its fixtures wait for its statement
+program id (an SP1 build); `crates/licash-contract/tests/generations.rs` says
+how to write them then.
+
 Every build plays (pays, closes, recovers from, disputes and proves) every
 generation a build since beta-1 opened contracts of while any such contract
 may live. A generation retires only once the last build opening it is

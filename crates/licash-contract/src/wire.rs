@@ -596,7 +596,7 @@ pub struct CloseOffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundedNotes {
     pub ephemeral: licash::crypto::Point,
-    pub outputs: Vec<licash::spend::Output>,
+    pub outputs: Vec<licash::spend::FundedOutput>,
 }
 message!(
     Open,
@@ -639,12 +639,12 @@ message!(
         let request_keys = r.array()?;
         let ephemeral = licash::crypto::Point(r.array()?);
         ephemeral.to_projective()?;
-        let n = r.count(licash::spend::OUTPUT_BYTES)?;
+        let n = r.count(licash::spend::FUNDED_OUTPUT_BYTES)?;
         ensure!(n > 0, "an empty funded list");
         let mut outputs = Vec::with_capacity(n);
         for _ in 0..n {
-            let bytes = r.take(licash::spend::OUTPUT_BYTES)?;
-            outputs.push(licash::spend::Output::from_bytes(bytes)?);
+            let bytes = r.take(licash::spend::FUNDED_OUTPUT_BYTES)?;
+            outputs.push(licash::spend::FundedOutput::from_bytes(bytes)?);
         }
         let close = CloseOffer {
             script: ScriptBuf::from_bytes(r.blob()?.to_vec()),
@@ -1032,10 +1032,9 @@ pub(crate) mod tests {
         };
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
-            licash::spend::Output::new(
-                licash::amount::Msat::sats(n),
+            licash::spend::FundedOutput::new(
                 licash::crypto::Point::from_projective(&point),
-                [n as u8; 32],
+                licash::amount::Msat::sats(n),
             )
             .unwrap()
         };
@@ -1052,7 +1051,7 @@ pub(crate) mod tests {
             mock: false,
             request_keys: keys.public().request_keys().unwrap().digest(),
             funded: FundedNotes {
-                ephemeral: output(3).blinded(),
+                ephemeral: output(3).commitment(),
                 outputs: vec![output(4), output(8)],
             },
             close: CloseOffer {
@@ -1115,15 +1114,15 @@ pub(crate) mod tests {
         assert_eq!(
             open,
             released(
-                501,
-                "74cd5f86ed05f8d7418989611cf37be0ad9d377a892fd82bb98d41190837e5a4"
+                437,
+                "eb44e1686593145a412413c45ddd067d48ebb5c3f2cf3571bf6d6a9c8c072ef9"
             )
         );
         assert_eq!(
             terms,
             released(
-                54368,
-                "cc1e51fe7a1929576dbf45e01302b8cb0e0d402dac53edf3ee7e2a8a66fb21db"
+                54086,
+                "f88110ba1d202502fde1ddcb8b67a7aa084f66deebea1fb9e3e3d6ef7deac29c"
             )
         );
     }
@@ -1144,10 +1143,9 @@ pub(crate) mod tests {
     #[test]
     fn an_open_carries_her_own_key_last_and_only_a_key_of_her_own() {
         let keys = crate::keys::HolderKeys::derive(&[1; 32], &[2; 32]);
-        let output = licash::spend::Output::new(
-            licash::amount::Msat::sats(4),
+        let output = licash::spend::FundedOutput::new(
             licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&4u64.into())),
-            [4; 32],
+            licash::amount::Msat::sats(4),
         )
         .unwrap();
         let open = Open {
@@ -1166,7 +1164,7 @@ pub(crate) mod tests {
             mock: false,
             request_keys: [5; 32],
             funded: FundedNotes {
-                ephemeral: output.blinded(),
+                ephemeral: output.commitment(),
                 outputs: vec![output],
             },
             close: CloseOffer {

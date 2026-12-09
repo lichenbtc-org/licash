@@ -415,12 +415,7 @@ fn offer(
         graph.deposit_units > 0,
         "her part of the contract is funded: a quote of none opens nothing"
     );
-    check_funded(
-        &open.funded.outputs,
-        &quote.keyset,
-        &quote.limits,
-        graph.deposit_units,
-    )?;
+    check_funded(&open.funded.outputs, &quote.limits, graph.deposit_units)?;
     Ok(Base::new(Parts {
         nonce: id,
         holder_wots: open.request_keys,
@@ -442,12 +437,11 @@ fn offer(
     })?)
 }
 
-/// The outputs she funds her part with: notes the keyset issues, at most
-/// as many as one claim can hold, worth exactly her part, `units` whole
-/// satoshis.
+/// The outputs she funds her part with: commitments to notes of the
+/// keyset, each naming its amount, at most as many as one claim can hold,
+/// worth exactly her part, `units` whole satoshis.
 fn check_funded(
-    outputs: &[licash::spend::Output],
-    keyset: &licash::note::Keyset,
+    outputs: &[licash::spend::FundedOutput],
     limits: &licash::base::Limits,
     units: u32,
 ) -> Result<()> {
@@ -459,11 +453,8 @@ fn check_funded(
     );
     let mut worth = licash::amount::Msat::ZERO;
     for output in outputs {
-        keyset
-            .key(output.denomination())
-            .context("a funded output the keyset doesn't issue")?;
         worth = worth
-            .checked_add(output.denomination())
+            .checked_add(output.amount())
             .context("funded outputs overflow")?;
     }
     ensure!(
@@ -1999,15 +1990,16 @@ pub mod testing {
     pub fn funded() -> wire::FundedNotes {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
-            licash::spend::Output::new(
-                licash::amount::Msat::sats(n),
+            licash::spend::FundedOutput::new(
                 licash::crypto::Point::from_projective(&point),
-                [n as u8; 32],
+                licash::amount::Msat::sats(n),
             )
             .unwrap()
         };
         wire::FundedNotes {
-            ephemeral: output(3).blinded(),
+            ephemeral: licash::crypto::Point::from_projective(&licash::crypto::generator_mul(
+                &3u64.into(),
+            )),
             outputs: vec![output(8), output(4)],
         }
     }
@@ -2050,10 +2042,9 @@ pub mod testing {
             holder_wots: holder.public().request_keys().unwrap().digest(),
             funded: licash::spend::funded_root(&funded().outputs).unwrap(),
             claim_key: holder.claim_key().serialize(),
-            keyset: licash::note::IssuerKeys::from_seed(&[7; 32], 0, 3)
-                .unwrap()
+            keyset: licash::note::IssuerKeys::from_seed(&[7; 32], 0)
                 .keyset()
-                .unwrap(),
+                .clone(),
             deposit: serialize(&OutPoint {
                 txid: Txid::from_byte_array([4; 32]),
                 vout: 0,
@@ -2655,27 +2646,26 @@ mod tests {
             graph::party_pub(&hub).unwrap().payout_spk
         );
 
-        // Outputs worth other than her part, not the keyset's, too few or
-        // too many: nothing opens.
+        // Outputs worth other than her part, too few or too many: nothing
+        // opens.
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
-            licash::spend::Output::new(
-                licash::amount::Msat::sats(n),
+            licash::spend::FundedOutput::new(
                 licash::crypto::Point::from_projective(&point),
-                [n as u8; 32],
+                licash::amount::Msat::sats(n),
             )
             .unwrap()
         };
         for (outputs, error) in [
             (vec![output(8)], "worth 8"),
             (vec![output(8), output(4), output(1)], "worth 13"),
-            (vec![output(12)], "keyset"),
+            (vec![output(11)], "worth 11"),
             (vec![], "1 to"),
             ((0..33).map(|_| output(1)).collect(), "1 to"),
         ] {
             let other = wire::Open {
                 funded: wire::FundedNotes {
-                    ephemeral: output(3).blinded(),
+                    ephemeral: output(3).commitment(),
                     outputs,
                 },
                 ..open.clone()
@@ -3313,7 +3303,8 @@ mod tests {
     }
 
     /// Writes the stored states of a funded opening of graph
-    /// `LICASH_FIXTURE_GRAPH` (`tests/generations/base7-graph<id>-<program>/`,
+    /// `LICASH_FIXTURE_GRAPH` and program `LICASH_FIXTURE_PROGRAM`
+    /// (`tests/generations/base7-graph<id>-<program>/`,
     /// read by `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
     /// bytes `Hub::to_bytes` and `Holder::to_bytes` give, which the hub's
     /// store and the holder's keep as they are. Run once, when the
@@ -3329,17 +3320,17 @@ mod tests {
             .parse()
             .unwrap();
         let (a, h, _, _) = funded_opening(&testing::base_at(&[graph as u8; 32], graph));
+        let program = std::env::var("LICASH_FIXTURE_PROGRAM").expect("LICASH_FIXTURE_PROGRAM");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "tests/generations/base7-graph{graph}-{}",
-            if graph >= licash::recovery::SLIM_FROM {
-                "002cc80c"
-            } else {
-                "006df8db"
-            }
+            &program[..8]
         ));
+        let digest = h.signed().unwrap().base.digest();
+        let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         for (file, bytes) in [
             ("hub-state.bin", h.to_bytes()),
             ("holder-state.bin", a.to_bytes()),
+            ("state-base-digest.hex", format!("{digest}\n").into_bytes()),
         ] {
             let mut out = std::fs::OpenOptions::new()
                 .write(true)
