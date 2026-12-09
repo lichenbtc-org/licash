@@ -222,9 +222,19 @@ async fn settle(eco: &Eco, phone: &Phone, moves: usize) -> anyhow::Result<()> {
     .await
 }
 
+/// In the move chooser, adding the coin to the balance, whatever it
+/// recommends: the way is there once a contract can be opened with the
+/// coin, else adding is all there is, so none is waited for long.
+async fn add_to_balance(phone: &Phone) -> anyhow::Result<()> {
+    if phone.by_id("move-way-add", 20).await.is_ok() {
+        phone.tap_id("move-way-add").await?;
+    }
+    Ok(())
+}
+
 /// What was paid on Bitcoin, once found there, added to the balance with
-/// no protection, as its owner asks from its coin's sheet, once warned:
-/// nothing moves by itself.
+/// no contract, as its owner asks from its coin's sheet: nothing moves by
+/// itself.
 async fn move_in(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     on_bitcoin(phone).await?;
     until("the payment found on Bitcoin", 300, || async {
@@ -243,8 +253,12 @@ async fn move_in(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("coin-row").await?;
     phone.tap_id("move-in").await?;
     phone.by_id("move-coin", 10).await?;
+    add_to_balance(phone).await?;
     phone.tap_id("move-in-anyway").await?;
     phone.gone("move-in-anyway", 30).await?;
+    // The move's own page, with its steps, opens as it is made.
+    phone.by_id("state", 30).await?;
+    phone.back().await?;
     phone.back_past_sheet_to("onchain").await?;
     phone.back_to("receive").await?;
     Ok(())
@@ -2006,10 +2020,13 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Asked to from its coin's sheet, once warned: moved in, none left on Bitcoin.
     phone.tap_id("coin-row").await?;
     phone.tap_id("move-in").await?;
+    add_to_balance(phone).await?;
     phone.tap_id("move-in-anyway").await?;
-    // The sheet stays while it is done, and hides the page behind it: none
-    // of its rows are seen until it goes.
+    // The sheet stays while it is done, then the move's own page opens: the
+    // page behind is seen again once that is left.
     phone.gone("move-in-anyway", 60).await?;
+    phone.by_id("state", 30).await?;
+    phone.back().await?;
     until("all moved back into the balance", 300, || async {
         mine(eco).await?;
         let views = phone.views().await?;
@@ -2100,17 +2117,18 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // leads to the guide asked for, not to the offer). Moved in all the
     // same, unprotected.
     on_bitcoin(phone).await?;
-    // From its coin's sheet, which shows the offer once it is quoted, the
-    // coin being in a block.
+    // From its coin's move chooser, which offers a contract once it is quoted,
+    // the coin being in a block.
     until("the coin found on Bitcoin", 300, || async {
         mine(eco).await?;
         Ok(phone.has("coin-row").await?.then_some(()))
     })
     .await?;
     phone.tap_id("coin-row").await?;
+    phone.tap_id("move-in").await?;
     until("protection offered for 100000", 300, || async {
         mine(eco).await?;
-        Ok(phone.has("offer-protect").await?.then_some(()))
+        Ok(phone.has("move-way-open").await?.then_some(()))
     })
     .await?;
     // The sheet closed, then the page left.
