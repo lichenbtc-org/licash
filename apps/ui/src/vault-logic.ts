@@ -5,12 +5,11 @@
 // step about vaults (NextStep.kt). Nothing here draws or asks.
 
 import { LEAST_PAYOUT } from "./everyday";
-import { digits, msat, msatDigits, msatGroup, sat } from "./format";
+import { digits, msat, msatGroup, sat } from "./format";
 import type {
   Balance,
   Contract,
   ContractExit,
-  ContractInspection,
   ContractRange,
   ContractSafety,
   ExitStep,
@@ -425,7 +424,7 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
   const protecting = contracts.filter((c) => sameHub(c.hub, hub) && c.state.type === "protecting");
   const covered = Math.min(held, Math.floor(protecting.reduce((n, c) => n + c.covers_msat, 0) / 1000));
   const caps = protecting.reduce((n, c) => n + c.cap, 0);
-  return coverOf(held, covered, caps, notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0));
+  return coverOf(held, covered, caps, notes.filter((n) => sameHub(n.hub, hub)).length);
 }
 
 /**
@@ -744,12 +743,6 @@ export function exitSays(e: ContractExit, height: number, blockSecs: number): st
 
 /** Whether an exit waits for the person. */
 export const exitNeedsYou = (e: ContractExit): boolean => e.step === "needs_consent" || e.step === "never_fitted";
-
-/** A vault's denominations in sat, those below a sat with decimals: `0.125, 0.25, 1, 2 sat`. Whole sats alone from a host that sends no msat (Protect.kt `denominationsSaid`). */
-export function denominationsSaid(info: ContractInspection): string {
-  const all = info.denominations_msat ?? [];
-  return `${all.length === 0 ? info.denominations.map(digits).join(", ") : all.map(msatDigits).join(", ")} sat`;
-}
 
 /** What the smallest dispute output is (Protect.kt `OUTPUT_MEANS`). */
 export const OUTPUT_MEANS = "A claim through a dispute is paid in outputs of powers of two of this size; less than it is rounded down.";

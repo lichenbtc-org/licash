@@ -111,8 +111,8 @@ describe("the web wallet's payment details", () => {
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     const host = await Bun.file("../desktop/host/src/lib.rs").text();
     const calls = [
-      "bitcoin_address", "move_largest_to_licash", "move_coin_to_licash", "move_coin_fee", "pay_all_quote", "pay_offers", "choose_pay_offer", "renew_limit",
-      "optimize_notes", "optimization_quote", "relearn_hub", "hub_resting_ms", "hub_answers_ms",
+      "bitcoin_address", "move_largest_to_licash", "move_coin_to_licash", "move_coin_fee", "pay_all_quote", "pay_offers", "choose_pay_offer",
+      "relearn_hub", "hub_resting_ms", "hub_answers_ms",
       "fees_raised", "approve_fees", "words_due", "words",
     ];
     for (const call of calls) {
@@ -121,7 +121,7 @@ describe("the web wallet's payment details", () => {
       expect(dispatch).toContain(`"${call}" ${flag} (`);
     }
     // Asked outside the wallet's calls on the host, and the web core's `calls!` as the rest.
-    for (const call of ["set_renew_limit", "logs", "export_logs"]) {
+    for (const call of ["logs", "export_logs"]) {
       expect(host).toContain(`"${call}" =>`);
       expect(dispatch).toContain(`"${call}" false (`);
     }

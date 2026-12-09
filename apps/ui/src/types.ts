@@ -15,7 +15,7 @@ export type Kind =
   | "payout"
   | "contract"
   | "swap"
-  | "optimized"
+  | "refreshed"
   | "funded"
   | "closed"
   | "sent_onchain"
@@ -109,7 +109,6 @@ export interface Rate {
 export interface Hub {
   url: string;
   fee_base_msat: number;
-  fee_ppm: number;
   fee_output_msat: number;
   deposits: { min: number; max: number } | null;
   silent: boolean;
@@ -334,17 +333,16 @@ export interface Holding {
 
 export interface Notes {
   hub: string;
-  denomination_msat: number;
-  count: number;
+  amount_msat: number;
+  /** Whether the hub knows its amount: the wallet pays it to itself (refreshes it) next time. */
+  known_to_hub: boolean;
 }
 
 export type Flow =
   | "received"
   | "sent"
   | "moved"
-  | "optimized"
-  | "renewed"
-  | "normalized"
+  | "refreshed"
   | "protection";
 
 export type Way = "licash" | "lightning" | "bitcoin";
@@ -363,15 +361,8 @@ export interface StatEvent {
   network_fee_msat: number | null;
 }
 
-export interface Unlink {
-  at: number;
-  waited: number;
-  amount_msat: number;
-}
-
 export interface Stats {
   events: StatEvent[];
-  unlinks: Unlink[];
 }
 
 export interface HubAmount {
@@ -402,15 +393,6 @@ export interface FeesRaised {
   hub: string;
   charged: Fees;
   agreed: Fees;
-}
-
-export interface NoteOptimization {
-  id: string | null;
-  hub: string;
-  value_msat: number;
-  fee_msat: number;
-  notes_before: number;
-  notes_after: number;
 }
 
 export interface ExtraCode {
@@ -578,8 +560,6 @@ export interface ContractQuote {
   suggested_cap: number;
   suggested_blocks: number;
   dust: number;
-  denominations: number[];
-  funded_notes: number;
   exit_blocks: number;
   /** Of `coins`, those a contract costs more than half of (Home's `costly`): none is recommended to open with. */
   costly: string[];
@@ -607,12 +587,9 @@ export interface ContractInspection {
   hub_reserve: number;
   claim_limit: number;
   note_limit: number;
-  denominations: number[];
   keyset: string;
   graph_version: number;
   program: string;
-  /** Every denomination in msat, sub-sat ones too. Absent from an older host: `denominations` are all there is. */
-  denominations_msat?: number[];
   /** What a claim through a dispute is paid in, in sat: the payout's unit, its smallest output and its output beyond the binary ones. Absent from an older host. */
   payout_unit?: number;
   smallest_output?: number;
@@ -1045,8 +1022,8 @@ export interface NoteLine {
   made_by: string;
   made_by_itself: boolean;
   spent_by: string | null;
-  /** Whether its hub can tell which payment it came from when it is spent. */
-  linking: "linked" | "unlinked" | "stays_linked";
+  /** Whether its hub knows its amount: it was issued in public. */
+  known_to_hub: boolean;
   /** Spent by a copy of the wallet, as its hub showed: never here. */
   gone: boolean;
   /** When the wallet got it, in seconds since the Unix epoch. */
@@ -1056,7 +1033,7 @@ export interface NoteLine {
 export interface NotesOf {
   spent: NoteLine[];
   made: NoteLine[];
-  paid: { to: "payee" | "itself" | "hub" | "kept"; hub: string; amount_msat: number; notes_msat: number[] }[];
+  paid: { to: "payee" | "itself" | "hub" | "kept"; hub: string; amount_msat: number }[];
 }
 
 // ---- What the desktop host keeps (U9) ----

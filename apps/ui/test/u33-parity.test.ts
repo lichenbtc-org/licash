@@ -24,7 +24,7 @@ describe("what finished, in Android's words", () => {
     expect(words("moved")).toBe("12,345 sat added to your balance");
     expect(words("invoice")).toBe("Received 12,345 sat over Lightning");
     expect(words("contract")).toBe("Contract ready");
-    for (const silent of ["received", "funded", "onchain", "optimized", "closed"] as const) expect(words(silent)).toBeNull();
+    for (const silent of ["received", "funded", "onchain", "refreshed", "closed"] as const) expect(words(silent)).toBeNull();
   });
   test("failed, with where to read why in sight and none of the why out of it", () => {
     expect(settled(line("a", "sent", "failed"))).toMatchObject({ text: "Sending 12,345 sat failed: see History for why", failed: true });

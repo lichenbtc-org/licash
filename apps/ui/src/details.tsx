@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
-import { titleOf, optimizationCost } from "./activity";
+import { titleOf, refreshCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
 import { ShowBearer } from "./bearer";
@@ -222,7 +222,7 @@ export function DetailsPage() {
       <div class="figures heading" data-testid="amount">
         {costOnly(activity.kind) ? (
           <span class="figure-number small">
-            <Value value={optimizationCost(activity.fee_msat, failed)} />
+            <Value value={refreshCost(activity.fee_msat, failed)} />
           </span>
         ) : (
           <>
@@ -422,10 +422,10 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
               {/* A received line says what came, its fee beside it; the balance rose by the one less the other (everyday.ts `netOf`). */}
               {a.kind === "received" && !failed && a.fee_msat > 0 ? <Fee label="Fee" fee={a.fee_msat} of={a.amount_msat} testid="fee" /> : null}
               {d?.type === "notes" ? hub("At", d.hub) : null}
-              {a.kind === "optimized" ? (
+              {a.kind === "refreshed" ? (
                 <>
-                  {advanced && !failed && props.notes ? <Line label="Notes" value={`${props.notes.spent.length} in, ${props.notes.made.length} out`} testid="optimized-notes" /> : null}
-                  <p class="say">Smaller notes leave room for receiving and help recovery fit its note limit.</p>
+                  {advanced && !failed && props.notes ? <Line label="Notes" value={`${props.notes.spent.length} in, ${props.notes.made.length} out`} testid="refreshed-notes" /> : null}
+                  <p class="say">Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it.</p>
                 </>
               ) : null}
             </>
@@ -550,7 +550,7 @@ function NotesBreakdown(props: { notes: NotesOf }) {
       {paid.length ? (
         <Group title="What they paid">
           {paid.map((p, i) => (
-            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msat(p.amount_msat)} quiet={p.notes_msat.length ? `${p.notes_msat.length} ${p.notes_msat.length === 1 ? "note" : "notes"}` : undefined} testid="note-paid" />
+            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msat(p.amount_msat)} testid="note-paid" />
           ))}
         </Group>
       ) : null}

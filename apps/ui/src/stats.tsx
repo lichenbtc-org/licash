@@ -82,7 +82,7 @@ export function Stats() {
     };
   }, [core, key, revision]);
 
-  const summary = records ? summarize(records.events, records.unlinks, shown) : null;
+  const summary = records ? summarize(records.events, shown) : null;
   const choose = (p: Period) => {
     setPeriod(p);
     setBack(0);
@@ -311,7 +311,6 @@ function Spending(props: { s: Summary; advanced: boolean }) {
   const { s } = props;
   const f = s.fees;
   if (f.total === 0) return null;
-  const upkeep: [string, Costs | null][] = [["Optimizing", s.optimizing], ["Renewing", s.renewing], ["Exact notes", s.normalizing]];
   // The purposes are read against each other, and so are who was paid: each list to the same decimals (a row not shown holds none; Stats.kt `Spending`).
   const ways = WAYS.filter((w) => f.sending[w]);
   const said = msatGroup([...ways.map((w) => f.sending[w]!), f.moving, f.upkeep, f.protection]);
@@ -322,7 +321,7 @@ function Spending(props: { s: Summary; advanced: boolean }) {
         <Line key={w} label={`Sending ${lower(SAID[w])}`} value={said[i]!} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
       ))}
       {f.moving > 0 ? <Line label="Moving" value={said[ways.length]!} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
-      {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
+      {f.upkeep > 0 ? <Line label="Refreshing notes" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.refreshed.amount) ?? undefined} /> : null}
       {f.protection > 0 ? <Line label="Contracts" value={said[ways.length + 2]!} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
         <Line label="Hubs" value={hubs} testid="paid-hubs" />
@@ -330,11 +329,6 @@ function Spending(props: { s: Summary; advanced: boolean }) {
         {f.network > 0 ? <Line label="Bitcoin's miners" value={miners} /> : null}
         {f.unsplit > 0 ? <Line label="Not itemized" value={unsplit} /> : null}
       </More>
-      {props.advanced && upkeep.some(([, c]) => c) ? (
-        <More label="Note upkeep">
-          {upkeep.map(([title, c]) => (c ? <Line key={title} label={title} value={`${digits(c.count)} · usually ${msat(c.usualFee)}`} quiet={ppmShare(c.usualPpm) ?? undefined} /> : null))}
-        </More>
-      ) : null}
     </Group>
   );
 }
@@ -345,9 +339,7 @@ function Timing(props: { s: Summary; advanced: boolean }) {
   const rows: [string, number][] = [];
   for (const w of WAYS) if (s.sending[w]?.usualSecs != null) rows.push([`Sending ${lower(SAID[w])}`, s.sending[w]!.usualSecs!]);
   if (s.swapping?.usualSecs != null) rows.push(["Moving between hubs", s.swapping.usualSecs]);
-  if (s.optimizing?.usualSecs != null) rows.push(["Optimizing notes", s.optimizing.usualSecs]);
-  if (props.advanced && s.renewing?.usualSecs != null) rows.push(["Renewing notes", s.renewing.usualSecs]);
-  if (s.unlinking) rows.push(["Until notes are unlinked", s.unlinking.usual]);
+  if (s.refreshing?.usualSecs != null) rows.push(["Refreshing notes", s.refreshing.usualSecs]);
   if (!rows.length) return null;
   return (
     <Group title="How long it takes">
@@ -356,12 +348,6 @@ function Timing(props: { s: Summary; advanced: boolean }) {
       ))}
       <More label="About these times">
         <p class="say">The middle of them, from the start of each to its end. A payment that is not done yet, or failed, is not timed.</p>
-        {s.unlinking ? (
-          <>
-            <Line label="Notes unlinked" value={digits(s.unlinking.count)} />
-            <Line label="Average wait" value={took(s.unlinking.mean)} />
-          </>
-        ) : null}
       </More>
     </Group>
   );

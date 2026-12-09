@@ -11,7 +11,6 @@ import {
   cover,
   renewal,
   OUTPUT_MEANS,
-  denominationsSaid,
   depositSplit,
   exitNeedsYou,
   exitSays,
@@ -436,15 +435,6 @@ describe("exits and consent", () => {
 });
 
 describe("a vault's technical details", () => {
-  test("say every denomination, those below a sat with decimals", () => {
-    const info = { ...inspection, denominations: [1, 2], denominations_msat: [125, 250, 500, 1000, 2000, 1_024_000] };
-    expect(denominationsSaid(info)).toBe("0.125, 0.25, 0.5, 1, 2, 1,024 sat");
-  });
-  test("say whole sats alone from a host that sends no msat", () => {
-    const { denominations_msat: _, ...old } = inspection;
-    expect(denominationsSaid(old)).toBe("1, 2 sat");
-    expect(denominationsSaid({ ...old, denominations_msat: [] })).toBe("1, 2 sat");
-  });
   test("say what a dispute pays in, for a host that sends it", () => {
     expect(inspection.payout_unit).toBe(1);
     expect(inspection.smallest_output).toBe(512);

@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { bits, barLength, fit, flowOf, from, inAndOut, shortTo, sizeOf, spentHeading } from "../src/notes-flow";
 import type { NoteLine, NotesOf } from "../src/types";
 
-const note = (amount_msat: number): NoteLine => ({ id: `n${amount_msat}`, hub: "https://h", amount_msat, made_by: "x", made_by_itself: true, spent_by: null, linking: "linked", gone: false, added_at: 0 });
-const paid = (to: NotesOf["paid"][number]["to"], notes_msat: number[]): NotesOf["paid"][number] => ({ to, hub: "https://h", amount_msat: notes_msat.reduce((s, n) => s + n, 0), notes_msat });
+const note = (amount_msat: number): NoteLine => ({ id: `n${amount_msat}`, hub: "https://h", amount_msat, made_by: "x", made_by_itself: true, spent_by: null, known_to_hub: false, gone: false, added_at: 0 });
+const paid = (to: NotesOf["paid"][number]["to"], notes_msat: number[]): NotesOf["paid"][number] => ({ to, hub: "https://h", amount_msat: notes_msat.reduce((s, n) => s + n, 0) });
 
 describe("bits", () => {
   test("1 msat is 1, 1 sat is 10, 4,096 msat is 13", () => {
@@ -37,7 +37,7 @@ describe("what is drawn", () => {
 
 describe("what is said", () => {
   test("in and out, with those kept", () => {
-    const flow = flowOf({ spent: [note(8000), note(1000)], made: [], paid: [paid("payee", [4000]), paid("kept", [2000, 1000]), paid("itself", [500])] })!;
+    const flow = flowOf({ spent: [note(8000), note(1000)], made: [note(2000), note(1000)], paid: [paid("payee", [4000]), paid("kept", [2000, 1000]), paid("itself", [500])] })!;
     expect(inAndOut(flow)).toBe("2 notes in, 4 out (2 kept).");
   });
   test("none kept, one in", () => expect(inAndOut(flowOf({ spent: [note(8000)], made: [], paid: [paid("payee", [8000])] })!)).toBe("1 note in, 1 out."));

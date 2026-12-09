@@ -106,10 +106,10 @@ describe("fees", () => {
     expect(charge({ base_msat: 0, ppm: 1 })).toBe("1 ppm");
     expect(charge({ base_msat: 1_000, ppm: 1 })).toBe("1 sat + 1 ppm");
     expect(charge({ base_msat: 0, ppm: 0 })).toBe("None");
-    const hub = { fee_base_msat: 0, fee_ppm: 1, fee_output_msat: 100 };
-    expect(paying(hub)).toBe("1 ppm + 0.1 sat a note");
-    expect(paying({ ...hub, fee_ppm: 0 })).toBe("0.1 sat a note");
-    expect(paying({ ...hub, fee_output_msat: 0 })).toBe("1 ppm");
+    const hub = { fee_base_msat: 1_000, fee_output_msat: 100 };
+    expect(paying(hub)).toBe("1 sat + 0.1 sat a note");
+    expect(paying({ ...hub, fee_base_msat: 0 })).toBe("0.1 sat a note");
+    expect(paying({ ...hub, fee_output_msat: 0 })).toBe("1 sat");
   });
 
   test("compared amounts all show three decimals when any has a fraction (Format.kt msatGroup)", () => {

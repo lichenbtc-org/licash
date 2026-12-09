@@ -55,7 +55,7 @@ export interface Terms {
 
 /** The terms of `range` over `blocks`, as `q` quotes them, no inbound asked of the hub. */
 export const termsOf = (ask: Ask, q: ContractQuote, range: ContractRange, blocks: number): Terms => ({
-  fit: (coin, least) => ask("contract_fit", { range, blocks, coin, least_cap: least, inbound: 0, dust: q.dust, denominations: q.denominations, notes: q.funded_notes }),
+  fit: (coin, least) => ask("contract_fit", { range, blocks, coin, least_cap: least, inbound: 0, dust: q.dust }),
   price: (cap, funded) => ask("contract_price", { range, cap, blocks, funded }),
   fee: (cap, funded) => ask("contract_fee", { range, cap, blocks, funded }),
   capAtLeast: (want) => ask("contract_cap_at_least", { range, sat: want }),

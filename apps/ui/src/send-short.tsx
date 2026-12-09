@@ -60,7 +60,7 @@ export function TypedAmount(props: {
     amount === null || props.visit
       ? null
       : (props.hubs ?? []).reduce<{ hub: Hub; fee: number } | null>((best, hub) => {
-          const fee = payingUpTo(hub, amount);
+          const fee = payingUpTo(hub);
           return !best || fee > best.fee ? { hub, fee } : best;
         }, null);
   const fee = exact ?? estimated?.fee ?? null;
@@ -68,7 +68,7 @@ export function TypedAmount(props: {
     fee !== null && amount !== null && estimated
       ? breakdown(amount, fee, {
           components: [[exact !== null ? "Hub" : "Hub (estimate)", fee]],
-          rate: { base_msat: estimated.hub.fee_base_msat, ppm: estimated.hub.fee_ppm },
+          rate: { base_msat: estimated.hub.fee_base_msat, ppm: 0 },
           noteMsat: estimated.hub.fee_output_msat,
           explanation:
             exact !== null

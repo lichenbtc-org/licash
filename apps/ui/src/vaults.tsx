@@ -51,7 +51,6 @@ import {
   renewal,
   costOf,
   OUTPUT_MEANS,
-  denominationsSaid,
   depositSplit,
   exitNeedsYou,
   exitSays,
@@ -531,7 +530,6 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
           <Line label="Type" value="Native corrected" />
           <Line label="Graph version" value={digits(info.graph_version)} />
           <Line label="Claim note limit" value={digits(info.note_limit)} />
-          <Line label="Denominations" value={denominationsSaid(info)} testid="contract-denominations" />
           <Copy compact full label="Keyset" text={info.keyset} testid="contract-keyset" />
           <Copy compact full label="Hub program" text={info.program} testid="contract-program" />
           {info.payout_unit ? (

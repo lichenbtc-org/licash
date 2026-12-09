@@ -32,7 +32,8 @@ export function flowOf(notes: NotesOf): Flow | null {
   const paid = notes.paid
     .filter((p) => p.amount_msat > 0)
     .sort((a, b) => ORDER.indexOf(a.to) - ORDER.indexOf(b.to))
-    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.to === "hub" ? [] : p.notes_msat }));
+    // A part paid is one note, the wallet's own change are those it made, the hub's fee none.
+    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.to === "kept" ? notes.made.map((n) => n.amount_msat) : p.to === "hub" ? [] : [p.amount_msat] }));
   const out = paid.length ? paid : notes.made.length ? [{ to: null, amount: notes.made.reduce((s, n) => s + n.amount_msat, 0), notes: notes.made.map((n) => n.amount_msat) }] : [];
   return spent.length === 0 && out.length === 0 ? null : { spent, out };
 }

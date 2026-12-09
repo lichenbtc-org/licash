@@ -3,10 +3,9 @@
 // its address or found announced, and the recovery-device sheets of a hub
 // (export while frozen, unfreeze).
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useHostState } from "./app";
-import { failureOf } from "./core";
 import { canShare, saveFile, shareFile } from "./files";
 import { RAISED_MEANS } from "./fees";
 import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
@@ -15,7 +14,7 @@ import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "
 import { useAdvanced } from "./prefs";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { ScanSheet } from "./scanner";
-import type { Contracts, Failure, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubWays, HubsFound, NoteOptimization } from "./types";
+import type { Contracts, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubWays, HubsFound } from "./types";
 
 export const HUB_MEANS =
   "A hub holds your balance and moves it for you. The amount your contract protects there, you can take back onchain without the hub. You can add more hubs later.";
@@ -243,7 +242,7 @@ export function HubPage(props: { url: string }) {
   const hub = says ?? listed;
   const secs = blockSeconds(useHostState()?.network ?? null);
   const action = useAction();
-  const [sheet, setSheet] = useState<"unfreeze" | "export" | "optimize" | null>(null);
+  const [sheet, setSheet] = useState<"unfreeze" | "export" | null>(null);
   return (
     <>
       {/* Plain, as Android's (Hubs.kt `HubFees`): small and monospace under the name, to be selected, no button of its own. */}
@@ -293,11 +292,9 @@ export function HubPage(props: { url: string }) {
       <Group>
         <Entry title="Ask the hub again" sub="Learn its fees afresh" icon="history" onClick={() => action.run(async () => { await core.call("relearn_hub", { url: props.url }); setAgain((n) => n + 1); })} testid="relearn-hub" />
         {advanced && core.caps.recoveryDevice && !frozen ? <Entry title="Export to a recovery device" icon="shield" onClick={() => setSheet("export")} testid="export-hub" /> : null}
-        {advanced && core.caps.advanced ? <Entry title="Optimize notes" icon="swap" onClick={() => setSheet("optimize")} testid="optimize-notes" /> : null}
       </Group>
       {sheet === "unfreeze" && frozen ? <UnfreezeSheet hub={props.url} close={() => setSheet(null)} /> : null}
       {sheet === "export" ? <ExportSheet hub={props.url} code="" close={() => setSheet(null)} /> : null}
-      {sheet === "optimize" ? <OptimizeNotes hub={props.url} close={() => setSheet(null)} /> : null}
     </>
   );
 }
@@ -359,62 +356,6 @@ export function ExportSheet(props: { hub: string; code: string; close: () => voi
           />
         </>
       )}
-    </Sheet>
-  );
-}
-
-/** An explicit optimization of a hub's notes, with the fee shown as the most it pays (Hubs.kt `OptimizeNotes`). */
-function OptimizeNotes(props: { hub: string; close: () => void }) {
-  const core = useCore();
-  const [quote, setQuote] = useState<NoteOptimization | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  useEffect(() => {
-    let current = true;
-    core.call<NoteOptimization | null>("optimization_quote", { hub: props.hub }).then(
-      (q) => current && setQuote(q),
-      (e) => current && setFailure(failureOf(e)),
-    ).finally(() => current && setLoading(false));
-    return () => {
-      current = false;
-    };
-  }, [core, props.hub]);
-  return (
-    <Sheet title="Optimize notes" close={props.close} busy={busy}>
-      <Say text="Smaller notes leave receiving room and help recovery fit its note limit. Automatic shaping normally handles this." />
-      <Say text="Doing it manually bypasses privacy rest and the daily fee budget, but not the fees you agreed to." />
-      {loading ? <Say text="Checking the notes…" /> : null}
-      {!loading && quote === null && !failure ? <Say text="No optimization is available, or one is still pending." /> : null}
-      {quote ? (
-        <>
-          <Line label="Notes" value={`${quote.notes_before} to ${quote.notes_after}`} />
-          <Line label="Reminting" value={msat(quote.value_msat)} />
-          <Line label="Fee" value={feeOf(quote.fee_msat, quote.value_msat)} />
-          {quote.id ? (
-            <Say text="Optimized. Its fee is recorded in History." />
-          ) : (
-            <Button
-              label={`Optimize for ${msat(quote.fee_msat)}`}
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setFailure(null);
-                try {
-                  setQuote(await core.call<NoteOptimization | null>("optimize_notes", { hub: props.hub, max_fee_msat: quote.fee_msat }));
-                } catch (e) {
-                  setFailure(failureOf(e));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              testid="confirm-optimize"
-            />
-          )}
-        </>
-      ) : null}
-      {failure ? <Problem title="Couldn't optimize" failure={failure} /> : null}
-      <Button label="Done" kind="quiet" disabled={busy} onClick={props.close} />
     </Sheet>
   );
 }

@@ -4,15 +4,15 @@
 // and Home's next step (NextStep.kt). Nothing here draws or asks.
 
 import { share } from "./format";
-import type { Activity, Balance, BalancePoint, BalanceSample, Kind, StatEvent, Unlink, Way } from "./types";
+import type { Activity, Balance, BalancePoint, BalanceSample, Kind, StatEvent, Way } from "./types";
 
 // ---- The history by day ----
 
 const INCOMING: Kind[] = ["received", "onchain", "invoice", "moved", "funded"];
 /** Whether a line paid out, rather than in (Details.kt `paid`). */
-export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "optimized", "bearer", "sent_to_self"].includes(kind);
+export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "refreshed", "bearer", "sent_to_self"].includes(kind);
 /** Whether a line costs its fee and pays nothing away: it shows that cost, not an amount (Details.kt `costOnly`). */
-export const costOnly = (kind: Kind): boolean => kind === "optimized" || kind === "sent_to_self";
+export const costOnly = (kind: Kind): boolean => kind === "refreshed" || kind === "sent_to_self";
 export const isIncoming = (kind: Kind): boolean => INCOMING.includes(kind);
 
 /** The sign before an amount: none for a swap, `−` for what went out. */
@@ -43,8 +43,8 @@ export function day(seconds: number, now: number): string {
   return new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
-/** The lines of the history to show: those of notes kept in shape (an optimization, a renewal) only in advanced mode (History.kt `shown`). */
-export const shownHistory = (history: Activity[], advanced: boolean): Activity[] => (advanced ? history : history.filter((a) => a.kind !== "optimized"));
+/** The lines of the history to show: those of notes refreshed only in advanced mode (History.kt `shown`). */
+export const shownHistory = (history: Activity[], advanced: boolean): Activity[] => (advanced ? history : history.filter((a) => a.kind !== "refreshed"));
 
 /** The key a line of the history is known by, with its kind: ids repeat across kinds. */
 export const keyOf = (a: Pick<Activity, "kind" | "id">): string => `${a.kind}:${a.id}`;
@@ -205,20 +205,16 @@ export interface Summary {
   sending: Partial<Record<Way, Costs>>;
   moving: Costs | null;
   swapping: Costs | null;
-  optimizing: Costs | null;
-  renewing: Costs | null;
-  normalizing: Costs | null;
+  refreshing: Costs | null;
   protecting: Costs | null;
   moved: Tally;
-  reshaped: Tally;
+  refreshed: Tally;
   covered: Tally;
-  /** How many notes were unlinked, their median and mean wait in seconds. */
-  unlinking: { count: number; usual: number; mean: number } | null;
   events: number;
 }
 
 export const WAYS: Way[] = ["licash", "lightning", "bitcoin"];
-const UPKEEP = ["optimized", "renewed", "normalized"];
+const UPKEEP = ["refreshed"];
 
 export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -275,8 +271,8 @@ export function feesOf(events: StatEvent[]): FeeFigures {
 
 const tally = (events: StatEvent[]): Tally => ({ count: events.length, amount: sum(events.map((e) => e.amount_msat)) });
 
-/** The figures of `events` and `unlinks` within `span`. */
-export function summarize(events: StatEvent[], unlinks: Unlink[], span: Span): Summary {
+/** The figures of `events` within `span`. */
+export function summarize(events: StatEvent[], span: Span): Summary {
   const inside = events.filter((e) => (e.at === null ? span === EVER : within(span, e.at)));
   const done = inside.filter((e) => e.state === "done");
   const ways = (flow: string) => {
@@ -289,7 +285,6 @@ export function summarize(events: StatEvent[], unlinks: Unlink[], span: Span): S
   };
   const of = (flow: string, way?: Way) => costs(done.filter((e) => e.flow === flow && (!way || e.way === way)));
   const moves = done.filter((e) => e.flow === "moved");
-  const waited = unlinks.filter((u) => span === EVER || within(span, u.at)).map((u) => u.waited);
   const sending: Partial<Record<Way, Costs>> = {};
   for (const way of WAYS) {
     const c = of("sent", way);
@@ -303,14 +298,11 @@ export function summarize(events: StatEvent[], unlinks: Unlink[], span: Span): S
     sending,
     moving: costs(moves.filter((e) => e.way === "bitcoin")),
     swapping: costs(moves.filter((e) => e.way === "licash")),
-    optimizing: of("optimized"),
-    renewing: of("renewed"),
-    normalizing: of("normalized"),
+    refreshing: of("refreshed"),
     protecting: of("protection"),
     moved: tally(moves),
-    reshaped: tally(done.filter((e) => UPKEEP.includes(e.flow))),
+    refreshed: tally(done.filter((e) => UPKEEP.includes(e.flow))),
     covered: tally(done.filter((e) => e.flow === "protection")),
-    unlinking: waited.length ? { count: waited.length, usual: median(waited), mean: Math.floor(sum(waited) / waited.length) } : null,
     events: inside.length,
   };
 }

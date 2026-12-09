@@ -31,7 +31,7 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     payout: "Sent onchain",
     contract: "Contract",
     swap: "Moved",
-    optimized: "Keeping notes in shape",
+    refreshed: "Refreshing notes",
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
@@ -55,7 +55,7 @@ function glyph(a: Item, coming: boolean): IconName {
     case "invoice":
       return "bolt";
     case "swap":
-    case "optimized":
+    case "refreshed":
     case "sent_to_self":
       return "swap";
     case "contract":
@@ -71,8 +71,8 @@ function glyph(a: Item, coming: boolean): IconName {
   }
 }
 
-/** What an optimization or a payment to oneself cost, said as Android says it. */
-export function optimizationCost(fee: number, failed: boolean): string {
+/** What a refresh or a payment to oneself cost, said as Android says it. */
+export function refreshCost(fee: number, failed: boolean): string {
   return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msat(fee)}`;
 }
 
@@ -116,7 +116,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
         ))}
       </span>
       <span class={`activity-amount ${amountTone}`}>
-        <Value value={costOnly(a.kind) ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`} />
+        <Value value={costOnly(a.kind) ? refreshCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`} />
       </span>
     </>
   );

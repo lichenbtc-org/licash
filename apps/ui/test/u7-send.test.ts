@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADDING, RECEIVE_FIRST, addFirst, addable, contractEndsSoonSaid, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, notesIn, payingUpTo, payoutFailedSaid, payoutLeastSaid, payoutRangeSaid, plain } from "../src/send-logic";
+import { ADDING, RECEIVE_FIRST, addFirst, addable, contractEndsSoonSaid, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, payingUpTo, payoutFailedSaid, payoutLeastSaid, payoutRangeSaid, plain } from "../src/send-logic";
 import { balance } from "./fixtures";
 import type { Failure } from "../src/types";
 
@@ -124,22 +124,11 @@ describe("words of the too-little pages", () => {
 });
 
 describe("the most a hub charges, said before the notes are known", () => {
-  test("the fewest notes an amount is made in", () => {
-    expect(notesIn(0)).toBe(0);
-    expect(notesIn(1_000)).toBe(1);
-    expect(notesIn(7_000)).toBe(3);
-    // 3 sat: two notes; 750 msat: 500 + 100 + 100 + 50.
-    expect(notesIn(3_750)).toBe(6);
-  });
-
-  test("its rate on the amount and its fee on twice as many notes as the amount takes bits and sub-sat notes", () => {
-    const hub = { fee_base_msat: 0, fee_ppm: 1_000, fee_output_msat: 100 };
-    // 1000 sat: 10 bits, no rest: 20 notes. 1,000 msat of rate and 2,000 of notes.
-    expect(payingUpTo(hub, 1_000_000)).toBe(3_000);
-    expect(payingUpTo({ ...hub, fee_base_msat: 500 }, 1_000_000)).toBe(3_500);
-    expect(payingUpTo(hub, 0)).toBe(0);
-    // Rounded up to a msat.
-    expect(payingUpTo({ fee_base_msat: 0, fee_ppm: 1, fee_output_msat: 0 }, 1_500)).toBe(1);
+  test("its flat fee and its fee on the two notes a payment makes", () => {
+    const hub = { fee_base_msat: 1_000, fee_output_msat: 100 };
+    expect(payingUpTo(hub)).toBe(1_200);
+    expect(payingUpTo({ ...hub, fee_base_msat: 0 })).toBe(200);
+    expect(payingUpTo({ fee_base_msat: 0, fee_output_msat: 0 })).toBe(0);
   });
 });
 
