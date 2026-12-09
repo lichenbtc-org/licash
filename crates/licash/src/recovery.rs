@@ -401,7 +401,9 @@ impl Publication {
                 {
                     Some(index) => {
                         bytes.push(0);
-                        bytes.push(u8::try_from(index).expect("at most 32 items"));
+                        bytes.push(u8::try_from(index).unwrap_or_else(|_| {
+                            panic!("at most {MAX_ITEMS} items, indexed in a byte")
+                        }));
                     }
                     None => {
                         bytes.push(1);
@@ -891,6 +893,8 @@ pub fn by_signature(
 /// Most evidence a statement's input carries: one per item it voids, and
 /// one per source.
 pub const MAX_EVIDENCE: usize = 2 * MAX_ITEMS;
+// A compact filing writes an item's index in a byte.
+const _: () = assert!(MAX_ITEMS <= 256);
 
 /// The Hub's evidence, canonically encoded for its statement's input.
 pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {

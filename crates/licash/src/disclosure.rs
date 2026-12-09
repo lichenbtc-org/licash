@@ -6,17 +6,24 @@
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::tagged_hash;
+use crate::recovery::MAX_EVIDENCE;
 use crate::spend::lock_hash;
 use crate::Error;
 
-pub const SLOTS: usize = 32;
+/// The secrets a response may disclose: one for each source its evidence
+/// cites, in a slot of its own, so never more than there is evidence a
+/// statement reads ([`MAX_EVIDENCE`]: each evidence discloses one secret, of
+/// its spend or its preimage, at most). It follows the claim's limits, as
+/// one granted spend for each of a claim's items needs a slot each.
+pub const SLOTS: usize = MAX_EVIDENCE;
 pub const BYTES: usize = SLOTS * 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Disclosures {
-    /// Raw secrets, not scalars. Hash preimages may be zero or noncanonical
-    /// scalars, so consumers must inspect all slots, including padding.
-    pub values: [[u8; 32]; SLOTS],
+    /// Raw secrets, not scalars, [`SLOTS`] of them. Hash preimages may be
+    /// zero or noncanonical scalars, so consumers must inspect all slots,
+    /// including padding.
+    pub values: Vec<[u8; 32]>,
     /// How many of the slots, from the first, hold a secret: what a lean
     /// format writes ([`Disclosures::encode`]), where the rest is padding.
     pub used: usize,
@@ -25,12 +32,12 @@ pub struct Disclosures {
 impl Disclosures {
     pub fn empty() -> Self {
         Self {
-            values: [[0; 32]; SLOTS],
+            values: vec![[0; 32]; SLOTS],
             used: 0,
         }
     }
 
-    /// Any 32 slots decode: no scalar decoding is performed, even for
+    /// Any slots decode: no scalar decoding is performed, even for
     /// genuine hash preimages.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != BYTES {
@@ -52,7 +59,7 @@ impl Disclosures {
         bytes
     }
 
-    /// What the response's disclosure carries: all 32 slots, padded
+    /// What the response's disclosure carries: all the slots, padded
     /// ([`Disclosures::to_bytes`]), or, if `lean`, only the secrets
     /// disclosed, as many 32-byte slots as there are.
     pub fn encode(&self, lean: bool) -> Vec<u8> {
@@ -60,7 +67,7 @@ impl Disclosures {
             false => self.to_bytes().to_vec(),
             // `used` is a field anyone deserializing sets: never past the
             // slots there are.
-            true => self.values[..self.used.min(SLOTS)].concat(),
+            true => self.values[..self.used.min(self.values.len())].concat(),
         }
     }
 
@@ -68,7 +75,7 @@ impl Disclosures {
         tagged_hash("licash/counter-disclosures/v1", &[&self.to_bytes()])
     }
 
-    /// Match all 32 raw slots. Zero is also a valid preimage, not a sentinel.
+    /// Match all the raw slots. Zero is also a valid preimage, not a sentinel.
     pub fn preimage(&self, hash: &[u8; 32]) -> Option<[u8; 32]> {
         self.values
             .iter()
