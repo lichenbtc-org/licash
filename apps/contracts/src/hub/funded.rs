@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use bitcoin::OutPoint;
 use licash::crypto::Point;
-use licash::spend::Output;
+use licash::spend::FundedOutput;
 use licash_contract::opening::{Hub, HubPhase};
 
 use super::{Openings, Refused};
@@ -29,7 +29,7 @@ pub const FUNDED_DEPTH: u32 = 3;
 pub struct FundedIssue {
     pub keyset: [u8; 32],
     pub ephemeral: Point,
-    pub outputs: Vec<Output>,
+    pub outputs: Vec<FundedOutput>,
     pub preimage: [u8; 32],
 }
 

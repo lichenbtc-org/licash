@@ -1399,10 +1399,9 @@ mod tests {
     }
 
     /// Fees of a `base` in whole satoshis.
-    fn fees(base: u64, ppm: u64, output_msat: u64) -> Fees {
-        let fee = licash_api::Fee {
+    fn fees(base: u64, output_msat: u64) -> Fees {
+        let fee = licash_api::SpendFee {
             base: Msat::sats(base),
-            ppm,
         };
         Fees {
             spend: fee,
@@ -1416,7 +1415,7 @@ mod tests {
     fn ceilings_are_kept_with_a_contract_and_a_refused_one_keeps_neither() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
-        let agreed = fees(1, 100, 100);
+        let agreed = fees(1, 100);
         store.insert_under(&new(2, coin(1)), &agreed, 0).unwrap();
         assert_eq!(
             store.ceilings().unwrap(),
@@ -1424,7 +1423,7 @@ mod tests {
         );
         // Neither its deposit taken nor its ceilings kept, if it is refused.
         assert!(store
-            .insert_under(&new(3, coin(1)), &fees(0, 0, 0), 0)
+            .insert_under(&new(3, coin(1)), &fees(0, 0), 0)
             .is_err());
         assert_eq!(store.list().unwrap().len(), 1);
         assert_eq!(store.ceilings().unwrap().len(), 1);
@@ -1469,29 +1468,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
         store
-            .insert_under(&new(1, coin(0)), &fees(2, 80, 100), 0)
+            .insert_under(&new(1, coin(0)), &fees(2, 80), 0)
             .unwrap();
         store
-            .insert_under(&new(2, coin(1)), &fees(1, 100, 100), 0)
+            .insert_under(&new(2, coin(1)), &fees(1, 100), 0)
             .unwrap();
         store
-            .insert_under(&new(3, coin(2)), &fees(5, 50, 0), 0)
+            .insert_under(&new(3, coin(2)), &fees(5, 50), 0)
             .unwrap();
         store
-            .insert_under(&new(4, coin(3)), &fees(0, 0, 0), 0)
+            .insert_under(&new(4, coin(3)), &fees(0, 0), 0)
             .unwrap();
         // Of those named only, and only those it raises: the first holds
         // as much already.
         let all = [[1; 32], [2; 32], [3; 32]];
-        assert_eq!(store.raise_ceilings(&all, &fees(2, 80, 100)).unwrap(), 2);
+        assert_eq!(store.raise_ceilings(&all, &fees(2, 80)).unwrap(), 2);
         let kept = store.ceilings().unwrap();
         assert_eq!(kept.len(), 4);
-        assert_eq!(kept[&[1; 32]], fees(2, 80, 100));
-        assert_eq!(kept[&[2; 32]], fees(2, 100, 100));
-        assert_eq!(kept[&[3; 32]], fees(5, 80, 100));
-        assert_eq!(kept[&[4; 32]], fees(0, 0, 0));
-        assert_eq!(store.raise_ceilings(&all, &fees(2, 80, 100)).unwrap(), 0);
-        assert_eq!(store.raise_ceilings(&all, &fees(0, 0, 0)).unwrap(), 0);
+        assert_eq!(kept[&[1; 32]], fees(2, 80));
+        assert_eq!(kept[&[2; 32]], fees(2, 100));
+        assert_eq!(kept[&[3; 32]], fees(5, 80));
+        assert_eq!(kept[&[4; 32]], fees(0, 0));
+        assert_eq!(store.raise_ceilings(&all, &fees(2, 80)).unwrap(), 0);
+        assert_eq!(store.raise_ceilings(&all, &fees(0, 0)).unwrap(), 0);
         assert_eq!(store.ceilings().unwrap(), kept);
     }
 
@@ -1500,10 +1499,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
         store
-            .insert_under(&new(1, coin(0)), &fees(1, 100, 100), 0)
+            .insert_under(&new(1, coin(0)), &fees(1, 100), 0)
             .unwrap();
         store
-            .insert_under(&new(2, coin(1)), &fees(1, 100, 100), 0)
+            .insert_under(&new(2, coin(1)), &fees(1, 100), 0)
             .unwrap();
         store
             .c
@@ -1517,7 +1516,7 @@ mod tests {
         assert!(kept.contains_key(&[2; 32]));
         // Nor made up by her agreeing to more.
         let both = [[1; 32], [2; 32]];
-        assert_eq!(store.raise_ceilings(&both, &fees(2, 100, 100)).unwrap(), 1);
+        assert_eq!(store.raise_ceilings(&both, &fees(2, 100)).unwrap(), 1);
         assert_eq!(store.ceilings().unwrap().len(), 1);
     }
 

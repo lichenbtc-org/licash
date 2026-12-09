@@ -10,20 +10,19 @@ use std::path::Path;
 
 use anyhow::{ensure, Result};
 use licash::amount::Msat;
-use licash_api::{Fee, Fees};
+use licash_api::{Fees, SpendFee};
 use licash_contract::opening::Fate;
 use licash_wallet::{Transport, Wallet};
 
 use super::store::{Contract, Store};
 
-const SANE_FEE: Fee = Fee {
+const SANE_FEE: SpendFee = SpendFee {
     base: Msat::sats(10),
-    ppm: 10_000,
 };
 
 /// The most a hub may charge for a contract to open there unasked: on a
-/// payment and in each branch of a lock, 10 sat and 1% of what moves, and
-/// a sat for each note made.
+/// payment and in each branch of a lock, 10 sat, and a sat for each note
+/// made.
 pub const SANE: Fees = Fees {
     spend: SANE_FEE,
     lock: SANE_FEE,
@@ -37,34 +36,19 @@ pub const SANE: Fees = Fees {
 pub fn abusive(fees: &Fees) -> Option<String> {
     let parts = [
         (
-            "a payment's base fee, in msat",
+            "a payment's fee, in msat",
             fees.spend.base.msat(),
             SANE.spend.base.msat(),
         ),
         (
-            "a payment's fee, in parts per million",
-            fees.spend.ppm,
-            SANE.spend.ppm,
-        ),
-        (
-            "a lock's base fee, in msat",
+            "a lock's fee, in msat",
             fees.lock.base.msat(),
             SANE.lock.base.msat(),
         ),
         (
-            "a lock's fee, in parts per million",
-            fees.lock.ppm,
-            SANE.lock.ppm,
-        ),
-        (
-            "a refund's base fee, in msat",
+            "a refund's fee, in msat",
             fees.refund.base.msat(),
             SANE.refund.base.msat(),
-        ),
-        (
-            "a refund's fee, in parts per million",
-            fees.refund.ppm,
-            SANE.refund.ppm,
         ),
         (
             "its fee for each note made, in msat",
@@ -204,9 +188,9 @@ mod tests {
     impl Hubs {
         /// The hub at `url`, of keys of its own, charging `fees` from now.
         fn charge(&self, url: &str, seed: u8, fees: Fees) {
-            let keys = IssuerKeys::from_seed(&[seed; 32], 0, 6).unwrap();
+            let keys = IssuerKeys::from_seed(&[seed; 32], 0);
             let owner = OwnerKeys::from_seed(&[seed; 32]).unwrap();
-            let mut info = Info::new(&[keys.keyset().unwrap()], owner.address(), fees, None);
+            let mut info = Info::new(&[keys.keyset().clone()], owner.address(), fees, None);
             // A wallet keeps only a hub proving the identity it advertises.
             let identity = info.identity(ChainProfile::Core30DefaultRegtest).unwrap();
             let proof = schnorr_sign(owner.spend_secret(), &identity).unwrap();
@@ -236,10 +220,9 @@ mod tests {
     }
 
     /// Fees of a `base` in whole satoshis.
-    fn fees(base: u64, ppm: u64, output_msat: u64) -> Fees {
-        let fee = Fee {
+    fn fees(base: u64, output_msat: u64) -> Fees {
+        let fee = SpendFee {
             base: Msat::sats(base),
-            ppm,
         };
         Fees {
             spend: fee,
@@ -280,26 +263,15 @@ mod tests {
     #[test]
     fn a_hub_charging_what_hubs_do_is_sane_and_one_charging_more_is_told_why() {
         assert_eq!(abusive(&Fees::default()), None);
-        assert_eq!(abusive(&fees(1, 100, 100)), None);
+        assert_eq!(abusive(&fees(1, 100)), None);
         assert_eq!(abusive(&SANE), None);
         // Each fee, of each kind.
         let over = |fees: Fees| abusive(&fees).unwrap();
         for (raised, what) in [
             (
                 Fees {
-                    spend: Fee {
+                    spend: SpendFee {
                         base: Msat::sats(11),
-                        ppm: 0,
-                    },
-                    ..SANE
-                },
-                "payment's base",
-            ),
-            (
-                Fees {
-                    spend: Fee {
-                        base: Msat::ZERO,
-                        ppm: 10_001,
                     },
                     ..SANE
                 },
@@ -307,19 +279,8 @@ mod tests {
             ),
             (
                 Fees {
-                    lock: Fee {
+                    lock: SpendFee {
                         base: Msat::sats(11),
-                        ppm: 0,
-                    },
-                    ..SANE
-                },
-                "lock's base",
-            ),
-            (
-                Fees {
-                    lock: Fee {
-                        base: Msat::ZERO,
-                        ppm: 10_001,
                     },
                     ..SANE
                 },
@@ -327,19 +288,8 @@ mod tests {
             ),
             (
                 Fees {
-                    refund: Fee {
+                    refund: SpendFee {
                         base: Msat::sats(11),
-                        ppm: 0,
-                    },
-                    ..SANE
-                },
-                "refund's base",
-            ),
-            (
-                Fees {
-                    refund: Fee {
-                        base: Msat::ZERO,
-                        ppm: 10_001,
                     },
                     ..SANE
                 },
@@ -382,8 +332,8 @@ mod tests {
     async fn a_hub_is_held_to_what_it_charged_as_her_contracts_opened_until_she_approves_more() {
         let (a, b) = ("http://a.example", "http://b.example");
         let hubs = Hubs::default();
-        hubs.charge(a, 1, fees(1, 100, 100));
-        hubs.charge(b, 2, fees(1, 100, 100));
+        hubs.charge(a, 1, fees(1, 100));
+        hubs.charge(b, 2, fees(1, 100));
         let dir = tempfile::tempdir().unwrap();
         let regtest = ChainProfile::Core30DefaultRegtest;
         let path = dir.path().join("wallet.sqlite");
@@ -398,7 +348,7 @@ mod tests {
             &wallet,
             &dir.path().join("wallet.sqlite"),
             a,
-            &fees(9, 9, 9),
+            &fees(9, 9),
             None,
         )
         .unwrap();
@@ -408,7 +358,7 @@ mod tests {
             &wallet,
             &dir.path().join("wallet.sqlite"),
             "http://c.example",
-            &fees(9, 9, 9),
+            &fees(9, 9),
             None
         )
         .is_err());
@@ -432,38 +382,28 @@ mod tests {
         let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
         // Two buried, one still opening and one given up, at the first hub;
         // one never to be, at the other.
-        store
-            .insert_under(&new(1, a), &fees(1, 100, 100), 0)
-            .unwrap();
+        store.insert_under(&new(1, a), &fees(1, 100), 0).unwrap();
         store.set_fate(&[1; 32], Fate::Live).unwrap();
-        store
-            .insert_under(&new(2, a), &fees(1, 100, 100), 0)
-            .unwrap();
+        store.insert_under(&new(2, a), &fees(1, 100), 0).unwrap();
         store.set_fate(&[2; 32], Fate::Live).unwrap();
-        store
-            .insert_under(&new(3, a), &fees(1, 100, 100), 0)
-            .unwrap();
-        store
-            .insert_under(&new(4, a), &fees(1, 100, 100), 0)
-            .unwrap();
+        store.insert_under(&new(3, a), &fees(1, 100), 0).unwrap();
+        store.insert_under(&new(4, a), &fees(1, 100), 0).unwrap();
         store.abandon(&[4; 32], "refused").unwrap();
-        store
-            .insert_under(&new(5, b), &fees(1, 100, 100), 0)
-            .unwrap();
+        store.insert_under(&new(5, b), &fees(1, 100), 0).unwrap();
         store.set_fate(&[5; 32], Fate::Dead).unwrap();
         drop(store);
 
         agree(&wallet, &dir.path().join("wallet.sqlite"), Some(250)).unwrap();
-        assert_eq!((agreed(a), agreed(b)), (Some(fees(1, 100, 100)), None));
+        assert_eq!((agreed(a), agreed(b)), (Some(fees(1, 100)), None));
         // Past the time of the one that protected: nothing agreed.
         agree(&wallet, &dir.path().join("wallet.sqlite"), Some(360)).unwrap();
         assert_eq!(agreed(a), None);
         agree(&wallet, &dir.path().join("wallet.sqlite"), None).unwrap();
-        assert_eq!(agreed(a), Some(fees(1, 100, 100)));
+        assert_eq!(agreed(a), Some(fees(1, 100)));
 
         // It charges more, in one fee and less in another: hers to approve,
         // as she was shown.
-        hubs.charge(a, 1, fees(0, 150, 100));
+        hubs.charge(a, 1, fees(0, 150));
         let charged = wallet.add_hub(a).await.unwrap().fees;
         assert!(charged.above(&agreed(a).unwrap()));
         approve(
@@ -474,7 +414,7 @@ mod tests {
             Some(250),
         )
         .unwrap();
-        assert_eq!(agreed(a), Some(fees(1, 150, 100)));
+        assert_eq!(agreed(a), Some(fees(1, 150)));
         assert!(!charged.above(&agreed(a).unwrap()));
         // Of each of her contracts there that may yet protect, and no
         // other: kept, as a wallet opened again finds them.
@@ -483,18 +423,18 @@ mod tests {
             .ceilings()
             .unwrap();
         assert_eq!(kept.len(), 5);
-        assert_eq!(kept[&[1; 32]], fees(1, 150, 100));
-        assert_eq!(kept[&[2; 32]], fees(1, 150, 100));
-        assert_eq!(kept[&[3; 32]], fees(1, 150, 100));
-        assert_eq!(kept[&[4; 32]], fees(1, 100, 100));
-        assert_eq!(kept[&[5; 32]], fees(1, 100, 100));
+        assert_eq!(kept[&[1; 32]], fees(1, 150));
+        assert_eq!(kept[&[2; 32]], fees(1, 150));
+        assert_eq!(kept[&[3; 32]], fees(1, 150));
+        assert_eq!(kept[&[4; 32]], fees(1, 100));
+        assert_eq!(kept[&[5; 32]], fees(1, 100));
         wallet.set_fee_ceilings(a, None).unwrap();
         agree(&wallet, &dir.path().join("wallet.sqlite"), Some(250)).unwrap();
-        assert_eq!(agreed(a), Some(fees(1, 150, 100)));
+        assert_eq!(agreed(a), Some(fees(1, 150)));
 
         // The hub changes fees after they were shown: approving the
         // snapshot never approves a higher schedule learned meanwhile.
-        hubs.charge(a, 1, fees(0, 300, 100));
+        hubs.charge(a, 1, fees(0, 300));
         let later = wallet.add_hub(a).await.unwrap().fees;
         approve(
             &wallet,
@@ -504,7 +444,7 @@ mod tests {
             Some(250),
         )
         .unwrap();
-        assert_eq!(agreed(a), Some(fees(1, 150, 100)));
+        assert_eq!(agreed(a), Some(fees(1, 150)));
         assert!(later.above(&agreed(a).unwrap()));
     }
 
@@ -529,24 +469,24 @@ mod tests {
             contract(8, b, live),
         ];
         let ceilings = HashMap::from([
-            ([1; 32], fees(2, 100, 100)),
-            ([2; 32], fees(1, 500, 0)),
-            ([4; 32], fees(0, 0, 0)),
-            ([5; 32], fees(0, 0, 0)),
-            ([6; 32], fees(0, 0, 0)),
-            ([7; 32], fees(0, 0, 0)),
-            ([8; 32], fees(7, 7, 7)),
+            ([1; 32], fees(2, 100)),
+            ([2; 32], fees(1, 0)),
+            ([4; 32], fees(0, 0)),
+            ([5; 32], fees(0, 0)),
+            ([6; 32], fees(0, 0)),
+            ([7; 32], fees(0, 0)),
+            ([8; 32], fees(7, 7)),
         ]);
         let urls = |all: &[&str]| all.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
         let of = |hubs: &[&str], tip| strictest(&contracts, &ceilings, &urls(hubs), tip);
-        assert_eq!(of(&[a], Some(310)), Some(fees(1, 100, 0)));
+        assert_eq!(of(&[a], Some(310)), Some(fees(1, 0)));
         // The tip unknown: one whose F is buried counts, past its time too.
-        assert_eq!(of(&[a], None), Some(fees(0, 0, 0)));
+        assert_eq!(of(&[a], None), Some(fees(0, 0)));
         // None protects any longer: nothing agreed.
         assert_eq!(of(&[a], Some(360)), None);
         // By any of the hub's addresses, however written.
-        assert_eq!(of(&["http://b.example/"], Some(310)), Some(fees(7, 7, 7)));
-        assert_eq!(of(&["http://c.example", b], Some(310)), Some(fees(7, 7, 7)));
+        assert_eq!(of(&["http://b.example/"], Some(310)), Some(fees(7, 7)));
+        assert_eq!(of(&["http://c.example", b], Some(310)), Some(fees(7, 7)));
         assert_eq!(of(&["http://c.example"], Some(310)), None);
         // At a hub whose contracts kept none: nothing agreed.
         let only = [contract(3, a, live)];

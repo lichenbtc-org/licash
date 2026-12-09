@@ -206,8 +206,8 @@ mod tests {
     fn the_notes_at_each_hub_are_shared_out_among_its_contracts_alone() {
         const OTHER: &str = "https://other.example";
         let keyset = |hub: &str| [if hub == OTHER { 0xbb } else { 0xaa }; 32];
-        let notes = |hub, denominations: &[u64]| -> Vec<([u8; 32], u64)> {
-            denominations.iter().map(|d| (keyset(hub), *d)).collect()
+        let notes = |hub, amounts: &[u64]| -> Vec<([u8; 32], u64)> {
+            amounts.iter().map(|d| (keyset(hub), *d)).collect()
         };
         // The earliest first by deadline, then by id.
         let there = Contract {

@@ -978,27 +978,27 @@ mod tests {
         let (before, bounds) = quoted(regtest.with_before_slim(), RESERVE_ALICE, 3_024);
         assert_eq!(
             before,
-            "6d002ce3c53c9cb78db7e824c3178b58e070000e5b8d8b23c39c9cdc4061c0d6"
+            "a45733c1d53f32d2b9c5b9c593ca92e252a9466a834346247297e9ebc51e3352"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         // The slim graph.
         let (slim, bounds) = quoted(regtest, 0, 3_024);
         assert_eq!(
             slim,
-            "f8cd27daa74b384cfe29ec4532a5b61cfb075ce3df95a685f51af51caeebad02"
+            "ef5e54b3655932ce222ae0d0ed27853bc428c7a45680a50c63f91870c8d31d98"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(on(ChainProfile::Core30Signet), 0, 3_024);
         assert_eq!(
             signet,
-            "89c6dae0dcebd3d0e4765ceacb5e8d5964c5226f3fa7a053cf7f657a6fd09be0"
+            "36c1cf51315668259e601fbbc6f8be508d40ccdaa873047e5d6bc3a33792b957"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         // Mutinynet's year is of more blocks: less interest.
         let (mutinynet, _) = quoted(on(ChainProfile::Mutinynet), 0, 3_001);
         assert_eq!(
             mutinynet,
-            "e351f2f27c1a6b774263ba34f355a31a556d39e9c82e1f3c35bcf2ede3c18811"
+            "9ec9eb4a75b7951badb1c93dae446365238cde0bc4e4b980aa32a7e61b610cc7"
         );
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {

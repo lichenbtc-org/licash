@@ -278,7 +278,6 @@ async fn open_once<T: Transport, C: Chain>(
         now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
         "{hub} takes no deposits, which her reserve returns to: no contract opens there"
     );
-    let (denominations, notes) = funding_notes(&least_offer.quote);
     // Under her own setup, priced as the hub prices one.
     let range = match &ask.setup {
         None => contracts.range,
@@ -298,24 +297,12 @@ async fn open_once<T: Transport, C: Chain>(
         Some(named) => {
             let coin = free.into_iter().find(|c| c.outpoint == named);
             let coin = coin.with_context(|| format!("{named}: no coin free to deposit"))?;
-            let notes = (&denominations[..], notes);
-            let fitted = fit(
-                &pricing,
-                ask.blocks,
-                coin.value,
-                dust,
-                notes,
-                least,
-                ask.inbound,
-            )
-            .with_context(|| format!("{named}: {NO_FIT}"))?;
+            let fitted = fit(&pricing, ask.blocks, coin.value, dust, least, ask.inbound)
+                .with_context(|| format!("{named}: {NO_FIT}"))?;
             (coin, fitted)
         }
-        None => {
-            let notes = (&denominations[..], notes);
-            smallest_fit(free, &pricing, ask.blocks, dust, notes, least, ask.inbound)
-                .with_context(|| format!("no coin free to deposit: {NO_FIT}"))?
-        }
+        None => smallest_fit(free, &pricing, ask.blocks, dust, least, ask.inbound)
+            .with_context(|| format!("no coin free to deposit: {NO_FIT}"))?,
     };
     let chosen = (fitted.cap, ask.blocks);
     let setup = ask.setup.as_ref().map(|k| k.digest());
@@ -805,11 +792,6 @@ pub struct Inspection {
     pub forced_close_rate: f64,
     pub claim_limit: u32,
     pub note_limit: u32,
-    /// Its keyset's denominations of whole satoshis, in sat: those a
-    /// claim is owed for alone.
-    pub denominations: Vec<u64>,
-    /// All of its keyset's denominations, in msat: those below a sat too.
-    pub denominations_msat: Vec<u64>,
     pub keyset: String,
     pub graph_version: u32,
     pub program: String,
@@ -891,8 +873,6 @@ fn inspection(
             .limits
             .max_authorizations
             .min(licash::claim::MAX_ITEMS as u32),
-        denominations: sat_denominations(&parts.keyset),
-        denominations_msat: parts.keyset.denominations().map(|d| d.msat()).collect(),
         keyset: crate::hex_id(parts.keyset.id()),
         graph_version: parts.recipe.graph_version,
         program: crate::hex_id(&parts.recipe.program),
@@ -989,41 +969,6 @@ pub fn coins<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) -> Result<Vec
     Ok(coins)
 }
 
-/// The most of `wanted` sat a contract can be funded with by its holder,
-/// in `notes` notes at most of `denominations` (a keyset's, the fewest
-/// notes largest first): what a funding of `wanted` rounds down to, that
-/// a claim names them all should the hub never issue them.
-pub fn fundable(denominations: &[u64], notes: usize, wanted: u64) -> u64 {
-    let mut sorted = denominations.to_vec();
-    sorted.sort_unstable_by(|a, b| b.cmp(a));
-    let (mut left, mut taken, mut made) = (wanted, 0, 0);
-    for denom in sorted.into_iter().filter(|&d| d > 0) {
-        while left >= denom && made < notes {
-            left -= denom;
-            taken += denom;
-            made += 1;
-        }
-    }
-    taken
-}
-
-/// What a contract on `quote` can be funded with by its holder: the
-/// denominations of its keyset and the most notes, those a claim names
-/// ([`fundable`]).
-pub fn funding_notes(quote: &Quote) -> (Vec<u64>, usize) {
-    let terms = claims::ClaimTerms::new(*quote.keyset.id(), quote.limits.max_authorizations);
-    (sat_denominations(&quote.keyset), terms.max)
-}
-
-/// `keyset`'s denominations of whole satoshis, in sat: what a holder funds
-/// her part with, and a claim is owed for alone.
-fn sat_denominations(keyset: &licash::note::Keyset) -> Vec<u64> {
-    (keyset.denominations())
-        .filter(|d| d.is_whole_sat())
-        .map(|d| d.sat_floor())
-        .collect()
-}
-
 /// What a hub charges for a contract and lends of it, as her coin is
 /// fitted to one: terms she chooses within its range.
 #[derive(Clone, Copy, Debug)]
@@ -1088,21 +1033,19 @@ pub fn smallest_fit(
     pricing: &Pricing,
     blocks: u32,
     dust: u64,
-    notes: (&[u64], usize),
     least: u32,
     inbound: u32,
 ) -> Option<(SilentCoin, Fit)> {
     coins.sort_by_key(|c| c.value);
     coins.into_iter().find_map(|coin| {
-        let fitted = fit(pricing, blocks, coin.value, dust, notes, least, inbound)?;
+        let fitted = fit(pricing, blocks, coin.value, dust, least, inbound)?;
         Some((coin, fitted))
     })
 }
 
 /// The contract that absorbs a coin of `coin` sat whole, over `blocks`:
-/// her part the most her coin pays beyond the price, that its keyset's
-/// notes make exactly in `notes` notes at most (`denominations`,
-/// [`fundable`]), leaving less than `dust`; its cap the smallest the hub
+/// her part the most her coin pays beyond the price, leaving less than
+/// `dust` (one funded note of any amount, which a claim names); its cap the smallest the hub
 /// takes of her part and `inbound` sat more, `least` at least, of which
 /// the hub lends the rest, as much as it lends ([`Pricing`]). So with no inbound, the hub
 /// funds nothing of it but what makes a cap. No change comes back from her
@@ -1113,7 +1056,6 @@ pub fn fit(
     blocks: u32,
     coin: u64,
     dust: u64,
-    (denominations, notes): (&[u64], usize),
     least: u32,
     inbound: u32,
 ) -> Option<Fit> {
@@ -1151,9 +1093,7 @@ pub fn fit(
         if !pricing.lends(cap, funded) {
             continue;
         }
-        if fundable(denominations, notes, u64::from(funded)) == u64::from(funded) {
-            return Some(Fit { cap, funded });
-        }
+        return Some(Fit { cap, funded });
     }
     None
 }
@@ -1345,8 +1285,9 @@ pub fn least_blocks(
     }
 }
 
-/// The notes she funds `funded` sat of a contract on `quote` with: refused
-/// unless as few as a claim names, should the hub never issue them.
+/// The note she funds `funded` sat of a contract on `quote` with: one
+/// note of that amount (any up to the cap), which a claim names should the
+/// hub never issue it.
 fn funded_notes<T: Transport>(
     wallet: &Wallet<T>,
     quote: &Quote,
@@ -1358,14 +1299,6 @@ fn funded_notes<T: Transport>(
         quote.cap
     );
     let (ephemeral, outputs) = wallet.funded_outputs(&quote.keyset, funded)?;
-    let most = claims::ClaimTerms::new(*quote.keyset.id(), quote.limits.max_authorizations).max;
-    ensure!(
-        outputs.len() <= most,
-        "{funded} sat are {} notes at the hub, more than the {most} a claim names: fund {} \
-         sat, say",
-        outputs.len(),
-        fundable(&sat_denominations(&quote.keyset), most, funded)
-    );
     Ok(licash_contract::wire::FundedNotes { ephemeral, outputs })
 }
 
@@ -1573,19 +1506,6 @@ mod tests {
         assert_eq!(ranked, wanted);
     }
 
-    #[test]
-    fn a_funding_rounds_down_to_as_many_notes_as_a_claim_names() {
-        let twos: Vec<u64> = (0..12).map(|i| 1 << i).collect();
-        assert_eq!(fundable(&twos, 32, 4_095), 4_095);
-        // 2 048 at most a note: 31 of them, and 1 024 of the 2 047 left.
-        assert_eq!(fundable(&twos, 32, 65_535), 2_048 * 31 + 1_024);
-        assert_eq!(fundable(&twos, 3, 7_000), 2_048 * 3);
-        assert_eq!(fundable(&twos, 3, 5), 5);
-        assert_eq!(fundable(&twos, 0, 5), 0);
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
-        assert_eq!(fundable(&wide, 16, 1_000_000), 1_000_000);
-    }
-
     fn range() -> licash_api::ContractRange {
         licash_api::ContractRange {
             min_cap: 131_071,
@@ -1622,7 +1542,8 @@ mod tests {
         let pays = |funded| u64::from(funded) + range.price(cap, year, funded);
         let coin = 193_378;
         assert!(pays(4_096) <= coin && pays(7) > coin);
-        // No notes make her part: each looked at, down from the most.
+        // Each part looked at, down from the most: the first that leaves
+        // less than dust, never past her coin.
         let fitted = fit(
             &Pricing {
                 range: &range,
@@ -1631,17 +1552,17 @@ mod tests {
             year,
             coin,
             330,
-            (&[1 << 40], 1),
             0,
             0,
-        );
-        assert_eq!(fitted, None);
+        )
+        .unwrap();
+        let paid = pays(fitted.funded);
+        assert!(paid <= coin && coin - paid < 330, "{fitted:?} pays {paid}");
     }
 
     #[test]
     fn a_coin_is_absorbed_whole_by_a_contract_of_her_part() {
         let range = range();
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         let fits = |coin| {
             fit(
                 &Pricing {
@@ -1651,7 +1572,6 @@ mod tests {
                 52_560,
                 coin,
                 330,
-                (&wide, 32),
                 0,
                 0,
             )
@@ -1684,7 +1604,6 @@ mod tests {
                 52_560,
                 1_000_000,
                 330,
-                (&wide, 32),
                 least,
                 0,
             )
@@ -1701,7 +1620,6 @@ mod tests {
                 52_560,
                 1_000_000,
                 330,
-                (&wide, 32),
                 0,
                 inbound,
             )
@@ -1722,7 +1640,6 @@ mod tests {
     #[test]
     fn every_coin_between_the_price_and_what_the_largest_contract_takes_is_absorbed() {
         let range = range();
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         for coin in (26_000..8_000_000).step_by(99_991) {
             let fitted = fit(
                 &Pricing {
@@ -1732,7 +1649,6 @@ mod tests {
                 52_560,
                 coin,
                 330,
-                (&wide, 32),
                 0,
                 0,
             )
@@ -1752,60 +1668,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn her_part_is_made_of_notes_a_claim_names() {
-        let range = range();
-        // 2 048 at most a note: not every amount is as few as 32 notes of it.
-        let twos: Vec<u64> = (0..12).map(|i| 1 << i).collect();
-        for coin in (26_000..400_000).step_by(7_919) {
-            let Some(fitted) = fit(
-                &Pricing {
-                    range: &range,
-                    lends: None,
-                },
-                52_560,
-                coin,
-                330,
-                (&twos, 32),
-                0,
-                0,
-            ) else {
-                continue;
-            };
-            let funded = u64::from(fitted.funded);
-            assert_eq!(fundable(&twos, 32, funded), funded, "{coin}: {fitted:?}");
-            assert!(coin - pays(&range, fitted) < 330);
-        }
-        // A coin that only a part too large for them takes fits none.
-        assert_eq!(
-            fit(
-                &Pricing {
-                    range: &range,
-                    lends: None
-                },
-                52_560,
-                8_000_000,
-                330,
-                (&twos, 32),
-                0,
-                0
-            ),
-            None
-        );
-    }
-
     /// A coin fits a contract the hub lends the rest of, as much as it
     /// lends: her part more, a coin too small for it fitting none.
     #[test]
     fn a_coin_fits_a_contract_the_hub_lends_the_rest_of() {
-        let wide: Vec<u64> = (0..32).map(|i| 1 << i).collect();
         let range = range();
         let lending = |lends| Pricing {
             range: &range,
             lends: Some(lends),
         };
         let price = range.price(131_071, 52_560, 0);
-        let fits = |lends, coin| fit(&lending(lends), 52_560, coin, 330, (&wide, 32), 0, 0);
+        let fits = |lends, coin| fit(&lending(lends), 52_560, coin, 330, 0, 0);
         // Lending it all, any coin past the price fits the least cap.
         let all = fits(131_071, price + 1_000).unwrap();
         assert_eq!(all.cap, 131_071);
@@ -1875,16 +1748,6 @@ mod tests {
             info.note_limit,
             32.min(opening.base.parts().limits.max_authorizations)
         );
-        let keyset = &opening.base.parts().keyset;
-        assert_eq!(info.denominations, sat_denominations(keyset));
-        assert_eq!(info.denominations[..3], [1, 2, 4]);
-        assert!(keyset.denominations().any(|d| !d.is_whole_sat()));
-        // Every denomination, sub-sat ones too, in msat and in order.
-        assert_eq!(
-            info.denominations_msat,
-            keyset.denominations().map(|d| d.msat()).collect::<Vec<_>>()
-        );
-        assert!(info.denominations_msat.iter().any(|d| d % 1_000 != 0));
         // The payout's granularity: its unit, its smallest output and the rest.
         let graph = &opening.base.parts().graph;
         assert_eq!(info.payout_unit, graph.unit_sats);
@@ -2291,8 +2154,8 @@ mod tests {
     #[test]
     fn her_deadlines_leave_each_window_whole_on_the_hubs_terms() {
         use crate::hub::terms::Timing;
-        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
-        let keyset = keyset.keyset().unwrap();
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0);
+        let keyset = keyset.keyset().clone();
         let regtest = ChainProfile::Core30DefaultRegtest;
         let signet = ChainProfile::Core30Signet;
         let mainnet = ChainProfile::Core30Mainnet;
@@ -2427,8 +2290,8 @@ mod tests {
     #[test]
     fn her_deadlines_leave_each_window_whole_on_terms_she_chose() {
         use crate::hub::terms::{Range, Timing, CAP};
-        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
-        let keyset = keyset.keyset().unwrap();
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0);
+        let keyset = keyset.keyset().clone();
         let range = Range {
             min_cap: CAP,
             max_cap: 100_000_000,
@@ -2488,8 +2351,8 @@ mod tests {
     #[test]
     fn useful_blocks_are_those_before_the_exit_plans_refuse_a_full_lock() {
         use crate::hub::terms::{Range, Timing, CAP};
-        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
-        let keyset = keyset.keyset().unwrap();
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0);
+        let keyset = keyset.keyset().clone();
         let range = Range {
             min_cap: CAP,
             max_cap: 100_000_000,
@@ -2564,8 +2427,8 @@ mod tests {
     #[test]
     fn regtest_asks_no_least_length_and_the_others_a_week_of_use() {
         use crate::hub::terms::{Range, Timing, CAP};
-        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
-        let keyset = keyset.keyset().unwrap();
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0);
+        let keyset = keyset.keyset().clone();
         let range = Range {
             min_cap: CAP,
             max_cap: 100_000_000,

@@ -29,6 +29,9 @@ use crate::{mailbox, watch::Watch, Found, Role, Route, LIFETIME};
 
 /// How long a service announced has to answer, at all its URLs together:
 /// one announcing URLs that never answer holds a look no longer.
+/// The outputs a payment makes: the payee's note and the change.
+const PAYMENT_OUTPUTS: usize = 2;
+
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the other swap providers asked for a quote have to answer once
@@ -539,13 +542,11 @@ pub async fn plans_with<T: Transport>(
                 limits(lacks),
             )
             .await;
-            let plans = plans?.into_iter().map(|(swap, swapped)| Plan {
+            let plans = plans?.into_iter().map(|(swap, _)| Plan {
                 hub: to.clone(),
                 amount,
-                // At most all it holds there then, in as many notes as it takes.
-                fee: wallet
-                    .code_spending(&to_info)
-                    .at_most(available(to).saturating_add(swapped)),
+                // Flat: a payee note and a change note.
+                fee: wallet.code_spending(&to_info).due(PAYMENT_OUTPUTS),
                 swap: Some(swap),
                 trusted,
             });
@@ -658,19 +659,10 @@ async fn charges_as_planned<T: Transport>(wallet: &Wallet<T>, plan: &Plan) -> an
     };
     let info = wallet.visit(&plan.hub, HubId::of(&kept.address)).await?;
     // Reckoned as planned ([`plans_with`]): without a swap, on the notes
-    // held there now; once a swap brought more, the most a spend of all
-    // held there may owe, however it parts them.
+    // held there now; after one, the flat fee of a payment.
     let fee = match &plan.swap {
         None => wallet.send_fee(&plan.hub, plan.amount)?,
-        Some(swap) => {
-            let held = wallet.visited_balance()?;
-            let held =
-                (held.into_iter().find(|b| b.hub == plan.hub)).map_or(Msat::ZERO, |b| b.available);
-            let swapped = swap.provider.quote.amount;
-            wallet
-                .code_spending(&info)
-                .at_most(held.saturating_add(swapped))
-        }
+        Some(_) => wallet.code_spending(&info).due(PAYMENT_OUTPUTS),
     };
     if fee > plan.fee {
         bail!(
@@ -1870,11 +1862,10 @@ mod tests {
             .address()
     }
 
-    fn announced_hub(n: u8, spend_ppm: u64) -> AnnouncedHub {
+    fn announced_hub(n: u8, spend_sat: u64) -> AnnouncedHub {
         let fees = licash_api::Fees {
-            spend: licash_api::Fee {
-                base: Msat::ZERO,
-                ppm: spend_ppm,
+            spend: licash_api::SpendFee {
+                base: Msat::sats(spend_sat),
             },
             ..licash_api::Fees::default()
         };
@@ -1919,8 +1910,8 @@ mod tests {
     #[test]
     fn hubs_found_are_ranked_by_the_ways_the_providers_advertise() {
         let hubs = vec![
-            announced_hub(1, 10_000),
-            announced_hub(2, 1_000),
+            announced_hub(1, 1_000),
+            announced_hub(2, 100),
             announced_hub(3, 0),
         ];
         let providers = [swapping_between(1, 2)];
@@ -1942,8 +1933,8 @@ mod tests {
     #[test]
     fn hubs_found_without_providers_are_ranked_by_themselves_with_no_ways() {
         let hubs = vec![
-            announced_hub(1, 10_000),
-            announced_hub(2, 1_000),
+            announced_hub(1, 1_000),
+            announced_hub(2, 100),
             announced_hub(3, 0),
         ];
         let ranked = ranked(hubs, None, REFERENCE_AMOUNT);

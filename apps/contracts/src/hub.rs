@@ -2633,14 +2633,8 @@ mod tests {
         use bitcoin::key::TapTweak as _;
         use licash_contract::wire::{CloseOffer, Envelope, FundedNotes, Kind, Open, Wanted};
         let keys = licash_contract::keys::HolderKeys::derive(&[1; 32], &[2; 32]);
-        let output = |n: u64| {
-            let point = licash::crypto::generator_mul(&n.into());
-            licash::spend::Output::new(
-                licash::amount::Msat::sats(n),
-                licash::crypto::Point::from_projective(&point),
-                [n as u8; 32],
-            )
-            .unwrap()
+        let point = |n: u64| {
+            licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&n.into()))
         };
         let (key, _) = owner.x_only_public_key();
         let open = Open {
@@ -2659,8 +2653,12 @@ mod tests {
             mock: false,
             request_keys: keys.public().request_keys().unwrap().digest(),
             funded: FundedNotes {
-                ephemeral: output(3).blinded(),
-                outputs: vec![output(4)],
+                ephemeral: point(3),
+                outputs: vec![licash::spend::FundedOutput::new(
+                    point(4),
+                    licash::amount::Msat::sats(4),
+                )
+                .unwrap()],
             },
             close: CloseOffer {
                 script: bitcoin::ScriptBuf::from_bytes(vec![0x51, 0x20, 7, 7]),
@@ -3314,7 +3312,7 @@ mod tests {
             ask(HttpRequest::get(url).body(Body::empty()).unwrap()).await
         };
         let pay = |digest, spend: u8| async move {
-            let body = format!(r#"{{"keyset":"{spend:02x}","signed":"00","notes":[]}}"#);
+            let body = format!(r#"{{"keyset":"{spend:02x}","signed":"00","witness":"00"}}"#);
             let request = HttpRequest::post(url(SETUP_PAID, digest))
                 .header("content-type", "application/json")
                 .body(Body::from(body))
@@ -3365,18 +3363,17 @@ mod tests {
 
     #[test]
     fn what_the_hub_charged_is_kept_with_the_openings_started_once_told() {
-        let fee = |base, ppm| licash_api::Fee {
+        let fee = |base| licash_api::SpendFee {
             base: licash::amount::Msat::sats(base),
-            ppm,
         };
-        let fees = |base, ppm, output_msat| licash_api::Fees {
-            spend: fee(base, ppm),
-            lock: fee(base, ppm),
-            refund: fee(base, ppm),
+        let fees = |base, output_msat| licash_api::Fees {
+            spend: fee(base),
+            lock: fee(base),
+            refund: fee(base),
             output_msat: licash::amount::Msat::from_msat(output_msat),
         };
         let dir = tempfile::tempdir().unwrap();
-        let now = fees(1, 100, 100);
+        let now = fees(1, 100);
         assert_eq!(opened_for_less(dir.path(), &now).unwrap(), 0);
         assert!(!dir.path().join("hub.sqlite").exists());
         let openings = test_openings(dir.path());
@@ -3411,7 +3408,7 @@ mod tests {
         };
         assert_eq!(kept(), 0);
 
-        openings.charging(fees(1, 50, 100));
+        openings.charging(fees(1, 50));
         sign(2);
         assert_eq!(kept(), 1);
         // One never signed, one whose deposit is another's, one given up.
@@ -3429,9 +3426,9 @@ mod tests {
 
         // Only the one signed for less, in one fee, than it charges now.
         assert_eq!(opened_for_less(dir.path(), &now).unwrap(), 1);
-        assert_eq!(opened_for_less(dir.path(), &fees(1, 50, 100)).unwrap(), 0);
-        assert_eq!(opened_for_less(dir.path(), &fees(1, 100, 101)).unwrap(), 2);
-        assert_eq!(opened_for_less(dir.path(), &fees(0, 0, 0)).unwrap(), 0);
+        assert_eq!(opened_for_less(dir.path(), &fees(1, 50)).unwrap(), 0);
+        assert_eq!(opened_for_less(dir.path(), &fees(1, 101)).unwrap(), 2);
+        assert_eq!(opened_for_less(dir.path(), &fees(0, 0)).unwrap(), 0);
         // Read by a hub that reopens them, and still of its version.
         drop(openings);
         let reopened = test_openings(dir.path());

@@ -13,8 +13,9 @@
 use std::collections::BTreeSet;
 
 use anyhow::{ensure, Context as _, Result};
+use licash::amount::Msat;
 use licash::claim::Item;
-use licash::crypto::Point;
+use licash::note::Message;
 use licash::recovery::{self, Filing, Format, Publication};
 use licash::request::Request;
 use licash_contract::opening::HubOpening;
@@ -26,28 +27,29 @@ pub struct FoldLedger {
     /// spent, none claimed in another claim. Nothing is retired.
     pub claimable: Box<Claimable>,
     /// Retire the notes of a claim for a contract's fold, if none was
-    /// spent or claimed in another claim, all or none. Again is nothing
-    /// new.
+    /// spent or claimed in another claim, all or none, and record that the
+    /// fold pays the amount it is told (the ledger cannot read amounts
+    /// itself). Again is nothing new.
     pub retire: Box<Retire>,
 }
 
 /// Retire the notes of a claim for a contract's fold ([`FoldLedger::retire`]).
-pub type Retire = dyn Fn(&[u8; 32], &Publication) -> Result<()> + Send + Sync;
+pub type Retire = dyn Fn(&[u8; 32], &Publication, Msat) -> Result<()> + Send + Sync;
 
 /// Whether notes are open to a contract's fold ([`FoldLedger::claimable`]).
-pub type Claimable = dyn Fn(&[u8; 32], &[Point]) -> Result<()> + Send + Sync;
+pub type Claimable = dyn Fn(&[u8; 32], &[Message]) -> Result<()> + Send + Sync;
 
 /// What a holder asked of a fold, to be filed as she asked: the amount and
-/// the notes it is made of.
+/// the notes it is made of, each by its identity `P ‖ Q`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Claim {
     pub amount: u32,
-    pub notes: Vec<Point>,
+    pub notes: Vec<Message>,
 }
 
 impl Claim {
     /// What the ask names, within what `o`'s contract can pay.
-    pub(super) fn asked(o: &HubOpening, amount: u32, notes: Vec<Point>) -> Result<Self> {
+    pub(super) fn asked(o: &HubOpening, amount: u32, notes: &[[u8; 64]]) -> Result<Self> {
         let parts = o.base.parts();
         ensure!(amount > 0, "a claim of nothing");
         ensure!(
@@ -55,9 +57,18 @@ impl Claim {
             "a claim of {amount} sat, above its cap {}",
             parts.cap
         );
-        let distinct: BTreeSet<_> = notes.iter().map(|y| y.0).collect();
+        let distinct: BTreeSet<_> = notes.iter().collect();
         ensure!(distinct.len() == notes.len(), "a note named twice");
+        let notes = (notes.iter())
+            .map(|y| Message::from_bytes(y))
+            .collect::<Result<_, _>>()
+            .context("a note named is no note's identity")?;
         Ok(Self { amount, notes })
+    }
+
+    /// What it pays her, in msat.
+    pub(super) fn msat(&self, o: &HubOpening) -> Msat {
+        Msat::sats(u64::from(self.amount) * o.base.parts().graph.unit_sats)
     }
 
     /// What it pays her, in sat.
@@ -88,18 +99,18 @@ impl Claim {
         ensure!(
             claim.parts().sources.is_empty()
                 && claim.parts().activations.is_empty()
-                && items.iter().all(|i| matches!(i, Item::Settled(_))),
+                && items.iter().all(|i| matches!(i, Item::Settled { .. })),
             "a fold takes settled notes alone: locks go to a forced close"
         );
         let mut named = BTreeSet::new();
-        let mut worth = licash::amount::Msat::ZERO;
+        let mut worth = Msat::ZERO;
         for item in items {
-            named.insert(item.message().identifier()?.0);
-            worth = worth.saturating_add(item.message().denomination());
+            named.insert(item.message().to_bytes());
+            worth = worth.saturating_add(item.amount());
         }
         // Its whole satoshis, as a claim of them is owed.
         let worth = worth.sat_floor();
-        let asked: BTreeSet<_> = self.notes.iter().map(|y| y.0).collect();
+        let asked: BTreeSet<_> = self.notes.iter().map(Message::to_bytes).collect();
         ensure!(named == asked, "her claim names other notes than asked");
         // As a forced close claims: a note beyond what is left of the cap is
         // retired whole and paid for what the cap has room for.
@@ -125,5 +136,51 @@ impl Claim {
                 .unwrap_or_default()
         );
         Ok(publication.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use licash_contract::opening::{Context, Hub, Trust};
+
+    fn contract() -> HubOpening {
+        let ctx = Context {
+            tip: 0,
+            trust: Trust::mock(),
+        };
+        Hub::load(&crate::testing::opened().hub, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap()
+    }
+
+    fn identity(n: u8) -> [u8; 64] {
+        let point = |k: u8| {
+            licash::crypto::Point::from_projective(&licash::crypto::generator_mul(
+                &u64::from(k).into(),
+            ))
+            .x_only()
+        };
+        let mut y = [0; 64];
+        y[..32].copy_from_slice(&point(n));
+        y[32..].copy_from_slice(&point(n + 100));
+        y
+    }
+
+    /// The ask names notes by identity `P ‖ Q` and no more: each read as a
+    /// note's, none twice, and its amount is what the fold pays, in msat.
+    #[test]
+    fn an_ask_names_distinct_identities_and_its_amount_is_what_the_fold_pays() {
+        let o = contract();
+        let unit = o.base.parts().graph.unit_sats;
+        let ask = Claim::asked(&o, 3, &[identity(1), identity(2)]).unwrap();
+        assert_eq!(ask.notes.len(), 2);
+        assert_eq!(ask.msat(&o), Msat::sats(3 * unit));
+        assert_eq!(ask.sats(&o), bitcoin::Amount::from_sat(3 * unit));
+        assert!(Claim::asked(&o, 3, &[identity(1), identity(1)]).is_err());
+        assert!(Claim::asked(&o, 3, &[[0; 64]]).is_err());
+        assert!(Claim::asked(&o, 0, &[identity(1)]).is_err());
+        assert!(Claim::asked(&o, o.base.parts().cap + 1, &[identity(1)]).is_err());
     }
 }

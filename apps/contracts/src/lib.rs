@@ -226,13 +226,13 @@ impl FoldOffer {
 
 /// What a holder asks the hub of a fold that pays her claim ([`FOLD_CLAIM`]):
 /// her nonce, the amount she claims, in units, and the notes it is made of,
-/// each by its identifier. The hub says whether it would retire them; she
+/// each by its identity `P ‖ Q`. The hub says whether it would retire them; she
 /// files them only with her signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoldAsk {
     pub nonce: [u8; 66],
     pub amount: u32,
-    pub notes: Vec<licash::crypto::Point>,
+    pub notes: Vec<[u8; 64]>,
 }
 
 impl FoldAsk {
@@ -242,7 +242,7 @@ impl FoldAsk {
         w.u32(self.amount);
         w.u16(self.notes.len() as u16);
         for note in &self.notes {
-            w.bytes(&note.0);
+            w.bytes(note);
         }
         w.0
     }
@@ -255,9 +255,7 @@ impl FoldAsk {
         if count == 0 || count > licash::claim::MAX_ITEMS {
             bail!("a claim of {count} notes");
         }
-        let notes = (0..count)
-            .map(|_| Ok(licash::crypto::Point(r.array()?)))
-            .collect::<Result<Vec<_>>>()?;
+        let notes = (0..count).map(|_| r.array()).collect::<Result<Vec<_>>>()?;
         r.end()?;
         Ok(Self {
             nonce,
@@ -636,15 +634,15 @@ mod tests {
         assert_eq!(
             offer,
             released(
-                814,
-                "55b7d6b8d293228003cb21c0e781b3b656a068b9d0a5b7cecf49bad27481db09"
+                532,
+                "a1f3448b265de5c41185840cc942bbcc2249784b82bf95d13f04d629e685a66a"
             )
         );
         assert_eq!(
             opening,
             released(
-                879,
-                "379f01edf7f80bf205373bc13f62c6c11cf0d77822cd0a26667b09919c7c4fc8"
+                597,
+                "d270c202489f57193e394521e38bc1075059dcc3ee5728eed8b7cd69e18ad5db"
             )
         );
     }
@@ -667,13 +665,10 @@ mod tests {
         let ask = FoldAsk {
             nonce: [3; 66],
             amount: 12,
-            notes: vec![
-                licash::crypto::Point([4; 33]),
-                licash::crypto::Point([5; 33]),
-            ],
+            notes: vec![[4; 64], [5; 64]],
         };
         let bytes = ask.encode();
-        assert_eq!(bytes.len(), 66 + 4 + 2 + 2 * 33);
+        assert_eq!(bytes.len(), 66 + 4 + 2 + 2 * 64);
         assert_eq!(FoldAsk::decode(&bytes).unwrap(), ask);
         assert!(FoldAsk::decode(&bytes[..bytes.len() - 1]).is_err());
         assert!(FoldAsk::decode(&[bytes.as_slice(), &[0]].concat()).is_err());
@@ -684,7 +679,7 @@ mod tests {
         };
         assert!(FoldAsk::decode(&none.encode()).is_err());
         let many = FoldAsk {
-            notes: vec![licash::crypto::Point([4; 33]); licash::claim::MAX_ITEMS + 1],
+            notes: vec![[4; 64]; licash::claim::MAX_ITEMS + 1],
             ..ask
         };
         assert!(FoldAsk::decode(&many.encode()).is_err());
