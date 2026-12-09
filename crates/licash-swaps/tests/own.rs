@@ -364,7 +364,7 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     // Its lock to the payee paid A's fee.
     assert_eq!(
         eco.provider_held(),
-        Msat::sats(HELD - 100) - FEE.base + lock.amount
+        Msat::sats(HELD - 100) - FEE.base - FEE.base + lock.amount
     );
     assert_eq!(eco.provider().open_own_invoices().unwrap(), 0);
     let id = ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
@@ -473,7 +473,7 @@ async fn an_unclaimed_receipt_paid_in_notes_is_canceled_and_both_locks_refunded(
     assert_eq!(eco.receipt(&hash), ReceiptState::Canceled);
     assert_eq!(eco.stage(), Stage::Failed);
     // Refunded, but for A's fee on its lock.
-    assert_eq!(eco.provider_held(), Msat::sats(HELD) - FEE.base);
+    assert_eq!(eco.provider_held(), Msat::sats(HELD) - FEE.base - FEE.base);
     eco.mine(expiry - eco.height() + 1).await;
     let lock = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(lock.state, LockState::Refunded);

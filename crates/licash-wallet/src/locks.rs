@@ -336,33 +336,47 @@ impl<T: Transport> Wallet<T> {
                 locks.height + 1
             )));
         }
-        // The hub settles a lock that pays it alone whenever it learns the
-        // preimage: none of its outputs is the wallet's change, so it
+        // A lock freezes all the notes it spends until it settles, change
+        // included: the pay branch has no output outside the lock. So it
         // spends one note of the amount and its fee exactly, which the
-        // wallet makes with a payment to itself when it holds none.
-        let (keyset, selection) = match *payee == info.address {
-            false => self.select(hub, amount, 1, &fees.locking())?,
-            true => {
-                let want = amount.saturating_add(fees.locking().due(1));
-                let exact = match self.exact(hub, want)? {
-                    Some(exact) => exact,
-                    None => {
+        // wallet makes with a payment to itself (a split, whose change is
+        // free at once) when it holds none, and when the change it would
+        // freeze is worth more than the split costs. A change that is not
+        // rides in the lock, as one note of its pay branch. The hub settles
+        // a lock that pays it alone whenever it learns the preimage: none
+        // of its outputs is the wallet's change, so for it the note is
+        // always exact. The split is a spend like any, recorded and
+        // recovered as one: if the lock fails after it, the note is
+        // there for the retry.
+        let want = amount.saturating_add(fees.locking().due(1));
+        let (keyset, selection) = match self.exact(hub, want)? {
+            Some((keyset, id)) => (
+                keyset,
+                exact_selection(id, amount, want, fees.locking().due(1)),
+            ),
+            None => {
+                let selected = match *payee == info.address {
+                    true => None,
+                    false => Some(self.select(hub, amount, 1, &fees.locking())?),
+                };
+                match selected {
+                    Some((keyset, selected)) if selected.change() <= fees.spending().due(2) => {
+                        (keyset, selected)
+                    }
+                    _ => {
                         tracing::info!(%url, %amount, "making an exact note to lock");
-                        self.reshape(url, &[want]).await?;
-                        self.exact(hub, want)?.ok_or(Error::Insufficient {
+                        // Boxed: this future would else grow every lock's.
+                        Box::pin(self.reshape(url, &[want])).await?;
+                        let (keyset, id) = self.exact(hub, want)?.ok_or(Error::Insufficient {
                             needed: want,
                             available: Msat::ZERO,
-                        })?
+                        })?;
+                        (
+                            keyset,
+                            exact_selection(id, amount, want, fees.locking().due(1)),
+                        )
                     }
-                };
-                let (keyset, id) = exact;
-                let selection = crate::selection::Selection {
-                    inputs: vec![id],
-                    total: want,
-                    amount,
-                    fee: fees.locking().due(1),
-                };
-                (keyset, selection)
+                }
             }
         };
         let (inputs, total, fee) = (selection.inputs.clone(), selection.total, selection.fee);
@@ -1091,6 +1105,22 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
+
+/// A selection of the one note `id`, worth `want`: the `amount` and the
+/// `fee`, no change.
+fn exact_selection(
+    id: [u8; 64],
+    amount: Msat,
+    want: Msat,
+    fee: Msat,
+) -> crate::selection::Selection<[u8; 64]> {
+    crate::selection::Selection {
+        inputs: vec![id],
+        total: want,
+        amount,
+        fee,
+    }
+}
 
 fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
     let id: [u8; 32] = r.get(0)?;

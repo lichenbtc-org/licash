@@ -560,7 +560,7 @@ async fn a_coin_never_claimed_is_taken_back_once_timed_out() {
     eco.mine_to(lock.expiry + 1);
     eco.client.resume().await.unwrap();
     let left = eco.client.balance().unwrap()[0].available;
-    assert_eq!(left, Msat::sats(HELD) - FEE.base);
+    assert_eq!(left, Msat::sats(HELD) - FEE.base - FEE.base);
 }
 
 /// A claim by the script, its provider not cosigning, mined past the

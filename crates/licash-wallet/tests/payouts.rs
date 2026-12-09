@@ -56,6 +56,8 @@ const TERMS: swaps::Chain = swaps::Chain {
 const PAYEE: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
 /// Allowed on top of each payout's amount: room for the claim's fee.
 const MAX_FEE: u64 = 2_000;
+/// What the split before a payout's lock costs: a spend of the hub's fee.
+const SPLIT: Msat = FEE.base;
 const ONE_SAT: FeeRate = FeeRate::from_sat_per_vb_u32(1);
 
 #[tokio::test]
@@ -766,7 +768,7 @@ async fn a_payout_pays_the_address_exactly_and_the_provider_its_lock() {
         .unwrap();
     assert!(matches!(lock.state, LockState::Paid(_)), "{lock:?}");
     let total = Msat::sats(value) + quote.fee;
-    assert_eq!(eco.held(), Msat::sats(3000) - total - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - total - SPLIT - FEE.base);
     assert_eq!(eco.client.payouts().unwrap(), vec![done]);
 }
 
@@ -798,7 +800,7 @@ async fn following_payouts_settles_the_lock_of_one_done() {
     assert!(waiting.is_empty(), "{waiting:?}");
     let locks = eco.client.locks().unwrap();
     assert!(matches!(locks[0].state, LockState::Paid(_)), "{locks:?}");
-    assert_eq!(eco.held(), Msat::sats(3000) - total - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - total - SPLIT - FEE.base);
     // Settled, it is not asked of again.
     let asked = || eco.client.transport().2.load(Ordering::Relaxed);
     let before = asked();
@@ -844,7 +846,7 @@ async fn a_coin_never_locked_reveals_nothing_and_the_lock_is_refunded() {
     let payout = eco.settled(&payout).await;
     failed(&payout, "its lock was refunded");
     assert!(eco.client.payout_claims().unwrap().is_empty());
-    assert_eq!(eco.held(), Msat::sats(3000) - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
     // A coin locked late is not claimed.
     eco.desk.fund(None, None);
     assert_eq!(eco.settled(&payout).await, payout);
@@ -1123,7 +1125,7 @@ async fn a_provider_declining_fails_the_payout_before_any_coin() {
     let lock = eco.client.locks().unwrap().remove(0);
     eco.mine_to(lock.expiry + 1);
     eco.client.resume().await.unwrap();
-    assert_eq!(eco.held(), Msat::sats(3000) - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
 }
 
 /// The client's record of the payout provider, if its file keeps any:

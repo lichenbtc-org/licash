@@ -605,7 +605,7 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
     assert_eq!(
         held(provider.wallet(), B),
-        Msat::sats(200) - Msat::sats(20) - lock_fee
+        Msat::sats(200) - Msat::sats(20) - lock_fee - FEE.base
     );
     // Its record, and what its lock paid hub B.
     let outcome = provider.outcome(&record.id).unwrap().unwrap();
@@ -615,7 +615,7 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     eco.client.resume().await.unwrap();
     assert_eq!(
         held(&eco.client, A),
-        Msat::sats(100) - Msat::sats(20) - fee - lock_fee
+        Msat::sats(100) - Msat::sats(20) - fee - lock_fee - FEE.base
     );
 
     assert_eq!(eco.kinds(), ["accepted", "done"]);
@@ -1138,7 +1138,7 @@ async fn a_client_whose_provider_never_locks_is_refunded_once_its_lock_expired()
         "{resumed:?}"
     );
     assert_eq!(resumed.swaps[0].hash, swap.hash);
-    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     assert!(eco.provider().records(10).unwrap().is_empty());
 }
 
@@ -1155,11 +1155,11 @@ async fn a_swap_its_provider_could_not_lock_fails_and_the_client_is_refunded() {
     let provider = eco.provider();
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
     assert_eq!(eco.kinds(), ["accepted", "failed"]);
-    assert_eq!(held(provider.wallet(), B), Msat::sats(200));
+    assert_eq!(held(provider.wallet(), B), Msat::sats(200) - FEE.base);
     assert!(provider.step().await.unwrap().is_empty());
     eco.mine(44);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     assert_eq!(provider.stats().unwrap().failed, 1);
 }
 
@@ -1191,7 +1191,10 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
     eco.mine(1);
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Refunded);
-    assert_eq!(held(provider.wallet(), B), Msat::sats(200) - FEE.base);
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - FEE.base - FEE.base
+    );
     assert_eq!(eco.kinds(), ["accepted", "refunded"]);
     // Its lock's refund fee at B, all it cost.
     let id = &provider.records(1).unwrap()[0].id;
@@ -1206,7 +1209,7 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
         matches!(&resumed.swaps[0].state, SwapState::Failed(why) if why.contains("refunded")),
         "{resumed:?}"
     );
-    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     assert_eq!(held(&eco.client, B), Msat::sats(0));
 }
 
@@ -1318,7 +1321,7 @@ async fn a_provider_that_claims_too_late_loses_the_swap() {
     assert_eq!(outcome.hub_fee, Some(costs(20).1));
     // The client keeps both.
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     assert_eq!(held(&eco.client, B), Msat::sats(20));
 }
 
@@ -1402,7 +1405,7 @@ async fn a_client_reveals_nothing_for_a_lock_that_does_not_pay_it_the_swap() {
             .all(|l| l.state == licash_wallet::LockState::Locked));
         eco.mine(44);
         eco.client.resume().await.unwrap();
-        assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+        assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     }
 }
 
@@ -1433,7 +1436,7 @@ async fn a_client_reveals_nothing_for_a_lock_its_hub_says_is_not_expired_yet() {
         .all(|l| l.state == licash_wallet::LockState::Locked));
     eco.mine(44);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
 }
 
 #[tokio::test]
@@ -1856,7 +1859,7 @@ async fn a_hub_swaps_into_itself_notes_it_issues_from_a_hub_of_the_same_window()
     eco.client.resume().await.unwrap();
     assert_eq!(
         held(&eco.client, A),
-        Msat::sats(100) - Msat::sats(20) - fee - lock_fee
+        Msat::sats(100) - Msat::sats(20) - fee - lock_fee - FEE.base
     );
     assert_eq!(
         eco.client.follow_swap(&swap.hash).await.unwrap().state,
