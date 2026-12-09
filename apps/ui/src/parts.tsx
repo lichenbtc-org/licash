@@ -253,6 +253,8 @@ export function Segmented<T extends string>(props: {
             name={props.name}
             checked={o.value === props.chosen}
             onChange={() => props.choose(o.value)}
+            // Chosen again, as Android's selectable is: a radio already checked fires no change.
+            onClick={() => o.value === props.chosen && props.choose(o.value)}
             data-testid={o.testid}
           />
           <span>{o.label}</span>
