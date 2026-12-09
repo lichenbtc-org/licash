@@ -252,19 +252,32 @@ fn stale_with(id: u32, checkpoint: Checkpoint) -> (Filed, Evidence) {
 }
 /// [`stale_with`] of a Base of the parts `tweak` makes of its own.
 fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> (Filed, Evidence) {
+    stale_sized(32, id, checkpoint, tweak)
+}
+/// [`stale_of`] of `n` notes (a multiple of 4), half of them paid to Bob in
+/// `n / 4` outputs of 8, claimed with b = 4 n. The Base's cap is that of `n`
+/// notes at least.
+fn stale_sized(
+    n: u32,
+    id: u32,
+    checkpoint: Checkpoint,
+    tweak: impl Fn(Parts) -> Parts,
+) -> (Filed, Evidence) {
     let issuer = IssuerKeys::random();
     let keyset = issuer.keyset().clone();
     let base = base_with(keyset.clone(), 53, id, checkpoint);
-    let base = Base::new(tweak(base.parts().clone())).unwrap();
+    let mut parts = tweak(base.parts().clone());
+    parts.cap = parts.cap.max(4 * n);
+    let base = Base::new(parts).unwrap();
     let keyset = base.parts().keyset.clone();
-    let ds: Vec<_> = (0..32).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
+    let ds: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
-    let owners: Vec<_> = (0..16).map(|i| owner(SPEND, 23, i)).collect();
+    let owners: Vec<_> = (0..n / 2).map(|i| owner(SPEND, 23, i)).collect();
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
-    let to = (0..8)
+    let to = (0..n / 4)
         .map(|i| Output::from_derivation(&keyset, &derive(41, &bob, 8, 29, i)).unwrap())
         .collect();
-    let proposal = proposal(&keyset, &notes[..16], to);
+    let proposal = proposal(&keyset, &notes[..(n / 2) as usize], to);
     let signed = SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap();
     let parts = claim::Parts {
         items: ds.iter().map(settled).collect(),
@@ -278,7 +291,7 @@ fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> 
         activations: vec![],
         funded: vec![],
     };
-    let filed = file(issuer, base, parts, &ds, 128, witness);
+    let filed = file(issuer, base, parts, &ds, 4 * n, witness);
     let spent = Evidence::Spend {
         signed,
         unlock: None,
@@ -549,21 +562,36 @@ fn export_inputs() {
 /// signature alone; and `worst-alone.bin`, each spent alone to one output,
 /// whose bodies are the least. Printed: their bytes, of which their
 /// spends' bodies, and how long the statement takes natively, beside the
-/// answered input's.
+/// answered input's. The same of the most items a claim names
+/// ([`licash::claim::MAX_ITEMS`], 64) as `worst-64.bin`, `worst-alone-64.bin`
+/// and `answered-64.bin`: a claim of that many items has at most as many
+/// evidence, each of which must void an item (or execute a source, whose
+/// items count too), so none has the 2 * 64 the statement reads.
 #[test]
 fn export_worst_inputs() {
     let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
         return;
     };
+    worst_inputs(&dir, 32, "");
+    worst_inputs(&dir, licash::claim::MAX_ITEMS as u32, "-64");
+}
+
+/// [`export_worst_inputs`] of a claim of `n` settled notes, its inputs
+/// named `<name><suffix>`.
+fn worst_inputs(dir: &str, n: u32, suffix: &str) {
     use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
     let issuer = IssuerKeys::random();
     let keyset = issuer.keyset().clone();
-    let base = base_on(keyset.clone(), 53, graph());
-    let ds: Vec<_> = (0..32).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
+    let base = {
+        let mut parts = base_on(keyset.clone(), 53, graph()).parts().clone();
+        parts.cap = parts.cap.max(4 * n);
+        Base::new(parts).unwrap()
+    };
+    let ds: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     let spends = |others: u32, outputs: u32| -> Vec<Evidence> {
-        (0..32u32)
+        (0..n)
             .map(|i| {
                 let shared = 100 + i as u8;
                 let mut inputs = vec![notes[i as usize].clone()];
@@ -600,9 +628,9 @@ fn export_worst_inputs() {
         activations: vec![],
         funded: vec![],
     };
-    let f = file(issuer.clone(), base, parts, &ds, 128, witness);
+    let f = file(issuer.clone(), base, parts, &ds, 4 * n, witness);
     let x = exit(&f.base, f.b, &f.e, &f.bytes, 0);
-    // 64 notes of 4 to 128 outputs of 2; and one of 4 to one.
+    // 64 notes of 4 to 16 outputs of 16; and one of 4 to one.
     let (most, alone) = (
         spends(MAX_INPUTS as u32 - 1, MAX_OUTPUTS as u32),
         spends(0, 1),
@@ -619,10 +647,15 @@ fn export_worst_inputs() {
         let (owed, _) = decide(&f.base, &keys(), &x, spends).unwrap();
         assert_eq!(owed.owed, 0);
     }
-    let (a, spent) = stale();
+    let (a, spent) = stale_sized(
+        n,
+        graph(),
+        Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap(),
+        |parts| parts,
+    );
     let answered = input(
         &a.base,
-        exit(&a.base, a.b, &a.e, &a.bytes, 64),
+        exit(&a.base, a.b, &a.e, &a.bytes, 2 * n),
         vec![cite(spent)],
     );
     let inputs = [
@@ -635,6 +668,7 @@ fn export_worst_inputs() {
         let start = std::time::Instant::now();
         let read = HubInput::from_bytes(&bytes).unwrap();
         check(&read).unwrap();
+        let name = format!("{name}{suffix}");
         println!(
             "{name}: {} input bytes, {bodies} of spends' bodies, read and checked natively in {:?}",
             bytes.len(),
