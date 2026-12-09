@@ -9,10 +9,14 @@ use licash_wallet::Msat;
 use std::sync::Arc;
 
 use licash::spend::ChainProfile;
-use licash_api::{swaps, Fee, Hex, Info, Pinned};
+use licash_api::{swaps, Fee, Hex, Info, Pinned, SpendFee};
 use licash_wallet::{Error, HubId, Wallet, Witness};
 use net::{Link, Net, HUB};
 
+const FLAT: SpendFee = SpendFee {
+    base: Msat::sats(2),
+};
+/// What a provider charges.
 const FEE: Fee = Fee {
     base: Msat::sats(2),
     ppm: 0,
@@ -54,7 +58,7 @@ async fn party(net: &Arc<Net>, seed: u8) -> Party {
 
 fn network() -> Arc<Net> {
     let net = Net::new();
-    net.start(HUB, FEE);
+    net.start(HUB, FLAT);
     net
 }
 
@@ -199,9 +203,8 @@ async fn a_hub_showing_the_wallet_other_keysets_is_disputed() {
 
     // Heard again, as to pay a payee there: what it says kept but for
     // what it signed, its keysets those it first proved, with their proof.
-    let raised = Fee {
+    let raised = SpendFee {
         base: Msat::sats(3),
-        ppm: 0,
     };
     *net.stale.lock().unwrap() = Some(raised);
     let heard = alice.visit(HUB, HubId::of(&address)).await.unwrap();

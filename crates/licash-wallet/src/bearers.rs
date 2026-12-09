@@ -27,8 +27,7 @@
 //!   another's.
 //! - `claimed`: a hub proved somebody else swept it.
 //! - `failed`: making it paid nothing, or its notes could not be written as
-//!   a bearer note (too large, say, as a hub that refuses to unlink leaves
-//!   them linked, and their evidence large): they were never handed out, so
+//!   a bearer note (too large, say): they were never handed out, so
 //!   they were swept back to this wallet, the only time money returns
 //!   without its owner asking.
 //!
@@ -49,7 +48,6 @@ use licash::{
     amount::Msat,
     claim::Branch,
     crypto::{tagged_hash, Point},
-    note::{fewest_notes, Evidence, Note},
     spend::ProposalId,
 };
 use licash_api::{Code, Payment};
@@ -59,16 +57,12 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::{
     bearer::{id_of, BearerEntry, BearerGroup},
     codes::{private_dir, stored, sweepable, Lent},
-    hub_url, in_lane, insert_note, msat, now, shaping, sql, BearerNote, Error, HubId, Lane,
+    held, hub_url, in_lane, insert_note, msat, now, selection, sql, BearerNote, Error, HubId, Lane,
     Received, State, Transport, Wallet,
 };
 
 const COMPONENT: &str = "bearer";
 const VERSION: i64 = 1;
-
-/// The most notes a bearer note is made of: what fits its
-/// [`crate::bearer::MAX_BYTES`], notes of unlinked evidence.
-pub const MOST_NOTES: usize = 40;
 
 const MAKE: &str = "licash/bearer/make";
 const SWEEP: &str = "licash/bearer/sweep";
@@ -282,16 +276,19 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
-/// What taking a bearer note costs its taker, who holds `holding` alone
-/// under the terms `info` of its hub: what the sweep pays ([`sweepable`]),
-/// asking no keeping (the sweep is a plain payment,
+/// What taking a bearer note costs its taker, who holds the notes of
+/// `amounts` alone under the terms `info` of its hub: what the sweep pays
+/// ([`sweepable`]), asking no keeping (the sweep is a plain payment,
 /// [`Wallet::plain_send_fee`]). What is left of the notes after it.
-fn taking_cost(holding: shaping::Holding, info: &licash_api::Info) -> Msat {
-    let available = (holding.notes.iter()).fold(Msat::ZERO, |sum, n| sum.saturating_add(n.denom));
+fn taking_cost(amounts: &[Msat], info: &licash_api::Info) -> Msat {
+    let available = amounts
+        .iter()
+        .fold(Msat::ZERO, |sum, a| sum.saturating_add(*a));
     let spending = info.fees.spending();
+    let notes: Vec<(Msat, ())> = amounts.iter().map(|a| (*a, ())).collect();
     let paid = sweepable(available, |amount| {
-        let plan = shaping::plan_payment(&holding, amount, &info.fees, &spending);
-        plan.ok().map(|(_, plan)| plan.selection.fee)
+        let selected = selection::select(&notes, amount, 1, &spending);
+        selected.ok().map(|selected| selected.fee)
     });
     available.saturating_sub(paid.unwrap_or(Msat::ZERO))
 }
@@ -307,14 +304,14 @@ impl Drop for Busy<'_> {
 
 impl<T: Transport> Wallet<T> {
     /// A new bearer note of `amount` at the hub at `url`, which this
-    /// wallet trusts: the money, paid to a throwaway address, unlinked and
+    /// wallet trusts: the money, paid to a throwaway address and
     /// written as text ([`Bearer::text`], [`BearerNote`]) that whoever
     /// holds may take. It has no expiry and no cap: it stays in limbo until
     /// someone takes it, and this wallet may recover it
     /// ([`Wallet::recover_bearer`]) at any time it chooses.
     ///
-    /// Refused, nothing paid, as [`Wallet::quote_bearer`] refuses it: if it
-    /// is more than `MOST_NOTES` notes. There is no least amount: a note
+    /// Refused, nothing paid, as [`Wallet::quote_bearer`] refuses it. There
+    /// is no least amount: a note
     /// worth no more than its take fee ([`BearerQuote::take_fee`]) is
     /// made, and refused when taken, nothing can be paid out of it. What it
     /// is charged is what that quotes. Refused after paying,
@@ -370,9 +367,9 @@ impl<T: Transport> Wallet<T> {
 
     /// What making a bearer note of `amount` at the hub at `url` costs, as
     /// [`Wallet::make_bearer`] will charge it, asking no hub: the same
-    /// hub, agreed fees and payment plan (the wallet's usual tidying of
-    /// its notes included). Exact unless the wallet's notes change before
-    /// it is made (another payment) or the hub's agreed fees do.
+    /// hub, agreed fees and payment plan. Exact unless the wallet's notes
+    /// change before it is made (another payment) or the hub's agreed fees
+    /// do.
     ///
     /// Refused as `make_bearer` refuses it, with [`Error::Insufficient`]
     /// when the wallet cannot pay it. No amount is too small.
@@ -389,39 +386,15 @@ impl<T: Transport> Wallet<T> {
             .ok_or(Error::UnknownHub(asked))?;
         crate::code::location(self.network, &url)
             .ok_or_else(|| Error::Invalid(format!("a hub URL no bearer note can write: {url}")))?;
-        if fewest_notes(amount) > MOST_NOTES {
-            return Err(Error::Invalid(format!(
-                "a bearer note of more than {MOST_NOTES} notes: a rounder amount"
-            )));
-        }
         // As `send_once` charges a plain payment.
         let (hub, _) = self.hub(&url)?;
         let fees = self.agreed_fees(hub, &url, &info)?;
-        let (keyset, plan) = self.payment_plan(hub, amount, &fees, &fees.spending())?;
-        let notes = crate::denominations(&keyset, amount)?
-            .into_iter()
-            .zip(0u8..)
-            .map(|(denom, i)| shaping::HeldNote {
-                denom,
-                y: [i; 33],
-                keyset: *keyset.id(),
-                unlinked: true,
-                free: true,
-            })
-            .collect();
-        let holding = shaping::Holding {
-            keysets: self.keysets(hub)?,
-            notes,
-            // The note's seed is not drawn yet: its taker's noise is not
-            // known, and only moves how its notes are tidied.
-            shaping: [0; 32],
-            agreed: None,
-            renew_limit: crate::RENEW_PPM,
-        };
-        let take_fee = taking_cost(holding, &info);
+        let (_, selection) = self.select(hub, amount, 1, &fees.spending())?;
+        // What the note holds once paid: one note of its amount.
+        let take_fee = taking_cost(&[amount], &info);
         Ok(BearerQuote {
             url,
-            fee: plan.selection.fee,
+            fee: selection.fee,
             take_fee,
         })
     }
@@ -561,31 +534,12 @@ impl<T: Transport> Wallet<T> {
         let (hub, _) = self.hub(url).ok()?;
         let keysets = self.keysets(hub).ok()?;
         let keyset = keysets.iter().find(|k| k.id() == note.keyset())?;
-        let mut held = Vec::new();
-        for (_, _, _, n) in note.notes(keyset).ok()? {
-            held.push(shaping::HeldNote {
-                denom: n.message().denomination(),
-                y: n.message().identifier().ok()?.0,
-                keyset: *keyset.id(),
-                unlinked: matches!(n.evidence(), Evidence::Unlinked(_)),
-                free: true,
-            });
-        }
-        let shaping = crate::code::CodeKeys::from_seed(note.seed(), self.network)
-            .ok()?
-            .shaping;
+        let amounts: Vec<Msat> = (note.notes(keyset).ok()?.iter())
+            .map(|(_, _, _, n)| n.amount())
+            .collect();
         // As the bearer wallet of the note holds it: it alone, its terms
         // those of `info`, no ceilings.
-        Some(taking_cost(
-            shaping::Holding {
-                keysets,
-                notes: held,
-                shaping,
-                agreed: None,
-                renew_limit: crate::RENEW_PPM,
-            },
-            info,
-        ))
+        Some(taking_cost(&amounts, info))
     }
 
     /// `row` as a [`Bearer`], with the payments that made it and swept it,
@@ -875,8 +829,8 @@ impl<T: Transport> Wallet<T> {
         }
     }
 
-    /// Open `payment` of the bearer note `row` in its wallet, unlink its
-    /// notes if its hub does, and write it as text: `pending`.
+    /// Open `payment` of the bearer note `row` in its wallet, and write it
+    /// as text: `pending`.
     async fn open_made(&self, row: &Row, payment: &Payment) -> Result<Bearer, Error> {
         let wallet = self.bearer_wallet(&row.seed)?;
         self.ensure_hub(&wallet, &row.url).await?;
@@ -884,9 +838,6 @@ impl<T: Transport> Wallet<T> {
             Ok(_) | Err(Error::AlreadyReceived) => {}
             Err(e) => return Err(e),
         }
-        // A hub that does not answer leaves the note `making`, to be
-        // finished; one that refuses to unlink leaves the notes linked.
-        in_lane(Lane::Fresh, wallet.unlink()).await?;
         // A sweep begun means the notes were found unwritable before.
         let written = match keyed(&wallet, SWEEP, &row.seed)? {
             Keyed::Unpaid(_) => self.written(row, &wallet),
@@ -941,10 +892,10 @@ impl<T: Transport> Wallet<T> {
     fn written(&self, row: &Row, wallet: &Wallet<Lent<'_, T>>) -> Result<BearerNote, Error> {
         let (hub, info) = wallet.hub(&row.url)?;
         let keysets = wallet.keysets(hub)?;
-        type Held = ([u8; 32], Vec<u8>, [u8; 32], [u8; 33], i64, u32);
-        let held: Vec<Held> = wallet.store.read(|c| {
+        type Held = ([u8; 32], [u8; 64], [u8; 32], [u8; 33], i64, u32);
+        let rows: Vec<Held> = wallet.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT keyset, note, proposal, ephemeral, branch, position FROM notes
+                "SELECT keyset, id, proposal, ephemeral, branch, position FROM notes
                  WHERE spent_by IS NULL AND gone_at IS NULL
                  ORDER BY proposal, branch, position",
             )?;
@@ -962,13 +913,13 @@ impl<T: Transport> Wallet<T> {
         })?;
         let mut keyset_id = None;
         let mut groups: BTreeMap<[u8; 32], (Point, Vec<BearerEntry>)> = BTreeMap::new();
-        for (id, bytes, proposal, ephemeral, branch, position) in held {
+        for (id, note, proposal, ephemeral, branch, position) in rows {
             if *keyset_id.get_or_insert(id) != id {
                 return Err(Error::Invalid("a payment of notes of two keysets".into()));
             }
             let keyset = keysets.iter().find(|k| *k.id() == id);
             let keyset = keyset.ok_or_else(|| Error::Invalid("a note of no keyset".into()))?;
-            let note = Note::from_bytes(keyset, &bytes)?;
+            let note = wallet.store.read(|c| Ok(held(c, keyset, &note)?.note))?;
             let branch = if branch == 0 {
                 Branch::Pay
             } else {
@@ -976,7 +927,7 @@ impl<T: Transport> Wallet<T> {
             };
             let entry = BearerEntry {
                 index: index(branch, position as usize)?,
-                denomination: note.message().denomination(),
+                amount: note.amount(),
                 tail: note.to_compact_bytes(),
             };
             groups
@@ -1033,7 +984,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         note: &BearerNote,
         url: &str,
-    ) -> Result<(Wallet<Lent<'_, T>>, Vec<[u8; 33]>), Error> {
+    ) -> Result<(Wallet<Lent<'_, T>>, Vec<[u8; 64]>), Error> {
         let wallet = self.bearer_wallet(note.seed())?;
         self.ensure_hub(&wallet, url).await?;
         let keyset = |wallet: &Wallet<Lent<'_, T>>| {
@@ -1062,13 +1013,10 @@ impl<T: Transport> Wallet<T> {
                 let refund = index & REFUND_INDEX != 0;
                 let branch = if refund { Branch::Refund } else { Branch::Pay };
                 let position = index & !REFUND_INDEX;
-                let y = held.message().identifier()?.0;
-                ys.push(y);
-                if insert_note(tx, &keyset, held, proposal, ephemeral, branch, position)?
-                    && matches!(held.evidence(), Evidence::Unlinked(_))
-                {
-                    tx.execute("UPDATE notes SET unlinked = 1 WHERE y = ?1", [y])?;
-                }
+                ys.push(held.message().to_bytes());
+                insert_note(
+                    tx, &keyset, held, proposal, ephemeral, branch, position, false,
+                )?;
             }
             Ok(())
         })?;
@@ -1111,12 +1059,12 @@ impl<T: Transport> Wallet<T> {
 }
 
 /// How many of the notes `ys` `wallet` holds unspent.
-fn left<U: Transport>(wallet: &Wallet<U>, ys: &[[u8; 33]]) -> Result<usize, Error> {
+fn left<U: Transport>(wallet: &Wallet<U>, ys: &[[u8; 64]]) -> Result<usize, Error> {
     wallet.store.read(|c| {
         let mut left = 0;
         for y in ys {
             let n: i64 = c.query_row(
-                "SELECT COUNT(*) FROM notes WHERE y = ?1 AND spent_by IS NULL AND gone_at IS NULL",
+                "SELECT COUNT(*) FROM notes WHERE id = ?1 AND spent_by IS NULL AND gone_at IS NULL",
                 [y],
                 |r| r.get(0),
             )?;
@@ -1193,7 +1141,7 @@ async fn pay_keyed<U: Transport, F: Future<Output = Result<crate::Paid, Error>>>
                 Err(Error::Refused { problem, .. }) if problem.code == Code::Fee && !refreshed => {
                     tracing::info!(%url, %problem, "fees changed, paying the new ones");
                     refreshed = true;
-                    payer.refresh(url).await?;
+                    payer.refresh_info(url).await?;
                 }
                 Err(e) => return Err(e),
             },

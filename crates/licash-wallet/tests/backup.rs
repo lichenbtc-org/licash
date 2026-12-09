@@ -3,7 +3,7 @@ mod net;
 use licash_wallet::Msat;
 
 use licash::spend::ChainProfile;
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_wallet::{ClaimSlot, Wallet};
 use net::{Link, Net, HUB};
 
@@ -12,9 +12,8 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(2),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -29,6 +28,7 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
     wallet
         .receive(&net.pay(HUB, &wallet.address(), 100))
         .unwrap();
+    wallet.receive(&net.pay(HUB, &wallet.address(), 4)).unwrap();
     let keyset = *net.hub(HUB).info().keysets[0].id();
     let slot = ClaimSlot {
         id: [1; 32],
@@ -36,7 +36,7 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
         cap: 70,
         max: 32,
     };
-    // 64 + 32 of 64 + 32 + 4: they recover the cap, 64 + 4 short of it.
+    // The 100 note covers the cap, the 4 stays.
     wallet.claim_notes(&[1; 32], &[slot]).unwrap();
     assert_eq!(wallet.backup_seed().unwrap(), [7; 32]);
     let to = dir.path().join("snapshot.sqlite");
@@ -45,13 +45,13 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
     let bytes = dir.path().join("bytes.sqlite");
     std::fs::write(&bytes, wallet.database_bytes().unwrap()).unwrap();
     wallet.unclaim_notes(&[1; 32]).unwrap();
-    assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(100));
+    assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(104));
     for copy in [to, bytes] {
         let restored = Wallet::open(&copy, Link(net.clone())).unwrap();
         assert_eq!(restored.address(), wallet.address());
         assert_eq!(restored.backup_seed().unwrap(), [7; 32]);
         assert_eq!(restored.balance().unwrap()[0].available, Msat::sats(4));
-        assert_eq!(restored.claimed_notes(&[1; 32], &keyset).unwrap().len(), 2);
+        assert_eq!(restored.claimed_notes(&[1; 32], &keyset).unwrap().len(), 1);
     }
 }
 

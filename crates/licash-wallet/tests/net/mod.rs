@@ -18,18 +18,17 @@ use licash::{
     address::{Address, Ephemeral, OwnerKeys},
     authorization::{Authorization, SignedProposal},
     claim::Branch,
-    note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
-    spend::{Output, Proposal},
-    unlink::Nonce,
+    crypto::tagged_hash,
+    note::{IssuerKeys, Keyset, Note},
+    spend::{Output, Proposal, SpendWitness},
 };
 use licash_api::{
-    Code, Evidenced, Fee, Hex, Inquire, Issued, Lock, LockState, Locked, Offer, Offered, Payment,
-    Problem, Refund, Released, Settle, Unlink, Unlinked,
+    Code, Evidenced, Hex, Inquire, Issued, Lock, LockState, Locked, Offer, Offered, Payment,
+    Problem, Refund, Released, Settle, SpendFee,
 };
 use licash_hub::{Error, Hub, Policy, Settled, Timing};
 use licash_wallet::{Response, Transport};
 
-pub const MAX_POW: u32 = 6;
 pub const HUB: &str = "http://hub.test";
 
 #[derive(Clone, Copy, Debug)]
@@ -56,17 +55,24 @@ pub enum Fault {
 /// How [`Fault::Tampered`] changes an answer.
 pub type Tamper = fn(&[u8]) -> Vec<u8>;
 
-/// An answer of an offer (its grant) or of issuances (the first of them)
-/// with its evidence changed by `change`.
+/// An answer of an offer (its grant) or of issuances (each of them, as
+/// the outputs of a branch are in no order) with its evidence changed by
+/// `change`.
 fn evidence_changed(body: &[u8], change: fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut answer: serde_json::Value = serde_json::from_slice(body).unwrap();
-    let field = match answer.get_mut("grant") {
-        Some(grant) => grant,
-        None => &mut answer["issuances"][0],
+    let changed = |field: &mut serde_json::Value| {
+        let mut bytes = hex::decode(field.as_str().unwrap()).unwrap();
+        change(&mut bytes);
+        *field = hex::encode(bytes).into();
     };
-    let mut bytes = hex::decode(field.as_str().unwrap()).unwrap();
-    change(&mut bytes);
-    *field = hex::encode(bytes).into();
+    match answer.get_mut("grant") {
+        Some(grant) => changed(grant),
+        None => answer["issuances"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .for_each(changed),
+    }
     serde_json::to_vec(&answer).unwrap()
 }
 
@@ -84,7 +90,7 @@ pub fn evidence_missing(body: &[u8]) -> Vec<u8> {
 #[allow(dead_code)]
 pub fn evidence_false(body: &[u8]) -> Vec<u8> {
     evidence_changed(body, |bytes| {
-        let at = bytes.len() - 2 * 33 - 1;
+        let at = bytes.len() - 40;
         bytes[at] ^= 1;
     })
 }
@@ -124,7 +130,7 @@ pub struct Net {
     sites: Mutex<HashMap<String, Site>>,
     faults: Mutex<Vec<(&'static str, Fault)>>,
     /// Fees the hubs advertise instead of their own.
-    pub stale: Mutex<Option<Fee>>,
+    pub stale: Mutex<Option<SpendFee>>,
     /// What the hubs advertise of keeping payments, if they do.
     pub keeping: Mutex<Option<licash_api::inbox::Terms>>,
     /// The mailbox relays the hubs name.
@@ -151,25 +157,25 @@ impl Net {
 
     /// A new hub at `url`, charging `fee` on spends and in each branch of
     /// a lock, at height 3 of its chain.
-    pub fn start(&self, url: &str, fee: Fee) {
+    pub fn start(&self, url: &str, fee: SpendFee) {
         self.start_timed(url, fee, TIMING);
     }
 
     /// [`Net::start`], its locks timed by `timing`.
-    pub fn start_timed(&self, url: &str, fee: Fee, timing: Timing) {
+    pub fn start_timed(&self, url: &str, fee: SpendFee, timing: Timing) {
         self.start_with(url, fee, 0, timing);
     }
 
     /// [`Net::start`], charging besides `output_msat` thousandths of a sat
-    /// for each note made for others than the hub.
-    pub fn start_per_note(&self, url: &str, fee: Fee, output_msat: u64) {
+    /// for each note a spend makes.
+    pub fn start_per_note(&self, url: &str, fee: SpendFee, output_msat: u64) {
         self.start_with(url, fee, output_msat, TIMING);
     }
 
-    fn start_with(&self, url: &str, fee: Fee, output_msat: u64, timing: Timing) {
+    fn start_with(&self, url: &str, fee: SpendFee, output_msat: u64, timing: Timing) {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, MAX_POW).unwrap();
+        Hub::init(&seed, &db).unwrap();
         let policy = Policy {
             spend: fee,
             lock: fee,
@@ -280,12 +286,12 @@ impl Net {
             let text = std::fs::read_to_string(&site.seed).unwrap();
             let mut seed = [0; 32];
             hex::decode_to_slice(text.trim(), &mut seed).unwrap();
-            let keys = IssuerKeys::from_seed(&seed, 1, MAX_POW).unwrap();
+            let keys = IssuerKeys::from_seed(&seed, 1);
             rusqlite::Connection::open(&site.db)
                 .unwrap()
                 .execute(
-                    "INSERT INTO keysets (id, idx, max_pow, created_at) VALUES (?1, 1, ?2, 0)",
-                    rusqlite::params![keys.id(), MAX_POW],
+                    "INSERT INTO keysets (id, idx, created_at) VALUES (?1, 1, 0)",
+                    rusqlite::params![keys.id()],
                 )
                 .unwrap();
         }
@@ -295,7 +301,7 @@ impl Net {
     /// Restart the hub at `url`, charging `fee` on spends and in each
     /// branch of a lock from now on.
     #[allow(dead_code)]
-    pub fn refee(&self, url: &str, fee: Fee) {
+    pub fn refee(&self, url: &str, fee: SpendFee) {
         {
             let mut sites = self.sites.lock().unwrap();
             let policy = &mut sites.get_mut(url).unwrap().policy;
@@ -318,8 +324,8 @@ impl Net {
         let text = std::fs::read_to_string(&self.sites.lock().unwrap()[url].seed).unwrap();
         let mut seed = [0; 32];
         hex::decode_to_slice(text.trim(), &mut seed).unwrap();
-        let keys = IssuerKeys::from_seed(&seed, 0, MAX_POW).unwrap();
-        let keyset = keys.keyset().unwrap();
+        let keys = IssuerKeys::from_seed(&seed, 0);
+        let keyset = keys.keyset().clone();
         (keys, keyset)
     }
 
@@ -432,15 +438,10 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
     let answer = match path {
         licash_api::OFFER => {
             let offer: Offer = serde_json::from_slice(body).map_err(json)?;
-            let (proposal, notes) = offer.decode(lookup)?;
+            let (proposal, witness) = offer.decode(lookup)?;
             let holds = offer.holds()?;
-            let grant = (hub.offer_held(&proposal, &notes, holds.as_deref())).map_err(problem)?;
+            let grant = (hub.offer_held(&proposal, &witness, holds.as_deref())).map_err(problem)?;
             serde_json::to_vec(&Offered::new(&grant)?)
-        }
-        licash_api::UNLINK => {
-            let unlink: Unlink = serde_json::from_slice(body).map_err(json)?;
-            let answer = hub.unlink(&unlink.decode()?).map_err(problem)?;
-            serde_json::to_vec(&Unlinked::new(&answer))
         }
         licash_api::INQUIRE => {
             let inquire: Inquire = serde_json::from_slice(body).map_err(json)?;
@@ -450,8 +451,8 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
         }
         licash_api::LOCK => {
             let lock: Lock = serde_json::from_slice(body).map_err(json)?;
-            let (signed, notes) = lock.decode(lookup)?;
-            let certificate = hub.lock(&signed, &notes).map_err(problem)?;
+            let (signed, witness) = lock.decode(lookup)?;
+            let certificate = hub.lock(&signed, &witness).map_err(problem)?;
             serde_json::to_vec(&Locked::new(&certificate))
         }
         licash_api::SETTLE => {
@@ -474,16 +475,17 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
 fn release(hub: &Hub, kept: &Mutex<inbox::Inbox>, body: &[u8]) -> Result<Vec<u8>, Problem> {
     let release: licash_api::inbox::Release =
         serde_json::from_slice(body).map_err(|e| Problem::invalid(e.to_string()))?;
-    let (signed, notes) = release.release.decode(|id| hub.keyset(id))?;
+    let (signed, witness) = release.release.decode(|id| hub.keyset(id))?;
     if let Some(keep) = &release.keep {
         keep.decode()?;
     }
-    let unlock = hub.release(&signed, &notes).map_err(problem)?;
+    let unlock = hub.release(&signed, &witness).map_err(problem)?;
     let kept = match &release.keep {
         Some(keep) => {
             let proposal = signed.proposal();
             let receipt = licash_api::inbox::Receipt {
-                release: release.release.clone(),
+                keyset: release.release.keyset.clone(),
+                signed: release.release.signed.clone(),
                 unlock: Hex(unlock.to_vec()),
                 note: keep.note.clone(),
             };
@@ -563,22 +565,6 @@ impl Transport for Link {
     }
 }
 
-/// `amount` in the fewest notes the keysets issue, largest first.
-pub fn split(mut amount: Msat) -> Vec<Msat> {
-    let mut denoms = Vec::new();
-    for denom in licash::note::denominations(MAX_POW)
-        .unwrap()
-        .into_iter()
-        .rev()
-    {
-        while amount >= denom {
-            denoms.push(denom);
-            amount -= denom;
-        }
-    }
-    denoms
-}
-
 impl Net {
     /// A payment of `amount` to `to` at the hub at `url`, its fee paid, from
     /// notes its keys made for someone outside any wallet.
@@ -618,11 +604,12 @@ impl Net {
     pub fn pay_kept(&self, url: &str, to: &Address, amount: u64, tagged: &Address) -> Payment {
         let (payment, ephemeral) = self.pay_with(url, to, Msat::sats(amount));
         let hub = self.hub(url);
-        let (signed, _, _) = payment.decode(|id| hub.keyset(id)).unwrap();
+        let (signed, _) = payment.decode(|id| hub.keyset(id)).unwrap();
         let id = signed.proposal().id();
         let keep = licash_api::inbox::Keep::new(&ephemeral.shared(tagged).unwrap(), &id).0;
         let receipt = licash_api::inbox::Receipt {
-            release: payment.release.clone(),
+            keyset: payment.keyset.clone(),
+            signed: payment.signed.clone(),
             unlock: payment.unlock.clone(),
             note: None,
         };
@@ -653,7 +640,8 @@ impl Net {
             note: None,
         };
         let receipt = licash_api::inbox::Receipt {
-            release: payment.release.clone(),
+            keyset: payment.keyset.clone(),
+            signed: payment.signed.clone(),
             unlock: payment.unlock.clone(),
             note: None,
         };
@@ -668,74 +656,60 @@ impl Net {
             .unwrap();
     }
 
-    /// [`Net::pay`], and the ephemeral key it was made with.
+    /// [`Net::pay`], and the ephemeral key it was made with: of one note
+    /// minted for a payer outside any wallet, worth the payment and its
+    /// hub's fee on it.
     fn pay_with(&self, url: &str, to: &Address, amount: Msat) -> (Payment, Ephemeral) {
         let hub = self.hub(url);
         let (keys, keyset) = self.issuer(url);
-        let info = hub.info();
-        // The payee's notes are all it makes for others than the hub.
-        let (fee, made) = (info.policy.fees().spending(), split(amount).len());
-        let mut total = amount;
-        while amount + fee.due(total, made) != total {
-            total = amount + fee.due(total, made);
-        }
+        let fee = hub.info().policy.fees().spending().due(1);
         let payer = OwnerKeys::from_seed(&[0xfa; 32]).unwrap();
-        let inputs: Vec<(Note, Derivation)> = split(total)
-            .into_iter()
-            .map(|denom| mint(&keys, &keyset, &payer.address(), denom))
-            .collect();
-        let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
+        let (note, minted) = mint(&keys, &payer, amount + fee);
         let ephemeral = Ephemeral::random();
-        let to_hub = split(total - amount)
-            .into_iter()
-            .map(|d| (d, &info.address));
-        let outputs = split(amount)
-            .into_iter()
-            .map(|d| (d, to))
-            .chain(to_hub)
-            .enumerate()
-            .map(|(i, (d, to))| {
-                Output::from_derivation(&ephemeral.derive(to, d, Branch::Pay, i).unwrap()).unwrap()
-            })
-            .collect();
-        let proposal = Proposal::new(&keyset, &notes, ephemeral.public(), outputs, None).unwrap();
-        let grant = hub.offer(&proposal, &notes).unwrap();
-        let owners: Vec<_> = inputs
-            .iter()
-            .map(|(_, d)| d.ownership().owner_secret(payer.spend_secret()).unwrap())
-            .collect();
+        let output = ephemeral.derive(to, amount, Branch::Pay, 0).unwrap();
+        let proposal = Proposal::new(
+            &keyset,
+            vec![note.message().clone()],
+            ephemeral.public(),
+            vec![Output::from_derivation(&keyset, &output).unwrap()],
+            fee,
+            None,
+        )
+        .unwrap();
+        let witness = SpendWitness::prove(
+            &keyset,
+            &proposal,
+            &[note.to_value().unwrap()],
+            &[output.opening().clone()],
+        )
+        .unwrap();
+        let grant = hub.offer(&proposal, &witness).unwrap();
+        let owner = minted
+            .ownership()
+            .owner_secret(payer.spend_secret())
+            .unwrap();
         let signed = SignedProposal::sign(
             &keyset,
             proposal,
-            &notes,
             Authorization::Granted(Box::new(grant)),
-            &owners,
+            &[owner],
         )
         .unwrap();
-        let unlock = hub.release(&signed, &notes).unwrap();
-        (Payment::new(url, &signed, &notes, &unlock), ephemeral)
+        let unlock = hub.release(&signed, &witness).unwrap();
+        (Payment::new(url, &signed, &unlock), ephemeral)
     }
 }
 
-/// A note of `denom` to `to`, as issued before the hub's ledger began.
-fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: Msat) -> (Note, Derivation) {
+/// A note of `amount` to `to`, as issued before the hub's ledger began, and
+/// what derives its keys.
+fn mint(keys: &IssuerKeys, to: &OwnerKeys, amount: Msat) -> (Note, licash::note::Derivation) {
     let d = Ephemeral::random()
-        .derive(to, denom, Branch::Pay, 0)
+        .derive(&to.address(), amount, Branch::Pay, 0)
         .unwrap();
-    let output = Output::from_derivation(&d).unwrap();
-    let proof = keys.prove_blinded(denom, output.blinded()).unwrap();
-    let note = Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: Nonce::new(keyset, &output).unwrap().commit().unwrap(),
-        },
-    )
-    .unwrap();
+    let c = d.commitment(keys.keyset());
+    let ctx = tagged_hash("test/mint", &[&c.0]);
+    let issued = keys.value().issue(&ctx, 0, &c).unwrap();
+    let note = Note::new(keys.keyset(), d.opening(), ctx, 0, issued).unwrap();
     (note, d)
 }
 

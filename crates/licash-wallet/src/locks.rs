@@ -12,19 +12,20 @@
 //! the lock expires, while its hub must still pay it.
 
 use licash::{
-    address::{Address, Ephemeral},
+    address::{self, Address, Ephemeral},
     amount::Msat,
     authorization::Authorization,
     claim::Branch,
     note::{Keyset, Note},
     spend::{lock_hash, Proposal, ProposalId, TimedLock, TimedTerms},
+    value::Issued as Issuance,
 };
-use licash_api::{Code, Info, Issued, Locked, Refund, Settle, Settled};
+use licash_api::{Code, Deposit, Info, Issued, Locked, Receive, Refund, Settle, Settled};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
-    coins, hub_url, insert_note, invalid, made, market, now, payment_id, sql, unavailable, Error,
-    Received, Step, Transport, Wallet,
+    hub_url, insert_note, invalid, market, now, outputs, payment_id, prove, sql, unavailable,
+    Error, Received, Step, Transport, Wallet,
 };
 
 /// Blocks before its expiry after which the wallet no longer claims a
@@ -61,6 +62,12 @@ enum Reveal {
     /// otherwise should they never come: as late as the hub pays, and
     /// never owed ([`Wallet::claim_issued`]).
     Issued,
+}
+
+/// What a receipt asked in public of a hub, whose lock of its own notes
+/// masks no amount: the amounts of its outputs, by position.
+struct Public {
+    amounts: Vec<Msat>,
 }
 
 /// A lock made, and where it stands.
@@ -147,9 +154,6 @@ pub enum LockState {
     Abandoned(String),
 }
 
-/// Notes chosen of one keyset.
-type Chosen = (Keyset, Vec<[u8; 33]>);
-
 /// The branch a hub issued, its issuances and the preimage it paid on.
 type Settlement = (Branch, Issued, Option<[u8; 32]>);
 
@@ -166,7 +170,7 @@ pub(crate) struct PreparedLock {
     pub(crate) fee: Msat,
     request: String,
     via: Option<Via>,
-    inputs: Vec<[u8; 33]>,
+    inputs: Vec<[u8; 64]>,
     height: u32,
 }
 
@@ -226,11 +230,10 @@ impl PreparedLock {
 impl<T: Transport> Wallet<T> {
     /// Lock `amount` to `payee` through the hub at `url`, paid on the
     /// preimage of `hash` until `expiry`, by default the latest its hub
-    /// admits. The pay branch pays the hub its lock fee and returns the
-    /// change; the refund branch pays it its refund fee and returns the
-    /// rest. A lock to the hub itself pays the hub only, which can then
-    /// settle it at any time: it spends notes worth `amount` exactly, which
-    /// the wallet makes with a payment to itself when it holds none.
+    /// admits. The pay branch pays the hub its flat lock fee and returns
+    /// the change; the refund branch pays it its refund fee and returns the
+    /// rest, one note each. A lock to the hub itself pays the hub, which
+    /// can then settle it at any time.
     pub async fn lock(
         &self,
         url: &str,
@@ -243,7 +246,7 @@ impl<T: Transport> Wallet<T> {
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
         }
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         self.lock_paying(
             (&url, hub, &info),
             payee,
@@ -286,8 +289,7 @@ impl<T: Transport> Wallet<T> {
         self.advance_lock(&id, Some(prepared.height)).await
     }
 
-    /// Prepare locally, without recording or admitting the lock. A lock
-    /// to the hub itself may first remint exact notes, as before.
+    /// Prepare locally, without recording or admitting the lock.
     pub(crate) async fn prepare_lock(
         &self,
         (url, hub, info): (&str, i64, &Info),
@@ -340,42 +342,52 @@ impl<T: Transport> Wallet<T> {
                 locks.height + 1
             )));
         }
-        let to_hub = *payee == info.address;
-        let (keyset, inputs, total, fee) = if to_hub {
-            let (keyset, inputs) = match self.exact(hub, amount)? {
-                Some(exact) => exact,
-                None => {
-                    tracing::info!(%url, %amount, "making exact notes to lock");
-                    self.send(url, &self.address(), amount).await?;
-                    self.exact(hub, amount)?.ok_or(Error::Insufficient {
-                        needed: amount,
-                        available: Msat::ZERO,
-                    })?
-                }
-            };
-            (keyset, inputs, amount, Msat::ZERO)
-        } else {
-            let (keyset, selection) = self.select(hub, amount, &fees.locking())?;
-            (keyset, selection.inputs, selection.total, selection.fee)
+        // The hub settles a lock that pays it alone whenever it learns the
+        // preimage: none of its outputs is the wallet's change, so it
+        // spends one note of the amount and its fee exactly, which the
+        // wallet makes with a payment to itself when it holds none.
+        let (keyset, selection) = match *payee == info.address {
+            false => self.select(hub, amount, 1, &fees.locking())?,
+            true => {
+                let want = amount.saturating_add(fees.locking().due(1));
+                let exact = match self.exact(hub, want)? {
+                    Some(exact) => exact,
+                    None => {
+                        tracing::info!(%url, %amount, "making an exact note to lock");
+                        self.reshape(url, &[want]).await?;
+                        self.exact(hub, want)?.ok_or(Error::Insufficient {
+                            needed: want,
+                            available: Msat::ZERO,
+                        })?
+                    }
+                };
+                let (keyset, id) = exact;
+                let selection = crate::selection::Selection {
+                    inputs: vec![id],
+                    total: want,
+                    amount,
+                    fee: fees.locking().due(1),
+                };
+                (keyset, selection)
+            }
         };
-        // The refund branch returns all but its fee, which counts its notes.
-        let refunding = fees.refunding();
-        let refund_fee = coins::settle(total, Msat::ZERO, 0, &refunding, |value| {
-            made(&keyset, value)
-        })
-        .map_err(|needed| Error::Insufficient {
-            needed,
-            available: total,
-        })?;
+        let (inputs, total, fee) = (selection.inputs.clone(), selection.total, selection.fee);
+        // The refund branch returns all but its flat fee, in one note.
+        let refund_fee = fees.refunding().due(1);
+        let returned = total
+            .checked_sub(refund_fee)
+            .filter(|returned| !returned.is_zero())
+            .ok_or(Error::Insufficient {
+                needed: refund_fee.saturating_add(Msat::from_msat(1)),
+                available: total,
+            })?;
         let notes = self.notes_of(&keyset, &inputs)?;
         let me = self.address();
         let ephemeral = Ephemeral::random();
-        let pay = [
-            (payee, amount),
-            (&info.address, fee),
-            (&me, total - amount - fee),
-        ];
-        let refund = [(&info.address, refund_fee), (&me, total - refund_fee)];
+        let mut pay = vec![(*payee, amount)];
+        if !selection.change().is_zero() {
+            pay.push((me, selection.change()));
+        }
         let terms = TimedTerms::new(
             checkpoint.profile(),
             checkpoint.commitment(),
@@ -383,14 +395,23 @@ impl<T: Transport> Wallet<T> {
             depth,
             hash,
         )?;
-        let refund = crate::outputs(&keyset, &ephemeral, Branch::Refund, &refund)?;
-        let pay = crate::outputs(&keyset, &ephemeral, Branch::Pay, &pay)?;
-        let timed = TimedLock::new(terms, refund)?;
-        let proposal = Proposal::new(&keyset, &notes, ephemeral.public(), pay, Some(timed))?;
+        let refund = outputs(&keyset, &ephemeral, Branch::Refund, &[(me, returned)])?;
+        let pay = outputs(&keyset, &ephemeral, Branch::Pay, &pay)?;
+        let timed = TimedLock::new(terms, refund.outputs, refund_fee)?;
+        let proposal = Proposal::new(
+            &keyset,
+            notes.iter().map(|n| n.message().clone()).collect(),
+            ephemeral.public(),
+            pay.outputs,
+            fee,
+            Some(timed),
+        )?;
         let id = proposal.id();
-        let signed = self.sign_as_owner(&keyset, proposal, &notes, Authorization::Plain)?;
+        let openings: Vec<_> = pay.openings.into_iter().chain(refund.openings).collect();
+        let witness = prove(&keyset, &proposal, &notes, &openings)?;
+        let signed = self.sign_as_owner(&keyset, proposal, Authorization::Plain)?;
         let request =
-            serde_json::to_string(&licash_api::Lock::new(&signed, &notes)).map_err(invalid)?;
+            serde_json::to_string(&licash_api::Lock::new(&signed, &witness)).map_err(invalid)?;
         Ok(PreparedLock {
             id,
             hub,
@@ -412,26 +433,13 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// Notes of one keyset of `hub` worth `amount` exactly, the largest
-    /// first: exact whenever any are, as each denomination divides the
-    /// larger ones.
-    pub(crate) fn exact(&self, hub: i64, amount: Msat) -> Result<Option<Chosen>, Error> {
+    /// A note of one keyset of `hub` worth `amount` exactly, if the wallet
+    /// holds and can spend one.
+    fn exact(&self, hub: i64, amount: Msat) -> Result<Option<(Keyset, [u8; 64])>, Error> {
         for keyset in self.keysets(hub)? {
-            let held = self.store.read(|c| {
-                let mut stmt = c.prepare(
-                    "SELECT denom, y FROM notes WHERE keyset = ?1
-                     AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
-                )?;
-                let rows = stmt.query_map([keyset.id()], |r| {
-                    Ok((
-                        crate::store::msat(r.get::<_, i64>(0)?),
-                        r.get::<_, [u8; 33]>(1)?,
-                    ))
-                })?;
-                Ok(rows.collect::<Result<Vec<_>, _>>()?)
-            })?;
-            if let Some(inputs) = coins::exact(&held, amount) {
-                return Ok(Some((keyset, inputs)));
+            let held = self.spendable(&keyset)?;
+            if let Some((_, id)) = held.into_iter().find(|(held, _)| *held == amount) {
+                return Ok(Some((keyset, id)));
             }
         }
         Ok(None)
@@ -512,7 +520,7 @@ impl<T: Transport> Wallet<T> {
         let keysets = self.keysets(hub)?;
         let lookup = |id: &[u8; 32]| keysets.iter().find(|k| k.id() == id);
         let request: licash_api::Lock = serde_json::from_str(&request).map_err(invalid)?;
-        let (signed, notes) = request.decode(lookup).map_err(invalid)?;
+        let (signed, _) = request.decode(lookup).map_err(invalid)?;
         let keyset = lookup(signed.proposal().keyset_id())
             .ok_or_else(|| Error::Invalid("a lock under a keyset its hub no longer has".into()))?;
         if !certified {
@@ -524,7 +532,7 @@ impl<T: Transport> Wallet<T> {
                 Err(e) => return Err(e),
             };
             let certificate = locked
-                .decode(keyset, &signed, &notes)
+                .decode(keyset, &signed)
                 .map_err(|p| unavailable(&url, p))?;
             self.store.write(|tx| {
                 tx.execute(
@@ -574,9 +582,9 @@ impl<T: Transport> Wallet<T> {
         let Some((branch, issued, preimage)) = settled else {
             return Ok(());
         };
-        let issued = issued.decode(keyset).map_err(|p| unavailable(&url, p))?;
+        let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
         let proposal = signed.proposal();
-        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None)?;
+        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None, None)?;
         let ephemeral = proposal.ephemeral();
         let settled = match branch {
             Branch::Pay => "pay",
@@ -584,7 +592,9 @@ impl<T: Transport> Wallet<T> {
         };
         self.store.write(|tx| {
             for (r, note) in &ours {
-                insert_note(tx, keyset, note, id, &ephemeral, r.branch, r.position)?;
+                insert_note(
+                    tx, keyset, note, id, &ephemeral, r.branch, r.position, false,
+                )?;
             }
             let settled_now = tx.execute(
                 "INSERT INTO lock_settlements (id, branch, preimage, settled_at)
@@ -611,7 +621,12 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Option<Settlement>, Error> {
         let height = match height {
             Some(height) => height,
-            None => self.refresh(url).await?.1.locks.map_or(0, |l| l.height),
+            None => self
+                .refresh_info(url)
+                .await?
+                .1
+                .locks
+                .map_or(0, |l| l.height),
         };
         if height >= terms.expiry().saturating_add(terms.depth()) {
             self.refund_lock(url, id).await
@@ -640,30 +655,63 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The wallet's notes of `branch` of `proposal`, opened from the hub's
-    /// `issued` for that branch.
+    /// `issued` for that branch, each verified in the lock's context. Of
+    /// notes asked in public (`public`), by the amounts they were asked at.
     fn opened_branch(
         &self,
         url: &str,
         keyset: &Keyset,
         proposal: &Proposal,
         branch: Branch,
-        issued: &[licash::note::MintResponse],
+        issued: &[Issuance],
+        public: Option<&Public>,
         owner: Option<u32>,
     ) -> Result<Vec<(licash::address::Received, Note)>, Error> {
-        self.owner_keys(owner)?
-            .scan_key()
-            .receive(proposal)?
+        let amounts = public.map(|p| p.amounts.as_slice());
+        self.received(keyset, proposal, amounts, owner)?
             .into_iter()
             .filter(|r| r.branch == branch)
             .map(|r| {
-                let note = issued
+                let issued = issued
                     .get(r.position as usize)
-                    .ok_or_else(|| unavailable(url, "it issued fewer outputs than locked"))?
-                    .open(keyset, &r.derivation)
+                    .ok_or_else(|| unavailable(url, "it issued fewer outputs than locked"))?;
+                let index = address::index(branch, r.position as usize)?;
+                let ctx = *proposal.id().as_bytes();
+                let note = Note::new(keyset, r.derivation.opening(), ctx, index, *issued)
                     .map_err(|e| unavailable(url, format!("its issuance: {e}")))?;
                 Ok((r, note))
             })
             .collect()
+    }
+
+    /// What the receipt or deposit this wallet asked, whose lock is `lock`,
+    /// asked in public: the amounts of its outputs. None if `lock` is no
+    /// such lock's, or a payer's of its own (a swap provider's, which
+    /// masks them).
+    fn public_request(&self, lock: &ProposalId) -> Result<Option<Public>, Error> {
+        let bodies: Vec<(bool, String)> = self.store.read(|c| {
+            let mut found = Vec::new();
+            for (deposit, table) in [(false, "invoices"), (true, "deposits")] {
+                let sql = format!("SELECT body FROM {table} WHERE lock = ?1");
+                let body: Option<String> = c
+                    .query_row(&sql, [lock.as_bytes()], |r| r.get(0))
+                    .optional()?;
+                found.extend(body.map(|body| (deposit, body)));
+            }
+            Ok(found)
+        })?;
+        let Some((deposit, body)) = bodies.into_iter().next() else {
+            return Ok(None);
+        };
+        let receive = match deposit {
+            true => serde_json::from_str::<Deposit>(&body)
+                .ok()
+                .map(|d| d.receive),
+            false => serde_json::from_str::<Receive>(&body).ok(),
+        };
+        Ok(receive.map(|receive| Public {
+            amounts: receive.outputs.iter().map(|o| o.amount).collect(),
+        }))
     }
 
     /// The lock `id` at the hub at `url`, as its hub holds it: what its
@@ -683,12 +731,11 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Incoming, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
-        let (_, info, _, view) = self.lock_view(&url, &id).await?;
+        let (_, info, keyset, view) = self.lock_view(&url, &id).await?;
         let proposal = &view.proposal;
-        let outputs = proposal.outputs();
-        let received = self.owner_keys(owner)?.scan_key().receive(proposal)?;
+        let received = self.received(&keyset, proposal, None, owner)?;
         let amount = (received.iter().filter(|r| r.branch == Branch::Pay))
-            .map(|r| outputs[r.position as usize].denomination())
+            .map(|r| r.derivation.amount())
             .try_fold(Msat::ZERO, Msat::checked_add)
             .ok_or_else(|| Error::Invalid("a lock paying more than any amount".into()))?;
         if amount.is_zero() {
@@ -714,7 +761,7 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         id: &ProposalId,
     ) -> Result<(i64, licash_api::Info, Keyset, licash_api::LockView), Error> {
-        let (hub, info) = self.refresh(url).await?;
+        let (hub, info) = self.refresh_info(url).await?;
         let keysets = self.keysets(hub)?;
         let lookup = |id: &[u8; 32]| keysets.iter().find(|k| k.id() == id);
         let state: licash_api::LockState = self.get(url, &licash_api::lock_state(id)).await?;
@@ -831,7 +878,9 @@ impl<T: Transport> Wallet<T> {
         if lock_hash(preimage) != *terms.hash() {
             return Err(Error::Invalid("not the preimage of the lock's hash".into()));
         }
-        let ours = self.owner_keys(owner)?.scan_key().receive(proposal)?;
+        let public = self.public_request(&id)?;
+        let amounts = public.as_ref().map(|p| p.amounts.as_slice());
+        let ours = self.received(keyset, proposal, amounts, owner)?;
         if !ours.iter().any(|r| r.branch == Branch::Pay) {
             return Err(Error::PaysNothing);
         }
@@ -839,9 +888,7 @@ impl<T: Transport> Wallet<T> {
             let amount = ours
                 .iter()
                 .filter(|r| r.branch == Branch::Pay)
-                .try_fold(Msat::ZERO, |sum, r| {
-                    sum.checked_add(proposal.outputs()[r.position as usize].denomination())
-                })
+                .try_fold(Msat::ZERO, |sum, r| sum.checked_add(r.derivation.amount()))
                 .ok_or_else(|| Error::Invalid("its lock's amount overflows".into()))?;
             if amount < least {
                 return Err(Error::Invalid(format!("its lock pays {amount} of {least}")));
@@ -903,14 +950,25 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if let Some(signatures) = (view.signatures.as_ref()).filter(|_| reveal != Reveal::Issued) {
-            self.owe(hub, keyset, &view, signatures, preimage, anchor, owner)?;
+            self.owe(
+                hub, keyset, &view, signatures, preimage, anchor, owner, amounts,
+            )?;
         }
         let issued: Issued = self
             .post(&url, licash_api::SETTLE, &Settle::new(&id, preimage))
             .await?;
-        let issued = issued.decode(keyset).map_err(|p| unavailable(&url, p))?;
-        let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued, owner)?;
-        self.keep(keyset, url, proposal, &ours, None, owner)
+        let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
+        let ours = self.opened_branch(
+            &url,
+            keyset,
+            proposal,
+            Branch::Pay,
+            &issued,
+            public.as_ref(),
+            owner,
+        )?;
+        // Asked in public, its hub knows what the notes are worth.
+        self.keep(keyset, url, proposal, &ours, None, owner, public.is_some())
     }
 
     /// Whether a contract of the wallet's claims the lock of `terms` at the
@@ -991,15 +1049,22 @@ impl<T: Transport> Wallet<T> {
         preimage: &[u8; 32],
         anchor: Option<licash::chain::Checkpoint>,
         owner: Option<u32>,
+        amounts: Option<&[Msat]>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
         let terms = proposal.lock().expect("a lock").terms();
         let signatures: Vec<u8> = signatures.iter().flat_map(|s| s.0).collect();
+        let amounts: Option<Vec<u8>> = amounts.map(|amounts| {
+            (amounts.iter())
+                .flat_map(|a| a.msat().to_be_bytes())
+                .collect()
+        });
         self.store.write(|t| {
             t.execute(
                 "INSERT INTO owed_locks (id, hub, keyset, proposal, certificate, signatures,
-                    preimage, expiry_height, depth, anchor, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT DO NOTHING",
+                    preimage, expiry_height, depth, anchor, created_at, amounts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT DO NOTHING",
                 rusqlite::params![
                     proposal.id().as_bytes(),
                     hub,
@@ -1012,6 +1077,7 @@ impl<T: Transport> Wallet<T> {
                     terms.depth(),
                     anchor.map(|a| a.to_bytes()),
                     crate::now(),
+                    amounts,
                 ],
             )?;
             crate::receive_owners::record_lock(t, proposal.id().as_bytes(), owner)?;
@@ -1059,8 +1125,8 @@ impl<T: Transport> Wallet<T> {
 const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.expiry_height,
     l.certificate IS NOT NULL, s.branch, s.preimage, s.id IS NOT NULL, l.abandoned,
     l.created_at, l.invoice, l.failure, v.provider, v.invoice,
-    (SELECT SUM(n.denom) FROM notes n WHERE n.spent_by = l.id),
-    (SELECT COALESCE(SUM(n.denom), 0) FROM notes n WHERE n.proposal = l.id)
+    (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
+    (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id)
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";

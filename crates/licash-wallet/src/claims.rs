@@ -2,17 +2,12 @@
 //! payment, as a payment takes the notes it spends, and what authorizes
 //! them in the claim.
 //!
-//! A claim's notes are taken under the contract's id: no send, lock,
-//! renewal or unlink selects them from then on, and the balance counts
-//! them no more (the contract's recovery shows them). They are given back
-//! only while the recovery can still be given up, before the holder signs
-//! her request on Bitcoin; after, they stay taken for good.
-//!
-//! A note with an unlink under way (its hub went silent) is claimed too,
-//! with the proof it still holds. A note taken keeps its stored unlink
-//! session untouched, an unlink that finishes after the claim leaves the
-//! row alone, and a note given back is asked the same again: its hub
-//! answers the same request the same.
+//! A claim's notes are taken under the contract's id: no send or lock
+//! selects them from then on, and the balance counts them no more (the
+//! contract's recovery shows them). They are given back only while the
+//! recovery can still be given up, before the holder signs her request on
+//! Bitcoin; after, they stay taken for good. Given back, they are notes
+//! their hub knows ([`Wallet::refresh`]): they were named in the close.
 //!
 //! Which notes each contract claims is decided for all the contracts at a
 //! hub together ([`ClaimSlot`]), so that what a wallet shows protected is
@@ -61,7 +56,8 @@ use licash::{
     note::{Derivation, Keyset, Message, Note, Ownership},
     recovery::{ActivationWitness, SourceWitness},
     source::Certificate,
-    spend::{Output, Proposal, ProposalId},
+    spend::{FundedOutput, Proposal, ProposalId},
+    value::Opening,
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -101,10 +97,11 @@ pub struct LockClaim {
 }
 
 /// What claims the refund of a lock, whichever wallet holds it: its signed
-/// body and inputs, its hub's certificate if it certified it, and, of each
-/// of its refund outputs to the wallet that made it, its position, its
-/// opening and its hold key. Never certified, a refund on its own inputs
-/// ([`Source::OwnInputs`]), each input's hold key too, in order.
+/// body, its hub's certificate if it certified it, and, of each of its
+/// refund outputs to the wallet that made it, its position, its opening
+/// and its hold key. Never certified, a refund on its own inputs
+/// ([`Source::OwnInputs`]): the issued notes of its inputs, in body order,
+/// and each input's hold key too, in order.
 ///
 /// Nothing in it spends: a bridge exports it with its notes
 /// ([`Wallet::export_notes`]), for the wallet keeping its account to claim
@@ -112,6 +109,7 @@ pub struct LockClaim {
 #[derive(Clone)]
 pub(crate) struct Refund {
     pub signed: SignedProposal,
+    /// Its inputs' notes, of a lock never certified: none otherwise.
     pub notes: Vec<Note>,
     pub certificate: Option<Certificate>,
     pub outputs: Vec<RefundOutput>,
@@ -122,6 +120,7 @@ pub(crate) struct Refund {
 pub(crate) struct RefundOutput {
     pub index: u32,
     pub message: Message,
+    pub amount: Msat,
     pub blinding: ScalarBytes,
     pub hold_key: ScalarBytes,
 }
@@ -142,11 +141,12 @@ impl Refund {
         let source = match self.certificate {
             Some(certificate) => Source::Admitted(certificate),
             None => {
-                let mut ys = self.signed.verify(keyset, &self.notes)?;
-                ys.sort_unstable();
+                self.signed.verify(keyset)?;
+                let mut inputs = proposal.inputs().to_vec();
+                inputs.sort_unstable();
                 Source::OwnInputs {
                     id: proposal.id(),
-                    inputs: ys,
+                    inputs,
                     terms: terms.clone(),
                 }
             }
@@ -156,13 +156,14 @@ impl Refund {
             keys.push((output.message.clone(), output.hold_key));
             items.push(Item::Pending {
                 message: output.message.clone(),
+                amount: output.amount,
                 source: proposal.id(),
                 branch: Branch::Refund,
                 index: output.index,
                 blinding: output.blinding,
                 preimage: None,
             });
-            value = value.saturating_add(output.message.denomination());
+            value = value.saturating_add(output.amount);
         }
         if matches!(source, Source::OwnInputs { .. }) {
             keys.extend(
@@ -197,19 +198,28 @@ impl Refund {
         if proposal.keyset_id() != keyset.id() {
             return Err(bad("of another keyset"));
         }
-        self.signed.verify(keyset, &self.notes)?;
+        self.signed.verify(keyset)?;
         let lock = proposal.lock().ok_or_else(|| bad("of no terms"))?;
         match &self.certificate {
             Some(certificate) => {
-                certificate.verify_source(keyset, &self.signed, &self.notes)?;
-                if !self.inputs.is_empty() {
-                    return Err(bad("certified, its inputs' keys given"));
+                certificate.verify_source(keyset, &self.signed)?;
+                if !self.inputs.is_empty() || !self.notes.is_empty() {
+                    return Err(bad("certified, its inputs' notes or keys given"));
                 }
             }
-            None if self.inputs.len() != self.notes.len() => {
-                return Err(bad("not a hold key of each input"));
+            None => {
+                if self.inputs.len() != proposal.inputs().len()
+                    || self.notes.len() != proposal.inputs().len()
+                {
+                    return Err(bad("not a note and a hold key of each input"));
+                }
+                for (note, input) in self.notes.iter().zip(proposal.inputs()) {
+                    if note.message() != input {
+                        return Err(bad("a note that is not its input"));
+                    }
+                    note.verify(keyset)?;
+                }
             }
-            None => {}
         }
         let holds = |key: &ScalarBytes, message: &Message| {
             key.to_scalar()
@@ -226,7 +236,13 @@ impl Refund {
             last = Some(output.index);
             let refund = (lock.refund().get(output.index as usize))
                 .ok_or_else(|| bad("an output it has not"))?;
-            if !refund.opened_by(&output.message, &output.blinding)? {
+            let opening = Opening {
+                v: output.amount.msat(),
+                owner: *output.message.owner(),
+                hold: *output.message.hold(),
+                s: output.blinding.to_scalar()?,
+            };
+            if !refund.opened_by(keyset, &opening) {
                 return Err(bad("an output not opened"));
             }
             if !holds(&output.hold_key, &output.message) {
@@ -336,7 +352,7 @@ pub struct ClaimSlot {
 
 impl ClaimSlot {
     /// What each of `slots` (those to be served first on a tie first)
-    /// recovers of `notes`, each its keyset's id and its denomination in
+    /// recovers of `notes`, each its keyset's id and its amount in
     /// whole satoshis, as [`Wallet::recoverable`] shares them out.
     pub fn recoverable(slots: &[ClaimSlot], notes: &[([u8; 32], u64)]) -> Vec<u64> {
         let plan = allocate(notes, slots);
@@ -369,36 +385,39 @@ pub struct FundedNote {
 }
 
 impl<T: Transport> Wallet<T> {
-    /// Outputs worth `amount` sat under `keyset`, paying this wallet, for her
-    /// to fund a contract with: the ephemeral key they are derived with,
-    /// which their issuance carries, and them, the largest first.
+    /// The output worth `amount` sat under `keyset`, paying this wallet, for
+    /// her to fund a contract with: the ephemeral key it is derived with,
+    /// which its issuance carries, and it, its amount named: the Base
+    /// commits to both.
     pub fn funded_outputs(
         &self,
         keyset: &Keyset,
         amount: u64,
-    ) -> Result<(Point, Vec<Output>), Error> {
+    ) -> Result<(Point, Vec<FundedOutput>), Error> {
         let ephemeral = Ephemeral::random();
         let amount = Msat::from_sat(amount)
             .ok_or_else(|| Error::Invalid(format!("{amount} sat is too large to fund")))?;
-        let outputs = crate::pay_outputs(keyset, &ephemeral, &self.address(), amount)?;
-        Ok((ephemeral.public(), outputs))
+        let derivation = ephemeral.derive(&self.address(), amount, Branch::Pay, 0)?;
+        let output = FundedOutput::from_opening(keyset, derivation.opening())?;
+        Ok((ephemeral.public(), vec![output]))
     }
 
     /// The notes of `outputs`, as [`Wallet::funded_outputs`] made them
     /// with `ephemeral`: refused for one not of this wallet's keys.
     pub fn funded_notes(
         &self,
+        keyset: &Keyset,
         ephemeral: &Point,
-        outputs: &[Output],
+        outputs: &[FundedOutput],
     ) -> Result<Vec<FundedNote>, Error> {
         let scan = self.owner.scan_key();
         let mine = |e: licash::Error| Error::Invalid(format!("a funded output: {e}"));
         (outputs.iter().enumerate())
             .map(|(i, output)| {
                 let derivation = scan
-                    .derive(ephemeral, output.denomination(), Branch::Pay, i)
+                    .derive(ephemeral, output.amount(), Branch::Pay, i)
                     .map_err(mine)?;
-                if Output::from_derivation(&derivation).map_err(mine)? != *output {
+                if !output.opened_by(keyset, derivation.opening()) {
                     return Err(Error::Invalid(
                         "a funded output not of this wallet's keys".into(),
                     ));
@@ -417,17 +436,22 @@ impl<T: Transport> Wallet<T> {
     /// Whether this wallet holds the note of each of `outputs`, as
     /// [`Wallet::funded_outputs`] made them with `ephemeral`: received
     /// once, held for good, spent or not.
-    pub fn funded_held(&self, ephemeral: &Point, outputs: &[Output]) -> Result<Vec<bool>, Error> {
+    pub fn funded_held(
+        &self,
+        ephemeral: &Point,
+        outputs: &[FundedOutput],
+    ) -> Result<Vec<bool>, Error> {
         let held: Vec<(u32, Msat)> = self.store.read(|c| {
-            let mut stmt =
-                c.prepare("SELECT position, denom FROM notes WHERE ephemeral = ?1 AND branch = 0")?;
+            let mut stmt = c.prepare(
+                "SELECT position, amount FROM notes WHERE ephemeral = ?1 AND branch = 0",
+            )?;
             let rows = stmt.query_map([ephemeral.0.as_slice()], |r| {
                 Ok((r.get::<_, u32>(0)?, crate::store::msat(r.get::<_, i64>(1)?)))
             })?;
             Ok::<_, Error>(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         Ok((outputs.iter().enumerate())
-            .map(|(i, o)| held.contains(&(i as u32, o.denomination())))
+            .map(|(i, o)| held.contains(&(i as u32, o.amount())))
             .collect())
     }
 
@@ -542,7 +566,7 @@ impl<T: Transport> Wallet<T> {
             };
             let mut locks = locks;
             if uncertified {
-                let held: Msat = notes.iter().map(|n| n.note.message().denomination()).sum();
+                let held: Msat = notes.iter().map(|n| n.note.amount()).sum();
                 let left = (
                     cap.saturating_sub(held.sat_ceil()),
                     max.saturating_sub(notes.len()),
@@ -843,7 +867,7 @@ impl<T: Transport> Wallet<T> {
             let inputs = (ys.iter())
                 .map(|y| claim_note(t, keyset, y))
                 .collect::<Result<Vec<_>, _>>()?;
-            let value: Msat = inputs.iter().map(|n| n.note.message().denomination()).sum();
+            let value: Msat = inputs.iter().map(|n| n.note.amount()).sum();
             let value = value.sat_ceil();
             let count = inputs.len() + fallback.as_ref().map_or(0, |f| f.keys.len());
             if value > cap || count > max {
@@ -851,7 +875,7 @@ impl<T: Transport> Wallet<T> {
             }
             for y in &ys {
                 let taken = t.execute(
-                    "UPDATE notes SET spent_by = ?1, spent_kind = ?3 WHERE y = ?2 AND spent_by = ?4",
+                    "UPDATE notes SET spent_by = ?1, spent_kind = ?3 WHERE id = ?2 AND spent_by = ?4",
                     params![id, y, crate::Spender::Recovery.name(), send],
                 )?;
                 if taken != 1 {
@@ -882,18 +906,19 @@ impl<T: Transport> Wallet<T> {
             return Ok(None);
         }
         let lookup = |id: &[u8; 32]| (id == keyset.id()).then_some(keyset);
-        let (signed, notes) = release.decode(lookup).map_err(invalid)?;
+        let (signed, _) = release.decode(lookup).map_err(invalid)?;
         let proposal = signed.proposal();
         if proposal.id().as_bytes() != send {
             return Err(Error::Invalid("a payment's release of another".into()));
         }
-        let mut inputs = signed.verify(keyset, &notes)?;
+        signed.verify(keyset)?;
+        let mut inputs = proposal.inputs().to_vec();
         inputs.sort_unstable();
-        let ys: Vec<[u8; 33]> = inputs.iter().map(|y| y.0).collect();
+        let ys: Vec<[u8; 64]> = inputs.iter().map(Message::to_bytes).collect();
         for y in &ys {
             let held: bool = c.query_row(
                 "SELECT EXISTS (SELECT 1 FROM notes
-                 WHERE y = ?1 AND spent_by = ?2 AND gone_at IS NULL)",
+                 WHERE id = ?1 AND spent_by = ?2 AND gone_at IS NULL)",
                 params![y, holder],
                 |r| r.get(0),
             )?;
@@ -902,7 +927,7 @@ impl<T: Transport> Wallet<T> {
             }
         }
         let (mut items, mut keys) = (Vec::new(), Vec::new());
-        let received = self.owner.scan_key().receive(proposal)?;
+        let received = self.received(keyset, proposal, None, None)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
             keys.push((
@@ -911,10 +936,11 @@ impl<T: Transport> Wallet<T> {
             ));
             items.push(Item::Pending {
                 message,
+                amount: r.derivation.amount(),
                 source: proposal.id(),
                 branch: Branch::Pay,
                 index: r.position,
-                blinding: *r.derivation.blinding(),
+                blinding: r.derivation.blinding(),
                 preimage: None,
             });
         }
@@ -925,7 +951,10 @@ impl<T: Transport> Wallet<T> {
             branch: Branch::Pay,
             items,
             source: Source::Plain { id, inputs },
-            witness: SourceWitness::Signed { signed, notes },
+            witness: SourceWitness::Signed {
+                signed,
+                notes: Vec::new(),
+            },
             keys,
             value: Msat::ZERO,
             activation: None,
@@ -950,21 +979,20 @@ impl<T: Transport> Wallet<T> {
         let signatures = signatures.iter().map(|s| Signature(*s)).collect();
         let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
         let owner = self.owner_keys(row.owner)?;
-        let received = owner.scan_key().receive(&proposal)?;
+        let received = self.received(keyset, &proposal, row.amounts.as_deref(), row.owner)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
             keys.push((message.clone(), r.derivation.hold_key(owner.hold_root())?));
             items.push(Item::Pending {
                 message,
+                amount: r.derivation.amount(),
                 source: proposal.id(),
                 branch: Branch::Pay,
                 index: r.position,
-                blinding: *r.derivation.blinding(),
+                blinding: r.derivation.blinding(),
                 preimage: Some(row.preimage),
             });
-            let output = (proposal.outputs().get(r.position as usize))
-                .ok_or_else(|| Error::Invalid("a lock's pay output out of range".into()))?;
-            value = value.saturating_add(output.denomination());
+            value = value.saturating_add(r.derivation.amount());
         }
         if items.is_empty() {
             return Ok(None);
@@ -1035,7 +1063,7 @@ impl<T: Transport> Wallet<T> {
             return Ok(None);
         }
         let lookup = |id: &[u8; 32]| (id == keyset.id()).then_some(keyset);
-        let (signed, notes) = request.decode(lookup).map_err(invalid)?;
+        let (signed, _) = request.decode(lookup).map_err(invalid)?;
         let proposal = signed.proposal();
         if proposal.id().as_bytes() != id {
             return Err(Error::Invalid("a lock's request of another lock".into()));
@@ -1043,14 +1071,13 @@ impl<T: Transport> Wallet<T> {
         let certificate = certificate
             .map(|c| Certificate::from_bytes(keyset, c))
             .transpose()?;
-        let mut inputs = Vec::new();
+        let (mut notes, mut inputs) = (Vec::new(), Vec::new());
         if certificate.is_none() {
-            for note in &notes {
-                let y = note.message().identifier()?;
+            for message in proposal.inputs() {
                 let own: bool = c.query_row(
                     "SELECT EXISTS (SELECT 1 FROM notes
-                     WHERE y = ?1 AND spent_by = ?2 AND gone_at IS NULL)",
-                    params![y.0, id],
+                     WHERE id = ?1 AND spent_by = ?2 AND gone_at IS NULL)",
+                    params![message.to_bytes(), id],
                     |r| r.get(0),
                 )?;
                 if !own {
@@ -1058,35 +1085,34 @@ impl<T: Transport> Wallet<T> {
                         "an input of a lock never certified is no longer its own".into(),
                     ));
                 }
-                let held = held(c, keyset, &y.0)?;
-                if self.derivation(&held)?.message() != note.message() {
+                let held = held(c, keyset, &message.to_bytes())?;
+                let derivation = self.derivation(&held)?;
+                if derivation.message() != message {
                     return Err(Error::Invalid(
                         "a lock's input not of this wallet's keys".into(),
                     ));
                 }
                 inputs.push(self.hold_key_of(&held)?);
+                notes.push(held.note);
             }
         }
         let lock = (proposal.lock()).ok_or_else(|| Error::Invalid("a lock of no terms".into()))?;
-        let mut outputs = Vec::new();
-        for (index, output) in lock.refund().iter().enumerate() {
-            let derivation = self.owner.scan_key().derive(
-                &proposal.ephemeral(),
-                output.denomination(),
-                Branch::Refund,
-                index,
-            )?;
-            // The hub's refund fee, say: not the wallet's to claim.
-            if Output::from_derivation(&derivation)? != *output {
-                continue;
-            }
-            outputs.push(RefundOutput {
-                index: u32::try_from(index).map_err(invalid)?,
-                message: derivation.message().clone(),
-                blinding: *derivation.blinding(),
-                hold_key: derivation.hold_key(self.owner.hold_root())?,
-            });
-        }
+        // The refund outputs of the lock that are this wallet's: the others
+        // are not its to claim.
+        let outputs = self
+            .received(keyset, proposal, None, None)?
+            .into_iter()
+            .filter(|r| r.branch == Branch::Refund && (r.position as usize) < lock.refund().len())
+            .map(|r| {
+                Ok(RefundOutput {
+                    index: r.position,
+                    message: r.derivation.message().clone(),
+                    amount: r.derivation.amount(),
+                    blinding: r.derivation.blinding(),
+                    hold_key: r.derivation.hold_key(self.owner.hold_root())?,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         Ok(Some(Refund {
             signed,
             notes,
@@ -1103,10 +1129,10 @@ impl<T: Transport> Wallet<T> {
         let keyset = self.keyset_of(keyset)?;
         self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT y FROM notes WHERE spent_by = ?1 AND keyset = ?2 ORDER BY denom DESC, y",
+                "SELECT id FROM notes WHERE spent_by = ?1 AND keyset = ?2 ORDER BY amount DESC, id",
             )?;
             let ys = stmt
-                .query_map(params![id, keyset.id()], |r| r.get::<_, [u8; 33]>(0))?
+                .query_map(params![id, keyset.id()], |r| r.get::<_, [u8; 64]>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut notes = (ys.iter())
                 .map(|y| claim_note(c, &keyset, y))
@@ -1134,18 +1160,18 @@ impl<T: Transport> Wallet<T> {
         let keyset = self.keyset_of(keyset)?;
         self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT n.y, n.denom FROM notes n JOIN sends s ON s.id = n.spent_by
+                "SELECT n.id, n.amount FROM notes n JOIN sends s ON s.id = n.spent_by
                  WHERE n.keyset = ?1 AND n.spent_kind = ?2 AND s.done_at IS NOT NULL
-                    AND n.denom >= 1000
-                 ORDER BY n.denom DESC, n.y",
+                    AND n.amount >= 1000
+                 ORDER BY n.amount DESC, n.id",
             )?;
             let rows = stmt.query_map(params![keyset.id(), crate::Spender::Send.name()], |r| {
-                let denom = crate::store::msat(r.get::<_, i64>(1)?);
-                Ok((r.get::<_, [u8; 33]>(0)?, denom.sat_floor()))
+                let amount = crate::store::msat(r.get::<_, i64>(1)?);
+                Ok((r.get::<_, [u8; 64]>(0)?, amount.sat_floor()))
             })?;
             let stock = rows.collect::<Result<Vec<_>, _>>()?;
-            let denoms: Vec<u64> = stock.iter().map(|(_, d)| *d).collect();
-            share(&denoms, cap, max)
+            let amounts: Vec<u64> = stock.iter().map(|(_, a)| *a).collect();
+            share(&amounts, cap, max)
                 .into_iter()
                 .map(|i| claim_note(c, &keyset, &stock[i].0))
                 .collect()
@@ -1157,13 +1183,15 @@ impl<T: Transport> Wallet<T> {
     /// The lock refunds it took are given back too.
     pub fn unclaim_notes(&self, id: &[u8; 32]) -> Result<usize, Error> {
         let (freed, locks) = self.store.write(|t| {
-            let taken: BTreeSet<[u8; 33]> = {
-                let mut stmt = t.prepare("SELECT y FROM notes WHERE spent_by = ?1")?;
+            let taken: BTreeSet<[u8; 64]> = {
+                let mut stmt = t.prepare("SELECT id FROM notes WHERE spent_by = ?1")?;
                 let rows = stmt.query_map([id], |r| r.get(0))?;
                 rows.collect::<Result<_, _>>()?
             };
+            // Named in the close that was given up, so known to their hub.
             let freed = t.execute(
-                "UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_by = ?1",
+                "UPDATE notes SET spent_by = NULL, spent_kind = NULL, known_to_hub = 1
+                 WHERE spent_by = ?1",
                 [id],
             )?;
             // The notes it took of the payments under way are theirs again.
@@ -1178,7 +1206,7 @@ impl<T: Transport> Wallet<T> {
                 for y in inputs.iter().filter(|y| taken.contains(*y)) {
                     t.execute(
                         "UPDATE notes SET spent_by = ?1, spent_kind = ?3
-                         WHERE y = ?2 AND spent_by IS NULL AND gone_at IS NULL",
+                         WHERE id = ?2 AND spent_by IS NULL AND gone_at IS NULL",
                         params![send, y, crate::Spender::Send.name()],
                     )?;
                 }
@@ -1205,7 +1233,7 @@ impl<T: Transport> Wallet<T> {
         notes
             .iter()
             .map(|n| {
-                let y = n.note.message().identifier()?.0;
+                let y = n.note.message().to_bytes();
                 if let Some(key) = self
                     .store
                     .read(|c| crate::imports::hold_key(c, &root, &y))?
@@ -1240,7 +1268,7 @@ impl<T: Transport> Wallet<T> {
 
     /// `note` as the wallet holds it, under the owner it is held under.
     fn claim_held(&self, note: &ClaimNote) -> Result<Held, Error> {
-        let y = note.note.message().identifier()?.0;
+        let y = note.note.message().to_bytes();
         let owner = self
             .store
             .read(|c| crate::receive_owners::note_owner(c, &y))?;
@@ -1307,18 +1335,18 @@ fn took(c: &rusqlite::Connection, id: &[u8; 32]) -> Result<bool, Error> {
     Ok(own || crate::imports::took(c, id)?)
 }
 
-/// Which of notes of `denoms`, the largest first, one contract claims of
+/// Which of notes worth `amounts` (whole satoshis), one contract claims of
 /// `cap` and `max` notes at most, by position: as it shares its own
 /// ([`Searched::share`]), covering its cap if it can.
-pub(crate) fn share(denoms: &[u64], cap: u64, max: usize) -> Vec<usize> {
+pub(crate) fn share(amounts: &[u64], cap: u64, max: usize) -> Vec<usize> {
     let mut stock: Vec<(u64, Vec<usize>)> = Vec::new();
-    for (i, denom) in denoms.iter().enumerate().filter(|(_, d)| **d > 0) {
-        match stock.iter_mut().find(|(d, _)| d == denom) {
+    for (i, amount) in amounts.iter().enumerate().filter(|(_, a)| **a > 0) {
+        match stock.iter_mut().find(|(a, _)| a == amount) {
             Some((_, at)) => at.push(i),
-            None => stock.push((*denom, vec![i])),
+            None => stock.push((*amount, vec![i])),
         }
     }
-    stock.sort_by_key(|(denom, _)| Reverse(*denom));
+    stock.sort_by_key(|(amount, _)| Reverse(*amount));
     let counts = stock.iter().map(|(d, at)| (*d, at.len())).collect();
     let slot = ClaimSlot {
         id: [0; 32],
@@ -1366,7 +1394,7 @@ fn give_up_unsigned(t: &rusqlite::Transaction<'_>, keyset: &[u8; 32]) -> Result<
 
 /// A payment's notes a recovery claims, by their points, and its outputs
 /// to the wallet as the claim's fallbacks, if any.
-type SendClaim = (Vec<[u8; 33]>, Option<LockClaim>);
+type SendClaim = (Vec<[u8; 64]>, Option<LockClaim>);
 
 /// Of the payment `send`, finished, whose notes `inputs` a recovery took:
 /// its notes the payment's again, spent, and its outputs to the wallet
@@ -1374,13 +1402,13 @@ type SendClaim = (Vec<[u8; 33]>, Option<LockClaim>);
 pub(crate) fn finished_while_claimed(
     t: &rusqlite::Transaction<'_>,
     send: &ProposalId,
-    inputs: &[[u8; 33]],
+    inputs: &[[u8; 64]],
 ) -> Result<(), Error> {
     let mut holders = BTreeSet::new();
     for y in inputs {
         let holder: Option<Vec<u8>> = t
             .query_row(
-                "SELECT spent_by FROM notes WHERE y = ?1 AND spent_kind = ?2",
+                "SELECT spent_by FROM notes WHERE id = ?1 AND spent_kind = ?2",
                 params![y, crate::Spender::Recovery.name()],
                 |r| r.get(0),
             )
@@ -1393,7 +1421,7 @@ pub(crate) fn finished_while_claimed(
     };
     for y in inputs {
         t.execute(
-            "UPDATE notes SET spent_by = ?1, spent_kind = ?3 WHERE y = ?2 AND spent_by = ?4",
+            "UPDATE notes SET spent_by = ?1, spent_kind = ?3 WHERE id = ?2 AND spent_by = ?4",
             params![send.as_bytes(), y, crate::Spender::Send.name(), holder],
         )?;
     }
@@ -1427,13 +1455,11 @@ fn pending_sends(c: &rusqlite::Connection) -> Result<Vec<(Vec<u8>, String)>, Err
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The notes a payment's `offer` spends, by their points.
-pub(crate) fn send_inputs(offer: &str) -> Result<Vec<[u8; 33]>, Error> {
+/// The notes a payment's `offer` spends, by their identities.
+pub(crate) fn send_inputs(offer: &str) -> Result<Vec<[u8; 64]>, Error> {
     let offer: licash_api::Offer = serde_json::from_str(offer).map_err(invalid)?;
     let proposal = Proposal::from_commitment_bytes(&offer.proposal.0)?;
-    (proposal.inputs().iter())
-        .map(|m| Ok(m.identifier()?.0))
-        .collect()
+    Ok(proposal.inputs().iter().map(Message::to_bytes).collect())
 }
 
 /// Take for the recovery of contract `id`, one of `slots`, its share of
@@ -1452,7 +1478,7 @@ fn take_notes(
     for y in picked.iter().map(|&i| &ys[i]) {
         let taken = t.execute(
             "UPDATE notes SET spent_by = ?1, spent_kind = ?3
-             WHERE y = ?2 AND spent_by IS NULL AND gone_at IS NULL",
+             WHERE id = ?2 AND spent_by IS NULL AND gone_at IS NULL",
             params![id, y, crate::Spender::Recovery.name()],
         )?;
         if taken != 1 {
@@ -1466,7 +1492,7 @@ fn take_notes(
 pub(crate) fn claim_note(
     c: &rusqlite::Connection,
     keyset: &Keyset,
-    y: &[u8; 33],
+    y: &[u8; 64],
 ) -> Result<ClaimNote, Error> {
     let held = held(c, keyset, y)?;
     Ok(ClaimNote {
@@ -1478,15 +1504,12 @@ pub(crate) fn claim_note(
 }
 
 /// Of some slots, those whose recovery took no notes yet, and the notes
-/// they may claim, of a satoshi or more: as their points and, beside, as
-/// their keysets' ids and denominations in satoshis, the largest first.
-type Claimable = (Vec<ClaimSlot>, Vec<[u8; 33]>, Vec<([u8; 32], u64)>);
+/// they may claim, of a satoshi or more: as their identities and, beside,
+/// as their keysets' ids and amounts in satoshis, the largest first.
+type Claimable = (Vec<ClaimSlot>, Vec<[u8; 64]>, Vec<([u8; 32], u64)>);
 
 /// [`Claimable`] of `slots`: the wallet's spendable notes of their
-/// keysets, with those whose unlink is under way: a note's proof stays
-/// the one it was issued with until its unlink finishes, so a claim
-/// takes it as it is, and the unlink never touches a note taken
-/// ([`Wallet::unlink`]).
+/// keysets.
 fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable, Error> {
     let mut open = Vec::with_capacity(slots.len());
     for slot in slots {
@@ -1501,20 +1524,20 @@ fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable,
     // ([`Wallet::export_hub`]): both claiming them would void them.
     let thawed = crate::exports::thawed_sql(c, "hub")?;
     let mut stmt = c.prepare(&format!(
-        "SELECT y, denom FROM notes
+        "SELECT id, amount FROM notes
          WHERE keyset = ?1 AND spent_by IS NULL AND gone_at IS NULL
-            AND denom >= 1000
+            AND amount >= 1000
             AND keyset IN (SELECT id FROM keysets WHERE {thawed})"
     ))?;
     let mut all = Vec::new();
     for keyset in keysets {
         let rows = stmt.query_map([keyset], |r| {
-            let denom = crate::store::msat(r.get::<_, i64>(1)?);
-            Ok((r.get::<_, [u8; 33]>(0)?, denom.sat_floor()))
+            let amount = crate::store::msat(r.get::<_, i64>(1)?);
+            Ok((r.get::<_, [u8; 64]>(0)?, amount.sat_floor()))
         })?;
         for row in rows {
-            let (y, denom) = row?;
-            all.push((y, (keyset, denom)));
+            let (y, amount) = row?;
+            all.push((y, (keyset, amount)));
         }
     }
     all.sort_by(|(a, (_, x)), (b, (_, y))| y.cmp(x).then(a.cmp(b)));
@@ -1532,7 +1555,7 @@ const BRANCHED: usize = 6;
 /// settles for the best it found.
 const STEPS: usize = 10_000;
 
-/// Which of `notes`, each its keyset's id and its denomination, each of
+/// Which of `notes`, each its keyset's id and its amount, each of
 /// `slots` claims, by their positions in `notes`: see the module's doc.
 fn allocate(notes: &[([u8; 32], u64)], slots: &[ClaimSlot]) -> Vec<Vec<usize>> {
     let n = slots.len();
@@ -1593,18 +1616,18 @@ fn plan(
     let mut plan = vec![Vec::new(); slots.len()];
     for &i in order {
         let slot = &slots[i];
-        // What is left of its keyset, by denomination, the largest first.
+        // What is left of its keyset, by amount, the largest first.
         let mut stock: Vec<(u64, Vec<usize>)> = Vec::new();
-        for (j, (keyset, denom)) in notes.iter().enumerate() {
-            if used[j] || *keyset != slot.keyset || *denom == 0 {
+        for (j, (keyset, amount)) in notes.iter().enumerate() {
+            if used[j] || *keyset != slot.keyset || *amount == 0 {
                 continue;
             }
-            match stock.iter_mut().find(|(d, _)| d == denom) {
+            match stock.iter_mut().find(|(d, _)| d == amount) {
                 Some((_, at)) => at.push(j),
-                None => stock.push((*denom, vec![j])),
+                None => stock.push((*amount, vec![j])),
             }
         }
-        stock.sort_by_key(|(denom, _)| Reverse(*denom));
+        stock.sort_by_key(|(amount, _)| Reverse(*amount));
         let counts: Vec<(u64, usize)> = stock.iter().map(|(d, at)| (*d, at.len())).collect();
         let take = searched.share(slot, counts, filling(i));
         for (k, (_, at)) in take.iter().zip(&stock) {
@@ -1628,7 +1651,7 @@ type Search = (u64, usize, Vec<(u64, usize)>);
 struct Searched(HashMap<Search, (Vec<usize>, Option<Vec<usize>>)>);
 
 impl Searched {
-    /// How many notes of each denomination of `stock` `slot` takes.
+    /// How many notes of each amount of `stock` `slot` takes.
     fn share(&mut self, slot: &ClaimSlot, stock: Vec<(u64, usize)>, filling: bool) -> Vec<usize> {
         let (cap, max) = (slot.cap, slot.max);
         let (fill, cover) = self
@@ -1648,19 +1671,19 @@ impl Searched {
     }
 }
 
-/// What `take` of each denomination of `stock` comes to.
+/// What `take` of each amount of `stock` comes to.
 fn sum(stock: &[(u64, usize)], take: &[usize]) -> u64 {
     (stock.iter().zip(take))
-        .map(|((denom, _), k)| denom.saturating_mul(*k as u64))
+        .map(|((amount, _), k)| amount.saturating_mul(*k as u64))
         .fold(0, u64::saturating_add)
 }
 
 /// What the `left` largest notes of `stock` come to.
 fn largest(stock: &[(u64, usize)], mut left: usize) -> u64 {
     let mut sum = 0u64;
-    for &(denom, count) in stock {
+    for &(amount, count) in stock {
         let k = count.min(left);
-        sum = sum.saturating_add(denom.saturating_mul(k as u64));
+        sum = sum.saturating_add(amount.saturating_mul(k as u64));
         left -= k;
         if left == 0 {
             break;
@@ -1669,7 +1692,7 @@ fn largest(stock: &[(u64, usize)], mut left: usize) -> u64 {
     sum
 }
 
-/// Of `stock`, denominations (the largest first) and how many notes of
+/// Of `stock`, amounts (the largest first) and how many notes of
 /// each, how many of each make the least sum of `cap` at least in `max`
 /// notes at most, the fewest notes among equal sums: none if no `max` of
 /// them come to `cap`.
@@ -1699,14 +1722,14 @@ fn cover(stock: &[(u64, usize)], cap: u64, max: usize) -> Option<Vec<usize>> {
             if reach < self.cap || self.best.as_ref().is_some_and(exact) {
                 return;
             }
-            let (denom, count) = self.stock[i];
-            let need = (self.cap - sum).div_ceil(denom);
+            let (amount, count) = self.stock[i];
+            let need = (self.cap - sum).div_ceil(amount);
             let most = count
                 .min(left)
                 .min(usize::try_from(need).unwrap_or(usize::MAX));
             for k in (0..=most).rev() {
                 self.take[i] = k;
-                let sum = sum.saturating_add(denom.saturating_mul(k as u64));
+                let sum = sum.saturating_add(amount.saturating_mul(k as u64));
                 self.walk(i + 1, sum, notes + k, left - k);
             }
             self.take[i] = 0;
@@ -1748,14 +1771,14 @@ fn fill(stock: &[(u64, usize)], cap: u64, max: usize) -> Vec<usize> {
             if reach.min(self.cap) <= self.best.0 {
                 return;
             }
-            let (denom, count) = self.stock[i];
-            let fits = (self.cap - sum) / denom;
+            let (amount, count) = self.stock[i];
+            let fits = (self.cap - sum) / amount;
             let most = count
                 .min(left)
                 .min(usize::try_from(fits).unwrap_or(usize::MAX));
             for k in (0..=most).rev() {
                 self.take[i] = k;
-                let sum = sum.saturating_add(denom.saturating_mul(k as u64));
+                let sum = sum.saturating_add(amount.saturating_mul(k as u64));
                 self.walk(i + 1, sum, notes + k, left - k);
             }
             self.take[i] = 0;
@@ -1803,6 +1826,9 @@ struct OwedRow {
     activation: Option<String>,
     /// The one-time owner it pays, if not the main owner.
     owner: Option<u32>,
+    /// The amounts of its outputs, as the request that locked them named
+    /// them in public: a lock of its hub's own notes masks none.
+    amounts: Option<Vec<Msat>>,
 }
 
 /// The owed locks of keyset `?1` a recovery may claim at tip `?2`: unpaid
@@ -1824,7 +1850,7 @@ fn owed_rows(
 ) -> Result<Vec<([u8; 32], OwedRow)>, Error> {
     let mut stmt = c.prepare(&format!(
         "SELECT o.id, o.keyset, o.proposal, o.certificate, o.signatures, o.preimage, o.anchor,
-            a.activation
+            a.activation, o.amounts
          FROM owed_locks o LEFT JOIN owed_lock_activations a ON a.id = o.id
          {filter} ORDER BY o.id"
     ))?;
@@ -1840,6 +1866,11 @@ fn owed_rows(
                 anchor: r.get(6)?,
                 activation: r.get(7)?,
                 owner: None,
+                amounts: r.get::<_, Option<Vec<u8>>>(8)?.map(|bytes| {
+                    (bytes.as_chunks::<8>().0.iter())
+                        .map(|a| Msat::from_msat(u64::from_be_bytes(*a)))
+                        .collect()
+                }),
             },
         ))
     })?;
@@ -1877,12 +1908,12 @@ mod tests {
         }
     }
 
-    fn of(denoms: &[u64]) -> Vec<([u8; 32], u64)> {
-        denoms.iter().map(|d| (K, *d)).collect()
+    fn of(amounts: &[u64]) -> Vec<([u8; 32], u64)> {
+        amounts.iter().map(|d| (K, *d)).collect()
     }
 
-    fn stock(denoms: &[u64]) -> Vec<(u64, usize)> {
-        let mut sorted = denoms.to_vec();
+    fn stock(amounts: &[u64]) -> Vec<(u64, usize)> {
+        let mut sorted = amounts.to_vec();
         sorted.sort_unstable_by(|a, b| b.cmp(a));
         let mut stock: Vec<(u64, usize)> = Vec::new();
         for d in sorted {
@@ -1894,14 +1925,14 @@ mod tests {
         stock
     }
 
-    /// Each subset of `denoms` of `max` notes at most: its sum and size.
-    fn subsets(denoms: &[u64], max: usize) -> impl Iterator<Item = (u64, usize)> + '_ {
-        (0u32..1 << denoms.len())
+    /// Each subset of `amounts` of `max` notes at most: its sum and size.
+    fn subsets(amounts: &[u64], max: usize) -> impl Iterator<Item = (u64, usize)> + '_ {
+        (0u32..1 << amounts.len())
             .filter(move |mask| mask.count_ones() as usize <= max)
             .map(|mask| {
-                let sum = (0..denoms.len())
+                let sum = (0..amounts.len())
                     .filter(|i| mask >> i & 1 == 1)
-                    .map(|i| denoms[i])
+                    .map(|i| amounts[i])
                     .sum();
                 (sum, mask.count_ones() as usize)
             })
@@ -1921,18 +1952,18 @@ mod tests {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
         for round in 0..3_000 {
             let len = rng.below(12) as usize;
-            let denoms = random(&mut rng, round % 2 == 0, len);
-            let cap = rng.below(denoms.iter().sum::<u64>() + 40);
+            let amounts = random(&mut rng, round % 2 == 0, len);
+            let cap = rng.below(amounts.iter().sum::<u64>() + 40);
             let max = rng.below(len as u64 + 1) as usize;
-            let stock = stock(&denoms);
-            let case = format!("{denoms:?} cap {cap} max {max}");
+            let stock = stock(&amounts);
+            let case = format!("{amounts:?} cap {cap} max {max}");
 
-            let least = subsets(&denoms, max).filter(|(sum, _)| *sum >= cap).min();
+            let least = subsets(&amounts, max).filter(|(sum, _)| *sum >= cap).min();
             let covered = cover(&stock, cap, max);
             let covered = covered.map(|take| (sum(&stock, &take), take.iter().sum()));
             assert_eq!(covered, least, "cover of {case}");
 
-            let most = subsets(&denoms, max)
+            let most = subsets(&amounts, max)
                 .filter(|(sum, _)| *sum <= cap)
                 .map(|(sum, _)| sum)
                 .max();
@@ -1943,14 +1974,14 @@ mod tests {
         }
     }
 
-    /// The most `slots` recover of `denoms` in all, each note to one of
+    /// The most `slots` recover of `amounts` in all, each note to one of
     /// them or none.
-    fn best(denoms: &[u64], slots: &[ClaimSlot]) -> u64 {
-        let ways = (slots.len() + 1).pow(denoms.len() as u32);
+    fn best(amounts: &[u64], slots: &[ClaimSlot]) -> u64 {
+        let ways = (slots.len() + 1).pow(amounts.len() as u32);
         let mut best = 0;
         for mut way in 0..ways {
             let mut sums = vec![(0u64, 0usize); slots.len()];
-            for d in denoms {
+            for d in amounts {
                 let to = way % (slots.len() + 1);
                 way /= slots.len() + 1;
                 if to > 0 {
@@ -1976,19 +2007,19 @@ mod tests {
         let mut short = Vec::new();
         for round in 0..1_500 {
             let len = 2 + rng.below(6) as usize;
-            let denoms = random(&mut rng, round % 3 != 0, len);
-            let total: u64 = denoms.iter().sum();
+            let amounts = random(&mut rng, round % 3 != 0, len);
+            let total: u64 = amounts.iter().sum();
             let slots: Vec<_> = (0..2 + rng.below(2) as u8)
                 .map(|id| slot(id, 1 + rng.below(total), 1 + rng.below(len as u64) as usize))
                 .collect();
             if slots.len() == 3 && len > 6 {
                 continue;
             }
-            let got: u64 = ClaimSlot::recoverable(&slots, &of(&denoms)).iter().sum();
-            let best = best(&denoms, &slots);
+            let got: u64 = ClaimSlot::recoverable(&slots, &of(&amounts)).iter().sum();
+            let best = best(&amounts, &slots);
             assert!(got <= best);
             if got < best {
-                short.push(format!("{denoms:?} {slots:?}: {got} of {best}"));
+                short.push(format!("{amounts:?} {slots:?}: {got} of {best}"));
             }
         }
         assert!(
@@ -2054,14 +2085,14 @@ mod tests {
     #[test]
     fn many_contracts_and_notes_are_shared_out_promptly() {
         let mut rng = Rng(0xdead_beef_cafe_f00d);
-        let denoms = random(&mut rng, false, 300);
+        let amounts = random(&mut rng, false, 300);
         let slots: Vec<_> = (0..8)
             .map(|id| slot(id, 1_000 + rng.below(5_000), 32))
             .collect();
         let started = std::time::Instant::now();
-        let got = ClaimSlot::recoverable(&slots[..4], &of(&denoms));
+        let got = ClaimSlot::recoverable(&slots[..4], &of(&amounts));
         assert!(got.iter().all(|g| *g > 0));
-        let got = ClaimSlot::recoverable(&slots, &of(&denoms));
+        let got = ClaimSlot::recoverable(&slots, &of(&amounts));
         assert!(got.iter().all(|g| *g > 0));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }

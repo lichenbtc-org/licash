@@ -393,7 +393,7 @@ impl<T: Transport> Wallet<T> {
         let from = hub_url(from)?;
         let (script, address, _) = self.payout_payee(to)?;
         self.hub(&from)?;
-        let (_, from_info) = self.refresh(&from).await?;
+        let (_, from_info) = self.refresh_info(&from).await?;
         // The lock expires where her contracts there still protect its
         // refund, if the app says where.
         let protected = match from_info.locks.as_ref() {
@@ -500,7 +500,7 @@ impl<T: Transport> Wallet<T> {
         let from_hub = self.hub(from)?.0;
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the hub's failure first.
-        let (said, info) = crate::both(self.refresh(from), self.fresh_terms(provider)).await;
+        let (said, info) = crate::both(self.refresh_info(from), self.fresh_terms(provider)).await;
         let (_, from_info) = said?;
         let info = info?;
         let terms = Terms {
@@ -1031,7 +1031,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         match answer.funding {
             Some(funding) => {
-                let (_, from_info) = self.refresh(&record.from.1).await?;
+                let (_, from_info) = self.refresh_info(&record.from.1).await?;
                 Ok(Some((funding, from_info.locks.map_or(0, |l| l.height))))
             }
             None => Err(Error::Pending {
@@ -1621,7 +1621,7 @@ impl Terms<'_> {
         let coin =
             Msat::from_sat(value).ok_or_else(|| Error::Invalid("a coin too large".into()))?;
         let fee = chain.pays(value).saturating_sub(coin);
-        let lock_fee = from_info.fees.locking().at_most(coin.saturating_add(fee));
+        let lock_fee = from_info.fees.locking().due(2);
         let quote = PayoutQuote {
             ticket: hex::encode(lock_hash(&preimage.0)),
             provider: provider.into(),

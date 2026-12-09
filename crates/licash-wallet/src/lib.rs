@@ -9,13 +9,14 @@
 //! hub shows it can never be released. Notes its hub shows spent by a copy
 //! of the wallet are dropped.
 //!
-//! Notes are unlinked from the payments that made them ([`Wallet::unlink`]):
-//! those a hub no longer unlinks since it restarted are renewed, paid to
-//! the wallet itself within a fee limit ([`Wallet::set_renew_limit`]).
-//! Ordinary payments also shape change toward a common 18 to 24-note
-//! distribution with small denominations. Additional consolidation inputs
-//! must already be unlinked, and any increased fee must be allowed by
-//! contract ceilings or the automatic fee limit.
+//! A note is of any amount, which its hub never sees: a payment spends
+//! the notes that cover its amount and the hub's flat fee, and makes one
+//! note for its payee and one of change, if any is left. A note whose
+//! amount its hub does know (it was issued in public, in a deposit or a
+//! receipt over Lightning) is paid to the wallet itself by
+//! [`Wallet::refresh`]; [`Wallet::reshape`] turns notes into notes of the
+//! amounts asked, to fit a contract's caps say. The wallet refuses an
+//! output whose identity it ever held ([`Error::Reused`]).
 //!
 //! A timed lock pays a payee on the preimage of a hash, or returns to the
 //! wallet once it expired unpaid: see [`Wallet::lock`] and
@@ -39,7 +40,6 @@ mod claims;
 mod closes;
 mod code;
 mod codes;
-mod coins;
 mod cold;
 mod delivery;
 mod deposits;
@@ -59,8 +59,8 @@ mod market;
 mod payment_note;
 mod payouts;
 mod receive_owners;
-mod renewals;
-mod shaping;
+mod reshape;
+mod selection;
 mod silent;
 mod store;
 mod swaps;
@@ -68,7 +68,6 @@ mod target;
 pub mod timer;
 
 use std::{
-    cmp::Reverse,
     collections::{HashMap, HashSet},
     future::Future,
     path::Path,
@@ -84,12 +83,12 @@ use licash::{
     address::{Address, Ephemeral, OwnerKeys},
     authorization::{Authorization, Grant, SignedProposal, Unlock},
     claim::Branch,
-    crypto::Point,
-    note::{Derivation, Keyset, Note},
-    spend::{ChainProfile, Output, Proposal, ProposalId},
-    unlink::Session,
+    crypto::{Point, ScalarBytes},
+    note::{Derivation, Keyset, Message, Note},
+    spend::{ChainProfile, Output, Proposal, ProposalId, SpendWitness},
+    value::Opening,
 };
-use licash_api::{Code, Info, Offer, Offered, Payment, Problem, Release, Unlink, Unlinked};
+use licash_api::{Code, Info, Offer, Offered, Payment, Problem, Release};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
@@ -106,7 +105,6 @@ pub use code::{
     MAX_HUBS,
 };
 pub use codes::{CodeActivity, CodesCollected, ExtraCode, MAX_LABEL};
-pub use coins::MAX_INPUTS;
 pub use cold::{Cold, ColdRules, ColdScript, ColdWithdrawal, GAP as COLD_GAP};
 pub use delivery::{Delivery, Due, Inboxed, ACK_WITHIN, PAGES_AT_ONCE};
 pub use deposits::{
@@ -133,7 +131,7 @@ pub use payouts::{
     checked_block, first_spend, payout_depth, Payout, PayoutProgress, PayoutQuote, PayoutState,
     CLAIM_ROOM, PAYOUT_WINDOW,
 };
-pub use shaping::{Optimization, OptimizationQuote};
+pub use selection::MAX_INPUTS;
 pub use silent::{
     least_deposited, least_deposited_through, Blocks, Payee, Scanned, SilentCoin, SilentSpend,
     SilentTweaks,
@@ -144,22 +142,6 @@ pub use swaps::{
     TERMS_FRESH,
 };
 pub use target::Target;
-
-/// The default relative limit for automatic renewal without contract
-/// ceilings ([`Wallet::set_renew_limit`]), in parts per million. A modest
-/// spending schedule is allowed too, as that setter describes.
-pub const RENEW_PPM: u32 = 1_000;
-
-/// Why a note stays linked: its hub refused to renew it.
-const RENEWAL_REFUSED: &str = "renewal_refused";
-
-/// How many notes a wallet asks a hub to unlink at once: each request
-/// waits for its answer, over Tor half a second or more, and a payment
-/// leaves up to a score of change notes to unlink (shaping fills the
-/// wallet to 18 to 24). All of them go over one lane already, so asking
-/// more at once tells the hub nothing more: 12 leaves a payment's change
-/// in two or three round trips after the first, not six.
-const UNLINKING_AT_ONCE: usize = 12;
 
 /// A hub's answer: its HTTP status and body.
 #[derive(Clone, Debug)]
@@ -259,6 +241,10 @@ pub enum Error {
     /// Another payment took a note meanwhile: nothing was paid.
     #[error("another payment took a note meanwhile: try again")]
     NoteTaken,
+    /// An output whose identity the wallet held before, spent or not, is
+    /// not taken: its payer reused it, and its hub records it spent.
+    #[error("the payment reuses the identity of a note this wallet held before: not taken")]
+    Reused,
     #[error("the payment is received already")]
     AlreadyReceived,
     #[error("the payment pays this wallet nothing")]
@@ -346,29 +332,31 @@ where
     let mut items = items.into_iter();
     let mut running: Vec<Pin<Box<F>>> = Vec::new();
     let (mut made, mut failed) = (Vec::new(), None);
-    std::future::poll_fn(|cx| loop {
-        if failed.is_none() {
-            let room = most.max(1) - running.len();
-            running.extend(items.by_ref().take(room).map(|item| Box::pin(run(item))));
-        }
-        if running.is_empty() {
-            return Poll::Ready(());
-        }
-        let before = running.len();
-        running.retain_mut(|one| match one.as_mut().poll(cx) {
-            Poll::Ready(Ok(one)) => {
-                made.push(one);
-                false
+    std::future::poll_fn(|cx| {
+        loop {
+            if failed.is_none() {
+                let room = most.max(1) - running.len();
+                running.extend(items.by_ref().take(room).map(|item| Box::pin(run(item))));
             }
-            Poll::Ready(Err(e)) => {
-                failed.get_or_insert(e);
-                false
+            if running.is_empty() {
+                return Poll::Ready(());
             }
-            Poll::Pending => true,
-        });
-        // Each still under way woken when it can go on.
-        if running.len() == before {
-            return Poll::Pending;
+            let before = running.len();
+            running.retain_mut(|one| match one.as_mut().poll(cx) {
+                Poll::Ready(Ok(one)) => {
+                    made.push(one);
+                    false
+                }
+                Poll::Ready(Err(e)) => {
+                    failed.get_or_insert(e);
+                    false
+                }
+                Poll::Pending => true,
+            });
+            // Each still under way woken when it can go on.
+            if running.len() == before {
+                return Poll::Pending;
+            }
         }
     })
     .await;
@@ -420,14 +408,6 @@ async fn all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
 
 fn invalid(e: impl std::fmt::Display) -> Error {
     Error::Invalid(e.to_string())
-}
-
-/// `code` as the API names it, as the wallet records it.
-fn code_name(code: Code) -> String {
-    match serde_json::to_value(code) {
-        Ok(serde_json::Value::String(name)) => name,
-        _ => format!("{code:?}"),
-    }
 }
 
 /// Whether the hub `hub` is trusted, and what it last said of itself.
@@ -485,12 +465,14 @@ pub struct Balance {
     pub pending: Msat,
 }
 
-/// How many notes of one denomination the wallet can spend at one hub.
+/// A note the wallet can spend at one hub ([`Wallet::notes`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notes {
     pub hub: String,
-    pub denomination: Msat,
-    pub count: u64,
+    pub amount: Msat,
+    /// Whether the hub knows its amount: [`Wallet::refresh`] pays it to the
+    /// wallet itself.
+    pub known_to_hub: bool,
 }
 
 /// A payment made, and where it stands.
@@ -545,9 +527,7 @@ impl Opened {
     /// What it pays this wallet.
     fn amount(&self) -> Result<Msat, Error> {
         (self.ours.iter())
-            .try_fold(Msat::ZERO, |sum, (_, note)| {
-                sum.checked_add(note.message().denomination())
-            })
+            .try_fold(Msat::ZERO, |sum, (_, note)| sum.checked_add(note.amount()))
             .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))
     }
 }
@@ -577,8 +557,6 @@ pub struct OperationNotes {
 pub struct Part {
     pub to: PartTo,
     pub amount: Msat,
-    /// The amounts of the notes made for it, the largest first.
-    pub notes: Vec<Msat>,
 }
 
 /// Whom a [`Part`] pays.
@@ -597,7 +575,7 @@ pub enum PartTo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NoteRecord {
-    /// Its identifier, the same at its hub once unlinked: in hex.
+    /// Its identity `P ‖ Q`, which its hub records spent: in hex.
     pub id: String,
     pub hub: String,
     pub amount: Msat,
@@ -605,23 +583,11 @@ pub struct NoteRecord {
     pub made_by: String,
     /// The payment or lock that spends it, from when it chose it, in hex.
     pub spent_by: Option<String>,
-    pub unlinked: Unlinking,
+    /// Whether its hub knows its amount ([`Wallet::refresh`]).
+    pub known_to_hub: bool,
     /// Spent by a copy of the wallet, as its hub showed: never here.
     pub gone: bool,
     pub added_at: i64,
-}
-
-/// Whether a note's hub can tell which payment it came from when it is
-/// spent ([`Wallet::unlink`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Unlinking {
-    /// As issued: its hub can tell. The wallet unlinks it next time.
-    Linked,
-    /// Signed again blindly by its hub: it cannot tell.
-    Unlinked,
-    /// Its hub refused to unlink it: it stays linked.
-    StaysLinked,
 }
 
 /// What [`Wallet::resume`] did with the payments and locks under way.
@@ -696,8 +662,6 @@ pub struct Wallet<T> {
     /// The coins of payouts as their providers told of them since opened,
     /// confirmed or not, and their blocks if confirmed: by payout hash.
     told_coins: Mutex<HashMap<[u8; 32], Told>>,
-    /// The most it pays to renew notes, in parts per million of their value.
-    renew_ppm: AtomicU32,
     /// The most each hub may charge ([`Wallet::set_fee_ceilings`]).
     ceilings: Mutex<HashMap<i64, licash_api::Fees>>,
     /// What keeps its locks claimable ([`Wallet::guard_locks`]).
@@ -867,7 +831,6 @@ impl<T: Transport> Wallet<T> {
             transport,
             asked_secure: Mutex::default(),
             told_coins: Mutex::default(),
-            renew_ppm: AtomicU32::new(RENEW_PPM),
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
             reveals: Mutex::default(),
@@ -921,7 +884,6 @@ impl<T: Transport> Wallet<T> {
             transport,
             asked_secure: Mutex::default(),
             told_coins: Mutex::default(),
-            renew_ppm: AtomicU32::new(RENEW_PPM),
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
             reveals: Mutex::default(),
@@ -978,16 +940,6 @@ impl<T: Transport> Wallet<T> {
         self.network
     }
 
-    /// Renew notes their hub no longer unlinks ([`Wallet::unlink`]) only
-    /// if its fee on them is at most `ppm` parts per million of their
-    /// value, or its advertised spending fees are at most 1 sat base,
-    /// `ppm` millionths and 0.1 sat per output. With 0, only where the
-    /// renewal costs nothing. Contract ceilings take precedence.
-    /// [`RENEW_PPM`] until set.
-    pub fn set_renew_limit(&self, ppm: u32) {
-        self.renew_ppm.store(ppm, Ordering::Relaxed);
-    }
-
     /// Collect no payment paying less than `least` from hubs' inboxes or
     /// the mailbox ([`Wallet::collect`]): neither kept nor acknowledged,
     /// as a flood of tiny ones would have the wallet keep and spend notes
@@ -1003,19 +955,12 @@ impl<T: Transport> Wallet<T> {
         Msat::from_msat(self.collect_least.load(Ordering::Relaxed))
     }
 
-    /// The most the wallet pays to renew notes ([`Wallet::set_renew_limit`]).
-    pub fn renew_limit(&self) -> u32 {
-        self.renew_ppm.load(Ordering::Relaxed)
-    }
-
     /// Pay the hub at `url`, a hub the wallet knows, no fee above its
     /// like in `ceilings`, as its owner agreed to there (the fees a
     /// recovery contract opened under, say): while it charges more,
-    /// payments and locks there are refused as [`Error::FeesRaised`] and
-    /// its notes are not renewed, until the ceilings are raised. Under
-    /// them, notes are renewed whatever [`Wallet::set_renew_limit`] says.
-    /// None lifts them. Kept while the wallet is open only: whoever opens
-    /// it sets them.
+    /// payments and locks there are refused as [`Error::FeesRaised`], until
+    /// the ceilings are raised. None lifts them. Kept while the wallet is
+    /// open only: whoever opens it sets them.
     pub fn set_fee_ceilings(
         &self,
         url: &str,
@@ -1260,9 +1205,9 @@ impl<T: Transport> Wallet<T> {
             let mut stmt = c.prepare(
                 "SELECT r.url,
                     COALESCE(SUM(CASE WHEN n.spent_by IS NULL AND n.gone_at IS NULL
-                        THEN n.denom END), 0),
+                        THEN n.amount END), 0),
                     COALESCE(SUM(CASE WHEN (s.id IS NOT NULL AND s.done_at IS NULL)
-                        OR (l.id IS NOT NULL AND ls.id IS NULL) THEN n.denom END), 0)
+                        OR (l.id IS NOT NULL AND ls.id IS NULL) THEN n.amount END), 0)
                  FROM hubs h
                  JOIN reach r ON r.hub = h.id
                  LEFT JOIN keysets k ON k.hub = h.id
@@ -1284,24 +1229,24 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// How many notes the wallet can spend now of each denomination, at
-    /// each hub it added: by URL, then largest denomination first.
+    /// The notes the wallet can spend now at each hub it added: by URL,
+    /// then largest first.
     pub fn notes(&self) -> Result<Vec<Notes>, Error> {
         self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT r.url, n.denom, COUNT(*)
+                "SELECT r.url, n.amount, n.known_to_hub
                  FROM hubs h
                  JOIN reach r ON r.hub = h.id
                  JOIN keysets k ON k.hub = h.id
                  JOIN notes n ON n.keyset = k.id
                  WHERE n.spent_by IS NULL AND n.gone_at IS NULL AND h.trusted = 1
-                 GROUP BY h.id, n.denom ORDER BY r.url, n.denom DESC",
+                 ORDER BY r.url, n.amount DESC, n.id",
             )?;
             let rows = stmt.query_map([], |r| {
                 Ok(Notes {
                     hub: r.get(0)?,
-                    denomination: msat(r.get::<_, i64>(1)?),
-                    count: r.get::<_, i64>(2)? as u64,
+                    amount: msat(r.get::<_, i64>(1)?),
+                    known_to_hub: r.get(2)?,
                 })
             })?;
             Ok(rows.collect::<Result<_, _>>()?)
@@ -1316,11 +1261,7 @@ impl<T: Transport> Wallet<T> {
     pub fn send_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         let spending = self.code_spending(&info);
-        Ok(self
-            .payment_plan(hub, amount, &info.fees, &spending)?
-            .1
-            .selection
-            .fee)
+        Ok(self.select(hub, amount, 1, &spending)?.1.fee)
     }
 
     /// What a spend paying a payment code at the hub of `info` owes: its
@@ -1353,17 +1294,13 @@ impl<T: Transport> Wallet<T> {
     pub fn plain_send_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         let spending = info.fees.spending();
-        Ok(self
-            .payment_plan(hub, amount, &info.fees, &spending)?
-            .1
-            .selection
-            .fee)
+        Ok(self.select(hub, amount, 1, &spending)?.1.fee)
     }
 
     /// [`Wallet::send_fee`] of a lock of `amount` to another than the hub.
     pub fn lock_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
-        Ok(self.select(hub, amount, &info.fees.locking())?.1.fee)
+        Ok(self.select(hub, amount, 1, &info.fees.locking())?.1.fee)
     }
 
     /// What more the wallet needs at the hub at `url`, added, to pay
@@ -1373,23 +1310,11 @@ impl<T: Transport> Wallet<T> {
     pub fn lacks(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         let fee = self.code_spending(&info);
-        let available = match self.select(hub, amount, &fee) {
-            Ok(_) => return Ok(Msat::ZERO),
-            Err(Error::Insufficient { available, .. }) => available,
-            Err(e) => return Err(e),
-        };
-        // The fee grows with what is spent: more until it is covered. The
-        // notes made are counted as every denomination makes them.
-        let made = licash::note::fewest_notes;
-        let mut more = Msat::ZERO;
-        for _ in 0..64 {
-            let held = available.saturating_add(more);
-            match coins::settle(held, amount, made(amount), &fee, made) {
-                Ok(_) => break,
-                Err(due) => more = amount.saturating_add(due).saturating_sub(available),
-            }
+        match self.select(hub, amount, 1, &fee) {
+            Ok(_) => Ok(Msat::ZERO),
+            Err(Error::Insufficient { needed, available }) => Ok(needed.saturating_sub(available)),
+            Err(e) => Err(e),
         }
-        Ok(more)
     }
 
     /// Learn the hub at `url` to pay a payee there, without trusting it:
@@ -1448,7 +1373,7 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// What the hub at `url` says of itself, kept: its id and info.
-    async fn refresh(&self, url: &str) -> Result<(i64, Info), Error> {
+    async fn refresh_info(&self, url: &str) -> Result<(i64, Info), Error> {
         self.learn(url, Keep::Refresh).await
     }
 
@@ -1896,7 +1821,7 @@ impl<T: Transport> Wallet<T> {
         match once().await {
             Err(Error::Refused { problem, .. }) if problem.code == Code::Fee => {
                 tracing::info!(%url, %problem, "fees changed, paying the new ones");
-                self.refresh(&url).await?;
+                self.refresh_info(&url).await?;
                 once().await
             }
             sent => sent,
@@ -1921,15 +1846,13 @@ impl<T: Transport> Wallet<T> {
         max_fee: Option<Msat>,
     ) -> Result<Paid, Error> {
         let (hub, info) = self.hub(url)?;
-        let noted = delivered.is_some() && self.notes_on()?;
         let fees = self.agreed_fees(hub, url, &info)?;
         // Asking its hub to keep it, at least what the hub asks for that.
         let spending = match delivered {
             Some(_) => fees.spending().at_least(self.keeping_fee(&info)),
             None => fees.spending(),
         };
-        let (keyset, plan) = self.payment_plan(hub, amount, &fees, &spending)?;
-        let selection = plan.selection;
+        let (keyset, selection) = self.select(hub, amount, 1, &spending)?;
         if let Some(agreed) = max_fee.filter(|most| selection.fee > *most) {
             let asked = selection.fee;
             return Err(Error::FeeRose {
@@ -1939,32 +1862,73 @@ impl<T: Transport> Wallet<T> {
                 reason: format!("hub {url} asks {asked} to pay {amount}, more than {agreed}"),
             });
         }
+        let mut parts = vec![(*payee, amount)];
+        if !selection.change().is_zero() {
+            parts.push((self.address(), selection.change()));
+        }
+        let sending = Sending {
+            payee: *payee,
+            amount,
+            delivered,
+            key,
+            note,
+            maintenance: false,
+        };
+        self.start(url, hub, &info, keyset, selection, parts, sending)
+            .await
+    }
+
+    /// Record the spend of `selection`, paying each of `parts` its amount,
+    /// and carry it out: its inputs taken, its proposal built and proven,
+    /// its offer kept before its hub hears of it.
+    #[allow(clippy::too_many_arguments)]
+    async fn start(
+        &self,
+        url: &str,
+        hub: i64,
+        info: &Info,
+        keyset: Keyset,
+        selection: selection::Selection<[u8; 64]>,
+        parts: Vec<(Address, Msat)>,
+        sending: Sending<'_>,
+    ) -> Result<Paid, Error> {
         let inputs = self.notes_of(&keyset, &selection.inputs)?;
-        let me = self.address();
         let ephemeral = Ephemeral::random();
-        let parts = [
-            (payee, denominations(&keyset, amount)?),
-            (&info.address, denominations(&keyset, selection.fee)?),
-            (&me, plan.change),
-        ];
-        let outputs = denominated_outputs(&ephemeral, Branch::Pay, &parts)?;
-        let proposal = Proposal::new(&keyset, &inputs, ephemeral.public(), outputs, None)?;
+        let made = outputs(&keyset, &ephemeral, Branch::Pay, &parts)?;
+        let proposal = Proposal::new(
+            &keyset,
+            inputs.iter().map(|n| n.message().clone()).collect(),
+            ephemeral.public(),
+            made.outputs,
+            selection.fee,
+            None,
+        )?;
         let id = proposal.id();
-        let offer = self.offer_of(&keyset, &proposal, &inputs)?;
+        let witness = prove(&keyset, &proposal, &inputs, &made.openings)?;
+        let offer = self.offer_of(&keyset, &proposal, &witness, &inputs)?;
         let offer = serde_json::to_string(&offer).map_err(invalid)?;
+        let Sending {
+            payee,
+            amount,
+            delivered,
+            key,
+            note,
+            maintenance,
+        } = sending;
+        let noted = delivered.is_some() && self.notes_on()?;
         let shared = match delivered {
-            Some(_) => Some(ephemeral.shared(payee)?),
+            Some(_) => Some(ephemeral.shared(&payee)?),
             None => None,
         };
         let note = note.cloned().unwrap_or_default();
         let sealed = match shared {
-            Some(shared) if noted => Some(self.seal_note(&shared, &id, payee, &note)?),
+            Some(shared) if noted => Some(self.seal_note(&shared, &id, &payee, &note)?),
             _ => None,
         };
         self.store.write(|tx| {
             tx.execute(
-                "INSERT INTO sends (id, hub, payee, amount, fee, offer, created_at, key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO sends (id, hub, payee, amount, fee, offer, created_at, key, maintenance)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     id.as_bytes(),
                     hub,
@@ -1973,14 +1937,15 @@ impl<T: Transport> Wallet<T> {
                     sql(selection.fee)?,
                     offer,
                     now(),
-                    key
+                    key,
+                    maintenance
                 ],
             )?;
             if let (Some(mailbox), Some(shared)) = (delivered, shared) {
                 delivery::record(tx, &id, mailbox, &shared)?;
             }
             if let Some(sealed) = &sealed {
-                let keep = payment_note::kept_by(&info);
+                let keep = payment_note::kept_by(info);
                 payment_note::record_sent(tx, &id, sealed, keep, &note)?;
             }
             take(tx, &id, Spender::Send, &selection.inputs)
@@ -1990,21 +1955,62 @@ impl<T: Transport> Wallet<T> {
         self.advance(&id).await
     }
 
-    /// The wallet's notes `ys` of `keyset`.
-    fn notes_of(&self, keyset: &Keyset, ys: &[[u8; 33]]) -> Result<Vec<Note>, Error> {
+    /// The wallet's notes `ids` of `keyset`.
+    fn notes_of(&self, keyset: &Keyset, ids: &[[u8; 64]]) -> Result<Vec<Note>, Error> {
         self.store
-            .read(|c| ys.iter().map(|y| Ok(held(c, keyset, y)?.note)).collect())
+            .read(|c| ids.iter().map(|id| Ok(held(c, keyset, id)?.note)).collect())
     }
 
-    /// The notes of one keyset of `hub` that pay `amount` and `fee`, on
-    /// them and on the notes `amount` and the change are made in.
+    /// The notes of one keyset of `hub` that pay `amount`, in `made` notes,
+    /// and the fee on them: the keyset holding most first, refused as
+    /// [`Error::Insufficient`] if none holds enough.
     fn select(
         &self,
         hub: i64,
         amount: Msat,
+        made: usize,
         fee: &licash_api::NoteFee,
-    ) -> Result<(Keyset, coins::Selection<[u8; 33]>), Error> {
-        shaping::select_in(&self.holding(hub)?, amount, fee)
+    ) -> Result<(Keyset, selection::Selection<[u8; 64]>), Error> {
+        let mut short = Error::Insufficient {
+            needed: amount.saturating_add(fee.due(made)),
+            available: Msat::ZERO,
+        };
+        let mut held: Vec<_> = self
+            .keysets(hub)?
+            .into_iter()
+            .map(|keyset| Ok((self.spendable(&keyset)?, keyset)))
+            .collect::<Result<_, Error>>()?;
+        held.sort_by_cached_key(|(notes, _)| {
+            std::cmp::Reverse(notes.iter().map(|n| n.0).sum::<Msat>())
+        });
+        for (notes, keyset) in held {
+            match selection::select(&notes, amount, made, fee) {
+                Ok(selection) => return Ok((keyset, selection)),
+                Err(needed) => {
+                    if matches!(short, Error::Insufficient { available, .. } if available.is_zero())
+                    {
+                        let available = notes.iter().take(MAX_INPUTS).map(|n| n.0).sum();
+                        short = Error::Insufficient { needed, available };
+                    }
+                }
+            }
+        }
+        Err(short)
+    }
+
+    /// The notes of `keyset` the wallet can spend now, `(amount, id)`.
+    fn spendable(&self, keyset: &Keyset) -> Result<Vec<(Msat, [u8; 64])>, Error> {
+        self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT amount, id FROM notes
+                 WHERE keyset = ?1 AND spent_by IS NULL AND gone_at IS NULL
+                 ORDER BY amount, id",
+            )?;
+            let rows = stmt.query_map([keyset.id()], |r| {
+                Ok((msat(r.get::<_, i64>(0)?), r.get(1)?))
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
     }
 
     /// Take send `id` on from where it stands: ask for its offer, sign it,
@@ -2065,8 +2071,8 @@ impl<T: Transport> Wallet<T> {
             None => self.sign(&url, id, &offer, lookup).await?,
         };
         let mut offered_again = false;
-        let (signed, notes, keyset, unlock, kept) = loop {
-            let (signed, notes) = release.decode(lookup).map_err(invalid)?;
+        let (signed, keyset, unlock, kept) = loop {
+            let (signed, _) = release.decode(lookup).map_err(invalid)?;
             let keyset = lookup(signed.proposal().keyset_id()).ok_or_else(|| {
                 Error::Invalid("a send under a keyset its hub no longer has".into())
             })?;
@@ -2099,36 +2105,21 @@ impl<T: Transport> Wallet<T> {
                     // Released already, as its hub proves: finished with
                     // the release and the unlock it shows.
                     Err(Error::Refused { problem, .. }) if problem.code == Code::Spent => {
-                        let shown = self.spent_release(&url, id, problem).await?;
+                        let shown = self.spent_release(&url, id, &release, problem).await?;
                         (release, unlock) = (shown.0, Some(shown.1));
                         continue;
                     }
                     Err(e) => return Err(e),
                 },
             };
-            break (signed, notes, keyset, unlock, kept);
+            break (signed, keyset, unlock, kept);
         };
         let started = web_time::Instant::now();
-        let change = self
-            .owner
-            .scan_key()
-            .receive(signed.proposal())?
-            .into_iter()
-            .map(|r| {
-                let note = signed.open_granted_output(
-                    keyset,
-                    &notes,
-                    r.position as usize,
-                    &r.derivation,
-                    &unlock,
-                )?;
-                Ok((r, note))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let change = self.opened_outputs(keyset, &signed, &unlock)?;
         let ephemeral = signed.proposal().ephemeral();
-        let inputs = (notes.iter())
-            .map(|n| Ok(n.message().identifier()?.0))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let inputs: Vec<[u8; 64]> = (signed.proposal().inputs().iter())
+            .map(Message::to_bytes)
+            .collect();
         let opened = started.elapsed();
         let kept = self.store.write(|tx| {
             tx.execute(
@@ -2136,7 +2127,15 @@ impl<T: Transport> Wallet<T> {
                 params![id.as_bytes(), unlock, now()],
             )?;
             for (r, note) in &change {
-                insert_note(tx, keyset, note, id, &ephemeral, r.branch, r.position)?;
+                match insert_note(
+                    tx, keyset, note, id, &ephemeral, r.branch, r.position, false,
+                ) {
+                    // Its own change cannot be of an identity held before.
+                    Err(Error::Reused) => tracing::warn!("a change note of a held identity"),
+                    kept => {
+                        kept?;
+                    }
+                }
             }
             claims::finished_while_claimed(tx, id, &inputs)?;
             delivery::released(tx, id, kept)
@@ -2144,7 +2143,7 @@ impl<T: Transport> Wallet<T> {
         // Counts and times alone: the change opened and kept, the wait for
         // the wallet file included in the write's.
         tracing::debug!(
-            inputs = notes.len(),
+            inputs = inputs.len(),
             outputs = signed.proposal().outputs().len(),
             change = change.len(),
             opened_ms = opened.as_millis() as u64,
@@ -2153,7 +2152,7 @@ impl<T: Transport> Wallet<T> {
         );
         Ok(Paid {
             id: hex::encode(id.as_bytes()),
-            payment: Payment::new(&url, &signed, &notes, &unlock).with_note(sealed_note),
+            payment: Payment::new(&url, &signed, &unlock).with_note(sealed_note),
             kept,
         })
     }
@@ -2199,7 +2198,7 @@ impl<T: Transport> Wallet<T> {
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
         over: Option<&str>,
     ) -> Result<Release, Error> {
-        let (proposal, notes) = offer.decode(&keysets).map_err(invalid)?;
+        let (proposal, witness) = offer.decode(&keysets).map_err(invalid)?;
         let keyset = keysets(proposal.keyset_id())
             .ok_or_else(|| Error::Invalid("a send under a keyset its hub no longer has".into()))?;
         let grant = match self.post::<Offered>(url, licash_api::OFFER, offer).await {
@@ -2216,13 +2215,9 @@ impl<T: Transport> Wallet<T> {
         grant
             .verify(keyset, &proposal)
             .map_err(|e| unavailable(url, format!("its offer: {e}")))?;
-        let signed = self.sign_as_owner(
-            keyset,
-            proposal,
-            &notes,
-            Authorization::Granted(Box::new(grant)),
-        )?;
-        let release = serde_json::to_string(&Release::new(&signed, &notes)).map_err(invalid)?;
+        let signed =
+            self.sign_as_owner(keyset, proposal, Authorization::Granted(Box::new(grant)))?;
+        let release = serde_json::to_string(&Release::new(&signed, &witness)).map_err(invalid)?;
         // Another process may have signed it first: its signature stands.
         let (release, abandoned): (String, Option<String>) = self.store.write(|tx| {
             tx.execute(
@@ -2311,7 +2306,7 @@ impl<T: Transport> Wallet<T> {
             Err(_) => false,
         };
         if stale {
-            if let Err(e) = self.refresh(url).await {
+            if let Err(e) = self.refresh_info(url).await {
                 tracing::info!(%url, "what the hub asks to keep a payment, not learned: {e}");
             }
         }
@@ -2332,6 +2327,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         id: &ProposalId,
+        sent: &Release,
         problem: Problem,
     ) -> Result<(Release, Unlock), Error> {
         let shown = self.spent_inputs(url, id).await;
@@ -2339,7 +2335,13 @@ impl<T: Transport> Wallet<T> {
         if let Some((_, payment)) = released {
             let unlock: Unlock = (payment.unlock.0.as_slice().try_into())
                 .map_err(|_| unavailable(url, "an unlock of another width"))?;
-            let release = serde_json::to_string(&payment.release).map_err(invalid)?;
+            // Its hub shows what it released; the witness is the one sent.
+            let shown = Release {
+                keyset: payment.keyset.clone(),
+                signed: payment.signed.clone(),
+                witness: sent.witness.clone(),
+            };
+            let release = serde_json::to_string(&shown).map_err(invalid)?;
             self.store.write(|tx| {
                 tx.execute(
                     "UPDATE sends SET release = ?2
@@ -2348,7 +2350,7 @@ impl<T: Transport> Wallet<T> {
                 )?;
                 Ok(())
             })?;
-            return Ok((payment.release.clone(), unlock));
+            return Ok((shown, unlock));
         }
         if shown.spent.is_empty() {
             return Err(Error::Pending {
@@ -2436,19 +2438,19 @@ impl<T: Transport> Wallet<T> {
         step: Step,
         id: &ProposalId,
         reason: &str,
-        gone: &[[u8; 33]],
-        locks: &[(ProposalId, Vec<[u8; 33]>)],
+        gone: &[[u8; 64]],
+        locks: &[(ProposalId, Vec<[u8; 64]>)],
     ) -> Result<bool, Error> {
         let given_up = self.store.write(|tx| {
             let given_up = tx.execute(step.give_up(), params![id.as_bytes(), reason])? == 1;
             if given_up {
-                let locked = |y: &[u8; 33]| locks.iter().any(|(_, ys)| ys.contains(y));
+                let locked = |y: &[u8; 64]| locks.iter().any(|(_, ys)| ys.contains(y));
                 for y in gone.iter().filter(|y| !locked(y)) {
                     // Or a recovery's that took it from the payment: what
                     // it claims of it is the hub's to answer.
                     tx.execute(
                         "UPDATE notes SET gone_at = ?3
-                         WHERE y = ?1 AND (spent_by = ?2 OR spent_kind = ?4) AND gone_at IS NULL",
+                         WHERE id = ?1 AND (spent_by = ?2 OR spent_kind = ?4) AND gone_at IS NULL",
                         params![y, id.as_bytes(), now(), Spender::Recovery.name()],
                     )?;
                 }
@@ -2470,24 +2472,24 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Finish every payment under way, or give up those their hubs refuse,
-    /// and take every lock, invoice and swap under way on. Renewals of
-    /// notes are no payment: [`Wallet::unlink`] finishes them.
+    /// and take every lock, invoice and swap under way on. A payment of the
+    /// wallet's notes to itself ([`Wallet::refresh`], [`Wallet::reshape`])
+    /// is finished too, and is no payment made.
     pub async fn resume(&self) -> Result<Resumed, Error> {
         let ids: Vec<([u8; 32], bool)> = self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT id, amount = 0 AND payee = ?1 FROM sends
-                 WHERE done_at IS NULL AND abandoned IS NULL AND renewal = 0
+                "SELECT id, maintenance FROM sends
+                 WHERE done_at IS NULL AND abandoned IS NULL
                  ORDER BY created_at",
             )?;
-            let rows =
-                stmt.query_map([self.address().to_bytes()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
         let mut resumed = Resumed::default();
-        for (id, optimization) in ids {
+        for (id, maintenance) in ids {
             let key = hex::encode(id);
             match self.advance(&ProposalId::from_bytes(id)).await {
-                Ok(paid) if !optimization => resumed.paid.push(paid),
+                Ok(paid) if !maintenance => resumed.paid.push(paid),
                 Ok(_) => {}
                 Err(Error::Refused { problem, .. }) => {
                     resumed.abandoned.push((key, problem.to_string()));
@@ -2555,23 +2557,11 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Give up the payment `id`, not signed yet, and free its notes: for a
-    /// hub gone for good. A signed payment its hub may have released. The
-    /// notes of a renewal given up are not renewed again.
+    /// hub gone for good. A signed payment its hub may have released.
     pub fn abandon(&self, id: &str) -> Result<(), Error> {
         let id = payment_id(id)?;
-        let renewal: bool = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT EXISTS (SELECT 1 FROM sends WHERE id = ?1 AND renewal = 1)",
-                [id.as_bytes()],
-                |r| r.get(0),
-            )?)
-        })?;
-        let ys = match renewal {
-            true => self.inputs_of(&id)?,
-            false => Vec::new(),
-        };
         if self.give_up(Step::Offer, &id, "abandoned by its owner", &[], &[])? {
-            return self.renewal_refused(&ys);
+            return Ok(());
         }
         Err(Error::Invalid(
             "not a payment under way and unsigned: its hub may have released it".into(),
@@ -2612,10 +2602,10 @@ impl<T: Transport> Wallet<T> {
         };
         let release: Release = serde_json::from_str(&release).map_err(invalid)?;
         let keysets = self.keysets(hub)?;
-        let (signed, notes) = release
+        let (signed, _) = release
             .decode(|id| keysets.iter().find(|k| k.id() == id))
             .map_err(invalid)?;
-        let payment = Payment::new(&url, &signed, &notes, &unlock);
+        let payment = Payment::new(&url, &signed, &unlock);
         Ok(payment.with_note(note.map(|(sealed, _)| sealed)))
     }
 
@@ -2677,7 +2667,7 @@ impl<T: Transport> Wallet<T> {
     }
 }
 
-/// Payments taken, unlinking and checking.
+/// Payments taken and checking.
 impl<T: Transport> Wallet<T> {
     /// Take `payment`: keep the notes it pays this wallet, its unlock
     /// checked to open them. It must be under a keyset of a hub added
@@ -2691,6 +2681,7 @@ impl<T: Transport> Wallet<T> {
             &opened.ours,
             payment.note.as_ref(),
             None,
+            false,
         )
     }
 
@@ -2711,6 +2702,7 @@ impl<T: Transport> Wallet<T> {
             ours,
             note,
             None,
+            false,
         ))
         .transpose()
     }
@@ -2758,13 +2750,7 @@ impl<T: Transport> Wallet<T> {
     /// The notes `payment` pays this wallet, opened, under a keyset of a
     /// hub added here.
     fn open_payment(&self, payment: &Payment) -> Result<Opened, Error> {
-        let id: [u8; 32] = payment
-            .release
-            .keyset
-            .0
-            .as_slice()
-            .try_into()
-            .map_err(invalid)?;
+        let id: [u8; 32] = payment.keyset.0.as_slice().try_into().map_err(invalid)?;
         let known: Option<(Vec<u8>, String)> = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT k.bytes, r.url FROM keysets k
@@ -2778,26 +2764,10 @@ impl<T: Transport> Wallet<T> {
         })?;
         let (keyset, url) = known.ok_or_else(|| Error::UnknownHub(payment.hub.clone()))?;
         let keyset = Keyset::from_bytes(&keyset)?;
-        let (signed, notes, unlock) = payment
+        let (signed, unlock) = payment
             .decode(|id| (id == keyset.id()).then_some(&keyset))
             .map_err(invalid)?;
-        let proposal = signed.proposal();
-        let ours = self
-            .owner
-            .scan_key()
-            .receive(proposal)?
-            .into_iter()
-            .map(|r| {
-                let note = signed.open_granted_output(
-                    &keyset,
-                    &notes,
-                    r.position as usize,
-                    &r.derivation,
-                    &unlock,
-                )?;
-                Ok((r, note))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let ours = self.opened_outputs(&keyset, &signed, &unlock)?;
         Ok(Opened {
             keyset,
             url,
@@ -2809,7 +2779,9 @@ impl<T: Transport> Wallet<T> {
     /// Keep the notes `ours` of `proposal` paid this wallet, with a
     /// receipt: unless they are kept already, under the one-time `owner`
     /// they were paid to, if one. What its payer's sealed `note` says is
-    /// kept either way, if anything.
+    /// kept either way, if anything. `known_to_hub` if their hub knows
+    /// their amounts ([`Wallet::refresh`]).
+    #[allow(clippy::too_many_arguments)]
     fn keep(
         &self,
         keyset: &Keyset,
@@ -2818,6 +2790,7 @@ impl<T: Transport> Wallet<T> {
         ours: &[(licash::address::Received, Note)],
         note: Option<&licash_api::Hex>,
         owner: Option<u32>,
+        known_to_hub: bool,
     ) -> Result<Received, Error> {
         if ours.is_empty() {
             return Err(Error::PaysNothing);
@@ -2825,19 +2798,39 @@ impl<T: Transport> Wallet<T> {
         let (pid, ephemeral) = (proposal.id(), proposal.ephemeral());
         let received_at = now();
         let amount = self.store.write(|tx| {
-            let mut amount = Msat::ZERO;
+            let (mut amount, mut reused) = (Msat::ZERO, false);
             for (r, note) in ours {
-                if insert_note(tx, keyset, note, &pid, &ephemeral, r.branch, r.position)? {
-                    receive_owners::record_note(tx, &note.message().identifier()?.0, owner)?;
-                    // A hub's keyset may say any denominations: their sum
-                    // past what a u64 holds is no payment's.
-                    amount = amount
-                        .checked_add(note.message().denomination())
-                        .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
+                let kept = insert_note(
+                    tx,
+                    keyset,
+                    note,
+                    &pid,
+                    &ephemeral,
+                    r.branch,
+                    r.position,
+                    known_to_hub,
+                );
+                match kept {
+                    // A hub's notes are of any amount: their sum past what
+                    // a u64 holds is no payment's.
+                    Ok(true) => {
+                        receive_owners::record_note(tx, &note.message().to_bytes(), owner)?;
+                        amount = amount
+                            .checked_add(note.amount())
+                            .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
+                    }
+                    Ok(false) => {}
+                    // Not taken: the rest of the payment is.
+                    Err(Error::Reused) => reused = true,
+                    Err(e) => return Err(e),
                 }
             }
             if amount.is_zero() {
-                return Err(Error::AlreadyReceived);
+                return Err(if reused {
+                    Error::Reused
+                } else {
+                    Error::AlreadyReceived
+                });
             }
             tx.execute(
                 "INSERT INTO receipts (id, keyset, amount, received_at) VALUES (?1, ?2, ?3, ?4)
@@ -2868,10 +2861,10 @@ impl<T: Transport> Wallet<T> {
         self.store.read(|c| {
             let of = |column: &str| -> Result<Vec<NoteRecord>, Error> {
                 let mut stmt = c.prepare(&format!(
-                    "SELECT n.y, r.url, n.denom, n.proposal, n.spent_by, n.unlinked,
+                    "SELECT n.id, r.url, n.amount, n.proposal, n.spent_by, n.known_to_hub,
                         n.gone_at IS NOT NULL, n.added_at
                      FROM notes n JOIN keysets k ON k.id = n.keyset JOIN reach r ON r.hub = k.hub
-                     WHERE n.{column} = ?1 ORDER BY n.denom DESC, n.added_at, n.y"
+                     WHERE n.{column} = ?1 ORDER BY n.amount DESC, n.added_at, n.id"
                 ))?;
                 let rows = stmt.query_map([id.as_bytes()], |r| {
                     Ok(NoteRecord {
@@ -2880,11 +2873,7 @@ impl<T: Transport> Wallet<T> {
                         amount: msat(r.get::<_, i64>(2)?),
                         made_by: hex::encode(r.get::<_, Vec<u8>>(3)?),
                         spent_by: r.get::<_, Option<Vec<u8>>>(4)?.map(hex::encode),
-                        unlinked: match r.get::<_, i64>(5)? {
-                            1 => Unlinking::Unlinked,
-                            -1 => Unlinking::StaysLinked,
-                            _ => Unlinking::Linked,
-                        },
+                        known_to_hub: r.get(5)?,
                         gone: r.get(6)?,
                         added_at: r.get(7)?,
                     })
@@ -2899,50 +2888,39 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// What the notes the payment or lock `id` (in hex) spent pay: its
-    /// payee, its hub's fee and what the wallet keeps, each in the notes
-    /// made for it. A lock refunded pays its hub's refund fee and the rest
-    /// back; one not settled yet, what it pays if paid. None for a receipt,
-    /// for anything spending none of the wallet's notes, or once given up.
+    /// payee, its hub's fee and what the wallet keeps. A lock refunded pays
+    /// its hub's refund fee and the rest back; one not settled yet, what it
+    /// pays if paid. None for a receipt, for anything spending none of the
+    /// wallet's notes, or once given up.
     pub fn operation_parts(&self, id: &str) -> Result<Vec<Part>, Error> {
         let id = payment_id(id)?;
         self.store.read(|c| {
             let id = id.as_bytes();
-            // A proposal spends notes of one keyset, which makes its outputs.
-            let keyset: Option<Vec<u8>> = c
-                .query_row(
-                    "SELECT k.bytes FROM notes n JOIN keysets k ON k.id = n.keyset
-                     WHERE n.spent_by = ?1 LIMIT 1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(keyset) = keyset else {
-                return Ok(Vec::new());
-            };
-            let keyset = Keyset::from_bytes(&keyset)?;
             let sum = |column: &str| -> rusqlite::Result<Msat> {
-                let sql = format!("SELECT COALESCE(SUM(denom), 0) FROM notes WHERE {column} = ?1");
+                let sql = format!("SELECT COALESCE(SUM(amount), 0) FROM notes WHERE {column} = ?1");
                 Ok(msat(c.query_row(&sql, [id], |r| r.get::<_, i64>(0))?))
             };
             let spent = sum("spent_by")?;
+            if spent.is_zero() {
+                return Ok(Vec::new());
+            }
             let row = |r: &rusqlite::Row| -> rusqlite::Result<_> {
                 Ok((
                     r.get::<_, Vec<u8>>(0)?,
                     msat(r.get::<_, i64>(1)?),
                     msat(r.get::<_, i64>(2)?),
                     r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
                 ))
             };
             let of = |table: &str| {
                 let sql = match table {
                     "locks" => {
-                        "SELECT l.payee, l.amount, l.fee, s.branch, NULL FROM locks l
+                        "SELECT l.payee, l.amount, l.fee, s.branch FROM locks l
                          LEFT JOIN lock_settlements s ON s.id = l.id
                          WHERE l.id = ?1 AND l.abandoned IS NULL"
                     }
                     _ => {
-                        "SELECT payee, amount, fee, NULL, offer FROM sends
+                        "SELECT payee, amount, fee, NULL FROM sends
                          WHERE id = ?1 AND abandoned IS NULL"
                     }
                 };
@@ -2952,37 +2930,8 @@ impl<T: Transport> Wallet<T> {
                 Some(send) => Some(send),
                 None => of("locks")?,
             };
-            let Some((payee, amount, fee, settled, offer)) = operation else {
+            let Some((payee, amount, fee, settled)) = operation else {
                 return Ok(Vec::new());
-            };
-            // Change may deliberately use more, smaller notes than the
-            // greedy split. Read its exact denominations from the kept
-            // proposal, including before the hub has released them.
-            let change = match offer {
-                Some(offer) => {
-                    let offer: Offer = serde_json::from_str(&offer).map_err(invalid)?;
-                    let proposal = Proposal::from_commitment_bytes(&offer.proposal.0)?;
-                    let mut ours: Vec<_> = self
-                        .owner
-                        .scan_key()
-                        .receive(&proposal)?
-                        .into_iter()
-                        .map(|r| r.derivation.message().denomination())
-                        .collect();
-                    if payee == self.address().to_bytes() {
-                        // A user self-payment has both ordinary payment
-                        // outputs and change to this same address.
-                        for denom in denominations(&keyset, amount)? {
-                            let at = ours.iter().position(|&d| d == denom).ok_or_else(|| {
-                                Error::Invalid("a self-payment is missing an output".into())
-                            })?;
-                            ours.swap_remove(at);
-                        }
-                    }
-                    ours.sort_unstable_by(|a, b| b.cmp(a));
-                    Some(ours)
-                }
-                None => None,
             };
             let shares = match settled.as_deref() {
                 // The refund branch: what came back is known, the rest the fee.
@@ -3002,14 +2951,7 @@ impl<T: Transport> Wallet<T> {
             Ok(shares
                 .into_iter()
                 .filter(|(_, amount)| !amount.is_zero())
-                .map(|(to, amount)| Part {
-                    notes: match (&to, &change) {
-                        (PartTo::Kept, Some(change)) => change.clone(),
-                        _ => coins::split(amount, keyset.denominations()).unwrap_or_default(),
-                    },
-                    to,
-                    amount,
-                })
+                .map(|(to, amount)| Part { to, amount })
                 .collect())
         })
     }
@@ -3034,180 +2976,15 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// Unlink the notes held linked to their issuance, so that their hub
-    /// cannot tell which payment one came from when it is spent. A note its
-    /// hub refuses to unlink stays linked, but one it no longer unlinks
-    /// since it restarted is renewed: paid to the wallet itself, for notes
-    /// unlinked then, if the hub's fee on it is within the wallet's limit
-    /// ([`Wallet::set_renew_limit`]). Once only: a renewal's notes stay
-    /// linked if their hub restarted meanwhile. The notes of one payment
-    /// are renewed together, apart from others', so that a renewal tells
-    /// their hub nothing it did not know.
-    ///
-    /// The number of notes unlinked. On an error at a hub, its other notes
-    /// are asked again next time, the other hubs' still now: the first
-    /// error then.
-    pub async fn unlink(&self) -> Result<usize, Error> {
-        let hubs: Vec<(i64, String)> = self.store.read(|c| {
-            let mut stmt = c.prepare(
-                "SELECT k.hub, r.url FROM notes n
-                 JOIN keysets k ON k.id = n.keyset JOIN reach r ON r.hub = k.hub
-                 WHERE n.spent_by IS NULL AND n.gone_at IS NULL
-                    AND (n.unlinked = 0 OR n.stays_linked = ?1)
-                 UNION
-                 SELECT s.hub, r.url FROM sends s JOIN reach r ON r.hub = s.hub
-                 WHERE s.renewal = 1 AND s.done_at IS NULL AND s.abandoned IS NULL
-                 ORDER BY 2",
-            )?;
-            let rows =
-                stmt.query_map([code_name(Code::Expired)], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })?;
-        let mut unlinked = 0;
-        let mut failed = None;
-        for (hub, url) in hubs {
-            // Apart from what else the wallet asks of the hub: only once
-            // there is something to unlink.
-            match in_lane(Lane::Fresh, self.unlink_at(hub, &url)).await {
-                Ok(n) => unlinked += n,
-                Err(e) => {
-                    tracing::info!(%url, %e, "notes stay linked for now");
-                    failed.get_or_insert(e);
-                }
-            }
-        }
-        failed.map_or(Ok(unlinked), Err)
-    }
-
-    /// [`Wallet::unlink`] at the hub `hub`, reached at `url`. At a hub
-    /// frozen ([`Wallet::export_hub`]), only the unlinks and
-    /// renewals under way are finished: of notes the export left out.
-    async fn unlink_at(&self, hub: i64, url: &str) -> Result<usize, Error> {
-        let mut unlinked = self.unlink_linked(hub, url).await?;
-        if self.renew(hub, url).await? {
-            unlinked += self.unlink_linked(hub, url).await?;
-        }
-        Ok(unlinked)
-    }
-
-    /// Unlink the linked notes held at the hub `hub`, reached at `url`:
-    /// those asked before first, to ask the same again.
-    async fn unlink_linked(&self, hub: i64, url: &str) -> Result<usize, Error> {
-        let todo: Vec<[u8; 33]> = self.store.read(|c| {
-            let thawed = exports::thawed_sql(c, "k.hub")?;
-            let mut stmt = c.prepare(&format!(
-                "SELECT n.y FROM notes n JOIN keysets k ON k.id = n.keyset
-                 WHERE k.hub = ?1 AND n.unlinked = 0 AND n.spent_by IS NULL
-                    AND n.gone_at IS NULL AND (n.session IS NOT NULL OR {thawed})
-                 ORDER BY n.session IS NULL, n.added_at"
-            ))?;
-            let rows = stmt.query_map([hub], |r| r.get(0))?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })?;
-        let mut todo = todo.into_iter();
-        // The first alone: a hub not answering is asked nothing more.
-        let Some(first) = todo.next() else {
-            return Ok(0);
-        };
-        let first = self.unlink_one(url, &first).await?;
-        let rest = each_at_most(UNLINKING_AT_ONCE, todo, |y| async move {
-            self.unlink_one(url, &y).await
-        });
-        let unlinked = rest.await?.into_iter().filter(|&unlinked| unlinked).count();
-        Ok(usize::from(first) + unlinked)
-    }
-
-    async fn unlink_one(&self, url: &str, y: &[u8; 33]) -> Result<bool, Error> {
-        let row: Option<(Vec<u8>, Option<String>)> = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT k.bytes, n.session FROM notes n JOIN keysets k ON k.id = n.keyset
-                 WHERE n.y = ?1 AND n.unlinked = 0 AND n.spent_by IS NULL AND n.gone_at IS NULL",
-                [y],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
-        })?;
-        let Some((keyset, session)) = row else {
-            return Ok(false);
-        };
-        let keyset = Keyset::from_bytes(&keyset)?;
-        let session: Session = match session {
-            Some(session) => serde_json::from_str(&session).map_err(invalid)?,
-            None => {
-                let held = self.store.read(|c| held(c, &keyset, y))?;
-                let session = Session::start(&keyset, &held.note, &self.derivation(&held)?)?;
-                let text = serde_json::to_string(&session).map_err(invalid)?;
-                let started = self.store.write(|tx| {
-                    exports::frozen(tx, y)?;
-                    Ok(tx.execute(
-                        "UPDATE notes SET session = ?2
-                         WHERE y = ?1 AND session IS NULL AND unlinked = 0 AND spent_by IS NULL",
-                        params![y, text],
-                    )? == 1)
-                })?;
-                if !started {
-                    return Ok(false);
-                }
-                session
-            }
-        };
-        let answer = match self
-            .post::<Unlinked>(url, licash_api::UNLINK, &Unlink::new(session.request()))
-            .await
-        {
-            Ok(answer) => answer.decode().map_err(|p| unavailable(url, p))?,
-            // It answers the same request the same: it will never unlink it.
-            Err(Error::Refused { problem, .. }) => {
-                tracing::info!(%url, %problem, "a note stays linked");
-                self.stay_linked(y, Some(problem.code))?;
-                return Ok(false);
-            }
-            Err(e) => return Err(e),
-        };
-        let note = match session.finish(&keyset, &answer) {
-            Ok(note) if note.message().identifier()?.0 == *y => note,
-            _ => {
-                tracing::warn!(%url, "its unlink answer does not open: a note stays linked");
-                self.stay_linked(y, None)?;
-                return Ok(false);
-            }
-        };
-        // A recovery may have taken the note while the hub answered: it
-        // claims the proof it was issued with, and keeps the session, so
-        // that a note given back asks the hub the same again, which
-        // replays its answer.
-        let finished = self.store.write(|tx| {
-            Ok(tx.execute(
-                "UPDATE notes SET note = ?2, unlinked = 1, session = NULL, unlinked_at = ?3
-                 WHERE y = ?1 AND spent_by IS NULL",
-                params![y, note.to_bytes(), now()],
-            )? == 1)
-        })?;
-        Ok(finished)
-    }
-
-    /// Keep the note `y` linked for good: for the refusal `code`, if its
-    /// hub refused to unlink it. A note a recovery took is left alone,
-    /// session and all.
-    fn stay_linked(&self, y: &[u8; 33], code: Option<Code>) -> Result<(), Error> {
-        let why = code.map(code_name);
-        self.store.write(|tx| {
-            tx.execute(
-                "UPDATE notes SET unlinked = -1, session = NULL, stays_linked = ?2
-                 WHERE y = ?1 AND unlinked = 0 AND spent_by IS NULL",
-                params![y, why],
-            )?;
-            Ok(())
-        })
-    }
-
-    /// The offer of `proposal`, spending the wallet's `notes`, signed by
-    /// each note's hold key: its owner's, which no one else knowing the
-    /// notes, their payer say, can have its hub refuse ([`licash::offer`]).
+    /// The offer of `proposal`, spending the wallet's `notes`, with its
+    /// `witness`, signed by each note's hold key: its owner's, which no one
+    /// else knowing the notes, their payer say, can have its hub refuse
+    /// ([`licash::offer`]).
     fn offer_of(
         &self,
         keyset: &Keyset,
         proposal: &Proposal,
+        witness: &SpendWitness,
         notes: &[Note],
     ) -> Result<Offer, Error> {
         let id = proposal.id();
@@ -3215,29 +2992,26 @@ impl<T: Transport> Wallet<T> {
             notes
                 .iter()
                 .map(|note| {
-                    let held = held(c, keyset, &note.message().identifier()?.0)?;
+                    let held = held(c, keyset, &note.message().to_bytes())?;
                     let key = self.hold_key_of(&held)?;
                     Ok(licash::offer::sign(&id, note.message(), &key)?)
                 })
                 .collect::<Result<Vec<_>, Error>>()
         })?;
-        Ok(Offer::held(proposal, notes, &holds))
+        Ok(Offer::held(proposal, witness, &holds))
     }
 
-    /// `proposal`, spending the wallet's `notes`, signed by their owner.
+    /// `proposal`, spending the wallet's notes, signed by their owner.
     fn sign_as_owner(
         &self,
         keyset: &Keyset,
         proposal: Proposal,
-        notes: &[Note],
         authorization: Authorization,
     ) -> Result<SignedProposal, Error> {
         let owners = self.store.read(|c| {
-            notes
-                .iter()
-                .map(|note| {
-                    let y = note.message().identifier()?.0;
-                    let held = held(c, keyset, &y)?;
+            (proposal.inputs().iter())
+                .map(|message| {
+                    let held = held(c, keyset, &message.to_bytes())?;
                     Ok(self
                         .derivation(&held)?
                         .ownership()
@@ -3248,7 +3022,6 @@ impl<T: Transport> Wallet<T> {
         Ok(SignedProposal::sign(
             keyset,
             proposal,
-            notes,
             authorization,
             &owners,
         )?)
@@ -3258,7 +3031,7 @@ impl<T: Transport> Wallet<T> {
     fn derivation(&self, held: &Held) -> Result<Derivation, Error> {
         Ok(self.owner_keys(held.owner)?.scan_key().derive(
             &held.ephemeral,
-            held.note.message().denomination(),
+            held.note.amount(),
             held.branch,
             held.position as usize,
         )?)
@@ -3270,6 +3043,106 @@ impl<T: Transport> Wallet<T> {
             .derivation(held)?
             .hold_key(self.owner_keys(held.owner)?.hold_root())?)
     }
+
+    /// The outputs of `proposal`, in both branches, that pay this wallet
+    /// an amount: as its scan key recognizes them
+    /// ([`licash::address::ScanKey::receive`]), or, of a lock of its hub's
+    /// own notes, whose outputs mask no amount, derived at the `public`
+    /// amounts the request that locked them named, by position, and kept
+    /// if their commitment is the output's.
+    fn received(
+        &self,
+        keyset: &Keyset,
+        proposal: &Proposal,
+        public: Option<&[Msat]>,
+        owner: Option<u32>,
+    ) -> Result<Vec<licash::address::Received>, Error> {
+        let keys = self.owner_keys(owner)?;
+        let scan = keys.scan_key();
+        let mut received = match public {
+            None => scan.receive(keyset, proposal)?,
+            Some(amounts) => {
+                let mut received = Vec::new();
+                for (position, output) in proposal.outputs().iter().enumerate() {
+                    let Some(amount) = amounts.get(position) else {
+                        continue;
+                    };
+                    let derivation =
+                        scan.derive(&proposal.ephemeral(), *amount, Branch::Pay, position);
+                    if let Ok(derivation) = derivation {
+                        if derivation.commitment(keyset) == output.commitment() {
+                            received.push(licash::address::Received {
+                                branch: Branch::Pay,
+                                position: position as u32,
+                                derivation,
+                            });
+                        }
+                    }
+                }
+                received
+            }
+        };
+        received.retain(|r| !r.derivation.amount().is_zero());
+        Ok(received)
+    }
+
+    /// The notes the payment `id` takes: those it holds, and, of a send,
+    /// those its offer spends that a recovery took from it.
+    pub(crate) fn inputs_of(&self, id: &ProposalId) -> Result<Vec<[u8; 64]>, Error> {
+        self.store.read(|c| {
+            let mut stmt = c.prepare("SELECT id FROM notes WHERE spent_by = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([id.as_bytes()], |r| r.get(0))?;
+            let mut ids: Vec<[u8; 64]> = rows.collect::<Result<_, _>>()?;
+            let offer: Option<String> = c
+                .query_row(
+                    "SELECT offer FROM sends WHERE id = ?1",
+                    [id.as_bytes()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(offer) = offer {
+                ids.extend(claims::send_inputs(&offer)?);
+                ids.sort_unstable();
+                ids.dedup();
+            }
+            Ok(ids)
+        })
+    }
+
+    /// The outputs of the granted `signed` that pay this wallet, opened
+    /// with its `unlock` into notes: those of an amount, and no other.
+    fn opened_outputs(
+        &self,
+        keyset: &Keyset,
+        signed: &SignedProposal,
+        unlock: &Unlock,
+    ) -> Result<Vec<(licash::address::Received, Note)>, Error> {
+        self.received(keyset, signed.proposal(), None, None)?
+            .into_iter()
+            .map(|r| {
+                let note = signed.open_granted_output(
+                    keyset,
+                    r.position as usize,
+                    &r.derivation,
+                    unlock,
+                )?;
+                Ok((r, note))
+            })
+            .collect()
+    }
+}
+
+/// What a payment is, as the wallet records it with its proposal.
+struct Sending<'a> {
+    payee: Address,
+    amount: Msat,
+    /// Asked to be kept by its hub, then mailed ([`delivery`]).
+    delivered: Option<Option<[u8; 32]>>,
+    key: Option<[u8; 32]>,
+    note: Option<&'a PaymentNote>,
+    /// A payment of the wallet's notes to itself ([`Wallet::refresh`],
+    /// [`Wallet::reshape`]): none made.
+    maintenance: bool,
 }
 
 /// What spends a note: the kind of the id its `spent_by` holds.
@@ -3291,34 +3164,21 @@ impl Spender {
     }
 }
 
-/// Take the notes `ys` for payment `id`, which `by` says what is: none
+/// Take the notes `ids` for payment `id`, which `by` says what is: none
 /// taken if another payment took one meanwhile.
-fn take(tx: &Transaction<'_>, id: &ProposalId, by: Spender, ys: &[[u8; 33]]) -> Result<(), Error> {
-    for y in ys {
-        exports::frozen(tx, y)?;
+fn take(tx: &Transaction<'_>, id: &ProposalId, by: Spender, ids: &[[u8; 64]]) -> Result<(), Error> {
+    for note in ids {
+        exports::frozen(tx, note)?;
         let taken = tx.execute(
             "UPDATE notes SET spent_by = ?1, spent_kind = ?3
-             WHERE y = ?2 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
-            params![id.as_bytes(), y, by.name()],
+             WHERE id = ?2 AND spent_by IS NULL AND gone_at IS NULL",
+            params![id.as_bytes(), note, by.name()],
         )?;
         if taken != 1 {
             return Err(Error::NoteTaken);
         }
     }
     Ok(())
-}
-
-/// The outputs of a lock's pay branch paying `amount` to `to`, under
-/// `keyset`, derived from `ephemeral`, as a wallet paying `to` makes them:
-/// the same for the same `ephemeral`, so that whoever kept it can tell them
-/// again.
-pub fn pay_outputs(
-    keyset: &Keyset,
-    ephemeral: &Ephemeral,
-    to: &Address,
-    amount: Msat,
-) -> Result<Vec<Output>, Error> {
-    outputs(keyset, ephemeral, Branch::Pay, &[(to, amount)])
 }
 
 /// [`Wallet::keeping_fee`] of the wallet that `skipped` keeping or not.
@@ -3329,75 +3189,98 @@ fn keeping_of(info: &Info, skipped: bool) -> Msat {
     }
 }
 
-/// How many notes [`outputs`] makes of `value` under `keyset`: what a fee
-/// on the notes made counts.
-fn made(keyset: &Keyset, value: Msat) -> usize {
-    coins::split(value, keyset.denominations()).map_or(0, |notes| notes.len())
+/// The outputs of one branch of a spend, and their openings, in the order
+/// of the outputs.
+struct Made {
+    outputs: Vec<Output>,
+    openings: Vec<Opening>,
 }
 
-/// The outputs of `branch` paying each of `parts` its value, under
-/// `keyset`, derived from `ephemeral`: largest first, and equal ones in
-/// random order, so that their order tells no one whose they are.
+/// The outputs of `branch` paying each of `parts` its amount, under
+/// `keyset`, derived from `ephemeral`: in random order, so that their
+/// order tells no one whose they are.
 fn outputs(
     keyset: &Keyset,
     ephemeral: &Ephemeral,
     branch: Branch,
-    parts: &[(&Address, Msat)],
-) -> Result<Vec<Output>, Error> {
-    let parts = parts
-        .iter()
-        .map(|&(to, value)| Ok((to, denominations(keyset, value)?)))
-        .collect::<Result<Vec<_>, Error>>()?;
-    denominated_outputs(ephemeral, branch, &parts)
-}
-
-/// The minimum-note representation of `value`, or why it cannot be made.
-fn denominations(keyset: &Keyset, value: Msat) -> Result<Vec<Msat>, Error> {
-    coins::split(value, keyset.denominations())
-        .ok_or_else(|| Error::Invalid(format!("the keyset cannot make {value}")))
-}
-
-/// Construct exactly the planned denominations, retaining the common
-/// largest-first and randomized equal-denomination ordering.
-fn denominated_outputs(
-    ephemeral: &Ephemeral,
-    branch: Branch,
-    parts: &[(&Address, Vec<Msat>)],
-) -> Result<Vec<Output>, Error> {
-    let mut outputs = Vec::new();
-    for (to, denoms) in parts {
-        outputs.extend(denoms.iter().map(|&denom| (OsRng.next_u64(), denom, *to)));
+    parts: &[(Address, Msat)],
+) -> Result<Made, Error> {
+    let mut order: Vec<&(Address, Msat)> = parts.iter().collect();
+    for last in (1..order.len()).rev() {
+        order.swap(last, (OsRng.next_u64() % (last as u64 + 1)) as usize);
     }
-    outputs.sort_by_key(|&(order, denom, _)| (Reverse(denom), order));
-    Ok(outputs
-        .iter()
-        .enumerate()
-        .map(|(position, &(_, denom, to))| {
-            Output::from_derivation(&ephemeral.derive(to, denom, branch, position)?)
-        })
-        .collect::<Result<Vec<_>, _>>()?)
+    let (mut outputs, mut openings) = (Vec::new(), Vec::new());
+    for (position, (to, amount)) in order.into_iter().enumerate() {
+        let derivation = ephemeral.derive(to, *amount, branch, position)?;
+        outputs.push(Output::from_derivation(keyset, &derivation)?);
+        openings.push(derivation.opening().clone());
+    }
+    Ok(Made { outputs, openings })
 }
 
-fn held(c: &Connection, keyset: &Keyset, y: &[u8]) -> Result<Held, Error> {
-    let (note, ephemeral, branch, position): (Vec<u8>, [u8; 33], i64, u32) = c.query_row(
-        "SELECT note, ephemeral, branch, position FROM notes WHERE y = ?1 AND keyset = ?2",
-        params![y, keyset.id()],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+/// The witness of `proposal`, which spends `inputs`, paying the outputs
+/// opened by `openings`: the payment's branch's, then the refund's.
+fn prove(
+    keyset: &Keyset,
+    proposal: &Proposal,
+    inputs: &[Note],
+    openings: &[Opening],
+) -> Result<SpendWitness, Error> {
+    let shown = inputs
+        .iter()
+        .map(Note::to_value)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SpendWitness::prove(keyset, proposal, &shown, openings)?)
+}
+
+/// A note the wallet holds, as [`Held`], of `keyset`.
+fn held(c: &Connection, keyset: &Keyset, id: &[u8]) -> Result<Held, Error> {
+    let (amount, blinding, issuance, ephemeral, branch, position): (
+        i64,
+        [u8; 32],
+        Vec<u8>,
+        [u8; 33],
+        i64,
+        u32,
+    ) = c.query_row(
+        "SELECT amount, blinding, issuance, ephemeral, branch, position
+         FROM notes WHERE id = ?1 AND keyset = ?2",
+        params![id, keyset.id()],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
     )?;
     Ok(Held {
-        note: Note::from_bytes(keyset, &note)?,
+        note: Note::from_compact_bytes(
+            keyset,
+            &Message::from_bytes(id)?,
+            msat(amount),
+            &ScalarBytes(blinding),
+            &issuance,
+        )?,
         ephemeral: Point(ephemeral),
         branch: match branch {
             0 => Branch::Pay,
             _ => Branch::Refund,
         },
         position,
-        owner: receive_owners::note_owner(c, y)?,
+        owner: receive_owners::note_owner(c, id)?,
     })
 }
 
 /// Keep `note`, made at `position` of `branch` of proposal `proposal`
-/// with ephemeral key `ephemeral`. False if it is kept already.
+/// with ephemeral key `ephemeral`, as one `known_to_hub` if its hub knows
+/// its amount. False if it is kept already by that proposal;
+/// [`Error::Reused`], and nothing kept, if the wallet held its identity
+/// before, spent or not, from another.
+#[allow(clippy::too_many_arguments)]
 fn insert_note(
     tx: &Transaction<'_>,
     keyset: &Keyset,
@@ -3406,27 +3289,41 @@ fn insert_note(
     ephemeral: &Point,
     branch: Branch,
     position: u32,
+    known_to_hub: bool,
 ) -> Result<bool, Error> {
     let branch = match branch {
         Branch::Pay => 0,
         Branch::Refund => 1,
     };
+    let id = note.message().to_bytes();
     let inserted = tx.execute(
-        "INSERT INTO notes (y, keyset, denom, note, proposal, ephemeral, branch, position, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT DO NOTHING",
+        "INSERT INTO notes (id, keyset, amount, blinding, issuance, proposal, ephemeral, branch,
+            position, known_to_hub, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT DO NOTHING",
         params![
-            note.message().identifier()?.0,
+            id,
             keyset.id(),
-            sql(note.message().denomination())?,
-            note.to_bytes(),
+            sql(note.amount())?,
+            note.blinding().0,
+            note.to_compact_bytes(),
             proposal.as_bytes(),
             ephemeral.0,
             branch,
             position,
+            known_to_hub,
             now()
         ],
     )?;
-    Ok(inserted == 1)
+    if inserted == 1 {
+        return Ok(true);
+    }
+    let by: Vec<u8> = tx.query_row("SELECT proposal FROM notes WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    match by == proposal.as_bytes() {
+        true => Ok(false),
+        false => Err(Error::Reused),
+    }
 }
 
 fn payment_id(id: &str) -> Result<ProposalId, Error> {

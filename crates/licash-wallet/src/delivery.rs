@@ -680,7 +680,7 @@ impl<T: Transport> Wallet<T> {
                             let mut done = refreshed.lock().await;
                             if !*done {
                                 *done = true;
-                                self.refresh(url).await?;
+                                self.refresh_info(url).await?;
                             }
                             drop(done);
                             self.open_payment(&payment)
@@ -704,7 +704,15 @@ impl<T: Transport> Wallet<T> {
                     }
                     let proposal = opened.signed.proposal();
                     let (keyset, at, ours) = (&opened.keyset, opened.url.clone(), &opened.ours);
-                    match self.keep(keyset, at, proposal, ours, payment.note.as_ref(), None) {
+                    match self.keep(
+                        keyset,
+                        at,
+                        proposal,
+                        ours,
+                        payment.note.as_ref(),
+                        None,
+                        false,
+                    ) {
                         Ok(taken) => received.push(taken),
                         Err(Error::AlreadyReceived) => {}
                         Err(e @ Error::Storage(_)) => return Err(e),

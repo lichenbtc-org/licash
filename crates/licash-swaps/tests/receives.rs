@@ -1192,11 +1192,11 @@ async fn a_provider_is_asked_to_pay_a_one_time_address_asked_again_as_it_was() {
     assert_eq!(seen(&third), one_time_address(0x66, 2));
 }
 
-/// Notes paid to a one-time owner are the wallet's as any: spent, unlinked,
+/// Notes paid to a one-time owner are the wallet's as any: spent, refreshed,
 /// exported to a wallet of its owner's with the hold keys of their owner,
 /// and claimed in a dispute among the notes of its main address.
 #[tokio::test]
-async fn notes_paid_to_one_time_owners_are_spent_unlinked_exported_and_claimed() {
+async fn notes_paid_to_one_time_owners_are_spent_refreshed_exported_and_claimed() {
     use licash::crypto::x_only_pub;
     use licash_wallet::ClaimSlot;
     const ID: [u8; 32] = [7; 32];
@@ -1224,10 +1224,13 @@ async fn notes_paid_to_one_time_owners_are_spent_unlinked_exported_and_claimed()
     let available =
         |w: &Wallet<Client>| -> Msat { w.balance().unwrap().iter().map(|b| b.available).sum() };
 
-    // Unlinked, exported and claimed.
+    // Refreshed, exported and claimed.
     let wallet = funded(0x68, [100, 50]).await;
     assert_eq!(available(&wallet), Msat::sats(170));
-    assert!(wallet.unlink().await.unwrap() > 0);
+    assert!(wallet.refresh().await.unwrap() > 0);
+    // A refresh is a payment to itself: it pays its hub's flat fee.
+    let refreshed = available(&wallet);
+    assert!(refreshed < Msat::sats(170) && refreshed > Msat::sats(160));
     let info: licash_api::bridge::Info = serde_json::from_value(serde_json::json!({
         "network": "regtest", "hub": A, "nostr": hex::encode(SOURCE), "relays": [],
         "open": false, "receive_fee": { "base_msat": 1000, "ppm": 0 },
@@ -1236,9 +1239,9 @@ async fn notes_paid_to_one_time_owners_are_spent_unlinked_exported_and_claimed()
     let mut to = [0; 32];
     hex::decode_to_slice(eco.payee.bridge_key(&info).unwrap(), &mut to).unwrap();
     let sealed = wallet.export_notes(&SOURCE, &to).unwrap();
-    assert_eq!(sealed.amount, Msat::sats(170));
+    assert_eq!(sealed.amount, refreshed);
     let imported = eco.payee.import_notes(&sealed.sealed).unwrap();
-    assert_eq!(imported.amount, Msat::sats(170));
+    assert_eq!(imported.amount, refreshed);
     let theirs = eco.payee.claim_imported(&ID, &keyset, 1_000, 32).unwrap();
     assert_eq!(theirs.len() as u64, sealed.notes as u64);
     assert!(hold_of(&eco.payee.hold_keys(&theirs).unwrap()));

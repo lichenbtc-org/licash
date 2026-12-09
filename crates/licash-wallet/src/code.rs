@@ -547,7 +547,6 @@ pub(crate) struct CodeKeys {
     pub(crate) silent: licash_onchain::silent::Keys,
     pub(crate) mailbox: SecretKey,
     pub(crate) contract: [u8; 32],
-    pub(crate) shaping: [u8; 32],
     /// What the secrets of the deposits asked derive from, with their hub
     /// and number ([`crate::deposits`]).
     pub(crate) deposit: [u8; 32],
@@ -586,7 +585,6 @@ impl CodeKeys {
         let mailbox = SecretKey::from_slice(&mailbox)
             .map_err(|_| Error::Setup("no mailbox key from this seed".into()))?;
         let contract = tagged_hash("licash/contract/seed", &[seed]);
-        let shaping = tagged_hash("licash/shaping/key", &[seed]);
         let deposit = tagged_hash("licash/deposit/seed", &[seed]);
         let codes = tagged_hash("licash/codes/seed", &[seed]);
         let bridges = tagged_hash("licash/bridges/seed", &[seed]);
@@ -595,7 +593,6 @@ impl CodeKeys {
             silent,
             mailbox,
             contract,
-            shaping,
             deposit,
             codes,
             bridges,
@@ -888,7 +885,7 @@ impl<T: Transport> Wallet<T> {
                 continue;
             };
             let (hub, info) = self.hub(url)?;
-            match self.select(hub, amount, &self.code_spending(&info)) {
+            match self.select(hub, amount, 1, &self.code_spending(&info)) {
                 Ok(_) => return Ok(Some(url.clone())),
                 Err(Error::Insufficient { .. }) => {}
                 Err(e) => return Err(e),

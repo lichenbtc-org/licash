@@ -7,7 +7,7 @@ mod net;
 use std::{path::PathBuf, sync::Arc};
 
 use licash::spend::ChainProfile;
-use licash_api::{Code, Fee, INQUIRE, UNLINK};
+use licash_api::{SpendFee, INQUIRE};
 use licash_wallet::{BearerNote, BearerQuote, BearerState, Error, Msat, Wallet};
 use net::{Fault, Link, Net, HUB};
 
@@ -31,22 +31,21 @@ fn wallet(net: &Arc<Net>, dir: &tempfile::TempDir, name: &str, seed: u8) -> Wall
 /// Alice, holding 100 at a hub taking 1 sat on a spend, and Bob, who
 /// trusts it and holds nothing.
 async fn pair() -> Pair {
-    let fee = Fee {
+    let fee = SpendFee {
         base: Msat::sats(1),
-        ppm: 0,
     };
     pair_at(fee, 0, 100).await
 }
 
 /// [`pair`], the hub charging `fee`, and `per_note` msat on each note it
 /// makes for others, Alice holding `held` sat.
-async fn pair_at(fee: Fee, per_note: u64, held: u64) -> Pair {
+async fn pair_at(fee: SpendFee, per_note: u64, held: u64) -> Pair {
     pair_keeping(fee, per_note, 0, held).await
 }
 
 /// [`pair_at`], the hub asking `min_fee` msat to keep a payment for its
 /// payee in an inbox (none if zero).
-async fn pair_keeping(fee: Fee, per_note: u64, min_fee: u64, held: u64) -> Pair {
+async fn pair_keeping(fee: SpendFee, per_note: u64, min_fee: u64, held: u64) -> Pair {
     let net = Net::new();
     net.start_per_note(HUB, fee, per_note);
     if min_fee > 0 {
@@ -392,83 +391,16 @@ async fn nothing_is_refused_but_zero_and_a_note_in_limbo_stays_so() {
     assert_eq!(held(&alice), Msat::sats(100 - 64 - 1));
 }
 
-#[tokio::test]
-async fn the_notes_of_a_bearer_note_carry_unlinked_evidence() {
-    let Pair { alice, .. } = pair().await;
-    let made = alice.make_bearer(HUB, Msat::sats(37)).await.unwrap();
-    let note = text_of(&made);
-    let entries: Vec<_> = note.groups().iter().flat_map(|g| &g.entries).collect();
-    assert!(entries.len() > 1);
-    // A signature (33 bytes), then the evidence's tag: 0 unlinked.
-    assert!(entries.iter().all(|e| e.tail[33] == 0), "linked evidence");
-}
-
-#[tokio::test]
-async fn notes_too_large_to_write_are_swept_back_and_the_row_ends_failed() {
-    let Pair { net, alice, .. } = pair().await;
-    alice
-        .receive(&net.pay(HUB, &alice.address(), 2000))
-        .unwrap();
-    let before = held(&alice);
-    // A hub refusing to unlink leaves the notes linked, their evidence
-    // large: some two dozen of them do not fit a bearer note.
-    for _ in 0..64 {
-        net.fail(UNLINK, Fault::Refused(Code::Expired));
-    }
-    let refused = alice.make_bearer(HUB, Msat::sats(1500)).await;
-    let Err(Error::Invalid(why)) = refused else {
-        panic!("{refused:?}")
-    };
-    assert!(why.contains("taken back"), "{why}");
-    let rows = alice.bearers().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].state, BearerState::Failed);
-    assert!(rows[0].text.is_none() && rows[0].settled_at.is_some());
-    assert!(rows[0].reason.as_deref().unwrap().contains("taken back"));
-    // Its payment and the sweep that took it back are both hers.
-    let (paid, swept) = (
-        rows[0].paid.clone().unwrap(),
-        rows[0].swept.clone().unwrap(),
-    );
-    assert!(alice.sends().unwrap().iter().any(|s| s.id == paid));
-    assert!(alice.receipts().unwrap().iter().any(|r| r.id == swept));
-    // Back, less the hub's fees to make it and to take it back.
-    let back = held(&alice);
-    assert!(back < before && before - back <= Msat::sats(4), "{back}");
-    assert!(back > before - Msat::sats(1500));
-    // Left alone: nothing more is paid, and nothing is reclaimed again.
-    let resumed = alice.resume_bearers().await.unwrap();
-    assert!(resumed.moved.is_empty() && resumed.failed.is_empty());
-    assert_eq!(held(&alice), back);
-    assert_eq!(alice.bearers().unwrap(), rows);
-}
-
-#[tokio::test]
-async fn a_hub_not_answering_while_opening_leaves_the_row_making_not_taken_back() {
-    let Pair { net, alice, .. } = pair().await;
-    net.fail(UNLINK, Fault::Lost);
-    assert!(alice.make_bearer(HUB, Msat::sats(20)).await.is_err());
-    assert_eq!(alice.bearers().unwrap()[0].state, BearerState::Making);
-    let resumed = alice.resume_bearers().await.unwrap();
-    assert_eq!(resumed.moved[0].state, BearerState::Pending);
-    assert!(resumed.moved[0].text.is_some());
-}
-
 /// Whatever the hub charges and the amount, the fee previewed is exactly
 /// what taking the note, or recovering it, charges: its amount less what
 /// reaches the wallet. A hub charging by note made the old bound, which
 /// counted change that sweeping never makes, several sat too high.
 #[tokio::test]
 async fn the_fee_previewed_is_what_taking_or_recovering_charges() {
-    let sat = |base: u64, ppm: u64| Fee {
+    let sat = |base: u64| SpendFee {
         base: Msat::from_msat(base),
-        ppm,
     };
-    let hubs = [
-        (sat(1_000, 0), 0),
-        (sat(500, 20_000), 0),
-        (sat(0, 10_000), 100),
-    ];
+    let hubs = [(sat(1_000), 0), (sat(500), 0), (sat(0), 100)];
     for (fee, per_note) in hubs {
         let Pair { alice, bob, .. } = pair_at(fee, per_note, 2_400).await;
         for sats in [4, 22, 1_000] {
@@ -505,10 +437,7 @@ async fn the_fee_previewed_is_what_taking_or_recovering_charges() {
 /// floor is made and taken all the same.
 #[tokio::test]
 async fn taking_a_note_pays_no_inbox_floor_and_a_note_under_it_can_be_made() {
-    let fee = Fee {
-        base: Msat::ZERO,
-        ppm: 1,
-    };
+    let fee = SpendFee { base: Msat::ZERO };
     let floor = Msat::sats(2);
     let Pair { alice, bob, .. } = pair_keeping(fee, 100, 2_000, 1_000).await;
     for sats in [4, 21, 100] {
@@ -533,15 +462,10 @@ async fn taking_a_note_pays_no_inbox_floor_and_a_note_under_it_can_be_made() {
 /// many notes included, and what it says of taking is what taking charges.
 #[tokio::test]
 async fn the_quote_is_what_making_charges_and_what_taking_costs() {
-    let sat = |base: u64, ppm: u64| Fee {
+    let sat = |base: u64| SpendFee {
         base: Msat::from_msat(base),
-        ppm,
     };
-    let hubs = [
-        (sat(1_000, 0), 0),
-        (sat(500, 20_000), 100),
-        (sat(0, 10_000), 100),
-    ];
+    let hubs = [(sat(1_000), 0), (sat(500), 100), (sat(0), 100)];
     for (fee, per_note) in hubs {
         let Pair { alice, bob, .. } = pair_at(fee, per_note, 2_400).await;
         for sats in [4, 21, 1_000] {
@@ -567,9 +491,8 @@ async fn the_quote_is_what_making_charges_and_what_taking_costs() {
 /// fee says so in its quote and is made all the same.
 #[tokio::test]
 async fn no_amount_is_too_small_to_make_and_the_quote_says_what_taking_costs() {
-    let fee = Fee {
+    let fee = SpendFee {
         base: Msat::sats(1),
-        ppm: 0,
     };
     let Pair { alice, bob, .. } = pair_at(fee, 100, 100).await;
     for sats in [1, 4] {

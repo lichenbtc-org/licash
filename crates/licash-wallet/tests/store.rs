@@ -6,7 +6,7 @@ mod net;
 use licash_wallet::Msat;
 
 use licash::spend::{lock_hash, ChainProfile};
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_store::Kind;
 use licash_wallet::Wallet;
 use net::{Link, Net, HUB};
@@ -34,7 +34,7 @@ fn a_wallet_file_says_what_it_is_and_is_whole() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let broken: Option<String> = db
         .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
         .ok()
@@ -59,13 +59,13 @@ fn a_file_of_an_earlier_layout_is_refused_and_left_as_it_is() {
     assert_eq!(std::fs::read(path(&dir)).unwrap(), before);
 }
 
-/// A wallet of the version before (schema 6) holds its amounts in whole
-/// satoshis and notes of the note format v5; the one before that (schema
-/// 5) notes of the note format v4. This version reads neither: each is
-/// refused, said to be another version's, and left for that version.
+/// A wallet of a build before value notes (schema 7) holds notes of
+/// denominations; the ones before that (schema 6, 5) notes of earlier
+/// formats still. This version reads none: each is refused, named as the
+/// build before value notes' to spend it with, and left byte for byte.
 #[test]
-fn a_wallet_of_the_versions_before_is_refused_and_left_as_it_is() {
-    for schema in [5, 6] {
+fn a_wallet_of_the_builds_before_is_refused_and_left_as_it_is() {
+    for schema in [5, 6, 7] {
         let dir = tempfile::tempdir().unwrap();
         drop(Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(Net::new())).unwrap());
         Connection::open(path(&dir))
@@ -79,7 +79,9 @@ fn a_wallet_of_the_versions_before_is_refused_and_left_as_it_is() {
         let refused = Wallet::open(&path(&dir), Link(Net::new())).err().unwrap();
         let why = refused.to_string();
         assert!(
-            why.contains("earlier version") && why.contains(&format!("schema {schema}")),
+            why.contains("before value notes")
+                && why.contains("beta-1")
+                && why.contains(&format!("schema {schema}")),
             "{why}"
         );
         assert_eq!(std::fs::read(path(&dir)).unwrap(), before);
@@ -104,9 +106,8 @@ async fn a_note_is_spent_by_a_kind_of_payment_or_by_none() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -117,7 +118,7 @@ async fn a_note_is_spent_by_a_kind_of_payment_or_by_none() {
         .unwrap();
     let db = Connection::open(path(&dir)).unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
-    let take = |set: &str| db.execute(&format!("UPDATE notes SET {set} WHERE denom = 4000"), []);
+    let take = |set: &str| db.execute(&format!("UPDATE notes SET {set} WHERE amount = 100000"), []);
     assert!(take("spent_by = x'01'").is_err());
     assert!(take("spent_kind = 'send'").is_err());
     assert!(take("spent_by = x'01', spent_kind = 'refund'").is_err());
@@ -131,9 +132,8 @@ async fn a_lock_settles_once_on_a_branch_and_a_pay_names_its_preimage() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -202,7 +202,7 @@ fn one_backup_holds_the_tables_of_every_component_in_the_file() {
     assert_eq!(n, 42);
     assert_eq!(
         licash_store::component_version(&copy, "wallet").unwrap(),
-        Some(7)
+        Some(8)
     );
 }
 

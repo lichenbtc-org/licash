@@ -17,8 +17,9 @@ pub struct Journal {
     /// or a payout's): a lock when its hub settled it. One that failed, or
     /// is under way, has none.
     pub ended: HashMap<String, i64>,
-    /// The sends that renewed notes, by id in hex.
-    pub renewals: HashSet<String>,
+    /// The sends of the wallet's notes to itself ([`crate::Wallet::refresh`],
+    /// [`crate::Wallet::reshape`]), by id in hex: no payment made.
+    pub maintenance: HashSet<String>,
     /// Every note the wallet ever held at a hub it trusts.
     pub notes: Vec<NoteSpan>,
     /// Every coin the wallet ever found at its silent payment address.
@@ -38,11 +39,10 @@ pub struct NoteSpan {
     /// The id of the contract whose recovery claimed it, a fold's or a
     /// forced close's: the note is gone when that contract paid her back.
     pub claimed_by: Option<[u8; 32]>,
-    /// When its hub showed a copy of the wallet spent it, or the wallet
-    /// forgot it, worth less than renewing it costs, if either.
+    /// When its hub showed a copy of the wallet spent it, if it did.
     pub gone_at: Option<i64>,
-    /// When it finished unlinking, if it did.
-    pub unlinked_at: Option<i64>,
+    /// Whether its hub knows its amount ([`crate::Wallet::refresh`]).
+    pub known_to_hub: bool,
 }
 
 /// A coin found at the silent payment address, spent or not.
@@ -82,14 +82,14 @@ impl<T: Transport> Wallet<T> {
                     journal.ended.insert(hex::encode(id), at);
                 }
             }
-            let mut stmt = c.prepare("SELECT id FROM sends WHERE renewal = 1")?;
+            let mut stmt = c.prepare("SELECT id FROM sends WHERE maintenance = 1")?;
             for id in stmt.query_map([], |r| r.get::<_, [u8; 32]>(0))? {
-                journal.renewals.insert(hex::encode(id?));
+                journal.maintenance.insert(hex::encode(id?));
             }
             // A note is spent when what spends it ended.
             let mut stmt = c.prepare(
-                "SELECT r.url, n.denom, n.added_at,
-                    COALESCE(s.done_at, l.settled_at), n.gone_at, n.unlinked_at,
+                "SELECT r.url, n.amount, n.added_at,
+                    COALESCE(s.done_at, l.settled_at), n.gone_at, n.known_to_hub,
                     CASE WHEN n.spent_kind = 'recovery' THEN n.spent_by END
                  FROM notes n
                  JOIN keysets k ON k.id = n.keyset
@@ -97,7 +97,7 @@ impl<T: Transport> Wallet<T> {
                  JOIN reach r ON r.hub = h.id
                  LEFT JOIN sends s ON s.id = n.spent_by AND n.spent_kind = 'send'
                  LEFT JOIN lock_settlements l ON l.id = n.spent_by AND n.spent_kind = 'lock'
-                 ORDER BY n.added_at, n.y",
+                 ORDER BY n.added_at, n.id",
             )?;
             let rows = stmt.query_map([], |r| {
                 Ok(NoteSpan {
@@ -106,7 +106,7 @@ impl<T: Transport> Wallet<T> {
                     added_at: r.get(2)?,
                     spent_at: r.get(3)?,
                     gone_at: r.get(4)?,
-                    unlinked_at: r.get(5)?,
+                    known_to_hub: r.get(5)?,
                     claimed_by: r.get(6)?,
                 })
             })?;

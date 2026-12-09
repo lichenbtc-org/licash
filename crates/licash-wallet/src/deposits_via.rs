@@ -159,7 +159,7 @@ impl<T: Transport> Wallet<T> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let offer = self.deposit_offer(&provider, &url).await?;
         if amount < offer.terms.min || amount > offer.max {
             return Err(Error::Invalid(format!(
@@ -558,7 +558,7 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Htlc, Error> {
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the hub's failure first.
-        let (said, info) = crate::both(self.refresh(url), self.fresh_terms(provider)).await;
+        let (said, info) = crate::both(self.refresh_info(url), self.fresh_terms(provider)).await;
         let (_, hub_info) = said?;
         let info = info?;
         let wrong =

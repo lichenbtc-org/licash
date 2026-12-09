@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use licash::{
     amount::Msat,
     inquiry,
-    note::{Keyset, Note},
+    note::{Keyset, Message},
     recovery::{voids_note, Evidence},
     spend::ProposalId,
 };
@@ -34,7 +34,7 @@ const ROUNDS: usize = 8;
 
 /// The notes held and not given up, each with its hub's URL, by URL. A
 /// note taken by a payment or a recovery is not asked about.
-const HELD: &str = "SELECT r.url, n.y FROM notes n
+const HELD: &str = "SELECT r.url, n.id FROM notes n
     JOIN keysets k ON k.id = n.keyset JOIN reach r ON r.hub = k.hub
     WHERE n.spent_by IS NULL AND n.gone_at IS NULL";
 
@@ -42,13 +42,13 @@ const HELD: &str = "SELECT r.url, n.y FROM notes n
 #[derive(Default)]
 pub(crate) struct Shown {
     /// The notes its evidence proves spent, or claimed elsewhere.
-    pub spent: Vec<[u8; 33]>,
+    pub spent: Vec<[u8; 64]>,
     /// The granted spends among that evidence, by id, each of which may
     /// have paid the wallet's change.
     pub payments: Vec<(ProposalId, Payment)>,
     /// The wallet's own locks its hub never certified among that evidence,
     /// each with the notes it spends: its hub made them, whatever it said.
-    pub locks: Vec<(ProposalId, Vec<[u8; 33]>)>,
+    pub locks: Vec<(ProposalId, Vec<[u8; 64]>)>,
 }
 
 /// What [`Wallet::check`] found.
@@ -62,9 +62,9 @@ pub struct Checked {
 
 impl<T: Transport> Wallet<T> {
     /// Ask the hub at `url` about the notes `ys` held, and what it proves.
-    pub(crate) async fn shown(&self, url: &str, ys: &[[u8; 33]]) -> Result<Shown, Error> {
-        let by_keyset: BTreeMap<[u8; 32], Vec<[u8; 33]>> = self.store.read(|c| {
-            let mut stmt = c.prepare("SELECT keyset FROM notes WHERE y = ?1")?;
+    pub(crate) async fn shown(&self, url: &str, ys: &[[u8; 64]]) -> Result<Shown, Error> {
+        let by_keyset: BTreeMap<[u8; 32], Vec<[u8; 64]>> = self.store.read(|c| {
+            let mut stmt = c.prepare("SELECT keyset FROM notes WHERE id = ?1")?;
             let mut by_keyset = BTreeMap::<_, Vec<_>>::new();
             for y in ys {
                 if let Some(id) = stmt
@@ -92,7 +92,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         keyset: &Keyset,
-        ys: &[[u8; 33]],
+        ys: &[[u8; 64]],
         shown: &mut Shown,
         spends: &mut BTreeSet<[u8; 32]>,
     ) -> Result<(), Error> {
@@ -132,12 +132,7 @@ impl<T: Transport> Wallet<T> {
                         continue;
                     }
                 }
-                let Evidence::Spend {
-                    signed,
-                    notes,
-                    unlock,
-                } = e
-                else {
+                let Evidence::Spend { signed, unlock } = e else {
                     continue;
                 };
                 let id = signed.proposal().id();
@@ -146,13 +141,13 @@ impl<T: Transport> Wallet<T> {
                 }
                 match unlock {
                     Some(unlock) => {
-                        let payment = Payment::new(url, signed, notes, unlock);
+                        let payment = Payment::new(url, signed, unlock);
                         shown.payments.push((id, payment));
                     }
                     // Perhaps a lock of the wallet's given up on its hub's
                     // word, which it served all the same.
                     None => {
-                        if let Some(inputs) = self.revive_lock(&id, notes)? {
+                        if let Some(inputs) = self.revive_lock(&id, signed.proposal().inputs())? {
                             shown.locks.push((id, inputs));
                         }
                     }
@@ -174,11 +169,9 @@ impl<T: Transport> Wallet<T> {
     fn revive_lock(
         &self,
         id: &ProposalId,
-        inputs: &[Note],
-    ) -> Result<Option<Vec<[u8; 33]>>, Error> {
-        let ys = (inputs.iter())
-            .map(|n| Ok(n.message().identifier()?.0))
-            .collect::<Result<Vec<_>, Error>>()?;
+        inputs: &[Message],
+    ) -> Result<Option<Vec<[u8; 64]>>, Error> {
+        let ys: Vec<[u8; 64]> = inputs.iter().map(Message::to_bytes).collect();
         let (revived, live) = self.store.write(|tx| {
             let revived = tx.execute(
                 "UPDATE locks SET abandoned = NULL
@@ -219,9 +212,9 @@ impl<T: Transport> Wallet<T> {
 
     /// [`Wallet::check`] of the notes `ys` alone, those of them held: as a
     /// close that its hub refused for notes it says are spent asks.
-    pub async fn check_notes(&self, ys: &[[u8; 33]]) -> Result<Checked, Error> {
+    pub async fn check_notes(&self, ys: &[[u8; 64]]) -> Result<Checked, Error> {
         let mut held = self.store.read(|c| {
-            let mut stmt = c.prepare(&format!("{HELD} AND n.y = ?1"))?;
+            let mut stmt = c.prepare(&format!("{HELD} AND n.id = ?1"))?;
             let mut held = Vec::new();
             for y in ys {
                 let rows = stmt.query_map([y], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -236,11 +229,11 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// [`Wallet::check`] of `held`, each note with its hub's URL, in URL order.
-    async fn check_held(&self, held: Vec<(String, [u8; 33])>) -> Result<Checked, Error> {
+    async fn check_held(&self, held: Vec<(String, [u8; 64])>) -> Result<Checked, Error> {
         let mut checked = Checked::default();
         for at in held.chunk_by(|a, b| a.0 == b.0) {
             let url = &at[0].0;
-            let mut ys: Vec<[u8; 33]> = at.iter().map(|(_, y)| *y).collect();
+            let mut ys: Vec<[u8; 64]> = at.iter().map(|(_, y)| *y).collect();
             for _ in 0..ROUNDS {
                 if ys.is_empty() {
                     break;
@@ -255,7 +248,7 @@ impl<T: Transport> Wallet<T> {
                     let change = opened
                         .ours
                         .iter()
-                        .filter_map(|(_, note)| Some(note.message().identifier().ok()?.0))
+                        .map(|(_, note)| note.message().to_bytes())
                         .collect::<Vec<_>>();
                     match self.keep(
                         &opened.keyset,
@@ -264,6 +257,7 @@ impl<T: Transport> Wallet<T> {
                         &opened.ours,
                         None,
                         None,
+                        false,
                     ) {
                         Ok(received) => {
                             checked.recovered += received.amount;
@@ -280,20 +274,20 @@ impl<T: Transport> Wallet<T> {
 
     /// Drop the notes `spent` that the hub at `url` proved so, still held:
     /// their value.
-    pub(crate) fn drop_spent(&self, url: &str, spent: &[[u8; 33]]) -> Result<Msat, Error> {
+    pub(crate) fn drop_spent(&self, url: &str, spent: &[[u8; 64]]) -> Result<Msat, Error> {
         let dropped = self.store.write(|tx| {
             let mut dropped = Msat::ZERO;
             for y in spent {
-                let denom: Option<i64> = tx
+                let amount: Option<i64> = tx
                     .query_row(
-                        "UPDATE notes SET gone_at = ?2, session = NULL
-                         WHERE y = ?1 AND spent_by IS NULL AND gone_at IS NULL
-                         RETURNING denom",
+                        "UPDATE notes SET gone_at = ?2
+                         WHERE id = ?1 AND spent_by IS NULL AND gone_at IS NULL
+                         RETURNING amount",
                         params![y, now()],
                         |r| r.get(0),
                     )
                     .optional()?;
-                dropped += denom.map_or(Msat::ZERO, crate::store::msat);
+                dropped += amount.map_or(Msat::ZERO, crate::store::msat);
             }
             Ok(dropped)
         })?;
@@ -305,16 +299,16 @@ impl<T: Transport> Wallet<T> {
 }
 
 /// Reserve for the lock `id` those of its inputs `ys` that are free: in no
-/// payment, unlink session or recovery, and not dropped.
+/// payment or recovery, and not dropped.
 pub(crate) fn reserve_for_lock(
     tx: &rusqlite::Transaction<'_>,
     id: &ProposalId,
-    ys: &[[u8; 33]],
+    ys: &[[u8; 64]],
 ) -> Result<(), Error> {
     for y in ys {
         tx.execute(
             "UPDATE notes SET spent_by = ?1, spent_kind = ?3
-             WHERE y = ?2 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
+             WHERE id = ?2 AND spent_by IS NULL AND gone_at IS NULL",
             params![id.as_bytes(), y, crate::Spender::Lock.name()],
         )?;
     }

@@ -1951,7 +1951,7 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<(Deposit, Transaction), Error> {
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let offer = info
             .deposits
             .ok_or_else(|| Error::Invalid(format!("hub {url} takes no deposits")))?;
@@ -1994,7 +1994,7 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<u64, Error> {
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (_, info) = self.refresh(&url).await?;
+        let (_, info) = self.refresh_info(&url).await?;
         let offer = info
             .deposits
             .ok_or_else(|| Error::Invalid(format!("hub {url} takes no deposits")))?;
