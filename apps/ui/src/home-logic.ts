@@ -148,6 +148,19 @@ export function onTheWay(b: { moving: number; opening: number }, opening: boolea
   return amount === 0 ? null : { label: opening ? OPENING_ROW : "Being added", amount };
 }
 
+/** The rows of the Onchain page that explain its total: label, sat and test id, those holding nothing left out; `coming` is what is on its way in, in sat (Words.kt `onchainRows`). */
+export function onchainRows(b: Balance, coming: number): [string, number, string][] {
+  const rows: [string, number, string][] = [
+    ["In your wallet", b.onchain, "kept"],
+    ["Of it, going into your contract", b.opening_coins, "into-contract"],
+    ["Of it, kept for fees", b.fees, "fees"],
+    ["Being added", b.moving, "moving"],
+    ["Change coming back", b.opening, "change"],
+    ["Arriving", coming, "coming"],
+  ];
+  return rows.filter((r) => r[1] > 0);
+}
+
 /** Whether a contract is being set up: opening or confirming (Words.kt `settingUpContract`). */
 export const settingUpContract = (contracts: Contract[]): boolean => contracts.some((c) => c.state.type === "opening" || c.state.type === "confirming");
 

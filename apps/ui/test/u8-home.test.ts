@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
-import { OPENING_ROW, onTheWay, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { OPENING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { balance, contract, history } from "./fixtures";
 import type { Activity, Balance, Contract } from "../src/types";
 
@@ -147,5 +147,21 @@ describe("bitcoin being opened is told apart from what is onchain (Words.kt safe
     expect(onTheWay({ moving: 30_000, opening: 10_000 }, false)).toEqual({ label: "Being added", amount: 40_000 });
     expect(onTheWay({ moving: 0, opening: 0 }, true)).toBeNull();
     expect(settingUpContract([])).toBe(false);
+  });
+});
+
+describe("the Onchain page's rows explain its total (Words.kt onchainRows)", () => {
+  test("the coins going into a contract are told apart, in the rows' order, none at zero", () => {
+    const held = b({ onchain: 139_379, opening_coins: 100_000, fees: 5_000, moving: 3_000, opening: 2_000 });
+    expect(onchainRows(held, 7)).toEqual([
+      ["In your wallet", 139_379, "kept"],
+      ["Of it, going into your contract", 100_000, "into-contract"],
+      ["Of it, kept for fees", 5_000, "fees"],
+      ["Being added", 3_000, "moving"],
+      ["Change coming back", 2_000, "change"],
+      ["Arriving", 7, "coming"],
+    ]);
+    expect(onchainRows(b({ onchain: 17_400 }), 0)).toEqual([["In your wallet", 17_400, "kept"]]);
+    expect(onchainRows(b({}), 0)).toEqual([]);
   });
 });

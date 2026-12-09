@@ -2315,7 +2315,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "a coin of {coin} cashed out for {paying}"
     );
     phone.back_to("onchain").await?;
-    let credit = amount(&phone.by_id("credit", 10).await?.text);
+    // Not shown at zero: none on credit reads as none.
+    let views = phone.views().await?;
+    let credit = views
+        .iter()
+        .find(|v| v.id == "credit")
+        .map_or(0, |v| amount(&v.text));
     phone.back_to("receive").await?;
     let before = phone.balance().await?;
     eprintln!("a coin of {coin} kept, {before} held, {credit} on credit");
@@ -2492,7 +2497,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         Ok(protected.filter(|&p| p > 0 && onchain == Some(0) && reserved))
     })
     .await?;
-    let now_msat = msat_amount(&phone.by_id("credit", 10).await?.text);
+    // Not shown at zero: none on credit reads as none.
+    let views = phone.views().await?;
+    let now_msat = views
+        .iter()
+        .find(|v| v.id == "credit")
+        .map_or(0, |v| msat_amount(&v.text));
     let now = now_msat / 1_000;
     // Said ready once: Home, not again.
     phone.back_to("receive").await?;

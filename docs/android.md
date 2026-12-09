@@ -217,9 +217,13 @@ the move's page, which lists its steps (the coin sent, confirmed, added to the
 balance), as a cash-out's does. It warns first if the coin is held back for a
 forced close's fees. The card Home shows for bitcoin ready to move opens the same
 chooser. That
-page is always one tap from the balance: its row says "Add it
-to your balance, protected or not" while bitcoin is held and nothing is
-being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
+page is always one tap from the balance: its row says "Move it to Licash"
+while bitcoin is held and nothing is being added, and the Bitcoin address in
+Receive points there. Its rows explain its total, none shown at zero: in the
+wallet, of it going into your contract (the coin a contract being opened will
+deposit, which the coins list leaves out), kept for fees, being added, change
+coming back, arriving. The Balance page leaves out a share (protected by
+contracts, not protected) that holds nothing. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:
 "Add to balance, protected" opens a contract for it first, whenever a hub
 opening them takes a coin held (offered unasked, or asked there and then),

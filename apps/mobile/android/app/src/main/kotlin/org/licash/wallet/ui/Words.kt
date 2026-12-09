@@ -81,6 +81,20 @@ fun onTheWay(balance: Balance, opening: Boolean): Pair<String, ULong>? {
     return (if (opening) OPENING_ROW else "Being added") to amount
 }
 
+/**
+ * The rows of the Onchain page that explain its total: each as its label, its
+ * sat and its tag for the tests, the ones holding nothing left out. `coming`
+ * is what is on its way in, in sat.
+ */
+fun onchainRows(balance: Balance, coming: ULong): List<Triple<String, ULong, String>> = listOf(
+    Triple("In your wallet", balance.onchain, "kept"),
+    Triple("Of it, going into your contract", balance.openingCoins, "into-contract"),
+    Triple("Of it, kept for fees", balance.fees, "fees"),
+    Triple("Being added", balance.moving, "moving"),
+    Triple("Change coming back", balance.opening, "change"),
+    Triple("Arriving", coming, "coming"),
+).filter { it.second > 0uL }
+
 /** What the money paying a contract being opened is called, apart from what is onchain. */
 const val OPENING_ROW = "Opening"
 

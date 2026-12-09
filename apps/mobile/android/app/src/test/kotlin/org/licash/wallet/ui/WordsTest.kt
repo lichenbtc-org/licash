@@ -398,6 +398,24 @@ class WordsTest {
     }
 
     @Test
+    fun the_onchain_rows_explain_its_total_and_leave_out_what_holds_nothing() {
+        val held = balance(onchain = 139_379uL).copy(openingCoins = 100_000uL, fees = 5_000uL, moving = 3_000uL, opening = 2_000uL)
+        assertEquals(
+            listOf(
+                Triple("In your wallet", 139_379uL, "kept"),
+                Triple("Of it, going into your contract", 100_000uL, "into-contract"),
+                Triple("Of it, kept for fees", 5_000uL, "fees"),
+                Triple("Being added", 3_000uL, "moving"),
+                Triple("Change coming back", 2_000uL, "change"),
+                Triple("Arriving", 7uL, "coming"),
+            ),
+            onchainRows(held, 7uL),
+        )
+        assertEquals(listOf(Triple("In your wallet", 17_400uL, "kept")), onchainRows(balance(onchain = 17_400uL), 0uL))
+        assertTrue(onchainRows(balance(), 0uL).isEmpty())
+    }
+
+    @Test
     fun what_is_safe_is_told_apart_as_on_bitcoin_and_protected_by_contracts() {
         // 110,000 on Bitcoin, 9,800 in notes no contract covers: nothing by contracts.
         val share = Protection(protected = 110_000uL, open = 9_800uL)

@@ -177,8 +177,9 @@ private fun Summary(
         }
         // The rows of one card, read against each other: all to the same decimals (a row not shown holds none).
         val said = msatGroup(listOf(contracts, share.exposed, split.bitcoin, split.opening, split.reserved))
-        Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, said[0], "protected", PROTECTED_MEANS)
-        Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, said[1], "credit", NOT_PROTECTED_MEANS)
+        // A share holding nothing is not a row: nothing to read there.
+        if (contracts > 0uL) Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, said[0], "protected", PROTECTED_MEANS)
+        if (share.exposed > 0uL) Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, said[1], "credit", NOT_PROTECTED_MEANS)
         // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
         if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
             Entry(
@@ -288,7 +289,7 @@ private const val OPENING_FAINT = 0.55f
 internal const val OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting."
 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
-internal const val ADD_ONCHAIN = "Move it to Licash, protected or not"
+internal const val ADD_ONCHAIN = "Move it to Licash"
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.sumOf { it.count.toULong() }
 
@@ -331,13 +332,7 @@ private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit) {
         style = Heading,
     )
     // What each is called, how much, and its tag for the tests.
-    val rows = listOf(
-        Triple("In your wallet", b.onchain, "kept"),
-        Triple("Of it, kept for fees", b.fees, "fees"),
-        Triple("Being added", b.moving, "moving"),
-        Triple("Change coming back", b.opening, "change"),
-        Triple("Arriving", coming, "coming"),
-    ).filter { it.second > 0uL }
+    val rows = onchainRows(b, coming)
     Group("") {
         if (rows.isEmpty()) Entry("Nothing here", sub = NOTHING_ONCHAIN)
         rows.forEachIndexed { i, (label, amount, tag) ->
