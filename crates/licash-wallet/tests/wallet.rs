@@ -4,17 +4,15 @@ use licash_wallet::Msat;
 use std::{path::Path, sync::Arc};
 
 use licash::spend::ChainProfile;
-use licash_api::{Code, Fee, Hex, Payment};
-use licash_wallet::{Balance, Checked, Error, HubId, NoteRecord, PartTo, State, Unlinking, Wallet};
+use licash_api::{Code, Hex, Payment, SpendFee};
+use licash_wallet::{Balance, Checked, Error, HubId, PartTo, State, Wallet};
 use net::{Fault, Link, Net, HUB};
 
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(2),
-    ppm: 0,
 };
 const OFFER: &str = licash_api::OFFER;
 const RELEASE: &str = licash_api::RELEASE;
-const UNLINK: &str = licash_api::UNLINK;
 
 struct Party {
     _dir: tempfile::TempDir,
@@ -51,6 +49,13 @@ fn available(wallet: &Wallet<Link>) -> (Msat, Msat) {
 
 fn same(a: &Payment, b: &Payment) -> bool {
     serde_json::to_value(a).unwrap() == serde_json::to_value(b).unwrap()
+}
+
+/// A network of one hub at [`HUB`] charging `fee`.
+fn charging(fee: SpendFee) -> Arc<Net> {
+    let net = Net::new();
+    net.start(HUB, fee);
+    net
 }
 
 fn network() -> Arc<Net> {
@@ -125,38 +130,6 @@ async fn a_payment_pays_its_payee_and_the_hub_its_fee() {
     assert_eq!(bob.receive(&all.payment).unwrap().amount, Msat::sats(94));
     assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(0)));
     assert_eq!(alice.receipts().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn the_notes_counted_are_those_spendable_by_denomination() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    assert_eq!(alice.notes().unwrap(), []);
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    alice.receive(&net.pay(HUB, &alice.address(), 4)).unwrap();
-    let notes = |wallet: &Wallet<Link>| -> Vec<(Msat, u64)> {
-        let notes = wallet.notes().unwrap();
-        assert!(notes.iter().all(|n| n.hub == HUB));
-        notes.iter().map(|n| (n.denomination, n.count)).collect()
-    };
-    assert_eq!(
-        notes(&alice),
-        [(Msat::sats(64), 1), (Msat::sats(32), 1), (Msat::sats(4), 2)]
-    );
-
-    // Notes held by a payment under way are not spendable.
-    net.fail(RELEASE, Fault::Lost);
-    assert!(matches!(
-        alice.send(HUB, &bob.address(), Msat::sats(30)).await,
-        Err(Error::Pending { .. })
-    ));
-    let (available, pending) = available(&alice);
-    let counted: Msat = notes(&alice)
-        .iter()
-        .map(|(d, c)| d.saturating_mul(*c))
-        .sum();
-    assert_eq!((counted, pending), (available, Msat::sats(104) - available));
-    assert!(!pending.is_zero());
 }
 
 #[tokio::test]
@@ -293,9 +266,8 @@ async fn a_wallet_reopened_resumes_where_it_stopped() {
 #[tokio::test]
 async fn fees_changed_since_the_hub_was_added_are_learned_and_paid_once() {
     let net = network();
-    *net.stale.lock().unwrap() = Some(Fee {
+    *net.stale.lock().unwrap() = Some(SpendFee {
         base: Msat::sats(0),
-        ppm: 0,
     });
     let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
     *net.stale.lock().unwrap() = None;
@@ -430,24 +402,21 @@ async fn a_restored_copy_drops_the_notes_spent_since() {
         .await
         .unwrap();
     assert_eq!(available(&copy), (Msat::sats(100), Msat::sats(0)));
-    // The hub proves the spend of the 64 note, and the change it paid
+    // The hub proves the spend of the 100 note, and the change it paid
     // Alice comes back with it (the 60 paid to Bob no scan key of the copy
     // opens): the copy is what Alice is.
     let checked = copy.check().await.unwrap();
     assert_eq!(
         checked,
         Checked {
-            dropped: Msat::sats(64),
-            recovered: Msat::sats(2)
+            dropped: Msat::sats(100),
+            recovered: Msat::sats(38)
         }
     );
     assert_eq!(available(&copy), (Msat::sats(38), Msat::sats(0)));
     assert_eq!(copy.check().await.unwrap(), Checked::default());
     assert_eq!(alice.check().await.unwrap(), Checked::default());
     assert_eq!(available(&alice), (Msat::sats(38), Msat::sats(0)));
-    // A note dropped is not unlinked either: the two held and the two notes
-    // of the change (1 and 1) are.
-    assert_eq!(copy.unlink().await.unwrap(), 4);
 }
 
 #[tokio::test]
@@ -471,11 +440,11 @@ async fn a_hub_that_shows_no_proof_of_a_spend_drops_nothing() {
     assert_eq!(copy.check().await.unwrap(), Checked::default());
     assert_eq!(available(&copy), (Msat::sats(100), Msat::sats(0)));
     // Shown the spend, it drops what it proves.
-    assert_eq!(copy.check().await.unwrap().dropped, Msat::sats(64));
+    assert_eq!(copy.check().await.unwrap().dropped, Msat::sats(100));
 }
 
-/// An offer whose issuance evidence is cut short, or whose proof that its
-/// denomination's key seals an output is false, is never signed: the send
+/// An offer whose issuance evidence is cut short, or whose proof that the
+/// hub sealed an output is false, is never signed: the send
 /// stays offered, its notes held and none spent, and resumed against the
 /// hub's true offer it finishes as one never tampered with.
 #[tokio::test]
@@ -536,7 +505,7 @@ async fn a_payment_with_missing_or_false_evidence_is_received_as_nothing() {
     let mut unlock_false = payment.clone();
     unlock_false.unlock.0[31] ^= 1;
     let mut signed_cut = payment.clone();
-    signed_cut.release.signed.0.pop();
+    signed_cut.signed.0.pop();
     for changed in [unlock_cut, unlock_false, signed_cut] {
         assert!(
             matches!(bob.receive(&changed), Err(Error::Invalid(_))),
@@ -900,30 +869,6 @@ async fn a_hub_visited_is_added_at_the_url_the_owner_gives() {
 }
 
 #[tokio::test]
-async fn a_delayed_unlink_records_its_completion_time_not_its_receipt_time() {
-    let net = charging(Fee {
-        base: Msat::sats(0),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
-    let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-    db.execute("UPDATE notes SET added_at = 1", []).unwrap();
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    assert_eq!(alice.unlink().await.unwrap(), 1);
-    let (received, unlinked): (i64, i64) = db
-        .query_row("SELECT added_at, unlinked_at FROM notes", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(received, 1);
-    assert!(unlinked >= before);
-}
-
-#[tokio::test]
 async fn a_hub_over_plain_http_is_reached_over_https_once_it_answers_the_same_there() {
     const SECURE: &str = "https://hub.test";
     let net = network();
@@ -1047,779 +992,9 @@ async fn a_payment_beyond_the_balance_is_refused_before_the_hub_hears_of_it() {
 }
 
 #[tokio::test]
-async fn notes_unlink_and_stay_spendable() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-
-    // An answer lost: the same request is asked again.
-    net.fail(UNLINK, Fault::Dropped);
-    assert!(matches!(
-        alice.unlink().await,
-        Err(Error::Unavailable { .. })
-    ));
-    assert_eq!(alice.unlink().await.unwrap(), 3);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
-
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(98))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(98));
-    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn many_notes_unlink_none_asked_once_the_first_went_unanswered() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    // In more notes than are asked to unlink at once.
-    alice.receive(&net.pay(HUB, &alice.address(), 255)).unwrap();
-    net.fail(UNLINK, Fault::Lost);
-    assert!(matches!(
-        alice.unlink().await,
-        Err(Error::Unavailable { .. })
-    ));
-    // Asked a few at once then, all of them.
-    assert_eq!(
-        alice.unlink().await.unwrap(),
-        net::split(Msat::sats(255)).len()
-    );
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(available(&alice), (Msat::sats(255), Msat::sats(0)));
-
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(250))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(250));
-}
-
-#[tokio::test]
-async fn notes_past_several_rounds_of_those_asked_at_once_unlink_in_one_pass() {
-    let net = network();
-    let alice = party(&net, 1).await;
-    // More notes than the first alone and two rounds of those asked at once.
-    let amount = 64 * 30;
-    let notes = net::split(Msat::sats(amount)).len();
-    assert!(notes > 25, "{notes}");
-    alice
-        .receive(&net.pay(HUB, &alice.address(), amount))
-        .unwrap();
-    assert_eq!(alice.unlink().await.unwrap(), notes);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(available(&alice), (Msat::sats(amount), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn notes_a_restarted_hub_no_longer_unlinks_stay_linked_and_spendable() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 6)).unwrap();
-    net.restart(HUB);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(4))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(4));
-}
-
-/// The wallet's payments to itself: its renewals.
-fn renewals(wallet: &Wallet<Link>) -> Vec<licash_wallet::Sent> {
-    let me = wallet.address();
-    let sends = wallet.sends().unwrap().into_iter();
-    sends.filter(|s| s.payee == me).collect()
-}
-
-/// How the notes the operation `id` made stand.
-fn made(wallet: &Wallet<Link>, id: &str) -> Vec<Unlinking> {
-    let notes = wallet.operation_notes(id).unwrap().made;
-    notes.iter().map(|n| n.unlinked).collect()
-}
-
-/// A network of one hub at [`HUB`] charging `fee`.
-fn charging(fee: Fee) -> Arc<Net> {
-    let net = Net::new();
-    net.start(HUB, fee);
-    net
-}
-
-#[tokio::test]
-async fn notes_a_restarted_hub_no_longer_unlinks_are_renewed_once_and_unlinked() {
-    let net = charging(Fee::default());
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    let got = alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    let unlinked = alice.unlink().await.unwrap();
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    let renewal = &renewals[0];
-    assert_eq!(
-        (renewal.amount, renewal.fee),
-        (Msat::sats(100), Msat::sats(0))
-    );
-    assert_eq!(renewal.state, State::Done);
-    let fresh = made(&alice, &renewal.id);
-    assert_eq!(unlinked, fresh.len());
-    assert!(fresh.iter().all(|u| *u == Unlinking::Unlinked), "{fresh:?}");
-    let spent = alice.operation_notes(&got.id).unwrap().made;
-    assert!(spent
-        .iter()
-        .all(|n| n.spent_by.as_ref() == Some(&renewal.id)));
-    assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
-    // No payment to hand anyone, and nothing more to renew.
-    assert!(alice.resume().await.unwrap().paid.is_empty());
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(100))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(100));
-}
-
-#[tokio::test]
-async fn a_renewal_pays_its_hub_within_the_limit_only() {
-    // 5% of 100: 5, 50,000 parts per million.
-    let net = charging(Fee {
-        base: Msat::sats(0),
-        ppm: 50_000,
-    });
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    assert_eq!(alice.renew_limit(), licash_wallet::RENEW_PPM);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    alice.set_renew_limit(49_999);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert!(renewals(&alice).is_empty());
-    assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
-    alice.set_renew_limit(50_000);
-    assert!(alice.unlink().await.unwrap() > 0);
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    assert_eq!(
-        (renewals[0].amount, renewals[0].fee),
-        (Msat::sats(95), Msat::sats(5))
-    );
-    assert_eq!(available(&alice), (Msat::sats(95), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn notes_renewing_would_leave_nothing_of_are_forgotten_up_to_a_tenth_of_a_sat() {
-    // A millisatoshi on each spend, and 100 on each note made.
-    let net = Net::new();
-    net.start_per_note(
-        HUB,
-        Fee {
-            base: Msat::ZERO,
-            ppm: 1,
-        },
-        100,
-    );
-    let alice = party(&net, 1).await;
-    let dust = alice
-        .receive(&net.pay_msat(HUB, &alice.address(), Msat::from_msat(1)))
-        .unwrap();
-    let small = alice
-        .receive(&net.pay_msat(HUB, &alice.address(), Msat::from_msat(150)))
-        .unwrap();
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    alice.unlink().await.unwrap();
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    let gone = |id: &str| -> Vec<bool> {
-        let made = alice.operation_notes(id).unwrap().made;
-        made.iter().map(|n| n.gone).collect()
-    };
-    // The millisatoshi forgotten; 150 msat, more than a tenth of a sat,
-    // kept though no renewal is worth it.
-    assert_eq!(gone(&dust.id), [true]);
-    assert!(gone(&small.id).iter().all(|g| !g), "{:?}", gone(&small.id));
-    let kept = renewals[0].amount + Msat::from_msat(150);
-    assert_eq!(available(&alice), (kept, Msat::ZERO));
-    // Nothing tried again.
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    assert_eq!(available(&alice), (kept, Msat::ZERO));
-}
-
-#[tokio::test]
-async fn a_payment_pays_for_the_notes_it_makes_for_its_payee_and_as_change() {
-    // 1, and a sat for each note made for others than the hub.
-    let net = Net::new();
-    net.start_per_note(
-        HUB,
-        Fee {
-            base: Msat::sats(1),
-            ppm: 0,
-        },
-        1_000,
-    );
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    assert_eq!(alice.hubs().unwrap()[0].1.fees.output_msat, Msat::sats(1));
-    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
-
-    // 10 in two notes. A fee of 5 would leave 49, in three notes where it
-    // pays for two: 6 leaves 48, in two.
-    assert_eq!(alice.send_fee(HUB, Msat::sats(10)).unwrap(), Msat::sats(6));
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(10))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(10));
-    assert_eq!(available(&alice), (Msat::sats(48), Msat::sats(0)));
-    assert_eq!(alice.sends().unwrap()[0].fee, Msat::sats(6));
-
-    // All of it, in three notes, and no change to pay for.
-    assert!(matches!(
-        alice.send(HUB, &bob.address(), Msat::sats(45)).await,
-        Err(Error::Insufficient { needed, .. }) if needed == Msat::sats(50)
-    ));
-    assert_eq!(alice.lacks(HUB, Msat::sats(45)).unwrap(), Msat::sats(2));
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(44))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(44));
-    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(0)));
-    assert_eq!(alice.sends().unwrap()[0].fee, Msat::sats(4));
-}
-
-#[tokio::test]
-async fn a_payment_consolidates_unlinked_extras_into_a_small_note_distribution() {
-    let net = charging(Fee {
-        base: Msat::sats(0),
-        ppm: 0,
-    });
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
-    for _ in 0..40 {
-        alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
-    }
-    assert_eq!(alice.unlink().await.unwrap(), 41);
-    let quote = alice.send_fee(HUB, Msat::sats(8)).unwrap();
-    let paid = alice
-        .send(HUB, &bob.address(), Msat::sats(8))
-        .await
-        .unwrap();
-    assert_eq!(bob.receive(&paid.payment).unwrap().amount, Msat::sats(8));
-    assert_eq!(alice.sends().unwrap()[0].fee, quote);
-    assert_eq!(available(&alice), (Msat::sats(96), Msat::sats(0)));
-    let held = alice.notes().unwrap();
-    let count: u64 = held.iter().map(|n| n.count).sum();
-    assert!((18..=24).contains(&count), "{held:?}");
-    assert!(
-        held.iter().all(|n| n.denomination <= Msat::sats(8)),
-        "{held:?}"
-    );
-    let operation = alice.operation_notes(&paid.id).unwrap();
-    assert!(operation.spent.len() > 1);
-    assert!(operation.spent.len() <= licash_wallet::MAX_INPUTS);
-    assert!(operation
-        .spent
-        .iter()
-        .all(|n| n.unlinked == Unlinking::Unlinked));
-    assert_eq!(
-        operation.made.iter().map(|n| n.amount).sum::<Msat>() + Msat::sats(8) + quote,
-        operation.spent.iter().map(|n| n.amount).sum::<Msat>()
-    );
-}
-
-#[tokio::test]
-async fn a_shaped_payment_quotes_its_actual_output_fee_and_preserves_value() {
-    let net = Net::new();
-    net.start_per_note(
-        HUB,
-        Fee {
-            base: Msat::sats(1),
-            ppm: 100,
-        },
-        100,
-    );
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
-    let quote = alice.send_fee(HUB, Msat::sats(10)).unwrap();
-    let paid = alice
-        .send(HUB, &bob.address(), Msat::sats(10))
-        .await
-        .unwrap();
-    assert_eq!(bob.receive(&paid.payment).unwrap().amount, Msat::sats(10));
-    let operation = alice.operation_notes(&paid.id).unwrap();
-    // The change is spread over the target in whole satoshis; what is
-    // below one, kept as it costs less than given up, is apart.
-    let whole = operation
-        .made
-        .iter()
-        .filter(|n| n.amount.is_whole_sat())
-        .count();
-    assert!((18..=24).contains(&whole), "{:?}", operation.made);
-    assert_eq!(alice.sends().unwrap()[0].fee, quote);
-    assert_eq!(available(&alice).0 + Msat::sats(10) + quote, Msat::sats(64));
-    let fee = alice.hubs().unwrap()[0].1.fees.spending();
-    assert!(
-        quote
-            >= fee.due(
-                Msat::sats(64),
-                10u64.count_ones() as usize + operation.made.len()
-            )
-    );
-}
-
-/// Simulate a completed privacy rest without sleeping or changing receipt
-/// timestamps. The wallet's migration and unlink-clock tests cover how
-/// these durable timestamps are written.
-fn rested_notes(party: &Party) {
-    rusqlite::Connection::open(party._dir.path().join("w.sqlite"))
-        .unwrap()
-        .execute("UPDATE notes SET unlinked_at = 1 WHERE unlinked = 1", [])
-        .unwrap();
-}
-
-/// 128 sat in two notes and thirty of 1 sat: eight past the healthy 24.
-async fn with_dust(net: &Arc<Net>, party: &Party) {
-    party.receive(&net.pay(HUB, &party.address(), 128)).unwrap();
-    for _ in 0..30 {
-        party.receive(&net.pay(HUB, &party.address(), 1)).unwrap();
-    }
-}
-
-#[tokio::test]
-async fn automatic_note_maintenance_waits_after_unlinking_and_records_its_fee() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    with_dust(&net, &alice).await;
-    assert_eq!(alice.unlink().await.unwrap(), 32);
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert!(alice.sends().unwrap().is_empty());
-    rested_notes(&alice);
-    assert_eq!(alice.maintain_notes().await.unwrap(), 1);
-    let sends = alice.sends().unwrap();
-    assert_eq!(sends.len(), 1);
-    assert_eq!(
-        (sends[0].amount, sends[0].fee),
-        (Msat::sats(0), Msat::sats(1))
-    );
-    assert_eq!(sends[0].payee, alice.address());
-    assert_eq!(sends[0].state, State::Done);
-    assert_eq!(available(&alice), (Msat::sats(157), Msat::sats(0)));
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-}
-
-#[tokio::test]
-async fn note_work_is_reported_while_resting_and_not_once_healthy_or_unaffordable() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    assert!(!alice.note_maintenance_needed().unwrap());
-    with_dust(&net, &alice).await;
-    // Linked notes: the next round unlinks them.
-    assert!(alice.note_maintenance_needed().unwrap());
-    alice.unlink().await.unwrap();
-    // Resting: nothing now, but a later round reshapes them.
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert!(alice.note_maintenance_needed().unwrap());
-    rested_notes(&alice);
-    assert_eq!(alice.maintain_notes().await.unwrap(), 1);
-    assert!(!alice.note_maintenance_needed().unwrap());
-    assert!(alice.sends().unwrap().len() == 1);
-
-    // Free-only authority: a paid remint is never a reason to keep a
-    // background job alive.
-    let bob = party(&net, 2).await;
-    bob.set_renew_limit(0);
-    with_dust(&net, &bob).await;
-    bob.unlink().await.unwrap();
-    assert!(!bob.note_maintenance_needed().unwrap());
-    assert!(bob.sends().unwrap().is_empty());
-
-    // Large notes alone, split, remove no surplus: never paid for
-    // automatically, nor a reason to keep a background job alive.
-    let carol = party(&net, 3).await;
-    carol.receive(&net.pay(HUB, &carol.address(), 128)).unwrap();
-    carol.unlink().await.unwrap();
-    rested_notes(&carol);
-    assert!(!carol.note_maintenance_needed().unwrap());
-    assert_eq!(carol.maintain_notes().await.unwrap(), 0);
-    assert!(carol.sends().unwrap().is_empty());
-    assert!(carol.optimization_quote(HUB).unwrap().is_some());
-
-    // Free, it is split all the same.
-    let free = charging(Fee {
-        base: Msat::ZERO,
-        ppm: 0,
-    });
-    let dave = party(&free, 4).await;
-    dave.receive(&free.pay(HUB, &dave.address(), 128)).unwrap();
-    dave.unlink().await.unwrap();
-    rested_notes(&dave);
-    assert!(dave.note_maintenance_needed().unwrap());
-    assert_eq!(dave.maintain_notes().await.unwrap(), 1);
-    assert_eq!(
-        (dave.sends().unwrap()[0].fee, available(&dave).0),
-        (Msat::ZERO, Msat::sats(128))
-    );
-}
-
-/// A hub sending dust to force paid remints, rests and the daily budget
-/// out of the way: under its usual fees, a high fee the wallet's limit
-/// allows, and the most a contract opens under unasked, never earns more
-/// than it sent. The wallet ends with more than it began with.
-#[tokio::test]
-async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
-    const SANE: licash_api::Fees = licash_api::Fees {
-        spend: Fee {
-            base: Msat::sats(10),
-            ppm: 10_000,
-        },
-        lock: Fee {
-            base: Msat::sats(10),
-            ppm: 10_000,
-        },
-        refund: Fee {
-            base: Msat::sats(10),
-            ppm: 10_000,
-        },
-        output_msat: Msat::from_msat(1_000),
-    };
-    // (spend fee, per-note fee, renew limit, ceilings, must remint)
-    let setups = [
-        (
-            Fee {
-                base: Msat::sats(1),
-                ppm: 100,
-            },
-            Msat::from_msat(100),
-            None,
-            None,
-            true,
-        ),
-        (
-            Fee {
-                base: Msat::ZERO,
-                ppm: 10_000,
-            },
-            Msat::ZERO,
-            Some(u32::MAX),
-            None,
-            false,
-        ),
-        (SANE.spend, SANE.output_msat, None, Some(SANE), false),
-    ];
-    for (fee, output_msat, limit, ceilings, must_remint) in setups {
-        let net = Net::new();
-        net.start_per_note(HUB, fee, output_msat.msat());
-        let alice = party(&net, 1).await;
-        if let Some(limit) = limit {
-            alice.set_renew_limit(limit);
-        }
-        alice.set_fee_ceilings(HUB, ceilings).unwrap();
-        // Twenty notes of 64 sat, the largest the keyset makes.
-        alice
-            .receive(&net.pay(HUB, &alice.address(), 1_280))
-            .unwrap();
-        alice.unlink().await.unwrap();
-        let start = available(&alice).0;
-        let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-        let mut sent = Msat::ZERO;
-        // Below the healthy count, just past it, then well past it.
-        for dust in [3, 9, 30] {
-            for _ in 0..dust {
-                alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
-            }
-            sent += Msat::sats(dust);
-            alice.unlink().await.unwrap();
-            rested_notes(&alice);
-            db.execute(
-                "UPDATE sends SET created_at = 1, done_at = 1 WHERE amount = 0",
-                [],
-            )
-            .unwrap();
-            alice.maintain_notes().await.unwrap();
-            // What the wallet holds is what it began with, and the dust,
-            // less the fees: those stay below the dust.
-            let fees = start + sent - available(&alice).0;
-            assert!(fees < sent, "{fee:?}: paid {fees} for {sent} of dust");
-        }
-        // Not vacuous: dust worth more than its merging is merged.
-        if must_remint {
-            assert!(!alice.sends().unwrap().is_empty(), "{fee:?}");
-        }
-    }
-}
-
-#[tokio::test]
-async fn expired_notes_are_note_work_only_while_their_renewal_is_affordable() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    alice.set_renew_limit(0);
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    let _ = alice.unlink().await;
-    assert!(alice.sends().unwrap().is_empty());
-    assert!(!alice.note_maintenance_needed().unwrap());
-    alice.set_renew_limit(1_000);
-    assert!(alice.note_maintenance_needed().unwrap());
-    // Reading it started nothing.
-    assert!(alice.sends().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn unknown_or_future_unlink_times_never_start_automatic_optimization() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
-    alice.unlink().await.unwrap();
-    let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-    db.execute("UPDATE notes SET unlinked_at = NULL", [])
-        .unwrap();
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    let observed: i64 = db
-        .query_row("SELECT unlinked_at FROM notes", [], |r| r.get(0))
-        .unwrap();
-    assert!(observed > 1);
-    assert!(alice.sends().unwrap().is_empty());
-    db.execute("UPDATE notes SET unlinked_at = ?1", [observed + 86_400])
-        .unwrap();
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert!(alice.sends().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn automatic_optimization_obeys_the_rolling_budget_but_explicit_optimization_can_bypass_it() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
-    alice.unlink().await.unwrap();
-    let first = alice
-        .optimize_notes(HUB, Msat::sats(1))
-        .await
-        .unwrap()
-        .unwrap();
-    for _ in 0..9 {
-        alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
-    }
-    alice.unlink().await.unwrap();
-    rested_notes(&alice);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-    // A real paid optimization from seven hours ago: its cooldown is
-    // over, but its fee remains in the rolling daily budget.
-    db.execute(
-        "UPDATE sends SET created_at = ?1, done_at = ?1 WHERE id = ?2",
-        rusqlite::params![now - 7 * 3_600, hex::decode(&first.id).unwrap()],
-    )
-    .unwrap();
-    let quote = alice.optimization_quote(HUB).unwrap().unwrap();
-    assert_eq!(quote.fee, Msat::sats(1));
-    assert_eq!(available(&alice), (Msat::sats(136), Msat::sats(0)));
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    assert!(alice
-        .optimize_notes(HUB, Msat::sats(1))
-        .await
-        .unwrap()
-        .is_some());
-    assert_eq!(alice.sends().unwrap().len(), 2);
-    assert_eq!(available(&alice), (Msat::sats(135), Msat::sats(0)));
-    // Long-pending work is charged to its completion day, not merely
-    // the day it was first recorded.
-    db.execute(
-        "UPDATE sends SET created_at = ?1, done_at = ?2 WHERE amount = 0",
-        rusqlite::params![now - 2 * 86_400, now - 7 * 3_600],
-    )
-    .unwrap();
-    for _ in 0..9 {
-        alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
-    }
-    alice.unlink().await.unwrap();
-    rested_notes(&alice);
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 2);
-    db.execute(
-        "UPDATE sends SET done_at = ?1 WHERE amount = 0",
-        [now - 2 * 86_400],
-    )
-    .unwrap();
-    assert_eq!(alice.maintain_notes().await.unwrap(), 1);
-    assert_eq!(alice.sends().unwrap().len(), 3);
-    assert_eq!(available(&alice), (Msat::sats(143), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn explicit_optimization_honors_its_quote_cap_and_contract_ceilings() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
-    alice.unlink().await.unwrap();
-    // Explicit optimization may bypass the privacy rest, but never the
-    // quoted fee cap or a contract's fee agreement.
-    let quote = alice.optimization_quote(HUB).unwrap().unwrap();
-    assert_eq!(quote.fee, Msat::sats(1));
-    assert!(matches!(
-        alice.optimize_notes(HUB, Msat::sats(0)).await,
-        Err(Error::Invalid(_))
-    ));
-    assert!(alice.sends().unwrap().is_empty());
-    alice
-        .set_fee_ceilings(HUB, Some(licash_api::Fees::default()))
-        .unwrap();
-    assert!(matches!(
-        alice.optimize_notes(HUB, Msat::sats(1)).await,
-        Err(Error::FeesRaised { .. })
-    ));
-    assert!(alice.sends().unwrap().is_empty());
-    alice.set_fee_ceilings(HUB, None).unwrap();
-    let optimized = alice.optimize_notes(HUB, quote.fee).await.unwrap().unwrap();
-    assert_eq!(optimized.quote, quote);
-    let operation = alice.operation_notes(&optimized.id).unwrap();
-    assert_eq!(operation.made.len(), quote.notes_after);
-    assert_eq!(available(&alice), (Msat::sats(127), Msat::sats(0)));
-    assert!(alice.resume().await.unwrap().paid.is_empty());
-}
-
-#[tokio::test]
-async fn a_pending_optimization_blocks_another_connection_and_resumes_without_handover() {
-    let net = charging(Fee {
-        base: Msat::sats(0),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    for _ in 0..100 {
-        alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
-    }
-    alice.unlink().await.unwrap();
-    rested_notes(&alice);
-    net.fail(OFFER, Fault::Lost);
-    let pending = alice.maintain_notes().await;
-    assert!(
-        matches!(&pending, Err(Error::Pending { .. })),
-        "{pending:?}"
-    );
-    let id = alice.sends().unwrap()[0].id.clone();
-    // The first attempt takes at most 64 inputs: enough disjoint notes
-    // remain for a second process to remint unless the hub-wide guard
-    // prevents it.
-    let other = Wallet::open(&alice._dir.path().join("w.sqlite"), Link(net.clone())).unwrap();
-    assert!(!available(&other).0.is_zero());
-    assert_eq!(other.maintain_notes().await.unwrap(), 0);
-    assert_eq!(other.sends().unwrap().len(), 1);
-    let resumed = other.resume().await.unwrap();
-    assert!(resumed.paid.is_empty());
-    assert!(resumed.pending.is_empty());
-    assert_eq!(other.sends().unwrap()[0].id, id);
-    assert_eq!(other.sends().unwrap()[0].state, State::Done);
-    assert_eq!(other.maintain_notes().await.unwrap(), 0);
-    assert_eq!(other.sends().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn automatic_optimization_never_retries_a_fee_increase_or_bypasses_free_only() {
-    let net = charging(Fee {
-        base: Msat::sats(1),
-        ppm: 0,
-    });
-    *net.stale.lock().unwrap() = Some(Fee {
-        base: Msat::sats(0),
-        ppm: 0,
-    });
-    let alice = party(&net, 1).await;
-    *net.stale.lock().unwrap() = None;
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
-    alice.unlink().await.unwrap();
-    rested_notes(&alice);
-    let refused = alice.maintain_notes().await;
-    assert!(
-        matches!(&refused, Err(Error::Refused { problem, .. }) if problem.code == Code::Fee),
-        "{refused:?}"
-    );
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    assert!(matches!(
-        alice.sends().unwrap()[0].state,
-        State::Abandoned(_)
-    ));
-    assert_eq!(available(&alice), (Msat::sats(128), Msat::sats(0)));
-    let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-    db.execute(
-        "UPDATE sends SET created_at = 1, done_at = NULL WHERE amount = 0",
-        [],
-    )
-    .unwrap();
-    assert_eq!(alice.maintain_notes().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    let observed: i64 = db
-        .query_row("SELECT done_at FROM sends WHERE amount = 0", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert!(observed > 1, "an unknown refusal clock starts a new rest");
-
-    let bob = party(&net, 2).await;
-    bob.receive(&net.pay(HUB, &bob.address(), 128)).unwrap();
-    bob.unlink().await.unwrap();
-    rested_notes(&bob);
-    bob.set_renew_limit(0);
-    assert_eq!(bob.maintain_notes().await.unwrap(), 0);
-    assert!(bob.sends().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_renewal_counts_the_notes_it_makes_in_its_fee_and_its_limit() {
-    // A sat for each note: 100 renewed is 97 in three notes, and 3.
-    let net = Net::new();
-    net.start_per_note(HUB, Fee::default(), 1_000);
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    alice.set_renew_limit(29_999);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert!(renewals(&alice).is_empty());
-    alice.set_renew_limit(30_000);
-    assert!(alice.unlink().await.unwrap() > 0);
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    assert_eq!(
-        (renewals[0].amount, renewals[0].fee),
-        (Msat::sats(97), Msat::sats(3))
-    );
-    assert_eq!(available(&alice), (Msat::sats(97), Msat::sats(0)));
-}
-
-#[tokio::test]
 async fn a_hub_charging_more_than_agreed_is_not_paid_until_its_fees_are_approved() {
-    let fee = Fee {
+    let fee = SpendFee {
         base: Msat::sats(1),
-        ppm: 0,
     };
     let net = charging(fee);
     let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
@@ -1834,7 +1009,7 @@ async fn a_hub_charging_more_than_agreed_is_not_paid_until_its_fees_are_approved
     // there, though what it would cost is still told.
     let charged = alice.hubs().unwrap()[0].1.fees;
     let agreed = licash_api::Fees {
-        spend: Fee::default(),
+        spend: SpendFee::default(),
         ..charged
     };
     alice.set_fee_ceilings(HUB, Some(agreed)).unwrap();
@@ -1846,17 +1021,9 @@ async fn a_hub_charging_more_than_agreed_is_not_paid_until_its_fees_are_approved
     assert_eq!(alice.send_fee(HUB, Msat::sats(10)).unwrap(), Msat::sats(1));
     assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
     assert!(alice.sends().unwrap().is_empty());
-    // Nor are its notes renewed, whatever the limit.
-    net.restart(HUB);
-    alice.set_renew_limit(1_000_000);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert!(renewals(&alice).is_empty());
 
-    // Approved, it is paid, and its notes renewed whatever the limit.
+    // Approved, it is paid.
     alice.set_fee_ceilings(HUB, Some(charged)).unwrap();
-    alice.set_renew_limit(0);
-    assert!(alice.unlink().await.unwrap() > 0);
-    assert_eq!(available(&alice), (Msat::sats(99), Msat::sats(0)));
     let payment = alice
         .send(HUB, &bob.address(), Msat::sats(10))
         .await
@@ -1867,149 +1034,6 @@ async fn a_hub_charging_more_than_agreed_is_not_paid_until_its_fees_are_approved
     // Lifted, the limit is back.
     alice.set_fee_ceilings(HUB, None).unwrap();
     assert_eq!(alice.fee_ceilings(HUB).unwrap(), None);
-}
-
-#[tokio::test]
-async fn a_renewal_refused_for_fees_changed_asks_them_again_once() {
-    let net = charging(Fee {
-        base: Msat::sats(0),
-        ppm: 50_000,
-    });
-    *net.stale.lock().unwrap() = Some(Fee::default());
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    *net.stale.lock().unwrap() = None;
-    alice.set_renew_limit(50_000);
-    assert!(alice.unlink().await.unwrap() > 0);
-    let renewals = renewals(&alice);
-    let states: Vec<_> = renewals.iter().map(|s| (&s.state, s.fee)).collect();
-    assert!(
-        matches!(states[..], [(State::Done, fee), (State::Abandoned(_), none)]
-            if fee == Msat::sats(5) && none.is_zero()),
-        "{states:?}"
-    );
-    assert_eq!(available(&alice), (Msat::sats(95), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn a_renewal_whose_hub_restarted_meanwhile_stays_linked_and_is_not_renewed_again() {
-    let net = charging(Fee::default());
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    // Released, but its answer lost: under way, its notes taken.
-    net.fail(RELEASE, Fault::Dropped);
-    assert!(matches!(alice.unlink().await, Err(Error::Pending { .. })));
-    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(100)));
-    net.restart(HUB);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    let fresh = made(&alice, &renewals[0].id);
-    assert!(
-        fresh.iter().all(|u| *u == Unlinking::StaysLinked),
-        "{fresh:?}"
-    );
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(100))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(100));
-}
-
-#[tokio::test]
-async fn a_renewal_its_hub_never_heard_of_is_finished_by_unlink_not_resume() {
-    let net = charging(Fee::default());
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    net.fail(OFFER, Fault::Lost);
-    assert!(matches!(alice.unlink().await, Err(Error::Pending { .. })));
-    let resumed = alice.resume().await.unwrap();
-    assert!(resumed.paid.is_empty() && resumed.pending.is_empty());
-    assert_eq!(renewals(&alice)[0].state, State::Offered);
-    assert!(alice.unlink().await.unwrap() > 0);
-    let renewals = renewals(&alice);
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    assert_eq!(renewals[0].state, State::Done);
-    assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn a_renewal_given_up_by_its_owner_is_not_made_again() {
-    let net = charging(Fee::default());
-    let alice = party(&net, 1).await;
-    let got = alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    net.fail(OFFER, Fault::Lost);
-    assert!(alice.unlink().await.is_err());
-    alice.abandon(&renewals(&alice)[0].id).unwrap();
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    let held = made(&alice, &got.id);
-    assert!(
-        held.iter().all(|u| *u == Unlinking::StaysLinked),
-        "{held:?}"
-    );
-    assert_eq!(available(&alice), (Msat::sats(100), Msat::sats(0)));
-}
-
-#[tokio::test]
-async fn notes_that_stay_linked_for_no_reason_recorded_are_never_renewed() {
-    let net = charging(Fee::default());
-    let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.restart(HUB);
-    // Linked for good as a file of an older version holds them, which
-    // recorded no reason.
-    net.fail(UNLINK, Fault::Refused(Code::Invalid));
-    net.fail(UNLINK, Fault::Refused(Code::Invalid));
-    net.fail(UNLINK, Fault::Refused(Code::Invalid));
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-    db.execute("UPDATE notes SET stays_linked = NULL", [])
-        .unwrap();
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    assert!(renewals(&alice).is_empty());
-}
-
-#[tokio::test]
-async fn an_unavailable_hub_leaves_the_other_hubs_notes_unlinked() {
-    const OTHER: &str = "http://other.test";
-    let net = network();
-    net.start(OTHER, FEE);
-    let alice = party(&net, 1).await;
-    alice.add_hub(OTHER).await.unwrap();
-    let here = alice.receive(&net.pay(HUB, &alice.address(), 8)).unwrap();
-    let there = alice.receive(&net.pay(OTHER, &alice.address(), 8)).unwrap();
-    // The first hub asked, HUB, does not answer.
-    net.fail(UNLINK, Fault::Lost);
-    assert!(matches!(
-        alice.unlink().await,
-        Err(Error::Unavailable { .. })
-    ));
-    assert_eq!(made(&alice, &here.id), [Unlinking::Linked]);
-    assert_eq!(made(&alice, &there.id), [Unlinking::Unlinked]);
-    assert_eq!(alice.unlink().await.unwrap(), 1);
-}
-
-#[tokio::test]
-async fn a_note_its_hub_refuses_to_unlink_stays_linked_and_spendable() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    net.fail(UNLINK, Fault::Refused(Code::Invalid));
-    assert_eq!(alice.unlink().await.unwrap(), 2);
-    assert_eq!(alice.unlink().await.unwrap(), 0);
-    let payment = alice
-        .send(HUB, &bob.address(), Msat::sats(98))
-        .await
-        .unwrap()
-        .payment;
-    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(98));
 }
 
 #[tokio::test]
@@ -2037,18 +1061,10 @@ async fn an_operations_parts_show_whom_its_notes_paid_and_what_it_kept() {
         ],
         "{parts:?}"
     );
-    for part in &parts {
-        assert_eq!(
-            part.notes.iter().copied().sum::<Msat>(),
-            part.amount,
-            "{part:?}"
-        );
-        assert!(part.notes.windows(2).all(|w| w[0] >= w[1]), "{part:?}");
-    }
-    // What it kept is the change made the wallet's, note for note.
+    // What it kept is the change made the wallet's: one note.
     let made: Vec<Msat> = notes.made.iter().map(|n| n.amount).collect();
-    assert_eq!(parts[2].notes, made);
-    // Bob was paid in the notes made for him.
+    assert_eq!(made, [parts[2].amount]);
+    // Bob was paid in one note.
     let received = bob.receive(&sent.payment).unwrap();
     let his: Vec<Msat> = bob
         .operation_notes(&received.id)
@@ -2057,82 +1073,12 @@ async fn an_operations_parts_show_whom_its_notes_paid_and_what_it_kept() {
         .iter()
         .map(|n| n.amount)
         .collect();
-    assert_eq!(parts[0].notes, his);
+    assert_eq!(his, [parts[0].amount]);
 
     // None of the wallet's: nothing.
     assert!(alice.operation_parts(&"00".repeat(32)).unwrap().is_empty());
     assert!(matches!(
         alice.operation_parts("zz"),
-        Err(Error::Invalid(_))
-    ));
-}
-
-#[tokio::test]
-async fn an_operations_notes_show_what_it_spent_and_made_and_which_are_unlinked() {
-    let net = network();
-    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
-    let got = alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
-    let paid = alice.operation_notes(&got.id).unwrap();
-    assert!(paid.spent.is_empty(), "{paid:?}");
-    assert_eq!(
-        paid.made.iter().map(|n| n.amount).sum::<Msat>(),
-        Msat::sats(100)
-    );
-    assert!(paid.made.windows(2).all(|w| w[0].amount >= w[1].amount));
-    for note in &paid.made {
-        assert_eq!((note.unlinked, note.hub.as_str()), (Unlinking::Linked, HUB));
-        assert_eq!(
-            (&note.made_by, &note.spent_by, note.gone),
-            (&got.id, &None, false)
-        );
-    }
-    assert_eq!(alice.unlink().await.unwrap(), paid.made.len());
-    let unlinked = alice.operation_notes(&got.id).unwrap().made;
-    assert!(unlinked.iter().all(|n| n.unlinked == Unlinking::Unlinked));
-    // Unlinking keeps each note's identifier.
-    let ids = |notes: &[NoteRecord]| notes.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&unlinked), ids(&paid.made));
-
-    // A payment spends them, its change made the wallet's.
-    let sent = alice
-        .send(HUB, &bob.address(), Msat::sats(50))
-        .await
-        .unwrap();
-    let fee = alice.sends().unwrap()[0].fee;
-    let notes = alice.operation_notes(&sent.id).unwrap();
-    let spent: Msat = notes.spent.iter().map(|n| n.amount).sum();
-    let change: Msat = notes.made.iter().map(|n| n.amount).sum();
-    assert_eq!(spent, Msat::sats(50) + fee + change, "{notes:?}");
-    assert!(notes
-        .spent
-        .iter()
-        .all(|n| n.spent_by.as_ref() == Some(&sent.id)));
-    assert!(notes
-        .made
-        .iter()
-        .all(|n| n.made_by == sent.id && n.spent_by.is_none()));
-    let spent_now = alice.operation_notes(&got.id).unwrap().made;
-    let by_payment = spent_now
-        .iter()
-        .filter(|n| n.spent_by.as_ref() == Some(&sent.id));
-    assert_eq!(by_payment.count(), notes.spent.len());
-
-    // A note its hub refuses to unlink stays linked.
-    let received = bob.receive(&sent.payment).unwrap();
-    net.fail(UNLINK, Fault::Refused(Code::Invalid));
-    let made = bob.operation_notes(&received.id).unwrap().made;
-    assert_eq!(bob.unlink().await.unwrap(), made.len() - 1);
-    let made = bob.operation_notes(&received.id).unwrap().made;
-    let refused = made.iter().filter(|n| n.unlinked == Unlinking::StaysLinked);
-    assert_eq!(refused.count(), 1, "{made:?}");
-
-    // None of the wallet's: nothing.
-    assert_eq!(
-        alice.operation_notes(&"00".repeat(32)).unwrap(),
-        Default::default()
-    );
-    assert!(matches!(
-        alice.operation_notes("zz"),
         Err(Error::Invalid(_))
     ));
 }
@@ -2227,7 +1173,8 @@ fn its_futures_run_on_any_runtime_thread() {
     send(wallet.add_hub(HUB));
     send(wallet.send(HUB, &to, Msat::sats(1)));
     send(wallet.resume());
-    send(wallet.unlink());
+    send(wallet.refresh());
+    send(wallet.reshape(HUB, &[Msat::sats(1)]));
     send(wallet.check());
 }
 
@@ -2310,14 +1257,13 @@ async fn a_signed_send_whose_forgotten_offer_is_refused_again_is_given_up() {
 }
 
 #[tokio::test]
-async fn a_payment_below_a_satoshi_is_paid_to_the_millisatoshi() {
-    // A hub's defaults: 100 msat, 100 ppm and 100 msat a note made.
+async fn a_payment_below_a_satoshi_is_paid_to_the_millisatoshi_in_one_note() {
+    // A hub of 100 msat a spend and 100 msat a note made.
     let net = Net::new();
     net.start_per_note(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::from_msat(100),
-            ppm: 100,
         },
         100,
     );
@@ -2328,63 +1274,10 @@ async fn a_payment_below_a_satoshi_is_paid_to_the_millisatoshi() {
     let paid = alice.send(HUB, &bob.address(), amount).await.unwrap();
     assert_eq!(bob.receive(&paid.payment).unwrap().amount, amount);
     assert_eq!(available(&bob), (amount, Msat::ZERO));
-    // 250 msat in the fewest notes below a satoshi: 100, 100 and 50.
-    let his: Vec<_> = bob
-        .notes()
-        .unwrap()
-        .iter()
-        .map(|n| (n.denomination, n.count))
-        .collect();
-    assert_eq!(his, [(Msat::from_msat(100), 2), (Msat::from_msat(50), 1)]);
-    // The fee is what the hub asks of the notes made, and the rest is
-    // the payer's: nothing lost but the fee.
+    let his: Vec<_> = bob.notes().unwrap().iter().map(|n| n.amount).collect();
+    assert_eq!(his, [amount]);
+    // The fee is flat: 100 msat, and 100 for each of the two notes made.
+    assert_eq!(quote, Msat::from_msat(300));
     assert_eq!(alice.sends().unwrap()[0].fee, quote);
     assert_eq!(available(&alice).0 + amount + quote, Msat::sats(64));
-    let operation = alice.operation_notes(&paid.id).unwrap();
-    let fee = alice.hubs().unwrap()[0].1.fees.spending();
-    assert!(quote >= fee.due(Msat::sats(64), 3 + operation.made.len()));
-    assert!(quote < Msat::sats(5), "{quote}");
-}
-
-#[tokio::test]
-async fn notes_below_a_satoshi_are_reminted_into_whole_satoshis_when_too_many() {
-    // A note made costs 100 msat: what is below a satoshi may be given up
-    // with the fee when keeping it in notes of its own would cost more.
-    let net = Net::new();
-    net.start_per_note(HUB, Fee::default(), 100);
-    let bob = party(&net, 2).await;
-    for _ in 0..40 {
-        let paid = net.pay_msat(HUB, &bob.address(), Msat::from_msat(500));
-        bob.receive(&paid).unwrap();
-    }
-    let held = |bob: &Party| -> Vec<Msat> {
-        (bob.notes().unwrap().iter())
-            .flat_map(|n| std::iter::repeat_n(n.denomination, n.count as usize))
-            .collect()
-    };
-    assert_eq!(held(&bob), [Msat::from_msat(500); 40]);
-    bob.unlink().await.unwrap();
-    let quote = bob.optimization_quote(HUB).unwrap().unwrap();
-    let done = bob
-        .optimize_notes(HUB, Msat::sats(1))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(done.quote, quote);
-    // Two notes of 500 msat are a note of a satoshi.
-    let after = held(&bob);
-    assert!(after.len() < 40, "{after:?}");
-    assert!(after.iter().any(|d| d.is_whole_sat()), "{after:?}");
-    let kept: Msat = after.iter().copied().sum();
-    assert_eq!(kept + quote.fee, Msat::sats(20));
-    let made = bob.operation_notes(&done.id).unwrap().made.len();
-    let due = bob.hubs().unwrap()[0]
-        .1
-        .fees
-        .spending()
-        .due(quote.value, made);
-    assert!(
-        quote.fee >= due && quote.fee - due < Msat::sats(1),
-        "{quote:?}"
-    );
 }

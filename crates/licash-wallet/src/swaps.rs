@@ -221,7 +221,7 @@ impl<T: Transport> Wallet<T> {
         }
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the first's failure first.
-        let hubs = both(self.refresh(&from), self.refresh(&to));
+        let hubs = both(self.refresh_info(&from), self.refresh_info(&to));
         let ((from_said, to_said), offer) = both(hubs, self.fresh_terms(&provider)).await;
         let ((_, from_info), (_, to_info)) = (from_said?, to_said?);
         let offer: swaps::Info = offer?;
@@ -673,7 +673,7 @@ impl<T: Transport> Wallet<T> {
     pub async fn refresh_hub(&self, url: &str) -> Result<(), Error> {
         let url = hub_url(url)?;
         self.hub(&url)?;
-        self.refresh(&url).await.map(|_| ())
+        self.refresh_info(&url).await.map(|_| ())
     }
 
     /// The swaps made, newest first.

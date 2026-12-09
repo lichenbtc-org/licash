@@ -8,13 +8,12 @@ mod net;
 use std::sync::Arc;
 
 use licash::spend::{lock_hash, ChainProfile};
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_wallet::{ClaimSlot, Error, Msat, Pairing, Wallet};
-use net::{Fault, Link, Net, HUB};
+use net::{Link, Net, HUB};
 
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(2),
-    ppm: 0,
 };
 const OTHER: &str = "http://other.test";
 const ID: [u8; 32] = [7; 32];
@@ -73,7 +72,7 @@ async fn a_phone_s_notes_at_a_hub_go_to_a_paired_laptop_and_stay_frozen_until_un
     let net = Net::new();
     net.start(HUB, FEE);
     net.start(OTHER, FEE);
-    let phone = party(&net, 3, &[100]).await;
+    let phone = party(&net, 3, &[100, 20]).await;
     let laptop = party(&net, 1, &[4]).await;
     let payee = party(&net, 2, &[]).await;
     let (p, l) = (&phone.wallet, &laptop.wallet);
@@ -132,12 +131,9 @@ async fn a_phone_s_notes_at_a_hub_go_to_a_paired_laptop_and_stay_frozen_until_un
     // Received there all the same, and exported again to the same
     // pairing only: what is new is added.
     p.receive(&net.pay(HUB, &p.address(), 20)).unwrap();
-    // Nothing unlinked, renewed or remade there by itself, quietly: the
-    // other hub's notes unlinked first, no unlink is asked at all.
-    p.unlink().await.unwrap();
-    net.fail(licash_api::UNLINK, Fault::Lost);
-    assert_eq!(p.unlink().await.unwrap(), 0);
-    assert_eq!(p.maintain_notes().await.unwrap(), 0);
+    // Nothing refreshed there by itself, quietly: a note its hub knows
+    // is paid to the wallet itself only where the hub is not frozen.
+    assert_eq!(p.refresh().await.unwrap(), 0);
     assert_eq!(available_at(p, HUB), at_hub + Msat::sats(20));
     assert!(exported(&p.export_hub(HUB, &l.pairing().unwrap())));
     let again = p.export_hub(HUB, &pairing).unwrap();
@@ -150,7 +146,7 @@ async fn a_phone_s_notes_at_a_hub_go_to_a_paired_laptop_and_stay_frozen_until_un
 
     // The laptop's recovery claims them, past its own notes.
     let filled = l.claim_imported(&ID, &laptop.keyset, 1_000, 31).unwrap();
-    let claimed: Msat = filled.iter().map(|n| n.note.message().denomination()).sum();
+    let claimed: Msat = filled.iter().map(|n| n.note.amount()).sum();
     assert_eq!(claimed, at_hub + Msat::sats(20));
     assert_eq!(l.unclaim_notes(&ID).unwrap(), filled.len());
 
@@ -159,9 +155,6 @@ async fn a_phone_s_notes_at_a_hub_go_to_a_paired_laptop_and_stay_frozen_until_un
     assert!(p.unfreeze_hub(&format!("{HUB}/")).unwrap());
     assert!(!p.unfreeze_hub(HUB).unwrap());
     assert!(p.exported_hubs().unwrap().is_empty());
-    // Its linked notes there unlinked again, the first ask lost.
-    assert!(p.unlink().await.is_err());
-    assert!(p.unlink().await.unwrap() > 0);
     p.send(HUB, &to, Msat::sats(5)).await.unwrap();
     assert!(p.recoverable(&slots, 1_000, None).unwrap()[&ID] > 0);
 }
@@ -175,7 +168,7 @@ async fn cold_storage_withdraws_from_no_hub_frozen() {
     let net = Net::new();
     net.start(HUB, FEE);
     net.start(OTHER, FEE);
-    let phone = party(&net, 3, &[100]).await;
+    let phone = party(&net, 3, &[100, 20]).await;
     let laptop = party(&net, 1, &[]).await;
     let p = &phone.wallet;
     p.add_hub(&format!("{OTHER}/")).await.unwrap();

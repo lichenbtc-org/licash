@@ -9,7 +9,7 @@ use licash::{
     claim::Branch,
     spend::ChainProfile,
 };
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_wallet::{
     bearer::{BearerEntry, BearerGroup},
     BearerNote, BearerRead, BearerReader, Error, HubId, Msat, Target, Wallet,
@@ -25,20 +25,20 @@ fn bearer(net: &std::sync::Arc<Net>, amount: u64) -> (BearerNote, licash::note::
     let keys = OwnerKeys::from_seed(&SEED).unwrap();
     let payment = net.pay(HUB, &keys.address(), amount);
     let hub = net.hub(HUB);
-    let (signed, notes, unlock) = payment.decode(|id| hub.keyset(id)).unwrap();
+    let (signed, unlock) = payment.decode(|id| hub.keyset(id)).unwrap();
     let keyset = hub.keyset(signed.proposal().keyset_id()).unwrap().clone();
     let proposal = signed.proposal();
-    let received = keys.scan_key().receive(proposal).unwrap();
+    let received = keys.scan_key().receive(&keyset, proposal).unwrap();
     assert!(!received.is_empty());
     let entries = received
         .iter()
         .map(|r| {
             let note = signed
-                .open_granted_output(&keyset, &notes, r.position as usize, &r.derivation, &unlock)
+                .open_granted_output(&keyset, r.position as usize, &r.derivation, &unlock)
                 .unwrap();
             BearerEntry {
                 index: index(r.branch, r.position as usize).unwrap(),
-                denomination: r.derivation.message().denomination(),
+                amount: r.derivation.amount(),
                 tail: note.to_compact_bytes(),
             }
         })
@@ -65,9 +65,8 @@ fn start() -> std::sync::Arc<Net> {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     net
@@ -78,7 +77,7 @@ fn the_notes_of_a_bearer_note_are_rebuilt_from_its_seed_and_verified() {
     let net = start();
     let (note, keyset) = bearer(&net, 100);
     assert_eq!(note.amount(), Msat::sats(100));
-    assert!(note.groups()[0].entries.len() > 1);
+    assert_eq!(note.groups()[0].entries.len(), 1);
 
     let notes = note.notes(&keyset).unwrap();
     assert_eq!(notes.len(), note.groups()[0].entries.len());
@@ -90,7 +89,7 @@ fn the_notes_of_a_bearer_note_are_rebuilt_from_its_seed_and_verified() {
             .unwrap();
         assert_eq!(*proposal, note.groups()[0].proposal);
         assert_eq!(*ephemeral, note.groups()[0].ephemeral);
-        assert_eq!(n.message().denomination(), entry.denomination);
+        assert_eq!(n.amount(), entry.amount);
         n.verify(&keyset).unwrap();
     }
 

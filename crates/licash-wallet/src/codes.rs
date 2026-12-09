@@ -232,15 +232,9 @@ impl<T: Transport> Wallet<T> {
         for (url, reason) in inboxed.failed {
             collected.failed.push((index, format!("{url}: {reason}")));
         }
-        let taken = !inboxed.received.is_empty();
         collected
             .received
             .extend(inboxed.received.into_iter().map(|r| (index, r)));
-        if taken {
-            if let Err(e) = wallet.unlink().await {
-                tracing::info!(index, "notes of an extra code not unlinked: {e}");
-            }
-        }
         // On regtest, for tests, at once.
         let waits = self.network() != ChainProfile::Core30DefaultRegtest;
         let (receipts, sends) = (wallet.receipts()?, wallet.sends()?);

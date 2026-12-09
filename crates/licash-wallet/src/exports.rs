@@ -13,8 +13,8 @@
 //! A hold key signing claims in two contracts voids its note in both, and
 //! a note spent at its hub is one a claim no longer recovers: so the hub
 //! is frozen here first, recorded before the export is read. Frozen, the
-//! wallet hands none of its notes there to the hub, to pay, lock, unlink,
-//! renew or remake ([`frozen`]), and none of its own recoveries claims
+//! wallet hands none of its notes there to the hub, to pay, lock or
+//! reshape ([`frozen`]), and none of its own recoveries claims
 //! them; it still receives there. Unfrozen ([`Wallet::unfreeze_hub`]) once
 //! the other wallet forgot them ([`Wallet::discard_imported`]). The same
 //! export again, to the same pairing, adds what was received meanwhile.
@@ -124,11 +124,11 @@ fn later() -> Error {
     )
 }
 
-/// Refused if the note `y` is of a hub frozen ([`Wallet::export_hub`]):
+/// Refused if the note `y` (its identity) is of a hub frozen ([`Wallet::export_hub`]):
 /// what each path handing a note to its hub asks first, in the
 /// transaction recording it. Every note is, to a file whose exports a
 /// later version keeps.
-pub(crate) fn frozen(c: &Connection, y: &[u8; 33]) -> Result<(), Error> {
+pub(crate) fn frozen(c: &Connection, y: &[u8; 64]) -> Result<(), Error> {
     match component_version(c)? {
         None => Ok(()),
         Some(VERSION) => {
@@ -138,7 +138,7 @@ pub(crate) fn frozen(c: &Connection, y: &[u8; 33]) -> Result<(), Error> {
                      JOIN keysets k ON k.id = n.keyset
                      JOIN exports e ON e.hub = k.hub
                      JOIN reach r ON r.hub = k.hub
-                     WHERE n.y = ?1",
+                     WHERE n.id = ?1",
                     [y.as_slice()],
                     |r| r.get(0),
                 )
@@ -155,24 +155,9 @@ pub(crate) fn frozen(c: &Connection, y: &[u8; 33]) -> Result<(), Error> {
     }
 }
 
-/// Whether the hub of id `hub` is frozen: what work the wallet does by
-/// itself skips quietly. Every hub is, to a file whose exports a later
-/// version keeps.
-pub(crate) fn frozen_hub(c: &Connection, hub: i64) -> Result<bool, Error> {
-    Ok(match component_version(c)? {
-        None => false,
-        Some(VERSION) => c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM exports WHERE hub = ?1)",
-            [hub],
-            |r| r.get(0),
-        )?,
-        Some(_) => true,
-    })
-}
-
 /// The SQL condition on a hub's id, the column or expression `hub`, that
-/// it is not frozen, of the file `c` reads: as [`frozen_hub`], for a
-/// query choosing notes.
+/// it is not frozen, of the file `c` reads: every hub is, to a file whose
+/// exports a later version keeps. For a query choosing notes.
 pub(crate) fn thawed_sql(c: &Connection, hub: &str) -> Result<String, Error> {
     Ok(match component_version(c)? {
         None => "1".into(),

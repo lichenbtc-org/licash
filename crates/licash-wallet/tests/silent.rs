@@ -26,7 +26,7 @@ use bitcoin::{
     ScriptBuf, Sequence, TapSighashType, Transaction, TxIn, TxMerkleNode, TxOut, Txid, Witness,
 };
 use licash::spend::ChainProfile;
-use licash_api::{BlockTweaks, Fee, Hex, Info};
+use licash_api::{BlockTweaks, Hex, Info, SpendFee};
 use licash_onchain::silent::{self, SpAddress};
 use licash_wallet::{Blocks, Error, Payee, PaymentCode, Response, SilentSpend, Transport, Wallet};
 use net::{Link, Net, HUB};
@@ -431,9 +431,8 @@ async fn setup() -> Setup {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let chain = Chain::new();
@@ -474,9 +473,8 @@ impl Setup {
     async fn other(&self, first: u32, view: View) {
         self.hub.net.start(
             OTHER,
-            Fee {
+            SpendFee {
                 base: Msat::sats(0),
-                ppm: 0,
             },
         );
         let view = View {

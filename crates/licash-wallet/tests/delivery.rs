@@ -9,7 +9,7 @@ use licash_wallet::Msat;
 use std::sync::Arc;
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
-use licash_api::{inbox, Fee};
+use licash_api::{inbox, SpendFee};
 use licash_wallet::{Delivery, Error, LicashCode, State, Wallet, ACK_WITHIN};
 use net::{Conduct, Fault, Link, Net, HUB};
 
@@ -35,9 +35,8 @@ async fn pair(conduct: Conduct) -> Pair {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         },
     );
     net.conduct(HUB, conduct);
@@ -554,18 +553,16 @@ async fn a_payment_under_a_key_refused_for_its_fee_is_given_up_not_made_again() 
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         },
     );
     net.conduct(HUB, Conduct::Keeps);
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, 1), wallet(&net, &dir, 2));
     // Alice agreed to fees the hub no longer charges.
-    *net.stale.lock().unwrap() = Some(Fee {
+    *net.stale.lock().unwrap() = Some(SpendFee {
         base: Msat::sats(0),
-        ppm: 0,
     });
     alice.add_hub(HUB).await.unwrap();
     *net.stale.lock().unwrap() = None;
@@ -604,9 +601,8 @@ async fn a_flood_of_millisatoshi_payments_costs_its_payer_alone_and_holds_no_inb
         .ok()
         .map_or(50, |n| n.parse().unwrap());
     let net = Net::new();
-    let fee = Fee {
+    let fee = SpendFee {
         base: Msat::from_msat(100),
-        ppm: 100,
     };
     net.start_per_note(HUB, fee, 100);
     net.conduct(HUB, Conduct::Keeps);
@@ -653,7 +649,7 @@ async fn a_flood_of_millisatoshi_payments_costs_its_payer_alone_and_holds_no_inb
     assert_eq!(held(&bob), Msat::from_msat(flood));
     assert!(bob.sends().unwrap().is_empty(), "Bob paid for something");
     assert_eq!(net.kept(HUB), (flood as usize, flood as usize));
-    let notes: u64 = bob.notes().unwrap().iter().map(|n| n.count).sum();
+    let notes = bob.notes().unwrap().len() as u64;
     // Alice hears they were collected: nothing to mail, even later.
     assert!(alice.due().await.unwrap().is_empty());
     assert_eq!(alice.delivering().unwrap(), 0);

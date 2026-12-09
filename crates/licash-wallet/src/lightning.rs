@@ -441,7 +441,7 @@ impl<T: Transport> Wallet<T> {
         let judge = |offer: &swaps::Info| via_terms(&provider, offer, at, &invoice, msat, max_fee);
         let (offer, (locked, fee, expiry)) = self.quoted_terms(&provider, judge).await?;
         let fees = self.agreed_fees(hub, &url, &info)?;
-        let (_, selection) = self.select(hub, locked, &fees.locking())?;
+        let (_, selection) = self.select(hub, locked, 1, &fees.locking())?;
         Ok(ViaQuote {
             info: offer,
             amount: Msat::from_msat(msat),
@@ -568,7 +568,7 @@ impl<T: Transport> Wallet<T> {
         let msat = self.payable(&invoice)?;
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the hub's failure first.
-        let (said, offer) = crate::both(self.refresh(&url), self.fresh_terms(&provider)).await;
+        let (said, offer) = crate::both(self.refresh_info(&url), self.fresh_terms(&provider)).await;
         let (hub, info) = said?;
         let offer = offer?;
         let hash: [u8; 32] = *invoice.payment_hash().as_ref();
@@ -895,7 +895,7 @@ impl<T: Transport> Wallet<T> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let offer = self.receive_offer(&provider, &url).await?;
         let (amount, asks) = match (amount, exact) {
             (Some(amount), _) => (amount, offer.terms.asks(amount)),

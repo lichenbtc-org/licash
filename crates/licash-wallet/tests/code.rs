@@ -15,7 +15,7 @@ use bitcoin::{
     NetworkKind,
 };
 use licash::{address::OwnerKeys, spend::ChainProfile};
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_onchain::silent::Keys;
 use licash_wallet::{Error, HubId, LicashCode, PaymentCode, Wallet, CODE_HUBS, MAX_HUBS};
 use net::{Link, Net, HUB};
@@ -430,16 +430,14 @@ async fn payers_pay_at_a_hub_the_code_names_that_they_trust_and_hold_enough_at()
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     net.start(
         HUB2,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         },
     );
     *net.relays.lock().unwrap() = vec!["wss://relay.example".into()];
@@ -531,9 +529,8 @@ async fn a_wallet_names_its_few_preferred_hubs_in_its_code() {
     for url in &urls {
         net.start(
             url,
-            Fee {
+            SpendFee {
                 base: Msat::sats(0),
-                ppm: 0,
             },
         );
         ids.push(HubId::of(&alice.add_hub(url).await.unwrap().address));
@@ -553,19 +550,17 @@ async fn a_wallet_names_its_few_preferred_hubs_in_its_code() {
 #[tokio::test]
 async fn a_payer_knows_what_a_hub_charges_and_how_much_more_it_needs_there() {
     let net = Net::new();
-    // 1 and 10% of what a payment spends.
+    // 1 sat a spend, flat.
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 100_000,
         },
     );
     net.start(
         HUB2,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -573,22 +568,12 @@ async fn a_payer_knows_what_a_hub_charges_and_how_much_more_it_needs_there() {
     bob.add_hub(HUB).await.unwrap();
     bob.add_hub(HUB2).await.unwrap();
     bob.receive(&net.pay(HUB, &bob.address(), 50)).unwrap();
-    // Paying 40 spends 48 of the notes of 32, 16 and 2, its fee 1 + 4.8,
-    // to the millisatoshi; a lock of 40 as much.
+    // Paying 40 spends the note of 50, its fee 1; a lock of 40 as much.
     assert_eq!(bob.lacks(HUB, Msat::sats(40)).unwrap(), Msat::sats(0));
-    assert_eq!(
-        bob.send_fee(HUB, Msat::sats(40)).unwrap(),
-        Msat::from_msat(5_800)
-    );
-    assert_eq!(
-        bob.lock_fee(HUB, Msat::sats(40)).unwrap(),
-        Msat::from_msat(5_800)
-    );
-    // Paying 50 spends 56.667 held, its fee 1 + 5.667: 6.667 more.
-    assert_eq!(
-        bob.lacks(HUB, Msat::sats(50)).unwrap(),
-        Msat::from_msat(6_667)
-    );
+    assert_eq!(bob.send_fee(HUB, Msat::sats(40)).unwrap(), Msat::sats(1));
+    assert_eq!(bob.lock_fee(HUB, Msat::sats(40)).unwrap(), Msat::sats(1));
+    // Paying 50 needs its fee more: 1.
+    assert_eq!(bob.lacks(HUB, Msat::sats(50)).unwrap(), Msat::sats(1));
     let short = bob.send_fee(HUB, Msat::sats(50));
     assert!(
         matches!(short, Err(Error::Insufficient { .. })),
@@ -596,7 +581,7 @@ async fn a_payer_knows_what_a_hub_charges_and_how_much_more_it_needs_there() {
     );
     assert_eq!(
         bob.lacks(&format!("{HUB}/"), Msat::sats(50)).unwrap(),
-        Msat::from_msat(6_667)
+        Msat::sats(1)
     );
     // Holding none, and free there.
     assert_eq!(bob.lacks(HUB2, Msat::sats(30)).unwrap(), Msat::sats(30));
@@ -609,16 +594,14 @@ async fn a_wallet_code_says_where_it_reaches_its_hubs() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     net.start(
         HUB2,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -675,16 +658,14 @@ async fn a_code_given_out_for_donations_stays_while_it_pays_the_wallet() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     net.start(
         HUB2,
-        Fee {
+        SpendFee {
             base: Msat::sats(0),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
@@ -748,9 +729,8 @@ fn bolt11(currency: lightning_invoice::Currency, msat: u64) -> String {
 async fn what_a_payer_scanned_is_told_apart_as_the_app_and_the_cli_read_it() {
     use licash_wallet::Target;
     let net = Net::new();
-    let free = Fee {
+    let free = SpendFee {
         base: Msat::sats(0),
-        ppm: 0,
     };
     net.start(HUB, free);
     let dir = tempfile::tempdir().unwrap();

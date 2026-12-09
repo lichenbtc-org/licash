@@ -19,17 +19,16 @@ use crate::Error;
 
 pub(crate) use licash_store::now;
 
-/// The component the wallet's tables are, and its version. 7 holds notes
-/// of the note format v6, its amounts of notes in millisatoshis; a file of
-/// 6 holds v5 notes (a message without a nonce) counted in whole
-/// satoshis, one of 5 v4 notes, one of 4 v3 notes and grants, one of 3 v2
-/// notes, which this version cannot spend.
+/// The component the wallet's tables are, and its version. 8 holds value
+/// notes (`docs/value-notes.md`), each of any amount; a file of 7 or less
+/// holds notes of fixed denominations, which this version cannot spend and
+/// never migrates: it is refused, untouched ([`Store::open`]).
 const COMPONENT: &str = "wallet";
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 
-// Amounts of notes (denominations, payments, locks, fees of a hub or a
-// provider) are millisatoshis; amounts on Bitcoin (a deposit, a payout's
-// coin and budget) whole satoshis, as each table says.
+// Amounts of notes (notes, payments, locks, fees of a hub or a provider)
+// are millisatoshis; amounts on Bitcoin (a deposit, a payout's coin and
+// budget) whole satoshis, as each table says.
 
 /// A stage of an operation is a table of its own where its columns are
 /// known together (the terms of a deposit, the claim of a payout, a lock's
@@ -87,9 +86,9 @@ CREATE TABLE keysets (
 -- given up only once its hub proves an input spent otherwise, or refuses
 -- again an offer it forgot: its release is kept with it, as its hub may
 -- have kept it too.
--- renewal is 1 for a payment of the wallet's notes to itself renewing
--- them, which Wallet::unlink finishes. A payment made under a key of its
--- payer's, at most one each, is found again by it.
+-- maintenance is 1 for a payment of the wallet's notes to itself, which
+-- makes no payment to anyone (Wallet::refresh, Wallet::reshape). A payment
+-- made under a key of its payer's, at most one each, is found again by it.
 CREATE TABLE sends (
     id BLOB PRIMARY KEY,
     hub INTEGER NOT NULL REFERENCES hubs (id),
@@ -102,42 +101,40 @@ CREATE TABLE sends (
     created_at INTEGER NOT NULL,
     done_at INTEGER,
     abandoned TEXT,
-    renewal INTEGER NOT NULL DEFAULT 0 CHECK (renewal IN (0, 1)),
+    maintenance INTEGER NOT NULL DEFAULT 0 CHECK (maintenance IN (0, 1)),
     key BLOB
 ) STRICT;
 CREATE UNIQUE INDEX sends_key ON sends (key) WHERE key IS NOT NULL;
 
--- The owner's notes. Each was made at `position` of `branch` of the
--- proposal with ephemeral key `ephemeral`, where the scan key derives it
--- again.
+-- The owner's notes, by identity `P ‖ Q`, and kept for good: a note spent
+-- or gone stays, as the wallet refuses an output of an identity it ever
+-- held. Each was made at `position` of `branch` of the proposal with
+-- ephemeral key `ephemeral`, where the scan key derives it again. Its
+-- issuance is `ctx ‖ index ‖ issued` (`Note::to_compact_bytes`), checked
+-- when the note is read.
 CREATE TABLE notes (
-    y BLOB PRIMARY KEY,
+    id BLOB PRIMARY KEY CHECK (length(id) = 64),
     keyset BLOB NOT NULL REFERENCES keysets (id),
-    denom INTEGER NOT NULL CHECK (denom > 0),
-    note BLOB NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    blinding BLOB NOT NULL CHECK (length(blinding) = 32),
+    issuance BLOB NOT NULL,
     proposal BLOB NOT NULL,
     ephemeral BLOB NOT NULL,
     branch INTEGER NOT NULL,
     position INTEGER NOT NULL,
+    -- Whether its hub knows its amount: it was issued in public (a deposit,
+    -- a receipt over Lightning), or named in a close that did not complete.
+    -- Wallet::refresh pays such notes to the wallet itself.
+    known_to_hub INTEGER NOT NULL DEFAULT 0 CHECK (known_to_hub IN (0, 1)),
     -- What spends it, from when it chose it: the id of a send, of a lock,
     -- or of the recovery of a contract that claims it, as `spent_kind`
     -- says: both or neither.
     spent_by BLOB,
     spent_kind TEXT CHECK (spent_kind IN ('send', 'lock', 'recovery')),
-    -- 1 unlinked, 0 linked, -1 linked for good: its hub unlinks it no more.
-    unlinked INTEGER NOT NULL DEFAULT 0 CHECK (unlinked IN (-1, 0, 1)),
-    -- An unlink under way: its session, to ask the hub again.
-    session TEXT,
     -- When its hub showed it spent by a payment this file never made, by a
     -- copy of the wallet: it is never spent here.
     gone_at INTEGER,
     added_at INTEGER NOT NULL,
-    -- Why a note stays linked (unlinked = -1): the code its hub refused to
-    -- unlink it with ('expired' while the wallet may renew it), or
-    -- 'renewal_refused' once its hub refused to renew it.
-    stays_linked TEXT,
-    -- When it finished unlinking: its privacy rest starts then.
-    unlinked_at INTEGER,
     CHECK ((spent_by IS NULL) = (spent_kind IS NULL))
 ) STRICT;
 CREATE INDEX notes_spent_by ON notes (spent_by);
@@ -360,7 +357,11 @@ CREATE TABLE owed_locks (
     depth INTEGER NOT NULL,
     anchor BLOB,
     claimed_by BLOB,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    -- The amounts of its outputs, 8 bytes each, as the receipt that asked
+    -- for them named them: those of a lock of its hub's own notes, which
+    -- masks none. NULL of a lock of a payer's.
+    amounts BLOB
 ) STRICT;
 -- Its activation on Bitcoin, as JSON, and its block's height: deleted
 -- when a reorganization takes the block.
@@ -499,8 +500,10 @@ impl Store {
             Some(VERSION) => {}
             Some(v) if v < VERSION => {
                 return Err(Error::Setup(format!(
-                    "a wallet of an earlier version (schema {v}, this version reads {VERSION}), \
-                     left as it is: spend or pay out its notes with that version"
+                    "a wallet of a build before value notes (schema {v}, this build reads \
+                     {VERSION}), left as it is: spend or pay out its notes with that build, \
+                     the beta-1 release or a main image from before value notes \
+                     (docs/value-notes.md)"
                 )))
             }
             Some(v) => {

@@ -21,24 +21,13 @@ use licash::{
     spend::{
         lock_hash, FundedOutput, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
     },
-    value::{self, public_verify, Issued, PublicProof, RANGE_BITS},
+    value::{own_lock_context, public_verify, Issued, PublicProof, RANGE_BITS},
 };
 use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
 use crate::{count_fee, forwards, notify, now, retire, sql, Error, Hub, Notice, Refusal};
-
-/// The purpose of the public context a hub's own lock's outputs are proven
-/// under ([`own_lock_context`]).
-pub const OWN_LOCK_PURPOSE: &str = "lock";
-
-/// The context under which the amount of each output of the hub's own lock
-/// of `hash` is proven public ([`Hub::lock_own`]): at the output's position
-/// in the lock's pay branch.
-pub fn own_lock_context(hash: &[u8; 32]) -> [u8; 32] {
-    value::public_context(OWN_LOCK_PURPOSE, hash)
-}
 
 /// The timing of the locks a hub admits, in blocks unless named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

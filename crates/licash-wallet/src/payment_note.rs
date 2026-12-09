@@ -441,7 +441,7 @@ impl<T: Transport> Wallet<T> {
         if kept_by(&self.hub(url)?.1) {
             return Ok(true);
         }
-        Ok(kept_by(&self.refresh(url).await?.1))
+        Ok(kept_by(&self.refresh_info(url).await?.1))
     }
 }
 

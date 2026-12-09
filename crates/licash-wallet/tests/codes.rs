@@ -9,7 +9,7 @@ use licash_wallet::Msat;
 use std::sync::Arc;
 
 use licash::spend::ChainProfile;
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_wallet::{Error, LicashCode, PaymentNote, Wallet};
 use net::{Conduct, Link, Net, HUB};
 
@@ -32,9 +32,8 @@ async fn pair() -> Pair {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         },
     );
     net.conduct(HUB, Conduct::Keeps);
@@ -281,18 +280,16 @@ async fn a_hub_raising_its_fee_past_what_was_approved_is_paid_nothing() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(3),
-            ppm: 0,
         },
     );
     net.conduct(HUB, Conduct::Keeps);
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
     // Free as Alice added it, then 3 a spend.
-    *net.stale.lock().unwrap() = Some(Fee {
+    *net.stale.lock().unwrap() = Some(SpendFee {
         base: Msat::sats(0),
-        ppm: 0,
     });
     alice.add_hub(HUB).await.unwrap();
     *net.stale.lock().unwrap() = None;
@@ -332,16 +329,14 @@ async fn a_send_within_a_fee_pays_no_hub_raising_it_past() {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(3),
-            ppm: 0,
         },
     );
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
-    *net.stale.lock().unwrap() = Some(Fee {
+    *net.stale.lock().unwrap() = Some(SpendFee {
         base: Msat::sats(0),
-        ppm: 0,
     });
     alice.add_hub(HUB).await.unwrap();
     *net.stale.lock().unwrap() = None;

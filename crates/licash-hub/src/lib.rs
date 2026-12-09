@@ -62,7 +62,8 @@ use store::{now, setup_io, Store};
 pub use citable::MAX_EVIDENCE_BYTES;
 pub use evidence::Found;
 pub use forwards::{Forward, Forwarded, LOCAL};
-pub use locks::{own_lock_context, Lock, Settled, Timing, OWN_LOCK_PURPOSE};
+pub use licash::value::{own_lock_context, OWN_LOCK_PURPOSE};
+pub use locks::{Lock, Settled, Timing};
 pub use minted::Minted;
 pub use records::{ForwardRecord, LockRecord, Movement, MovementKind, Totals};
 

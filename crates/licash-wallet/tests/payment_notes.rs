@@ -9,7 +9,7 @@ use licash_wallet::Msat;
 use std::sync::Arc;
 
 use licash::spend::ChainProfile;
-use licash_api::{inbox, Fee};
+use licash_api::{inbox, SpendFee};
 use licash_wallet::{Error, LicashCode, PaymentNote, Wallet};
 use net::{Conduct, Link, Net, HUB};
 
@@ -34,9 +34,8 @@ async fn pair(conduct: Conduct) -> Pair {
     let net = Net::new();
     net.start(
         HUB,
-        Fee {
+        SpendFee {
             base: Msat::sats(1),
-            ppm: 0,
         },
     );
     net.conduct(HUB, conduct);

@@ -80,6 +80,18 @@ pub fn public_context(purpose: &str, id: &[u8]) -> [u8; 32] {
     tagged_hash("licash/value/public", &[purpose.as_bytes(), &[0], id])
 }
 
+/// The purpose of the public context a hub's own lock's outputs are proven
+/// under ([`own_lock_context`]).
+pub const OWN_LOCK_PURPOSE: &str = "lock";
+
+/// The context under which the amount of each output of a hub's own lock
+/// of `hash` is proven public: at the output's position in the lock's pay
+/// branch. The hub proves under it and the wallet that deposits to it
+/// proves the same.
+pub fn own_lock_context(hash: &[u8; 32]) -> [u8; 32] {
+    public_context(OWN_LOCK_PURPOSE, hash)
+}
+
 /// `m = H_s("licash/value/m", P ‖ Q)`.
 pub fn note_m(owner: &[u8; 32], hold: &[u8; 32]) -> Scalar {
     scalar_from_hash(&tagged_hash("licash/value/m", &[owner, hold]))

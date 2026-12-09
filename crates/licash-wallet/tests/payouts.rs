@@ -21,7 +21,7 @@ use bitcoin::{
 use licash::spend::ChainProfile;
 use licash_api::{
     swaps::{self, ChainRequest, ChainSwap},
-    Code, Fee, Funding, Hex, Problem, INFO,
+    Code, Fee, Funding, Hex, Problem, SpendFee, INFO,
 };
 use licash_hub::Timing;
 use licash_onchain::{deposit::Htlc, silent_claim::Share};
@@ -80,65 +80,6 @@ async fn a_payout_whose_lock_cannot_be_prepared_keeps_its_failed_history_line() 
     assert_eq!(eco.held(), before);
 }
 
-/// The hub's lock fee as estimated is below what its lock signs once the
-/// notes it takes are chosen: the payout is refused at its quote's ceiling
-/// before anything is locked, a line of the history all the same.
-#[tokio::test]
-async fn a_payout_whose_signed_lock_fee_passes_its_ceiling_locks_nothing() {
-    let eco = Eco::with_fee(Fee {
-        base: Msat::sats(0),
-        ppm: 100_000,
-    })
-    .await;
-    let before = eco.held();
-    let estimated = eco
-        .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
-        .await
-        .unwrap();
-    let quote = eco
-        .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, estimated.costs(), ONE_SAT)
-        .await
-        .unwrap();
-    let error = eco.client.payout(&quote).await.unwrap_err();
-    assert!(matches!(error, Error::FeeRose { .. }), "{error}");
-    assert!(
-        error
-            .to_string()
-            .contains(&format!("more than {}", quote.costs())),
-        "{error}"
-    );
-    let payouts = eco.client.payouts().unwrap();
-    assert_eq!(payouts.len(), 1);
-    assert_eq!(payouts[0].hash, quote.ticket);
-    assert_eq!(
-        payouts[0].state,
-        PayoutState::Failed(format!("its lock was not made: {error}"))
-    );
-    assert!(payouts[0].lock.is_none());
-    assert!(eco.client.locks().unwrap().is_empty());
-    assert_eq!(eco.held(), before);
-    // Within a ceiling the signed fee fits: paid out, under its ticket.
-    let quote = eco
-        .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
-        .await
-        .unwrap();
-    let payout = eco.client.payout(&quote).await.unwrap();
-    assert_eq!(payout.hash, quote.ticket);
-    let lock = eco.client.locks().unwrap().remove(0);
-    assert!(
-        lock.fee > quote.lock_fee,
-        "{} by {}",
-        lock.fee,
-        quote.lock_fee
-    );
-}
-
-/// A payout admitted whose lock never reached its hub (as if the wallet
-/// stopped before sending it) is open with its lock and notes: reopened,
-/// the wallet sends that lock and has the provider take the payout.
 #[tokio::test]
 async fn a_payout_whose_lock_was_never_sent_goes_on_once_reopened() {
     let eco = Eco::new().await;
@@ -572,7 +513,7 @@ impl Eco {
 
     async fn with_fee(fee: Fee) -> Self {
         let net = Net::new();
-        net.start_timed(A, fee, TIMED);
+        net.start_timed(A, SpendFee { base: fee.base }, TIMED);
         let dir = tempfile::tempdir().unwrap();
         let wallet = Wallet::create(
             &dir.path().join("provider.sqlite"),
@@ -593,9 +534,12 @@ impl Eco {
             taken: Mutex::default(),
         });
         let client = Self::client(&net, &desk, &dir, true).await;
-        client
-            .receive(&net.pay(A, &client.address(), 3000))
-            .unwrap();
+        // In several notes: each payout locks the notes it spends.
+        for _ in 0..3 {
+            client
+                .receive(&net.pay(A, &client.address(), 1000))
+                .unwrap();
+        }
         let view = net.view(A);
         Self {
             net,

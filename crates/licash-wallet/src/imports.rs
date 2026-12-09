@@ -27,10 +27,9 @@
 //! import writing to it is: absent, nothing was imported; of another
 //! version, nothing imported is claimed.
 //!
-//! An export is of format 1 of notes alone, as builds reading no locks
-//! read it, and of format 2 with locks: a build that reads neither format
-//! refuses the export whole, never part of it, and this build refuses a
-//! later format by its number.
+//! An export is of format 3 of notes alone and of format 4 with locks: a
+//! build that reads neither format refuses the export whole, never part of
+//! it, and this build refuses another format by its number.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -40,8 +39,9 @@ use chacha20poly1305::{
 };
 use licash::{
     amount::Msat,
+    authorization::SignedProposal,
     crypto::{random_scalar, tagged_hash, x_only_pub, Point, ScalarBytes},
-    note::{Keyset, Message},
+    note::{Keyset, Message, Note},
     source::Certificate,
     spend::ProposalId,
 };
@@ -53,24 +53,24 @@ use crate::{
     held, Error, Transport, Wallet,
 };
 
-/// The imports' tables, and their version: 2 in millisatoshis, in a
-/// wallet of schema 7 only; 1 in satoshis, in one of before, which this
-/// version never opens.
+/// The imports' tables, and their version: 3 of value notes, in a wallet
+/// of schema 8 only; 2 and 1 of notes of denominations, which this version
+/// never opens.
 const COMPONENT: &str = "imports";
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 /// No foreign keys, indexes or triggers, as the codes' tables.
 const SCHEMA: &str = "
--- A note of another wallet, by its point: its keyset, denomination (in
--- millisatoshis, as every amount here), its
+-- A note of another wallet, by its identity `P ‖ Q`: its keyset, amount
+-- (in millisatoshis, as every amount here), its
 -- coordinates (ClaimNote::to_bytes), its hold key sealed under a key of
 -- this wallet's seed, and the Nostr key of the bridge it came from. The
 -- recovery claiming it, once taken, and why it was dropped from one, if
 -- it was: never claimed again.
 CREATE TABLE imported_notes (
-    y BLOB PRIMARY KEY,
+    id BLOB PRIMARY KEY,
     keyset BLOB NOT NULL,
-    denom INTEGER NOT NULL,
+    amount INTEGER NOT NULL,
     note BLOB NOT NULL,
     hold_key BLOB NOT NULL,
     source BLOB NOT NULL,
@@ -107,9 +107,10 @@ CREATE TABLE imported_locks (
 
 /// The layout of an export: its format, the Nostr key of the bridge it is
 /// of, the key it is sealed to, an ephemeral key, then its notes sealed:
-/// of [`Plain`] in format 1, of [`PlainLocks`] in format 2.
-const FORMAT: u8 = 1;
-const FORMAT_LOCKS: u8 = 2;
+/// of [`Plain`] in format 3, of [`PlainLocks`] in format 4. Formats 1 and 2
+/// were of notes of denominations, which this build does not read.
+const FORMAT: u8 = 3;
+const FORMAT_LOCKS: u8 = 4;
 const HEADER: usize = 1 + 32 + 32 + 33;
 
 /// The branch of an imported lock's row: its refund, the only one kept.
@@ -162,7 +163,7 @@ pub struct ImportedSource {
     pub void: usize,
 }
 
-/// An export of format 1 before sealing: keysets, and notes of them by
+/// An export of format 3 before sealing: keysets, and notes of them by
 /// position.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +172,7 @@ struct Plain {
     notes: Vec<Exported>,
 }
 
-/// An export of format 2 before sealing: [`Plain`]'s, and locks.
+/// An export of format 4 before sealing: [`Plain`]'s, and locks.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlainLocks {
@@ -188,13 +189,16 @@ struct Exported {
     hold_key: String,
 }
 
-/// A lock's [`Refund`] exported, under the keyset its request names; its
-/// hub's certificate and its inputs' hold keys in hex, of the bytes the
-/// hub and the keys are.
+/// A lock's [`Refund`] exported, under the keyset of the id it names: its
+/// signed body, its inputs' notes if its hub never certified it, its hub's
+/// certificate and its inputs' hold keys in hex, of the bytes the notes,
+/// the hub and the keys are.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExportedLock {
-    request: licash_api::Lock,
+    keyset: String,
+    signed: String,
+    notes: Vec<String>,
     certificate: Option<String>,
     outputs: Vec<ExportedOutput>,
     inputs: Vec<String>,
@@ -205,6 +209,7 @@ struct ExportedLock {
 struct ExportedOutput {
     index: u32,
     message: String,
+    amount: u64,
     blinding: String,
     hold_key: String,
 }
@@ -212,12 +217,17 @@ struct ExportedOutput {
 impl ExportedLock {
     fn of(refund: &Refund) -> Self {
         Self {
-            request: licash_api::Lock::new(&refund.signed, &refund.notes),
+            keyset: hex::encode(refund.signed.proposal().keyset_id()),
+            signed: hex::encode(refund.signed.to_bytes()),
+            notes: (refund.notes.iter())
+                .map(|n| hex::encode(n.to_bytes()))
+                .collect(),
             certificate: (refund.certificate.as_ref()).map(|c| hex::encode(c.to_bytes())),
             outputs: (refund.outputs.iter())
                 .map(|o| ExportedOutput {
                     index: o.index,
                     message: hex::encode(o.message.to_bytes()),
+                    amount: o.amount.msat(),
                     blinding: hex::encode(o.blinding.0),
                     hold_key: hex::encode(o.hold_key.0),
                 })
@@ -228,14 +238,22 @@ impl ExportedLock {
 
     /// The keyset its request names.
     fn keyset(&self) -> Result<[u8; 32], Error> {
-        (self.request.keyset.0.as_slice().try_into()).map_err(|_| bad("a lock's keyset"))
+        let mut id = [0u8; 32];
+        hex::decode_to_slice(&self.keyset, &mut id).map_err(|_| bad("a lock's keyset"))?;
+        Ok(id)
     }
 
     /// Its [`Refund`] under `keyset`, read, not checked
     /// ([`Refund::check`]).
     fn refund(&self, keyset: &Keyset) -> Result<Refund, Error> {
-        let lookup = |id: &[u8; 32]| (id == keyset.id()).then_some(keyset);
-        let (signed, notes) = (self.request.decode(lookup)).map_err(|_| bad("a lock"))?;
+        let signed = hex::decode(&self.signed).map_err(|_| bad("a lock"))?;
+        let signed = SignedProposal::from_bytes(keyset, &signed).map_err(|_| bad("a lock"))?;
+        let notes = (self.notes.iter())
+            .map(|n| {
+                let bytes = hex::decode(n).map_err(|_| bad("a lock's note"))?;
+                Ok::<_, Error>(Note::from_bytes(keyset, &bytes)?)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let certificate = match &self.certificate {
             Some(c) => {
                 let bytes = hex::decode(c).map_err(|_| bad("a lock's certificate"))?;
@@ -254,6 +272,7 @@ impl ExportedLock {
             outputs.push(RefundOutput {
                 index: o.index,
                 message: Message::from_bytes(&message)?,
+                amount: Msat::from_msat(o.amount),
                 blinding: key(&o.blinding)?,
                 hold_key: key(&o.hold_key)?,
             });
@@ -319,7 +338,7 @@ pub(crate) fn lifted(x: &[u8; 32]) -> Result<k256::ProjectivePoint, Error> {
 }
 
 /// The cipher a hold key imported as note `y` is kept under, of `root`.
-fn kept(root: &[u8; 32], y: &[u8; 33]) -> ChaCha20Poly1305 {
+fn kept(root: &[u8; 32], y: &[u8; 64]) -> ChaCha20Poly1305 {
     ChaCha20Poly1305::new(&Key::from(tagged_hash("licash/imports/key", &[root, y])))
 }
 
@@ -331,14 +350,14 @@ fn bad(why: &str) -> Error {
 pub(crate) fn hold_key(
     c: &Connection,
     root: &[u8; 32],
-    y: &[u8; 33],
+    y: &[u8; 64],
 ) -> Result<Option<ScalarBytes>, Error> {
     if !present(c)? {
         return Ok(None);
     }
     let sealed: Option<Vec<u8>> = c
         .query_row(
-            "SELECT hold_key FROM imported_notes WHERE y = ?1",
+            "SELECT hold_key FROM imported_notes WHERE id = ?1",
             [y.as_slice()],
             |r| r.get(0),
         )
@@ -391,7 +410,7 @@ fn opened_lock(
     keyset: &Keyset,
     id: &[u8; 32],
     record: &[u8],
-) -> Result<(LockClaim, Vec<[u8; 33]>), Error> {
+) -> Result<(LockClaim, Vec<[u8; 64]>), Error> {
     let (cipher, aad) = kept_lock(root, id);
     let payload = Payload {
         msg: record,
@@ -412,19 +431,17 @@ fn opened_lock(
     Ok((claim, points))
 }
 
-/// The points of `refund`'s inputs and of its outputs to the wallet.
-fn points(refund: &Refund) -> Result<Vec<[u8; 33]>, Error> {
-    let inputs = refund.notes.iter().map(|n| n.message());
+/// The identities of `refund`'s inputs and of its outputs to the wallet.
+fn points(refund: &Refund) -> Result<Vec<[u8; 64]>, Error> {
+    let inputs = refund.signed.proposal().inputs().iter();
     let outputs = refund.outputs.iter().map(|o| &o.message);
-    (inputs.chain(outputs))
-        .map(|m| Ok(m.identifier()?.0))
-        .collect()
+    Ok(inputs.chain(outputs).map(Message::to_bytes).collect())
 }
 
 /// The points of the inputs and outputs of the locks imported a recovery
 /// took, kept under `root`: notes imported later of them (their refund, or
 /// their inputs freed) are claimed by no other.
-fn taken_points(c: &Connection, root: &[u8; 32]) -> Result<HashSet<[u8; 33]>, Error> {
+fn taken_points(c: &Connection, root: &[u8; 32]) -> Result<HashSet<[u8; 64]>, Error> {
     let mut points = HashSet::new();
     if !locks_present(c)? {
         return Ok(points);
@@ -452,17 +469,17 @@ fn taken_points(c: &Connection, root: &[u8; 32]) -> Result<HashSet<[u8; 33]>, Er
 }
 
 /// Whether one of `points` is a note of this wallet's, or one imported.
-fn overlaps(c: &Connection, points: &[[u8; 33]]) -> Result<bool, Error> {
+fn overlaps(c: &Connection, points: &[[u8; 64]]) -> Result<bool, Error> {
     let imported = present(c)?;
     for y in points {
         let own: bool = c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM notes WHERE y = ?1)",
+            "SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?1)",
             [y.as_slice()],
             |r| r.get(0),
         )?;
         let theirs = imported
             && c.query_row(
-                "SELECT EXISTS (SELECT 1 FROM imported_notes WHERE y = ?1)",
+                "SELECT EXISTS (SELECT 1 FROM imported_notes WHERE id = ?1)",
                 [y.as_slice()],
                 |r| r.get(0),
             )?;
@@ -550,7 +567,7 @@ pub(crate) fn claimed(
     }
     let mut stmt = c.prepare(
         "SELECT note FROM imported_notes WHERE claimed_by = ?1 AND keyset = ?2
-         ORDER BY denom DESC, y",
+         ORDER BY amount DESC, id",
     )?;
     let rows = stmt.query_map(params![id, keyset.id()], |r| r.get::<_, Vec<u8>>(0))?;
     let notes = rows.collect::<Result<Vec<_>, _>>()?;
@@ -603,12 +620,12 @@ impl<T: Transport> Wallet<T> {
                 }
                 Ok(keysets[id].0)
             };
-            let rows: Vec<([u8; 33], [u8; 32])> = {
+            let rows: Vec<([u8; 64], [u8; 32])> = {
                 let mut stmt = c.prepare(
-                    "SELECT y, keyset FROM notes
-                     WHERE spent_by IS NULL AND session IS NULL AND gone_at IS NULL
+                    "SELECT id, keyset FROM notes
+                     WHERE spent_by IS NULL AND gone_at IS NULL
                         AND (?1 IS NULL OR keyset IN (SELECT id FROM keysets WHERE hub = ?1))
-                     ORDER BY keyset, denom DESC, y",
+                     ORDER BY keyset, amount DESC, id",
                 )?;
                 let rows = stmt.query_map([hub], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 rows.collect::<Result<_, _>>()?
@@ -625,7 +642,7 @@ impl<T: Transport> Wallet<T> {
                     return Err(Error::Invalid("a note not of this wallet's keys".into()));
                 }
                 let key = self.hold_key_of(&held)?;
-                amount = amount.saturating_add(held.note.message().denomination());
+                amount = amount.saturating_add(held.note.amount());
                 let note = ClaimNote {
                     note: held.note,
                     ephemeral: held.ephemeral.0,
@@ -665,7 +682,7 @@ impl<T: Transport> Wallet<T> {
                     });
                 match refund {
                     Ok(Some(refund)) if !refund.outputs.is_empty() => {
-                        let worth = refund.outputs.iter().map(|o| o.message.denomination());
+                        let worth = refund.outputs.iter().map(|o| o.amount);
                         locked = locked.saturating_add(worth.sum());
                         locks.push(ExportedLock::of(&refund));
                     }
@@ -795,8 +812,8 @@ impl<T: Transport> Wallet<T> {
             if !holds {
                 return Err(bad("a hold key not its note's"));
             }
-            let y = message.identifier()?.0;
-            rows.push((y, *keyset.id(), message.denomination(), bytes, key));
+            let y = message.to_bytes();
+            rows.push((y, *keyset.id(), note.note.amount(), bytes, key));
         }
         let mut locks = Vec::with_capacity(plain.locks.len());
         for exported in &plain.locks {
@@ -815,9 +832,9 @@ impl<T: Transport> Wallet<T> {
         let (added, amount, known, new_locks, locked) = self.store.write(|t| {
             writable(t)?;
             let (mut added, mut amount, mut known) = (0, Msat::ZERO, 0);
-            for (y, keyset, denom, note, key) in &rows {
+            for (y, keyset, worth, note, key) in &rows {
                 let own: bool = t.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM notes WHERE y = ?1)",
+                    "SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?1)",
                     [y.as_slice()],
                     |r| r.get(0),
                 )?;
@@ -833,12 +850,12 @@ impl<T: Transport> Wallet<T> {
                     .map_err(|_| Error::Invalid("a hold key not sealed".into()))?;
                 let new = t.execute(
                     "INSERT OR IGNORE INTO imported_notes
-                        (y, keyset, denom, note, hold_key, source, added_at)
+                        (id, keyset, amount, note, hold_key, source, added_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         y.as_slice(),
                         keyset,
-                        i64::try_from(denom.msat()).map_err(crate::invalid)?,
+                        i64::try_from(worth.msat()).map_err(crate::invalid)?,
                         note,
                         sealed,
                         source,
@@ -847,7 +864,7 @@ impl<T: Transport> Wallet<T> {
                 )?;
                 if new == 1 {
                     added += 1;
-                    amount = amount.saturating_add(*denom);
+                    amount = amount.saturating_add(*worth);
                 } else {
                     known += 1;
                 }
@@ -930,7 +947,7 @@ impl<T: Transport> Wallet<T> {
             if present(c)? {
                 let mut stmt = c.prepare(
                     "SELECT source, COUNT(*),
-                        COALESCE(SUM(CASE WHEN void IS NULL THEN denom ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN void IS NULL THEN amount ELSE 0 END), 0),
                         COUNT(claimed_by), COUNT(void)
                      FROM imported_notes GROUP BY source",
                 )?;
@@ -1174,29 +1191,29 @@ impl<T: Transport> Wallet<T> {
                 return Ok(Vec::new());
             }
             let taken = taken_points(t, &root)?;
-            let mut stock: Vec<([u8; 33], u64, Vec<u8>)> = {
+            let mut stock: Vec<([u8; 64], u64, Vec<u8>)> = {
                 let mut stmt = t.prepare(
-                    "SELECT y, denom, note FROM imported_notes
+                    "SELECT id, amount, note FROM imported_notes
                      WHERE keyset = ?1 AND claimed_by IS NULL AND void IS NULL
-                        AND denom >= 1000
-                     ORDER BY denom DESC, y",
+                        AND amount >= 1000
+                     ORDER BY amount DESC, id",
                 )?;
                 // In satoshis, as a claim's cap: none below one, as of
                 // the wallet's own ([`crate::claims`]).
                 let rows = stmt.query_map([keyset.id()], |r| {
-                    let denom = crate::store::msat(r.get::<_, i64>(1)?);
-                    Ok((r.get(0)?, denom.sat_floor(), r.get(2)?))
+                    let amount = crate::store::msat(r.get::<_, i64>(1)?);
+                    Ok((r.get(0)?, amount.sat_floor(), r.get(2)?))
                 })?;
                 rows.collect::<Result<_, _>>()?
             };
             stock.retain(|(y, _, _)| !taken.contains(y));
-            let denoms: Vec<u64> = stock.iter().map(|(_, d, _)| *d).collect();
+            let amounts: Vec<u64> = stock.iter().map(|(_, a, _)| *a).collect();
             let mut notes = Vec::new();
-            for i in crate::claims::share(&denoms, cap, max) {
+            for i in crate::claims::share(&amounts, cap, max) {
                 let (y, _, note) = &stock[i];
                 let taken = t.execute(
                     "UPDATE imported_notes SET claimed_by = ?1
-                     WHERE y = ?2 AND claimed_by IS NULL AND void IS NULL",
+                     WHERE id = ?2 AND claimed_by IS NULL AND void IS NULL",
                     params![id, y.as_slice()],
                 )?;
                 if taken != 1 {
@@ -1211,13 +1228,13 @@ impl<T: Transport> Wallet<T> {
     /// Drop the notes imported from the claim of contract `id`, for good,
     /// as `why` says its claim would not be owed whole with them: their
     /// points.
-    pub fn void_imported(&self, id: &[u8; 32], why: &str) -> Result<Vec<[u8; 33]>, Error> {
+    pub fn void_imported(&self, id: &[u8; 32], why: &str) -> Result<Vec<[u8; 64]>, Error> {
         self.store.write(|t| {
             if !present(t)? {
                 return Ok(Vec::new());
             }
-            let ys: Vec<[u8; 33]> = {
-                let mut stmt = t.prepare("SELECT y FROM imported_notes WHERE claimed_by = ?1")?;
+            let ys: Vec<[u8; 64]> = {
+                let mut stmt = t.prepare("SELECT id FROM imported_notes WHERE claimed_by = ?1")?;
                 let rows = stmt.query_map([id], |r| r.get(0))?;
                 rows.collect::<Result<_, _>>()?
             };

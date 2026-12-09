@@ -48,7 +48,8 @@ use licash::{
     amount::Msat,
     claim::Branch,
     crypto::{scalar_from_hash, tagged_hash, Point},
-    spend::{lock_hash, ProposalId},
+    spend::{lock_hash, FundedOutput, ProposalId},
+    value,
 };
 use licash_api::{CloseTerms, Code, DepositStatus, Depositing, Hex, Info, Receive, ReceiveState};
 use licash_onchain::{
@@ -335,7 +336,7 @@ impl<T: Transport> Wallet<T> {
     pub async fn deposit(&self, url: &str, amount: u64) -> Result<Deposit, Error> {
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let deposits = info
             .deposits
             .as_ref()
@@ -366,7 +367,7 @@ impl<T: Transport> Wallet<T> {
     pub async fn deposit_paying(&self, url: &str, pays: u64) -> Result<Deposit, Error> {
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let deposits = info
             .deposits
             .as_ref()
@@ -406,7 +407,7 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<CloseDeposit, Error> {
         let url = hub_url(url)?;
         self.not_visited(&url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         let deposits = info
             .deposits
             .as_ref()
@@ -568,14 +569,19 @@ impl<T: Transport> Wallet<T> {
         let me = self.address();
         let notes = Msat::from_sat(amount)
             .ok_or_else(|| Error::Invalid(format!("a deposit of {amount} sat is too large")))?;
-        let (keyset, outputs) = keysets
-            .iter()
-            .find_map(|k| {
-                let outputs = crate::outputs(k, &ephemeral, Branch::Pay, &[(&me, notes)]);
-                Some((k, outputs.ok()?))
-            })
-            .ok_or_else(|| Error::Invalid(format!("hub {url} has no keyset making {amount}")))?;
         let hash = lock_hash(&preimage);
+        // One note of what it locks, its amount public to the hub, which
+        // issues it in the context of the deposit.
+        let keyset = keysets
+            .first()
+            .ok_or_else(|| Error::Invalid(format!("hub {url} has no keyset")))?;
+        let derivation = ephemeral.derive(&me, notes, Branch::Pay, 0)?;
+        let output = FundedOutput::from_opening(keyset, derivation.opening())?;
+        // The hub proves the amounts of its own lock under the context of its
+        // hash.
+        let ctx = value::own_lock_context(&hash);
+        let proof = value::public_prove(keyset.value(), &ctx, 0, derivation.opening());
+        let outputs = [(output, proof)];
         let body = licash_api::Deposit {
             receive: Receive::new(keyset.id(), &ephemeral.public(), &outputs, &hash),
             refund: Hex(x_only(&refund_key).serialize().to_vec()),
@@ -681,7 +687,7 @@ impl<T: Transport> Wallet<T> {
     /// unknown there.
     pub async fn find_deposits(&self, url: &str) -> Result<Vec<Deposit>, Error> {
         let url = hub_url(url)?;
-        let (hub, info) = self.refresh(&url).await?;
+        let (hub, info) = self.refresh_info(&url).await?;
         self.find_deposits_at(hub, &url, &info).await
     }
 
@@ -816,7 +822,7 @@ impl<T: Transport> Wallet<T> {
         };
         let (_, ephemeral, hash) = request.receive.terms().map_err(invalid)?;
         let outputs = request.receive.outputs().map_err(invalid)?;
-        let notes = Msat::checked_sum(outputs.iter().map(|o| o.denomination()))
+        let notes = Msat::checked_sum(outputs.iter().map(|(o, _)| o.amount()))
             .ok_or_else(|| wrong("of outputs overflowing"))?;
         // A deposit's notes are worth its whole satoshis.
         if !notes.is_whole_sat() {
@@ -1262,7 +1268,7 @@ impl<T: Transport> Wallet<T> {
         close: Option<CloseTerms>,
         terms: &Depositing,
     ) -> Result<Htlc, Error> {
-        let (_, info) = self.refresh(url).await?;
+        let (_, info) = self.refresh_info(url).await?;
         let wrong = |why: String| Error::Invalid(format!("hub {url} answered a deposit {why}"));
         let deposits = info
             .deposits

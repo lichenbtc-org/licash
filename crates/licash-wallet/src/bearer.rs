@@ -3,17 +3,17 @@
 //! sequence of them.
 //!
 //! A sender pays her notes to a throwaway address whose 32-byte seed she
-//! draws, opens that payment with the throwaway keys and unlinks the notes.
+//! draws, and opens that payment with the throwaway keys.
 //! A [`BearerNote`] is that seed and the opened notes: whoever holds it
 //! sweeps the notes into a wallet of their own, and until someone does the
 //! sender can sweep them back. It does not expire and has no amount limit.
 //! It is money: whoever reads it may spend it, so it is never logged.
 //!
-//! # Binary form, version 1
+//! # Binary form, version 2
 //!
 //! All integers are big-endian.
 //!
-//! - the version byte `1`, and the network's byte as payment codes write
+//! - the version byte `2`, and the network's byte as payment codes write
 //!   it;
 //! - the seed (32 bytes) and the hub's [`HubId`] (16);
 //! - where to reach the hub, as a payment code's location record does: the
@@ -24,12 +24,11 @@
 //! - the number of groups (1 to 255), each group a payment's: its proposal
 //!   id (32), its ephemeral key (33), the number of its notes (1 to 255)
 //!   and each note: its derivation index (u32, [`licash::address::index`]:
-//!   the refund branch in the high bit), its denomination in millisatoshis
-//!   (u64, not zero) and its tail (u16 length and bytes): the signature and
-//!   evidence of the note ([`licash::note::Note::to_compact_bytes`]).
+//!   the refund branch in the high bit), its amount in millisatoshis
+//!   (u64, not zero) and its tail (u16 length and bytes): the issuance of
+//!   the note ([`licash::note::Note::to_compact_bytes`]).
 //!
-//! The whole is at most [`MAX_BYTES`]: some 40 notes, whose evidence is
-//! unlinked.
+//! The whole is at most [`MAX_BYTES`]: some 40 notes.
 //!
 //! # Text form
 //!
@@ -89,7 +88,7 @@ pub const MAX_BYTES: usize = 5000;
 /// gives as one static QR code: a larger one is easier scanned as parts.
 pub const STATIC_QR_MAX: usize = 600;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 /// A note's payment's notes of one bearer note, and what it takes to find
 /// them.
@@ -106,8 +105,8 @@ pub struct BearerGroup {
 pub struct BearerEntry {
     /// Its derivation index: [`licash::address::index`].
     pub index: u32,
-    pub denomination: Msat,
-    /// The signature and evidence: [`Note::to_compact_bytes`].
+    pub amount: Msat,
+    /// The issuance: [`Note::to_compact_bytes`].
     pub tail: Vec<u8>,
 }
 
@@ -165,7 +164,7 @@ impl BearerNote {
     /// is no location a payment code could write (https, or http to an
     /// onion service; a public host but on regtest; at most 64 characters
     /// past its scheme), if there are no groups or notes or more than 255
-    /// of either, a denomination is zero or an amount overflows, an index
+    /// of either, an amount is zero or overflows, an index
     /// or a proposal repeats, an ephemeral key is not a point, or its
     /// binary form is over [`MAX_BYTES`].
     pub fn new(
@@ -193,17 +192,17 @@ impl BearerNote {
                 return Err(invalid("an ephemeral key that is not a point"));
             }
             for (m, entry) in group.entries.iter().enumerate() {
-                if entry.denomination.is_zero() {
+                if entry.amount.is_zero() {
                     return Err(invalid("a note of nothing"));
                 }
                 if group.entries[..m].iter().any(|e| e.index == entry.index) {
                     return Err(invalid("a note twice"));
                 }
                 if u16::try_from(entry.tail.len()).is_err() {
-                    return Err(invalid("a note's evidence too long"));
+                    return Err(invalid("a note's issuance too long"));
                 }
                 amount = amount
-                    .checked_add(entry.denomination)
+                    .checked_add(entry.amount)
                     .ok_or_else(|| invalid("an amount past what is counted"))?;
             }
         }
@@ -251,7 +250,7 @@ impl BearerNote {
     pub fn amount(&self) -> Msat {
         // Checked when it was made: the sum is within a `u64`.
         let all = self.groups.iter().flat_map(|g| &g.entries);
-        Msat::checked_sum(all.map(|e| e.denomination)).unwrap_or(Msat::MAX)
+        Msat::checked_sum(all.map(|e| e.amount)).unwrap_or(Msat::MAX)
     }
 
     /// Names this bearer note, whoever holds a copy of it: a hash of its
@@ -274,7 +273,7 @@ impl BearerNote {
 
     /// Its notes, verified: for each the index, its proposal, the
     /// proposal's ephemeral key and the note, rebuilt from the seed and its
-    /// evidence, which is checked against `keyset` offline. Refused if
+    /// issuance, which is checked against `keyset` offline. Refused if
     /// `keyset` is not the note's, or any note fails.
     pub fn notes(&self, keyset: &Keyset) -> Result<Vec<(u32, ProposalId, Point, Note)>, Error> {
         if keyset.id() != &self.keyset {
@@ -289,14 +288,16 @@ impl BearerNote {
                     _ => Branch::Refund,
                 };
                 let position = (entry.index & !REFUND_INDEX) as usize;
-                let derivation = keys.scan_key().derive(
-                    &group.ephemeral,
-                    entry.denomination,
-                    branch,
-                    position,
+                let derivation =
+                    keys.scan_key()
+                        .derive(&group.ephemeral, entry.amount, branch, position)?;
+                let note = Note::from_compact_bytes(
+                    keyset,
+                    derivation.message(),
+                    entry.amount,
+                    &derivation.blinding(),
+                    &entry.tail,
                 )?;
-                let note =
-                    Note::from_compact_bytes(keyset, derivation.message().clone(), &entry.tail)?;
                 notes.push((entry.index, group.proposal, group.ephemeral, note));
             }
         }
@@ -319,7 +320,7 @@ impl BearerNote {
             bytes.push(group.entries.len() as u8);
             for entry in &group.entries {
                 bytes.extend(entry.index.to_be_bytes());
-                bytes.extend(entry.denomination.msat().to_be_bytes());
+                bytes.extend(entry.amount.msat().to_be_bytes());
                 bytes.extend((entry.tail.len() as u16).to_be_bytes());
                 bytes.extend(&entry.tail);
             }
@@ -334,10 +335,18 @@ impl BearerNote {
             return Err(invalid(format!("more than {MAX_BYTES} bytes")));
         }
         let mut r = Cursor(bytes);
-        if r.byte()? != VERSION {
-            return Err(Error::Invalid(
-                "a bearer note of a later version: update the app".into(),
-            ));
+        match r.byte()? {
+            VERSION => {}
+            0 | 1 => {
+                return Err(Error::Invalid(
+                    "a bearer note of a build before value notes: take it with that build".into(),
+                ))
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "a bearer note of a later version: update the app".into(),
+                ))
+            }
         }
         let tag = r.byte()?;
         let network = network_of(tag).ok_or_else(|| invalid(format!("network {tag}")))?;
@@ -359,12 +368,12 @@ impl BearerNote {
             let mut entries = Vec::new();
             for _ in 0..r.byte()? {
                 let index = u32::from_be_bytes(r.array()?);
-                let denomination = Msat::from_msat(u64::from_be_bytes(r.array()?));
+                let amount = Msat::from_msat(u64::from_be_bytes(r.array()?));
                 let len = usize::from(u16::from_be_bytes(r.array()?));
                 let tail = r.take(len)?.to_vec();
                 entries.push(BearerEntry {
                     index,
-                    denomination,
+                    amount,
                     tail,
                 });
             }
@@ -536,8 +545,7 @@ mod tests {
 
     const URL: &str = "https://hub.example.com";
 
-    /// The tail of a note of unlinked evidence: a signature, the tag and
-    /// a proof, not valid ones.
+    /// The tail of a note, bytes of some shape: not a valid issuance.
     fn tail(seed: u8) -> Vec<u8> {
         let mut tail = vec![2];
         tail.extend((1..33).map(|i| i ^ seed));
@@ -560,7 +568,7 @@ mod tests {
         (0..n)
             .map(|i| BearerEntry {
                 index: i as u32,
-                denomination: Msat::from_msat(1000 << (i % 20)),
+                amount: Msat::from_msat(1000 << (i % 20)),
                 tail: tail(i as u8 + 1),
             })
             .collect()
@@ -689,9 +697,9 @@ mod tests {
         assert!(make(URL, vec![empty]).is_err());
         let many: Vec<BearerGroup> = (1..=255).map(|p| group(p as u8, 1)).collect();
         assert!(make(URL, many).is_err(), "over the bytes");
-        // Zero denomination, duplicates, invalid points, overflow.
+        // Zero amount, duplicates, invalid points, overflow.
         let mut zero = group(1, 2);
-        zero.entries[1].denomination = Msat::ZERO;
+        zero.entries[1].amount = Msat::ZERO;
         assert!(make(URL, vec![zero]).is_err());
         let mut twice = group(1, 2);
         twice.entries[1].index = 0;
@@ -704,7 +712,7 @@ mod tests {
         identity.ephemeral = Point([0; 33]);
         assert!(make(URL, vec![identity]).is_err());
         let mut big = group(1, 2);
-        big.entries[0].denomination = Msat::MAX;
+        big.entries[0].amount = Msat::MAX;
         assert!(make(URL, vec![big]).is_err());
     }
 
@@ -719,8 +727,11 @@ mod tests {
         let good = note(2).to_bytes();
         let err = |bytes: &[u8]| BearerNote::from_bytes(bytes).unwrap_err().to_string();
         let mut later = good.clone();
-        later[0] = 2;
+        later[0] = 3;
         assert!(err(&later).contains("later version: update the app"));
+        let mut earlier = good.clone();
+        earlier[0] = 1;
+        assert!(err(&earlier).contains("before value notes"));
         for cut in [0, 1, 40, 60, good.len() - 1] {
             assert!(BearerNote::from_bytes(&good[..cut]).is_err(), "{cut}");
         }
@@ -743,7 +754,7 @@ mod tests {
         no_notes[at_groups] = 1;
         no_notes.push(0);
         assert!(BearerNote::from_bytes(&no_notes).is_err());
-        // A denomination of zero, a repeated index and a bad point.
+        // An amount of zero, a repeated index and a bad point.
         let first = at_groups + 1 + 32 + 33 + 1;
         let mut zero = good.clone();
         zero[first + 4..first + 12].fill(0);
