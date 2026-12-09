@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, amountText, chargeExact, digits, feeOf, host, middle, msat, msatDigits, msatOf, parseSats, payingExact, rateOf, sat, satsOf, share, shortHost } from "../src/format";
+import { ago, amountText, charge, digits, feeOf, host, middle, msat, msatDigits, msatGroup, msatOf, parseSats, paying, percent, sat, satsOf, share, shortHost, splitFraction } from "../src/format";
 
 describe("amounts", () => {
   test("grouped, the unit said, msat exact to three decimals", () => {
@@ -74,12 +74,15 @@ describe("amounts", () => {
 });
 
 describe("fees", () => {
-  test("a share in two significant digits, <0.01% below, none for none", () => {
+  test("a share in two significant digits, ppm below 0.01%, none for none", () => {
     expect(share(24, 10_000)).toBe("0.24%");
     expect(share(12, 1_000)).toBe("1.2%");
     expect(share(5, 100)).toBe("5%");
     expect(share(12, 100)).toBe("12%");
-    expect(share(1, 1_000_000)).toBe("<0.01%");
+    expect(share(1, 1_000_000)).toBe("1 ppm");
+    expect(share(99, 1_000_000)).toBe("99 ppm");
+    expect(share(100, 1_000_000)).toBe("0.01%");
+    expect(share(1, 10_000_000)).toBe("<1 ppm");
     expect(share(0, 100)).toBeNull();
   });
 
@@ -93,18 +96,35 @@ describe("fees", () => {
     expect(share(30, 1)).toBe("3,000%");
   });
 
-  test("ppm only where a percent cannot be read (Format.kt rateOf)", () => {
-    expect(rateOf(3)).toBe("3 ppm");
-    expect(rateOf(99)).toBe("99 ppm");
-    expect(rateOf(100)).toBe("0.01%");
-    expect(rateOf(5_000)).toBe("0.5%");
-    expect(chargeExact({ base_msat: 0, ppm: 1 })).toBe("1 ppm");
-    expect(chargeExact({ base_msat: 1_000, ppm: 1 })).toBe("1 sat + 1 ppm");
-    expect(chargeExact({ base_msat: 0, ppm: 0 })).toBe("None");
+  test("every rate says ppm where a percent cannot be read (Format.kt percent)", () => {
+    expect(percent(3)).toBe("3 ppm");
+    expect(percent(99)).toBe("99 ppm");
+    expect(percent(100)).toBe("0.01%");
+    expect(percent(5_000)).toBe("0.5%");
+    expect(percent(12_345)).toBe("1.2%");
+    expect(percent(0)).toBe("0%");
+    expect(charge({ base_msat: 0, ppm: 1 })).toBe("1 ppm");
+    expect(charge({ base_msat: 1_000, ppm: 1 })).toBe("1 sat + 1 ppm");
+    expect(charge({ base_msat: 0, ppm: 0 })).toBe("None");
     const hub = { fee_base_msat: 0, fee_ppm: 1, fee_output_msat: 100 };
-    expect(payingExact(hub)).toBe("1 ppm + 0.1 sat a note");
-    expect(payingExact({ ...hub, fee_ppm: 0 })).toBe("0.1 sat a note");
-    expect(payingExact({ ...hub, fee_output_msat: 0 })).toBe("1 ppm");
+    expect(paying(hub)).toBe("1 ppm + 0.1 sat a note");
+    expect(paying({ ...hub, fee_ppm: 0 })).toBe("0.1 sat a note");
+    expect(paying({ ...hub, fee_output_msat: 0 })).toBe("1 ppm");
+  });
+
+  test("compared amounts all show three decimals when any has a fraction (Format.kt msatGroup)", () => {
+    expect(msatGroup([1_000, 2_000])).toEqual(["1 sat", "2 sat"]);
+    expect(msatGroup([1_500, 2_000, 1])).toEqual(["1.500 sat", "2.000 sat", "0.001 sat"]);
+    expect(msatGroup([12_345_000, 500])).toEqual(["12,345.000 sat", "0.500 sat"]);
+    expect(msatGroup([])).toEqual([]);
+    expect(msat(1_500)).toBe("1.5 sat");
+  });
+
+  test("only the decimals of an amount alone are split off (Fraction.kt withFraction)", () => {
+    expect(splitFraction("12,345.5 sat")).toEqual(["12,345", ".5", " sat"]);
+    expect(splitFraction("0.250")).toEqual(["0", ".250", ""]);
+    expect(splitFraction("+0.001")).toEqual(["+0", ".001", ""]);
+    for (const text of ["12,345 sat", "None", "0.24%", "1 sat + 0.01%", "Up to 1.5 sat", "1.5 sat · 0.24%"]) expect(splitFraction(text)).toBeNull();
   });
 
   test("a fee says what it is of, or None", () => {

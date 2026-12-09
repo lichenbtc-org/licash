@@ -9,7 +9,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { canShare, saveFile, shareFile } from "./files";
 import { RAISED_MEANS } from "./fees";
-import { charge, chargeExact, digits, feeOf, host, msat, paying, payingExact, rateOf, sat, shortHost, span } from "./format";
+import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { blockSeconds, blocksSpan } from "./vault-logic";
@@ -181,7 +181,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
 
 /** A hub's interest by the year, on its own part of the cover, then on hers if it charges any (Hubs.kt `interestOf`). */
 export const interestOf = (range: { ppm_year: number; ppm_year_funded: number }): string =>
-  `${rateOf(range.ppm_year)} a year${range.ppm_year_funded === 0 ? "" : `, ${rateOf(range.ppm_year_funded)} on yours`}`;
+  `${percent(range.ppm_year)} a year${range.ppm_year_funded === 0 ? "" : `, ${percent(range.ppm_year_funded)} on yours`}`;
 
 /** What its vaults cost and cover within the range it lets be chosen, a row each, short enough not to be cut (Hubs.kt `HubFees`): the (i) on the protect sheet says what interest and the reserve are. */
 function VaultTerms(props: { contracts: Contracts; secs: number }) {
@@ -252,12 +252,12 @@ export function HubPage(props: { url: string }) {
       {hub ? (
         <>
           <Group title="Paying">
-            <Entry title="In Licash" value={payingExact(hub)} testid="fee-pay" />
+            <Entry title="In Licash" value={paying(hub)} testid="fee-pay" />
           </Group>
           {core.caps.vaults && hub.contracts ? <VaultTerms contracts={hub.contracts} secs={secs} /> : null}
           <Group title="Held payments">
-            <Entry title="Holding one" value={chargeExact(hub.lock_fee)} />
-            <Entry title="Refunding one" value={chargeExact(hub.refund_fee)} />
+            <Entry title="Holding one" value={charge(hub.lock_fee)} />
+            <Entry title="Refunding one" value={charge(hub.refund_fee)} />
           </Group>
           <Group title="This hub">
             <Line label="Mailbox" value={hub.mailbox ? "Yes" : "No"} testid="hub-mailbox" />

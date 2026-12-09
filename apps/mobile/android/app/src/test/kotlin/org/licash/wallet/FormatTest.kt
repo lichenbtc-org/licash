@@ -65,7 +65,11 @@ class FormatTest {
     fun a_fee_says_what_it_is_of_the_amount() {
         assertEquals(null, share(0uL, 100uL))
         assertEquals(null, share(5uL, 0uL))
-        assertEquals("<0.01%", share(1uL, 1_000_000uL))
+        // Below 0.01% a share is ppm, as every rate is.
+        assertEquals("1 ppm", share(1uL, 1_000_000uL))
+        assertEquals("99 ppm", share(99uL, 1_000_000uL))
+        assertEquals("0.01%", share(100uL, 1_000_000uL))
+        assertEquals("<1 ppm", share(1uL, 10_000_000uL))
         assertEquals("0.24%", share(24uL, 10_000uL))
         assertEquals("1%", share(1uL, 100uL))
         assertEquals("1.2%", share(12uL, 1_000uL))
@@ -80,13 +84,27 @@ class FormatTest {
         assertEquals("99%", share(995_000uL, 1_000_000uL))
         assertEquals("99%", share(994_000uL, 1_000_000uL))
         assertEquals("120%", share(6uL, 5uL))
-        assertEquals("3 ppm", rateOf(3uL))
-        assertEquals("0.01%", rateOf(100uL))
-        assertEquals("0.5%", rateOf(5_000uL))
-        assertEquals("0%", rateOf(0uL))
+        assertEquals("3 ppm", percent(3uL))
+        assertEquals("99 ppm", percent(99uL))
+        assertEquals("0.01%", percent(100uL))
+        assertEquals("0.5%", percent(5_000uL))
+        assertEquals("1.2%", percent(12_345uL))
+        assertEquals("0.012%", percent(123uL))
+        assertEquals("100%", percent(1_000_000uL))
+        assertEquals("0%", percent(0uL))
         assertEquals("12 sat · 0.24%", feeOf(12uL, 5_000uL))
         assertEquals("0 sat", feeOf(0uL, 5_000uL))
         assertEquals("12.5 sat · 0.25%", msatFeeOf(12_500uL, 5_000_000uL))
+    }
+
+    @Test
+    fun compared_amounts_all_show_three_decimals_when_any_has_a_fraction() {
+        assertEquals(listOf("1 sat", "2 sat"), msatGroup(listOf(1_000uL, 2_000uL)))
+        assertEquals(listOf("1.500 sat", "2.000 sat", "0.001 sat"), msatGroup(listOf(1_500uL, 2_000uL, 1uL)))
+        assertEquals(listOf("12,345.000 sat", "0.500 sat"), msatGroup(listOf(12_345_000uL, 500uL)))
+        // A lone amount is said by msat, trimmed.
+        assertEquals("1.5 sat", msat(1_500uL))
+        assertEquals(emptyList<String>(), msatGroup(emptyList()))
     }
 
     @Test

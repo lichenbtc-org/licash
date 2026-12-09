@@ -201,7 +201,8 @@ pub fn fee_of<A: Amount>(fee: A, amount: A) -> String {
 }
 
 /// What `fee` is of `of`, to two significant digits: `0.24%`, `1.2%`,
-/// `12%`, `<0.01%` below. Nothing for no fee, or a fee of nothing.
+/// `12%`, and as [`percent`] says a rate below 0.01%: `3 ppm`, `<1 ppm`.
+/// Nothing for no fee, or a fee of nothing.
 pub fn share<A: Amount>(fee: A, of: A) -> Option<String> {
     let (fee, of) = (fee.in_msat(), of.in_msat());
     if fee == 0 || of == 0 {
@@ -209,7 +210,8 @@ pub fn share<A: Amount>(fee: A, of: A) -> Option<String> {
     }
     let at = |scale: u128| u64::try_from((fee * scale + of / 2) / of).unwrap_or(u64::MAX);
     Some(match at(10_000) {
-        0 => "<0.01%".into(),
+        _ if at(1_000_000) == 0 => "<1 ppm".into(),
+        _ if at(1_000_000) < 100 => format!("{} ppm", at(1_000_000)),
         h if h < 100 => format!("0.{h:02}%"),
         _ => match at(1_000) {
             t if t < 100 && t % 10 > 0 => format!("{}.{}%", t / 10, t % 10),
@@ -279,10 +281,12 @@ pub fn fees(fees: &licash_api::Fees) -> String {
     )
 }
 
-/// Parts per million as a percentage: `0.01%`, `1%`, `2.5%`.
+/// Parts per million as a percentage: `0.01%`, `1%`, `2.5%`; as ppm where
+/// a percent cannot be read, below 0.01%: `3 ppm`.
 pub fn percent(ppm: u64) -> String {
     let (whole, rest) = (ppm / 10_000, ppm % 10_000);
     match rest {
+        _ if (1..100).contains(&ppm) => format!("{ppm} ppm"),
         0 => format!("{}%", grouped(whole)),
         _ => format!(
             "{}.{}%",
@@ -349,7 +353,11 @@ mod tests {
         assert_eq!(fee_of(5, 0), "5 sat");
         assert_eq!(share(0, 100), None);
         assert_eq!(share(5, 0), None);
-        assert_eq!(share(1, 1_000_000), Some("<0.01%".into()));
+        // Below 0.01% a share is ppm, as every rate is.
+        assert_eq!(share(1, 1_000_000), Some("1 ppm".into()));
+        assert_eq!(share(99, 1_000_000), Some("99 ppm".into()));
+        assert_eq!(share(100, 1_000_000), Some("0.01%".into()));
+        assert_eq!(share(1, 10_000_000), Some("<1 ppm".into()));
         assert_eq!(share(24, 10_000), Some("0.24%".into()));
         assert_eq!(share(1, 100), Some("1%".into()));
         assert_eq!(share(1, 20), Some("5%".into()));
@@ -394,7 +402,9 @@ mod tests {
             "1 sat + 0.01% + 0.1 sat a note a payment, 2 sat a lock, free a refund"
         );
         assert_eq!(percent(25_000), "2.5%");
-        assert_eq!(percent(1), "0.0001%");
+        assert_eq!(percent(1), "1 ppm");
+        assert_eq!(percent(99), "99 ppm");
+        assert_eq!(percent(100), "0.01%");
     }
 
     #[test]

@@ -50,7 +50,7 @@ import org.licash.wallet.Ui
 import org.licash.wallet.explain
 import org.licash.wallet.digits
 import org.licash.wallet.feeOf
-import org.licash.wallet.rateOf
+import org.licash.wallet.percent
 import org.licash.wallet.sat
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
@@ -140,7 +140,7 @@ internal fun HubFees(
         }
         // What a payment costs, a section a direction: limits under each.
         Group("Paying") {
-            Entry("In Licash", value = payingExact(hub), tag = "fee-pay")
+            Entry("In Licash", value = paying(hub), tag = "fee-pay")
         }
         hub.contracts?.let {
             Group("Contracts") {
@@ -180,9 +180,9 @@ internal fun HubFees(
         }
         if (full) {
             Group("Held payments") {
-                Entry("Holding one", value = chargeExact(hub.lockFee))
+                Entry("Holding one", value = charge(hub.lockFee))
                 Divider()
-                Entry("Refunding one", value = chargeExact(hub.refundFee))
+                Entry("Refunding one", value = charge(hub.refundFee))
             }
         }
         optimize?.let { action ->
@@ -236,27 +236,8 @@ internal fun OptimizeNotes(engine: Engine, hub: Hub, dismiss: () -> Unit) {
 
 /** A hub's interest by the year, on its own part of the cover, then on hers if it charges any. */
 internal fun interestOf(range: ContractRange): String =
-    "${rateOf(range.ppmYear.toULong())} a year" +
-        if (range.ppmYearFunded == 0u) "" else ", ${rateOf(range.ppmYearFunded.toULong())} on yours"
-
-/**
- * [charge] for the Fees and limits sheet, which alone says ppm: where a
- * percent cannot be read (below 0.01%) the rate is `3 ppm`, as [rateOf].
- */
-internal fun chargeExact(rate: Rate): String = when {
-    rate.baseMsat == 0uL && rate.ppm == 0uL -> "None"
-    rate.ppm == 0uL -> msat(rate.baseMsat)
-    rate.baseMsat == 0uL -> rateOf(rate.ppm)
-    else -> "${msat(rate.baseMsat)} + ${rateOf(rate.ppm)}"
-}
-
-/** [paying] for the Fees and limits sheet: [chargeExact], then what each note made costs. */
-internal fun payingExact(hub: Hub): String {
-    val rate = Rate(hub.feeBaseMsat, hub.feePpm)
-    if (hub.feeOutputMsat == 0uL) return chargeExact(rate)
-    val each = "${msat(hub.feeOutputMsat)} a note"
-    return if (rate.baseMsat == 0uL && rate.ppm == 0uL) each else "${chargeExact(rate)} + $each"
-}
+    "${percent(range.ppmYear.toULong())} a year" +
+        if (range.ppmYearFunded == 0u) "" else ", ${percent(range.ppmYearFunded.toULong())} on yours"
 
 /** From `min` to `max`, in sat: a range a hub takes. */
 private fun between(min: ULong, max: ULong): String = "${digits(min)} to ${sat(max)}"

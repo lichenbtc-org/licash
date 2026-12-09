@@ -30,6 +30,16 @@ fun msatDigits(amount: ULong): String {
 }
 
 /**
+ * [amounts] in msat, said to be compared (the parts of a fee, the rows of a
+ * card): `12.500 sat`, all with three decimals when any has a fraction, so
+ * their lengths compare; as [msat] when none has. A lone amount is [msat].
+ */
+fun msatGroup(amounts: List<ULong>): List<String> {
+    if (amounts.all { it % MSAT_PER_SAT == 0uL }) return amounts.map(::msat)
+    return amounts.map { "${digits(it / MSAT_PER_SAT)}.${(it % MSAT_PER_SAT).toString().padStart(3, '0')} sat" }
+}
+
+/**
  * What a line received added to the balance, in msat: its amount less its
  * fee, as a bearer note is taken (the amount is the note's, the fee what
  * taking it cost).
@@ -93,13 +103,15 @@ val Balance.creditPercent: Int
 
 /**
  * What [fee] is of [of], to two significant digits: `0.24%`, `1.2%`, `5%`,
- * `12%`, `<0.01%` below. Null for no fee, or a fee of nothing.
+ * `12%`, and as [percent] says a rate below 0.01%: `3 ppm`, `<1 ppm`. Null
+ * for no fee, or a fee of nothing.
  */
 fun share(fee: ULong, of: ULong): String? {
     if (fee == 0uL || of == 0uL) return null
     val at = { scale: Long -> Math.round(fee.toDouble() * scale / of.toDouble()) }
+    val millionths = at(1_000_000)
+    if (millionths < PPM_PERCENT) return if (millionths == 0L) "<1 ppm" else "$millionths ppm"
     val hundredths = at(10_000)
-    if (hundredths == 0L) return "<0.01%"
     if (hundredths < 100) return String.format(Locale.US, "0.%02d%%", hundredths)
     val tenths = at(1_000)
     return when {
@@ -110,22 +122,25 @@ fun share(fee: ULong, of: ULong): String? {
     }
 }
 
-/**
- * `ppm` millionths as a rate, in the one place a percent cannot be read:
- * `3 ppm` below 0.01%, else [percent].
- */
-fun rateOf(ppm: ULong): String = if (ppm in 1uL..99uL) "$ppm ppm" else percent(ppm)
-
 /** A fee and what it is of [of], both in sat: `12 sat · 0.24%`. */
 fun feeOf(fee: ULong, of: ULong): String = sat(fee) + (share(fee, of)?.let { " · $it" } ?: "")
 
 /** A fee and what it is of [of], both in msat: `12.5 sat · 0.24%`. */
 fun msatFeeOf(fee: ULong, of: ULong): String = msat(fee) + (share(fee, of)?.let { " · $it" } ?: "")
 
-/** `ppm` millionths as a percentage: `0.5%`. */
-fun percent(ppm: ULong): String =
-    java.text.DecimalFormat("0.####", java.text.DecimalFormatSymbols(Locale.US))
-        .format(ppm.toDouble() / 10_000) + "%"
+/** The ppm from which a rate reads as a percent (0.01%); below, as ppm. */
+private const val PPM_PERCENT = 100L
+
+/**
+ * `ppm` millionths as a rate, the one way every screen says one: a percent
+ * to two significant digits (`0.5%`, `1.2%`), and ppm where a percent
+ * cannot be read, below 0.01% (`3 ppm`).
+ */
+fun percent(ppm: ULong): String {
+    if (ppm in 1uL until PPM_PERCENT.toULong()) return "$ppm ppm"
+    val rounded = java.math.BigDecimal(ppm.toString()).movePointLeft(4).round(java.math.MathContext(2))
+    return (if (rounded.signum() == 0) "0" else rounded.stripTrailingZeros().toPlainString()) + "%"
+}
 
 /** What taking, or taking back, a bearer note says when somebody took it first. */
 const val BEARER_CLAIMED = "Someone already took this bearer note."
