@@ -218,7 +218,6 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         Line("Type", "Native corrected")
         Line("Graph version", digits(info.graphVersion.toULong()))
         Line("Claim note limit", digits(info.noteLimit.toULong()))
-        Line("Denominations", denominationsSaid(info))
         Fact("Keyset", info.keyset, copy, tag = "contract-keyset")
         Fact("Hub program", info.program, copy, tag = "contract-program")
         if (info.payoutUnit > 0uL) {
@@ -282,11 +281,6 @@ internal fun splitFraction(amount: ULong, largest: ULong): Float =
 
 /** What a vault's lock is called: while it runs, or `ended`, as it was. */
 internal fun lockedLabel(ended: Boolean): String = if (ended) "Was locked onchain" else "Locked onchain"
-
-/** Every denomination in sat, those below a sat with decimals: `0.125, 0.25, 1, 2 sat`. Whole sats alone from a host that sends no msat. */
-internal fun denominationsSaid(info: ContractInspection): String =
-    (if (info.denominationsMsat.isEmpty()) info.denominations.joinToString { digits(it) }
-    else info.denominationsMsat.joinToString { msatDigits(it) }) + " sat"
 
 /** Whether its claim limit is said apart from its pool: only when it is less. */
 internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toULong() < info.payoutPool

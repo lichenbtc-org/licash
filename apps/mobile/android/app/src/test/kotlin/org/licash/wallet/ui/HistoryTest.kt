@@ -13,11 +13,11 @@ class HistoryTest {
 
     @Test
     fun notes_kept_in_shape_are_lines_of_advanced_mode_only() {
-        val lines = listOf(line(Kind.SENT, "a"), line(Kind.OPTIMIZED, "b"), line(Kind.ONCHAIN, "c"))
+        val lines = listOf(line(Kind.SENT, "a"), line(Kind.REFRESHED, "b"), line(Kind.ONCHAIN, "c"))
         assertEquals(listOf("a", "c"), shown(Ui(history = lines)).map { it.id })
         assertEquals(listOf("a", "b", "c"), shown(Ui(history = lines, developer = true)).map { it.id })
         // An amount paid to itself was asked for: shown in basic mode too.
-        val self = listOf(line(Kind.SENT_TO_SELF, "s"), line(Kind.OPTIMIZED, "b"))
+        val self = listOf(line(Kind.SENT_TO_SELF, "s"), line(Kind.REFRESHED, "b"))
         assertEquals(listOf("s"), shown(Ui(history = self)).map { it.id })
     }
 

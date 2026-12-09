@@ -82,7 +82,7 @@ fun hubCover(hub: String, holding: Holding?, contracts: List<Contract>, notes: L
         held = held,
         covered = covered,
         caps = protecting.sumOf { it.cap },
-        notes = notes.filter { sameHub(it.hub, hub) }.sumOf { it.count },
+        notes = notes.filter { sameHub(it.hub, hub) }.size,
     )
 }
 

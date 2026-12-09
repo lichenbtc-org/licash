@@ -50,7 +50,7 @@ class WatchTest {
     fun catching_up_far_behind_keeps_at_work_out_of_sight_at_once_a_short_one_after_a_while() {
         val synced = ChainStatus(height = 1_000, synced = true, peerHeight = 1_000)
         val hub = Hub(
-            url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null,
+            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null,
             silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
             contracts = null,
         )
@@ -102,20 +102,12 @@ class WatchTest {
     }
 
     @Test
-    fun note_work_waiting_for_privacy_rest_is_looked_at_later_until_done() {
-        // A receive-only wallet: everything finished, notes resting.
-        val received = listOf(line(Kind.RECEIVED, State.DONE))
-        assertEquals(Watch.LATER, watchOf(Ui(history = received, noteMaintenance = true), now))
-        assertEquals(Watch.NONE, watchOf(Ui(history = received, noteMaintenance = false), now))
-    }
-
-    @Test
-    fun an_optimization_under_way_is_looked_at_later_never_kept_at_work() {
-        val optimizing = line(Kind.OPTIMIZED, State.PENDING, amount = 0uL)
-        assertEquals(Watch.LATER, watchOf(Ui(history = listOf(optimizing)), now))
+    fun a_refresh_under_way_is_looked_at_later_never_kept_at_work() {
+        val refreshing = line(Kind.REFRESHED, State.PENDING, amount = 0uL)
+        assertEquals(Watch.LATER, watchOf(Ui(history = listOf(refreshing)), now))
         // A real payment beside it still keeps the app at work.
         val paying = line(Kind.SENT, State.PENDING, "b")
-        assertEquals(Watch.NOW, watchOf(Ui(history = listOf(optimizing, paying), noteMaintenance = true), now))
+        assertEquals(Watch.NOW, watchOf(Ui(history = listOf(refreshing, paying)), now))
     }
 
     @Test

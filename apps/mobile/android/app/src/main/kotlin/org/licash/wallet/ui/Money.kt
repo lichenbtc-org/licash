@@ -291,7 +291,7 @@ internal const val OPENING_MEANS = "Bitcoin paying for your contract: no longer 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
 internal const val ADD_ONCHAIN = "Move it to Licash"
 
-internal fun noteCount(notes: List<Notes>): ULong = notes.sumOf { it.count.toULong() }
+internal fun noteCount(notes: List<Notes>): ULong = notes.size.toULong()
 
 /** A part of the balance's bar, as wide as its `msat`: none if nothing. */
 @Composable

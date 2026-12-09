@@ -18,40 +18,39 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.licash.core.Notes
-import org.licash.wallet.digits
 import org.licash.wallet.msatDigits
 
 /*
- * The notes held, in advanced mode, as a picture: each denomination a small
- * note, as wide as its size on a logarithmic scale (a doubling is one fixed
- * step wider), its amount beside it, and how many there are. Twin of
- * apps/ui/src/notes.tsx.
+ * The notes held, in advanced mode, as a picture: each note a small note, as
+ * wide as its amount on a logarithmic scale (a doubling is one fixed step
+ * wider), its amount beside it, and whether its hub knows that amount. Twin
+ * of apps/ui/src/notes.tsx.
  */
 
-/** A note's width in steps: the base 2 logarithm of its `denominationMsat`, so a doubling is one more. */
-internal fun noteSteps(denominationMsat: ULong): Double =
-    if (denominationMsat == 0uL) 0.0 else Math.log(denominationMsat.toDouble()) / Math.log(2.0)
+/** A note's width in steps: the base 2 logarithm of its `amountMsat`, so a doubling is one more. */
+internal fun noteSteps(amountMsat: ULong): Double =
+    if (amountMsat == 0uL) 0.0 else Math.log(amountMsat.toDouble()) / Math.log(2.0)
 
-/** Of the notes held, one row each denomination, the smallest first, tagged `denomination`. */
+/** Of the notes held, one row each note, the smallest first, tagged `note`. */
 @Composable
 internal fun NoteList(notes: List<Notes>) {
     val colors = MaterialTheme.colorScheme
-    notes.sortedBy { it.denominationMsat }.forEach { n ->
+    notes.sortedBy { it.amountMsat }.forEach { n ->
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("denomination"),
+            Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("note"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // The picture's room is as wide as the largest note, so the amounts line up.
             Box(Modifier.width(NOTE_ROOM.dp)) {
                 Box(
-                    Modifier.width((NOTE_BASE + NOTE_STEP * noteSteps(n.denominationMsat)).coerceAtMost(NOTE_ROOM.toDouble()).dp).height(14.dp)
+                    Modifier.width((NOTE_BASE + NOTE_STEP * noteSteps(n.amountMsat)).coerceAtMost(NOTE_ROOM.toDouble()).dp).height(14.dp)
                         .background(colors.primaryContainer, RoundedCornerShape(3.dp)),
                 )
             }
             Spacer(Modifier.width(12.dp))
-            Text("${msatDigits(n.denominationMsat)} sat", style = MaterialTheme.typography.bodyMedium)
+            Text("${msatDigits(n.amountMsat)} sat", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "${digits(n.count)} ×",
+                if (n.knownToHub) "its hub knows it" else "",
                 Modifier.weight(1f),
                 style = Amounts,
                 color = colors.onSurfaceVariant,

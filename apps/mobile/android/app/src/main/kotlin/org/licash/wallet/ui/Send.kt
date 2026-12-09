@@ -937,8 +937,8 @@ private fun Paying(
     }
     // Else the most a hub would charge: the code may name several.
     val estimatedHub = amount?.takeIf { !s.visit }
-        ?.let { a -> ui.hubs.maxByOrNull { payingUpTo(it, a.toULong()) } }
-    val fee = exact ?: amount?.let { a -> estimatedHub?.let { payingUpTo(it, a.toULong()) } }
+        ?.let { ui.hubs.maxByOrNull { hub -> payingUpTo(hub) } }
+    val fee = exact ?: estimatedHub?.let { payingUpTo(it) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
         if (s.asked == null) {
@@ -958,7 +958,7 @@ private fun Paying(
                         fee?.let { f -> amount?.let { a -> estimatedHub?.let { hub -> FeeBreakdown(
                             a.toULong(), f,
                             components = listOf((if (exact != null) "Hub" else "Hub (estimate)") to f),
-                            rate = org.licash.core.Rate(hub.feeBaseMsat, hub.feePpm),
+                            rate = org.licash.core.Rate(hub.feeBaseMsat, 0uL),
                             noteMsat = hub.feeOutputMsat,
                             explanation = if (exact != null) {
                                 "What paying costs now, the notes it spends and makes counted."

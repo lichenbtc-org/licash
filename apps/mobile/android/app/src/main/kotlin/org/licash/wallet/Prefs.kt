@@ -137,14 +137,6 @@ class Prefs(context: Context) {
         get() = prefs.contains("tor")
 
     /**
-     * The most paid to renew notes a hub that restarted no longer unlinks,
-     * in parts per million of them: none if never set, the wallet's own.
-     */
-    var renewPpm: UInt?
-        get() = prefs.getLong("renew_ppm", -1L).takeIf { it >= 0 }?.toUInt()
-        set(ppm) = prefs.edit().putLong("renew_ppm", ppm?.toLong() ?: -1L).apply()
-
-    /**
      * Local planning only. A missing preference never authorizes a close.
      * Stored under its name as the proof margin, so upgrades keep it.
      */

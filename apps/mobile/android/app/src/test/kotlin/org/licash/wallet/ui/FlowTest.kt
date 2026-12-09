@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.Kind
-import org.licash.core.Linking
 import org.licash.core.NoteLine
 import org.licash.core.NotesOf
 import org.licash.core.NotesPaid
@@ -13,11 +12,11 @@ import org.licash.core.PaidTo
 class FlowTest {
     private fun note(amount: ULong) = NoteLine(
         id = "n$amount", hub = "https://hub.example", amountMsat = amount, madeBy = "p", madeByItself = false,
-        spentBy = null, linking = Linking.UNLINKED, gone = false, addedAt = 0L,
+        spentBy = null, knownToHub = false, gone = false, addedAt = 0L,
     )
 
-    private fun part(to: PaidTo, amount: ULong, notes: List<ULong>) =
-        NotesPaid(to = to, hub = "https://hub.example", amountMsat = amount, notesMsat = notes)
+    private fun part(to: PaidTo, amount: ULong) =
+        NotesPaid(to = to, hub = "https://hub.example", amountMsat = amount)
 
     @Test
     fun a_note_twice_as_large_is_a_bit_longer() {
@@ -38,9 +37,9 @@ class FlowTest {
                 spent = listOf(note(4_096uL), note(2_048uL)),
                 made = listOf(note(1_024uL)),
                 paid = listOf(
-                    part(PaidTo.KEPT, 1_024uL, listOf(1_024uL)),
-                    part(PaidTo.HUB, 0uL, emptyList()),
-                    part(PaidTo.PAYEE, 5_000uL, listOf(4_096uL, 512uL, 256uL, 128uL, 8uL)),
+                    part(PaidTo.KEPT, 1_024uL),
+                    part(PaidTo.HUB, 0uL),
+                    part(PaidTo.PAYEE, 5_000uL),
                 ),
             ),
         )!!
@@ -61,16 +60,16 @@ class FlowTest {
         val flow = flowOf(
             NotesOf(
                 spent = listOf(note(4_096uL)),
-                made = emptyList(),
+                made = listOf(note(2_073uL)),
                 paid = listOf(
-                    part(PaidTo.PAYEE, 2_000uL, listOf(1_024uL, 512uL, 256uL, 128uL, 64uL, 16uL)),
-                    part(PaidTo.HUB, 23uL, listOf(16uL, 4uL, 2uL, 1uL)),
-                    part(PaidTo.KEPT, 2_073uL, listOf(2_048uL, 16uL, 8uL, 1uL)),
+                    part(PaidTo.PAYEE, 2_000uL),
+                    part(PaidTo.HUB, 23uL),
+                    part(PaidTo.KEPT, 2_073uL),
                 ),
             ),
         )!!
         assertEquals(Bucket(PaidTo.HUB, 23uL, emptyList()), flow.out[1])
-        assertEquals("1 note in, 10 out (4 kept).", inAndOut(flow))
+        assertEquals("1 note in, 2 out (1 kept).", inAndOut(flow))
     }
 
     @Test
@@ -83,14 +82,14 @@ class FlowTest {
         val paid = flowOf(
             NotesOf(
                 spent = listOf(note(4_096uL), note(2_048uL)),
-                made = emptyList(),
+                made = listOf(note(1_024uL)),
                 paid = listOf(
-                    part(PaidTo.PAYEE, 5_000uL, listOf(4_096uL, 512uL, 256uL, 128uL, 8uL)),
-                    part(PaidTo.KEPT, 1_024uL, listOf(1_024uL)),
+                    part(PaidTo.PAYEE, 5_000uL),
+                    part(PaidTo.KEPT, 1_024uL),
                 ),
             ),
         )!!
-        assertEquals("2 notes in, 6 out (1 kept).", inAndOut(paid))
+        assertEquals("2 notes in, 2 out (1 kept).", inAndOut(paid))
         val received = flowOf(NotesOf(spent = emptyList(), made = listOf(note(512uL)), paid = emptyList()))!!
         assertEquals("1 note made.", inAndOut(received))
         // Under way, a part not made yet counts none, nor says none kept.
@@ -106,20 +105,12 @@ class FlowTest {
     }
 
     @Test
-    fun an_optimization_says_its_notes_in_and_kept() {
-        val dust = List(30) { note(1uL) } + note(64uL)
-        val kept = listOf(16uL, 8uL, 8uL, 8uL, 8uL, 8uL, 4uL, 4uL, 4uL, 4uL, 4uL, 4uL, 2uL, 2uL, 1uL)
-        val optimized = NotesOf(
-            spent = dust,
-            made = emptyList(),
-            paid = listOf(part(PaidTo.HUB, 1uL, listOf(1uL)), part(PaidTo.KEPT, 93uL, kept)),
-        )
-        // Kept known from its proposal, before its hub makes the notes.
-        assertEquals("31 in, 15 kept", optimizedNotes(optimized))
-        // No parts (an older record, say): the notes made.
-        assertEquals("1 in, 2 kept", optimizedNotes(NotesOf(listOf(note(64uL)), listOf(note(32uL), note(31uL)), emptyList())))
+    fun a_refresh_says_its_notes_in_and_kept() {
+        val known = List(3) { note(1_000uL) }
+        val refreshed = NotesOf(spent = known, made = listOf(note(2_990uL)), paid = listOf(part(PaidTo.HUB, 10uL), part(PaidTo.KEPT, 2_990uL)))
+        assertEquals("3 in, 1 kept", refreshedNotes(refreshed))
         // Given up, it spent none.
-        assertNull(optimizedNotes(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
+        assertNull(refreshedNotes(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
     }
 
     @Test

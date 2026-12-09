@@ -94,10 +94,10 @@ internal fun lines(ui: Ui, pending: Boolean): List<Activity> =
     shown(ui).filter { !pending || it.state == State.PENDING }
 
 /**
- * The lines of the history to show: those of notes kept in shape (an
- * optimization, a renewal, a payment to oneself) only in advanced mode.
+ * The lines of the history to show: those of notes refreshed (a payment to
+ * oneself) only in advanced mode.
  */
-internal fun shown(ui: Ui): List<Activity> = ui.history.filter { ui.developer || it.kind != Kind.OPTIMIZED }
+internal fun shown(ui: Ui): List<Activity> = ui.history.filter { ui.developer || it.kind != Kind.REFRESHED }
 
 /**
  * What a failed line says: Failed, or for a move whose coin the wallet gets back, Coming back
@@ -211,7 +211,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            if (costOnly(activity)) optimizationCost(activity.feeMsat, activity.state)
+            if (costOnly(activity)) refreshCost(activity.feeMsat, activity.state)
             else "$sign${msat(activity.amountMsat)}",
             style = Amounts,
             color = when {
@@ -230,7 +230,7 @@ private fun glyph(activity: Activity, coming: Boolean, failed: Boolean): ImageVe
     coming -> Glyphs.down
     else -> when (activity.kind) {
         Kind.LIGHTNING, Kind.INVOICE -> Glyphs.bolt
-        Kind.SWAP, Kind.OPTIMIZED, Kind.SENT_TO_SELF -> Glyphs.swap
+        Kind.SWAP, Kind.REFRESHED, Kind.SENT_TO_SELF -> Glyphs.swap
         Kind.CONTRACT, Kind.CLOSED -> Glyphs.shield
         Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN, Kind.BEARER -> Glyphs.up
         Kind.RECEIVED, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> Glyphs.down

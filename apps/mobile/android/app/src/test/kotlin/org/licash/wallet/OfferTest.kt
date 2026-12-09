@@ -24,8 +24,6 @@ class OfferTest {
         suggestedCap = 15_000_000uL,
         suggestedBlocks = 26_280u,
         dust = 330uL,
-        denominations = (0..31).map { 1uL shl it },
-        fundedNotes = 32u,
         exitBlocks = 864u,
     )
 

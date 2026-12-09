@@ -19,12 +19,12 @@ import org.licash.core.State
 
 class HubsTest {
     @Test
-    fun optimization_shows_only_its_fee_and_never_a_zero_amount_payment() {
-        assertEquals("Fee 1 sat", optimizationCost(1_000uL, State.DONE))
-        assertEquals("Fee 1 sat", optimizationCost(1_000uL, State.PENDING))
-        assertEquals("Fee 0.3 sat", optimizationCost(300uL, State.DONE))
-        assertEquals("Free", optimizationCost(0uL, State.DONE))
-        assertEquals("Not charged", optimizationCost(1uL, State.FAILED))
+    fun a_refresh_shows_only_its_fee_and_never_a_zero_amount_payment() {
+        assertEquals("Fee 1 sat", refreshCost(1_000uL, State.DONE))
+        assertEquals("Fee 1 sat", refreshCost(1_000uL, State.PENDING))
+        assertEquals("Fee 0.3 sat", refreshCost(300uL, State.DONE))
+        assertEquals("Free", refreshCost(0uL, State.DONE))
+        assertEquals("Not charged", refreshCost(1uL, State.FAILED))
     }
 
     @Test
@@ -44,12 +44,12 @@ class HubsTest {
         assertEquals("None", charge(Rate(0uL, 0uL)))
         assertEquals("1 sat + 1 ppm", charge(Rate(1_000uL, 1uL)))
         val hub = Hub(
-            url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 1uL, feeOutputMsat = 100uL, deposits = null, silent = false,
+            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 100uL, deposits = null, silent = false,
             mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null, contracts = null,
         )
-        assertEquals("1 ppm + 0.1 sat a note", paying(hub))
-        assertEquals("0.1 sat a note", paying(hub.copy(feePpm = 0uL)))
-        assertEquals("1 ppm", paying(hub.copy(feeOutputMsat = 0uL)))
+        assertEquals("0.1 sat a note", paying(hub))
+        assertEquals("1 sat + 0.1 sat a note", paying(hub.copy(feeBaseMsat = 1_000uL)))
+        assertEquals("None", paying(hub.copy(feeOutputMsat = 0uL)))
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 20_000uL, 3_000uL, 50u, 0u, 52_560u)
         assertEquals("50 ppm a year", interestOf(range))
     }
@@ -74,11 +74,10 @@ class HubsTest {
 
     private fun hub(
         base: ULong = 0uL,
-        ppm: ULong = 0uL,
         contracts: Boolean = false,
         note: ULong = 0uL,
     ) = Hub(
-        url = "https://hub.example", feeBaseMsat = base, feePpm = ppm, feeOutputMsat = note, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = base, feeOutputMsat = note, deposits = null, silent = false,
         mailbox = true,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = if (contracts) ContractTerms(4_096uL, 23_000uL, 1_005u, true, null) else null,
@@ -87,18 +86,15 @@ class HubsTest {
     @Test
     fun a_hub_is_told_by_its_fee_and_what_else_it_does() {
         assertEquals("No fee", about(hub()))
-        assertEquals("Fee 0.5%", about(hub(ppm = 5_000uL)))
-        assertEquals("Fee 1 sat + 0.5%", about(hub(base = 1_000uL, ppm = 5_000uL)))
+        assertEquals("Fee 1 sat", about(hub(base = 1_000uL)))
         assertEquals("No fee · Contracts", about(hub(contracts = true)))
     }
 
     @Test
     fun a_fee_on_the_notes_a_payment_makes_is_said_beside_its_rate() {
         assertEquals("None", paying(hub()))
-        assertEquals("1 sat + 0.01%", paying(hub(base = 1_000uL, ppm = 100uL)))
-        assertEquals("1 sat + 0.01% + 0.1 sat a note", paying(hub(base = 1_000uL, ppm = 100uL, note = 100uL)))
-        // The default base, a tenth of a sat.
-        assertEquals("0.1 sat + 0.01% + 0.1 sat a note", paying(hub(base = 100uL, ppm = 100uL, note = 100uL)))
+        assertEquals("1 sat", paying(hub(base = 1_000uL)))
+        assertEquals("1 sat + 0.1 sat a note", paying(hub(base = 1_000uL, note = 100uL)))
         assertEquals("2 sat a note", paying(hub(note = 2_000uL)))
         assertEquals("1.25 sat a note", paying(hub(note = 1_250uL)))
         assertEquals("Fee 0.1 sat a note", about(hub(note = 100uL)))
@@ -106,15 +102,15 @@ class HubsTest {
 
     @Test
     fun a_hub_charging_more_than_agreed_is_told_by_the_fees_it_changed() {
-        val agreed = Fees(spend = Rate(1_000uL, 100uL), lock = Rate(1_000uL, 0uL), refund = Rate(0uL, 0uL), outputMsat = 100uL)
+        val agreed = Fees(spend = Rate(1_000uL, 0uL), lock = Rate(1_000uL, 0uL), refund = Rate(0uL, 0uL), outputMsat = 100uL)
         fun raised(charged: Fees) = raises(FeesRaised("https://hub.example", charged, agreed))
         assertEquals(
-            listOf(Raise("Paying", "1 sat + 0.02% + 0.1 sat a note", "1 sat + 0.01% + 0.1 sat a note")),
-            raised(agreed.copy(spend = Rate(1_000uL, 200uL))),
+            listOf(Raise("Paying", "2 sat + 0.1 sat a note", "1 sat + 0.1 sat a note")),
+            raised(agreed.copy(spend = Rate(2_000uL, 0uL))),
         )
         // The fee on each note made is a payment's too.
         assertEquals(
-            listOf(Raise("Paying", "1 sat + 0.01% + 1 sat a note", "1 sat + 0.01% + 0.1 sat a note")),
+            listOf(Raise("Paying", "1 sat + 1 sat a note", "1 sat + 0.1 sat a note")),
             raised(agreed.copy(outputMsat = 1_000uL)),
         )
         assertEquals(
@@ -125,25 +121,12 @@ class HubsTest {
     }
 
     @Test
-    fun the_most_a_payment_costs_counts_the_notes_it_may_make() {
-        // In msat: 1 sat and 0.01% of 10,000 sat, and 28 notes at a tenth of a sat each.
-        assertEquals(2_000uL, payingUpTo(hub(base = 1_000uL, ppm = 100uL), 10_000_000uL))
-        assertEquals(4_800uL, payingUpTo(hub(base = 1_000uL, ppm = 100uL, note = 100uL), 10_000_000uL))
-        assertEquals(0uL, payingUpTo(hub(note = 100uL), 0uL))
-        assertEquals(0uL, payingUpTo(hub(), 10_000_000uL))
-        // 1.5 sat: a 1 sat note and a 500 msat one, twice; 0.01% of it rounded up to a whole msat.
-        assertEquals(1_000uL + 1uL + 400uL, payingUpTo(hub(base = 1_000uL, ppm = 100uL, note = 100uL), 1_500uL))
-    }
-
-    @Test
-    fun an_amount_is_made_in_the_fewest_notes_whole_sat_and_parts() {
-        assertEquals(0uL, notesIn(0uL))
-        assertEquals(1uL, notesIn(1uL))
-        assertEquals(6uL, notesIn(666uL))
-        assertEquals(15uL, notesIn(999uL))
-        assertEquals(1uL, notesIn(1_000uL))
-        assertEquals(2uL, notesIn(3_000uL))
-        assertEquals(3uL, notesIn(3_500uL))
+    fun the_most_a_payment_costs_counts_the_two_notes_it_makes() {
+        // In msat: 1 sat, and two notes at a tenth of a sat each.
+        assertEquals(1_000uL, payingUpTo(hub(base = 1_000uL)))
+        assertEquals(1_200uL, payingUpTo(hub(base = 1_000uL, note = 100uL)))
+        assertEquals(200uL, payingUpTo(hub(note = 100uL)))
+        assertEquals(0uL, payingUpTo(hub()))
     }
 
     @Test
