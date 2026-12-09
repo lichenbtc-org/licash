@@ -19,6 +19,10 @@
 //! amount), the position `index` (or `branch`), every point of the
 //! statement and every commitment. Proofs are in (e, s) form.
 
+use k256::elliptic_curve::group::GroupEncoding;
+use k256::elliptic_curve::ops::{LinearCombination as _, MulByGenerator as _};
+use k256::elliptic_curve::subtle::{Choice, ConditionallySelectable};
+use k256::elliptic_curve::BatchNormalize;
 use k256::{NonZeroScalar, ProjectivePoint, Scalar};
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +65,16 @@ fn h() -> Pt {
 
 fn enc(p: &ProjectivePoint) -> Point {
     Pt::from_projective(p).to_point()
+}
+
+/// `enc` of each point (compressed SEC1, 33 zero bytes for the identity),
+/// with one field inversion for all of them. `ps` is not empty (`k256`
+/// panics on an empty batch).
+fn enc_all(ps: &[ProjectivePoint]) -> Vec<Point> {
+    <ProjectivePoint as BatchNormalize<[ProjectivePoint]>>::batch_normalize(ps)
+        .iter()
+        .map(|a| Point(a.to_bytes().into()))
+        .collect()
 }
 
 fn dec_nonzero(p: &Point, what: &str) -> Result<Pt, Error> {
@@ -1060,39 +1074,43 @@ fn range_prove_bits(
     s: &Scalar,
     bits: &[u8; RANGE_BITS],
 ) -> RangeProof {
-    let g = ProjectivePoint::GENERATOR;
     let xv = ks.xv.to_projective();
     let xm = ks.xm.to_projective();
+    let mul_g = |k: &Scalar| ProjectivePoint::mul_by_generator(k);
 
     let rho: Vec<Scalar> = (0..RANGE_BITS).map(|_| random_scalar()).collect();
+    // `B_i = b_i·Xv + ρ_i·G`, `b_i` selected without branching.
     let big_b: Vec<ProjectivePoint> = bits
         .iter()
         .zip(&rho)
-        .map(|(b, r)| xv * Scalar::from(*b as u64) + g * r)
+        .map(|(b, r)| {
+            let low = mul_g(r);
+            ProjectivePoint::conditional_select(&low, &(low + xv), Choice::from((*b != 0) as u8))
+        })
         .collect();
-    let b_points: Vec<Point> = big_b.iter().map(enc).collect();
+    let b_points = enc_all(&big_b);
 
     // Per bit: the real branch's nonce, the fake branch's challenge and
-    // response, and both commitments.
+    // response, and both commitments. Branch 0 proves `B = ρ·G`, branch 1
+    // proves `B − Xv = ρ·G`. With the fake branch's `(e′, s′)`, its
+    // commitment is `s′·G − e′·T = (s′ − e′ρ)·G ∓ e′·Xv`, the sign `−` when
+    // the fake branch is 0 (`b = 1`, `T = B = ρ·G + Xv`) and `+` when it is
+    // 1 (`T = B − Xv = ρ·G − Xv` at `b = 0`).
     let mut ks_nonce = Vec::new();
     let mut fake = Vec::new();
-    let mut commits = Vec::new();
-    for (i, b) in bits.iter().enumerate() {
-        let real_one = *b != 0;
+    let mut commits = Vec::with_capacity(2 * RANGE_BITS + 1);
+    for (b, r) in bits.iter().zip(&rho) {
+        let real_one = Choice::from((*b != 0) as u8);
         let (k, e_fake, s_fake) = (random_scalar(), random_scalar(), random_scalar());
-        // Branch 0 proves `B = ρ·G`, branch 1 proves `B − Xv = ρ·G`.
-        let (a_real, a_fake) = if real_one {
-            (g * k, g * s_fake - big_b[i] * e_fake)
-        } else {
-            (g * k, g * s_fake - (big_b[i] - xv) * e_fake)
-        };
-        let (a0, a1) = if real_one {
-            (a_fake, a_real)
-        } else {
-            (a_real, a_fake)
-        };
-        commits.push(enc(&a0));
-        commits.push(enc(&a1));
+        let a_real = mul_g(&k);
+        let e_xv = Scalar::conditional_select(&e_fake, &-e_fake, !real_one);
+        let a_fake = mul_g(&(s_fake - e_fake * r)) - xv * e_xv;
+        commits.push(ProjectivePoint::conditional_select(
+            &a_real, &a_fake, real_one,
+        ));
+        commits.push(ProjectivePoint::conditional_select(
+            &a_fake, &a_real, real_one,
+        ));
         ks_nonce.push(k);
         fake.push((e_fake, s_fake));
     }
@@ -1104,21 +1122,24 @@ fn range_prove_bits(
         .enumerate()
         .fold(Scalar::ZERO, |acc, (i, r)| acc + weight(i) * r);
     let (alpha, beta) = (random_scalar(), random_scalar());
-    commits.push(enc(&(xm * alpha + g * beta)));
+    commits.push(ProjectivePoint::lincomb(
+        &xm,
+        &alpha,
+        &ProjectivePoint::GENERATOR,
+        &beta,
+    ));
 
-    let e = range_challenge(ks, ctx, index, c, &b_points, &commits);
+    let e = range_challenge(ks, ctx, index, c, &b_points, &enc_all(&commits));
 
     let mut out = Vec::with_capacity(RANGE_BITS);
     for (i, b) in bits.iter().enumerate() {
-        let real_one = *b != 0;
+        let real_one = Choice::from((*b != 0) as u8);
         let (e_fake, s_fake) = fake[i];
         let e_real = e - e_fake;
         let s_real = ks_nonce[i] + e_real * rho[i];
-        let (e0, s0, s1) = if real_one {
-            (e_fake, s_fake, s_real)
-        } else {
-            (e_real, s_real, s_fake)
-        };
+        let e0 = Scalar::conditional_select(&e_real, &e_fake, real_one);
+        let s0 = Scalar::conditional_select(&s_real, &s_fake, real_one);
+        let s1 = Scalar::conditional_select(&s_fake, &s_real, real_one);
         out.push(BitProof {
             b: b_points[i],
             e0: ScalarBytes::from_scalar(&e0),
@@ -1145,7 +1166,6 @@ pub fn range_verify(
     if proof.bits.len() != RANGE_BITS {
         return Err(bad("a range proof has 48 bits"));
     }
-    let g = ProjectivePoint::GENERATOR;
     let xv = ks.xv.to_projective();
     let xm = ks.xm.to_projective();
     let e = proof.e.to_scalar()?;
@@ -1153,8 +1173,8 @@ pub fn range_verify(
 
     let mut b_points = Vec::with_capacity(RANGE_BITS);
     let mut commits = Vec::with_capacity(2 * RANGE_BITS + 1);
-    let mut weighted = ProjectivePoint::IDENTITY;
-    for (i, bit) in proof.bits.iter().enumerate() {
+    let mut bs = Vec::with_capacity(RANGE_BITS);
+    for bit in &proof.bits {
         let big_b = bit.b.to_projective()?;
         let (e0, s0, s1) = (
             bit.e0.to_scalar()?,
@@ -1162,15 +1182,22 @@ pub fn range_verify(
             bit.s1.to_scalar()?,
         );
         let e1 = e - e0;
-        commits.push(enc(&(g * s0 - big_b * e0)));
-        commits.push(enc(&(g * s1 - (big_b - xv) * e1)));
-        weighted += big_b * Scalar::from(1u64 << i);
+        commits.push(ProjectivePoint::mul_by_generator(&s0) - big_b * e0);
+        commits.push(ProjectivePoint::mul_by_generator(&s1) - (big_b - xv) * e1);
+        bs.push(big_b);
         b_points.push(bit.b);
     }
+    // `Σ 2^i·B_i` by Horner's rule: doublings, no multiplication.
+    let weighted = bs
+        .iter()
+        .rev()
+        .fold(ProjectivePoint::IDENTITY, |acc, b| acc.double() + b);
     let y = c_pt - weighted;
     let (s_m, s_s) = (proof.s_m.to_scalar()?, proof.s_s.to_scalar()?);
-    commits.push(enc(&(xm * s_m + g * s_s - y * e)));
-    if range_challenge(ks, ctx, index, c, &b_points, &commits) == e {
+    commits.push(
+        ProjectivePoint::mul_by_generator(&s_s) + ProjectivePoint::lincomb(&xm, &s_m, &y, &-e),
+    );
+    if range_challenge(ks, ctx, index, c, &b_points, &enc_all(&commits)) == e {
         Ok(())
     } else {
         Err(Error::BadDleq)
@@ -1482,6 +1509,130 @@ mod tests {
             s: random_scalar(),
         };
         (key, opening)
+    }
+
+    /// The straightforward range prover (a generic multiplication for every
+    /// product, one inversion per point): the reference the optimized
+    /// [`range_prove_bits`] must stay bit-compatible with.
+    fn naive_range_prove(ks: &Keyset, ctx: &[u8; 32], index: u32, op: &Opening) -> RangeProof {
+        let g = ProjectivePoint::GENERATOR;
+        let (xv, xm) = (ks.xv.to_projective(), ks.xm.to_projective());
+        let c = op.commitment(ks);
+        let bits: Vec<bool> = (0..RANGE_BITS).map(|i| (op.v >> i) & 1 == 1).collect();
+        let rho: Vec<Scalar> = bits.iter().map(|_| random_scalar()).collect();
+        let big_b: Vec<ProjectivePoint> = bits
+            .iter()
+            .zip(&rho)
+            .map(|(b, r)| xv * Scalar::from(*b as u64) + g * r)
+            .collect();
+        let b_points: Vec<Point> = big_b.iter().map(enc).collect();
+        let (mut nonce, mut fake, mut commits) = (vec![], vec![], vec![]);
+        for (i, b) in bits.iter().enumerate() {
+            let (k, e_f, s_f) = (random_scalar(), random_scalar(), random_scalar());
+            let target = if *b { big_b[i] } else { big_b[i] - xv };
+            let (a_real, a_fake) = (g * k, g * s_f - target * e_f);
+            let (a0, a1) = if *b {
+                (a_fake, a_real)
+            } else {
+                (a_real, a_fake)
+            };
+            commits.push(enc(&a0));
+            commits.push(enc(&a1));
+            nonce.push(k);
+            fake.push((e_f, s_f));
+        }
+        let rho_total = rho.iter().enumerate().fold(Scalar::ZERO, |acc, (i, r)| {
+            acc + Scalar::from(1u64 << i) * r
+        });
+        let (alpha, beta) = (random_scalar(), random_scalar());
+        commits.push(enc(&(xm * alpha + g * beta)));
+        let e = range_challenge(ks, ctx, index, &c, &b_points, &commits);
+        let out = (0..RANGE_BITS)
+            .map(|i| {
+                let (e_f, s_f) = fake[i];
+                let (e_r, s_r) = (e - e_f, nonce[i] + (e - e_f) * rho[i]);
+                let (e0, s0, s1) = if bits[i] {
+                    (e_f, s_f, s_r)
+                } else {
+                    (e_r, s_r, s_f)
+                };
+                BitProof {
+                    b: b_points[i],
+                    e0: ScalarBytes::from_scalar(&e0),
+                    s0: ScalarBytes::from_scalar(&s0),
+                    s1: ScalarBytes::from_scalar(&s1),
+                }
+            })
+            .collect();
+        RangeProof {
+            e: ScalarBytes::from_scalar(&e),
+            s_m: ScalarBytes::from_scalar(&(alpha + e * op.m())),
+            s_s: ScalarBytes::from_scalar(&(beta + e * (op.s - rho_total))),
+            bits: out,
+        }
+    }
+
+    /// The straightforward range verifier, as [`naive_range_prove`].
+    fn naive_range_verify(
+        ks: &Keyset,
+        ctx: &[u8; 32],
+        index: u32,
+        c: &Point,
+        proof: &RangeProof,
+    ) -> bool {
+        let g = ProjectivePoint::GENERATOR;
+        let (xv, xm) = (ks.xv.to_projective(), ks.xm.to_projective());
+        let e = proof.e.to_scalar().unwrap();
+        let (mut b_points, mut commits) = (vec![], vec![]);
+        let mut weighted = ProjectivePoint::IDENTITY;
+        for (i, bit) in proof.bits.iter().enumerate() {
+            let big_b = bit.b.to_projective().unwrap();
+            let (e0, s0, s1) = (
+                bit.e0.to_scalar().unwrap(),
+                bit.s0.to_scalar().unwrap(),
+                bit.s1.to_scalar().unwrap(),
+            );
+            commits.push(enc(&(g * s0 - big_b * e0)));
+            commits.push(enc(&(g * s1 - (big_b - xv) * (e - e0))));
+            weighted += big_b * Scalar::from(1u64 << i);
+            b_points.push(bit.b);
+        }
+        let y = c.to_projective().unwrap() - weighted;
+        let (s_m, s_s) = (
+            proof.s_m.to_scalar().unwrap(),
+            proof.s_s.to_scalar().unwrap(),
+        );
+        commits.push(enc(&(xm * s_m + g * s_s - y * e)));
+        range_challenge(ks, ctx, index, c, &b_points, &commits) == e
+    }
+
+    /// The optimized prover and verifier agree with the straightforward
+    /// ones, on amounts with no, all, and mixed bits set.
+    #[test]
+    fn optimized_range_proofs_match_the_naive_ones() {
+        let (key, mut op) = setup();
+        let ks = key.keyset();
+        for v in [0, 1, (1 << RANGE_BITS) - 1, 0xA5A5_A5A5_A5A5, 1 << 47] {
+            op.v = v;
+            let c = op.commitment(ks);
+            let fast = range_prove(ks, &CTX, 7, &op).unwrap();
+            let slow = naive_range_prove(ks, &CTX, 7, &op);
+            assert!(naive_range_verify(ks, &CTX, 7, &c, &fast), "v = {v}");
+            assert!(naive_range_verify(ks, &CTX, 7, &c, &slow), "v = {v}");
+            range_verify(ks, &CTX, 7, &c, &slow).unwrap();
+            range_verify(ks, &CTX, 7, &c, &fast).unwrap();
+        }
+    }
+
+    /// `enc_all` is `enc` for each point, the identity included.
+    #[test]
+    fn enc_all_matches_enc() {
+        let ps: Vec<ProjectivePoint> = (1..6u64)
+            .map(|i| ProjectivePoint::GENERATOR * Scalar::from(i))
+            .chain([ProjectivePoint::IDENTITY])
+            .collect();
+        let expected: Vec<Point> = ps.iter().map(enc).collect();
+        assert_eq!(enc_all(&ps), expected);
     }
 
     /// A commitment to `2·2^47 = 2^48` with the digit 2 at the top bit:
