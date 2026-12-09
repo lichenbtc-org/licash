@@ -877,6 +877,14 @@ impl Openings {
         *timing = timing.with_slim();
     }
 
+    /// Whether the contracts it quotes now hold a reserve of their holder's,
+    /// which their default close returns to a deposit of the hub's: before
+    /// the slim graph alone. A wallet opens none of those where the hub
+    /// takes no deposits.
+    pub fn quotes_holder_reserve(&self) -> bool {
+        self.timing().range().reserve > 0
+    }
+
     /// That the hub's locks, living `window` blocks at most, outlive its
     /// contracts' response window ([`Timing::covers_locks`]).
     pub fn check_lock_window(&self, window: u32) -> Result<()> {
@@ -2935,6 +2943,19 @@ mod tests {
             drop(store);
             assert_eq!(sweeping.join().unwrap().unwrap(), Some(vec![deposit(1)]));
         });
+    }
+
+    /// The slim graph, quoted by default, holds no reserve of hers to
+    /// return through a deposit; the graph before it does.
+    #[test]
+    fn only_a_graph_before_the_slim_one_holds_a_reserve_of_hers() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        assert!(!openings.quotes_holder_reserve());
+        openings.quote_before_slim();
+        assert!(openings.quotes_holder_reserve());
+        openings.quote_slim();
+        assert!(!openings.quotes_holder_reserve());
     }
 
     /// A contract's largest proof takes 1,000 s; regtest's assert window

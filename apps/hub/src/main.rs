@@ -1565,15 +1565,17 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     // later lock is judged on their chain.
                     licash_hub_service::open_on_lock_checkpoints(&openings, hub.clone());
                     // The deposits her reserve returns to, bound to her
-                    // contract, where the hub takes deposits.
+                    // contract, where the hub takes deposits (none from
+                    // the slim graph, which holds no reserve of hers).
                     match &deposits {
                         Some(deposits) => {
                             licash_hub_service::close_with_deposits(&openings, deposits.clone())
                         }
-                        None if respond_only => {}
+                        None if respond_only || !openings.quotes_holder_reserve() => {}
                         None => tracing::warn!(
                             "contracts are on and deposits are not (--deposit-sweep-address): no \
-                             contract opens, for none has a deposit to return its holder's reserve to"
+                             contract of the graph quoted opens, for none has a deposit to return \
+                             its holder's reserve to"
                         ),
                     }
                     // Its prover not ready, failing or short of time, a
