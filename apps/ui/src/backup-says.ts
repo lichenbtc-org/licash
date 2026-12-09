@@ -21,3 +21,26 @@ export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.tr
 /** What is said under the birthday field (Backup.kt): a block number, or what leaving it empty does here (the web looks from now, as it keeps no chain of its own). */
 export const birthdayHint = (kind: "desktop" | "web", bad: boolean): string =>
   bad ? "A block number" : `The block written with the words. Empty: looks ${kind === "web" ? "from now" : "through all of Bitcoin"}.`;
+
+/** Said under the words and the birthday shown: both are written down (Backup.kt `WRITE_DOWN`). */
+export const WRITE_DOWN = "Write down the words and the birthday.";
+
+/** What copying the words puts on the clipboard: the words, then a line `birthday BLOCK` when it is known (Backup.kt `phraseCopy`). */
+export const phraseCopy = (words: string[], birthday: number | null): string => words.join(" ") + (birthday ? `\nbirthday ${birthday}` : "");
+
+const BIRTHDAY_LINE = /birthday[\s:=#-]*(?:block\s*)?(\d+(?:,\d{3})*)?/;
+
+/**
+ * Words pasted or typed in a restore, split from the `birthday BLOCK` line that
+ * copying them adds (Backup.kt `parsePhrase`): `words` is the text without it
+ * (lowercase, trimmed, untouched where there is none), `birthday` its block as
+ * digits, if it came with one that fits a block number.
+ */
+export function parsePhrase(text: string): { words: string; birthday: string | null } {
+  const lower = text.toLowerCase();
+  const found = BIRTHDAY_LINE.exec(lower);
+  if (!found) return { words: lower.trim(), birthday: null };
+  const block = (found[1] ?? "").replace(/,/g, "");
+  const fits = block !== "" && Number(block) <= 0xffffffff && birthdayOk(block);
+  return { words: (lower.slice(0, found.index) + " " + lower.slice(found.index + found[0].length)).trim(), birthday: fits ? block : null };
+}

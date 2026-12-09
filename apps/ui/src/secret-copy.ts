@@ -11,6 +11,12 @@ export const SECRET_KEPT_MS = 60_000;
 /** Said once the words are copied. */
 export const WORDS_COPIED = "The words are now on your clipboard, where other apps can read them. Paste them somewhere safe, then clear the clipboard by copying any other text.";
 
+/** Said before the words are copied: why a copy is worse than paper (Backup.kt `COPY_WARNING`). */
+export const COPY_WARNING = "Copied words can be read by other apps, keyboards and clipboard sync, and anyone who gets them can take your money.";
+
+/** What to do with a copy, if made at all (Backup.kt `COPY_ADVICE`). */
+export const COPY_ADVICE = "Paper, or another copy kept offline, is safest. If you copy them, paste them only into a place kept offline, like a password manager that never syncs. Still better than no backup.";
+
 /** Said once an app's connection is copied: who else may read it, and for how long. */
 export const URI_COPIED = "Copied for a minute: other apps can read the clipboard meanwhile, and whoever has it pays from this account. Paste it into the app now.";
 
