@@ -411,8 +411,18 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
   return coverOf(held, covered, caps, notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0));
 }
 
-/** The button opening a contract at a hub: a new one once all that is held is protected, else it protects what is not (MoneyHub.kt `protectLabel`). */
-export const protectLabel = (cover: HubCover): string => (cover.protectedAll ? "New contract" : "Protect");
+/**
+ * The button opening a contract at a hub: "Protect" only when something is not protected that a contract could cover
+ * (`exposed`, at least the hub's `smallest` contract, any amount if that is not known), else "New contract" (MoneyHub.kt `protectLabel`).
+ */
+export const protectLabel = (cover: HubCover, smallest: number | null): string =>
+  cover.exposed > 0 && cover.exposed >= (smallest ?? 0) ? "Protect" : "New contract";
+
+/** Whether `availableMsat` at a hub reaches {@link LEAST_PAYOUT}, the least a cash-out pays out onchain (MoneyHub.kt `canCashOut`). */
+export const canCashOut = (availableMsat: number): boolean => availableMsat >= LEAST_PAYOUT * 1000;
+
+/** Said under a hub's buttons while what it holds is less than a cash-out takes (MoneyHub.kt `CASH_OUT_LEAST`). */
+export const CASH_OUT_LEAST = `Cash out takes at least ${LEAST_PAYOUT} sat.`;
 
 /** What "Protected now" says: `held` alone (msat) when all of it counts as protected, else `covered` of it, both to the same decimals (`7,331.000 of 7,331.150 sat`; MoneyHub.kt `protectedNow`). */
 export function protectedNow(cover: HubCover, covered: number, held: number): string {

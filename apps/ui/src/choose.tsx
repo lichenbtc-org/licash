@@ -56,7 +56,7 @@ import { openVault, useStorageAsk } from "./storage-banner";
 import { sat, shortHost } from "./format";
 import { Button, Info, Line, More, Notice, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
-import { blockSeconds, blocksSpan, hubCover, openFailure, type HubCover } from "./vault-logic";
+import { blockSeconds, blocksSpan, heldSub, hubCover, openFailure, type HubCover } from "./vault-logic";
 import type { Contract, ContractQuote, ContractRange, DepositCoin, Holding } from "./types";
 
 // ---- Kept in this browser or webview, as the other prefs are ----
@@ -445,8 +445,10 @@ export function ChooseSheet(props: ChoosingProps & { title: string; dismiss: () 
  * accepted, or declined so it is not offered unasked again. None if no coin
  * is taken whole by a vault within its hub's range. Opened for one `coin`
  * (from its sheet) it is not unasked, so it is only closed, never declined.
+ * Once accepted, it shows the contracts page, or with `toHub` the hub's page,
+ * where the one opening is followed (Choose.kt `Offered`'s `toHub`).
  */
-export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: string; close: () => void; failed?: (why: string | null) => void }) {
+export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: string; toHub?: boolean; close: () => void; failed?: (why: string | null) => void }) {
   const { q } = props;
   const core = useCore();
   const router = useRouter();
@@ -485,7 +487,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: stri
         props.failed?.(null);
         if ((await act.run(() => openVault(core, askStorage, opening.call, opening.args).catch(refusing))) !== undefined) {
           props.close();
-          router.push({ page: "vaults" });
+          router.push(props.toHub ? { page: "money", sub: heldSub(q.hub) } : { page: "vaults" });
         }
       }}
       problem={act.failure ? <Problem title="Couldn't open it" failure={{ ...act.failure, message: said ?? act.failure.message }} /> : null}

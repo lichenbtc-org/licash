@@ -251,7 +251,7 @@ export function VaultStepCard(props: { next: Next }) {
       <StepCard icon={stepIcon(props.next)} title={words.title} sub={words.line} testid="next-step">
         <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
       </StepCard>
-      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}
+      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} toHub close={() => setOffering(false)} /> : null}
       {backingUp ? <Phrase close={() => setBackingUp(false)} /> : null}
       {coins ? (
         <MoveCoinSheet

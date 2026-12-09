@@ -5,15 +5,15 @@
 // sheet. A move made opens its page, to follow it (CoinSend.kt `CoinSheet`).
 
 import { useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useAnswer, useCore } from "./app";
 import { keyOf } from "./everyday";
 import { sat } from "./format";
-import { MOVE_COIN_SAYS } from "./move-in-logic";
+import { MOVE_COIN_NO_HUB, MOVE_COIN_SAYS } from "./move-in-logic";
 import { MoveCoinSheet } from "./move-in";
 import { Actions, Button, Say, Sheet } from "./parts";
 import { SendCoinSheet } from "./send-coin";
 import { useRouter } from "./router";
-import type { SendableCoin } from "./types";
+import type { Hub, SendableCoin } from "./types";
 
 type View = "coin" | "send" | "move";
 
@@ -22,6 +22,7 @@ export function CoinSheet(props: { coin: SendableCoin; close: () => void }) {
   const { coin, close } = props;
   const core = useCore();
   const router = useRouter();
+  const hubs = useAnswer<Hub[]>("hubs");
   const [view, setView] = useState<View>("coin");
   if (view === "send") return <SendCoinSheet coin={coin} close={close} />;
   if (view === "move") {
@@ -36,13 +37,15 @@ export function CoinSheet(props: { coin: SendableCoin; close: () => void }) {
       />
     );
   }
+  // With no hub to move it to, there is no way left: said instead (CoinSend.kt `CoinSheet`).
+  const hubless = hubs !== null && hubs.length === 0;
   return (
     <Sheet title={sat(coin.value)} close={close}>
       <div data-testid="coin-sheet">
-        <Say text={MOVE_COIN_SAYS} />
+        <Say text={hubless ? MOVE_COIN_NO_HUB : MOVE_COIN_SAYS} />
         <Actions>
           <Button label="Send onchain" kind="quiet" onClick={() => setView("send")} testid="coin-send" />
-          {core.caps.onchain ? <Button label="Move to Licash" kind="quiet" onClick={() => setView("move")} testid="move-in" /> : null}
+          {core.caps.onchain ? <Button label="Move to Licash" kind="quiet" disabled={hubless} onClick={() => setView("move")} testid="move-in" /> : null}
         </Actions>
       </div>
     </Sheet>

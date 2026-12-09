@@ -9,6 +9,8 @@ import type { ContractQuote, DepositCoin, Hub, SendableCoin } from "./types";
 export const MOVE_COIN_TITLE = "Move to Licash";
 /** Said on the coin's own sheet, over its two actions. */
 export const MOVE_COIN_SAYS = "Move it to Licash to use it there.";
+/** Said on the coin's sheet when there is no hub to move it to (MoveIn.kt `MOVE_COIN_NO_HUB`). */
+export const MOVE_COIN_NO_HUB = "No hub to move it to.";
 export const MOVE_COIN_CHOOSE = "Coin";
 export const MOVE_HUB_CHOOSE = "Hub";
 export const moveCoinLabel = (c: SendableCoin): string => `Move ${sat(c.value)}`;

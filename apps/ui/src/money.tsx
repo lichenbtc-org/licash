@@ -21,7 +21,7 @@ import { hubSub } from "./settings-hubs";
 import { CoverBar } from "./choose";
 import { NoteList } from "./notes";
 import { MoveSheet } from "./move";
-import { AFTER_OPENING, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectedNow, protectLabel, suggestProtecting } from "./vault-logic";
+import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectedNow, protectLabel, smallestContract, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
@@ -337,9 +337,14 @@ function HubHeld(props: { url: string; protect: boolean }) {
         </>
       ) : null}
       <Actions inline row>
-        <Button label="Cash out" kind="quiet" disabled={available <= 0} onClick={() => cashOut()} testid="cash-out" />
-        {canProtect ? <Button label={protectLabel(cover)} onClick={() => setProtecting(true)} testid="open-contract" /> : null}
+        <Button label="Cash out" kind="quiet" disabled={!canCashOut(available)} onClick={() => cashOut()} testid="cash-out" />
+        {canProtect ? <Button label={protectLabel(cover, smallestContract(hub))} onClick={() => setProtecting(true)} testid="open-contract" /> : null}
       </Actions>
+      {available > 0 && !canCashOut(available) ? (
+        <p class="quiet" data-testid="cash-out-least">
+          {CASH_OUT_LEAST}
+        </p>
+      ) : null}
       {suggest ? (
         <Group title="Not protected">
           <div class="stack">

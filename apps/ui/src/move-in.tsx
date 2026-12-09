@@ -4,7 +4,7 @@
 // first), else the one is fixed. Adding carries on without the sheet (the
 // core's call goes on), so it may be left; it fails in words. A move made
 // is told to `moved`, to follow it. Opening a contract goes on in the
-// contract's own sheet.
+// contract's own sheet, and once opened the hub's page shows it set up.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useAnswer, useCore } from "./app";
@@ -72,7 +72,7 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   if (!coin) return null;
   if (opening && quote) {
     // The contract's own flow, for this coin: only closed, never declined.
-    return <OfferSheet q={quote} coin={coin.coin} close={props.close} />;
+    return <OfferSheet q={quote} coin={coin.coin} toHub close={props.close} />;
   }
   const roomy = !!hub && (rooms[hub.url] ?? 0) >= coin.value;
   const canOpen = !!hub && canOpenWith(hub, room, quote, fits, coin);

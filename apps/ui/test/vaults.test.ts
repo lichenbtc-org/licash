@@ -168,7 +168,7 @@ describe("coverage", () => {
     const almost = hubCover("h", { hub: "h", available_msat: 7_842_000, pending_msat: 0 }, live, []);
     expect(almost).toMatchObject({ missing: 511, exposed: 0, protectedAll: true });
     expect(almost.says).toBe("All protected, room for 3,992,669 sat more");
-    expect(protectLabel(almost)).toBe("New contract");
+    expect(protectLabel(almost, null)).toBe("New contract");
     expect(protectedNow(almost, 7_331_000, 7_842_000)).toBe("7,842 sat");
     expect(suggestProtecting(almost, { contracts: { cap: 100, range: null } } as unknown as Hub, null)).toBe(false);
     const least = hubCover("h", { hub: "h", available_msat: 7_843_000, pending_msat: 0 }, live, []);

@@ -7,7 +7,7 @@ import { catchSaid, catchStages, firstCatchingUp, fractionOf, type CatchStage } 
 import { amountOf, feeRose, moveFee, tried } from "../src/move-logic";
 import { HUB_MEANS, HUB_PROTECTS, interestOf } from "../src/settings-hubs";
 import { stepWords } from "../src/vaults";
-import { AFTER_OPENING, incomingMsat, protectLabel, vaultStep } from "../src/vault-logic";
+import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, incomingMsat, protectLabel, vaultStep } from "../src/vault-logic";
 import type { Balance, Connection, MoveQuote, Scan, TorStatus } from "../src/types";
 import { balance, contract } from "./fixtures";
 
@@ -125,12 +125,23 @@ describe("what a hub says of its vaults (Hubs.kt)", () => {
 
 describe("a hub's page (MoneyHub.kt)", () => {
   const cover = (held: number, covered: number, caps: number) => ({ held, covered, caps, notes: 2, missing: Math.max(0, held - covered), exposed: Math.max(0, held - covered), room: Math.max(0, caps - covered), protectedAll: covered > 0 && held <= covered, says: null });
-  test("the button opens a new contract only once all that is held is protected", () => {
-    expect(protectLabel(cover(0, 0, 0))).toBe("Protect");
-    expect(protectLabel(cover(5_000, 0, 0))).toBe("Protect");
-    expect(protectLabel(cover(5_000, 3_000, 4_096))).toBe("Protect");
-    expect(protectLabel(cover(3_000, 3_000, 4_096))).toBe("New contract");
-    expect(protectLabel(cover(3_000, 3_000, 3_000))).toBe("New contract");
+  test("the button says Protect only for what a contract could cover", () => {
+    expect(protectLabel(cover(0, 0, 0), null)).toBe("New contract");
+    expect(protectLabel(cover(0, 0, 0), 131_071)).toBe("New contract");
+    expect(protectLabel(cover(100, 0, 0), 131_071)).toBe("New contract");
+    expect(protectLabel(cover(131_071, 0, 0), 131_071)).toBe("Protect");
+    expect(protectLabel(cover(5_000, 0, 0), null)).toBe("Protect");
+    expect(protectLabel(cover(5_000, 3_000, 4_096), null)).toBe("Protect");
+    expect(protectLabel(cover(3_000, 3_000, 4_096), null)).toBe("New contract");
+    expect(protectLabel(cover(3_000, 3_000, 3_000), null)).toBe("New contract");
+  });
+
+  test("a cash-out needs the least payout", () => {
+    expect(canCashOut(0)).toBe(false);
+    expect(canCashOut(313)).toBe(false);
+    expect(canCashOut(511_999)).toBe(false);
+    expect(canCashOut(512_000)).toBe(true);
+    expect(CASH_OUT_LEAST).toBe("Cash out takes at least 512 sat.");
   });
 
   test("a contract opening shows what it will put in until something is there", () => {
