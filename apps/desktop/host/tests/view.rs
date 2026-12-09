@@ -35,7 +35,6 @@ fn hub() -> Hub {
     Hub {
         url: "https://hub.example".into(),
         fee_base_msat: 1_000,
-        fee_ppm: 0,
         fee_output_msat: 0,
         deposits: Some(Range {
             min: 1_000,
@@ -178,7 +177,7 @@ fn the_view_reads_what_the_host_answers() {
          ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  \
          FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  HubWays,\n  \
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
-         MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
+         MoveQuote,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
          PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
          StateBundle,\n  Stats,\n  Storage,\n  TorStatus,\n} from \"../src/types\";\n\n",
     );
@@ -367,7 +366,7 @@ fn more() -> String {
         "blocks": 4_320, "protects_for": 4_000, "mock": false, "coin": 120_000,
         "download": 1_000_000, "range": range, "after_assert": 144, "lost_blocks": 600, "coins": [coin],
         "suggested_cap": 100_000, "suggested_blocks": 4_320, "dust": 330,
-        "denominations": [1, 2, 4], "funded_notes": 3, "exit_blocks": 2_016, "costly": []});
+        "exit_blocks": 2_016, "costly": []});
     let app = json!({"key": "ab".repeat(32), "name": "Wallet app", "pay": true,
         "receive": true, "max_payment_msat": 1_000_000, "budget_msat": 10_000_000,
         "period": "monthly", "spent_msat": 5_000, "expires_at": null, "revoked": false,
@@ -404,7 +403,7 @@ fn more() -> String {
         "notes",
         "Notes[]",
         json!([{"hub": "https://hub.example",
-        "denomination_msat": 1_000, "count": 5}]),
+        "amount_msat": 5_000, "known_to_hub": false}]),
     );
     add(
         "stats",
@@ -412,8 +411,7 @@ fn more() -> String {
         json!(of::<licash_mobile::Stats>(json!({
         "events": [{"id": "e1", "flow": "sent", "way": "licash", "state": "done",
             "at": 1_700_000_000, "took": 2, "amount_msat": 1_000, "fee_msat": 10,
-            "hub_fee_msat": 5, "provider_fee_msat": null, "network_fee_msat": null}],
-        "unlinks": [{"at": 1_700_000_000, "waited": 60, "amount_msat": 1_000}]}))),
+            "hub_fee_msat": 5, "provider_fee_msat": null, "network_fee_msat": null}]}))),
     );
     add(
         "balancePoints",
@@ -435,12 +433,6 @@ fn more() -> String {
         "FeesRaised[]",
         json!([{"hub": "https://hub.example",
         "charged": fees, "agreed": fees}]),
-    );
-    add(
-        "optimization",
-        "NoteOptimization",
-        json!({"id": null, "hub": "https://hub.example",
-        "value_msat": 5_000, "fee_msat": 20, "notes_before": 9, "notes_after": 3}),
     );
     add(
         "extraCodes",
@@ -543,7 +535,6 @@ fn more() -> String {
             ..hub()
         }),
     );
-    let pow2: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
     add(
         "contractFee",
         "ContractFee",
@@ -560,7 +551,7 @@ fn more() -> String {
             &host,
             "contract_fit",
             json!({"range": range, "blocks": 4_320, "coin": 300_000, "least_cap": 0,
-            "inbound": 0, "dust": 330, "denominations": pow2, "notes": 32}),
+            "inbound": 0, "dust": 330}),
         ),
     );
     add(
@@ -574,7 +565,7 @@ fn more() -> String {
         "ContractInspection",
         json!({"address": "bcrt1p...", "locked": 100_000,
         "payout_pool": 0, "holder_reserve": 1_000, "hub_reserve": 1_000, "claim_limit": 10,
-        "note_limit": 100, "denominations": [1, 2], "denominations_msat": [125, 250, 500, 1_000, 2_000],
+        "note_limit": 100,
         "keyset": "ks", "graph_version": 1, "program": "p", "payout_unit": 1, "smallest_output": 512, "extra_output": 0}),
     );
     add(
@@ -777,12 +768,11 @@ fn the_host_prices_and_fits_a_contract_as_the_core_does() {
     let max_cap = |coin: u64| at("contract_max_cap", json!({"range": range, "coin": coin}));
     assert_eq!(max_cap(10_000_000), json!(20_000_000));
     assert_eq!(max_cap(65_535), Value::Null);
-    let wide: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
     let fit = |coin: u64, least: u64| {
         at(
             "contract_fit",
             json!({"range": range, "blocks": 26_280, "coin": coin, "least_cap": least,
-            "inbound": 0, "dust": 330, "denominations": wide, "notes": 32}),
+            "inbound": 0, "dust": 330}),
         )
     };
     let small = fit(70_000, 131_071);

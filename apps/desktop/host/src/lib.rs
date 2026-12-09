@@ -89,10 +89,6 @@ struct Settings {
     /// that cannot be reached is not used: blocks are read whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     cdn: Option<String>,
-    /// The most, in parts per million, the wallet pays to renew notes
-    /// ([`Wallet::set_renew_limit`], which keeps it only while open): the
-    /// wallet's own default if none.
-    renew_ppm: Option<u32>,
     /// Whether the wallet was made here and its recovery words never shown
     /// since: Home suggests saving them (the Android app's `wordsDue`).
     /// Absent, as in the settings of a wallet of an earlier version, or of
@@ -309,13 +305,6 @@ struct Finding {
     files: Vec<Staged>,
 }
 
-/// What `set_renew_limit` is asked.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Renewing {
-    ppm: u32,
-}
-
 /// What `delete_wallet` is asked: the word typed to confirm.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -483,11 +472,6 @@ impl Host {
                 })?;
                 answer(self.state())
             }
-            "set_renew_limit" => {
-                let Renewing { ppm } = args_of(args)?;
-                self.set_renew_limit(ppm)?;
-                answer(())
-            }
             // Bearer notes' animated QR codes: no wallet needed to read or
             // show their frames.
             "bearer_scan" => {
@@ -650,9 +634,6 @@ impl Host {
     fn install(&self, wallet: Arc<Wallet>, chain: Option<Arc<Chain>>, tor: bool, checked: bool) {
         let network = wallet.network();
         let settings = read_settings(&self.dir).ok();
-        if let Some(ppm) = settings.as_ref().and_then(|s| s.renew_ppm) {
-            wallet.set_renew_limit(ppm);
-        }
         let backup = settings.as_ref().and_then(folder_backup::chosen);
         let shown = chain.as_ref().map(|c| c.shown());
         *lock(&self.open) = Some(Arc::new(Open {
@@ -691,7 +672,6 @@ impl Host {
         let settings = Settings {
             chain: making.chain.filter(|c| !c.trim().is_empty()),
             tor: making.tor,
-            renew_ppm: None,
             words_due: making.words.is_none(),
             ..Settings::default()
         };
@@ -737,7 +717,6 @@ impl Host {
         let settings = Settings {
             chain: chain.filter(|c| !c.trim().is_empty()),
             tor,
-            renew_ppm: None,
             words_due: false,
             ..Settings::default()
         };
@@ -769,19 +748,6 @@ impl Host {
     /// Whether the wallet was made here and its words never shown since.
     fn words_due(&self) -> bool {
         read_settings(&self.dir).is_ok_and(|settings| settings.words_due)
-    }
-
-    /// The renew limit kept, for this wallet and the ones opened after.
-    fn set_renew_limit(&self, ppm: u32) -> Result<(), Failure> {
-        let _held = self.hold();
-        let open = self
-            .current()
-            .ok_or_else(|| invalid("there is no wallet yet"))?;
-        let mut settings = read_settings(&self.dir)?;
-        settings.renew_ppm = Some(ppm);
-        write_settings(&self.dir, &settings)?;
-        open.wallet.set_renew_limit(ppm);
-        Ok(())
     }
 
     /// The days of margin the wallet leaves itself before a vault's end:
@@ -1049,11 +1015,6 @@ impl Host {
             "approve_fees" true (hub: String, charged: Fees) => w.approve_fees(hub, charged);
             "pay_fee" false (code: String, amount_msat: Option<u64>) =>
                 w.pay_fee(code, amount_msat);
-            "optimization_quote" false (hub: String) => w.optimization_quote(hub);
-            "optimize_notes" true (hub: String, max_fee_msat: u64) =>
-                w.optimize_notes(hub, max_fee_msat);
-            "note_maintenance_needed" false () => w.note_maintenance_needed();
-            "maintain_notes" true () => w.maintain_notes();
             "birthday" false () => Ok::<_, LicashError>(w.birthday());
             "rescan_chain" true () => chain().and_then(|c| w.rescan_chain(c));
             "donation_address" false () => w.donation_address();
@@ -1102,11 +1063,9 @@ impl Host {
                 coin: u64,
                 least_cap: u64,
                 inbound: u64,
-                dust: u64,
-                denominations: Vec<u64>,
-                notes: u32
+                dust: u64
             ) => Ok::<_, LicashError>(licash_mobile::contract_fit(
-                range, blocks, coin, least_cap, inbound, dust, denominations, notes
+                range, blocks, coin, least_cap, inbound, dust
             ));
             // Answered once the opening is in the wallet's file, the rest of
             // it going on ([`Host::open_early`]).
@@ -1155,7 +1114,6 @@ impl Host {
             ) => exit_margin.map_or_else(|| self.exit_margin(w), Ok)
                 .and_then(|margin| w.contract_safety(id, margin, timeout_slack.unwrap_or(6)));
             "contract_inspection" false (id: String) => w.contract_inspection(id);
-            "renew_limit" false () => Ok::<_, LicashError>(w.renew_limit());
             "allow_publication_fee" true (id: String, sats: u64) =>
                 w.allow_publication_fee(id, sats);
             "exit_consent" false () => w.exit_consent();
