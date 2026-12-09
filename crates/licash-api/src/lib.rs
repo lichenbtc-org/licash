@@ -9,7 +9,6 @@
 //! | `GET /v1/info`     |     | [`Info`]     |
 //! | `POST /v1/offer`   | [`Offer`]   | [`Offered`]  |
 //! | `POST /v1/release` | [`Release`] | [`Released`] |
-//! | `POST /v1/unlink`  | [`Unlink`]  | [`Unlinked`] |
 //! | `POST /v1/inquire` | [`Inquire`] | [`Evidenced`] |
 //! | `POST /v1/lock`    | [`Lock`]    | [`Locked`]   |
 //! | `GET /v1/lock/{id}` |            | [`LockState`] |
@@ -21,6 +20,13 @@
 //!
 //! The Lightning paths are served by hubs that advertise
 //! [`Info::lightning`].
+//!
+//! A note's amount is hidden from the hub (`docs/value-notes.md`): a spend
+//! or a lock goes to the hub as a proposal beside its
+//! [`SpendWitness`], the proofs that its
+//! inputs were issued and its branches balance against their public fees,
+//! which the hub checks and need not keep. A hub charges flat fees only
+//! ([`Fees`]).
 //!
 //! Anything else is a [`Problem`], with the HTTP status of its [`Code`].
 //!
@@ -40,11 +46,11 @@ use licash::{
     authorization::{Authorization, Grant, SignedProposal, Unlock},
     chain::Checkpoint,
     crypto::{schnorr_verify, tagged_hash, Point, Signature},
-    note::{Keyset, Message, MintResponse, Note},
+    note::{Keyset, Message},
     recovery::Evidence,
     source::Certificate,
-    spend::{lock_hash, ChainProfile, Output, Proposal, ProposalId},
-    unlink::{Answer, Request},
+    spend::{lock_hash, ChainProfile, FundedOutput, Proposal, ProposalId, SpendWitness},
+    value::{Issued as Issuance, PublicProof},
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +67,6 @@ fn first_relays<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D
 }
 pub const OFFER: &str = "/v1/offer";
 pub const RELEASE: &str = "/v1/release";
-pub const UNLINK: &str = "/v1/unlink";
 /// What the hub holds against notes a holder names ([`Inquire`]).
 pub const INQUIRE: &str = "/v1/inquire";
 pub const LOCK: &str = "/v1/lock";
@@ -308,18 +313,28 @@ fn last_within(total: u64, paid: impl Fn(u64) -> Option<u64>) -> Option<u64> {
     Some(low)
 }
 
-/// What a hub charges, in outputs to [`Info::address`]: a spend's fee in
-/// its outputs, a lock's in each branch.
+/// What a hub charges on a spend or a lock branch: flat, in millisatoshis,
+/// the same whatever the amount, as a note's amount is hidden from the hub.
+/// It is the public fee of the branch (`Proposal::fee`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpendFee {
+    #[serde(rename = "base_msat")]
+    pub base: Msat,
+}
+
+/// What a hub charges for the spends and locks it records: flat, public in
+/// each branch of the proposal (`Proposal::fee`), and no note paid to the
+/// hub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fees {
-    pub spend: Fee,
+    pub spend: SpendFee,
     /// In a lock's pay branch.
-    pub lock: Fee,
+    pub lock: SpendFee,
     /// In a lock's refund branch.
-    pub refund: Fee,
-    /// Charged besides for each note a spend or a branch of a lock makes
-    /// for others than the hub ([`NoteFee`]).
+    pub refund: SpendFee,
+    /// Charged besides for each output a spend or a branch of a lock makes
+    /// ([`NoteFee`]).
     #[serde(skip_serializing_if = "no_msat")]
     pub output_msat: Msat,
 }
@@ -361,35 +376,30 @@ impl Fees {
         self.each(other, u64::max)
     }
 
-    fn parts(&self) -> [u64; 7] {
-        let (s, l, r) = (self.spend, self.lock, self.refund);
+    fn parts(&self) -> [u64; 4] {
         [
-            s.base.msat(),
-            s.ppm,
-            l.base.msat(),
-            l.ppm,
-            r.base.msat(),
-            r.ppm,
+            self.spend.base.msat(),
+            self.lock.base.msat(),
+            self.refund.base.msat(),
             self.output_msat.msat(),
         ]
     }
 
     fn each(&self, other: &Fees, pick: fn(u64, u64) -> u64) -> Fees {
         let (a, b) = (self.parts(), other.parts());
-        let p: [u64; 7] = std::array::from_fn(|i| pick(a[i], b[i]));
-        let fee = |base, ppm| Fee {
+        let p: [u64; 4] = std::array::from_fn(|i| pick(a[i], b[i]));
+        let fee = |base| SpendFee {
             base: Msat::from_msat(base),
-            ppm,
         };
         Fees {
-            spend: fee(p[0], p[1]),
-            lock: fee(p[2], p[3]),
-            refund: fee(p[4], p[5]),
-            output_msat: Msat::from_msat(p[6]),
+            spend: fee(p[0]),
+            lock: fee(p[1]),
+            refund: fee(p[2]),
+            output_msat: Msat::from_msat(p[3]),
         }
     }
 
-    fn with_outputs(&self, fee: Fee) -> NoteFee {
+    fn with_outputs(&self, fee: SpendFee) -> NoteFee {
         NoteFee {
             fee,
             output_msat: self.output_msat,
@@ -398,25 +408,24 @@ impl Fees {
     }
 }
 
-/// What a spend, or one branch of a lock, owes its hub: `fee` on the value
-/// of the notes it spends, and `output_msat` for each note it makes for
-/// others than the hub, `least` at least. The hub's own notes, which pay
-/// it, are not charged for.
+/// What a spend, or one branch of a lock, owes its hub: `fee`, and
+/// `output_msat` for each output it makes, `least` at least. It is the
+/// public fee of that branch in the proposal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoteFee {
-    pub fee: Fee,
+    pub fee: SpendFee,
     pub output_msat: Msat,
-    /// The least it pays in all, whatever it moves: what a hub asks to
-    /// keep a payment for its payee ([`inbox::Terms`]), say.
+    /// The least it pays in all: what a hub asks to keep a payment for its
+    /// payee ([`inbox::Terms`]), say.
     pub least: Msat,
 }
 
 impl NoteFee {
-    /// The fee on spending notes worth `value` for `outputs` notes made
-    /// for others than the hub, saturating: [`NoteFee::least`] at least.
-    pub fn due(&self, value: Msat, outputs: usize) -> Msat {
+    /// The fee on a branch making `outputs` outputs, saturating:
+    /// [`NoteFee::least`] at least.
+    pub fn due(&self, outputs: usize) -> Msat {
         let made = self.output_msat.saturating_mul(outputs as u64);
-        self.fee.due(value).saturating_add(made).max(self.least)
+        self.fee.base.saturating_add(made).max(self.least)
     }
 
     /// The same, paying `least` at least in all.
@@ -425,15 +434,6 @@ impl NoteFee {
             least: self.least.max(least),
             ..self
         }
-    }
-
-    /// The most a spend of notes worth `value` owes, however it parts them
-    /// between a payee and change, each in the fewest notes
-    /// ([`licash::note::most_notes`]): what an estimate made before the
-    /// notes are known counts, not to fall short. A keyset with no note
-    /// that large makes more.
-    pub fn at_most(&self, value: Msat) -> Msat {
-        self.due(value, 2 * licash::note::most_notes(value))
     }
 }
 
@@ -614,9 +614,9 @@ impl Info {
     ///
     /// It authenticates which keysets are the hub's, not that the hub
     /// holds their keys or uses no other: that each note is issued under
-    /// its denomination's key is proved by each grant and issuance itself
-    /// (their seal and DLEQ proofs), which wallets verify before they sign
-    /// or keep anything.
+    /// its keyset is proved by each grant and issuance itself (their seal
+    /// and issuance proofs), which wallets verify before they sign or keep
+    /// anything.
     pub fn identity(&self, network: ChainProfile) -> Result<[u8; 32], Problem> {
         let ids: Vec<[u8; 32]> = self.keysets()?.iter().map(|k| *k.id()).collect();
         identity(network, &self.address, self.nostr.as_deref(), &ids)
@@ -751,14 +751,15 @@ pub struct BlockTweaks {
     pub tweaks: Vec<Hex>,
 }
 
-/// Ask for a grant on `proposal`, spending `notes`: signed by each note's
-/// hold key, in their order, if `holds`, the owner's offer, which a hub
-/// counts apart from those of anyone else knowing the notes
-/// ([`licash::offer`]).
+/// Ask for a grant on `proposal`, whose inputs `witness` shows issued and
+/// whose branches it shows balanced: signed by each input's hold key, in
+/// their order, if `holds`, the owner's offer, which a hub counts apart
+/// from those of anyone else knowing the notes ([`licash::offer`]).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Offer {
     pub proposal: Hex,
-    pub notes: Vec<Hex>,
+    /// The proposal's [`SpendWitness`], as its `to_bytes` writes it.
+    pub witness: Hex,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holds: Option<Vec<Hex>>,
 }
@@ -769,12 +770,12 @@ pub struct Offered {
 }
 
 /// Ask for the unlock of the grant that `signed` authorizes. `keyset` is
-/// the one its proposal names.
+/// the one its proposal names, `witness` the proposal's [`SpendWitness`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Release {
     pub keyset: Hex,
     pub signed: Hex,
-    pub notes: Vec<Hex>,
+    pub witness: Hex,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -785,11 +786,13 @@ pub struct Released {
 /// A released spend and its unlock, as its payer hands it to a payee at
 /// the hub `hub`: the payee opens the outputs to its address. Only an
 /// output's owner can open it, so a payment is safe to send in the clear.
+/// The witness stays with the hub: the payee relies on the grant's unlock.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Payment {
     pub hub: String,
-    #[serde(flatten)]
-    pub release: Release,
+    /// The keyset the spend names.
+    pub keyset: Hex,
+    pub signed: Hex,
     pub unlock: Hex,
     /// A note for the payee, sealed under the receipt secret
     /// ([`inbox::Keep::note`]): one of any other size says nothing, and the
@@ -798,18 +801,8 @@ pub struct Payment {
     pub note: Option<Hex>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Unlink {
-    pub request: Hex,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Unlinked {
-    pub answer: Hex,
-}
-
 /// Ask what the hub holds against notes of one keyset, at most
-/// [`licash::inquiry::MAX_NOTES`]: each named by its public fields and
+/// [`licash::inquiry::MAX_NOTES`]: each named by its identity `P ‖ Q` and
 /// asked about under its hold key's signature, so that only a holder who
 /// can sign for a note learns anything of it ([`licash::inquiry`]). The hub
 /// learns that one party holds them all.
@@ -837,13 +830,14 @@ pub struct Evidenced {
     pub evidence: Vec<Hex>,
 }
 
-/// Lock `notes` as `signed`, a plainly authorized timed spend, makes them.
-/// `keyset` is the one its proposal names.
+/// Lock the inputs of `signed`, a plainly authorized timed spend, as it
+/// makes them. `keyset` is the one its proposal names, `witness` the
+/// proposal's [`SpendWitness`], which covers both branches.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lock {
     pub keyset: Hex,
     pub signed: Hex,
-    pub notes: Vec<Hex>,
+    pub witness: Hex,
 }
 
 /// The hub's certificate of a lock: its acknowledgment of the debt.
@@ -906,7 +900,9 @@ pub struct Refund {
     pub lock: Hex,
 }
 
-/// The issuances of a branch, in output order.
+/// The issuances of a branch, in output order: each a plain
+/// [`value::Issued`](licash::value::Issued), `(U, V′, π_is)`, that the
+/// payee turns into a note with the opening it derived.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Issued {
     pub issuances: Vec<Hex>,
@@ -928,12 +924,8 @@ pub enum Code {
     Spent,
     /// An output is already issued.
     Reissued,
-    /// The fee paid to the hub is below its fees ([`Info::fees`]).
+    /// A branch's public fee is below the hub's fees ([`Info::fees`]).
     Fee,
-    /// Already unlinked under another request.
-    Unlinked,
-    /// Unlinking closed by a hub restart: swap the note instead.
-    Expired,
     /// Not a plainly authorized timed spend.
     NotALock,
     /// The lock names a checkpoint the hub does not follow.
@@ -999,13 +991,6 @@ impl From<licash::Error> for Problem {
     fn from(e: licash::Error) -> Self {
         Self::invalid(e.to_string())
     }
-}
-
-fn notes(keyset: &Keyset, notes: &[Hex]) -> Result<Vec<Note>, Problem> {
-    notes
-        .iter()
-        .map(|n| Note::from_bytes(keyset, &n.0).map_err(Problem::from))
-        .collect()
 }
 
 /// A hub's Lightning gateway: what it charges, in millisatoshis, and the
@@ -1083,13 +1068,34 @@ pub enum PayState {
 }
 
 /// An output of a lock the hub makes of its own notes, as its payee
-/// derived it.
+/// derived it: its commitment and its public amount, with the proof that
+/// the commitment opens to that amount ([`licash::value::public_prove`]),
+/// as the hub issues it ([`licash::value::public_verify`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockOutput {
-    #[serde(rename = "denomination_msat")]
-    pub denomination: Msat,
-    pub blinded: Hex,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     pub commitment: Hex,
+    pub proof: Hex,
+}
+
+impl LockOutput {
+    pub fn new(output: &FundedOutput, proof: &PublicProof) -> Self {
+        Self {
+            amount: output.amount(),
+            commitment: Hex(output.commitment().0.to_vec()),
+            proof: Hex(proof.to_bytes()),
+        }
+    }
+
+    /// The funded output and its proof, unverified.
+    pub fn decode(&self) -> Result<(FundedOutput, PublicProof), Problem> {
+        let commitment = Point(self.commitment.array("commitment")?);
+        Ok((
+            FundedOutput::new(commitment, self.amount)?,
+            PublicProof::from_bytes(&self.proof.0)?,
+        ))
+    }
 }
 
 /// The [`Info::features`] of a hub whose invoices say a [`Receive::memo`].
@@ -1138,8 +1144,9 @@ pub fn receivable(amount: Msat, fee: &Fee) -> Option<Msat> {
 
 /// Ask for an invoice whose payment locks the hub's own notes to
 /// `outputs`, under `keyset`, derived with `ephemeral`, on the preimage of
-/// `hash`. The invoice asks for their value and the hub's receive fee, and
-/// says `memo`, if given, to its payer: seen by the hub and its node too.
+/// `hash`. The invoice asks for their amounts, public to the hub, and its
+/// receive fee, and says `memo`, if given, to its payer: seen by the hub
+/// and its node too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receive {
     pub keyset: Hex,
@@ -1163,14 +1170,15 @@ pub struct Receive {
 }
 
 impl Receive {
-    pub fn new(keyset: &[u8; 32], ephemeral: &Point, outputs: &[Output], hash: &[u8; 32]) -> Self {
+    pub fn new(
+        keyset: &[u8; 32],
+        ephemeral: &Point,
+        outputs: &[(FundedOutput, PublicProof)],
+        hash: &[u8; 32],
+    ) -> Self {
         let outputs = outputs
             .iter()
-            .map(|o| LockOutput {
-                denomination: o.denomination(),
-                blinded: Hex(o.blinded().0.to_vec()),
-                commitment: Hex(o.unlink_commitment().to_vec()),
-            })
+            .map(|(output, proof)| LockOutput::new(output, proof))
             .collect();
         Self {
             keyset: Hex(keyset.to_vec()),
@@ -1238,27 +1246,17 @@ impl Receive {
         }
     }
 
-    /// The outputs to lock, decoded: at most
-    /// [`licash::spend::MAX_INPUTS`], since the hub locks a note of its own
-    /// to each, all of them inputs of one lock.
-    pub fn outputs(&self) -> Result<Vec<Output>, Problem> {
+    /// The outputs to lock with their proofs, decoded and unverified: at
+    /// most [`licash::spend::MAX_INPUTS`], since the hub locks a note of its
+    /// own to each, all of them inputs of one lock.
+    pub fn outputs(&self) -> Result<Vec<(FundedOutput, PublicProof)>, Problem> {
         if self.outputs.len() > licash::spend::MAX_INPUTS {
             return Err(Problem::invalid(format!(
                 "more than {} outputs to lock",
                 licash::spend::MAX_INPUTS
             )));
         }
-        self.outputs
-            .iter()
-            .map(|o| {
-                let blinded = Point(o.blinded.array("blinded")?);
-                Ok(Output::new(
-                    o.denomination,
-                    blinded,
-                    o.commitment.array("commitment")?,
-                )?)
-            })
-            .collect()
+        self.outputs.iter().map(LockOutput::decode).collect()
     }
 
     /// The keyset, ephemeral key and hash, decoded.
@@ -1751,38 +1749,35 @@ pub struct Funding {
     pub height: u32,
 }
 
-fn hexes(notes: &[Note]) -> Vec<Hex> {
-    notes.iter().map(|n| Hex(n.to_bytes())).collect()
+/// The decoded [`SpendWitness`] of `proposal`.
+fn witness(proposal: &Proposal, bytes: &Hex) -> Result<SpendWitness, Problem> {
+    Ok(SpendWitness::from_bytes(proposal, &bytes.0)?)
 }
 
 impl Offer {
-    pub fn new(proposal: &Proposal, notes: &[Note]) -> Self {
+    pub fn new(proposal: &Proposal, witness: &SpendWitness) -> Self {
         Self {
             proposal: Hex(proposal.commitment_bytes()),
-            notes: hexes(notes),
+            witness: Hex(witness.to_bytes()),
             holds: None,
         }
     }
 
-    /// [`Offer::new`], signed by each of `notes`' hold key: `holds`, in
-    /// their order ([`licash::offer::sign`]).
-    pub fn held(proposal: &Proposal, notes: &[Note], holds: &[Signature]) -> Self {
+    /// [`Offer::new`], signed by each input's hold key: `holds`, in their
+    /// order ([`licash::offer::sign`]).
+    pub fn held(proposal: &Proposal, witness: &SpendWitness, holds: &[Signature]) -> Self {
         Self {
             holds: Some(holds.iter().map(|s| Hex(s.0.to_vec())).collect()),
-            ..Self::new(proposal, notes)
+            ..Self::new(proposal, witness)
         }
     }
 
-    /// Its notes' hold keys' signatures, if signed: not verified.
+    /// Its inputs' hold keys' signatures, if signed: not verified, and as
+    /// many as the proposal has inputs once [`Offer::decode`]d.
     pub fn holds(&self) -> Result<Option<Vec<Signature>>, Problem> {
         let Some(holds) = &self.holds else {
             return Ok(None);
         };
-        if holds.len() != self.notes.len() {
-            return Err(Problem::invalid(
-                "an offer's holds are not one for each note",
-            ));
-        }
         let holds = holds.iter().map(|h| {
             let bytes = <[u8; 64]>::try_from(h.0.as_slice())
                 .map_err(|_| Problem::invalid("an offer's hold is not a signature"))?;
@@ -1791,17 +1786,27 @@ impl Offer {
         Ok(Some(holds.collect::<Result<_, Problem>>()?))
     }
 
-    /// The proposal and its notes, under the keyset the proposal names
-    /// among `keysets`.
+    /// The proposal and its witness, the keyset the proposal names among
+    /// `keysets`, whose existence it checks: the witness's proofs are the
+    /// hub's to verify ([`SpendWitness::verify`]).
     pub fn decode<'k>(
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
-    ) -> Result<(Proposal, Vec<Note>), Problem> {
+    ) -> Result<(Proposal, SpendWitness), Problem> {
         let proposal = Proposal::from_commitment_bytes(&self.proposal.0)?;
-        let keyset = keysets(proposal.keyset_id())
+        keysets(proposal.keyset_id())
             .ok_or_else(|| Problem::new(Code::UnknownKeyset, "unknown keyset"))?;
-        let notes = notes(keyset, &self.notes)?;
-        Ok((proposal, notes))
+        if self
+            .holds
+            .as_ref()
+            .is_some_and(|holds| holds.len() != proposal.inputs().len())
+        {
+            return Err(Problem::invalid(
+                "an offer's holds are not one for each input",
+            ));
+        }
+        let witness = witness(&proposal, &self.witness)?;
+        Ok((proposal, witness))
     }
 }
 
@@ -1818,41 +1823,52 @@ impl Offered {
 }
 
 impl Release {
-    pub fn new(signed: &SignedProposal, notes: &[Note]) -> Self {
+    pub fn new(signed: &SignedProposal, witness: &SpendWitness) -> Self {
         Self {
             keyset: Hex(signed.proposal().keyset_id().to_vec()),
             signed: Hex(signed.to_bytes()),
-            notes: hexes(notes),
+            witness: Hex(witness.to_bytes()),
         }
     }
 
-    /// The signed proposal and its notes, under `keyset` among `keysets`.
+    /// The signed proposal and its witness, under `keyset` among `keysets`.
     pub fn decode<'k>(
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
-    ) -> Result<(SignedProposal, Vec<Note>), Problem> {
-        signed(&self.keyset, &self.signed, &self.notes, keysets)
+    ) -> Result<(SignedProposal, SpendWitness), Problem> {
+        signed(&self.keyset, &self.signed, &self.witness, keysets)
     }
 }
 
 fn signed<'k>(
     keyset: &Hex,
     signed: &Hex,
-    notes: &[Hex],
+    witness_bytes: &Hex,
     keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
-) -> Result<(SignedProposal, Vec<Note>), Problem> {
+) -> Result<(SignedProposal, SpendWitness), Problem> {
+    let (signed, _) = signed_only(keyset, signed, keysets)?;
+    let witness = witness(signed.proposal(), witness_bytes)?;
+    Ok((signed, witness))
+}
+
+/// The signed proposal under `keyset` among `keysets`, and that keyset.
+fn signed_only<'k>(
+    keyset: &Hex,
+    signed: &Hex,
+    keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
+) -> Result<(SignedProposal, &'k Keyset), Problem> {
     let keyset = keysets(&keyset.array("keyset")?)
         .ok_or_else(|| Problem::new(Code::UnknownKeyset, "unknown keyset"))?;
-    let notes = self::notes(keyset, notes)?;
-    let signed = SignedProposal::from_bytes(keyset, &notes, &signed.0)?;
-    Ok((signed, notes))
+    let signed = SignedProposal::from_bytes(keyset, &signed.0)?;
+    Ok((signed, keyset))
 }
 
 impl Payment {
-    pub fn new(hub: &str, signed: &SignedProposal, notes: &[Note], unlock: &Unlock) -> Self {
+    pub fn new(hub: &str, signed: &SignedProposal, unlock: &Unlock) -> Self {
         Self {
             hub: hub.to_owned(),
-            release: Release::new(signed, notes),
+            keyset: Hex(signed.proposal().keyset_id().to_vec()),
+            signed: Hex(signed.to_bytes()),
             unlock: Hex(unlock.to_vec()),
             note: None,
         }
@@ -1866,22 +1882,19 @@ impl Payment {
         }
     }
 
-    /// The granted spend, its notes and its unlock, under `keyset` among
-    /// `keysets`: the unlock checked to open every output of the grant.
+    /// The granted spend and its unlock, under `keyset` among `keysets`:
+    /// the unlock checked to open every output of the grant.
     pub fn decode<'k>(
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
-    ) -> Result<(SignedProposal, Vec<Note>, Unlock), Problem> {
-        let id = self.release.keyset.array("keyset")?;
-        let keyset =
-            keysets(&id).ok_or_else(|| Problem::new(Code::UnknownKeyset, "unknown keyset"))?;
-        let (signed, notes) = self.release.decode(|_| Some(keyset))?;
+    ) -> Result<(SignedProposal, Unlock), Problem> {
+        let (signed, keyset) = signed_only(&self.keyset, &self.signed, keysets)?;
         let Authorization::Granted(grant) = signed.authorization() else {
             return Err(Problem::invalid("not a granted spend"));
         };
         let unlock = self.unlock.array("unlock")?;
         grant.verify_unlock(keyset, &unlock)?;
-        Ok((signed, notes, unlock))
+        Ok((signed, unlock))
     }
 }
 
@@ -1894,30 +1907,6 @@ impl Released {
 
     pub fn decode(&self) -> Result<Unlock, Problem> {
         self.unlock.array("unlock")
-    }
-}
-
-impl Unlink {
-    pub fn new(request: &Request) -> Self {
-        Self {
-            request: Hex(request.to_bytes().to_vec()),
-        }
-    }
-
-    pub fn decode(&self) -> Result<Request, Problem> {
-        Ok(Request::from_bytes(&self.request.0)?)
-    }
-}
-
-impl Unlinked {
-    pub fn new(answer: &Answer) -> Self {
-        Self {
-            answer: Hex(answer.to_bytes().to_vec()),
-        }
-    }
-
-    pub fn decode(&self) -> Result<Answer, Problem> {
-        Ok(Answer::from_bytes(self.answer.array("answer")?)?)
     }
 }
 
@@ -1978,32 +1967,26 @@ impl Evidenced {
         }
         self.evidence
             .iter()
-            .map(|e| {
-                Ok(licash::recovery::evidence_from_bytes(
-                    keyset,
-                    licash::recovery::MAX_EVIDENCE,
-                    &e.0,
-                )?)
-            })
+            .map(|e| Ok(licash::recovery::evidence_from_bytes(keyset, &e.0)?))
             .collect()
     }
 }
 
 impl Lock {
-    pub fn new(signed: &SignedProposal, notes: &[Note]) -> Self {
+    pub fn new(signed: &SignedProposal, witness: &SpendWitness) -> Self {
         Self {
             keyset: Hex(signed.proposal().keyset_id().to_vec()),
             signed: Hex(signed.to_bytes()),
-            notes: hexes(notes),
+            witness: Hex(witness.to_bytes()),
         }
     }
 
-    /// The signed lock and its notes, under `keyset` among `keysets`.
+    /// The signed lock and its witness, under `keyset` among `keysets`.
     pub fn decode<'k>(
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
-    ) -> Result<(SignedProposal, Vec<Note>), Problem> {
-        signed(&self.keyset, &self.signed, &self.notes, keysets)
+    ) -> Result<(SignedProposal, SpendWitness), Problem> {
+        signed(&self.keyset, &self.signed, &self.witness, keysets)
     }
 }
 
@@ -2014,16 +1997,10 @@ impl Locked {
         }
     }
 
-    /// The certificate, checked to be `keyset`'s of the lock `signed`
-    /// makes of `notes`.
-    pub fn decode(
-        &self,
-        keyset: &Keyset,
-        signed: &SignedProposal,
-        notes: &[Note],
-    ) -> Result<Certificate, Problem> {
+    /// The certificate, checked to be `keyset`'s of the lock `signed`.
+    pub fn decode(&self, keyset: &Keyset, signed: &SignedProposal) -> Result<Certificate, Problem> {
         let certificate = Certificate::from_bytes(keyset, &self.certificate.0)?;
-        certificate.verify_source(keyset, signed, notes)?;
+        certificate.verify_source(keyset, signed)?;
         Ok(certificate)
     }
 }
@@ -2142,17 +2119,18 @@ impl Refund {
 }
 
 impl Issued {
-    pub fn new(issued: &[MintResponse]) -> Self {
+    pub fn new(issued: &[Issuance]) -> Self {
         Self {
             issuances: issued.iter().map(|i| Hex(i.to_bytes())).collect(),
         }
     }
 
-    /// The issuances under `keyset`, the lock's.
-    pub fn decode(&self, keyset: &Keyset) -> Result<Vec<MintResponse>, Problem> {
+    /// The issuances, not yet checked: that each is the issuance of its
+    /// output's commitment is [`licash::note::Note::new`]'s to verify.
+    pub fn decode(&self) -> Result<Vec<Issuance>, Problem> {
         self.issuances
             .iter()
-            .map(|i| MintResponse::from_bytes(keyset, &i.0).map_err(Problem::from))
+            .map(|i| Issuance::from_bytes(&i.0).map_err(Problem::from))
             .collect()
     }
 }
