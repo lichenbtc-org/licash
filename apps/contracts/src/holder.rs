@@ -1746,7 +1746,7 @@ mod tests {
         assert!(u64::from(info.claim_limit) <= info.payout_pool);
         assert_eq!(
             info.note_limit,
-            32.min(opening.base.parts().limits.max_authorizations)
+            (licash::claim::MAX_ITEMS as u32).min(opening.base.parts().limits.max_authorizations)
         );
         // The payout's granularity: its unit, its smallest output and the rest.
         let graph = &opening.base.parts().graph;
