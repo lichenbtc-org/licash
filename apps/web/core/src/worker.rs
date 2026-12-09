@@ -273,6 +273,11 @@ impl Worker {
         self.wallet = Some(Rc::new(wallet));
         self.seed = Some(seed);
         self.forget_looks();
+        // The times learned in earlier sessions: lines on Bitcoin are dated
+        // before the first look in blocks.
+        if let Some(wallet) = &self.wallet {
+            self.times = licash_mobile::block_times::read(wallet.path());
+        }
         self.words_due = false;
         self.birthday_note = metadata::Note::Absent;
         if matches!(self.storage.as_deref(), Some(Storage::Opfs(_))) {
@@ -1327,6 +1332,10 @@ async fn learn_times(wallet: &WebWallet, chain: &Esplora<Fetch>) -> (bool, HashM
         if let Ok(time) = chain.time(height).await {
             learned.insert(height, time);
         }
+    }
+    // Kept for the next session; a cache never fails a round.
+    if let Err(e) = licash_mobile::block_times::record(wallet.path(), &learned) {
+        tracing::warn!("the block times learned are not written down: {e:#}");
     }
     (!learned.is_empty(), learned)
 }

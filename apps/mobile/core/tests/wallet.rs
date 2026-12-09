@@ -546,6 +546,42 @@ fn coins_found_on_bitcoin_take_their_blocks_time_in_the_history() {
 }
 
 #[test]
+fn a_phone_opened_again_dates_its_coins_before_any_scan_and_keeps_what_is_unconfirmed_first() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", net.height());
+    let code = alice.bitcoin_code(None).unwrap();
+    let mut coins = Vec::new();
+    for n in 1..=2 {
+        net.mine(2, Vec::new());
+        let payment = net.pay_silent(&code.qr, 30_000, n);
+        coins.push(OutPoint::new(payment.compute_txid(), 0));
+        net.mine(1, vec![payment]);
+    }
+    net.mine(2, Vec::new());
+    assert_eq!(scan(&alice, &light), (2, 60_000));
+    // One coin on its way out: no block yet, so no date.
+    let address = alice.bitcoin_address().unwrap();
+    let quote = alice
+        .coin_send_quote(light.clone(), coins[1].to_string(), address.clone())
+        .unwrap();
+    alice
+        .send_coin(light.clone(), coins[1].to_string(), address, quote.fee_rate)
+        .unwrap();
+    let before = alice.history().unwrap();
+    assert!(before[0].at.is_none(), "{before:?}");
+    assert!(before[1..].iter().all(|a| a.at.is_some()), "{before:?}");
+    drop(alice);
+
+    // Opened again, nothing scanned: the same lines in the same order.
+    let alice = Wallet::open(net.dir("alice"), None).unwrap();
+    let after = alice.history().unwrap();
+    assert_eq!(after, before);
+    let ats: Vec<_> = after[1..].iter().map(|a| a.at.unwrap()).collect();
+    assert!(ats.windows(2).all(|w| w[0] >= w[1]), "{ats:?}");
+}
+
+#[test]
 fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     let lines = Arc::new(Lines::default());
     set_logger(lines.clone(), "info".into());

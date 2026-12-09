@@ -708,7 +708,10 @@ impl<'a> Snapshot<'a> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(names);
         tables.retain(|t| {
-            !SCANNING.contains(&t.as_str()) && !super::samples::TABLES.contains(&t.as_str())
+            let t = t.as_str();
+            !SCANNING.contains(&t)
+                && !super::samples::TABLES.contains(&t)
+                && !crate::block_times::TABLES.contains(&t)
         });
         let mut all = Sha256::new();
         for table in tables {
@@ -1049,6 +1052,21 @@ mod tests {
         // makes none until the app writes one.
         let plain = wallet(&dir.path().join("plain"));
         assert_eq!(samples::read(&wallet_file(&plain.dir)).unwrap(), None);
+    }
+
+    #[test]
+    fn block_times_learned_are_no_reason_for_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
+        fs::create_dir_all(&folder).unwrap();
+        let original = wallet(&dir.path().join("original"));
+        let path = wallet_file(&original.dir);
+        let at = 1_800_000_000_000;
+        // The first time written makes the component, which is a change.
+        crate::block_times::record(&path, &[(100, 1_700_000_000)].into()).unwrap();
+        assert!(publish(&original, &outbox, &folder, at).is_some());
+        crate::block_times::record(&path, &[(101, 1_700_000_600)].into()).unwrap();
+        assert!(publish(&original, &outbox, &folder, at + 1).is_none());
     }
 
     #[test]

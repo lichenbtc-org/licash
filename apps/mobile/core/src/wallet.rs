@@ -285,6 +285,9 @@ impl Wallet {
             None => (Http::new(None).map_err(LicashError::failed)?, Route::Direct),
         };
         let wallet = wallet(&wallet_file(&dir), http)?;
+        // The block times learned in earlier runs, for the history to date
+        // its lines on Bitcoin before the first scan.
+        let times = crate::block_times::read(wallet.path());
         // Quotes read the providers' terms as last asked, by
         // `warm_providers` ahead of them: at once, asking nothing.
         wallet.keep_terms(licash_wallet::TERMS_FRESH);
@@ -299,7 +302,7 @@ impl Wallet {
             tip: AtomicU32::new(0),
             contracting: Mutex::new(()),
             moving: Mutex::new(()),
-            times: Mutex::new(HashMap::new()),
+            times: Mutex::new(times),
             onions_asked: Mutex::new(None),
             announced: Announcements::default(),
             refunds_looked: Mutex::new(HashMap::new()),
@@ -1547,6 +1550,7 @@ impl Wallet {
         heights.sort_unstable();
         heights.dedup();
         let mut times = self.times.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut learned = HashMap::new();
         for height in heights {
             if times.contains_key(&height) {
                 continue;
@@ -1554,9 +1558,14 @@ impl Wallet {
             match chain.time(height) {
                 Ok(time) => {
                     times.insert(height, time);
+                    learned.insert(height, time);
                 }
                 Err(e) => tracing::debug!(height, "no time of the block: {e}"),
             }
+        }
+        // Kept for the next start; a cache never fails a scan.
+        if let Err(e) = crate::block_times::record(self.wallet.path(), &learned) {
+            tracing::warn!("the block times learned are not written down: {e:#}");
         }
         Ok(())
     }

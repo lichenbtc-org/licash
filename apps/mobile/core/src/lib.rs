@@ -13,6 +13,7 @@
 //! browser (wasm32).
 
 pub mod bearers;
+pub mod block_times;
 pub mod donations;
 pub mod history;
 pub mod holdings;
