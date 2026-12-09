@@ -326,12 +326,9 @@ impl HubInput {
             .map_err(|_| Refusal::Input)?;
         let exit = Exit::read(&mut r, carrier(&base)).map_err(|_| Refusal::Input)?;
         let p = base.parts();
-        let evidence = recovery::evidence_from_bytes(
-            &p.keyset,
-            p.limits.max_authorizations as usize,
-            &r.bytes().map_err(|_| Refusal::Input)?,
-        )
-        .map_err(|_| Refusal::Input)?;
+        let evidence =
+            recovery::evidence_from_bytes(&p.keyset, &r.bytes().map_err(|_| Refusal::Input)?)
+                .map_err(|_| Refusal::Input)?;
         let keys = RequestKeys::read(&mut r).ok_or(Refusal::Input)?;
         let invalid = match Format::of(&base).lean() {
             true => u32::from_be_bytes(r.take::<4>().map_err(|_| Refusal::Input)?),

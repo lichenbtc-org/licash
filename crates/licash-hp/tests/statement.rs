@@ -10,10 +10,9 @@ use licash::{
     chain::Checkpoint,
     claim::{self, Branch, Item, Source, UnsignedClaim},
     crypto::{self, Point},
-    note::Evidence as Issuance,
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
     recovery::{disclosures, Evidence, Filing, Format, Publication, SourceWitness, Witness},
-    spend::{ChainProfile, Output, Proposal},
+    spend::{ChainProfile, FundedOutput, Output, Proposal},
 };
 use licash_hp::{check, contract, decide, HubInput, Refusal, RequestKeys, C};
 use licash_statement::{
@@ -154,23 +153,37 @@ fn owner(root: u64, shared: u8, index: u32) -> Scalar {
             .to_scalar()
             .unwrap()
 }
-fn mint(keys: &IssuerKeys, keyset: &Keyset, d: &Derivation) -> Note {
-    let blinded = d.blinded().unwrap();
-    let proof = keys
-        .prove_blinded(d.message().denomination(), blinded)
+/// The public-issuance context the fixtures' notes are issued under.
+const MINT_CTX: [u8; 32] = [0xAB; 32];
+
+/// The note of `d`, issued in public as a mint or a deposit does: the Hub
+/// saw its amount.
+fn mint(keys: &IssuerKeys, _keyset: &Keyset, d: &Derivation) -> Note {
+    let keyset = keys.keyset();
+    let issued = keys
+        .value()
+        .issue(&MINT_CTX, 0, &d.commitment(keyset))
         .unwrap();
-    Note::from_parts(
+    Note::new(keyset, d.opening(), MINT_CTX, 0, issued).unwrap()
+}
+/// The proposal of `inputs` to `to`, of no fee.
+fn proposal(keyset: &Keyset, inputs: &[Note], to: Vec<Output>) -> Proposal {
+    Proposal::new(
         keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, d).unwrap(),
-        Issuance::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: crypto::dleq_commit(&Scalar::from(71u64), &blinded.to_projective().unwrap()),
-        },
+        inputs.iter().map(|n| n.message().clone()).collect(),
+        point(43),
+        to,
+        licash::amount::Msat::ZERO,
+        None,
     )
     .unwrap()
+}
+fn settled(d: &Derivation) -> Item {
+    Item::Settled {
+        message: d.message().clone(),
+        amount: d.amount(),
+        blinding: d.blinding(),
+    }
 }
 fn hold_keys(ds: &[Derivation]) -> Vec<(licash::note::Message, crypto::ScalarBytes)> {
     ds.iter()
@@ -239,8 +252,8 @@ fn stale_with(id: u32, checkpoint: Checkpoint) -> (Filed, Evidence) {
 }
 /// [`stale_with`] of a Base of the parts `tweak` makes of its own.
 fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> (Filed, Evidence) {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let keyset = issuer.keyset().unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
     let base = base_with(keyset.clone(), 53, id, checkpoint);
     let base = Base::new(tweak(base.parts().clone())).unwrap();
     let keyset = base.parts().keyset.clone();
@@ -249,22 +262,12 @@ fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> 
     let owners: Vec<_> = (0..16).map(|i| owner(SPEND, 23, i)).collect();
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     let to = (0..8)
-        .map(|i| Output::from_derivation(&derive(41, &bob, 8, 29, i)).unwrap())
+        .map(|i| Output::from_derivation(&keyset, &derive(41, &bob, 8, 29, i)).unwrap())
         .collect();
-    let proposal = Proposal::new(&keyset, &notes[..16], point(43), to, None).unwrap();
-    let signed = SignedProposal::sign(
-        &keyset,
-        proposal,
-        &notes[..16],
-        Authorization::Plain,
-        &owners,
-    )
-    .unwrap();
+    let proposal = proposal(&keyset, &notes[..16], to);
+    let signed = SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap();
     let parts = claim::Parts {
-        items: ds
-            .iter()
-            .map(|d| Item::Settled(d.message().clone()))
-            .collect(),
+        items: ds.iter().map(settled).collect(),
         sources: vec![],
         activations: vec![],
         authorizations: sorted(&ds),
@@ -278,7 +281,6 @@ fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> 
     let filed = file(issuer, base, parts, &ds, 128, witness);
     let spent = Evidence::Spend {
         signed,
-        notes: notes[..16].to_vec(),
         unlock: None,
     };
     (filed, spent)
@@ -288,12 +290,12 @@ fn stale_of(id: u32, checkpoint: Checkpoint, tweak: impl Fn(Parts) -> Parts) -> 
 /// issued her; she spent 16 of them to Bob after her backup and claims all
 /// 32 as funded, b = 128. The Hub's evidence: the spend.
 fn funded_notes() -> (Filed, Evidence) {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let keyset = issuer.keyset().unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
     let ds: Vec<_> = (0..32).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let outputs: Vec<_> = ds
         .iter()
-        .map(|d| Output::from_derivation(d).unwrap())
+        .map(|d| FundedOutput::from_opening(&keyset, d.opening()).unwrap())
         .collect();
     let mut parts = base(keyset.clone(), 53).parts().clone();
     parts.funded = licash::spend::funded_root(&outputs).unwrap();
@@ -303,25 +305,19 @@ fn funded_notes() -> (Filed, Evidence) {
     let owners: Vec<_> = (0..16).map(|i| owner(SPEND, 23, i)).collect();
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     let to = (0..8)
-        .map(|i| Output::from_derivation(&derive(41, &bob, 8, 29, i)).unwrap())
+        .map(|i| Output::from_derivation(&keyset, &derive(41, &bob, 8, 29, i)).unwrap())
         .collect();
-    let proposal = Proposal::new(&keyset, &notes[..16], point(43), to, None).unwrap();
-    let signed = SignedProposal::sign(
-        &keyset,
-        proposal,
-        &notes[..16],
-        Authorization::Plain,
-        &owners,
-    )
-    .unwrap();
+    let proposal = proposal(&keyset, &notes[..16], to);
+    let signed = SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap();
     let parts = claim::Parts {
         items: ds
             .iter()
             .enumerate()
             .map(|(i, d)| Item::Funded {
                 message: d.message().clone(),
+                amount: d.amount(),
                 index: i as u32,
-                blinding: *d.blinding(),
+                blinding: d.blinding(),
             })
             .collect(),
         sources: vec![],
@@ -337,7 +333,6 @@ fn funded_notes() -> (Filed, Evidence) {
     let filed = file(issuer, base, parts, &ds, 128, witness);
     let spent = Evidence::Spend {
         signed,
-        notes: notes[..16].to_vec(),
         unlock: None,
     };
     (filed, spent)
@@ -345,7 +340,7 @@ fn funded_notes() -> (Filed, Evidence) {
 
 fn sorted(ds: &[Derivation]) -> Vec<licash::note::Message> {
     let mut m: Vec<_> = ds.iter().map(|d| d.message().clone()).collect();
-    m.sort_by_key(|m| m.identifier().unwrap());
+    m.sort();
     m
 }
 
@@ -561,8 +556,8 @@ fn export_worst_inputs() {
         return;
     };
     use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
-    let issuer = IssuerKeys::random(3).unwrap();
-    let keyset = issuer.keyset().unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
     let base = base_on(keyset.clone(), 53, graph());
     let ds: Vec<_> = (0..32).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
@@ -580,22 +575,21 @@ fn export_worst_inputs() {
                 owners.extend((0..others).map(|j| owner(SPEND, shared, j)));
                 let denom = 4 * u64::from(others + 1) / u64::from(outputs);
                 let to = (0..outputs)
-                    .map(|j| Output::from_derivation(&derive(41, &bob, denom, shared, j)).unwrap())
+                    .map(|j| {
+                        Output::from_derivation(&keyset, &derive(41, &bob, denom, shared, j))
+                            .unwrap()
+                    })
                     .collect();
-                let proposal = Proposal::new(&keyset, &inputs, point(43), to, None).unwrap();
+                let proposal = proposal(&keyset, &inputs, to);
                 let signed =
-                    SignedProposal::sign(&keyset, proposal, &inputs, Authorization::Plain, &owners)
-                        .unwrap();
+                    SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap();
                 // As the Hub cites it: by the signature of her note alone.
                 licash::recovery::by_signature(&signed, None, &[0].into()).unwrap()
             })
             .collect()
     };
     let parts = claim::Parts {
-        items: ds
-            .iter()
-            .map(|d| Item::Settled(d.message().clone()))
-            .collect(),
+        items: ds.iter().map(settled).collect(),
         sources: vec![],
         activations: vec![],
         authorizations: sorted(&ds),
@@ -652,8 +646,8 @@ fn export_worst_inputs() {
 
 #[test]
 fn the_contract_is_bases() {
-    let issuer = IssuerKeys::random(3).unwrap();
-    let a = base(issuer.keyset().unwrap(), 53);
+    let issuer = IssuerKeys::random();
+    let a = base(issuer.keyset().clone(), 53);
     let c = contract(&a);
     let genesis = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
     assert_eq!(c.c, C);
@@ -664,7 +658,7 @@ fn the_contract_is_bases() {
     assert_eq!(c.deposit.txid, [31; 32]);
     assert_eq!(c.deposit.vout, 7);
     // Another opening (here, another nonce) is another word.
-    let b = base(issuer.keyset().unwrap(), 54);
+    let b = base(issuer.keyset().clone(), 54);
     assert_ne!(contract(&b).d, c.d);
     assert_ne!(contract(&b).journal(), c.journal());
 }
@@ -676,8 +670,8 @@ fn the_contract_counts_words_as_its_payout() {
     use licash_hp::payout;
     use licash_statement::{Payout, Word};
 
-    let issuer = IssuerKeys::random(3).unwrap();
-    let plain = base(issuer.keyset().unwrap(), 53);
+    let issuer = IssuerKeys::random();
+    let plain = base(issuer.keyset().clone(), 53);
     assert_eq!(
         contract(&plain).payout,
         Payout {
@@ -737,7 +731,7 @@ fn the_hub_proves_what_its_evidence_leaves_owed() {
     );
     assert_eq!(check(&input(&f.base, x, vec![])), Err(Refusal::Owed));
     // Nor under another contract: the claim names this Base.
-    let other = base(f.issuer.keyset().unwrap(), 54);
+    let other = base(f.issuer.keyset().clone(), 54);
     let x = exit(&other, f.b, &f.e, &f.bytes, 64);
     assert!(matches!(
         check(&input(&other, x, vec![spent])),
@@ -747,7 +741,9 @@ fn the_hub_proves_what_its_evidence_leaves_owed() {
 
 /// The Hub cites a spend by the signatures of the inputs her claim relies
 /// on ([`Evidence::Signed`]), as it does: the statement proves the same of
-/// it as of the spend whole, from fewer bytes, and nothing of a part of it.
+/// it as of the spend whole, and nothing of a part of it. (A spend carries
+/// no input notes now, so citing it by signatures saves no bytes of its own
+/// when the claim relies on every input.)
 #[test]
 fn the_hub_proves_the_same_of_a_spend_cited_by_its_signatures() {
     let (f, spent) = stale();
@@ -760,12 +756,6 @@ fn the_hub_proves_the_same_of_a_spend_cited_by_its_signatures() {
     let (owed, _) = decide(&f.base, &keys(), &x, std::slice::from_ref(&cited)).unwrap();
     assert_eq!((owed.owed, owed.mask), (64, 0xffff));
     let bytes = input(&f.base, x.clone(), vec![cited.clone()]).to_bytes();
-    assert!(
-        bytes.len()
-            < input(&f.base, x.clone(), vec![spent.clone()])
-                .to_bytes()
-                .len()
-    );
     assert_eq!(
         check(&HubInput::from_bytes(&bytes).unwrap()).unwrap(),
         journal
@@ -915,8 +905,8 @@ fn evidence_that_needs_a_disclosure_proves_only_with_it() {
 /// contract of graph id `id` (owed 78 once the unlock is disclosed), the
 /// Hub's evidence, and the disclosure it needs.
 fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
-    let issuer = IssuerKeys::random(7).unwrap();
-    let keyset = issuer.keyset().unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
     let base = base_on(keyset.clone(), 53, id);
     let n = derive(SPEND, &hold(), 128, 23, 0);
     let note = mint(&issuer, &keyset, &n);
@@ -934,28 +924,28 @@ fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
     let outputs = paid
         .iter()
         .chain(&change)
-        .map(|d| Output::from_derivation(d).unwrap())
+        .map(|d| Output::from_derivation(&keyset, d).unwrap())
         .collect();
     let notes = std::slice::from_ref(&note);
-    let proposal = Proposal::new(&keyset, notes, point(43), outputs, None).unwrap();
+    let proposal = proposal(&keyset, notes, outputs);
     let prepared = PreparedGrant::new(&issuer, &proposal).unwrap();
     let signed = SignedProposal::sign(
         &keyset,
         proposal,
-        notes,
         Authorization::Granted(Box::new(prepared.offer())),
         &[owner(SPEND, 23, 0)],
     )
     .unwrap();
-    let unlock = prepared.release(&keyset, notes, &signed).unwrap();
+    let unlock = prepared.release(&keyset, &signed).unwrap();
     let id = signed.proposal().id();
-    let mut items = vec![Item::Settled(n.message().clone())];
+    let mut items = vec![settled(&n)];
     items.extend(change.iter().enumerate().map(|(i, d)| Item::Pending {
         message: d.message().clone(),
+        amount: d.amount(),
         source: id,
         branch: Branch::Pay,
         index: (paid.len() + i) as u32,
-        blinding: *d.blinding(),
+        blinding: d.blinding(),
         preimage: None,
     }));
     let held: Vec<_> = std::iter::once(n.clone()).chain(change.clone()).collect();
@@ -963,7 +953,7 @@ fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
         items,
         sources: vec![Source::Plain {
             id,
-            inputs: vec![n.message().identifier().unwrap()],
+            inputs: vec![n.message().clone()],
         }],
         activations: vec![],
         authorizations: sorted(&held),
@@ -972,7 +962,7 @@ fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
         notes: vec![note.clone()],
         sources: vec![SourceWitness::Signed {
             signed: signed.clone(),
-            notes: vec![note.clone()],
+            notes: vec![],
         }],
         activations: vec![],
         funded: vec![],
@@ -980,7 +970,6 @@ fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
     let f = file(issuer, base, parts, &held, 128, witness);
     let cite = Evidence::Spend {
         signed,
-        notes: vec![note],
         unlock: Some(unlock),
     };
     let lean = Format::of(&f.base).lean();
@@ -1505,11 +1494,8 @@ mod chained {
                 .expect("LICASH_FIXTURE_GRAPH")
                 .parse()
                 .unwrap();
-            let named = if id >= licash::recovery::SLIM_FROM {
-                "002cc80c"
-            } else {
-                "006df8db"
-            };
+            let named = std::env::var("LICASH_FIXTURE_PROGRAM").expect("LICASH_FIXTURE_PROGRAM");
+            let named = &named[..8];
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
                 "../licash-contract/tests/generations/base7-graph{id}-{named}"
             ));
@@ -1969,8 +1955,8 @@ mod chained {
 #[test]
 fn the_largest_spend_a_proposal_may_be_is_proven_against_a_claim() {
     use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
-    let issuer = IssuerKeys::random(3).unwrap();
-    let keyset = issuer.keyset().unwrap();
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
     let base = base_on(keyset.clone(), 53, graph());
     let ds: Vec<_> = (0..32).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
@@ -1985,16 +1971,12 @@ fn the_largest_spend_a_proposal_may_be_is_proven_against_a_claim() {
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     // 64 * 4 = 256 = 128 * 2.
     let to: Vec<_> = (0..MAX_OUTPUTS as u32)
-        .map(|i| Output::from_derivation(&derive(41, &bob, 2, 29, i)).unwrap())
+        .map(|i| Output::from_derivation(&keyset, &derive(41, &bob, 2, 29, i)).unwrap())
         .collect();
-    let proposal = Proposal::new(&keyset, &inputs, point(43), to, None).unwrap();
-    let signed =
-        SignedProposal::sign(&keyset, proposal, &inputs, Authorization::Plain, &owners).unwrap();
+    let proposal = proposal(&keyset, &inputs, to);
+    let signed = SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap();
     let parts = claim::Parts {
-        items: ds
-            .iter()
-            .map(|d| Item::Settled(d.message().clone()))
-            .collect(),
+        items: ds.iter().map(settled).collect(),
         sources: vec![],
         activations: vec![],
         authorizations: sorted(&ds),
@@ -2008,7 +1990,6 @@ fn the_largest_spend_a_proposal_may_be_is_proven_against_a_claim() {
     let f = file(issuer, base, parts, &ds, 128, witness);
     let spent = Evidence::Spend {
         signed,
-        notes: inputs,
         unlock: None,
     };
     let x = exit(&f.base, f.b, &f.e, &f.bytes, 64);
