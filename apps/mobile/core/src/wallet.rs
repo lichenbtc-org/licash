@@ -1642,13 +1642,19 @@ impl Wallet {
     /// ([`Balance::fees`]), which the user is to be told of before. Refused
     /// as invalid, in a sentence for the user, if it is no coin of the
     /// wallet, or one being spent or set aside for a contract being opened.
+    /// With a `hub` (its URL, of [`Wallet::hubs`]), the notes are at that
+    /// one: through the swap provider the market ranks first there, else
+    /// the hub itself if it takes deposits, else refused as invalid. Without
+    /// one, at the hub the market ranks first, as [`Wallet::move_to_licash`].
     pub fn move_coin_to_licash(
         &self,
         chain: Arc<dyn ChainSource>,
         coin: String,
+        hub: Option<String>,
     ) -> Result<Activity, LicashError> {
         let opening = self.opening_coins()?;
-        self.move_chosen(chain, |_| sending::free_coin(&self.wallet, &opening, &coin))
+        let coin = |_| sending::free_coin(&self.wallet, &opening, &coin);
+        self.move_chosen(chain, hub.as_deref(), coin)
     }
 
     /// The coins paid on Bitcoin that can be sent whole to an address, the
@@ -1855,7 +1861,7 @@ impl Wallet {
         chain: Arc<dyn ChainSource>,
         keep: &[OutPoint],
     ) -> Result<Activity, LicashError> {
-        self.move_chosen(chain, |least| {
+        self.move_chosen(chain, None, |least| {
             // One coin, whole: coins are never joined, nor change left.
             (self.wallet.silent_coins()?.into_iter())
                 .filter(|c| c.spending.is_none() && !keep.contains(&c.outpoint))
@@ -1869,26 +1875,33 @@ impl Wallet {
 
     /// Move the coin `choose` picks, given the least a deposit takes, whole
     /// and alone to notes, through the provider the market ranks first that
-    /// takes it, else a hub trusted: the move, under way.
+    /// takes it, else a hub trusted: the move, under way. At the hub `at`
+    /// alone if given: its providers, else itself.
     fn move_chosen(
         &self,
         chain: Arc<dyn ChainSource>,
+        at: Option<&str>,
         choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
     ) -> Result<Activity, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
         // Through the providers announced, as the market ranks them;
         // else, none announced, at a hub trusted, as hubs of earlier
         // releases still take them (later ones refuse, naming providers).
-        let providers = self.deposit_offers()?;
-        let hubs = self.wallet.hubs()?.into_iter();
-        let hub = hubs.filter_map(|(u, i)| Some((u, i.deposits?))).next();
+        let mut providers = self.deposit_offers()?;
+        let mut hubs = self.wallet.hubs()?;
+        if let Some(at) = at {
+            providers.retain(|(hub, _)| hub == at);
+            hubs.retain(|(url, _)| url == at);
+        }
+        let hub = hubs.into_iter().find_map(|(u, i)| Some((u, i.deposits?)));
         let least = match (providers.first(), &hub) {
             (Some((_, p)), _) => licash_wallet::least_deposited_through(&p.offer.terms, rate),
             (None, Some((_, offer))) => licash_wallet::least_deposited(offer, rate),
             (None, None) => {
-                return Err(LicashError::invalid(
-                    "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-                ))
+                return Err(LicashError::invalid(match at {
+                    Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
+                    None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+                }))
             }
         };
         let coin = choose(least)?;

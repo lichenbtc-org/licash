@@ -1629,20 +1629,21 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "move_to_licash" true () => {
             let wallet = w()?;
-            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), None).await?
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), None, None).await?
         };
         // The web wallet does not tell coins cashed out to itself from others:
         // it moves the largest of all but those a vault will deposit, as
         // `move_to_licash` does.
         "move_largest_to_licash" true () => {
             let wallet = w()?;
-            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), None).await?
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), None, None).await?
         };
         // The one coin the user names (`txid:vout`), whole, moved to notes
-        // as `move_to_licash` does, though it be the one held back for fees.
-        "move_coin_to_licash" true (coin: String) => {
+        // as `move_to_licash` does, though it be the one held back for fees,
+        // at the hub named if one is.
+        "move_coin_to_licash" true (coin: String, hub: Option<String>) => {
             let wallet = w()?;
-            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), Some(&coin)).await?
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), Some(&coin), hub.as_deref()).await?
         };
         // One coin on Bitcoin sent whole to an address, no hub asked
         // (`licash_mobile::sending`): the coins free to send, what sending one

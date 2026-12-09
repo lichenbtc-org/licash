@@ -303,7 +303,7 @@ mod tests {
         let chain = esplora(&fake);
         let move_coin = |coin: String| {
             let (wallet, chain) = (&wallet, &chain);
-            async move { move_to_licash(wallet, chain, &[], NOW, Some(&coin)).await }
+            async move { move_to_licash(wallet, chain, &[], NOW, Some(&coin), None).await }
         };
         let refused = |failure| invalid(failure);
         let unread = move_coin("x".into()).await.unwrap_err();
@@ -314,6 +314,13 @@ mod tests {
         // A coin of the wallet's goes on to the hubs: none trusted here.
         let free = move_coin(held.to_string()).await.unwrap_err();
         assert!(refused(free).contains("no hub trusted takes"));
+        // At a hub named that is none of its hubs: refused in its own words.
+        let at = |hub: &'static str| {
+            let (wallet, chain, coin) = (&wallet, &chain, held.to_string());
+            async move { move_to_licash(wallet, chain, &[], NOW, Some(&coin), Some(hub)).await }
+        };
+        let elsewhere = at("https://other.test").await.unwrap_err();
+        assert!(refused(elsewhere).contains("that hub takes no coins"));
     }
 
     /// Nor is one a contract being opened will deposit.
@@ -334,7 +341,7 @@ mod tests {
             .unwrap();
         let chain = esplora(&fake);
         let named = coin.to_string();
-        let asked = move_to_licash(&wallet, &chain, &[], began + 10, Some(&named)).await;
+        let asked = move_to_licash(&wallet, &chain, &[], began + 10, Some(&named), None).await;
         assert_eq!(
             invalid(asked.unwrap_err()),
             "That coin is set aside for a contract being opened."

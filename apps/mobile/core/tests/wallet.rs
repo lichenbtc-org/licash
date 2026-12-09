@@ -3738,7 +3738,7 @@ fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is
     let (big, aside, small) = (pay(50_000, 1), pay(30_000, 2), pay(3_000, 3));
     assert_eq!(scan(&alice, &light), (3, 83_000));
     opening_at(&net.dir("alice"), &net.url, aside);
-    let one = |coin: &str| alice.move_coin_to_licash(light.clone(), coin.into());
+    let one = |coin: &str| alice.move_coin_to_licash(light.clone(), coin.into(), None);
 
     // What is no free coin of the wallet is refused, nothing broadcast.
     assert_eq!(invalid(one("x")), "That is not a coin of this wallet.");
@@ -3775,6 +3775,32 @@ fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is
 }
 
 #[test]
+fn a_coin_is_moved_at_the_hub_named_and_a_hub_that_takes_none_is_refused() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 3_000, 1);
+    let coin = OutPoint::new(payment.compute_txid(), 0);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    let hub = alice.hubs().unwrap()[0].url.clone();
+    // A hub the wallet does not trust takes none: refused, nothing broadcast.
+    let other = Some("http://127.0.0.1:1".to_string());
+    let refused = invalid(alice.move_coin_to_licash(light.clone(), coin.to_string(), other));
+    assert_eq!(
+        refused,
+        "that hub takes no coins on Bitcoin, nor a swap provider at it"
+    );
+    assert!(net.sent().is_empty(), "{:?}", net.sent());
+    // At the hub it trusts, the move is under way, as without naming it.
+    let moving = alice.move_coin_to_licash(light.clone(), coin.to_string(), Some(hub));
+    let moving = moving.unwrap();
+    assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
+    assert_eq!(net.sent().len(), 1);
+}
+
+#[test]
 fn the_coin_held_back_for_a_forced_closes_fees_is_not_refused_when_named_for_a_move() {
     let net = Net::new(true);
     let light = Light::new(&net);
@@ -3792,7 +3818,7 @@ fn the_coin_held_back_for_a_forced_closes_fees_is_not_refused_when_named_for_a_m
     // The user's choice is not refused for being it: the hub, which takes
     // 4,000 sat at most, is the one to refuse the coin of 120,000 sat, and
     // names it, not the largest.
-    let refused = invalid(alice.move_coin_to_licash(light.clone(), coins[1].to_string()));
+    let refused = invalid(alice.move_coin_to_licash(light.clone(), coins[1].to_string(), None));
     assert!(
         refused.starts_with("a coin of 120000 sat: more than"),
         "{refused}"

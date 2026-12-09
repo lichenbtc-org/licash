@@ -431,13 +431,15 @@ pub fn opening_coins<T: Transport>(_: &Wallet<T>, _: i64) -> Result<Vec<OutPoint
 /// for a forced close's fees; else the largest. Never a coin a vault being
 /// opened will deposit ([`opening_coins`] at `now`, in seconds). A coin
 /// named that is none of the wallet's free to move is refused as invalid, in
-/// a sentence for the user.
+/// a sentence for the user. With a `hub` (its URL), at that hub alone: its
+/// providers, else itself if it takes deposits, else refused as invalid.
 pub async fn move_to_licash<W: Wire>(
     wallet: &Wallet<W>,
     chain: &Esplora<W>,
     providers: &[String],
     now: i64,
     coin: Option<&str>,
+    hub: Option<&str>,
 ) -> Result<Activity, Failure> {
     let opening = opening_coins(wallet, now)?;
     let named = match coin {
@@ -445,7 +447,10 @@ pub async fn move_to_licash<W: Wire>(
         None => None,
     };
     let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-    let hubs = wallet.hubs()?;
+    let mut hubs = wallet.hubs()?;
+    if let Some(only) = hub {
+        hubs.retain(|(url, _)| url == only);
+    }
     let mut offers = Vec::new();
     for (hub, _) in &hubs {
         for provider in providers {
@@ -461,9 +466,10 @@ pub async fn move_to_licash<W: Wire>(
         (Some((_, _, offer)), _) => least_deposited_through(&offer.terms, rate),
         (None, Some((_, offer))) => least_deposited(offer, rate),
         (None, None) => {
-            return Err(Failure::invalid(
-                "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-            ))
+            return Err(Failure::invalid(match hub {
+                Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
+                None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+            }))
         }
     };
     // One coin, whole: coins are never joined, nor change left.
