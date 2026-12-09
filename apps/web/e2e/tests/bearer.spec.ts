@@ -269,7 +269,11 @@ test("6. a second note is taken back from the list, and its money returns less t
   await a.getByTestId("done").click();
   await expect(a.getByTestId("activity").filter({ hasText: "Waiting" })).toHaveCount(0);
   await a.getByTestId("filter-all").click();
-  await expect(a.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: "Taken back" })).toHaveCount(1);
+  // Two lines tell it, as the core writes them: the note's own (Taken back, out) and the money received back by taking it (memo "Bearer note, taken back", in).
+  const told = a.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: "taken back" });
+  await expect(told).toHaveCount(2);
+  await expect(told.filter({ hasText: "Received" })).toHaveCount(1);
+  await expect(told.filter({ hasNotText: "Received" })).toContainText("−");
 
   // The money is back, the fees of making and taking back the only loss.
   await a.getByRole("button", { name: "Home" }).click();

@@ -797,7 +797,9 @@ test("12b. a coin held onchain is sent whole from Money to an address, and the r
     await expect.poll(() => balanceOf(f), { timeout: 3 * MINUTE }).toBe(12_000);
     // Home says it is onchain, not in Licash; Money's onchain page lists the coin.
     await expect(f.getByTestId("protection")).toHaveText("Held onchain");
-    await f.getByTestId("next-step-go").click();
+    // (The card's button opens the chooser of where to move the coin, test 12's: the onchain page is Balance's Onchain row.)
+    await f.getByTestId("to-money").click();
+    await f.getByTestId("onchain").click();
     await expect(f.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
     await expect(f.getByTestId("coin-row")).toContainText("12,000 sat");
     // Paying an address from Send with nothing in Licash: the coins are offered (beside moving them, or as the way), and lead back here.
