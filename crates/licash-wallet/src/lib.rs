@@ -2609,6 +2609,34 @@ impl<T: Transport> Wallet<T> {
         Ok(payment.with_note(note.map(|(sealed, _)| sealed)))
     }
 
+    /// The signed spend of the payment `id` with its witness, as its hub
+    /// is asked to release it: for a hub that takes a payment to itself
+    /// as the price of a service (a setup's check) and releases it then.
+    /// The witness is the payer's alone: never hand it to a payee, who
+    /// has [`Wallet::payment`].
+    pub fn payment_release(&self, id: &str) -> Result<Release, Error> {
+        let key = id;
+        let id = payment_id(id)?;
+        let row: Option<(Option<String>, Option<String>)> = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT release, abandoned FROM sends WHERE id = ?1",
+                [id.as_bytes()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })?;
+        let (release, abandoned) = row.ok_or_else(|| Error::UnknownPayment(key.to_owned()))?;
+        let id = hex::encode(id.as_bytes());
+        match (release, abandoned) {
+            (_, Some(reason)) => Err(Error::Abandoned { id, reason }),
+            (Some(release), None) => serde_json::from_str(&release).map_err(invalid),
+            (None, None) => Err(Error::Pending {
+                id,
+                reason: "under way".into(),
+            }),
+        }
+    }
+
     /// The payments made, newest first.
     pub fn sends(&self) -> Result<Vec<Sent>, Error> {
         self.sends_under(None)
