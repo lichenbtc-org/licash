@@ -16,6 +16,11 @@ import {
   forcing,
   fundingStage,
   hubCover,
+  liveRoom,
+  protectedNow,
+  protectLabel,
+  roomFor,
+  ROOMY,
   markOf,
   marginOf,
   notOffered,
@@ -152,6 +157,22 @@ describe("fees of a forced close", () => {
 });
 
 describe("coverage", () => {
+  test("less than the least payout missing beside a live vault is not said missing", () => {
+    const live = [protecting({ hub: "h", cap: 4_000_000, covers_msat: 7_331_000 })];
+    const almost = hubCover("h", { hub: "h", available_msat: 7_842_000, pending_msat: 0 }, live, []);
+    expect(almost).toMatchObject({ missing: 511, exposed: 0, protectedAll: true });
+    expect(almost.says).toBe("All protected, room for 3,992,669 sat more");
+    expect(protectLabel(almost)).toBe("Open a new contract");
+    expect(protectedNow(almost, 7_331_000, 7_842_000)).toBe("7,842 sat");
+    expect(suggestProtecting(almost, { contracts: { cap: 100, range: null } } as unknown as Hub, null)).toBe(false);
+    const least = hubCover("h", { hub: "h", available_msat: 7_843_000, pending_msat: 0 }, live, []);
+    expect(least).toMatchObject({ missing: 512, exposed: 512, protectedAll: false });
+    expect(least.says).toBe("7,331 of 7,843 sat protected, 512 sat not");
+    expect(protectedNow(least, 7_331_000, 7_843_000)).toBe("7,331 of 7,843 sat");
+    // Nothing protected, or no contract: any amount is said.
+    expect(hubCover("h", { hub: "h", available_msat: 100_000, pending_msat: 0 }, [protecting({ hub: "h", cap: 4_000, covers_msat: 0 })], []).says).toBe("100 sat not protected");
+    expect(hubCover("h", { hub: "h", available_msat: 100_000, pending_msat: 0 }, [], []).says).toBe("Not protected");
+  });
   const holding = { hub: "https://hub.example", available_msat: 80_000_000, pending_msat: 0 };
   test("what a hub's vaults cover of what it holds", () => {
     const c = hubCover("https://hub.example/", holding, [protecting({ hub: "https://hub.example", cap: 50_000, covers_msat: 50_000_000 })], []);
@@ -231,6 +252,25 @@ describe("Home's next step about vaults", () => {
   test("bitcoin that arrived: a vault offered, or why none is", () => {
     expect(vaultStep({ ...base, balance: bal({ onchain: 5000 }), offered: true })).toEqual({ type: "confirm" });
     expect(vaultStep({ ...base, balance: bal({ onchain: 5000 }), why: { type: "too_little" } })).toEqual({ type: "onchain", coin: 5000, why: { type: "too_little" } });
+  });
+  test("a vault is never offered for bitcoin the live vaults have room to cover: it is moved", () => {
+    // The owner's case: a contract protecting at one hub, a coin onchain, an offer at another hub; 55,000 of the onchain is the wallet's own change.
+    const coin = bal({ onchain: 87_331, kept: 55_000 });
+    const live = [protecting({ hub: "https://hub.example", cap: 131_071, covers_msat: 0 })];
+    expect(vaultStep({ ...base, contracts: live, balance: coin, offered: true })).toEqual({ type: "confirm" });
+    const room = liveRoom(live, []);
+    expect(room).toBe(131_071);
+    expect(roomFor(coin, room)).toBe(true);
+    const step = vaultStep({ ...base, contracts: live, balance: coin, offered: true, room });
+    expect(step).toEqual({ type: "onchain", coin: 32_331, why: null, roomy: true });
+    expect(stepWords(step!)).toEqual({ title: "32,331 sat ready to move", line: ROOMY, action: "Move it" });
+    // Not enough room for all of it: offered still.
+    expect(vaultStep({ ...base, contracts: live, balance: coin, offered: true, room: 32_330 })).toEqual({ type: "confirm" });
+    // Only the wallet's own change onchain: nothing waits.
+    expect(vaultStep({ ...base, balance: bal({ onchain: 55_000, kept: 55_000 }) })).toBeNull();
+  });
+  test("the card says what it offers, not a second onchain figure", () => {
+    expect(stepWords({ type: "onchain", coin: 105_898, why: null })).toMatchObject({ title: "105,898 sat ready to move", action: "Move it" });
   });
   test("renew a vault ending within two weeks of blocks, unless renewed", () => {
     const c = protecting({ hub: "https://hub.example", protects_until: 1000 + 1500 });

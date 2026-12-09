@@ -19,19 +19,20 @@ import { sendSub } from "./send-logic";
 import { CoinSheet } from "./coin-sheet";
 import { hubSub } from "./settings-hubs";
 import { CoverBar } from "./choose";
+import { NoteList } from "./notes";
 import { MoveSheet } from "./move";
-import { AFTER_OPENING, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectLabel, suggestProtecting } from "./vault-logic";
+import { AFTER_OPENING, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectedNow, protectLabel, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
 import type { Balance, Contract, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
 
 const PROTECTED_MEANS =
-  "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
+  "Your Licash balance that you can recover onchain from a live contract, should its hub fail you. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
 const NOT_PROTECTED_MEANS =
   "Held on credit: a hub owes it to you, on its word alone. Protect it with a contract, paid with a coin you hold onchain, or cash it out onchain.";
 const SAFE_ONCHAIN_MEANS =
-  "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
+  "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your balance at that hub, and adds the rest of the coin to it.";
 const ON_BITCOIN_MEANS =
   "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
 /** What bitcoin being opened into a contract is, said on a tap (Money.kt `OPENING_MEANS`). */
@@ -76,12 +77,14 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
   // Bitcoin onchain apart from what a contract being opened takes, and both from what contracts cover (Words.kt `safeSplit`; Money.kt `Summary`).
   const coming = onTheWay(balance, settingUpContract(props.contracts ?? []));
   const split = safeSplit(p, balance.onchain * 1000, (coming?.amount ?? 0) * 1000);
+  // Licash first: what contracts protect, then what is not, then Bitcoin held, the reserve last. What is not protected and under the least payout reads as protected: it is in that row (Money.kt `Summary`).
+  const contracts = split.contracts + (p.open - exposed(p));
   const parts = [
+    { tone: "own", amount: contracts },
+    { tone: "open", amount: exposed(p) },
     { tone: "onchain", amount: split.bitcoin },
     { tone: "opening", amount: split.opening },
-    { tone: "own", amount: split.contracts },
     { tone: "reserve", amount: split.reserved },
-    { tone: "open", amount: exposed(p) },
   ].filter((x) => x.amount > 0);
   return (
     <div class="shares">
@@ -90,12 +93,12 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
           <span key={x.tone} class={`gauge-${x.tone}`} style={{ flex: x.amount }} />
         ))}
       </div>
+      <Share icon="shield" tone="primary" label="Protected by contracts" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
+      <Share icon="shieldOff" tone="muted" label="Not protected" amount={exposed(p)} testid="credit" means={NOT_PROTECTED_MEANS} />
+      {props.children}
       {split.bitcoin > 0 ? <Share icon="bitcoin" tone="onchain" label="Onchain" amount={split.bitcoin} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
       {split.opening > 0 ? <Share icon="bitcoin" tone="opening" label={coming?.label ?? OPENING_ROW} amount={split.opening} testid="safe-opening" means={OPENING_MEANS} /> : null}
-      <Share icon="shield" tone="primary" label="Protected by contracts" amount={split.contracts} testid="protected" means={PROTECTED_MEANS} />
-      {split.reserved > 0 ? <Share icon="vault" tone="reserve" label="Reserve held" amount={split.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
-      <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
-      {props.children}
+      {split.reserved > 0 ? <Share icon="vault" tone="reserve" label="In reserve" amount={split.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
     </div>
   );
 }
@@ -134,7 +137,7 @@ function Summary() {
         <ProtectionShares balance={balance} contracts={allContracts ?? []}>
           {/* Not while a contract is set up: it is that coin's being protected, as Onchain says. */}
           {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
-            <Entry title="Protect it with your bitcoin" sub="A contract paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
+            <Entry title="Protect it with your bitcoin" sub="A contract paid with an onchain coin covers it" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
           ) : null}
         </ProtectionShares>
       ) : null}
@@ -328,17 +331,17 @@ function HubHeld(props: { url: string; protect: boolean }) {
       {suggest ? (
         <Group title="Not protected">
           <div class="stack">
-            <p data-testid="unprotected">{`${sat(cover.missing)} at ${shortHost(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
+            <p data-testid="unprotected">{`${sat(cover.exposed)} at ${shortHost(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
             <Actions inline row>
               <Button label="Protect" onClick={() => setProtecting(true)} testid="suggest-protect" />
-              <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.missing)} testid="suggest-cash-out" />
+              <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.exposed)} testid="suggest-cash-out" />
             </Actions>
             <Button
               label="Not now"
               kind="text"
               onClick={() => {
-                writeUnprotectedDismissed(pageStore(), props.url, cover.missing);
-                setDismissed(cover.missing);
+                writeUnprotectedDismissed(pageStore(), props.url, cover.exposed);
+                setDismissed(cover.exposed);
               }}
               testid="suggest-dismiss"
             />
@@ -348,7 +351,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
       {core.caps.vaults && (paidHere.length || (contracts ?? []).some((c) => same(c.hub, props.url))) ? (
         <>
           {/* Of what is held here, how much those running protect. */}
-          {protectedHere > 0 ? <Line label="Protected now" value={`${msatDigits(protectedHere)} of ${msat(held)}`} testid="hub-covered" /> : null}
+          {protectedHere > 0 ? <Line label="Protected now" value={protectedNow(cover, protectedHere, held)} testid="hub-covered" /> : null}
           <VaultCards hub={props.url} />
           {paidHere.length ? (
             <Group>
@@ -359,6 +362,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
           ) : null}
         </>
       ) : null}
+      {advanced ? <Group title="Notes">{notes && !(notes ?? []).some((n) => same(n.hub, props.url)) ? <p class="empty">None</p> : <NoteList notes={(notes ?? []).filter((n) => same(n.hub, props.url))} />}</Group> : null}
       <Group>
         <Entry title="Fees and limits" sub="Its fees and what it offers" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
         {canMove ? <Entry title="Move to another hub" icon="swap" onClick={() => setMoving(true)} testid="move" /> : null}

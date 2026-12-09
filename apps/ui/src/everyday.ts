@@ -96,8 +96,14 @@ export function protection(b: Balance): Protection {
 /** Of the protected, the share that is not reserve, 0 to 1 (a gauge draws the two apart). */
 export const ownShare = (p: Protection): number => (p.protected === 0 ? 0 : Math.max(0, p.protected - p.reserved) / p.protected);
 
-/** What is not protected as said: a part of a sat beside protected money is not. */
-export const exposed = (p: Protection): number => (p.protected > 0 && p.open < 1000 ? 0 : p.open);
+/**
+ * The least a payout output pays, in sat: Rust's `MIN_REST` (crates/licash-api). What is not protected under it
+ * could not be claimed in a dispute, so beside what is protected it is not said unprotected (Words.kt `LEAST_PAYOUT`).
+ */
+export const LEAST_PAYOUT = 512;
+
+/** What is not protected as said: under {@link LEAST_PAYOUT} beside protected money, none (Words.kt `exposed`). */
+export const exposed = (p: Protection): number => (p.protected > 0 && p.open < LEAST_PAYOUT * 1000 ? 0 : p.open);
 
 /** The protected share in whole percent: never 0 with some protected nor 100 with some not. */
 export function percent(p: Protection): number {

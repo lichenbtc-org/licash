@@ -147,7 +147,9 @@ describe("protection", () => {
   });
   test("never 0% with some protected nor 100% with some not", () => {
     expect(percent({ protected: 1, open: 10_000_000, reserved: 0, total: 10_000_001 })).toBe(1);
-    expect(percent({ protected: 10_000_000, open: 5000, reserved: 0, total: 10_005_000 })).toBe(99);
+    expect(percent({ protected: 1_000_000_000, open: 600_000, reserved: 0, total: 1_000_600_000 })).toBe(99);
+    // Under the least payout (512 sat) beside protected money: not said.
+    expect(percent({ protected: 10_000_000, open: 5000, reserved: 0, total: 10_005_000 })).toBe(100);
     expect(percent({ protected: 10_000_000, open: 999, reserved: 0, total: 10_000_999 })).toBe(100);
   });
   test("averaged: samples hold until the next; a gap with a change is not counted", () => {

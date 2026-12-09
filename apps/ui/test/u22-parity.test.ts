@@ -34,7 +34,7 @@ describe("the tour's easing", () => {
 
 describe("Not now on unprotected notes", () => {
   const hub = { contracts: { cap: 100_000, range: null } } as unknown as Hub;
-  const cover = (missing: number) => ({ missing }) as Parameters<typeof suggestProtecting>[0];
+  const cover = (missing: number) => ({ missing, exposed: missing }) as Parameters<typeof suggestProtecting>[0];
   test("nothing is dismissed until it is", () => {
     expect(readUnprotectedDismissed(memory(), "https://hub.example.org")).toBeNull();
     expect(readUnprotectedDismissed(null, "https://hub.example.org")).toBeNull();

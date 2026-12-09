@@ -3541,3 +3541,35 @@ body {
     color: var(--on-var);
   }
 }
+
+.note-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  min-width: 0;
+}
+
+.note-room {
+  flex: none;
+  width: 140px;
+}
+
+.note {
+  display: block;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--primary-c);
+}
+
+.note-amount {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-var);
+  white-space: nowrap;
+}

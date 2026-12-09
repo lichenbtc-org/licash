@@ -4,7 +4,8 @@
 // (Protect.kt), what the funding guide says (Funding.kt) and Home's next
 // step about vaults (NextStep.kt). Nothing here draws or asks.
 
-import { digits, msatDigits, sat } from "./format";
+import { LEAST_PAYOUT } from "./everyday";
+import { digits, msat, msatDigits, sat } from "./format";
 import type {
   Balance,
   Contract,
@@ -377,7 +378,11 @@ export interface HubCover {
   caps: number;
   notes: number;
   missing: number;
+  /** `missing` as said: none while a contract is live and protects something and it is under {@link LEAST_PAYOUT} (Coverage.kt `exposed`). */
+  exposed: number;
   room: number;
+  /** Something is covered and nothing is said missing: one figure, not "X of Y" (Coverage.kt `protectedAll`). */
+  protectedAll: boolean;
   says: string | null;
 }
 
@@ -391,7 +396,16 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
 }
 
 /** The button opening a contract at a hub: a new one once all that is held is protected, else it protects what is not (MoneyHub.kt `protectLabel`). */
-export const protectLabel = (cover: HubCover): string => (cover.covered > 0 && cover.missing === 0 ? "Open a new contract" : "Protect");
+export const protectLabel = (cover: HubCover): string => (cover.protectedAll ? "Open a new contract" : "Protect");
+
+/** What "Protected now" says: `held` alone (msat) when all of it counts as protected, else `covered` of it (MoneyHub.kt `protectedNow`). */
+export const protectedNow = (cover: HubCover, covered: number, held: number): string => (cover.protectedAll ? msat(held) : `${msatDigits(covered)} of ${msat(held)}`);
+
+/** How much more the live contracts could cover in all, over the hubs `holdings` lists: each hub's room, once (Coverage.kt `liveRoom`). */
+export function liveRoom(contracts: Contract[], holdings: Holding[]): number {
+  const hubs = [...new Set(contracts.filter((c) => c.state.type === "protecting").map((c) => c.hub.replace(/\/+$/, "")))];
+  return hubs.reduce((n, hub) => n + hubCover(hub, holdings.find((h) => sameHub(h.hub, hub)), contracts, []).room, 0);
+}
 
 /** Under the grayed balance of a hub whose contract is still opening (MoneyHub.kt `AFTER_OPENING`). */
 export const AFTER_OPENING = "After it opens";
@@ -408,20 +422,21 @@ export function incomingMsat(contracts: Contract[], available: number): number {
 /** A hub's cover from what is held, covered and capped, in whole sat: what is missing, the room left and how it reads. */
 function coverOf(held: number, covered: number, caps: number, notes: number): HubCover {
   const missing = Math.max(0, held - covered);
+  const exposed = caps > 0 && covered > 0 && missing < LEAST_PAYOUT ? 0 : missing;
   const room = Math.max(0, caps - covered);
   const says =
     held === 0 && caps === 0
       ? null
       : caps === 0
         ? "Not protected"
-        : missing > 0 && covered === 0
-          ? `${sat(missing)} not protected`
-          : missing > 0
-            ? `${digits(covered)} of ${sat(held)} protected, ${sat(missing)} not`
+        : exposed > 0 && covered === 0
+          ? `${sat(exposed)} not protected`
+          : exposed > 0
+            ? `${digits(covered)} of ${sat(held)} protected, ${sat(exposed)} not`
             : room > 0
               ? `All protected, room for ${sat(room)} more`
               : "All protected, no room for more";
-  return { held, covered, caps, notes, missing, room, says };
+  return { held, covered, caps, notes, missing, exposed, room, protectedAll: covered > 0 && exposed === 0, says };
 }
 
 /** What a hub's vaults cover once one of `cap` opens with `funded` of it the person's own. */
@@ -446,7 +461,7 @@ export const smallestContract = (hub: Hub | undefined): number | null => (hub?.c
 /** Whether to suggest protecting what a hub's vaults leave out: once it reaches the smallest vault, unless dismissed at that much or more. */
 export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: number | null): boolean {
   const smallest = smallestContract(hub);
-  return smallest !== null && c.missing >= smallest && (dismissed === null || c.missing > dismissed);
+  return smallest !== null && c.exposed >= smallest && (dismissed === null || c.exposed > dismissed);
 }
 
 // ---- A vault not opened ----
@@ -561,7 +576,8 @@ export type Next =
   /** The first funding guided: `coming` once bitcoin is on its way to the address (Funding.kt `setupWords`). */
   | { type: "fund"; coming?: boolean }
   | { type: "confirm" }
-  | { type: "onchain"; coin: number; why: NoOffer | null }
+  /** `roomy`: the live contracts have room to cover it, so it is moved, not given a contract (NextStep.kt `OnBitcoin`). */
+  | { type: "onchain"; coin: number; why: NoOffer | null; roomy?: boolean }
   /** A wallet made here, never backed up, holding something (NextStep.kt `Backup`). */
   | { type: "backup" }
   | { type: "renew"; hub: string; blocks: number }
@@ -580,6 +596,15 @@ export function renewing(contracts: Contract[], height: number, within = RENEW_B
     .sort((a, b) => a.protects_until - b.protects_until)[0];
   return due ? { type: "renew", hub: due.hub, blocks: due.protects_until - height } : null;
 }
+
+/** What is paid to the wallet on Bitcoin beyond what it keeps on purpose, in sat: 0 if nothing (Words.kt `coinWaiting`). */
+export const coinWaiting = (b: Balance): number => Math.max(0, b.onchain - b.kept);
+
+/** Whether the live contracts' `room` covers what waits on Bitcoin whole: then it is moved to Licash, never given a contract (NextStep.kt `roomFor`). */
+export const roomFor = (b: Balance, room: number): boolean => coinWaiting(b) > 0 && coinWaiting(b) <= room;
+
+/** What is said of bitcoin onchain that the live contracts have room to cover (NextStep.kt `ROOMY`). */
+export const ROOMY = "Move it to Licash: your contract covers it there.";
 
 /** What is said of bitcoin onchain that no vault is offered for (NextStep.kt `notOffered`). */
 export function notOffered(why: NoOffer | null, name: (hub: string) => string): string {
@@ -607,11 +632,13 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
  * renew; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
  * says). The first funding is guided on the Vaults page, not a step here.
  */
-export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean }): Next | null {
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean; room?: number }): Next | null {
   const { balance } = input;
   if (!balance) return null;
+  const coin = coinWaiting(balance);
+  const roomy = roomFor(balance, input.room ?? 0);
   // While a contract opens, the coin paying for it is still onchain, though no contract is offered for it (the opening holds it): Home's "Opening a contract" says it, not a card about it too (Words.kt `waiting`).
-  if (balance.onchain > 0 && !input.opening) return input.offered ? { type: "confirm" } : { type: "onchain", coin: balance.onchain, why: input.why };
+  if (coin > 0 && !input.opening) return input.offered && !roomy ? { type: "confirm" } : { type: "onchain", coin, why: input.why, roomy: roomy || undefined };
   // Back up a wallet made here that holds something, before a vault is renewed or what a hub holds is protected.
   if (input.backup) return { type: "backup" };
   return renewing(input.contracts, input.height) ?? input.protect;

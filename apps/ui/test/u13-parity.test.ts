@@ -124,7 +124,7 @@ describe("what a hub says of its vaults (Hubs.kt)", () => {
 });
 
 describe("a hub's page (MoneyHub.kt)", () => {
-  const cover = (held: number, covered: number, caps: number) => ({ held, covered, caps, notes: 2, missing: Math.max(0, held - covered), room: Math.max(0, caps - covered), says: null });
+  const cover = (held: number, covered: number, caps: number) => ({ held, covered, caps, notes: 2, missing: Math.max(0, held - covered), exposed: Math.max(0, held - covered), room: Math.max(0, caps - covered), protectedAll: covered > 0 && held <= covered, says: null });
   test("the button opens a new contract only once all that is held is protected", () => {
     expect(protectLabel(cover(0, 0, 0))).toBe("Protect");
     expect(protectLabel(cover(5_000, 0, 0))).toBe("Protect");

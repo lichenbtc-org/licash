@@ -2,7 +2,7 @@
 // how much of it is protected (Home.kt `Total`, Words.kt `Protection`), and
 // the one line of what is going on (Glance.kt).
 
-import { keyOf, netOf, shownHistory } from "./everyday";
+import { keyOf, LEAST_PAYOUT, netOf, shownHistory } from "./everyday";
 import { digits, msat } from "./format";
 import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
@@ -33,8 +33,8 @@ export function held(b: Balance): Held {
   return { protected: totalMsat(b) - credit, open: credit, onchainOnly };
 }
 
-/** What is not protected as said: a part of a sat beside protected money is not (Words.kt `exposed`). */
-const exposedOf = (h: Held): number => (h.protected > 0 && h.open < 1000 ? 0 : h.open);
+/** What is not protected as said: under the least payout beside protected money, none (Words.kt `exposed`). */
+const exposedOf = (h: Held): number => (h.protected > 0 && h.open < LEAST_PAYOUT * 1000 ? 0 : h.open);
 
 /** None while nothing is held: nothing to say of it. */
 export function shieldOf(h: Held): Shield | null {

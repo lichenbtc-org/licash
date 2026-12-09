@@ -46,15 +46,24 @@ describe("the total and how much of it is protected", () => {
     expect(protectionLabel(held(b({})))).toBeNull();
   });
 
-  test("a part of a sat on credit beside protected money is not said", () => {
+  test("less than the least payout (512 sat) on credit beside protected money is not said", () => {
     const h = held(b({ notes_msat: 5_000_500, covered_msat: 5_000_000 }));
     expect(shieldOf(h)).toBe("all");
     expect(gaugeShare(h)).toBe(1);
+    // A whole sat, up to 511: the same. 512 is said, and never rounded to all.
+    expect(shieldOf({ protected: 999_000_000, open: 511_000 })).toBe("all");
+    expect(percentOf({ protected: 999_000_000, open: 511_000 })).toBe(100);
+    expect(shieldOf({ protected: 999_000_000, open: 512_000 })).toBe("some");
+    expect(percentOf({ protected: 999_000_000, open: 512_000 })).toBe(99);
+    // Nothing protected: any amount is not protected.
+    expect(shieldOf({ protected: 0, open: 511_000 })).toBe("none");
+    expect(protectionLabel(held(b({ notes_msat: 511_000 })))).toBe("Not protected");
+    expect(protectionLabel(held(b({ onchain: 500_000, notes_msat: 511_000 })))).toBe("Protected");
   });
 
   test("never 0% with some protected, nor 100% with some not", () => {
     expect(percentOf({ protected: 1_000, open: 999_000_000 })).toBe(1);
-    expect(percentOf({ protected: 999_000_000, open: 2_000 })).toBe(99);
+    expect(percentOf({ protected: 999_000_000, open: 600_000 })).toBe(99);
     expect(percentOf({ protected: 0, open: 0 })).toBe(0);
   });
 

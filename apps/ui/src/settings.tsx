@@ -10,6 +10,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
+import { NoteList } from "./notes";
 import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { BackgroundRows, useBackground } from "./background";
 import { useNotify } from "./notify";
@@ -439,9 +440,7 @@ function Advanced() {
       <BalanceAndNotes />
       <ShowLog />
       <Group title="Notes held">
-        {(notes ?? []).map((n) => (
-          <Line key={`${n.hub}${n.denomination_msat}`} label={`${shortHost(n.hub)} · ${sat(n.denomination_msat / 1000)}`} value={`× ${n.count}`} />
-        ))}
+        <NoteList notes={notes ?? []} hubs />
         {notes && !notes.length ? <p class="empty">None</p> : null}
       </Group>
       <Group title="Renewing notes">

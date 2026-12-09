@@ -53,7 +53,10 @@ import {
   fundingStage,
   hasVault,
   heldSub,
+  coinWaiting,
   hubCover,
+  liveRoom,
+  ROOMY,
   isLive,
   notesPending,
   markOf,
@@ -131,19 +134,21 @@ export function useVaultStep(): Next | null {
   const birthday = useAnswer<number | null>("birthday", undefined, looked);
   if (!core.caps.vaults || !balance) return null;
   // Not told yet which vaults there are: only what is onchain can be said.
-  if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
+  if (!contracts || !hubs) return coinWaiting(balance) > 0 ? { type: "onchain", coin: coinWaiting(balance), why: null } : null;
   const why = offer?.type === "not_offered" ? offer.why : null;
   let protect: Extract<Next, { type: "protect" }> | null = null;
   for (const hub of hubs) {
     const c = hubCover(hub.url, holdings?.find((h) => h.hub === hub.url), contracts, notes ?? []);
     if (suggestProtecting(c, hub, readUnprotectedDismissed(pageStore(), hub.url))) {
-      protect = { type: "protect", hub: hub.url, missing: c.missing, first: !hasVault(contracts) };
+      protect = { type: "protect", hub: hub.url, missing: c.exposed, first: !hasVault(contracts) };
       break;
     }
   }
   // An offer declined is not offered again unasked (NextStep.kt).
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
-  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null });
+  // What the live contracts have room for is moved to Licash, not given a contract (NextStep.kt `roomFor`).
+  const room = liveRoom(contracts, holdings ?? []);
+  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null, room });
   if (step) return step;
   // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
   const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;
@@ -159,7 +164,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
     case "confirm":
       return { title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" };
     case "onchain":
-      return { title: `${sat(next.coin)} onchain`, line: notOffered(next.why, shortHost), action: "See it" };
+      return { title: `${sat(next.coin)} ready to move`, line: next.roomy ? ROOMY : notOffered(next.why, shortHost), action: "Move it" };
     case "birthday":
       return {
         title: "Write down your wallet's birthday",
