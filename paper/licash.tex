@@ -17,7 +17,7 @@
 \renewcommand\@seccntformat[1]{\csname the#1\endcsname.\hspace{0.7em}}
 \makeatother
 
-\newcommand{\paperversion}{0.17}
+\newcommand{\paperversion}{0.18}
 
 \newcommand{\vmax}{V_{\max}}
 \newcommand{\placeholder}[1]{\textcolor{red}{[#1]}}
@@ -28,10 +28,8 @@
 \newcommand{\wX}{w_X}
 \newcommand{\tx}[1]{\texttt{#1}}
 \newcommand{\Ht}[1]{H_{\mathsf{#1}}}
-\newcommand{\htc}{\mathsf{h2c}}
 \newcommand{\id}{\mathsf{id}}
 \newcommand{\bresp}{b'}
-\newcommand{\DLEQ}{\mathsf{DLEQ}}
 \newcommand{\G}{\mathcal{G}}
 \newcounter{lem}[section]
 \renewcommand{\thelem}{\thesection.\arabic{lem}}
@@ -48,7 +46,7 @@
 \maketitle
 
 \begin{abstract}
-Licash is ecash in which every holder has an individual right to redeem their notes for bitcoin from the issuer, the \emph{hub}, on Bitcoin itself, without the hub's cooperation. Payments are offchain reissuances between one-time keys: they are immediate, use no blockspace and leave no public trace, and the hub cannot link the spending of a note to its issuance. A holder recovers by publishing a claim to her own notes. The burden of proof is on the hub: the claim is paid in full unless the hub shows, with a spend the holder authorized, that she is owed less, and proves it on Bitcoin if she contests. A wallet therefore never produces a proof, never reads shared state and need not be online to be paid within its hub, and a claim from a stale backup is paid exactly its unspent part. Payments are atomic without trust, because the hub can use a payer's signature against her only by publishing the key that releases the payee's notes. The same rule, publish the secret or pay the refund, connects a hub to onchain Bitcoin, to Lightning and to other hubs.
+Licash is ecash in which every holder has an individual right to redeem their notes for bitcoin from the issuer, the \emph{hub}, on Bitcoin itself, without the hub's cooperation. Payments are offchain reissuances between one-time keys: they are immediate, use no blockspace and leave no public trace, and the hub does not see what a payment is worth and cannot link the spending of a note to its issuance. A holder recovers by publishing a claim to her own notes. The burden of proof is on the hub: the claim is paid in full unless the hub shows, with a spend the holder authorized, that she is owed less, and proves it on Bitcoin if she contests. A wallet therefore never proves anything on Bitcoin, never reads shared state and need not be online to be paid within its hub, and a claim from a stale backup is paid exactly its unspent part. Payments are atomic without trust, because the hub can use a payer's signature against her only by publishing the key that releases the payee's notes. The same rule, publish the secret or pay the refund, connects a hub to onchain Bitcoin, to Lightning and to other hubs.
 \end{abstract}
 
 \section{Introduction}
@@ -59,20 +57,20 @@ Ecash~\cite{chaum,cashu,fedimint} is private and cheap, but custodial: users tru
 
 Licash\footnote{From ``lichen ecash,'' pronounced ``lee cash.''} uses such contracts to back ecash whose value on Bitcoin rests on a signature by each note's key alone. A payment reissues value to one-time keys that only the recipient controls, without naming any account or contract. To recover, the holder lists her own notes in a Bitcoin transaction and signs for each with its key. She does not prove that the notes are unspent. The hub, which keeps the record of spends, must prove that a listed note was spent, and the only proof it can give is a spend that the holder signed. Recovery is therefore \emph{local}: it concerns only the holder's notes and her contract.
 
-The burden of proof is thus on the hub, which keeps the record of spends, and an honest claim is paid without any proof. A wallet's part is mostly signing, and it can be paid by another user of its hub while offline.
+The burden of proof is thus on the hub, which keeps the record of spends, and an honest claim is paid without any proof. A wallet's part is signing and short proofs about its own notes, and it can be paid by another user of its hub while offline.
 
 Paying offchain is a fair exchange, impossible without a trusted third party~\cite{fairexchange}. As in~\cite{andrychowicz,bentov}, that party is Bitcoin, used only in a dispute. The hub must release a secret to \emph{prevent} the payer from recovering her inputs, and that secret pays the payee and returns the payer's change. A note spend locked under a hash carries the same rule, publish the secret or pay the refund, to onchain Bitcoin, to Lightning and to other hubs.
 
 \paragraph{Related designs.} These designs also differ in what they ask of a user. A self-custodial Lightning user~\cite{lightning} maintains channels with inbound capacity, is online to receive, and monitors the chain for revoked states, herself or through a watchtower. Ark users receive without managing liquidity, but must renew their outputs of the shared tree before they expire, or exit by broadcasting their path of it. An Ark user paid outside a round must also refresh the payment in a round before it is safe from a sender colluding with the operator. In Shielded CSV, a recipient verifies a proof of each coin she receives and scans Bitcoin for published nullifiers. A Licash user has the recovery right of a channel without watching the chain or renewing anything. The cap of her contracts limits how much she can recover, not, as a channel's capacity does, what she can receive: she holds any balance above the cap on trust, as at a mint.
 
-The difference is also one of privacy. Routing nodes see the hops they forward, and channel balances and the endpoints of payments can be inferred~\cite{kappos}. An Ark operator learns the inputs, outputs and amounts of the transfers it cosigns~\cite{arkformal}. A Licash hub sees which notes are spent together, but cannot link a note's spending to its issuance. Cashu's pay-to-public-key conditions~\cite{nut11} also bind ecash to a recipient's key, but only the mint enforces them. In Licash that key is what the holder claims with on Bitcoin.
+The difference is also one of privacy. Routing nodes see the hops they forward, and channel balances and the endpoints of payments can be inferred~\cite{kappos}. An Ark operator learns the inputs, outputs and amounts of the transfers it cosigns~\cite{arkformal}. A Licash hub sees which notes are spent together, but not their amounts, and cannot link a note's spending to its issuance. Cashu's pay-to-public-key conditions~\cite{nut11} also bind ecash to a recipient's key, but only the mint enforces them. In Licash that key is what the holder claims with on Bitcoin.
 
 \paragraph{Contributions.}
 \begin{itemize}[leftmargin=1.5em, itemsep=0pt]
 \item \emph{Recovery that the hub must disprove.} A claim lists the holder's notes, designated by one-time keys and not bound to an identity, and is paid unless the hub proves that some were spent, which leaves the holder's part light enough for a phone (Sections~\ref{sec:rec} and~\ref{sec:light}).
 \item \emph{Grants.} The payee's notes are encrypted under a key that the hub must publish to use the payer's signature against her, which makes an offchain payment atomic (Section~\ref{sec:pay}).
 \item \emph{Timed locks.} Hash-locked payments with forced publication of the preimage give swaps, Lightning payments and payments between hubs (Section~\ref{sec:interop}).
-\item \emph{Unlinking.} A perfectly blinded proof of correct issuance unlinks a note's spending from its issuance (Section~\ref{sec:model}).
+\item \emph{Hidden amounts with public issuance.} Notes are keyed-verification credentials, which hide their amounts from the hub, with an issuance proof that anyone checks against public parameters, so that a claim can rest on them on Bitcoin (Section~\ref{sec:model}).
 \end{itemize}
 
 \section{Model}
@@ -82,31 +80,31 @@ The difference is also one of privacy. Routing nodes see the hops they forward, 
 
 \paragraph{Bitcoin.} A proof sees Bitcoin only as block headers, and cannot tell them from headers mined in private. We therefore assume that, from a user's request until the hub's deadline to assert, no party can mine in private a chain with the work that her contract requires. One such chain could serve every dispute open at that time, so a hub sets the required work in proportion to the total value that its contracts protect. We also assume that no block buried as deep as a contract or a lock requires is reorganized, and that a party that must act on Bitcoin by a deadline can get a transaction confirmed within a known number of blocks, paying for it from its own coins, which for a holder must cover every move of a recovery up to a challenge.
 
-\paragraph{Notation.} $G$ is the secp256k1 generator; lowercase scalars multiply uppercase points. A denomination $d$, one of 1, 5, 10, 50, 100 or 500 millisatoshis or a power of two in satoshis, selects the hub's secret key $k_d$ with public key $K_d=k_dG$. $\DLEQ(G,K;B,C)$ is a Chaum-Pedersen proof~\cite{chaumpedersen} that $K=kG$ and $C=kB$ for the same $k$. $H_{\mathsf{tag}}$ are tagged hashes, and $\htc$ hashes to the curve~\cite{rfc9380}. The hub also has a signing key, for the certificates of Section~\ref{sec:interop}.
+\paragraph{Notation.} $G$ is the secp256k1 generator and $H$ a fixed point whose discrete logarithm nobody knows; lowercase scalars multiply uppercase points. $H_{\mathsf{tag}}$ are tagged hashes, and $\Ht{s}$ one reduced to a scalar. The hub's \emph{note key} is a secret $(x_0,x_r,x_v,x_m)$ with public parameters $X_0=x_0H$, $X_r=x_rG$, $X_v=x_vG$ and $X_m=x_mG$. The hub also has a signing key, for the certificates of Section~\ref{sec:interop}.
 
-\paragraph{Notes.} As in Cashu~\cite{cashu}, a note is a message $x$ with a point $C=k_dY$, where $Y=\htc(x)$ is the note's \emph{identifier}. To issue it, the holder sends $B=Y+rG$ for a random $r$, the hub returns $C'=k_dB$ with $\DLEQ(G,K_d;B,C')$, and the holder computes $C=C'-rK_d$. A note is \emph{settled} once its holder has a proof that $C=k_dY$, the note's \emph{issuance proof}. The hub keeps a private \emph{spend log}: the identifiers it has seen spent, each with the spend that consumed it.
+\paragraph{Notes.} A note carries an amount $v$, in millisatoshis, that the hub does not see. It is an algebraic MAC of the keyed-verification credentials of~\cite{cmz,orru}, on two attributes: $v$, and $m=\Ht{s}(P\Vert Q)$, which binds the note's two keys $P,Q$ (below). Its holder knows the opening of the commitment
+\[
+C = vX_v + mX_m + sG,
+\]
+for a blinding $s$, and the hub's MAC on it is a pair $(U,V)$ with $U\neq 0$ and $V=(x_0+x_r+vx_v+mx_m)U$. To issue it, the holder sends $C$, the hub derives $u$ from the request and answers $U=uG$ and $V'=x_0U+u(C+X_r)$ with a proof $\pi$ that it used the $x_0$ of $X_0$ and the $u$ of $U$; the holder's MAC is $(U, V'-sU)$. The pair $(P,Q)$ is the note's \emph{identity}. A note is \emph{settled} once its holder has $(U,V',\pi)$, its \emph{issuance proof}, which anyone can check against the public parameters and the opening of $C$: the proof alone, not the MAC, convinces a third party. The hub keeps a private \emph{spend log}: the identities it has seen spent, each with the spend that consumed it.
 
 \paragraph{Owner keys.} A user has independent spend, scan and hold keys $b_s,b_v,b_h$, and $(B_s,B_v,B_h)$ is their address. A payer picks an ephemeral key $A=aG$ and derives output $j$ as in silent payments~\cite{bip352}:
 \begin{gather*}
 \varsigma = \Ht{ecdh}(\mathsf{xcoord}(aB_v)),\qquad \varsigma_j = \Ht{seed}(\varsigma, j),\\
 P_j = B_s + \Ht{tweak}(B_s, \varsigma_j)\,G,\qquad Q_j = B_h + \Ht{hold}(B_h,B_s,\varsigma_j)\,G,\\
-x_j = (d_j, P_j, Q_j),\qquad B_j = \htc(x_j) + r_jG,
+C_j = v_jX_v + \Ht{s}(P_j\Vert Q_j)X_m + s_jG,
 \end{gather*}
-with the blinding $r_j$ also derived from $\varsigma$. Unlike in Cashu, the message has no nonce, since $P_j$ is used once. The payer draws $A$ anew for each spend, since the same $A$ to the same recipient would give the same outputs, which the hub issues once. The recipient recomputes both keys from $A$ before accepting an output. Only she can sign for the \emph{owner key} $P_j$, which authorizes spending the note, and for the \emph{hold key} $Q_j$, which authorizes claiming it on Bitcoin. Change is derived the same way and is not marked as change. Neither key reveals the address or any other note of its owner.
+with the blinding $s_j$, and a mask that hides $v_j$ from all but the recipient, also derived from $\varsigma$. A wallet refuses an output whose identity it ever held. The payer draws $A$ anew for each spend, since the same $A$ to the same recipient would give the same outputs, which the hub issues once. The recipient recomputes both keys from $A$ before accepting an output. Only she can sign for the \emph{owner key} $P_j$, which authorizes spending the note, and for the \emph{hold key} $Q_j$, which authorizes claiming it on Bitcoin. Change is derived the same way and is not marked as change. Neither key reveals the address or any other note of its owner.
 
-\paragraph{Unlinking.} The proof received at issuance contains $B$, so it would link a later spend to that issuance. At any time after issuance, the holder can replace it with a proof on $(Y,C)$, made in a separate session with the hub in which the Chaum-Pedersen protocol is blinded the way one blinds a Schnorr signature. With the issuance the hub sends $(R_1,R_2)=(wG,wB)$ for a nonce $w$. To unlink, the holder picks blinding scalars $\alpha,\beta$ and sends the blinded challenge $\gamma$:
-\[
-R_1' = R_1 + \alpha G + \beta K_d,\quad R_2' = R_2 - rR_1 + \alpha Y + \beta C,\quad \gamma' = \Ht{dleq}(R_1', R_2', K_d, Y, C),\quad \gamma = \gamma' + \beta .
-\]
-The hub answers $s=w+\gamma k_d$, and never answers a second challenge under the same nonce: two answers would reveal $k_d$. Then $(\gamma',s+\alpha)$ is a valid proof of $\DLEQ(G,K_d;Y,C)$. The hub learns which of its issuances were unlinked, but since $\alpha$ and $\beta$ are uniform, every completed session is equally likely to have produced any given unlinked proof: the blinding is perfect. Either proof serves as the note's issuance proof. If the hub refuses to unlink, the note keeps its value and the proof that links it to its issuance.
+\paragraph{Spending.} To spend a note, the holder does not show $C$ or $(U,V)$. She shows a fresh randomization of the MAC with $m$ in the clear, which the hub recomputes from the identity, and $v$ hidden in a new commitment, and proves in zero knowledge that the hub's key verifies it~\cite{orru}. As in WabiSabi~\cite{wabisabi}, a spend also proves that each output's amount is in range and that its inputs and outputs balance. The hub checks these proofs with its secret key, and they are not needed afterwards: no claim and no dispute reads them. A presentation is statistically independent of the issuance, so no separate step unlinks a note.
 
 \paragraph{Contracts.} A contract is a Bitcoin output that a user and the hub fund together and can spend only together, as in Lichen~\cite{lichen}. Before it is funded they sign the transactions that may spend it, the contract's \emph{graph}: one with which the user starts a recovery, those of the dispute that may follow (Section~\ref{sec:rec}), and one that returns the funds to the hub when the contract expires. The dispute rests on BABE~\cite{babe}: the user prepares garbled circuits that verify a Groth16 proof of the hub, so that in a dispute the hub must prove its case or lose it. The amounts paid are not fixed in advance: each party signs the amount it asks for with a one-time signature~\cite{delving}.
 
 The output holds the funds that back the contract, whose size is its cap $\vmax$, the most that a recovery can pay, and a reserve of the hub's, from which the contract's transactions draw their fees. The user funds her part of the cap and the hub's price. The hub funds the rest of the cap and its reserve, and the price is in proportion to what it funds and for how long. Her part is owed to her as notes, and the hub's part is what lets her recover notes that she receives later.
 
-What is specific to Licash is in the contract's \emph{terms}: the hub's note keys, the cap, both parties' keys, the program of the hub's statement (Section~\ref{sec:rec}), the \emph{checkpoint} block from which that program reads Bitcoin and the work it requires, how many items a claim may list, and the windows of the dispute in blocks: publication $\wP$, response $\wH$, contest $\wX$, assertion $\wA$ and challenge $\wC$. A digest $D$ binds the terms to the graph, and both parties check it before the funding transaction is signed.
+What is specific to Licash is in the contract's \emph{terms}: the public parameters of the hub's note key, the cap, both parties' keys, the program of the hub's statement (Section~\ref{sec:rec}), the \emph{checkpoint} block from which that program reads Bitcoin and the work it requires, how many items a claim may list, and the windows of the dispute in blocks: publication $\wP$, response $\wH$, contest $\wX$, assertion $\wA$ and challenge $\wC$. A digest $D$ binds the terms to the graph, and both parties check it before the funding transaction is signed.
 
-\paragraph{Opening is atomic.} The user pays for her part of the cap in the funding transaction, and the hub owes her notes of that value. A hub that took her funding and never issued them would leave her with nothing to claim. So, before the funding transaction is signed, she sends the hub blinded outputs worth her part, derived as for a payment to herself, and the contract's terms include a hash of their list. These are her \emph{funded notes}. The hub has not yet issued them, but the contract's rules count them as valid notes: once the funding is confirmed, she can claim them in a recovery (Section~\ref{sec:rec}) without an issuance proof, by showing the list and how each claimed note opens its entry. The hub therefore has no reason to withhold them, and issues them as ordinary notes once the funding has a few confirmations.
+\paragraph{Opening is atomic.} The user pays for her part of the cap in the funding transaction, and the hub owes her notes of that value. A hub that took her funding and never issued them would leave her with nothing to claim. So, before the funding transaction is signed, she sends the hub outputs derived as for a payment to herself, each a commitment with its amount in the clear, the amounts summing to her part, and the contract's terms include a hash of their list. These are her \emph{funded notes}. The hub has not yet issued them, but the contract's rules count them as valid notes: once the funding is confirmed, she can claim them in a recovery (Section~\ref{sec:rec}) without an issuance proof, by showing the list and how each claimed note opens its entry. The hub therefore has no reason to withhold them, and issues them as ordinary notes once the funding has a few confirmations.
 
 \paragraph{What a contract covers.} A contract lets its holder redeem notes worth $b$ satoshis, up to the cap, for $b$ satoshis paid from the contract output, a part of a satoshi in the notes left unpaid: in a recovery (Section~\ref{sec:rec}) if the hub does not cooperate, or in a close that both sign (below). Apart from her funded notes, the terms do not tie the contract to particular notes. She only has to sign with the hold keys of the notes that she redeems, so notes that she received before the contract existed are redeemed like any others, and notes are issued and spent without reference to a contract. A payment within a hub therefore reaches a recipient without a contract, even while she is offline: the payer needs only her address, and she finds the payment later (Section~\ref{sec:pay}). The restriction is that a contract pays once: it supports one recovery, of one amount $b$, and a note can be claimed in only one of the contracts that its holder has with the note's hub. A holder's notes are \emph{protected} while their value fits in her open contracts. Value beyond that is held on trust, as at a mint, until she spends it or a further contract covers it, and a balance smaller than the fees of a recovery cannot in practice be recovered.
 
@@ -119,19 +117,20 @@ The two parties can also close a contract together earlier, and the holder is th
 \section{Payments}
 \label{sec:pay}
 
-A \emph{spend} $S$ lists input notes, blinded outputs $(B_j,d_j)$ of the same total value and the payer's ephemeral key $A$. Its identifier $\id(S)$ is a hash of all of it. A spend is authorized by a signature under the owner key of every input. When the hub accepts an authorized spend it records the inputs as spent and issues the outputs. A hub that charges a fee is paid by an output of the spend, addressed to it like any other, so the values of a spend always balance.
+A \emph{spend} $S$ lists the identities of its input notes, its output commitments $C_j$ with their masked amounts, its fee $f$ and the payer's ephemeral key $A$. Its identifier $\id(S)$ is a hash of all of it. The proofs of Section~\ref{sec:model}, that the inputs are issued notes and that their values cover the outputs and $f$, accompany $S$ but are not part of it. A spend is authorized by a signature under the owner key of every input. When the hub accepts an authorized spend it records the inputs as spent and issues the outputs. Since the hub does not see amounts, its fee is public and its schedule does not depend on them: in the current implementation, a constant per spend and per output.
 
 If the hub issued the outputs only after recording the spend, it could record Alice's signed payment and withhold Bob's notes. Alice's inputs would be spent, on evidence that she signed herself, and Bob would be unpaid. A \emph{grant} removes the gap. The hub issues every output before the payer signs, sealed under a key that it can use against the payer only by publishing it (Figure~\ref{fig:grant}).
 \begin{enumerate}[leftmargin=1.8em, itemsep=0pt]
 \item Alice sends the unsigned spend $S$ to the hub.
-\item The hub draws a secret scalar, the \emph{unlock} $t$, with \emph{unlock key} $T=tG$. For every output $j$ it hashes $\id(S)$ and $j$ to a curve point $U_j$, and computes the \emph{sealed note} $\tilde C_j$ with a proof $\pi_j$:
-\[
-\tilde C_j = k_{d_j}B_j + tU_j,\qquad \pi_j = \mathsf{PoK}\{(k_{d_j},t) : K_{d_j}=k_{d_j}G,\ T=tG,\ \tilde C_j=k_{d_j}B_j+tU_j\}.
-\]
-The proof is a Schnorr proof of knowledge of both secrets, and its challenge also hashes the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). The hub returns the grant $\G = \big(\id(S),\ T,\ (d_j,B_j,\tilde C_j,\pi_j)_j\big)$, which also carries those commitments.
+\item The hub draws a secret scalar, the \emph{unlock} $t$, with \emph{unlock key} $T=tG$. For every output $j$ it computes its issuance $(U_j,V_j')$ and seals it, with a proof $\pi_j$:
+\begin{gather*}
+\tilde V_j = V_j' + tU_j,\\
+\pi_j = \mathsf{PoK}\{(x_0,u_j,t) : X_0=x_0H,\ U_j=u_jG,\ T=tG,\ \tilde V_j=x_0U_j+u_j(C_j+X_r)+tU_j\}.
+\end{gather*}
+The proof is a Schnorr proof of knowledge of the three secrets, and its challenge also hashes $\id(S)$ and $j$. The hub returns the grant $\G = \big(\id(S),\ T,\ (U_j,\tilde V_j,\pi_j)_j\big)$.
 \item Alice verifies every $\pi_j$ and that $\G$ lists her outputs, then signs $\Ht{auth}(\id(S), \mathsf{com}(T, \G))$ with each input's owner key, where $\mathsf{com}$ hashes $T$ and the whole grant. Her authorization is valid for this grant only.
 \item The hub records the authorized spend and releases $t$.
-\item Alice sends $S$, $\G$ and $t$ to Bob. He checks $tG=T$ and every $\pi_j$, and with the blinding $r_j$, which he derives as she did (Section~\ref{sec:model}), he computes $C_j=\tilde C_j-tU_j-r_jK_{d_j}$, which $\pi_j$ shows to be $k_{d_j}Y_j$.
+\item Alice sends $S$, $\G$ and $t$ to Bob. He reads his amounts, recomputes his commitments $C_j$ with the blinding $s_j$, which he derives as she did (Section~\ref{sec:model}), checks $tG=T$ and every $\pi_j$, and computes $V_j'=\tilde V_j-tU_j$, his note's issuance.
 \end{enumerate}
 
 \begin{figure}[H]
@@ -151,13 +150,13 @@ The proof is a Schnorr proof of knowledge of both secrets, and its challenge als
 \label{fig:grant}
 \end{figure}
 
-An opened note has $\pi_j$ as its issuance proof: given $t$, $r_j$ and $U_j$, anyone recomputes $B_j$, $\tilde C_j$ and $T$ from $(Y_j,C_j)$ and verifies $\pi_j$ under the ordinary key $K_{d_j}$. Its holder unlinks it like any other note. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: computing the term $tU_j$ from $T$ and $U_j$ is a Diffie-Hellman problem, and we assume that there is no easier way to remove it without $t$ (Section~\ref{sec:security}).
+An opened note has $(U_j,\tilde V_j,t,\pi_j)$ as its issuance proof: given the opening of $C_j$, anyone checks $tG=T$ and $\pi_j$ under the hub's public parameters. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: computing the term $tU_j$ from $T$ and $U_j$ is a Diffie-Hellman problem, and we assume that there is no easier way to remove it without $t$ (Section~\ref{sec:security}).
 
 Alice verifies the sealed notes before she signs: each $\pi_j$ shows that the discrete logarithm of $T$ opens $\tilde C_j$ to her output, without her knowing $t$. The hub can use her signature against her only by citing her spend in a recovery, and it can cite a granted spend only by publishing a $t$ with $tG=T$ (Section~\ref{sec:rec}), which opens every sealed note. Whoever checks such a citation therefore checks one equation for the grant, $tG=T$, however many outputs the spend has.
 
-Bob need not be online when Alice pays: she keeps the payment until he acknowledges it, and a mailbox or the hub can relay it. Once paid, Bob unlinks the notes (Section~\ref{sec:privacy}).
+Bob need not be online when Alice pays: she keeps the payment until he acknowledges it, and a mailbox or the hub can relay it.
 
-A spend whose outputs all return to the spender, such as a consolidation or a change of denominations, is granted like any other. Until the hub releases its unlock, the spender can claim its outputs as fallbacks (Section~\ref{sec:rec}).
+A spend whose outputs all return to the spender, such as a consolidation, is granted like any other. Until the hub releases its unlock, the spender can claim its outputs as fallbacks (Section~\ref{sec:rec}).
 
 \section{Recovery}
 \label{sec:rec}
@@ -171,9 +170,9 @@ A claim lists items of four kinds, at most a number that the contract's terms fi
 \item an output of a \emph{timed lock} (Section~\ref{sec:interop});
 \item a \emph{funded note}: one of the outputs that the terms commit to for the part of the cap that she funded, whether or not the hub issued it.
 \end{itemize}
-The digest $E$ is a hash of the contract's digest $D$, the hub's note keys, $b$, the items, the spends, locks and activations that the items refer to, and the public fields of every note whose hold key must sign. It leaves out the signatures themselves. Each item carries a \emph{hold authorization}, a BIP340 signature under its hold key $Q_j$ over the note's public fields, $D$, $b$ and $E$. That signature is the whole of the authority to recover the item. The publication holds, after the claim, the data that lets anyone check it: the issuance proof of each settled note, the body of each spend or lock whose outputs it claims, and the Bitcoin inclusion of any lock activation that it relies on. The amount satisfies $b \le \min(\vmax, \sum_{i\notin F} d_i)$, where $F$ is the set of fallbacks.
+The digest $E$ is a hash of the contract's digest $D$, the hub's public parameters, $b$, the items, the spends, locks and activations that the items refer to, and the public fields of every note whose hold key must sign. It leaves out the signatures themselves. Each item carries a \emph{hold authorization}, a BIP340 signature under its hold key $Q_j$ over the note's public fields, $D$, $b$ and $E$. That signature is the whole of the authority to recover the item. An item names its note's identity and opens its commitment, with its amount $v_i$ and blinding. The publication holds, after the claim, the data that lets anyone check it: the issuance proof of each settled note, the body of each spend or lock whose outputs it claims, and the Bitcoin inclusion of any lock activation that it relies on. The amount satisfies $b \le \min(\vmax, \sum_{i\notin F} v_i)$, where $F$ is the set of fallbacks.
 
-\paragraph{The size of a claim.} Notes have fixed denominations, so a wallet that receives many payments holds many notes, and the publication that lists them is a Bitcoin transaction. The limit on items keeps it small enough to be relayed and the proof of a dispute affordable. In the current implementation a claim lists up to 32 items and takes at most about 4~kvB with its commitment (13~kB of witness), well below the standard transaction limit. A recovery that is not disputed is about 7~kvB in all; the hub's assertion of a proof adds about 4~kvB, and a challenge, made only against a false proof, about 17~kvB. The hub's proof takes about a minute on a consumer GPU. Notes beyond the limit, as after receiving offline, are held on trust until the wallet merges them with the hub. Merging may cost the hub's fee and shows the hub that the notes belong together, so a wallet merges notes after they rest, and sooner as it nears the limit.
+\paragraph{The size of a claim.} Every payment received is a note, so a wallet that receives many payments holds many notes, and the publication that lists them is a Bitcoin transaction. The limit on items keeps it small enough to be relayed and the proof of a dispute affordable. In the current implementation a claim lists up to 64 items, and its publication carries at most about 28~kB in witness, about 7~kvB, well below the standard transaction limit. Notes beyond the limit, as after receiving offline, are held on trust until the wallet merges them with the hub. Merging costs the hub's fee and shows the hub that the notes belong together, so a wallet merges notes after they rest, and sooner as it nears the limit.
 
 Once a publication confirms, the hub records the notes and outputs that it claims as spent, before it decides on the claim. Whatever the holder is paid, she has given up her claimed notes for it, so no note is paid both on Bitcoin and by the hub. The hub keeps each claim's hold authorizations, to cite against a claim of the same notes in another contract. A contract pays once, so within one contract a later claim replaces an earlier one.
 
@@ -183,9 +182,9 @@ Once a publication confirms, the hub records the notes and outputs that it claim
 \item $\mathsf{Claim}(E')$: a hold authorization of a claimed note for a claim in another contract, published or not. It voids that note, and what its payer claims of a lock that the note funds;
 \item $\mathsf{Preimage}(z)$, which voids the refund outputs of a timed lock (Section~\ref{sec:interop}).
 \end{itemize}
-Each piece of evidence must void an item or cite the spend of a fallback. With $M$ the set of voided items, the fallbacks of every cited spend take the place of its voided inputs, and the claim is owed
+The statement does not see the amounts of a spend's inputs, so what it counts from a branch of a spend that no certificate of the hub vouches for, the fallbacks of a spend or the outputs of a lock of her own, is worth at most the inputs of that spend that the claim opens, less its fee. Each piece of evidence must void an item or cite the spend of a fallback. With $M$ the set of voided items, and each such branch capped as above, the fallbacks of every cited spend take the place of its voided inputs, and the claim is owed
 \[
-\bresp = \min\Big(b,\ \sum_{i \notin M,\ i \notin F} d_i \;+ \sum_{i \in F \setminus M,\ \text{spend of } i \text{ cited}} d_i\Big).
+\bresp = \min\Big(b,\ \sum_{i \notin M,\ i \notin F} v_i \;+ \sum_{i \in F \setminus M,\ \text{spend of } i \text{ cited}} v_i\Big).
 \]
 There is no penalty. A claim made from an old backup is not fraud, and it is paid exactly the value that is still unspent: a claim of 3072 of which 1024 was spent is paid 2048. The change of a spend made after the backup can be claimed only as a fallback of that spend, so a wallet stores every spend before signing it.
 
@@ -230,7 +229,7 @@ If the hub does not move, the holder is paid $b$, and if the holder does not, sh
 
 \paragraph{Incentives.} A contest is not penalized either, so a holder who overstates a claim risks only the fees of her own transactions, and she can impose on the hub the cost of responding and proving. Her fees are never refunded, even by a hub that stays silent, so a recovery costs an honest holder the fees of her own transactions whatever its outcome. A hub that responds but cannot prove forfeits its reserve, so it responds only with an amount that it can prove in time. Holders who file false claims in many contracts at once gain only if the hub cannot prove them all within the windows. Checking a claim against the spend log is cheap, so in a mass exit the hub responds only to the claims it knows to be overstated and proves them in order of their deadlines. It opens no more contracts than it can defend at once.
 
-\paragraph{Example.} Alice holds notes of 2048 and 1024. She pays Bob 512 from the first, with change of 1024 and 512, under a grant. The hub records her signed spend and withholds $t$. Alice claims both notes for 3072 and lists the two change outputs as fallbacks. If the hub does nothing she is paid 3072 and the payment never happened. To do better the hub must cite her spend, which publishes $t$: the 2048 note is voided, the change takes its place, Alice is paid $1024+1536=2560$, and Bob opens his 512 with the published $t$.
+\paragraph{Example.} Alice holds notes of 2048 and 1024. She pays Bob 512 from the first, with change of 1536, under a grant. The hub records her signed spend and withholds $t$. Alice claims both notes for 3072 and lists the change output as a fallback. If the hub does nothing she is paid 3072 and the payment never happened. To do better the hub must cite her spend, which publishes $t$: the 2048 note is voided, the change takes its place, Alice is paid $1024+1536=2560$, and Bob opens his 512 with the published $t$.
 
 \section{Interoperability}
 \label{sec:interop}
@@ -261,9 +260,9 @@ e_{\mathrm{in}} > e_{\mathrm{out}} + \Delta + g + m.
 \section{Light clients}
 \label{sec:light}
 
-Almost all of a Licash wallet's work is ordinary signing.
+Almost all of a Licash wallet's work is signing, and short proofs about its own notes.
 \begin{itemize}[leftmargin=1.5em, itemsep=0pt]
-\item \emph{To pay and be paid}, it derives one-time keys, signs spends and verifies the hub's issuance proofs.
+\item \emph{To pay and be paid}, it derives one-time keys, proves and signs spends, and verifies the hub's issuance proofs.
 \item \emph{Between payments}, it keeps its notes and a seed. It does not track a ledger or watch the Bitcoin chain, because nothing that another party publishes can reduce its claim. It only has to come back online before the last safe action of each contract.
 \item \emph{To open a contract}, it garbles the BABE instances for the hub's statement once and uploads those the hub keeps. It keeps only the seed they derive from.
 \item \emph{To recover}, it publishes a claim with the notes and spends it already holds, checks the hub's response and any asserted proof, and collects its payout. It must be online at each deadline of the dispute, and pays its fees from coins of its own.
@@ -278,9 +277,8 @@ This section states what Licash guarantees to the hub and to its users, under wh
 \paragraph{Assumptions.}
 \begin{description}
 \item[A1 (groups).] The discrete logarithm problem is hard in secp256k1,
-  and so is the one-more gap Diffie-Hellman problem (and therefore the computational Diffie-Hellman problem, CDH) with the two kinds of
-  access to the hub that unlinking and grants give
-  (Appendix~\ref{app:omdh}).
+  and the hub's MAC stays unforgeable~\cite{orru} with the access to the
+  hub that grants give (Appendix~\ref{app:omdh}).
 \item[A2 (hashes and signatures).] Tagged hashes are random oracles, and
   BIP340 signatures are unforgeable~\cite{bip340}.
 \item[A3 (proofs).] The hub's statement is proven by a complete and
@@ -296,11 +294,11 @@ This section states what Licash guarantees to the hub and to its users, under wh
 
 \subsection{Security of the hub}
 
-\emph{An honest hub that opens no more contracts than its computing power can defend at once pays each note at most once, by reissuing it or on Bitcoin, and pays at most $\vmax$ per contract. A coalition to whom it has issued $\ell$ notes of a denomination redeems at most $\ell$ notes of that denomination.} The two threats are note forgery and double spending.
+\emph{An honest hub that opens no more contracts than its computing power can defend at once pays each note at most once, by reissuing it or on Bitcoin, and pays at most $\vmax$ per contract. A coalition to whom it has issued notes worth $w$ redeems at most $w$, less the fees of its spends.} The threats are forged notes, spends that create value, and double spending.
 
-\paragraph{Note forgery.} Notes are blind evaluations, so the guarantee is one-more unforgeability, as for blind signatures: the second sentence above, which Appendix~\ref{app:omdh} reduces to A1 and A2.
+\paragraph{Forgery and conservation.} A note redeemed in a spend carries a MAC that the hub verifies, and one counted in a recovery an issuance proof that anyone verifies; either holds only for an issued $(v,m)$, unless the MAC is forged. The range and balance proofs of a spend are sound under the discrete logarithm assumption, so its outputs are worth at most its inputs less its fee. Appendix~\ref{app:omdh} sketches the argument from A1 and A2.
 
-\paragraph{Double spend.} Within the hub, a note is spent once because the hub records its identifier $Y$ in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. When a claim asks for more than it is owed, the hub can prove so in time, because it opens no more contracts than its computing power can defend at once and its statement is a deterministic function of Bitcoin and its evidence. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity (Section~\ref{sec:payatom}).
+\paragraph{Double spend.} Within the hub, a note is spent once because the hub records its identity in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. When a claim asks for more than it is owed, the hub can prove so in time, because it opens no more contracts than its computing power can defend at once and its statement is a deterministic function of Bitcoin and its evidence. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity (Section~\ref{sec:payatom}).
 
 \subsection{Security of the user}
 
@@ -312,7 +310,7 @@ Her publication carries the issuance proofs and hold signatures of what she clai
 
 \paragraph{Payment atomicity.}\label{sec:payatom} \emph{If Alice, with protected inputs, signs a granted spend that pays Bob, then either the hub never counts her inputs as spent and she recovers them in full, or the unlock $t$ reaches her or Bitcoin, every sealed note opens, Bob can open his outputs and Alice holds her change.} This protects both sides. To cite a granted spend against a claim of its inputs, the hub must publish $t$ on Bitcoin within $\wP$ blocks of its response (Appendix~\ref{app:graph}), which lets the outputs of the spend be claimed. Each sealed note carries the proof of knowledge $\pi_j$ of Appendix~\ref{app:seal}, which is sound by a rewinding argument and zero knowledge by a simulation argument. Its soundness, with A3 and A4, guarantees that the $t$ released or published opens every sealed note.
 
-\paragraph{The hub's safety in a grant.} If $t$ or $tU_j$ were learned before the hub releases the unlock, the outputs of a spend could be claimed while its inputs are unspent. The zero knowledge of $\pi_j$ protects $t$, and A1 protects $tU_j$: since the payer has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, computing $tU_j$, a CDH instance, would suffice to get $k_{d_j}B_j$. That nothing easier is sufficient is part of the extended assumption (A1, Appendix~\ref{app:omdh}). Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
+\paragraph{The hub's safety in a grant.} If $t$ or $tU_j$ were learned before the hub releases the unlock, the outputs of a spend could be claimed while its inputs are unspent. The zero knowledge of $\pi_j$ protects $t$, and A1 protects $tU_j$: since the payer has $\tilde V_j = V_j' + tU_j$ as well as $T$ and $U_j$, computing $tU_j$, a Diffie-Hellman instance, would suffice to get $V_j'$. That nothing easier is sufficient is part of the assumption (A1, Appendix~\ref{app:omdh}).
 
 \subsection{Locks and routes}
 
@@ -323,17 +321,19 @@ These rest on the same assumptions as redeemability, and on the hub's obligation
 \section{Privacy}
 \label{sec:privacy}
 
-We assume that users reach the hub over an anonymous network connection. Without one, the hub can link a user's requests by her network address, and with them the notes that she spends and unlinks.
+We assume that users reach the hub over an anonymous network connection. Without one, the hub can link a user's requests by her network address, and with them the notes that she spends.
 
-\paragraph{The hub.} The hub sees every spend: its input notes, the denominations and blinded form of its outputs, and the time. A spend does not name an account, a contract or an address, and its one-time keys do not reveal other notes of the same owner. The hub cannot connect an input to the issuance that created it: at issuance it sees $B=Y+rG$, which is independent of $Y$, and the note's unlinked proof is perfectly blinded. This holds without computational assumptions, and the set of candidates grows with the use of the hub. What remains visible is the shape of activity. Notes spent together belong to one wallet, denominations bound amounts, and a note spent moments after its issuance is easy to guess, so a wallet unlinks notes on receipt and lets them rest before merging them.
+\paragraph{The hub.} The hub sees every spend: the identities of its inputs, the commitments of its outputs, their number, its fee and the time, but no amount. A spend does not name an account, a contract or an address, and its one-time keys do not reveal other notes of the same owner. The hub cannot connect an input to the issuance that created it: the commitment $C$ hides the identity, and a presentation is independent of the issuance~\cite{orru}. This holds without computational assumptions, and the set of candidates grows with the use of the hub. Amounts that cross the hub's boundary in the clear, a deposit, a Lightning receipt or a funded note, are known to the hub, so a wallet pays such notes to itself once, which hides their amounts like any other. What remains visible is the shape of activity. Notes spent together belong to one wallet, and a note spent moments after its issuance is easy to guess, so a wallet lets notes rest before merging them.
 
-\paragraph{Unlinkability of multiple payments to the same party.} Outputs are derived as in silent payments, so the hub cannot link the payments of several payers to one payee, provided that each payer draws a fresh ephemeral key $A$. Qian et al.~\cite{qian26} prove this for BIP 352 under DDH in the random oracle model (their Theorem 1), against an observer who knows the address, sees $A$ and every output, and can obtain further honest payments to the address; a payer colluding with the hub corresponds to their co-transactor game. We expect the argument to carry over: our derivation is theirs with the input aggregate replaced by one key $A$, which removes the case of adversarial inputs (their Lemma~1), and the tweaks of $P_j$ and $Q_j$ and the blinding $r_j$ come from $\varsigma$ by independently tagged hashes, so that $P_j$ and $Q_j$ are independent uniform points. With one tweak for both, $Q_j-P_j=B_h-B_s$ would be the same for every note to an address.
+\paragraph{Closing and recovery.} A close shows the hub the amounts of the notes claimed, which it pays anyway, and no more: a holder who disagrees with the hub's answer can still recover on Bitcoin. A recovery opens each claimed commitment, so the hub, which knows the commitment it issued for each output, learns the output that issued each claimed note, with its amount and when it was received. The payer's spend stays unlinked to its inputs.
 
-\paragraph{Counterparties.} Alice derives Bob's outputs, so she recognizes those notes, but she can neither spend nor claim them, and once Bob respends and unlinks them no transcript links his notes to the payment, for Alice, the hub or both together. Bob learns Alice's ephemeral key and the inputs of this one spend. A swap provider, a gateway or a forwarder between hubs sees the hash, amount and timing of its lock, as in any hash-locked protocol. A wallet asks a swap provider to lock to a one-time address, one for each request and derived from its seed and a stored index, so the provider does not learn the address the wallet reuses, nor can it tell which of its swaps and receipts are one wallet's. A Bitcoin HTLC shares its hash with the lock at the hub, so the two can be connected by anyone who sees both.
+\paragraph{Unlinkability of multiple payments to the same party.} Outputs are derived as in silent payments, so the hub cannot link the payments of several payers to one payee, provided that each payer draws a fresh ephemeral key $A$. Qian et al.~\cite{qian26} prove this for BIP 352 under DDH in the random oracle model (their Theorem 1), against an observer who knows the address, sees $A$ and every output, and can obtain further honest payments to the address; a payer colluding with the hub corresponds to their co-transactor game. We expect the argument to carry over: our derivation is theirs with the input aggregate replaced by one key $A$, which removes the case of adversarial inputs (their Lemma~1), and the tweaks of $P_j$ and $Q_j$ and the blinding $s_j$ come from $\varsigma$ by independently tagged hashes, so that $P_j$ and $Q_j$ are independent uniform points. With one tweak for both, $Q_j-P_j=B_h-B_s$ would be the same for every note to an address.
 
-\paragraph{The contract and the onchain footprint.} Opening a contract publishes its funding transaction, whose coins may say something about the user, but nothing about her notes or Licash static address, and payments never reference contracts. The user's part of the contract is issued to her as notes, whose amount the hub learns but not their identifiers. The contract's expiry pays only the hub. A recovery is public, and links the contract to the coins that pay her fees and receive her payout. Its publication reveals the claimed notes and their issuance proofs, and the bodies of the payments in flight that the claim relies on, including the payer's inputs and signatures. An observer learns which notes a holder held at that moment and the payments they rest on, but not how she came by the notes. A published unlock or preimage identifies a payment only to those who already know its grant or its hash. A timed lock names its hub's checkpoint of the period, which all its locks and contracts of that period share, so it reveals nothing about its payee or her contracts.
+\paragraph{Counterparties.} Alice derives Bob's outputs, so she recognizes those notes, but she can neither spend nor claim them, and once Bob respends them no transcript links his notes to the payment, for Alice, the hub or both together. Bob learns Alice's ephemeral key and the inputs of this one spend. A swap provider, a gateway or a forwarder between hubs sees the hash, amount and timing of its lock, as in any hash-locked protocol. A wallet asks a swap provider to lock to a one-time address, one for each request and derived from its seed and a stored index, so the provider does not learn the address the wallet reuses, nor can it tell which of its swaps and receipts are one wallet's. A Bitcoin HTLC shares its hash with the lock at the hub, so the two can be connected by anyone who sees both.
 
-A silent payments wallet~\cite{bip352} that swaps each received coin into a hub separately, lets the notes rest unlinked, and swaps out when it needs an onchain coin, shows the chain unrelated swaps instead of a common-input consolidation. Paying over Lightning, it appears on the network only as the node of its hub or swap provider.
+\paragraph{The contract and the onchain footprint.} Opening a contract publishes its funding transaction, whose coins may say something about the user, but nothing about her notes or Licash static address, and payments never reference contracts. The user's part of the contract is issued to her as notes, whose amount the hub learns but not their identifiers. The contract's expiry pays only the hub. A recovery is public, and links the contract to the coins that pay her fees and receive her payout. Its publication reveals the claimed notes, their amounts and issuance proofs, and the bodies of the payments in flight that the claim relies on, including the payer's inputs and signatures. An observer learns which notes a holder held at that moment and the payments they rest on, but, unless it is the hub, not how she came by the notes. A published unlock or preimage identifies a payment only to those who already know its grant or its hash. A timed lock names its hub's checkpoint of the period, which all its locks and contracts of that period share, so it reveals nothing about its payee or her contracts.
+
+A silent payments wallet~\cite{bip352} that swaps each received coin into a hub separately, lets the notes rest, and swaps out when it needs an onchain coin, shows the chain unrelated swaps instead of a common-input consolidation. Paying over Lightning, it appears on the network only as the node of its hub or swap provider.
 
 \section{Conclusion}
 \label{sec:conclusion}
@@ -369,19 +369,11 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{bentov} I.~Bentov and R.~Kumaresan. How to use Bitcoin to design fair protocols. CRYPTO 2014.
 
-\bibitem{jkk} S.~Jarecki, A.~Kiayias and H.~Krawczyk. Round-optimal password-protected secret sharing and T-PAKE in the password-only model. ASIACRYPT 2014.
-
-\bibitem{privacypass} A.~Davidson, I.~Goldberg, N.~Sullivan, G.~Tankersley and F.~Valsorda. Privacy Pass: bypassing internet challenges anonymously. PoPETs 2018(3).
-
 \bibitem{bip340} P.~Wuille, J.~Nick and T.~Ruffing. BIP 340: Schnorr signatures for secp256k1, 2020.
 
 \bibitem{sp1} Succinct. SP1: a zero-knowledge virtual machine for RISC-V programs, 2026. \url{https://github.com/succinctlabs/sp1}
 
 \bibitem{groth16} J.~Groth. On the size of pairing-based non-interactive arguments. EUROCRYPT 2016.
-
-\bibitem{chaumpedersen} D.~Chaum and T.~P.~Pedersen. Wallet databases with observers. CRYPTO '92.
-
-\bibitem{rfc9380} A.~Faz-Hernandez et al. Hashing to elliptic curves. RFC 9380, 2023. \url{https://www.rfc-editor.org/rfc/rfc9380}
 
 \bibitem{bip352} josibake, R.~Somsen and S.~Falbesoner. BIP 352: Silent payments, 2023.
 
@@ -390,10 +382,6 @@ Licash gives ecash a recovery right that is individual and local, and places the
 \bibitem{htlc} TierNolan. Alt chains and atomic transfers. Bitcointalk, May 2013. \url{https://bitcointalk.org/index.php?topic=193281.0}
 
 \bibitem{lightning} J.~Poon and T.~Dryja. The Bitcoin Lightning Network: scalable off-chain instant payments, 2016.
-
-\bibitem{bellarepalacio} M.~Bellare and A.~Palacio. GQ and Schnorr identification schemes: proofs of security against impersonation under active and concurrent attacks. CRYPTO 2002.
-
-\bibitem{fps} G.~Fuchsbauer, A.~Plouviez and Y.~Seurin. Blind Schnorr signatures and signed ElGamal encryption in the algebraic group model. EUROCRYPT 2020.
 
 \bibitem{nut11} Cashu. NUT-11: Pay to Public Key (P2PK), 2026. \url{https://github.com/cashubtc/nuts/blob/main/11.md}
 
@@ -405,8 +393,6 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{glock} L.~Eagen. Glock: garbled locks for Bitcoin. ePrint 2025/1485.
 
-\bibitem{ros} F.~Benhamouda, T.~Lepoint, J.~Loss, M.~Orr\`u and M.~Raykova. On the (in)security of ROS. EUROCRYPT 2021.
-
 \bibitem{fiatshamir} A.~Fiat and A.~Shamir. How to prove yourself: practical solutions to identification and signature problems. CRYPTO '86.
 
 \bibitem{bellareneven} M.~Bellare and G.~Neven. Multi-signatures in the plain public-key model and a general forking lemma. ACM CCS 2006.
@@ -414,6 +400,12 @@ Licash gives ecash a recovery right that is individual and local, and places the
 \bibitem{pointchevalstern} D.~Pointcheval and J.~Stern. Security arguments for digital signatures and blind signatures. Journal of Cryptology 13(3), 2000.
 
 \bibitem{camenischstadler} J.~Camenisch and M.~Stadler. Proof systems for general statements about discrete logarithms. Technical Report 260, ETH Zurich, 1997.
+
+\bibitem{cmz} M.~Chase, S.~Meiklejohn and G.~Zaverucha. Algebraic MACs and keyed-verification anonymous credentials. ACM CCS 2014.
+
+\bibitem{orru} M.~Orr\`u. Revisiting keyed-verification anonymous credentials. Cryptology ePrint Archive, Paper 2024/1552, 2024.
+
+\bibitem{wabisabi} M.~Ficsor, Y.~Kogman, L.~Ontivero and I.~A.~Seres. WabiSabi: centrally coordinated CoinJoins with variable amounts. Cryptology ePrint Archive, Paper 2021/206, 2021.
 
 \bibitem{qian26} R.~Qian, Y.~Cheng, M.~Chen, Y.~Zhang and Z.~Guo. Silent payments, formally: security, scanning costs, and blind collaborative payments. Cryptology ePrint Archive, Paper 2026/2037, 2026.
 
@@ -462,101 +454,79 @@ Lichen's design for an amount chosen after the setup~\cite{delving} binds it oth
 \section{The PoK for a sealed note}
 \label{app:seal}
 
-A grant (Section~\ref{sec:pay}) carries, for each output $j$, a proof $\pi_j$ that the sealed note $\tilde C_j$ is the hub's evaluation of $B_j$ under $k_{d_j}$, offset by $t$ times $U_j$, where $k_{d_j}$ and $t$ are the discrete logarithms of $K_{d_j}$ and $T$. This appendix gives the protocol and proves the two properties that the paper relies on: a proof that verifies shows a true statement, and a proof reveals nothing about $k_{d_j}$ or $t$, even once $t$ is published.
+A grant (Section~\ref{sec:pay}) carries, for each output $j$, a proof $\pi_j$ that the sealed issuance $\tilde V_j$ is the hub's issuance of $C_j$ under its key, offset by $t$ times $U_j$. This appendix gives the protocol and proves the two properties that the paper relies on: a proof that verifies shows a true statement, and a proof reveals nothing about $x_0$, $u_j$ or $t$, even once $t$ is published.
 
-We fix one output of a grant and write $K,k,B,U,\tilde C$ for $K_{d_j},k_{d_j},B_j,U_j,\tilde C_j$. The relation is
+We fix one output of a grant and write $U,u,C,\tilde V$ for $U_j,u_j,C_j,\tilde V_j$, and $C''=C+X_r$. The relation is
 \[
-\mathcal{R}_{\mathsf{seal}} = \Big\{ \big( (K,\, T,\, B,\, U,\, \tilde C),\ (k,\, t) \big) \ :\ K = kG \ \wedge\ T = tG \ \wedge\ \tilde C = kB + tU \Big\},
+\mathcal{R}_{\mathsf{seal}} = \big\{ \big( (X_0, U, T, C'', \tilde V),\, (x_0, u, t) \big) : X_0 = x_0H \wedge U = uG \wedge T = tG \wedge \tilde V = x_0U + uC'' + tU \big\}.
 \]
 
-\paragraph{The interactive protocol.} The prover $\mathcal{P}$ holds $\phi=(K,T,B,U,\tilde C)$ and the witness $(k,t)$, the verifier $\mathcal{V}$ holds $\phi$.
+\paragraph{The interactive protocol.} The prover $\mathcal{P}$ holds $\phi=(X_0,U,T,C'',\tilde V)$ and the witness $(x_0,u,t)$, the verifier $\mathcal{V}$ holds $\phi$.
 \begin{enumerate}[leftmargin=1.8em, itemsep=0pt]
-\item $\mathcal{P}$ draws $\rho_k,\rho_t$ uniformly and independently from $\mathbb{Z}_n$, where $n$ is the prime order of $G$, and sends
-$R_K=\rho_kG$, $R_T=\rho_tG$ and $R_C=\rho_kB+\rho_tU$.
+\item $\mathcal{P}$ draws $\rho_0,\rho_u,\rho_t$ uniformly and independently from $\mathbb{Z}_n$, where $n$ is the prime order of $G$, and sends
+$R_0=\rho_0H$, $R_U=\rho_uG$, $R_T=\rho_tG$ and $R_V=\rho_0U+\rho_uC''+\rho_tU$.
 \item $\mathcal{V}$ sends a uniform challenge $c\in\mathbb{Z}_n$.
-\item $\mathcal{P}$ sends $s_k=\rho_k+ck$ and $s_t=\rho_t+ct$, computed mod $n$.
+\item $\mathcal{P}$ sends $s_0=\rho_0+cx_0$, $s_u=\rho_u+cu$ and $s_t=\rho_t+ct$, computed mod $n$.
 \end{enumerate}
 $\mathcal{V}$ accepts if and only if
 \begin{equation}
-s_kG = R_K + cK,\qquad s_tG = R_T + cT,\qquad s_kB + s_tU = R_C + c\tilde C. \tag{$\ast$}
+s_0H = R_0 + cX_0,\quad s_uG = R_U + cU,\quad s_tG = R_T + cT,\quad s_0U + s_uC'' + s_tU = R_V + c\tilde V. \tag{$\ast$}
 \end{equation}
 This is the standard protocol for a conjunction of linear relations among discrete logarithms~\cite{camenischstadler}.
 
 \paragraph{The proof $\pi_j$.} The hub makes the protocol non-interactive by the Fiat-Shamir transform~\cite{fiatshamir}, with a challenge that hashes the whole statement:
 \[
-c = \Ht{seal}(\phi,\, R_K,\, R_T,\, R_C,\, \mathsf{ctx}),\qquad \pi_j = (c,\, s_k,\, s_t)
+c = \Ht{seal}(\phi,\, R_0,\, R_U,\, R_T,\, R_V,\, \mathsf{ctx}),\qquad \pi_j = (c,\, s_0,\, s_u,\, s_t)
 \]
-where $\mathsf{ctx}$ is the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). A proof is three scalars. To verify it, one recomputes $R_K=s_kG-cK$, $R_T=s_tG-cT$ and $R_C=s_kB+s_tU-c\tilde C$, and accepts if and only if $c$ equals $\Ht{seal}(\phi,R_K,R_T,R_C,\mathsf{ctx})$.
+where $\mathsf{ctx}$ is $\id(S)$ and $j$. A proof is four scalars. To verify it, one recomputes the commitments from~($\ast$), and accepts if and only if $c$ equals $\Ht{seal}(\phi,R_0,R_U,R_T,R_V,\mathsf{ctx})$.
 
-The hub draws $\rho_k$ and $\rho_t$ afresh and independently for each proof: two proofs with the same commitments and different challenges give away $(k,t)$ by Lemma~\ref{lem:ss} below.
+The hub draws its nonces afresh and independently for each proof: two proofs with the same commitments and different challenges give away the witness by Lemma~\ref{lem:ss} below.
 
 \lem{lem:complete}{Completeness} An honest prover is always accepted.
 
-\emph{Proof.} $s_kG=\rho_kG+ckG=R_K+cK$, likewise $s_tG=R_T+cT$, and
-$s_kB+s_tU=\rho_kB+\rho_tU+c(kB+tU)=R_C+c\tilde C$. \hfill$\square$
+\emph{Proof.} Each equation of~($\ast$) is linear in the witness: for instance $s_0U+s_uC''+s_tU=\rho_0U+\rho_uC''+\rho_tU+c(x_0U+uC''+tU)=R_V+c\tilde V$, and the other three likewise. \hfill$\square$
 
-\lem{lem:ss}{Special soundness} From two accepting transcripts $(R_K,R_T,R_C,c,s_k,s_t)$ and $(R_K,R_T,R_C,c',s_k',s_t')$ for the same statement, with the same commitments and $c\ne c'$, one computes a witness for the statement in polynomial time.
-\emph{Proof.} Subtracting the equations~($\ast$) of the two transcripts gives
-\[
-(s_k-s_k')G=(c-c')K,\qquad (s_t-s_t')G=(c-c')T,\qquad (s_k-s_k')B+(s_t-s_t')U=(c-c')\tilde C.
-\]
-Since the group order is prime and $c\ne c'$, $c-c'$ is invertible mod $n$. Then $k^*=(s_k-s_k')/(c-c')$ and $t^*=(s_t-s_t')/(c-c')$ satisfy $K=k^*G$, $T=t^*G$ and $\tilde C=k^*B+t^*U$, so $(k^*,t^*)$ is a witness. \hfill$\square$
+\lem{lem:ss}{Special soundness} From two accepting transcripts $(R,c,s)$ and $(R,c',s')$ for the same statement, with the same commitments $R=(R_0,R_U,R_T,R_V)$ and $c\ne c'$, one computes a witness for the statement in polynomial time.
 
-\lem{lem:ks}{Knowledge soundness} This is the standard rewinding argument. Let $\mathcal{A}$ be a prover that makes at most $q_H$ queries to $\Ht{seal}$ and outputs a statement $\phi$ with a proof that verifies for it with probability $\varepsilon$. An extractor that runs $\mathcal{A}$ twice, rewinding it once, outputs $\phi$ with a witness with probability at least $\varepsilon\big(\varepsilon/(q_H+1)-1/n\big)$.
+\emph{Proof.} Since the group order is prime and $c\ne c'$, $c-c'$ is invertible mod $n$. Subtracting the equations~($\ast$) of the two transcripts shows that $x_0^*=(s_0-s_0')/(c-c')$, $u^*=(s_u-s_u')/(c-c')$ and $t^*=(s_t-s_t')/(c-c')$ satisfy $X_0=x_0^*H$, $U=u^*G$, $T=t^*G$ and $\tilde V=x_0^*U+u^*C''+t^*U$. \hfill$\square$
 
-\emph{Proof.} We modify $\mathcal{A}$ so that, before it outputs, it queries $\Ht{seal}$ on the input that verifying its proof evaluates, if it has not already done so. It then makes at most $q_H+1$ queries, and whenever it succeeds, its challenge is the answer to one of them, the $i$-th say. The extractor runs $\mathcal{A}$ with a random tape $\omega$ and oracle answers $c_1,\dots,c_{q_H+1}$. It then runs $\mathcal{A}$ again with the same $\omega$ and $c_1,\dots,c_{i-1}$ but fresh answers $c_i',\dots,c_{q_H+1}'$. By the general forking lemma~\cite{bellareneven,pointchevalstern}, with probability at least $\varepsilon(\varepsilon/(q_H+1)-1/n)$ both runs succeed with the same index $i$ and $c_i\ne c_i'$. The two runs are identical up to the $i$-th query, so they make that query on the same input $(\phi,R_K,R_T,R_C,\mathsf{ctx})$. The two proofs are therefore accepting transcripts for the same statement, with the same commitments and the different challenges $c_i$ and $c_i'$. Lemma~\ref{lem:ss} extracts a witness. \hfill$\square$
+\lem{lem:ks}{Knowledge soundness} Let $\mathcal{A}$ be a prover that makes at most $q_H$ queries to $\Ht{seal}$ and outputs a statement $\phi$ with a proof that verifies for it with probability $\varepsilon$. An extractor that runs $\mathcal{A}$ twice, rewinding it once, outputs $\phi$ with a witness with probability at least $\varepsilon\big(\varepsilon/(q_H+1)-1/n\big)$.
 
-\paragraph{Special honest-verifier zero-knowledge.} The simulator $\mathsf{Sim}(\phi,c)$ is given a statement $\phi$ and a challenge $c$, draws $s_k$ and $s_t$ uniformly, and computes the commitments that make the transcript accept:
-\[
-R_K=s_kG-cK,\qquad R_T=s_tG-cT,\qquad R_C=s_kB+s_tU-c\tilde C.
-\]
+\emph{Proof.} This is the standard rewinding argument. We modify $\mathcal{A}$ so that, before it outputs, it queries $\Ht{seal}$ on the input that verifying its proof evaluates, if it has not already done so; its challenge is then the answer to one of at most $q_H+1$ queries, the $i$-th say. The extractor runs $\mathcal{A}$ again with the same random tape and the same answers before the $i$-th, and fresh answers from it on. By the general forking lemma~\cite{bellareneven,pointchevalstern}, with the probability above both runs succeed with the same index $i$ and different challenges. They make the $i$-th query on the same input, so the two proofs have the same statement and commitments, and Lemma~\ref{lem:ss} extracts a witness. \hfill$\square$
 
-The simulation is perfect. Fix a true statement $\phi$ and a challenge $c$. In a real run, $\rho_k$ and $\rho_t$ are uniform and independent, so $s_k=\rho_k+ck$ and $s_t=\rho_t+ct$ are as well; and since the transcript is accepting, $R_K$, $R_T$ and $R_C$ are determined by $(c,s_k,s_t)$ through $(\ast)$. In a simulated run, $s_k$ and $s_t$ are uniform and independent by construction, and the commitments are determined by the same equations. The two transcripts are therefore identically distributed, and a run with an honest verifier reveals nothing about $(k,t)$ beyond the truth of $\phi$. The same holds for $\pi_j$ in the random oracle model: run $\mathsf{Sim}(\phi,c)$ on a uniform $c$ and program $\Ht{seal}$ to answer $c$ at $(\phi,R_K,R_T,R_C,\mathsf{ctx})$, which fails only if that input was queried before, with probability at most $q_H/n$ since $R_K$ is uniform. The reduction of Appendix~\ref{app:p1} simulates a grant's proofs this way.
+\paragraph{Special honest-verifier zero-knowledge.} The simulator $\mathsf{Sim}(\phi,c)$ draws $s_0,s_u,s_t$ uniformly and computes the commitments that make~($\ast$) hold. In a real run the responses are uniform and independent, since the nonces are, and the commitments are determined by $(c,s)$ through~($\ast$); so the two transcripts are identically distributed, and a run reveals nothing about $(x_0,u,t)$ beyond the truth of $\phi$. The same holds for $\pi_j$ in the random oracle model: run $\mathsf{Sim}(\phi,c)$ on a uniform $c$ and program $\Ht{seal}$ to answer $c$ at that input, which fails only if it was queried before, with probability at most $q_H/n$ since $R_U$ is uniform. The reduction of Appendix~\ref{app:p1} simulates a grant's proofs this way.
 
-\section{Extending the one-more gap-Diffie-Hellman assumption}
+\section{The note key and the seal}
 \label{app:omdh}
 
-The hub has a key $k_d$ for each denomination $d$, with $K_d=k_dG$, and a grant seals outputs of several denominations under one unlock, so we state the problem over the whole keyset. In the one-more Diffie-Hellman problem~\cite{jkk,privacypass} an adversary is given the keys $K_d$, random points $Y_1,Y_2,\ldots$ on demand, which here are the outputs of $\htc$, and an oracle that returns $k_dB$ for any denomination $d$ and point $B$ that it submits. It wins if, for some $d$, after $\ell_d$ queries to that oracle under $d$, it outputs $k_dY_i$ for $\ell_d+1$ distinct points $Y_i$. In the \emph{gap} version it may also ask, for any $d$ and pair $(B,C)$, whether $C=k_dB$. A hub answers that question in practice, since it accepts a note in a spend exactly when $C=k_dY$. Without the oracles below, the keyset problem is the problem for one key: a reduction that guesses the winning denomination and draws the other keys itself loses a factor of the number of denominations.
+The hub's note key is the MAC of~\cite[Fig.~9]{orru}, a variant of the algebraic MAC of~\cite{cmz}. Its unforgeability is that of the credential: an adversary given the public parameters, an issuance oracle, which returns $(U,V',\pi)$ for a commitment of its choice, and a verification oracle, which tells whether a presentation verifies, cannot present a MAC on attributes $(v,m)$ that the issuance oracle was not asked for. The proof of~\cite[Theorem~5.1]{orru} is in the algebraic group model, under the discrete logarithm problem; it also gives the soundness of the presentation and of the linear relations about committed values from which the range and balance proofs are built.
 
-We give the adversary, $\mathcal{A}_{eomgdh}$, two further oracles, one for unlinking and one for grants (hence, extended).
+A grant gives the adversary one more oracle.
 \begin{description}[leftmargin=1.5em, itemsep=2pt]
-\item[Unlinking-prove oracle] With each evaluation $k_dB$, and with each sealed note below, the oracle also returns $(R_1,R_2)=(wG,wB)$ for a fresh nonce $w$. Later, given a scalar $\gamma$, it returns $s=w+\gamma k_d$, once for each nonce, and for the nonce of a sealed note only once its grant is opened, as the hub keeps a grant's nonces until it releases the grant's unlock (Section~\ref{sec:payatom}). This is the hub's side of an unlinking session (Section~\ref{sec:model}), and the adversary may run any number of sessions concurrently.
-\item[Seal-and-open oracle] Given a denomination $d_j$ and a point $B_j$ for each $j\le m$, the oracle draws a fresh $t$ and returns $T=tG$ and, for each $j$, $\tilde C_j=k_{d_j}B_j+tU_j$ with the unlinking commitment $(R_1,R_2)=(w_jG,w_jB_j)$, where $U_j$ is a random oracle's output on an input of $\mathcal{A}_{eomgdh}$'s choice, as $\id(S)$ and $j$ are in a grant. Later, on request, it returns $t$, and the grant is then \emph{opened}.
+\item[Seal-and-open oracle] Given commitments $C_j$ for $j\le m$, the oracle draws a fresh $t$ and returns $T=tG$ and, for each $j$, $(U_j,\tilde V_j)$ with $\tilde V_j=V_j'+tU_j$, where $(U_j,V_j')$ is an issuance of $C_j$. Later, on request, it returns $t$, and the grant is then \emph{opened}.
 \end{description}
+The adversary wins as above, where the commitments of a grant count as asked for only once it is opened.
 
-$\mathcal{A}_{eomgdh}$ wins if, for some $d$, it outputs $k_dY_i$ for $\ell_d+1$ distinct points $Y_i$, where $\ell_d$ counts the plain evaluations under $d$ and the points of denomination $d$ of every opened grant. The points of a grant that is never opened do not count.
+Seal and open is not reduced. A sealed issuance binds the hub to $V_j'$ before the adversary decides whether to have the grant opened, so a reduction to the plain game would have to guess that decision for every grant. Our reason to believe the extension is that, in the generic group model, the term $tU_j$ of a sealed issuance occurs in that issuance only, so without $t$ it does not help to compute $V_j'$. In particular we assume that removing $tU_j$ without $t$ is no easier than computing it from $T$ and $U_j$, a Diffie-Hellman problem: that computing it suffices is plain, that nothing easier does is part of the assumption.
 
-An unlinking session is functionally a Schnorr identification protocol for $K_d$~\cite{bellarepalacio}, blinded as in blind Schnorr signatures~\cite{fps}. It cannot be simulated without $k$. Concurrent sessions of blind Schnorr signatures are open to the attacks of~\cite{ros}, which forge a signature on a new message. For a DLEQ proof, the only meaning asserted is the truth of the statement that the discrete logs are equal. So a second proof is not ``forgery''. However, a second answer under one nonce would reveal $k_d$, which is why each nonce answers once.
-
-Seal and open is not reduced. A sealed note binds the hub to $k_{d_j}B_j$ before the adversary decides whether to have the grant opened, so a reduction to the plain problem would have to guess that decision for every grant. Our reason to believe the extension is that, in the generic group model, the term $tU_j$ of a sealed note occurs in that note only, so without $t$ the note does not help to compute $k_{d_j}B_j$. In particular we assume that removing $tU_j$ without $t$ is no easier than computing it from $T$ and $U_j$, a Diffie-Hellman problem: that computing it suffices is plain, that nothing easier does is part of the assumption.
-
-\subsection{Sketch: proof of one-more-unforgeability for note issuance}
+\subsection{Sketch: no more value is redeemed than issued}
 \label{app:p1}
 
-Suppose an adversary $\mathcal{A}_{omn}$ exists that can redeem one more note of some denomination $d$, $\ell_d+1$, than the number it was issued, $\ell_d$. Then a reduction, acting as its environment and programming its random oracle queries by the normal method, can win the game above, returning $\ell_d+1$ correct values $k_dY_i$ for some set of random $Y_i$ provided by its challenger, by running $\mathcal{A}_{omn}$. Thus we can construct a successful $\mathcal{A}_{eomgdh}$ from a successful $\mathcal{A}_{omn}$.
+The hub has \emph{issued} a note once it has released its issuance: answered a commitment, or released the unlock of a grant that seals it. A funded note counts as issued once the funding transaction of the contract whose terms list it is confirmed, from when a recovery counts it (Section~\ref{sec:model}). A note is \emph{redeemed} when the hub accepts it as an input of a spend, or when a recovery counts it as a valid item.
 
-For the lemmas, fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \emph{issued} a note once it has released its evaluation: returned $kB$ for its blinded point, or released the unlock of a grant that seals it. A funded note counts as issued once the funding transaction of the contract whose terms list it is confirmed, from when a recovery counts it (Section~\ref{sec:model}). A note is \emph{redeemed} when the hub accepts it as an input of a spend, or when a recovery counts it as a valid item.
+\lem{lem:forms}{the proof forms} If an issuance proof verifies for a commitment $C$ that the verifier recomputes from an opening $(v,m,s)$, then $(U,V'-sU)$ is a MAC on $(v,m)$, except with negligible probability.
 
-\lem{lem:forms}{the proof forms} If an issuance proof for $(Y,C)$ verifies, in any of its three forms, then $C=kY$, except with negligible probability.
-\begin{enumerate}[label=(\roman*), leftmargin=2em, itemsep=0pt]
-\item The proof received at issuance is $\DLEQ(G,K;B,C')$, verified with $B=Y+rG$ and $C'=C+rK$, which the verifier recomputes from $(Y,C)$ and $r$.
-\item The unlinked proof is $\DLEQ(G,K;Y,C)$.
-\item The proof of an opened note is $\pi$, verified with $B=Y+rG$, $T=tG$ and $\tilde C=C+rK+tU$.
-\end{enumerate}
-\emph{Proof.} Each is the Fiat-Shamir transform of a special-sound protocol, and its challenge hashes the whole statement, the varying base point included, so a prover cannot choose the statement after the challenge. A false statement then verifies with probability at most $(q_H+1)/n$ for $q_H$ queries to the random oracle, without any computational assumption. In (i), $C'=kB$ gives $C+rK=kY+rkG$, so $C=kY$. In (iii), $\pi$ shows that some $k'$ and $t'$ have $K=k'G$, $T=t'G$ and $\tilde C=k'B+t'U$. Since $K$ and $T$ fix $k'=k$ and $t'=t$, $C+rK+tU=kY+rkG+tU$, so $C=kY$ whatever point $U$ is. \hfill$\square$
+\emph{Proof.} A plain issuance proof shows some $(x_0',u')$ with $X_0=x_0'H$, $U=u'G$ and $V'=x_0'U+u'(C+X_r)$, and an opened seal the same with $\tilde V-tU$ for $V'$ (Appendix~\ref{app:seal}). Each is the Fiat-Shamir transform of a special-sound protocol whose challenge hashes the whole statement, so a false statement verifies with probability at most $(q_H+1)/n$, without any computational assumption. Since $X_0$ and $U$ fix $x_0'=x_0$ and $u'=u$, $V'-sU=x_0U+u(vX_v+mX_m+X_r)=(x_0+x_r+vx_v+mx_m)U$. \hfill$\square$
 
-\lem{lem:funded}{funded notes} Each entry $B$ of a funded list opens to at most one identifier. Openings $B=\htc(x)+rG=\htc(x')+r'G$ with $\htc(x)\neq\htc(x')$ give the discrete logarithm between two outputs of $\htc$, which is hard (A1). \hfill$\square$
+\lem{lem:funded}{funded notes} A coalition opens each commitment of a funded list to at most one $(v,m)$, as a second opening gives a discrete logarithm relation among $G$, $X_v$ and $X_m$. \hfill$\square$
 
-\paragraph{Argument.} Suppose that a coalition redeems $\ell_d+1$ distinct notes of some denomination $d$ while the hub has issued $\ell_d$ of it. A reduction runs the hub for the coalition with its signing key and with the oracles of Appendix~\ref{app:omdh} in place of its note keys:
+\paragraph{Argument.} Suppose that a coalition redeems more value than the hub has issued to it. A reduction runs the hub for the coalition with its signing key and with the oracles above in place of its note key:
 \begin{itemize}[leftmargin=1.5em, itemsep=0pt]
-\item an issuance is an evaluation, and its proof is simulated;
-\item the funded notes of a contract are evaluated when its funding transaction confirms, from when they count as issued;
-\item an unlinking session is a Prove session;
-\item a grant is sealed, its proofs simulated, and its unlock is an opening;
-\item the hub's check of a note in a spend is the decision oracle;
-\item the hub's moves in a dispute need its evidence and the chain, not its note keys, so the reduction makes them itself.
+\item an issuance, with a public amount or not, is a query to the issuance oracle, including the funded notes of a contract when its funding transaction confirms;
+\item a grant is sealed, and its unlock is an opening;
+\item the hub's check of a spend's presentations is the verification oracle;
+\item the hub's moves in a dispute need its evidence and the chain, not its note key, so the reduction makes them itself.
 \end{itemize}
-Each redeemed note of denomination $d$ gives the reduction a pair $(Y,kY)$. A note accepted in a spend passed the decision oracle. A settled note counted in a recovery has a verifying issuance proof, so $C=kY$ by Lemma~\ref{lem:forms}. A funded note opens a single entry $B$ with a blinding $r$ (Lemma~\ref{lem:funded}), and the reduction knows $kB$, so $kY=kB-rK$. Distinct notes have distinct identifiers, except for a collision of $\htc$. The reduction therefore outputs $\ell_d+1$ pairs after being charged for $\ell_d$ evaluations under $d$, and wins.
-
+A note redeemed in a spend has a presentation that verifies, and one counted in a recovery a MAC by Lemmas~\ref{lem:forms} and~\ref{lem:funded}. By the soundness of the range and balance proofs, the outputs of a spend are worth at most its inputs less its fee; the range keeps every sum far below $n$, so balances do not wrap around. A note's identity, and so $m$, is redeemed once: the hub refuses it after its spend log records it, a claim and a spend void each other, and what a recovery counts from an uncertified spend is capped by the inputs that the claim shows (Section~\ref{sec:rec}). Value is therefore created only by redeeming some $(v,m)$ more often than it was issued, or never issued, which is a MAC forgery. \hfill$\square$
 
 \end{document}
