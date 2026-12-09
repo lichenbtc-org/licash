@@ -276,7 +276,7 @@ pub struct HubInput {
     /// Under a lean format, the items of her filing the Hub says are invalid
     /// ([`recovery::owed_flagged`]): none, else, unless they are the items
     /// that are not, no proof. Zero under another.
-    pub invalid: u32,
+    pub invalid: u64,
     /// Of a chained contract ([`licash::recovery::chained`]) the proof of the
     /// chain its exit's blocks are in, and the exit's headers are those
     /// after the chain's tip; of another, none and the exit's headers are
@@ -331,7 +331,7 @@ impl HubInput {
                 .map_err(|_| Refusal::Input)?;
         let keys = RequestKeys::read(&mut r).ok_or(Refusal::Input)?;
         let invalid = match Format::of(&base).lean() {
-            true => u32::from_be_bytes(r.take::<4>().map_err(|_| Refusal::Input)?),
+            true => u64::from_be_bytes(r.take::<8>().map_err(|_| Refusal::Input)?),
             false => 0,
         };
         let chain = match recovery::chained(p.graph.id) {
@@ -398,7 +398,7 @@ pub fn flagged(
     keys: &RequestKeys,
     exit: &Exit,
     evidence: &[Evidence],
-) -> Result<u32, Refusal> {
+) -> Result<u64, Refusal> {
     Ok(decide(base, keys, exit, evidence)?.0.invalid)
 }
 
@@ -416,7 +416,7 @@ pub fn flagged_on(
     exit: &Exit,
     evidence: &[Evidence],
     chained: Chained,
-) -> Result<u32, Refusal> {
+) -> Result<u64, Refusal> {
     let decided = decide_with(
         base,
         keys,
@@ -523,7 +523,7 @@ pub fn decide_with(
     keys: &RequestKeys,
     exit: &Exit,
     evidence: &[Evidence],
-    invalid: Option<u32>,
+    invalid: Option<u64>,
     other_e: Option<&[Vec<u8>]>,
     chained: Option<Chained>,
     mark: &mut dyn FnMut(&'static str),
