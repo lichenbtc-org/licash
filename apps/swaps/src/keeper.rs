@@ -1162,13 +1162,9 @@ impl<T: Transport + 'static> Keeper<T> {
     ) -> Result<bitcoin::OutPoint> {
         let wallet = self.provider.wallet();
         let least = holder::least_offer(wallet, hub, &offered.range, blocks).await?;
-        let (denominations, notes) = holder::funding_notes(&least.quote);
         let pricing = holder::Pricing::of(offered);
         let dust = least.quote.graph.dust;
-        let fits = |coin| {
-            let notes = (&denominations[..], notes);
-            holder::fit(&pricing, blocks, coin, dust, notes, 0, inbound)
-        };
+        let fits = |coin| holder::fit(&pricing, blocks, coin, dust, 0, inbound);
         let coins = holder::coins(wallet, &self.wallet_file)?;
         let keep = self.settings.keep_on_chain;
         let most = (inbound > 0).then_some(inbound);

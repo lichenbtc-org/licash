@@ -18,9 +18,9 @@ use licash_store::Kind;
 use rusqlite::Connection;
 
 /// The versions of the components read: the wallet's and the provider's,
-/// those of millisatoshis. Those before counted whole satoshis: read by the
-/// release that wrote them, not misread here.
-const WALLET_VERSION: i64 = 7;
+/// those of value notes. Those before are of notes in denominations: read
+/// by the release that wrote them, not misread here.
+const WALLET_VERSION: i64 = 8;
 const PROVIDER_VERSION: i64 = 3;
 
 /// Why a swap ended without paying, beside a reason recorded.
@@ -98,10 +98,12 @@ impl Hub {
 struct Note {
     hub: i64,
     /// In millisatoshis.
-    denom: i64,
+    amount: i64,
     added_at: i64,
     left_at: Option<i64>,
-    unlinked: bool,
+    /// Its hub knows its amount, being its issuer in public: until the
+    /// wallet refreshes it.
+    known: bool,
 }
 
 /// A notice the provider recorded for its operator.
@@ -155,7 +157,7 @@ fn read(data: &Path) -> Result<Records> {
                 path.display()
             ),
             Some(v) => bail!(
-                "{} holds the {component} of version {v}, of whole satoshis: read it with the release that wrote it",
+                "{} holds the {component} of version {v}, of an earlier layout: read it with the release that wrote it",
                 path.display()
             ),
             None if component == "provider" => {
@@ -254,8 +256,8 @@ fn read_hubs(c: &Connection) -> Result<Vec<Hub>> {
 /// spending it was made, as the wallet's balance counts it.
 fn read_notes(c: &Connection) -> Result<Vec<Note>> {
     let mut stmt = c.prepare(
-        "SELECT k.hub, n.denom, n.added_at, coalesce(s.created_at, l.created_at, n.gone_at),
-            n.unlinked = 1
+        "SELECT k.hub, n.amount, n.added_at, coalesce(s.created_at, l.created_at, n.gone_at),
+            n.known_to_hub = 1
          FROM notes n JOIN keysets k ON k.id = n.keyset
          LEFT JOIN sends s ON s.id = n.spent_by AND n.spent_kind = 'send'
          LEFT JOIN locks l ON l.id = n.spent_by AND n.spent_kind = 'lock'
@@ -264,10 +266,10 @@ fn read_notes(c: &Connection) -> Result<Vec<Note>> {
     let rows = stmt.query_map([], |r| {
         Ok(Note {
             hub: r.get(0)?,
-            denom: r.get(1)?,
+            amount: r.get(1)?,
             added_at: r.get(2)?,
             left_at: r.get(3)?,
-            unlinked: r.get(4)?,
+            known: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -335,9 +337,9 @@ fn levels(r: &Records) -> Vec<Series> {
             continue;
         };
         let label = short(&hub.url);
-        stock.add(note.added_at, &label, note.denom);
+        stock.add(note.added_at, &label, note.amount);
         if let Some(at) = note.left_at {
-            stock.add(at, &label, -note.denom);
+            stock.add(at, &label, -note.amount);
         }
     }
     vec![stock]

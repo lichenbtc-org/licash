@@ -126,7 +126,8 @@ fn info(height: Option<u32>) -> String {
     let fixture = include_str!("../../../../crates/licash-wallet/tests/fixtures/info.json");
     let mut info: serde_json::Value = serde_json::from_str(fixture).unwrap();
     // No fee to lock: what is free is what is held less what is reserved.
-    info["fees"]["lock"] = serde_json::json!({ "base_msat": 0, "ppm": 0 });
+    info["fees"]["lock"] = serde_json::json!({ "base_msat": 0 });
+    info["fees"]["output_msat"] = serde_json::json!(0);
     info["locks"] = match height {
         Some(height) => serde_json::json!({
             "checkpoint": "00", "height": height, "window": 1000, "reaction": 6,
@@ -178,28 +179,28 @@ fn provider(dir: &Path) -> (Connection, Connection) {
     (swaps, wallet)
 }
 
-/// A note of `denom` at hub `hub`, the only one of it there, spent by
-/// `spent_by` or gone at `gone`.
+/// A note of `amount` sat at hub `hub`, the only one of it there, spent by
+/// `spent_by` or gone at `gone`, its hub knowing its amount if `known`.
 fn note(
     wallet: &Connection,
     hub: u8,
-    denom: i64,
+    amount: i64,
     added: i64,
     spent_by: Option<[u8; 32]>,
     gone: Option<i64>,
-    unlinked: i64,
+    known: i64,
 ) {
     wallet
         .execute(
-            "INSERT INTO notes (y, keyset, denom, note, proposal, ephemeral, branch, position,
-                spent_by, spent_kind, unlinked, gone_at, added_at)
-             VALUES (?1, ?2, ?3, X'00', X'00', X'00', 0, 0, ?4, ?8, ?5, ?6, ?7)",
+            "INSERT INTO notes (id, keyset, amount, blinding, issuance, proposal, ephemeral,
+                branch, position, spent_by, spent_kind, known_to_hub, gone_at, added_at)
+             VALUES (?1, ?2, ?3, zeroblob(32), X'00', X'00', X'00', 0, 0, ?4, ?8, ?5, ?6, ?7)",
             params![
-                format!("{hub} {denom}").into_bytes(),
+                [format!("{hub} {amount}").into_bytes(), vec![0; 64]].concat()[..64].to_vec(),
                 vec![hub; 32],
-                denom * 1_000,
+                amount * 1_000,
                 spent_by.map(|s| s.to_vec()),
-                unlinked,
+                known,
                 gone,
                 added,
                 spent_by.map(|_| "send")
@@ -254,7 +255,7 @@ fn swap(
 fn the_dashboard_reads_swaps_fees_losses_and_notes_from_the_records() {
     let dir = tempfile::tempdir().unwrap();
     let (swaps, wallet) = provider(dir.path());
-    // At a.test: 1024 held, unlinked; 512 spent by a send two days ago;
+    // At a.test: 1024 held, its amount hidden from the hub; 512 spent by a send two days ago;
     // 256 gone, spent by a copy of the wallet. At b.test: 64 held.
     let send = [9; 32];
     wallet
@@ -264,10 +265,10 @@ fn the_dashboard_reads_swaps_fees_losses_and_notes_from_the_records() {
             params![send.to_vec(), NOW - 2 * DAY],
         )
         .unwrap();
-    note(&wallet, 1, 1024, NOW - 5 * DAY, None, None, 1);
-    note(&wallet, 1, 512, NOW - 5 * DAY, Some(send), None, 0);
-    note(&wallet, 1, 256, NOW - 4 * DAY, None, Some(NOW - 3 * DAY), 0);
-    note(&wallet, 2, 64, NOW - DAY, None, None, 0);
+    note(&wallet, 1, 1024, NOW - 5 * DAY, None, None, 0);
+    note(&wallet, 1, 512, NOW - 5 * DAY, Some(send), None, 1);
+    note(&wallet, 1, 256, NOW - 4 * DAY, None, Some(NOW - 3 * DAY), 1);
+    note(&wallet, 2, 64, NOW - DAY, None, None, 1);
     let (a, b, chain) = ("http://a.test", "http://b.test/", "bitcoin:regtest");
     let lost = Some("the client's lock was not claimed: expired");
     let refused = Some("its hub refused the lock: too big");
@@ -401,8 +402,11 @@ fn the_dashboard_reads_swaps_fees_losses_and_notes_from_the_records() {
     assert_eq!(now_card(&report, "Reserved").0, Some(50));
     assert_eq!(now_card(&report, "Free").0, Some(1024 - 50 + 64));
     assert_eq!(
-        now_card(&report, "Unlinked"),
-        (Some(1), "50% of the 2 notes held".into())
+        now_card(&report, "Known to hubs"),
+        (
+            Some(1),
+            "50% of the 2 notes held: refreshed to hide their amounts".into()
+        )
     );
     assert_eq!(
         now_card(&report, "On chain"),
@@ -625,7 +629,7 @@ fn a_wallet_file_of_none_or_of_newer_components_is_not_read() {
 }
 
 #[test]
-fn a_wallet_file_of_whole_satoshis_is_not_read() {
+fn a_wallet_file_of_an_earlier_layout_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     drop(provider(dir.path()));
     let conn = Connection::open(dir.path().join("wallet.sqlite")).unwrap();
@@ -639,7 +643,7 @@ fn a_wallet_file_of_whole_satoshis_is_not_read() {
         )
         .unwrap();
         let err = read(dir.path()).err().unwrap().to_string();
-        let says = format!("holds the {component} of version {older}, of whole satoshis");
+        let says = format!("holds the {component} of version {older}, of an earlier layout");
         assert!(err.contains(&says), "{err}");
     }
 }
