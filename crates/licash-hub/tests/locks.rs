@@ -524,7 +524,7 @@ fn funded(
 ) -> (
     Ephemeral,
     Vec<Derivation>,
-    Vec<(FundedOutput, licash::value::PublicProof)>,
+    Vec<(FundedOutput, u64, licash::value::PublicProof)>,
 ) {
     let e = Ephemeral::random();
     let ctx = own_lock_context(hash);
@@ -538,6 +538,7 @@ fn funded(
         .map(|(i, d)| {
             (
                 FundedOutput::from_opening(keyset, d.opening()).unwrap(),
+                d.masked_amount(),
                 public_prove(keyset.value(), &ctx, i as u32, d.opening()),
             )
         })
@@ -561,6 +562,14 @@ fn a_deposit_issues_its_public_amount_notes_at_the_lock_of_its_hash() {
     assert!(lock.own);
     let id = lock.proposal.id();
     assert_eq!(hub.live_own_locks().unwrap().len(), 1);
+    // Its outputs carry the masked amounts their builder gave, so that its
+    // payee finds them as it finds any output.
+    let found = owner(2)
+        .scan_key()
+        .receive(&keyset, &lock.proposal)
+        .unwrap();
+    let amounts: Vec<_> = found.iter().map(|r| r.derivation.amount()).collect();
+    assert_eq!(amounts, [sats(5), sats(2)]);
     // The same request, the same lock; another one under its hash, none.
     assert_eq!(
         hub.lock_own(keyset.id(), e.public(), outputs.clone(), t.clone())
@@ -644,7 +653,7 @@ fn a_public_amount_that_is_not_proven_is_not_issued() {
         assert!(invalid(hub.lock_own(
             keyset.id(),
             e.public(),
-            vec![(huge, outputs[0].1)],
+            vec![(huge, outputs[0].1, outputs[0].2)],
             t.clone()
         )));
     }

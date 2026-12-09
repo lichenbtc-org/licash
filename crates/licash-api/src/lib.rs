@@ -1071,29 +1071,36 @@ pub enum PayState {
 /// An output of a lock the hub makes of its own notes, as its payee
 /// derived it: its commitment and its public amount, with the proof that
 /// the commitment opens to that amount ([`licash::value::public_prove`]),
-/// as the hub issues it ([`licash::value::public_verify`]).
+/// as the hub issues it ([`licash::value::public_verify`]), and the amount
+/// masked for the payee as any output of a proposal carries it
+/// ([`licash::note::mask_amount`]), so that the payee finds the note as it
+/// finds any other. The hub does not check the mask: a wrong one only
+/// keeps the payee from finding its note.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockOutput {
     #[serde(rename = "amount_msat")]
     pub amount: Msat,
     pub commitment: Hex,
     pub proof: Hex,
+    pub masked: u64,
 }
 
 impl LockOutput {
-    pub fn new(output: &FundedOutput, proof: &PublicProof) -> Self {
+    pub fn new(output: &FundedOutput, masked: u64, proof: &PublicProof) -> Self {
         Self {
             amount: output.amount(),
             commitment: Hex(output.commitment().0.to_vec()),
             proof: Hex(proof.to_bytes()),
+            masked,
         }
     }
 
-    /// The funded output and its proof, unverified.
-    pub fn decode(&self) -> Result<(FundedOutput, PublicProof), Problem> {
+    /// The funded output, its masked amount and its proof, unverified.
+    pub fn decode(&self) -> Result<(FundedOutput, u64, PublicProof), Problem> {
         let commitment = Point(self.commitment.array("commitment")?);
         Ok((
             FundedOutput::new(commitment, self.amount)?,
+            self.masked,
             PublicProof::from_bytes(&self.proof.0)?,
         ))
     }
@@ -1174,12 +1181,12 @@ impl Receive {
     pub fn new(
         keyset: &[u8; 32],
         ephemeral: &Point,
-        outputs: &[(FundedOutput, PublicProof)],
+        outputs: &[(FundedOutput, u64, PublicProof)],
         hash: &[u8; 32],
     ) -> Self {
         let outputs = outputs
             .iter()
-            .map(|(output, proof)| LockOutput::new(output, proof))
+            .map(|(output, masked, proof)| LockOutput::new(output, *masked, proof))
             .collect();
         Self {
             keyset: Hex(keyset.to_vec()),
@@ -1247,10 +1254,10 @@ impl Receive {
         }
     }
 
-    /// The outputs to lock with their proofs, decoded and unverified: at
-    /// most [`licash::spend::MAX_INPUTS`], since the hub locks a note of its
+    /// The outputs to lock with their masked amounts and proofs, decoded and
+    /// unverified: at most [`licash::spend::MAX_INPUTS`], since the hub locks a note of its
     /// own to each, all of them inputs of one lock.
-    pub fn outputs(&self) -> Result<Vec<(FundedOutput, PublicProof)>, Problem> {
+    pub fn outputs(&self) -> Result<Vec<(FundedOutput, u64, PublicProof)>, Problem> {
         if self.outputs.len() > licash::spend::MAX_INPUTS {
             return Err(Problem::invalid(format!(
                 "more than {} outputs to lock",

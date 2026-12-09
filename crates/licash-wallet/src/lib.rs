@@ -3045,43 +3045,16 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The outputs of `proposal`, in both branches, that pay this wallet
-    /// an amount: as its scan key recognizes them
-    /// ([`licash::address::ScanKey::receive`]), or, of a lock of its hub's
-    /// own notes, whose outputs mask no amount, derived at the `public`
-    /// amounts the request that locked them named, by position, and kept
-    /// if their commitment is the output's.
+    /// an amount, as its scan key recognizes them
+    /// ([`licash::address::ScanKey::receive`]).
     fn received(
         &self,
         keyset: &Keyset,
         proposal: &Proposal,
-        public: Option<&[Msat]>,
         owner: Option<u32>,
     ) -> Result<Vec<licash::address::Received>, Error> {
         let keys = self.owner_keys(owner)?;
-        let scan = keys.scan_key();
-        let mut received = match public {
-            None => scan.receive(keyset, proposal)?,
-            Some(amounts) => {
-                let mut received = Vec::new();
-                for (position, output) in proposal.outputs().iter().enumerate() {
-                    let Some(amount) = amounts.get(position) else {
-                        continue;
-                    };
-                    let derivation =
-                        scan.derive(&proposal.ephemeral(), *amount, Branch::Pay, position);
-                    if let Ok(derivation) = derivation {
-                        if derivation.commitment(keyset) == output.commitment() {
-                            received.push(licash::address::Received {
-                                branch: Branch::Pay,
-                                position: position as u32,
-                                derivation,
-                            });
-                        }
-                    }
-                }
-                received
-            }
-        };
+        let mut received = keys.scan_key().receive(keyset, proposal)?;
         received.retain(|r| !r.derivation.amount().is_zero());
         Ok(received)
     }
@@ -3117,7 +3090,7 @@ impl<T: Transport> Wallet<T> {
         signed: &SignedProposal,
         unlock: &Unlock,
     ) -> Result<Vec<(licash::address::Received, Note)>, Error> {
-        self.received(keyset, signed.proposal(), None, None)?
+        self.received(keyset, signed.proposal(), None)?
             .into_iter()
             .map(|r| {
                 let note = signed.open_granted_output(

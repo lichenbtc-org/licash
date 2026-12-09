@@ -16,7 +16,7 @@ use std::sync::{
 use bitcoin::hashes::Hash;
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{swaps, Problem, Receiving};
-use licash_api::{swaps::ReceiveRequest, Code, Fee, Hex, ReceiveState};
+use licash_api::{swaps::ReceiveRequest, Code, Fee, Hex, ReceiveState, SpendFee};
 use licash_lightning::{fake::Fake, HeldState};
 use licash_swaps::{
     Config, DonationTerms, Notice, Provider, ReceiptState, ReceiveTerms, RECEIVE_BLOCKS,
@@ -27,9 +27,8 @@ use lightning_invoice::Bolt11Invoice;
 use net::{one_time_address, Fault, Link, Net};
 
 const A: &str = "http://a.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 const TERMS: ReceiveTerms = ReceiveTerms {
     fee: Fee {
@@ -71,9 +70,11 @@ impl Eco {
         )
         .unwrap();
         wallet.add_hub(A).await.unwrap();
-        wallet
-            .receive(&net.pay(A, &wallet.address(), HELD))
-            .unwrap();
+        // In notes: a lock leaves its change pending until it is settled,
+        // and receipts are locked one after another.
+        for _ in 0..HELD / 50 {
+            wallet.receive(&net.pay(A, &wallet.address(), 50)).unwrap();
+        }
         let node = Arc::new(Fake::new());
         let provider = Provider::create(wallet, Config::default())
             .unwrap()

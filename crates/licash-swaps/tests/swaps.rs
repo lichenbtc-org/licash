@@ -15,10 +15,12 @@ use std::{
     time::Duration,
 };
 
-use licash::spend::{lock_hash, ChainProfile, ProposalId};
+use licash::claim::Branch;
+use licash::spend::{lock_hash, ChainProfile, FundedOutput, ProposalId};
+use licash::value::{own_lock_context, public_prove};
 use licash_api::{
     swaps::{self, Request},
-    Code, Fee, Hex, Problem,
+    Code, Fee, Hex, Problem, SpendFee,
 };
 use licash_swaps::{Config, Issuer, Notice, Provider, Stage};
 use licash_wallet::{Error, Response, SwapLimits, SwapState, Transport, Wallet};
@@ -27,9 +29,8 @@ use net::{one_time_address, Fault, Link, Net};
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 const CONFIG: Config = Config {
     fee: Fee {
@@ -145,7 +146,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 3), ("wallet".to_owned(), 7)]
+        [("provider".to_owned(), 3), ("wallet".to_owned(), 8)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
@@ -396,9 +397,13 @@ impl Eco {
                 Provider::create_issuing(wallet, config, issuer).unwrap()
             }
             None => {
-                wallet
-                    .receive(&net.pay(B, &wallet.address(), stock))
-                    .unwrap();
+                // In ten notes: a lock leaves its change pending until it
+                // is settled.
+                for _ in 0..10 {
+                    wallet
+                        .receive(&net.pay(B, &wallet.address(), stock / 10))
+                        .unwrap();
+                }
                 Provider::create(wallet, config).unwrap()
             }
         };
@@ -415,7 +420,10 @@ impl Eco {
         for hub in [A, B] {
             client.add_hub(hub).await.unwrap();
         }
-        client.receive(&net.pay(A, &client.address(), 100)).unwrap();
+        // In notes: a lock leaves its change pending until it is settled.
+        for _ in 0..20 {
+            client.receive(&net.pay(A, &client.address(), 5)).unwrap();
+        }
         Self {
             net,
             desk,
@@ -1753,9 +1761,17 @@ impl Eco {
         let address = licash::address::Address::from_bytes(&address).unwrap();
         let hub = self.net.hub(B);
         let keyset = hub.info().keysets.remove(0);
-        let pay =
-            licash_wallet::pay_outputs(&keyset, &ephemeral, &address, Msat::from_msat(amount))
-                .unwrap();
+        let derivation = ephemeral
+            .derive(&address, Msat::from_msat(amount), Branch::Pay, 0)
+            .unwrap();
+        let output = FundedOutput::from_opening(&keyset, derivation.opening()).unwrap();
+        let proof = public_prove(
+            keyset.value(),
+            &own_lock_context(&hash),
+            0,
+            derivation.opening(),
+        );
+        let pay = vec![(output, derivation.masked_amount(), proof)];
         let checkpoint = hub.checkpoint().unwrap();
         let terms = TimedTerms::new(
             checkpoint.profile(),

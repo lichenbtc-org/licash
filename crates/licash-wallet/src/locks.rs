@@ -20,7 +20,7 @@ use licash::{
     spend::{lock_hash, Proposal, ProposalId, TimedLock, TimedTerms},
     value::Issued as Issuance,
 };
-use licash_api::{Code, Deposit, Info, Issued, Locked, Receive, Refund, Settle, Settled};
+use licash_api::{Code, Info, Issued, Locked, Refund, Settle, Settled};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
@@ -62,12 +62,6 @@ enum Reveal {
     /// otherwise should they never come: as late as the hub pays, and
     /// never owed ([`Wallet::claim_issued`]).
     Issued,
-}
-
-/// What a receipt asked in public of a hub, whose lock of its own notes
-/// masks no amount: the amounts of its outputs, by position.
-struct Public {
-    amounts: Vec<Msat>,
 }
 
 /// A lock made, and where it stands.
@@ -584,7 +578,7 @@ impl<T: Transport> Wallet<T> {
         };
         let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
         let proposal = signed.proposal();
-        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None, None)?;
+        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None)?;
         let ephemeral = proposal.ephemeral();
         let settled = match branch {
             Branch::Pay => "pay",
@@ -655,8 +649,7 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The wallet's notes of `branch` of `proposal`, opened from the hub's
-    /// `issued` for that branch, each verified in the lock's context. Of
-    /// notes asked in public (`public`), by the amounts they were asked at.
+    /// `issued` for that branch, each verified in the lock's context.
     fn opened_branch(
         &self,
         url: &str,
@@ -664,11 +657,9 @@ impl<T: Transport> Wallet<T> {
         proposal: &Proposal,
         branch: Branch,
         issued: &[Issuance],
-        public: Option<&Public>,
         owner: Option<u32>,
     ) -> Result<Vec<(licash::address::Received, Note)>, Error> {
-        let amounts = public.map(|p| p.amounts.as_slice());
-        self.received(keyset, proposal, amounts, owner)?
+        self.received(keyset, proposal, owner)?
             .into_iter()
             .filter(|r| r.branch == branch)
             .map(|r| {
@@ -684,34 +675,21 @@ impl<T: Transport> Wallet<T> {
             .collect()
     }
 
-    /// What the receipt or deposit this wallet asked, whose lock is `lock`,
-    /// asked in public: the amounts of its outputs. None if `lock` is no
-    /// such lock's, or a payer's of its own (a swap provider's, which
-    /// masks them).
-    fn public_request(&self, lock: &ProposalId) -> Result<Option<Public>, Error> {
-        let bodies: Vec<(bool, String)> = self.store.read(|c| {
-            let mut found = Vec::new();
-            for (deposit, table) in [(false, "invoices"), (true, "deposits")] {
-                let sql = format!("SELECT body FROM {table} WHERE lock = ?1");
-                let body: Option<String> = c
-                    .query_row(&sql, [lock.as_bytes()], |r| r.get(0))
-                    .optional()?;
-                found.extend(body.map(|body| (deposit, body)));
+    /// Whether the receipt or deposit this wallet asked has `lock` as its
+    /// lock, of the hub's own notes: their amounts are public to the hub.
+    fn asked_in_public(&self, lock: &ProposalId) -> Result<bool, Error> {
+        self.store.read(|c| {
+            for table in ["invoices", "deposits"] {
+                let sql = format!("SELECT 1 FROM {table} WHERE lock = ?1");
+                if c.query_row(&sql, [lock.as_bytes()], |_| Ok(()))
+                    .optional()?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
             }
-            Ok(found)
-        })?;
-        let Some((deposit, body)) = bodies.into_iter().next() else {
-            return Ok(None);
-        };
-        let receive = match deposit {
-            true => serde_json::from_str::<Deposit>(&body)
-                .ok()
-                .map(|d| d.receive),
-            false => serde_json::from_str::<Receive>(&body).ok(),
-        };
-        Ok(receive.map(|receive| Public {
-            amounts: receive.outputs.iter().map(|o| o.amount).collect(),
-        }))
+            Ok(false)
+        })
     }
 
     /// The lock `id` at the hub at `url`, as its hub holds it: what its
@@ -733,7 +711,7 @@ impl<T: Transport> Wallet<T> {
         let id = payment_id(id)?;
         let (_, info, keyset, view) = self.lock_view(&url, &id).await?;
         let proposal = &view.proposal;
-        let received = self.received(&keyset, proposal, None, owner)?;
+        let received = self.received(&keyset, proposal, owner)?;
         let amount = (received.iter().filter(|r| r.branch == Branch::Pay))
             .map(|r| r.derivation.amount())
             .try_fold(Msat::ZERO, Msat::checked_add)
@@ -878,9 +856,7 @@ impl<T: Transport> Wallet<T> {
         if lock_hash(preimage) != *terms.hash() {
             return Err(Error::Invalid("not the preimage of the lock's hash".into()));
         }
-        let public = self.public_request(&id)?;
-        let amounts = public.as_ref().map(|p| p.amounts.as_slice());
-        let ours = self.received(keyset, proposal, amounts, owner)?;
+        let ours = self.received(keyset, proposal, owner)?;
         if !ours.iter().any(|r| r.branch == Branch::Pay) {
             return Err(Error::PaysNothing);
         }
@@ -950,25 +926,16 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if let Some(signatures) = (view.signatures.as_ref()).filter(|_| reveal != Reveal::Issued) {
-            self.owe(
-                hub, keyset, &view, signatures, preimage, anchor, owner, amounts,
-            )?;
+            self.owe(hub, keyset, &view, signatures, preimage, anchor, owner)?;
         }
         let issued: Issued = self
             .post(&url, licash_api::SETTLE, &Settle::new(&id, preimage))
             .await?;
         let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
-        let ours = self.opened_branch(
-            &url,
-            keyset,
-            proposal,
-            Branch::Pay,
-            &issued,
-            public.as_ref(),
-            owner,
-        )?;
+        let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued, owner)?;
         // Asked in public, its hub knows what the notes are worth.
-        self.keep(keyset, url, proposal, &ours, None, owner, public.is_some())
+        let public = self.asked_in_public(&id)?;
+        self.keep(keyset, url, proposal, &ours, None, owner, public)
     }
 
     /// Whether a contract of the wallet's claims the lock of `terms` at the
@@ -1049,21 +1016,15 @@ impl<T: Transport> Wallet<T> {
         preimage: &[u8; 32],
         anchor: Option<licash::chain::Checkpoint>,
         owner: Option<u32>,
-        amounts: Option<&[Msat]>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
         let terms = proposal.lock().expect("a lock").terms();
         let signatures: Vec<u8> = signatures.iter().flat_map(|s| s.0).collect();
-        let amounts: Option<Vec<u8>> = amounts.map(|amounts| {
-            (amounts.iter())
-                .flat_map(|a| a.msat().to_be_bytes())
-                .collect()
-        });
         self.store.write(|t| {
             t.execute(
                 "INSERT INTO owed_locks (id, hub, keyset, proposal, certificate, signatures,
-                    preimage, expiry_height, depth, anchor, created_at, amounts)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    preimage, expiry_height, depth, anchor, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT DO NOTHING",
                 rusqlite::params![
                     proposal.id().as_bytes(),
@@ -1077,7 +1038,6 @@ impl<T: Transport> Wallet<T> {
                     terms.depth(),
                     anchor.map(|a| a.to_bytes()),
                     crate::now(),
-                    amounts,
                 ],
             )?;
             crate::receive_owners::record_lock(t, proposal.id().as_bytes(), owner)?;

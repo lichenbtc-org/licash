@@ -18,7 +18,7 @@ use bitcoin::{
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{
     swaps::{self, ChainRequest},
-    Code, Fee, Problem,
+    Code, Fee, Problem, SpendFee,
 };
 use licash_hub::Timing;
 use licash_onchain::deposit::Htlc;
@@ -28,9 +28,8 @@ use net::{Link, Net, View, TIMING};
 
 const A: &str = "http://a.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 /// Locks of up to 141 blocks, room for a payout's coin to time out first.
 const TIMED: Timing = Timing {
@@ -1187,7 +1186,10 @@ async fn a_payout_is_declined_beyond_the_providers_terms() {
     );
     assert!(eco.pool.waiting().is_empty());
     assert!(eco.provider().records(10).unwrap().is_empty());
-    // A notes swap of a payout's lock is another swap.
+    // A notes swap of a payout's lock is another swap. The client's note
+    // went to the lock above, its change pending: another note pays it.
+    let more = eco.net.pay(A, &eco.client.address(), HELD);
+    eco.client.receive(&more).unwrap();
     let payout = eco.pay_out(1_000).await;
     let lock = payout.lock.unwrap();
     let id = licash::spend::ProposalId::from_bytes(hex::decode(&lock).unwrap().try_into().unwrap());

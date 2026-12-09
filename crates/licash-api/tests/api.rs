@@ -1244,12 +1244,12 @@ fn a_memo_is_its_words_one_space_apart_short_and_printable() {
 /// amount and the proof that its commitment opens to it, under `FUNDED_CTX`.
 const FUNDED_CTX: [u8; 32] = [5; 32];
 
-fn funded(f: &Fixture) -> Vec<(FundedOutput, PublicProof)> {
+fn funded(f: &Fixture) -> Vec<(FundedOutput, u64, PublicProof)> {
     (f.outputs.iter().enumerate())
         .map(|(i, d)| {
             let output = FundedOutput::from_opening(&f.keyset, d.opening()).unwrap();
             let proof = public_prove(f.keyset.value(), &FUNDED_CTX, i as u32, d.opening());
-            (output, proof)
+            (output, d.masked_amount(), proof)
         })
         .collect()
 }
@@ -1270,12 +1270,13 @@ fn a_receipts_outputs_name_their_amounts_with_the_proof_they_open_to_them() {
     assert_eq!(first["amount_msat"], 3_900);
     let mut fields: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
     fields.sort();
-    assert_eq!(fields, ["amount_msat", "commitment", "proof"]);
+    assert_eq!(fields, ["amount_msat", "commitment", "masked", "proof"]);
     assert!(!wire.to_string().contains("denomination"));
     let decoded = receive.outputs().unwrap();
     assert_eq!(decoded.len(), 2);
-    for (i, ((output, proof), (made, _))) in decoded.iter().zip(&outputs).enumerate() {
-        assert_eq!(output, made);
+    for (i, ((output, masked, proof), (made, mask, _))) in decoded.iter().zip(&outputs).enumerate()
+    {
+        assert_eq!((output, masked), (made, mask));
         // What the hub checks before it issues the output in public.
         public_verify(
             f.keyset.value(),

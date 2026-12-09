@@ -423,23 +423,25 @@ impl Hub {
     /// public, and proven so under [`own_lock_context`] at its position
     /// (`value::public_prove`). The refund branch returns to the hub, which
     /// issues nothing on it, and neither branch pays a fee. The outputs
-    /// carry no mask of their amounts (they are public): their payee knows
-    /// them. The notes are backed by what the caller holds for the hash,
-    /// such as an accepted HTLC, which it must keep until the lock is
-    /// settled or refunded. One own lock per hash, ever: the same request
+    /// carry `pay`'s masked amounts, as the payee made them
+    /// ([`licash::note::mask_amount`]), so that it finds its notes as it
+    /// finds any: the hub does not check them, and a wrong mask only keeps
+    /// the payee that built the output from finding its note. The notes are
+    /// backed by what the caller holds for the hash, such as an accepted
+    /// HTLC, which it must keep until the lock is settled or refunded. One own lock per hash, ever: the same request
     /// gets it again, settled or not, so that no retry backs a second
     /// payment with what the caller holds.
     pub fn lock_own(
         &self,
         keyset: &[u8; 32],
         ephemeral: Point,
-        pay: Vec<(FundedOutput, PublicProof)>,
+        pay: Vec<(FundedOutput, u64, PublicProof)>,
         terms: TimedTerms,
     ) -> Result<Lock, Error> {
         let (_, keyset) = self.keys(keyset)?;
         let context = own_lock_context(terms.hash());
         let mut outputs = Vec::new();
-        for (position, (output, proof)) in pay.iter().enumerate() {
+        for (position, (output, masked, proof)) in pay.iter().enumerate() {
             let amount = output.amount();
             if amount.is_zero() || amount.msat() >> RANGE_BITS != 0 {
                 return Err(Error::Invalid(licash::Error::Protocol(
@@ -456,7 +458,7 @@ impl Hub {
                 &output.commitment(),
                 proof,
             )?;
-            outputs.push((Output::new(output.commitment(), 0)?, amount));
+            outputs.push((Output::new(output.commitment(), *masked)?, amount));
         }
         let keyset = *keyset.id();
         self.lock_own_with(&keyset, ephemeral, outputs, terms, |_, _, _| Ok(()))

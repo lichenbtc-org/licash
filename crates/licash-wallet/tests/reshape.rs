@@ -263,6 +263,7 @@ async fn the_notes_of_a_lock_asked_in_public_are_known_to_the_hub_until_refreshe
             let output = FundedOutput::from_opening(&keyset, d.opening()).unwrap();
             (
                 output,
+                d.masked_amount(),
                 public_prove(keyset.value(), &context, i as u32, d.opening()),
             )
         })
