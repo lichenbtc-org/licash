@@ -933,8 +933,9 @@ impl<T: Transport> Wallet<T> {
             .await?;
         let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
         let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued, owner)?;
-        // Asked in public, its hub knows what the notes are worth.
-        let public = self.asked_in_public(&id)?;
+        // Asked in public, or issued by its hub at the amounts of a
+        // contract's terms, it knows what the notes are worth.
+        let public = reveal == Reveal::Issued || self.asked_in_public(&id)?;
         self.keep(keyset, url, proposal, &ours, None, owner, public)
     }
 

@@ -186,6 +186,10 @@ async fn a_contracts_funded_notes_issue_once_and_her_wallet_takes_them() {
     );
     let balance = net.wallet.balance().unwrap();
     assert_eq!(balance[0].available, licash::Msat::sats(3_000));
+    // Issued at public amounts, the hub knows them: her wallet refreshes
+    // them to unlink them.
+    let notes = net.wallet.notes().unwrap();
+    assert!(!notes.is_empty() && notes.iter().all(|n| n.known_to_hub));
 }
 
 #[tokio::test]
