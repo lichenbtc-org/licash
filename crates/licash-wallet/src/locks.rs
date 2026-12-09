@@ -265,7 +265,7 @@ impl<T: Transport> Wallet<T> {
         pays: Pays<'_>,
     ) -> Result<Lock, Error> {
         let prepared = self
-            .prepare_lock((url, hub, info), payee, amount, hash, expiry, pays)
+            .prepare_lock((url, hub, info), payee, amount, hash, expiry, pays, None)
             .await?;
         self.store.write(|tx| prepared.record(tx))?;
         self.send_lock(url, &prepared).await
@@ -283,7 +283,13 @@ impl<T: Transport> Wallet<T> {
         self.advance_lock(&id, Some(prepared.height)).await
     }
 
-    /// Prepare locally, without recording or admitting the lock.
+    /// Prepare locally, without recording or admitting the lock. A split
+    /// before it (see below) is the one spend this makes, and only within
+    /// `most`, if any: what the hub may charge in all for the lock and the
+    /// split. Past it the lock is made without a split, its change in it,
+    /// and its fee is what its caller then compares with its ceiling: a lock
+    /// refused for its fee has paid nothing.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn prepare_lock(
         &self,
         (url, hub, info): (&str, i64, &Info),
@@ -292,6 +298,7 @@ impl<T: Transport> Wallet<T> {
         hash: [u8; 32],
         expiry: Option<u32>,
         pays: Pays<'_>,
+        most: Option<Msat>,
     ) -> Result<PreparedLock, Error> {
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
@@ -341,8 +348,9 @@ impl<T: Transport> Wallet<T> {
         // spends one note of the amount and its fee exactly, which the
         // wallet makes with a payment to itself (a split, whose change is
         // free at once) when it holds none, and when the change it would
-        // freeze is worth more than the split costs. A change that is not
-        // rides in the lock, as one note of its pay branch. The hub settles
+        // freeze is worth more than the split costs, and the split's fee
+        // fits `most` with the lock's. A change that is not rides in the
+        // lock, as one note of its pay branch. The hub settles
         // a lock that pays it alone whenever it learns the preimage: none
         // of its outputs is the wallet's change, so for it the note is
         // always exact. The split is a spend like any, recorded and
@@ -359,8 +367,11 @@ impl<T: Transport> Wallet<T> {
                     true => None,
                     false => Some(self.select(hub, amount, 1, &fees.locking())?),
                 };
+                let split_fee = fees.spending().due(2);
+                let unaffordable =
+                    most.is_some_and(|most| fees.locking().due(1).saturating_add(split_fee) > most);
                 match selected {
-                    Some((keyset, selected)) if selected.change() <= fees.spending().due(2) => {
+                    Some((keyset, selected)) if selected.change() <= split_fee || unaffordable => {
                         (keyset, selected)
                     }
                     _ => {
@@ -438,6 +449,27 @@ impl<T: Transport> Wallet<T> {
             },
             inputs,
             height: locks.height,
+        })
+    }
+
+    /// What a lock of `amount` costs in the hub's fees at `hub`: its own,
+    /// and the fee of the split before it if the notes held would need
+    /// one (`prepare_lock`).
+    pub(crate) fn lock_cost(
+        &self,
+        hub: i64,
+        fees: &licash_api::Fees,
+        amount: Msat,
+    ) -> Result<(Msat, Msat), Error> {
+        let want = amount.saturating_add(fees.locking().due(1));
+        if self.exact(hub, want)?.is_some() {
+            return Ok((fees.locking().due(1), Msat::ZERO));
+        }
+        let (_, selected) = self.select(hub, amount, 1, &fees.locking())?;
+        let split = fees.spending().due(2);
+        Ok(match selected.change() > split {
+            true => (fees.locking().due(1), split),
+            false => (selected.fee, Msat::ZERO),
         })
     }
 

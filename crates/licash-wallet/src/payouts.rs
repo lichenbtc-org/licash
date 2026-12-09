@@ -555,6 +555,7 @@ impl<T: Transport> Wallet<T> {
                 hash,
                 Some(quote.expiry),
                 Pays::Nothing,
+                Some(quote.max_fee.saturating_sub(quote.signed_costs(Msat::ZERO))),
             )
             .await
         {

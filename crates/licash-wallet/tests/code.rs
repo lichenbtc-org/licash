@@ -568,10 +568,11 @@ async fn a_payer_knows_what_a_hub_charges_and_how_much_more_it_needs_there() {
     bob.add_hub(HUB).await.unwrap();
     bob.add_hub(HUB2).await.unwrap();
     bob.receive(&net.pay(HUB, &bob.address(), 50)).unwrap();
-    // Paying 40 spends the note of 50, its fee 1; a lock of 40 as much.
+    // Paying 40 spends the note of 50, its fee 1; a lock of 40 as much, and
+    // the split of the 9 of change first, its fee 1 more.
     assert_eq!(bob.lacks(HUB, Msat::sats(40)).unwrap(), Msat::sats(0));
     assert_eq!(bob.send_fee(HUB, Msat::sats(40)).unwrap(), Msat::sats(1));
-    assert_eq!(bob.lock_fee(HUB, Msat::sats(40)).unwrap(), Msat::sats(1));
+    assert_eq!(bob.lock_fee(HUB, Msat::sats(40)).unwrap(), Msat::sats(2));
     // Paying 50 needs its fee more: 1.
     assert_eq!(bob.lacks(HUB, Msat::sats(50)).unwrap(), Msat::sats(1));
     let short = bob.send_fee(HUB, Msat::sats(50));
