@@ -22,6 +22,10 @@ use licash_transport::Http;
 use licash_wallet::{Transport as _, Wallet};
 use lichen_btc::regtest::Regtest;
 
+/// Notes minted as the hub's issuer, to fund a wallet with.
+#[path = "mint/mod.rs"]
+mod mint;
+
 /// Many holders at once ([`load`]).
 #[path = "contracts/load.rs"]
 mod load;
@@ -127,7 +131,7 @@ async fn serve(
 ) -> Result<(String, Source, Arc<Hub>, Arc<Openings>)> {
     std::fs::create_dir_all(dir)?;
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
-    Hub::init(&seed, &db, NOTE_POW)?;
+    Hub::init(&seed, &db)?;
     let hub = Arc::new(Hub::open(&seed, &db, Policy::default())?);
     let url = format!(
         "{}/wallet/harness?cookie={}",
@@ -388,7 +392,7 @@ async fn a_hub_learns_what_its_contracts_wallet_holds() -> Result<()> {
     let rt = Regtest::start_standard()?;
     let dir = tempfile::tempdir()?;
     let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-    Hub::init(&seed, &db, NOTE_POW)?;
+    Hub::init(&seed, &db)?;
     let hub = Hub::open(&seed, &db, Policy::default())?;
     let url = format!(
         "{}/wallet/harness?cookie={}",
@@ -962,10 +966,6 @@ async fn a_wallet_opens_a_contract_of_terms_it_chose_on_a_small_coin() -> Result
     Ok(())
 }
 
-/// The largest note of the hubs [`pay`] pays from: 2^16 sat, half the
-/// least contract size and some.
-const NOTE_POW: u32 = 16;
-
 /// `amount` in sat, of whole satoshis as these tests pay and claim.
 fn sat(amount: Msat) -> u64 {
     assert!(amount.is_whole_sat(), "{amount}");
@@ -973,7 +973,7 @@ fn sat(amount: Msat) -> u64 {
 }
 
 /// A payment of `amount` sat to `to` at `hub`, of seed file `seed`, its
-/// fee paid, from notes its keys made for someone outside any wallet.
+/// fee paid, from a note its keys made for someone outside any wallet.
 fn pay(
     hub: &Hub,
     seed: &Path,
@@ -981,91 +981,7 @@ fn pay(
     to: &licash::address::Address,
     amount: u64,
 ) -> Result<licash_api::Payment> {
-    pay_at(hub, seed, url, to, amount, NOTE_POW)
-}
-
-/// [`pay`] at a hub of notes up to 2^`pow` sat.
-fn pay_at(
-    hub: &Hub,
-    seed: &Path,
-    url: &str,
-    to: &licash::address::Address,
-    amount: u64,
-    pow: u32,
-) -> Result<licash_api::Payment> {
-    use licash::address::{Ephemeral, OwnerKeys};
-    use licash::authorization::{Authorization, SignedProposal};
-    use licash::claim::Branch;
-    use licash::note::{Evidence, IssuerKeys, Note};
-    use licash::spend::{Output, Proposal};
-    use licash::unlink::Nonce;
-
-    let text = std::fs::read_to_string(seed)?;
-    let mut bytes = [0; 32];
-    hex::decode_to_slice(text.trim(), &mut bytes)?;
-    let keys = IssuerKeys::from_seed(&bytes, 0, pow)?;
-    let keyset = keys.keyset()?;
-    // Largest first: of the keyset's denominations, the fewest notes.
-    let split = |mut amount: Msat| {
-        let mut denoms = Vec::new();
-        for d in keyset.denominations().rev() {
-            while amount >= d {
-                denoms.push(d);
-                amount = amount.saturating_sub(d);
-            }
-        }
-        denoms
-    };
-    let amount = Msat::sats(amount);
-    let info = hub.info();
-    let made = split(amount).len();
-    let total = amount + info.policy.fees().spending().due(amount, made);
-    let payer = OwnerKeys::from_seed(&[0xfa; 32])?;
-    let mut inputs = Vec::new();
-    for denom in split(total) {
-        let d = Ephemeral::random().derive(&payer.address(), denom, Branch::Pay, 0)?;
-        let output = Output::from_derivation(&d)?;
-        let proof = keys.prove_blinded(denom, output.blinded())?;
-        let note = Note::from_parts(
-            &keyset,
-            *keyset.id(),
-            d.message().clone(),
-            proof.open_point(&keyset, &d)?,
-            Evidence::Linked {
-                dleq: proof.dleq(),
-                blinding: *d.blinding(),
-                commit: Nonce::new(&keyset, &output)?.commit()?,
-            },
-        )?;
-        inputs.push((note, d));
-    }
-    let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
-    let ephemeral = Ephemeral::random();
-    let to_hub = split(total.saturating_sub(amount))
-        .into_iter()
-        .map(|d| (d, &info.address));
-    let outputs = split(amount)
-        .into_iter()
-        .map(|d| (d, to))
-        .chain(to_hub)
-        .enumerate()
-        .map(|(i, (d, to))| Output::from_derivation(&ephemeral.derive(to, d, Branch::Pay, i)?))
-        .collect::<Result<Vec<_>, _>>()?;
-    let proposal = Proposal::new(&keyset, &notes, ephemeral.public(), outputs, None)?;
-    let grant = hub.offer(&proposal, &notes)?;
-    let owners = inputs
-        .iter()
-        .map(|(_, d)| d.ownership().owner_secret(payer.spend_secret()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let signed = SignedProposal::sign(
-        &keyset,
-        proposal,
-        &notes,
-        Authorization::Granted(Box::new(grant)),
-        &owners,
-    )?;
-    let unlock = hub.release(&signed, &notes)?;
-    Ok(licash_api::Payment::new(url, &signed, &notes, &unlock))
+    Ok(mint::pay(hub, seed, url, to, Msat::sats(amount)))
 }
 
 /// A holder forces her contract closed on a silent hub and takes her notes'
@@ -1990,11 +1906,11 @@ async fn a_hub_lets_an_honest_claim_time_out_to_its_holder() -> Result<()> {
     ensure!(done.received.is_some_and(|r| r > 3_000), "{done:?}");
     // The notes she was paid for on Bitcoin are spent at the hub: no
     // spend takes them.
-    let claimed: Vec<licash::crypto::Point> =
+    let claimed: Vec<licash::note::Message> =
         rusqlite::Connection::open(mine.join("wallet.sqlite"))?
-            .prepare("SELECT y FROM notes WHERE spent_by IS NOT NULL")?
-            .query_map([], |r| r.get::<_, [u8; 33]>(0))?
-            .map(|y| Ok(licash::crypto::Point(y?)))
+            .prepare("SELECT id FROM notes WHERE spent_by IS NOT NULL")?
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .map(|id| Ok(licash::note::Message::from_bytes(&id?)?))
             .collect::<Result<_>>()?;
     ensure!(!claimed.is_empty(), "no claimed note");
     ensure!(
@@ -2324,9 +2240,7 @@ async fn a_holder_closes_her_contract_on_her_notes_and_its_fold_pays_them_to_her
 
     // The hub retired her notes before it signed.
     let claimed = wallet.claimed_notes(&id, &keyset)?;
-    let ys = (claimed.iter())
-        .map(|c| c.note.message().identifier())
-        .collect::<Result<Vec<_>, _>>()?;
+    let ys: Vec<_> = (claimed.iter()).map(|c| c.note.message().clone()).collect();
     ensure!(n.hub.spent(&ys)? == vec![true; 2]);
 
     rt.mine(1)?;
@@ -2800,7 +2714,7 @@ async fn hub_answering_following(
 ) -> Result<(String, Source, Arc<Hub>, Arc<Openings>)> {
     std::fs::create_dir_all(dir)?;
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
-    Hub::init(&seed, &db, NOTE_POW)?;
+    Hub::init(&seed, &db)?;
     let hub = Arc::new(Hub::open(&seed, &db, Policy::default())?);
     let url = format!(
         "{}/wallet/harness?cookie={}",
@@ -3284,8 +3198,9 @@ fn never_issued(filing: &licash::recovery::Filing, at: usize, mut bytes: Vec<u8>
         .map(|(i, _)| i)
         .collect();
     assert_eq!(found.len(), 1, "a note's bytes, once in its filing");
-    // C, the kind of its proof, then the proof: the last byte of that.
-    bytes[found[0] + 33 + 1 + 63] ^= 1;
+    // Its context, its index, then its issuance: the last byte of that is
+    // of its proof.
+    bytes[found[0] + note.len() - 1] ^= 1;
     bytes
 }
 
@@ -3514,18 +3429,19 @@ async fn a_hub_meets_a_stale_claim_of_a_note_never_issued_with_the_spend_it_rele
         forging = Some(Forging::of(Box::new(move |filing, bytes| {
             // The note paid away, as the hub's ledger holds its spend:
             // another is the one never issued. The spend may take more of
-            // her notes than the claim's, her unlinked funded notes to
-            // shape its change: only the claim's count.
+            // her notes than the claim's, as when it pays her change: only
+            // the claim's count.
             let claimed: Vec<_> = (filing.witness().notes.iter())
-                .map(|n| n.message().identifier().unwrap())
+                .map(|n| n.message().clone())
                 .collect();
             let held = ledger.evidence(filing.publication().claim()).unwrap();
             let spent: Vec<_> = (held.iter())
                 .flat_map(|e| match e {
-                    licash::recovery::Evidence::Spend { notes, .. } => notes.clone(),
+                    licash::recovery::Evidence::Spend { signed, .. } => {
+                        signed.proposal().inputs().to_vec()
+                    }
                     _ => Vec::new(),
                 })
-                .map(|n| n.message().identifier().unwrap())
                 .filter(|id| claimed.contains(id))
                 .collect();
             assert_eq!(spent.len(), 1);
@@ -3989,26 +3905,29 @@ async fn a_hub_retires_the_input_of_a_lock_whose_refund_is_claimed_without_its_h
     .await?;
     drop(forging);
     let note = input.lock().unwrap().clone().context("nothing filed")?;
-    let y = note.message().identifier()?;
+    let y = note.message().to_bytes();
+    let message = note.message().clone();
     // Retired, by the lock and no hold key's word, and spent by nothing.
-    ensure!(hub.spent(&[y])? == [true]);
+    ensure!(hub.spent(&[message])? == [true]);
     let db = rusqlite::Connection::open(dir.path().join("hub").join("hub.sqlite"))?;
-    let rows = |sql: &str| -> Result<i64> { Ok(db.query_row(sql, [&y.0], |r| r.get(0))?) };
+    let rows = |sql: &str| -> Result<i64> { Ok(db.query_row(sql, [&y[..]], |r| r.get(0))?) };
     ensure!(rows("SELECT count(*) FROM shown_inputs WHERE y = ?1")? == 1);
     ensure!(rows("SELECT count(*) FROM claimed WHERE y = ?1")? == 0);
     ensure!(rows("SELECT count(*) FROM spent WHERE y = ?1")? == 0);
     // Against a claim of it in any other contract: the lock, which voids
     // it to whoever checks.
-    let keyset = (hub.info().keysets.into_iter())
-        .find(|k| k.id() == note.keyset_id())
-        .context("no keyset of the note's")?;
+    let keyset = hub.info().keysets[0].clone();
     let context = licash::claim::Context {
         base: [9; 32],
         deposit: [8; 36],
         cap: 131_071,
     };
     let parts = licash::claim::Parts {
-        items: vec![licash::claim::Item::Settled(note.message().clone())],
+        items: vec![licash::claim::Item::Settled {
+            message: note.message().clone(),
+            amount: note.amount(),
+            blinding: *note.blinding(),
+        }],
         sources: vec![],
         activations: vec![],
         authorizations: vec![note.message().clone()],
@@ -7346,8 +7265,7 @@ async fn her_contracts_at_a_hub_each_claim_their_share_of_her_notes() -> Result<
     Ok(())
 }
 
-/// A hub service opening contracts as [`hub_serving`], of notes up to
-/// 2^30 sat, taking deposits of up to 2 M sat for 1000 sat each, scanning
+/// A hub service opening contracts as [`hub_serving`], taking deposits of up to 2 M sat for 1000 sat each, scanning
 /// `rt` once [`followed`]: its URL, chain, it, its deposits and contracts.
 async fn hub_taking_deposits(
     rt: &Regtest,
@@ -7454,18 +7372,8 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     // only.
     let contracts = info.contracts.context("no contracts")?;
     let range = contracts.range;
-    let quote = holder::least_offer(&wallet, &url, &range, 300).await?;
-    let (denominations, notes) = holder::funding_notes(&quote.quote);
-    let fitted = holder::fit(
-        &holder::Pricing::of(&contracts),
-        300,
-        1_000_000,
-        330,
-        (&denominations, notes),
-        0,
-        0,
-    )
-    .context("no contract takes the coin")?;
+    let fitted = holder::fit(&holder::Pricing::of(&contracts), 300, 1_000_000, 330, 0, 0)
+        .context("no contract takes the coin")?;
     let (cap, funded) = (fitted.cap, fitted.funded);
     let price = range.price(cap, 300, funded);
     let ask = Ask {
@@ -7490,7 +7398,16 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     // early while they are owed.
     let id = licash_contracts::hex_id(&opened.id);
     let issuance = format!("{url}{}", licash_contracts::FUNDED.replace("{id}", &id));
-    let ask_hub = || wallet.transport().request(&issuance, Some(vec![]));
+    // Her ask as the hub reads it: her preimage, and a proof it checks only
+    // when it makes the lock, which the asks before that never reach.
+    let asked = licash_contracts::FundedAsk {
+        preimage: licash_contracts::FundedAsk::preimage_of(
+            &wallet.contract_secrets().seed,
+            &opened.id,
+        ),
+        outputs: vec![(0, licash::value::PublicProof::from_bytes(&[1; 96])?)],
+    };
+    let ask_hub = || wallet.transport().request(&issuance, Some(asked.encode()));
     let early = ask_hub().await.map_err(|e| anyhow::anyhow!("{e}"))?;
     ensure!(early.status == 409, "{}", early.status);
     let mut received = false;
@@ -7521,11 +7438,11 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let issued = licash_contracts::FundedIssued::decode(&again.body)?;
     let lock = hub.locked(&licash::spend::ProposalId::from_bytes(issued.lock))?;
     ensure!(lock.settled == Some(licash_hub::Settled::Pay));
-    // Unlinked as they came, as any notes received: issued in the open,
-    // their hub would tell them apart when spent.
+    // Issued in the open, their hub knows their amount until she refreshes
+    // them.
     let made = wallet.operation_notes(&hex::encode(issued.lock))?.made;
     ensure!(
-        !made.is_empty() && (made.iter()).all(|n| n.unlinked == licash_wallet::Unlinking::Unlinked),
+        !made.is_empty() && made.iter().all(|n| n.known_to_hub),
         "{made:?}"
     );
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
@@ -8113,7 +8030,7 @@ async fn a_force_close_claims_a_deposit_its_hub_kept_once_activated_at_depth() -
         ..ask()
     };
     let opened = holder::open(&bob, &chain, &mine.join("wallet.sqlite"), &url, chosen).await?;
-    let payment = pay_at(&hub, &at.join("seed"), &url, &bob.address(), 2_048, 30)?;
+    let payment = pay(&hub, &at.join("seed"), &url, &bob.address(), 2_048)?;
     bob.receive(&payment)?;
     rt.mine(1)?;
     followed(&hub, &source, &deposits).await?;
