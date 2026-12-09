@@ -461,7 +461,8 @@ impl<T: Transport> Provider<T> {
             route,
             (hash, amount, due - amount),
             (&incoming, latest),
-        )?;
+        )
+        .await?;
         // What the provider keeps: its own fee, whatever the peer and the
         // hub ask within the rest.
         let costs = (due - amount).saturating_sub(own.terms.fee.due(amount));
@@ -503,14 +504,14 @@ impl<T: Transport> Provider<T> {
     /// `route`, as a Lightning payment of `amount` and `fee`, the provider's
     /// lock to the peer expiring by `latest`: if the provider may yet take
     /// as many of the lock's hub's notes, and holds no swap under its hash.
-    fn record_chain(
+    async fn record_chain(
         &self,
         own: &Own<'_>,
         route: &Route,
         (hash, amount, fee): ([u8; 32], Msat, Msat),
         (incoming, latest): (&licash_wallet::Incoming, u32),
     ) -> Result<(), Problem> {
-        let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+        let _taking = self.taking.lock().await;
         self.admit(own.from, incoming.amount)?;
         // What it locks to the peer: no more than the invoice and the fees.
         let free = (self.stock().map_err(unavailable)?.into_iter())

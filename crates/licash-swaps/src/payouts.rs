@@ -367,7 +367,9 @@ impl<T: Transport> Provider<T> {
             paid: incoming.amount,
             expiry_from: incoming.expiry,
         };
-        let funding = self.fund(&key, &taken, &htlc, &refund_key, &terms, rate)?;
+        let funding = self
+            .fund(&key, &taken, &htlc, &refund_key, &terms, rate)
+            .await?;
         if let Some(tx) = funding {
             if let Err(e) = chain.broadcast(&tx).await {
                 tracing::warn!(id = %hex::encode(key), "payout's coin not broadcast yet: {e}");
@@ -481,7 +483,7 @@ impl<T: Transport> Provider<T> {
     /// of the wallet's coins at `rate`, if they pay enough: the coin, for
     /// the caller to broadcast, unless the payout failed. Recorded before
     /// the coin is made, which is recorded once made.
-    fn fund(
+    async fn fund(
         &self,
         id: &[u8; 32],
         taken: &Taken<'_>,
@@ -490,7 +492,7 @@ impl<T: Transport> Provider<T> {
         terms: &swaps::Chain,
         rate: FeeRate,
     ) -> Result<Option<Transaction>, Problem> {
-        let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+        let _taking = self.taking.lock().await;
         self.admit(taken.from, taken.paid)?;
         if let Some(limits) = self.payout_limits {
             if self.open_payouts().map_err(unavailable)? >= limits.open {

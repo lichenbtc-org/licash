@@ -12,6 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use std::time::Duration;
 
 use bitcoin::hashes::Hash;
 use licash::spend::{lock_hash, ChainProfile};
@@ -1341,4 +1342,131 @@ async fn an_invoice_stored_before_one_time_owners_is_claimed_under_the_main_owne
     let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
     assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
     assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(100));
+}
+
+/// A hub transport that holds back its next request other than a hub's
+/// info, once armed, until released.
+struct Gate {
+    net: Arc<Net>,
+    armed: Arc<AtomicBool>,
+    entered: Arc<tokio::sync::Notify>,
+    released: Arc<tokio::sync::Semaphore>,
+}
+
+impl Transport for Gate {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let url = url.to_owned();
+        let held = !url.ends_with(licash_api::INFO) && self.armed.swap(false, Ordering::SeqCst);
+        let (net, entered, released) = (
+            self.net.clone(),
+            self.entered.clone(),
+            self.released.clone(),
+        );
+        async move {
+            if held {
+                entered.notify_one();
+                released.acquire().await.unwrap().forget();
+            }
+            net.serve(&url, body)
+        }
+    }
+}
+
+/// The provider's refresh pays its known notes to itself, so that what it
+/// holds is not known while that is in flight: a receipt paid then waits
+/// for it, and is locked, not failed back for want of what is in flight.
+#[tokio::test]
+async fn a_receipt_paid_while_the_provider_refreshes_is_locked_once_it_is_done() {
+    let net = Net::new();
+    net.start(A, FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wallet.sqlite");
+    let gate = Gate {
+        net: net.clone(),
+        armed: Arc::default(),
+        entered: Arc::default(),
+        released: Arc::new(tokio::sync::Semaphore::new(0)),
+    };
+    let (armed, entered, released) = (
+        gate.armed.clone(),
+        gate.entered.clone(),
+        gate.released.clone(),
+    );
+    let wallet =
+        Wallet::create(&path, &[0x50; 32], ChainProfile::Core30DefaultRegtest, gate).unwrap();
+    wallet.add_hub(A).await.unwrap();
+    for _ in 0..HELD / 50 {
+        wallet.receive(&net.pay(A, &wallet.address(), 50)).unwrap();
+    }
+    // As notes their hub issued in public are.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE notes SET known_to_hub = 1", []).unwrap();
+    drop(db);
+    let node = Arc::new(Fake::new());
+    let provider = Provider::create(wallet, Config::default())
+        .unwrap()
+        .take_receives(node.clone(), TERMS)
+        .unwrap();
+    let provider = Arc::new(provider);
+    let payee = Wallet::create(
+        &dir.path().join("payee.sqlite"),
+        &[0xd0; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    payee.add_hub(A).await.unwrap();
+    node.tip(net.view(A).height(), [0; 32]);
+    provider.wallet().add_hub(A).await.unwrap();
+    let hash = lock_hash(&[5; 32]);
+    let request = ReceiveRequest {
+        hub: payee.hubs().unwrap()[0].1.address,
+        address: payee.address(),
+        amount: Msat::sats(100),
+        hash: Hex(hash.to_vec()),
+        memo: None,
+        asks: None,
+        description_hash: None,
+    };
+    provider.receive(&request, None).await.unwrap();
+    node.pay_held(hash, net.view(A).height() + CLTV);
+
+    // The refresh under way, its payment held back at the hub.
+    armed.store(true, Ordering::SeqCst);
+    let stepping = {
+        let provider = provider.clone();
+        tokio::spawn(async move { provider.step().await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    let held = provider.wallet().balance().unwrap();
+    assert!(
+        held.iter().all(|b| b.available < Msat::sats(100)),
+        "{held:?}"
+    );
+    let following = {
+        let provider = provider.clone();
+        tokio::spawn(async move { provider.follow_receives().await })
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), async {
+            while !following.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_err(),
+        "the receipt was taken while the refresh was in flight"
+    );
+    released.add_permits(1);
+    assert!(stepping.await.unwrap().unwrap().is_empty());
+    assert!(following.await.unwrap().unwrap().is_empty());
+    let receipt = provider.receipt(&hash).unwrap().unwrap();
+    assert_eq!(receipt.state, ReceiptState::Locked);
+    assert_eq!(provider.wallet().locks().unwrap().len(), 1);
 }

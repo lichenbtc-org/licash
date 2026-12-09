@@ -433,7 +433,7 @@ impl<T: Transport> Provider<T> {
             expiry_from: incoming.expiry,
             deadline: tip.saturating_add(limit),
         };
-        self.record_invoice(&key, &taken)?;
+        self.record_invoice(&key, &taken).await?;
         tracing::info!(
             id = %hex::encode(key), from, %amount, fee = %taken.fee, limit, "invoice accepted"
         );
@@ -471,8 +471,8 @@ impl<T: Transport> Provider<T> {
 
     /// Record the payment `id` on `taken`, if the provider may yet take as
     /// many of hub `from`'s notes: before its node is asked to pay.
-    fn record_invoice(&self, id: &[u8; 32], taken: &Taken<'_>) -> Result<(), Problem> {
-        let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+    async fn record_invoice(&self, id: &[u8; 32], taken: &Taken<'_>) -> Result<(), Problem> {
+        let _taking = self.taking.lock().await;
         self.admit(taken.from, taken.paid)?;
         let to = format!(
             "lightning:{}",

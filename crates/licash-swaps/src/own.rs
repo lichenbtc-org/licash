@@ -208,7 +208,8 @@ impl<T: Transport> Provider<T> {
             &receipt,
             (hash, own.msat, due - own.msat),
             (&incoming, expiry),
-        )?;
+        )
+        .await?;
         tracing::info!(
             id = %hex::encode(own.key), hash = %hex::encode(hash), from = own.from,
             hub = %receipt.hub, expiry, "own invoice taken in notes"
@@ -378,17 +379,14 @@ impl<T: Transport> Provider<T> {
     /// expiring `expiry` at the receipt's hub: if the receipt is still
     /// open, and the provider may yet take as many of the lock's hub's
     /// notes, and holds the receipt's amount at its hub.
-    fn record_own(
+    async fn record_own(
         &self,
         own: &Own<'_>,
         receipt: &crate::Receipt,
         (hash, amount, fee): ([u8; 32], Msat, Msat),
         (incoming, expiry): (&licash_wallet::Incoming, u32),
     ) -> Result<(), Problem> {
-        let _taking = self
-            .taking
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _taking = self.taking.lock().await;
         self.admit(own.from, incoming.amount)?;
         let free = (self.stock().map_err(unavailable)?.into_iter())
             .find(|s| s.url == receipt.hub)
