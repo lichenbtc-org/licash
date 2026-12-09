@@ -1880,6 +1880,69 @@ fn a_claim_of_notes_of_two_hold_roots_is_owed_them_all() {
     assert_eq!((owed.owed, owed.ineligible), (12, None));
 }
 
+/// A claim of notes a wallet received under its main address and under
+/// one-time owners (each a complete `OwnerKeys` of its own seed, as the
+/// wallet derives them), each authorized by its own hold key, is owed them
+/// all: the statement keeps no one owner per claim.
+#[test]
+fn a_claim_of_notes_of_one_time_owners_and_the_main_owner_is_owed_them_all() {
+    use licash::{address::OwnerKeys, claim::Branch};
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let (chain, _) = activated_chain();
+    let main = OwnerKeys::from_seed(&[71; 32]).unwrap();
+    let one_time = [
+        OwnerKeys::from_seed(&[72; 32]).unwrap(),
+        OwnerKeys::from_seed(&[73; 32]).unwrap(),
+    ];
+    let held = |keys: &OwnerKeys, ephemeral: u64, position: usize| {
+        let d = keys
+            .scan_key()
+            .derive(&point(ephemeral), Msat::sats(4), Branch::Pay, position)
+            .unwrap();
+        let key = (d.message().clone(), d.hold_key(keys.hold_root()).unwrap());
+        (d, key)
+    };
+    let held = [
+        held(&main, 81, 0),
+        held(&one_time[0], 82, 0),
+        held(&one_time[1], 83, 1),
+    ];
+    let ds: Vec<_> = held.iter().map(|(d, _)| d.clone()).collect();
+    let keys: Vec<_> = held.iter().map(|(_, key)| key.clone()).collect();
+    let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
+    let items = ds
+        .iter()
+        .map(|d| Item::Settled(d.message().clone()))
+        .collect();
+    let p = Publication::sign(claim(&o, items, vec![], vec![], &ds, 12), &keys, LIMIT).unwrap();
+    let request = Request {
+        amount: 12,
+        claim_digest: *p.claim().digest(),
+    };
+    let witness = Witness {
+        notes,
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    let bytes = Filing::new(p, witness).unwrap().to_bytes(Format::Legacy);
+    let owed = recovery::owed(&o.base, &request, &bytes, &[], &chain).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (12, None));
+
+    // A one-time note signed with the main owner's hold key is not owed.
+    let wrong = vec![
+        keys[0].clone(),
+        (keys[1].0.clone(), held[0].1 .1),
+        keys[2].clone(),
+    ];
+    let items = ds
+        .iter()
+        .map(|d| Item::Settled(d.message().clone()))
+        .collect();
+    assert!(Publication::sign(claim(&o, items, vec![], vec![], &ds, 12), &wrong, LIMIT).is_err());
+}
+
 #[test]
 fn fabricated_or_malformed_filings_are_owed_nothing() {
     let o = open();
