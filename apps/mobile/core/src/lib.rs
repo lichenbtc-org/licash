@@ -19,6 +19,7 @@ pub mod history;
 pub mod holdings;
 pub mod moves;
 pub mod payouts;
+pub mod sendall;
 pub mod sending;
 pub mod snapshot;
 

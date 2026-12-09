@@ -1422,6 +1422,62 @@ fn a_phone_pays_a_code_as_quoted() {
 }
 
 #[test]
+fn a_phone_pays_all_its_notes_at_a_hub_to_a_code_leaving_under_a_sat() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let held = notes(&alice);
+    let bob = net.wallet("bob", net.height());
+    let hub = bob.hubs().unwrap()[0].url.clone();
+    let open = bob.payment_code(None).unwrap();
+
+    let quote = alice.pay_all_quote(open.qr.clone()).unwrap();
+    assert_eq!((&quote.hub, quote.trusted), (&hub, true));
+    assert_eq!(quote.swap_from, None);
+    // Whole sat, and the fee is what paying that amount costs.
+    assert_eq!(quote.amount_msat % 1_000, 0);
+    let fee = alice
+        .pay_fee(open.qr.clone(), Some(quote.amount_msat))
+        .unwrap();
+    assert_eq!(fee, Some(quote.fee_msat));
+    let left = held - quote.amount_msat - quote.fee_msat;
+    assert!(left < 1_000, "{left} msat left of {held} before paying");
+
+    let paid = alice
+        .pay(open.qr.clone(), Some(quote.amount_msat), None, None)
+        .unwrap();
+    assert_eq!((paid.amount_msat, &paid.hub), (quote.amount_msat, &hub));
+    assert_eq!(notes(&alice), left);
+    // Nothing is left to pay.
+    assert!(alice.pay_all_quote(open.qr.clone()).is_err());
+
+    // A code that asks for an amount has nothing to choose.
+    let asked = bob.payment_code(Some(500_000)).unwrap();
+    assert!(alice.pay_all_quote(asked.qr).is_err());
+    assert!(alice.pay_all_quote("garbage".into()).is_err());
+}
+
+#[test]
+fn paying_all_as_quoted_is_refused_with_nothing_paid_if_the_notes_changed() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let open = bob.payment_code(None).unwrap();
+    let quote = alice.pay_all_quote(open.qr.clone()).unwrap();
+
+    // Spent elsewhere meanwhile: the quoted amount no longer fits.
+    alice
+        .pay(open.qr.clone(), Some(500_000), None, None)
+        .unwrap();
+    let before = notes(&alice);
+    assert!(alice
+        .pay(open.qr, Some(quote.amount_msat), None, None)
+        .is_err());
+    assert_eq!(notes(&alice), before);
+}
+
+#[test]
 fn a_phone_knows_what_paying_a_code_costs_without_the_network_and_pays_no_more() {
     let net = Net::new(true);
     let light = Light::new(&net);

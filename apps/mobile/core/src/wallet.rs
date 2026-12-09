@@ -893,6 +893,31 @@ impl Wallet {
         Ok(quote)
     }
 
+    /// How paying all the notes the wallet holds at one hub the payment
+    /// code `code` names, the one holding the most, goes: the amount is the
+    /// most whole sat they pay with the hub's fee, under a sat left
+    /// behind as change once the fee settles. Never a swap from another
+    /// hub. Refused if the code asks for an amount, or names no hub
+    /// trusted. [`Wallet::pay`] pays it, with `amount_msat` as quoted: held to
+    /// the fee quoted, else refused with nothing paid if the notes or the
+    /// hub's terms changed.
+    pub fn pay_all_quote(&self, code: String) -> Result<PayQuote, LicashError> {
+        let _timed = crate::log::timed("pay_all_quote");
+        let text = code.trim().to_owned();
+        let parsed: PaymentCode = text.parse().map_err(LicashError::invalid)?;
+        let all = crate::sendall::all(&self.wallet, &parsed)?;
+        let plan = licash_nostr::wallet::Plan {
+            hub: all.hub,
+            amount: all.amount,
+            fee: all.fee,
+            swap: None,
+            trusted: true,
+        };
+        let quote = quoted(&plan);
+        *self.planned.lock().unwrap_or_else(PoisonError::into_inner) = Some((text, plan));
+        Ok(quote)
+    }
+
     /// The ways [`Wallet::pay_quote`] chooses from of paying `code`: the
     /// one it picks first, then those through each other swap provider it
     /// could swap with instead. One, through no provider, when the wallet
