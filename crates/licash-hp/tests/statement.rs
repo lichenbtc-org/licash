@@ -574,6 +574,116 @@ fn export_worst_inputs() {
     };
     worst_inputs(&dir, 32, "");
     worst_inputs(&dir, licash::claim::MAX_ITEMS as u32, "-64");
+    most_evidence(&dir);
+}
+
+/// `worst-128.bin` (`LICASH_HP_INPUTS`, docs/sp1.md): the most evidence a
+/// statement reads, [`licash::recovery::MAX_EVIDENCE`]. A claim of the most
+/// items is of half of them settled and half the pending outputs of the
+/// plain sources that spend them; its evidence the sources' own spends, each
+/// cited again and again (a spend that executes a plain source values its
+/// fallback each time it is cited, so none is refused), and another spend of
+/// the last source's note, which voids it and its output.
+fn most_evidence(dir: &str) {
+    let n = licash::claim::MAX_ITEMS as u32 / 2;
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let base = {
+        let mut parts = base_on(keyset.clone(), 53, graph()).parts().clone();
+        parts.cap = parts.cap.max(4 * n);
+        Base::new(parts).unwrap()
+    };
+    let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let ds: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
+    let outs: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 71, i)).collect();
+    let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
+    let (mut sources, mut witnesses, mut pending) = (vec![], vec![], vec![]);
+    let (mut decoys, mut own) = (vec![], vec![]);
+    for i in 0..n as usize {
+        let note = std::slice::from_ref(&notes[i]);
+        let owners = [owner(SPEND, 23, i as u32)];
+        let sign = |to: Output| {
+            let proposal = proposal(&keyset, note, vec![to]);
+            SignedProposal::sign(&keyset, proposal, Authorization::Plain, &owners).unwrap()
+        };
+        let mine = sign(Output::from_derivation(&keyset, &outs[i]).unwrap());
+        let id = mine.proposal().id();
+        sources.push(Source::Plain {
+            id,
+            inputs: vec![ds[i].message().clone()],
+        });
+        pending.push(Item::Pending {
+            message: outs[i].message().clone(),
+            source: id,
+            branch: Branch::Pay,
+            index: 0,
+            amount: outs[i].amount(),
+            blinding: outs[i].blinding(),
+            preimage: None,
+        });
+        witnesses.push(SourceWitness::Signed {
+            signed: mine.clone(),
+            notes: vec![],
+        });
+        let decoy =
+            sign(Output::from_derivation(&keyset, &derive(41, &bob, 4, 29, i as u32)).unwrap());
+        decoys.push(Evidence::Spend {
+            signed: decoy,
+            unlock: None,
+        });
+        own.push(cite(Evidence::Spend {
+            signed: mine,
+            unlock: None,
+        }));
+    }
+    // Sources and their witnesses in the order of their ids.
+    let mut paired: Vec<_> = sources.into_iter().zip(witnesses).collect();
+    paired.sort_by_key(|(source, _)| source.id());
+    let (sources, witnesses): (Vec<_>, Vec<_>) = paired.into_iter().unzip();
+    let signers: Vec<_> = ds.iter().chain(&outs).cloned().collect();
+    let parts = claim::Parts {
+        items: ds.iter().map(settled).chain(pending).collect(),
+        sources,
+        activations: vec![],
+        authorizations: sorted(&signers),
+    };
+    let witness = Witness {
+        notes,
+        sources: witnesses,
+        activations: vec![],
+        funded: vec![],
+    };
+    let f = file(issuer, base, parts, &signers, 4 * n, witness);
+    // The last source's own spend is not cited, but another spend of its
+    // note, which voids it and its output: the claim is owed less than it
+    // asks, which a response may say.
+    own.pop();
+    let mut evidence = vec![decoys.pop().unwrap()];
+    for _ in 0..4 {
+        evidence.extend(own.iter().cloned());
+    }
+    evidence.truncate(licash::recovery::MAX_EVIDENCE);
+    while evidence.len() < licash::recovery::MAX_EVIDENCE {
+        evidence.push(own[0].clone());
+    }
+    assert_eq!(evidence.len(), licash::recovery::MAX_EVIDENCE);
+    let (owed, _) = decide(
+        &f.base,
+        &keys(),
+        &exit(&f.base, f.b, &f.e, &f.bytes, 0),
+        &evidence,
+    )
+    .unwrap();
+    assert_eq!((owed.owed, &owed.ineligible), (4 * (n - 1), &None));
+    let i = input(
+        &f.base,
+        exit(&f.base, f.b, &f.e, &f.bytes, owed.owed),
+        evidence,
+    );
+    let bytes = i.to_bytes();
+    check(&HubInput::from_bytes(&bytes).unwrap()).unwrap();
+    println!("worst-128: {} input bytes", bytes.len());
+    std::fs::write(format!("{dir}/worst-128.bin"), bytes).unwrap();
 }
 
 /// [`export_worst_inputs`] of a claim of `n` settled notes, its inputs
@@ -1158,7 +1268,7 @@ fn a_lean_statement_proves_a_claim_owed_less_by_the_items_the_hub_flags() {
 }
 
 /// A lean format's disclosure carries the secrets used and no padding, the
-/// other formats' all 32 slots: each only its own bytes.
+/// other formats' all their slots: each only its own bytes.
 #[test]
 fn a_lean_disclosure_is_the_secrets_it_uses_and_no_padding() {
     use licash::recovery::Owed;
@@ -1176,7 +1286,7 @@ fn a_lean_disclosure_is_the_secrets_it_uses_and_no_padding() {
         ineligible: None,
     };
     let (padded, lean) = (used.encode(false), used.encode(true));
-    assert_eq!((padded.len(), lean.len()), (1_024, 64));
+    assert_eq!((padded.len(), lean.len()), (licash::disclosure::BYTES, 64));
     assert_eq!(verdict(&owed, 10, Some(&lean), true), Ok(()));
     assert_eq!(verdict(&owed, 10, Some(&padded), false), Ok(()));
     assert_eq!(

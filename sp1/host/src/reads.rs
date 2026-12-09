@@ -189,6 +189,7 @@ mod tests {
             "answered-64",
             "worst-64",
             "worst-alone-64",
+            "worst-128",
             // The rule `SIGNET_DISCLOSE_BY` turns on: the Hub's disclosure
             // counts in the publication window's last block, not after it.
             "disclosed-in-time",
