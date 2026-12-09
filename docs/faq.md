@@ -25,10 +25,8 @@ started must the wallet be online for its deadlines, and the app tells you.
 ### Who pays the Bitcoin fees of a recovery?
 
 Each side pays for its own moves. A recovery the hub does not dispute is
-about 7 kvB in all, and you pay it, partly from the reserve you put in
-the contract (from graph 18 there is none, and your own coins on Bitcoin pay
-it; the hub's `assert` there weighs 3,369 vB, not 7,700, and a challenged one
-17,037 vB, not 20,717). A dispute adds the hub's proof and, only against a false one,
+about 7 kvB in all, and you pay it from your own coins on Bitcoin (from a
+contract's reserve, if it is of graph 17 or before). A dispute adds the hub's proof and, only against a false one,
 your challenge. A close you both sign is a single transaction.
 
 ### Can I hand money over as text, to someone without a wallet yet?
@@ -80,10 +78,9 @@ payments cross between hubs through swap providers.
 Each hub sets its prices: a fee to open, and yearly interest on the part
 of the contract it funds when you protect more than you deposit. The
 wallet shows them before you open, and you can pick another hub. You also
-put in a reserve for the Bitcoin fees of a recovery: it is yours, and
-comes back if you never recover. From graph 18 there is none: you keep coins
-on Bitcoin instead, which pay a forced close, and Licash won't start one
-without them.
+keep coins on Bitcoin for the fees of a forced close: Licash won't start one
+without them. (A contract of graph 17 or before holds a reserve of yours for
+those fees instead, which comes back if you never recover.)
 
 ### How much must a hub lock up?
 

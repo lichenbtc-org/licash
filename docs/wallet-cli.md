@@ -620,7 +620,9 @@ transaction: the wallet asks the hub, which says whether anything spent
 those notes, then signs a claim of them and the hub's fold together
 (MuSig2). The hub retires the notes and signs: the fold pays the wallet the
 claim and its reserve (none from graph 18) on Bitcoin and the rest to the hub, less the fee,
-which the hub pays from its share. A hub that finds a note spent refuses
+which the hub pays from its share. Of a contract with no reserve, a claim
+below the dust limit (330 sat) cannot be paid: the fold leaves it out, and
+those notes stay the wallet's at the hub. A hub that finds a note spent refuses
 it before anything leaves the wallet, which then asks the hub for its
 evidence: the owner-signed spend, or the claim the note's hold key signed
 elsewhere. The wallet checks that itself, drops the notes it proves spent,

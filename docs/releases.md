@@ -41,8 +41,10 @@ the one published (a clock behind) fails, fixed by a later commit.
   is read as it is.
 - **Hubs, standbys, swap providers, observatories:** move `LICASH_TAG` from
   `beta-1` to `main` (or a `sha-<commit>`), hub before standby
-  ([deploy.md](deploy.md#upgrading)). Nothing to migrate or install: the
-  same program (`006df8db…`) and graph (id 17) as beta-1, the same stores.
+  ([deploy.md](deploy.md#upgrading)). Nothing to migrate: the same stores.
+  Install the new program before starting the hub: it quotes the slim
+  generation ([below](#contract-generations)), and contracts opened before
+  keep theirs.
 - **Bridges:** a bridge's store gains a column in place at its first start.
   Its wallets' requests now name the bridge they are for
   (`licash/bridge/request/v2`), which a bridge of beta-1 does not read and
@@ -91,10 +93,9 @@ the chain program that one verifies, the setup its proofs verify under, and
 the transactions Lichen's graph builds for it at the pinned revision. Those
 together are its generation, named as
 `base7-graph17-006df8db`. The slim graph, which hubs quote by default, is
-`base7-graph18-002cc80c` (program `002cc80c`): no reserve of the holder's, no
-default close deposit, and π1 signed with Winternitz, so a forced close is paid
-from her own coins on Bitcoin and weighs less
-([sp1.md](sp1.md#measured)).
+`base7-graph18-002cc80c`: the holder has no reserve, so she pays a forced
+close from her own coins on Bitcoin ([sp1.md](sp1.md#measured)). No build
+since beta-1 opened a graph before 16, and none plays one now.
 
 Every build plays (pays, closes, recovers from, disputes and proves) every
 generation a build since beta-1 opened contracts of while any such contract
