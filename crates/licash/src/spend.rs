@@ -27,7 +27,7 @@ use crate::{
 
 const TAG: &[u8] = b"LICASH-SP\x03";
 /// An output's bytes: its commitment `C`.
-pub const OUTPUT_BYTES: usize = 33;
+pub const OUTPUT_BYTES: usize = 33 + 8;
 
 /// The most inputs a proposal spends. A spend is evidence against a claim
 /// of any of its notes, and a statement reads at most its Base's
@@ -276,11 +276,16 @@ impl TimedTerms {
 }
 
 /// Output intent only: the output's commitment `C = v·Xv + m·Xm + s·G`,
-/// which hides its amount. The commitment must match the recipient's private
-/// derivation when accepting a receipt; structure alone cannot establish it.
+/// which hides its amount from the hub, and the amount masked under the
+/// payer's secret shared with the payee ([`crate::note::mask_amount`]), so
+/// that the payee reads it from the proposal alone. Both are in the body
+/// and so in its id. The commitment must match the recipient's private
+/// derivation when accepting a receipt; structure alone cannot establish it,
+/// and a wrong mask is an output not received.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Output {
     commitment: Point,
+    masked: u64,
 }
 
 impl std::fmt::Debug for Output {
@@ -290,25 +295,28 @@ impl std::fmt::Debug for Output {
 }
 
 impl Output {
-    pub fn new(commitment: Point) -> Result<Self, Error> {
+    pub fn new(commitment: Point, masked: u64) -> Result<Self, Error> {
         non_identity(&commitment)?;
-        Ok(Self { commitment })
+        Ok(Self { commitment, masked })
     }
 
-    /// The output of `opening` under `keyset`.
-    pub fn from_opening(keyset: &Keyset, opening: &Opening) -> Result<Self, Error> {
-        Self::new(opening.commitment(keyset.value()))
-    }
-
+    /// The output the payer makes of `output`: its commitment under
+    /// `keyset` and its amount masked for the payee.
     pub fn from_derivation(
         keyset: &Keyset,
         output: &crate::note::Derivation,
     ) -> Result<Self, Error> {
-        Self::from_opening(keyset, output.opening())
+        Self::new(output.commitment(keyset), output.masked_amount())
     }
 
     pub fn commitment(&self) -> Point {
         self.commitment
+    }
+
+    /// The amount as the payee's shared secret masks it: unmask with
+    /// [`crate::note::mask_amount`].
+    pub fn masked_amount(&self) -> u64 {
+        self.masked
     }
 
     /// Whether `opening` is this output: what a claim of it as an item
@@ -317,8 +325,16 @@ impl Output {
         opening.commitment(keyset.value()) == self.commitment
     }
 
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.commitment.0);
+        bytes.extend(self.masked.to_be_bytes());
+    }
+
+    /// `C ‖ masked amount`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.commitment.0.to_vec()
+        let mut bytes = Vec::with_capacity(OUTPUT_BYTES);
+        self.encode(&mut bytes);
+        bytes
     }
 
     /// Exactly [`OUTPUT_BYTES`] of [`Output::to_bytes`].
@@ -330,7 +346,7 @@ impl Output {
     }
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
-        Self::new(Point(reader.array()?))
+        Self::new(Point(reader.array()?), reader.u64()?)
     }
 }
 
@@ -900,7 +916,7 @@ pub fn funded_root(outputs: &[FundedOutput]) -> Result<[u8; 32], Error> {
 fn encode_outputs(outputs: &[Output], bytes: &mut Vec<u8>) {
     bytes.extend(count(outputs).expect("validated outputs").to_be_bytes());
     for output in outputs {
-        bytes.extend(output.commitment.0);
+        output.encode(bytes);
     }
 }
 

@@ -513,6 +513,7 @@ pub struct Derivation {
     hold_root: Point,
     seed: [u8; 32],
     opening: Opening,
+    masked: u64,
 }
 
 impl std::fmt::Debug for Derivation {
@@ -558,8 +559,15 @@ impl Derivation {
             spend_root,
             hold_root,
             seed: derived.seed,
+            masked: mask_amount(shared, index, opening.v),
             opening,
         })
+    }
+
+    /// The amount masked for the payee, as its output carries it
+    /// ([`mask_amount`]).
+    pub fn masked_amount(&self) -> u64 {
+        self.masked
     }
 
     /// Receiving code must compare the actual public message to this expected
@@ -614,6 +622,16 @@ pub fn bound_tweak(spend: &Point, seed: &[u8; 32]) -> ScalarBytes {
         "licash/tweak",
         &[&spend.0, seed],
     )))
+}
+
+/// `v` masked (or, given a masked amount, unmasked) under the shared secret
+/// at output index `index`: `v XOR` the first 8 bytes, big-endian, of
+/// `tagged_hash("licash/value/amount", shared ‖ index)`. An output's amount is
+/// in its encoding only so, so the payee reads it from the proposal alone and
+/// nobody else does.
+pub fn mask_amount(shared: &[u8; 32], index: u32, v: u64) -> u64 {
+    let hash = tagged_hash("licash/value/amount", &[shared, &index.to_be_bytes()]);
+    v ^ u64::from_be_bytes(hash[..8].try_into().expect("eight bytes"))
 }
 
 /// Everything derived for output `j` of a spend addressed to `recipient`

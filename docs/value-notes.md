@@ -66,6 +66,19 @@ statistically sound (`X0`, `U`, `T` fix the witnesses), so anyone holding
 the keyset, the opening and `(U, V′)` (or `(U, Ṽ, T, t)`) checks that the
 note was issued: that is what a claim publishes.
 
+## Output amount
+
+The hub never sees an output's amount, but its payee must learn it. The
+payer masks it under the secret she shares with the payee (the same as
+for the note's keys and blinding): the output carries
+`enc = v XOR first 8 bytes of H_s("licash/value/amount", shared ‖ j)`
+(big-endian, `j` the output's index, `address::index`). The payee reads
+`v = enc XOR mask` from the proposal alone, derives the note at `j` with
+that `v`, and accepts the output only if the commitment it derives is the
+output's `C`: a wrong mask is an output not received. Nobody without the
+shared secret learns more than the hub does, and `enc` is in `S`, so the
+payer cannot give two payees two amounts for one spend.
+
 ## Range proof
 
 For `C` and its opening: 48 commitments `B_i = b_i·Xv + ρ_i·G`, an OR-proof
@@ -79,8 +92,8 @@ designated-verifier one, Example 7.8) can replace it under a new keyset.
 ## Spend
 
 `S` names: the keyset id, the payer's ephemeral key, each input's `P ‖ Q`,
-each output's `C`, the public fee of each branch (msat), and the lock's
-terms and refund outputs. `id(S)` hashes those bytes and nothing else: the
+each output's `C` and its masked amount (41 bytes), the public fee of each
+branch (msat), and the lock's terms and refund outputs. `id(S)` hashes those bytes and nothing else: the
 proofs below are its witness, never hashed by the statement nor published.
 
 Per input, the payer presents the note's MAC with `m` public (the hub
