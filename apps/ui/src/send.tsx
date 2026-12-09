@@ -498,7 +498,8 @@ export function Send() {
           const name = o.provider_name ?? shortHost(o.provider!);
           return {
             name,
-            detail: `Fees ${feeOf(o.quote.fee_msat, o.quote.amount_msat)}${o.known ? ", used before" : ""}`,
+            cost: feeOf(o.quote.fee_msat, o.quote.amount_msat),
+            detail: o.known ? "used before" : null,
             current: o.provider === current,
             choose: () =>
               void attempt(async () => {
@@ -576,7 +577,8 @@ export function Send() {
       const offers = async () =>
         (await core.call<InvoiceQuote[]>("invoice_offers", { text: step.invoice })).map((o) => ({
           name: o.provider.name ?? shortHost(o.provider.url),
-          detail: `Fees ${feeOf(o.fee_msat, o.amount_msat)}, from ${shortHost(o.hub)}`,
+          cost: feeOf(o.fee_msat, o.amount_msat),
+          detail: `from ${shortHost(o.hub)}`,
           current: o.provider.url === q.provider.url && o.hub === q.hub,
           choose: () => setStep({ at: "invoice", invoice: step.invoice, quote: o }),
         }));

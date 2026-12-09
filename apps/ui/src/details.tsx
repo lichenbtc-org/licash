@@ -311,7 +311,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
         const asks = d.asks_msat !== null && d.asks_msat > a.amount_msat ? d.asks_msat - a.amount_msat : 0;
         rows = (
           <>
-            {asks ? <Fee label="Payer's fee" fee={asks} of={a.amount_msat} parts={recordedFee(a.amount_msat, asks)} testid="payer-fee" /> : null}
+            {asks ? <Fee label="Fee" fee={asks} of={a.amount_msat} parts={recordedFee(a.amount_msat, asks)} testid="payer-fee" /> : null}
             {hub("At", d.hub)}
           </>
         );

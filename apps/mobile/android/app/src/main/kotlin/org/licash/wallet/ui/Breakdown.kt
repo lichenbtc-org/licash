@@ -30,8 +30,11 @@ import org.licash.wallet.sat
  * ([Slice]), to be tested without a screen.
  */
 
-/** What a part of a [Breakdown] is, which gives its color. */
-internal enum class Part { FEE, INTEREST, RESERVE, BALANCE, OTHER }
+/**
+ * What a part of a [Breakdown] is, which gives its color: a contract's, or
+ * a fee's by who gets it ([HUB], [PROVIDER], [NETWORK]).
+ */
+internal enum class Part { FEE, INTEREST, RESERVE, BALANCE, OTHER, HUB, PROVIDER, NETWORK }
 
 /** One part of a [Breakdown]: `weight` its width of the bar, `value` as said in the legend, `tag` its row's test tag. */
 internal data class Slice(val label: String, val weight: ULong, val value: String, val part: Part, val tag: String? = null)
@@ -59,11 +62,23 @@ internal fun coinSlices(coin: ULong, fee: ULong, interest: ULong, reserve: ULong
     ).filter { it.weight > 0uL }
 }
 
-/** The parts of a fee as slices, by who gets them, colored in turn. */
-internal fun feeSlices(parts: List<Pair<String, ULong>>, value: (ULong) -> String): List<Slice> {
-    val order = listOf(Part.FEE, Part.INTEREST, Part.RESERVE, Part.BALANCE, Part.OTHER)
-    return parts.filter { it.second > 0uL }.mapIndexed { i, (who, amount) -> Slice(who, amount, value(amount), order[i % order.size]) }
+/**
+ * Who gets a part of a fee, by its name, which gives it its color: the hub,
+ * a provider, the Bitcoin network. [Part.FEE] for any other.
+ */
+internal fun feePart(who: String): Part = when {
+    who.startsWith("Hub") -> Part.HUB
+    who.contains("provider", ignoreCase = true) -> Part.PROVIDER
+    who.contains("network", ignoreCase = true) -> Part.NETWORK
+    else -> Part.FEE
 }
+
+/**
+ * The parts of a fee as slices, by who gets them, each in the color of its
+ * party, `value` saying each amount.
+ */
+internal fun feeSlices(parts: List<Pair<String, ULong>>, value: (ULong) -> String): List<Slice> =
+    parts.filter { it.second > 0uL }.map { (who, amount) -> Slice(who, amount, value(amount), feePart(who)) }
 
 /** The color of a kind of part. */
 @Composable
@@ -75,6 +90,9 @@ private fun Part.color(): Color {
         Part.RESERVE -> colors.tertiary
         Part.BALANCE -> colors.primary
         Part.OTHER -> colors.outline
+        Part.HUB -> colors.primary
+        Part.PROVIDER -> colors.provider
+        Part.NETWORK -> colors.onchain
     }
 }
 

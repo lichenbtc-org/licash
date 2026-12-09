@@ -11,6 +11,8 @@ export interface FeeBreakdown {
   fee: number;
   components: [string, number][];
   rate: Rate | null;
+  /** What the hub charges for each note a payment makes, in msat: with `rate`, the terms its fee was figured by. */
+  noteMsat: number;
   explanation: string;
   title: string;
   totalLabel: string;
@@ -26,6 +28,7 @@ export function breakdown(amount: number, fee: number, more: Partial<FeeBreakdow
     fee,
     components: [],
     rate: null,
+    noteMsat: 0,
     explanation: NOT_SUPPLIED,
     title: "Fee breakdown",
     totalLabel: "Total fee",
@@ -111,13 +114,22 @@ export const RAISED_MEANS = "This hub raised its fees since your contract there 
 export const RESERVE_MEANS =
   "The reserve is yours, not a fee, and counts in your balance. It stays in the contract until it ends, so it can't be spent before: it pays the Bitcoin fees if you ever recover your money without the hub. When the contract ends, it is yours to spend again.";
 
-/** What a sheet of a fee says of its rate: the base, the rate and the relative part. */
-export function rateLines(fee: FeeBreakdown): [string, string][] {
+/**
+ * What a fee's rate says of it, as lines that add up to its total: the base fee, the rate on the amount, the notes made at their fee each, and what is left, rounding. Null when it has no rate, or its terms are more than the fee: then nothing is said rather than lines that do not add up (Fees.kt `moreLines`).
+ */
+export function moreLines(fee: FeeBreakdown): [string, number][] | null {
   const rate = fee.rate;
-  if (!rate) return [];
-  return [
-    ["Base fee", msat(rate.base_msat)],
-    ["Rate", percent(rate.ppm)],
-    [`${percent(rate.ppm)} × ${msat(fee.amount)}`, msat(relativeFee(fee.amount, rate.ppm))],
-  ];
+  if (!rate) return null;
+  const relative = relativeFee(fee.amount, rate.ppm);
+  const terms = rate.base_msat + relative;
+  if (terms > fee.fee) return null;
+  const notes = fee.noteMsat === 0 ? 0 : Math.floor((fee.fee - terms) / fee.noteMsat);
+  const made = notes * fee.noteMsat;
+  const rounding = fee.fee - terms - made;
+  const lines: [string, number][] = [];
+  if (rate.base_msat > 0) lines.push(["Base fee", rate.base_msat]);
+  if (relative > 0) lines.push([`${percent(rate.ppm)} × ${msat(fee.amount)}`, relative]);
+  if (notes > 0) lines.push([`${notes === 1 ? "1 note" : `${notes} notes`} × ${msat(fee.noteMsat)}`, made]);
+  if (rounding > 0) lines.push(["Rounding", rounding]);
+  return lines.length ? lines : null;
 }

@@ -552,7 +552,8 @@ fun Send(
                                                 val name = o.providerName ?: host(provider)
                                                 Offer(
                                                     name,
-                                                    "Fees ${msatFeeOf(o.quote.feeMsat, o.quote.amountMsat)}",
+                                                    msatFeeOf(o.quote.feeMsat, o.quote.amountMsat),
+                                                    null,
                                                     provider == current,
                                                 ) {
                                                     step = Step.Planning
@@ -587,7 +588,8 @@ fun Send(
                                                 val through = o.provider.name ?: host(o.provider.url)
                                                 Offer(
                                                     through,
-                                                    "Fees ${msatFeeOf(o.feeMsat, o.amountMsat)}, from ${name(o.hub)}",
+                                                    msatFeeOf(o.feeMsat, o.amountMsat),
+                                                    "from ${name(o.hub)}",
                                                     o == s.quote,
                                                 ) { step = Step.Invoice(s.text, o) }
                                             }
@@ -609,7 +611,8 @@ fun Send(
                                             offers.map { o ->
                                                 Offer(
                                                     o.providerName ?: host(o.provider),
-                                                    "Fees ${msatFeeOf(o.feeMsat, satToMsat(o.amount))}, pays ${sat(o.amount)}",
+                                                    msatFeeOf(o.feeMsat, satToMsat(o.amount)),
+                                                    null,
                                                     o.provider == s.quote.provider,
                                                 ) { step = Step.Payout(o, s.asked) }
                                             }
@@ -885,6 +888,7 @@ private fun Paying(
                             a.toULong(), f,
                             components = listOf((if (exact != null) "Hub" else "Hub (estimate)") to f),
                             rate = org.licash.core.Rate(hub.feeBaseMsat, hub.feePpm),
+                            noteMsat = hub.feeOutputMsat,
                             explanation = if (exact != null) {
                                 "What paying costs now, the notes it spends and makes counted."
                             } else {
@@ -946,8 +950,8 @@ private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Uni
     )
 }
 
-/** A provider's offer, in a list to choose from: `choose` takes it. */
-private class Offer(val name: String, val detail: String, val current: Boolean, val choose: () -> Unit)
+/** A provider's offer, in a list to choose from, by what it `cost`s (its fee and share): `choose` takes it. */
+private class Offer(val name: String, val cost: String, val detail: String?, val current: Boolean, val choose: () -> Unit)
 
 /**
  * Every provider's offer, once asked, `load`ing them: to choose another
@@ -986,11 +990,13 @@ private fun Providers(load: suspend () -> Result<List<Offer>>) {
         list.forEach { o ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(o.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(o.cost, style = Amounts, modifier = Modifier.testTag("offer-cost"))
                     Text(
-                        o.detail,
+                        listOfNotNull(o.name, o.detail).joinToString(", "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (o.current) {

@@ -3,7 +3,7 @@
 
 import { useState } from "preact/hooks";
 import { failureOf } from "./core";
-import { Button, Waited } from "./parts";
+import { Button, Value, Waited } from "./parts";
 import type { Offer } from "./send-logic";
 
 /** `load` the offers (each with `choose`) when asked: "All providers", then the list, "Chosen" on the current. */
@@ -29,10 +29,12 @@ export function Providers(props: { load: () => Promise<(Offer & { choose: () => 
         <>
           <h3 class="providers-title">{offers.length === 1 ? "The only provider" : `${offers.length} providers`}</h3>
           {offers.map((o) => (
-            <div class="provider" key={o.name + o.detail} data-testid="provider">
+            <div class="provider" key={o.name + o.cost + (o.detail ?? "")} data-testid="provider">
               <span class="entry-text">
-                <span class="entry-title">{o.name}</span>
-                <span class="entry-sub">{o.detail}</span>
+                <span class="entry-title" data-testid="offer-cost">
+                  <Value value={o.cost} />
+                </span>
+                <span class="entry-sub">{o.detail ? `${o.name}, ${o.detail}` : o.name}</span>
               </span>
               {o.current ? (
                 <span class="chosen">Chosen</span>

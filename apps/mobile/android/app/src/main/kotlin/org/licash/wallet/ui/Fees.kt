@@ -10,6 +10,7 @@ import org.licash.core.ContractFee
 import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
 import org.licash.wallet.msat
+import org.licash.wallet.msatGroup
 import org.licash.wallet.percent
 import org.licash.wallet.share
 import java.math.BigInteger
@@ -23,6 +24,8 @@ internal data class FeeBreakdown(
     val fee: ULong,
     val components: List<Pair<String, ULong>> = emptyList(),
     val rate: Rate? = null,
+    /** What the hub charges for each note a payment makes, in msat: with `rate`, the terms its fee was figured by. */
+    val noteMsat: ULong = 0uL,
     val explanation: String = "This total includes the quoted costs. Separate hub, provider and miner charges were not supplied.",
     val title: String = "Fee breakdown",
     val totalLabel: String = "Total fee",
@@ -124,23 +127,47 @@ internal fun FeeLine(
 }
 
 /**
- * What a fee is made of, as one bar of its parts against the amount it is
- * of, and a row of each; the rate it was figured by is for those who want
- * it, under More.
+ * What a fee's rate says of it, as lines that add up to [FeeBreakdown.fee]:
+ * the base fee, the rate on the amount, the notes made at their fee each,
+ * and what is left, rounding. Null when it has no rate, or its terms do not
+ * make up the fee (more than the fee): then nothing is said rather than
+ * lines that do not add up.
+ */
+internal fun moreLines(fee: FeeBreakdown): List<Pair<String, ULong>>? {
+    val rate = fee.rate ?: return null
+    val relative = relativeFee(fee.amount, rate.ppm)
+    val terms = if (ULong.MAX_VALUE - relative < rate.baseMsat) return null else relative + rate.baseMsat
+    if (terms > fee.fee) return null
+    val notes = if (fee.noteMsat == 0uL) 0uL else (fee.fee - terms) / fee.noteMsat
+    val made = notes * fee.noteMsat
+    val rounding = fee.fee - terms - made
+    return listOfNotNull(
+        ("Base fee" to rate.baseMsat).takeIf { rate.baseMsat > 0uL },
+        ("${percent(rate.ppm)} × ${msat(fee.amount)}" to relative).takeIf { relative > 0uL },
+        ("${if (notes == 1uL) "1 note" else "$notes notes"} × ${msat(fee.noteMsat)}" to made).takeIf { notes > 0uL },
+        ("Rounding" to rounding).takeIf { rounding > 0uL },
+    ).takeIf { it.isNotEmpty() }
+}
+
+/**
+ * What a fee is made of, as one bar of its parts against the fee alone (the
+ * amount's share is on its row), and a row of each, all said to the same
+ * decimals; the terms it was figured by are for those who want them, under
+ * More.
  */
 @Composable
 internal fun FeeSheet(fee: FeeBreakdown, dismiss: () -> Unit) {
     Sheet(fee.title, dismiss) {
         Line(fee.amountLabel, msat(fee.amount))
-        val parts = fee.components.ifEmpty { listOf(fee.totalLabel to fee.fee) }
-        Breakdown(feeSlices(parts) { msat(it) }, whole = fee.amount)
-        Line(fee.totalLabel, msat(fee.fee))
+        val parts = fee.components.ifEmpty { listOf(fee.totalLabel to fee.fee) }.filter { it.second > 0uL }
+        val said = msatGroup(parts.map { it.second } + fee.fee)
+        Breakdown(parts.mapIndexed { i, (who, amount) -> Slice(who, amount, said[i], feePart(who)) })
+        Line(fee.totalLabel, said.last(), share = share(fee.fee, fee.amount))
         Say(fee.explanation)
-        fee.rate?.let { rate ->
+        moreLines(fee)?.let { lines ->
+            val values = msatGroup(lines.map { it.second })
             More {
-                Line("Base fee", msat(rate.baseMsat))
-                Line("Rate", percent(rate.ppm))
-                Line("${percent(rate.ppm)} × ${msat(fee.amount)}", msat(relativeFee(fee.amount, rate.ppm)))
+                lines.forEachIndexed { i, (label, _) -> Line(label, values[i]) }
                 Say("The relative fee is rounded up to a whole millisatoshi.")
             }
         }

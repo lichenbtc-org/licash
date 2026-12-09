@@ -67,6 +67,7 @@ export function TypedAmount(props: {
       ? breakdown(amount, fee, {
           components: [[exact !== null ? "Hub" : "Hub (estimate)", fee]],
           rate: { base_msat: estimated.hub.fee_base_msat, ppm: estimated.hub.fee_ppm },
+          noteMsat: estimated.hub.fee_output_msat,
           explanation:
             exact !== null
               ? "What paying costs now, the notes it spends and makes counted."

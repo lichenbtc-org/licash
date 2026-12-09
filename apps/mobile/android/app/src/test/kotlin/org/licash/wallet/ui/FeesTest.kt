@@ -72,4 +72,33 @@ class FeesTest {
         assertEquals(listOf("Hub" to 100uL, "Swap provider" to 12_500uL), via.components)
         assertTrue(via.explanation.contains("routing"))
     }
+
+    @Test
+    fun the_lines_under_more_add_up_to_the_fee() {
+        // A base of 1 sat, 0.01% of 100,000 sat (10 sat), and 3 notes at 0.1 sat: 11.3 sat in all.
+        val fee = FeeBreakdown(100_000_000uL, 11_300uL, rate = Rate(1_000uL, 100uL), noteMsat = 100uL)
+        val lines = moreLines(fee)!!
+        assertEquals(
+            listOf("Base fee" to 1_000uL, "0.01% × 100,000 sat" to 10_000uL, "3 notes × 0.1 sat" to 300uL),
+            lines,
+        )
+        assertEquals(fee.fee, lines.sumOf { it.second })
+        // What the terms leave over is rounding, said as such.
+        val more = moreLines(fee.copy(fee = 11_350uL))!!
+        assertEquals("Rounding" to 50uL, more.last())
+        assertEquals(11_350uL, more.sumOf { it.second })
+        // Lines of nothing are left out, and one note is a note.
+        assertEquals(
+            listOf("0.01% × 100,000 sat" to 10_000uL, "1 note × 0.1 sat" to 100uL),
+            moreLines(FeeBreakdown(100_000_000uL, 10_100uL, rate = Rate(0uL, 100uL), noteMsat = 100uL)),
+        )
+    }
+
+    @Test
+    fun more_is_hidden_when_its_lines_would_not_add_up() {
+        assertNull(moreLines(FeeBreakdown(100_000uL, 50uL)))
+        // The terms alone are more than the fee.
+        assertNull(moreLines(FeeBreakdown(100_000uL, 50uL, rate = Rate(1_000uL, 0uL))))
+        assertNull(moreLines(FeeBreakdown(100_000uL, 0uL, rate = Rate(0uL, 0uL))))
+    }
 }

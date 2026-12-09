@@ -519,7 +519,7 @@ private fun Summary(
             }
             is Details.Invoice -> {
                 details.asksMsat?.takeIf { it > activity.amountMsat }?.let {
-                    FeeLine("Payer's fee", it - activity.amountMsat, activity.amountMsat, value = msat(it - activity.amountMsat), breakdown = recordedFee(activity.amountMsat, it - activity.amountMsat))
+                    FeeLine("Fee", it - activity.amountMsat, activity.amountMsat, value = msat(it - activity.amountMsat), breakdown = recordedFee(activity.amountMsat, it - activity.amountMsat))
                 }
                 Line("At", name(details.hub))
             }

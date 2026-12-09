@@ -2,7 +2,7 @@
 // hub's notes, paying a link), what a payout takes, how a block explorer is
 // linked. After Android's Send.kt; the words are Android's.
 
-import { digits, msat, sat, shortHost } from "./format";
+import { digits, feeOf, msat, sat, shortHost } from "./format";
 import { explorerChoice, explorerProblem, pageStore } from "./prefs";
 import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote, PayoutRange } from "./types";
 
@@ -112,17 +112,17 @@ export const takesWords = (pay: LnurlPay): string => `From ${msat(pay.min_msat)}
 /** What a payment handed over to finish by itself asks of the owner: nothing. */
 export const FINISHES_BY_ITSELF = "It finishes by itself, even with the app closed. You're told once it's done.";
 
-/** A provider's offer to choose from: what it is called, what it takes, whether it is the one chosen. */
+/** A provider's offer to choose from: what it costs (its fee and share, the main figure), what it is called, a word more, whether it is the one chosen. */
 export interface Offer {
   name: string;
-  detail: string;
+  cost: string;
+  detail: string | null;
   current: boolean;
 }
 
 /** A payout offer in the list of providers. */
 export function payoutOffer(o: PayoutQuote, current: string): Offer {
-  const fee = o.fee_msat <= 0 ? "None" : msat(o.fee_msat);
-  return { name: o.provider_name ?? shortHost(o.provider), detail: `Fees ${fee}, pays ${sat(o.amount)}`, current: o.provider === current };
+  return { name: o.provider_name ?? shortHost(o.provider), cost: feeOf(o.fee_msat, o.amount * 1000), detail: null, current: o.provider === current };
 }
 
 /**
