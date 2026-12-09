@@ -28,15 +28,13 @@ use licash::{
     amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
-    note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
-    spend::{Output as SpendOutput, Proposal},
-    unlink::Nonce,
+    crypto::tagged_hash,
+    note::{IssuerKeys, Note},
+    spend::{Output as SpendOutput, Proposal, SpendWitness},
 };
-use licash_api::{Fee, Payment};
+use licash_api::{Fee, Payment, SpendFee};
 use licash_hub::{Hub, Policy, Timing};
 use licash_hub_service::{deposit, tweaks::Tweaks};
-
-const MAX_POW: u32 = 6;
 
 /// Blocks a deposit is refundable after it is asked for: its window,
 /// depth, lock blocks, the lock's depth, downtime and sweep blocks.
@@ -101,37 +99,37 @@ pub struct Server {
 impl Server {
     /// A hub charging `fee` on spends and in each branch of a lock, at
     /// height 3 of its chain.
-    pub fn start(fee: Fee) -> Self {
+    pub fn start(fee: SpendFee) -> Self {
         Self::started(fee, false, false, Vec::new())
     }
 
     /// [`Server::start`], taking deposits of 1000 to 4000 for a fee of
     /// 100, paid by block 10 after they are asked for, claimed to
     /// [`SWEEP`] and refundable [`DEPOSIT_TIMEOUT`] blocks after.
-    pub fn with_deposits(fee: Fee) -> Self {
+    pub fn with_deposits(fee: SpendFee) -> Self {
         Self::started(fee, true, false, Vec::new())
     }
 
     /// [`Server::with_deposits`], serving the silent payment tweaks of its
     /// chain from its height on, indexed each [`Server::round`].
-    pub fn with_tweaks(fee: Fee) -> Self {
+    pub fn with_tweaks(fee: SpendFee) -> Self {
         Self::started(fee, true, true, Vec::new())
     }
 
     /// [`Server::start`], naming `relays` for its wallets' mailboxes.
-    pub fn with_relays(fee: Fee, relays: Vec<String>) -> Self {
+    pub fn with_relays(fee: SpendFee, relays: Vec<String>) -> Self {
         Self::started(fee, false, false, relays)
     }
 
     /// [`Server::with_relays`], keeping the payments its wallets ask it to
     /// for their payees, as hubs do.
-    pub fn keeping(fee: Fee, relays: Vec<String>) -> Self {
+    pub fn keeping(fee: SpendFee, relays: Vec<String>) -> Self {
         Self::keeping_for(fee, relays, Msat::ZERO)
     }
 
     /// [`Server::keeping`] only the payments whose spends pay it `min_fee`
     /// in all, its fee counted.
-    pub fn keeping_for(fee: Fee, relays: Vec<String>, min_fee: Msat) -> Self {
+    pub fn keeping_for(fee: SpendFee, relays: Vec<String>, min_fee: Msat) -> Self {
         let mut server = Self::with_relays(fee, relays);
         server.keep_for(min_fee);
         server
@@ -155,7 +153,7 @@ impl Server {
     /// [`Server::with_relays`], of a response window of [`SOURCE_WINDOW`]:
     /// a hub to swap from, to one of the usual window, through a provider
     /// that is not the hub swapped to.
-    pub fn swapping_from(fee: Fee, relays: Vec<String>) -> Self {
+    pub fn swapping_from(fee: SpendFee, relays: Vec<String>) -> Self {
         let timing = Timing {
             window: SOURCE_WINDOW,
             ..TIMING
@@ -163,19 +161,19 @@ impl Server {
         Self::timed(fee, (false, false), relays, timing)
     }
 
-    fn started(fee: Fee, deposits: bool, tweaks: bool, relays: Vec<String>) -> Self {
+    fn started(fee: SpendFee, deposits: bool, tweaks: bool, relays: Vec<String>) -> Self {
         Self::timed(fee, (deposits, tweaks), relays, TIMING)
     }
 
     fn timed(
-        fee: Fee,
+        fee: SpendFee,
         (deposits, tweaks): (bool, bool),
         relays: Vec<String>,
         timing: Timing,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
-        Hub::init(&seed, &db, MAX_POW).unwrap();
+        Hub::init(&seed, &db).unwrap();
         let policy = Policy {
             spend: fee,
             lock: fee,
@@ -422,106 +420,51 @@ impl Server {
         thread.join().unwrap();
     }
 
-    /// Served again as a new run of the hub, opened from its files: it no
-    /// longer unlinks the notes it issued before. Of a hub without
-    /// gateways, which would hold the run before.
-    pub fn restarted(mut self) -> Self {
-        assert!(self.deposits.is_none());
-        if self.running.is_some() {
-            self.down();
-        }
-        let policy = self.hub.info().policy;
-        // The run before stops first: one runs on its files at a time.
-        let before = Arc::into_inner(self.hub).expect("the only hold of the run before");
-        drop(before);
-        let db = self._dir.path().join("hub.sqlite");
-        let hub = within(|| Hub::open(&self.seed, &db, policy));
-        {
-            let chain = &self.backend.lock().unwrap().chain;
-            assert!(hub.synced(chain.height(), &chain.tip()).unwrap());
-        }
-        self.hub = Arc::new(hub);
-        self.up();
-        self
-    }
-
-    /// A payment of `amount` to `to`, its fee paid, from notes the hub's
+    /// A payment of `amount` to `to`, its fee paid, from a note the hub's
     /// keys made for someone outside any wallet.
     pub fn pay(&self, to: &Address, amount: u64) -> Payment {
         let amount = Msat::sats(amount);
         let text = std::fs::read_to_string(&self.seed).unwrap();
-        let mut seed = [0; 32];
-        hex::decode_to_slice(text.trim(), &mut seed).unwrap();
-        let keys = IssuerKeys::from_seed(&seed, 0, MAX_POW).unwrap();
-        let keyset = keys.keyset().unwrap();
-        let split = |amount| split(&keyset, amount);
-        let info = self.hub.info();
-        let made = split(amount).len();
-        let total = amount + info.policy.fees().spending().due(amount, made);
+        let mut secret = [0; 32];
+        hex::decode_to_slice(text.trim(), &mut secret).unwrap();
+        let keys = IssuerKeys::from_seed(&secret, 0);
+        let keyset = keys.keyset().clone();
+        let fee = self.hub.info().policy.fees().spending().due(1);
         let payer = OwnerKeys::from_seed(&[0xfa; 32]).unwrap();
-        let inputs: Vec<(Note, Derivation)> = split(total)
-            .into_iter()
-            .map(|denom| mint(&keys, &keyset, &payer.address(), denom))
-            .collect();
-        let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
+        // The payer's note, as issued before the ledger began.
+        let held = Ephemeral::random()
+            .derive(&payer.address(), amount + fee, Branch::Pay, 0)
+            .unwrap();
+        let c = held.commitment(&keyset);
+        let ctx = tagged_hash("test/mint", &[&c.0]);
+        let issued = keys.value().issue(&ctx, 0, &c).unwrap();
+        let note = Note::new(&keyset, held.opening(), ctx, 0, issued).unwrap();
         let ephemeral = Ephemeral::random();
-        let to_hub = split(total.saturating_sub(amount))
-            .into_iter()
-            .map(|d| (d, &info.address));
-        let outputs = split(amount)
-            .into_iter()
-            .map(|d| (d, to))
-            .chain(to_hub)
-            .enumerate()
-            .map(|(i, (d, to))| {
-                let derivation = ephemeral.derive(to, d, Branch::Pay, i).unwrap();
-                SpendOutput::from_derivation(&derivation).unwrap()
-            })
-            .collect();
-        let proposal = Proposal::new(&keyset, &notes, ephemeral.public(), outputs, None).unwrap();
-        let grant = self.hub.offer(&proposal, &notes).unwrap();
-        let owners: Vec<_> = inputs
-            .iter()
-            .map(|(_, d)| d.ownership().owner_secret(payer.spend_secret()).unwrap())
-            .collect();
-        let grant = Authorization::Granted(Box::new(grant));
-        let signed = SignedProposal::sign(&keyset, proposal, &notes, grant, &owners).unwrap();
-        let unlock = self.hub.release(&signed, &notes).unwrap();
-        Payment::new(&self.url(), &signed, &notes, &unlock)
-    }
-}
-
-/// `amount` in the fewest notes of `keyset`'s denominations, largest first.
-fn split(keyset: &Keyset, mut amount: Msat) -> Vec<Msat> {
-    let mut denoms = Vec::new();
-    for d in keyset.denominations().rev() {
-        while amount >= d {
-            denoms.push(d);
-            amount = amount.saturating_sub(d);
-        }
-    }
-    denoms
-}
-
-fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: Msat) -> (Note, Derivation) {
-    let d = Ephemeral::random()
-        .derive(to, denom, Branch::Pay, 0)
+        let paid = ephemeral.derive(to, amount, Branch::Pay, 0).unwrap();
+        let output = SpendOutput::from_derivation(&keyset, &paid).unwrap();
+        let proposal = Proposal::new(
+            &keyset,
+            vec![note.message().clone()],
+            ephemeral.public(),
+            vec![output],
+            fee,
+            None,
+        )
         .unwrap();
-    let output = SpendOutput::from_derivation(&d).unwrap();
-    let proof = keys.prove_blinded(denom, output.blinded()).unwrap();
-    let note = Note::from_parts(
-        keyset,
-        *keyset.id(),
-        d.message().clone(),
-        proof.open_point(keyset, &d).unwrap(),
-        Evidence::Linked {
-            dleq: proof.dleq(),
-            blinding: *d.blinding(),
-            commit: Nonce::new(keyset, &output).unwrap().commit().unwrap(),
-        },
-    )
-    .unwrap();
-    (note, d)
+        let witness = SpendWitness::prove(
+            &keyset,
+            &proposal,
+            &[note.to_value().unwrap()],
+            &[paid.opening().clone()],
+        )
+        .unwrap();
+        let grant = self.hub.offer(&proposal, &witness).unwrap();
+        let owner = held.ownership().owner_secret(payer.spend_secret()).unwrap();
+        let grant = Authorization::Granted(Box::new(grant));
+        let signed = SignedProposal::sign(&keyset, proposal, grant, &[owner]).unwrap();
+        let unlock = self.hub.release(&signed, &witness).unwrap();
+        Payment::new(&self.url(), &signed, &unlock)
+    }
 }
 
 /// `licash-wallet --wallet <wallet> <args>`, `input` on its stdin.
@@ -602,7 +545,6 @@ fn command(wallet: &Path, args: &[&str], collect: bool) -> Command {
             if collect { "false" } else { "true" },
         )
         .env_remove("LICASH_WALLET_CHAIN")
-        .env_remove("LICASH_WALLET_RENEW_PPM")
         .env_remove("LICASH_WALLET_LOG")
         .env_remove("LICASH_WALLET_RELAYS")
         .env_remove("LICASH_WALLET_ASK")

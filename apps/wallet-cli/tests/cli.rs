@@ -3,14 +3,13 @@ mod support;
 use std::{path::Path, process::Output};
 
 use licash::address::Address;
-use licash_api::Fee;
+use licash_api::{Fee, SpendFee};
 use licash_wallet::Msat;
 use serde_json::Value;
 use support::{bridge::Bridged, swaps::Swaps, sweep, wallet, Server, DEPOSIT_TIMEOUT};
 
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 
 fn ok(output: Output) -> String {
@@ -190,14 +189,15 @@ fn owners_pay_and_get_paid_on_the_command_line() {
         alice_at
     );
 
-    // Funded from outside, through a file; its notes unlinked at once.
+    // Funded from outside, through a file; its note is known to nobody but
+    // the hub's ledger, so there is nothing to refresh.
     let funds = dir.path().join("funds.json");
     let payment = hub.pay(&address(&alice_at), 100);
     std::fs::write(&funds, serde_json::to_string(&payment).unwrap()).unwrap();
     let received = json(&alice, &["receive", funds.to_str().unwrap()]);
     assert_eq!(
-        (received["amount"].as_u64(), received["unlinked"].as_u64()),
-        (Some(100), Some(3))
+        (received["amount"].as_u64(), received["refreshed"].as_u64()),
+        (Some(100), Some(0))
     );
     assert_eq!(available(&alice), (100, 0));
 
@@ -343,50 +343,6 @@ fn a_payment_while_its_hub_is_down_finishes_once_it_is_back() {
 }
 
 #[test]
-fn notes_a_restarted_hub_no_longer_unlinks_are_renewed_within_the_fee_limit() {
-    let mut hub = Server::start(FEE);
-    let dir = tempfile::tempdir().unwrap();
-    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
-    let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
-    // Received while its hub is down: linked until it is back, restarted.
-    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    hub.down();
-    let received = ok(wallet(&alice, &["--json", "receive", "-"], Some(&funds)));
-    let received: Value = serde_json::from_str(&received).unwrap();
-    assert_eq!(received["unlinked"], Value::Null);
-    let _hub = hub.restarted();
-
-    // A zero limit permits only free renewal. The default also accepts
-    // the hub's modest schedule, despite 1 on 64 exceeding 1,000 ppm.
-    let unlink =
-        |ppm: &str| json(&alice, &["--renew-ppm", ppm, "notes", "unlink"])["unlinked"].clone();
-    assert_eq!(unlink("0"), 0);
-    assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
-    let unlinked = json(&alice, &["notes", "unlink"])["unlinked"].clone();
-    assert!(unlinked.as_u64().unwrap() > 0, "{unlinked}");
-    let history = json(&alice, &["history"]);
-    assert_eq!(history.as_array().unwrap().len(), 1, "{history}");
-    let renewal = &history[0];
-    assert_eq!(renewal["payee"], alice_at.as_str());
-    assert_eq!(
-        (renewal["amount"].as_u64(), renewal["fee"].as_u64()),
-        (Some(63), Some(1))
-    );
-    assert_eq!(renewal["state"], "done");
-    assert_eq!(available(&alice), (63, 0));
-    assert_eq!(json(&alice, &["notes", "unlink"])["unlinked"], 0);
-
-    // A payment's change is unlinked as it is made.
-    let payment = ok(wallet(&alice, &["pay", &bob_at, "10"], None));
-    assert_eq!(
-        ok(wallet(&bob, &["receive", "-"], Some(&payment))).trim(),
-        "received 10 sat"
-    );
-    assert_eq!(json(&alice, &["notes", "unlink"])["unlinked"], 0);
-    assert_eq!(available(&alice), (52, 0));
-}
-
-#[test]
 fn a_restored_backup_drops_the_notes_spent_since() {
     let hub = Server::start(FEE);
     let dir = tempfile::tempdir().unwrap();
@@ -399,7 +355,7 @@ fn a_restored_backup_drops_the_notes_spent_since() {
 
     ok(wallet(&alice, &["pay", &bob_at, "60"], None));
     assert_eq!(available(&backup), (100, 0));
-    // Consolidation consumed every original note. The hub proves it, and
+    // The payment spent the original note. The hub proves it, and
     // the change it paid Alice comes back with it: the backup is what
     // Alice is, and does not count those old notes twice.
     let checked = json(&backup, &["notes", "check"]);
@@ -415,15 +371,14 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     );
     assert_eq!(available(&alice), (39, 0));
 
-    // A fresh copy sees the change. Notes spent from it are dropped by
-    // the first file too, whichever privately varied distribution was
-    // chosen. Compare with the actual inputs, not a specific layout.
+    // A fresh copy sees the change. The notes spent from it are dropped
+    // by the first file too, and the change the copy made comes back.
     std::fs::copy(&alice, &backup).unwrap();
     ok(wallet(&backup, &["pay", &bob_at, "30"], None));
     let db = rusqlite::Connection::open(&backup).unwrap();
     let spent = db
         .query_row(
-            "SELECT SUM(n.denom) FROM notes n JOIN sends s ON s.id = n.spent_by
+            "SELECT SUM(n.amount) FROM notes n JOIN sends s ON s.id = n.spent_by
              WHERE s.amount = 30000",
             [],
             |r| r.get::<_, i64>(0),
@@ -431,95 +386,13 @@ fn a_restored_backup_drops_the_notes_spent_since() {
         .unwrap() as u64
         // The wallet keeps notes in msat.
         / 1_000;
-    assert!((31..=39).contains(&spent));
+    assert_eq!(spent, 39);
     // And the change the copy was paid comes back to the first file.
     let checked = json(&alice, &["notes", "check"]);
     assert_eq!(checked["dropped"], spent, "{checked}");
     assert_eq!(checked["recovered"], spent - 31, "{checked}");
     assert_eq!(available(&alice), (8, 0), "{checked}");
     assert_eq!(available(&backup), (8, 0));
-}
-
-#[test]
-fn explicit_note_optimization_previews_its_fee_and_records_the_actual_operation() {
-    let hub = Server::start(FEE);
-    let dir = tempfile::tempdir().unwrap();
-    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
-    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
-    let preview = json(&alice, &["notes", "optimize", &hub.url()]);
-    assert_eq!(preview["optimized"], false);
-    assert_eq!(preview["fee"], 1);
-    assert_eq!(preview["notes_before"], 1);
-    assert!((18..=24).contains(&preview["notes_after"].as_u64().unwrap()));
-    assert_eq!(available(&alice), (64, 0));
-    assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
-    failed(
-        wallet(
-            &alice,
-            &["notes", "optimize", &hub.url(), "--max-fee", "0"],
-            None,
-        ),
-        1,
-        "more than the limit",
-    );
-    let done = json(&alice, &["notes", "optimize", &hub.url(), "--max-fee", "1"]);
-    assert_eq!(done["optimized"], true);
-    assert_eq!(done["fee"], preview["fee"]);
-    assert_eq!(done["notes_after"], preview["notes_after"]);
-    assert_eq!(available(&alice), (63, 0));
-    let history = json(&alice, &["history"]);
-    assert_eq!(history.as_array().unwrap().len(), 1);
-    assert_eq!(history[0]["optimization"], true);
-    assert_eq!(history[0]["amount"], 0);
-    // Its notes counted: one in, those quoted kept.
-    assert_eq!(history[0]["notes_in"], 1);
-    assert_eq!(history[0]["notes_kept"], preview["notes_after"]);
-    let text = ok(wallet(&alice, &["history"], None));
-    assert!(text.contains("optimized notes"));
-    let counted = format!(
-        "optimized notes, 1 in, {} kept, fee",
-        preview["notes_after"]
-    );
-    assert!(text.contains(&counted), "{text}");
-    assert!(text.contains("received  64 sat"), "{text}");
-    assert_eq!(json(&alice, &["resume"])["paid"], Value::Array(vec![]));
-}
-
-#[test]
-fn resume_automatically_shapes_rested_notes_without_handing_over_a_payment() {
-    let hub = Server::start(FEE);
-    let dir = tempfile::tempdir().unwrap();
-    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
-    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
-    assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
-    let db = rusqlite::Connection::open(&alice).unwrap();
-    let rest = || {
-        db.execute("UPDATE notes SET unlinked_at = 1 WHERE unlinked = 1", [])
-            .unwrap()
-    };
-    rest();
-    // A large note alone removes no surplus split: not paid for unasked.
-    assert_eq!(json(&alice, &["resume"])["paid"], Value::Array(vec![]));
-    assert_eq!(available(&alice), (64, 0));
-    assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
-    // Dust past the healthy 24 notes is merged, for less than it is worth.
-    for _ in 0..30 {
-        let dust = serde_json::to_string(&hub.pay(&address(&alice_at), 1)).unwrap();
-        ok(wallet(&alice, &["receive", "-"], Some(&dust)));
-    }
-    rest();
-    let resumed = json(&alice, &["resume"]);
-    assert_eq!(resumed["paid"], Value::Array(vec![]));
-    assert_eq!(available(&alice), (93, 0));
-    let history = json(&alice, &["history"]);
-    assert_eq!(history.as_array().unwrap().len(), 1);
-    assert_eq!(history[0]["optimization"], true);
-    assert!(history[0]["notes_in"].as_u64().unwrap() > 7);
-    assert!(history[0]["notes_kept"].as_u64().unwrap() <= 24);
-    json(&alice, &["resume"]);
-    assert_eq!(json(&alice, &["history"]).as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -869,7 +742,8 @@ fn an_invoice_made_by_a_provider_pays_the_wallet_at_a_hub_without_a_gateway() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert_eq!(state, "received");
-    assert_eq!(available(&alice), (100, 0));
+    // Issued in public: refreshed for the hub's fee.
+    assert_eq!(available(&alice), (99, 0));
 }
 
 #[test]
@@ -1703,11 +1577,19 @@ fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
     assert_eq!(json(&alice, &["resume"])["deposits"][0]["state"], "open");
     hub.mine(1, None);
     hub.round();
-    assert_eq!(
-        json(&alice, &["resume"])["deposits"][0]["state"],
-        "received"
-    );
-    assert_eq!(available(&alice), (2_000, 0));
+    let resumed = json(&alice, &["resume"]);
+    assert_eq!(resumed["deposits"][0]["state"], "received");
+    // Its notes were issued in public, so the hub knows what they are
+    // worth: resume pays them to the wallet itself, for the hub's fee.
+    assert_eq!(resumed["refreshed"], 1, "{resumed}");
+    assert_eq!(available(&alice), (1_999, 0));
+    let history = json(&alice, &["history"]);
+    assert_eq!(history.as_array().unwrap().len(), 1, "{history}");
+    assert_eq!(history[0]["refresh"], true);
+    assert_eq!(history[0]["payee"], alice_at(&alice).as_str());
+    let text = ok(wallet(&alice, &["history"], None));
+    assert!(text.contains("refreshed notes, fee 1 sat"), "{text}");
+    assert_eq!(json(&alice, &["notes", "refresh"])["refreshed"], 0);
     let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
     assert!(text.contains("deposit received  2,000 sat"), "{text}");
     // The hub claims the coins, which are no longer the payer's.
@@ -1747,7 +1629,7 @@ fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
         resumed["deposits"][0]["state"],
         "canceled (canceled by its hub)"
     );
-    assert_eq!(available(&alice), (2_000, 0));
+    assert_eq!(available(&alice), (1_999, 0));
     failed(
         refund(late_hash),
         1,
@@ -1811,7 +1693,8 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
         resumed["deposits"][0]["funding"]["outpoint"],
         paid.to_string()
     );
-    assert_eq!(available(&alice), (140, 0));
+    // Issued in public: refreshed for the hub's fee.
+    assert_eq!(available(&alice), (139, 0));
     // The provider claims the coin, by its key path signed with the wallet.
     let mut sent = Vec::new();
     for _ in 0..100 {
@@ -1878,7 +1761,9 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
         received.iter().any(|d| d["state"] == "received"),
         "{resumed}"
     );
-    assert_eq!(available(&alice), (140 + amount, 0));
+    // What the move brought is issued in public too: refreshed for the
+    // hub's fee, as the first deposit was.
+    assert_eq!(available(&alice), (139 + amount - 1, 0));
 }
 
 #[test]
@@ -2130,7 +2015,7 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
                 && e["fields"]["time.idle"].is_string()
         })
     };
-    for step in ["plan", "send", "unlink"] {
+    for step in ["plan", "send"] {
         assert!(closed(step), "{step} in {said}");
     }
     // Its change opened and kept once released: counts and times alone.
@@ -2148,12 +2033,12 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
                 && e["fields"]["path"] == path
         })
     };
-    for path in ["/v1/offer", "/v1/release", "/v1/unlink"] {
+    for path in ["/v1/offer", "/v1/release"] {
         let asked = asked(path).unwrap_or_else(|| panic!("{path} in {said}"));
         assert_eq!(asked["fields"]["status"], 200, "{asked}");
         assert!(asked["fields"]["sent"].as_u64().unwrap() > 0, "{asked}");
         assert!(asked["fields"]["ms"].is_u64(), "{asked}");
-        // In the payment's lane, its change unlinked in another.
+        // In the payment's lane.
         assert!(
             asked["fields"]["lane"]
                 .as_str()
@@ -2164,7 +2049,6 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
     }
     let lane = |path: &str| asked(path).unwrap()["fields"]["lane"].clone();
     assert_eq!(lane("/v1/offer"), lane("/v1/release"));
-    assert_ne!(lane("/v1/offer"), lane("/v1/unlink"));
 }
 
 /// A payment to a code naming no mailbox, kept at its hub, is said kept
@@ -2640,13 +2524,7 @@ fn a_short_command_collects_in_the_background_for_the_next_history() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let history = ok(wallet(&bob, &["history"], None));
-        let unlinked: i64 = rusqlite::Connection::open(&bob)
-            .unwrap()
-            .query_row("SELECT count(*) FROM notes WHERE unlinked = 1", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        if history.contains("received  30 sat") && unlinked > 0 {
+        if history.contains("received  30 sat") {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "{history}");
@@ -3570,9 +3448,9 @@ fn the_parts_of_a_big_bearer_note_are_lines_that_receive_reads_back() {
     let alice = funded(dir.path(), "alice", &hub, 4_000);
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
 
-    // Small: one static frame, upper case, which reads back too.
+    // Upper case, which reads back too: a note carries its notes' issuance
+    // proofs, so even a small one is more than a static code holds.
     let small = ok(wallet(&alice, &["bearer", "make", "4", "--frames"], None));
-    assert_eq!(small.lines().count(), 1, "{small}");
     assert_eq!(small, small.to_ascii_uppercase());
     ok(wallet(&bob, &["receive", "-"], Some(&small)));
     assert_eq!(available(&bob), (3, 0));

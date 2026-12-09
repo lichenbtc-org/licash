@@ -289,18 +289,17 @@ pub fn witnessed(w: &licash_wallet::Witnessed) -> Option<String> {
     })
 }
 
-/// What a hub charges a payment: [`fee`] on what it moves and, if it
-/// charges for the notes made, that for each: `1 sat + 0.01% + 0.1 sat a
-/// note`.
+/// What a hub charges a payment, flat: its base and, if it charges for the
+/// notes made, that for each: `1 sat + 0.1 sat a note`.
 pub fn payment_fee(fees: &licash_api::Fees) -> String {
-    let on_value = fee(fees.spend.base, fees.spend.ppm);
+    let base = fee(fees.spend.base, 0);
     if fees.output_msat.is_zero() {
-        return on_value;
+        return base;
     }
     let a_note = format!("{} a note", sat(fees.output_msat));
-    match (fees.spend.base.is_zero(), fees.spend.ppm) {
-        (true, 0) => a_note,
-        _ => format!("{on_value} + {a_note}"),
+    match fees.spend.base.is_zero() {
+        true => a_note,
+        false => format!("{base} + {a_note}"),
     }
 }
 
@@ -310,8 +309,8 @@ pub fn fees(fees: &licash_api::Fees) -> String {
     format!(
         "{} a payment, {} a lock, {} a refund",
         payment_fee(fees),
-        fee(fees.lock.base, fees.lock.ppm),
-        fee(fees.refund.base, fees.refund.ppm)
+        fee(fees.lock.base, 0),
+        fee(fees.refund.base, 0)
     )
 }
 
@@ -437,32 +436,27 @@ mod tests {
         assert_eq!(fee(Msat::ZERO, 100), "0.01%");
         assert_eq!(fee(Msat::sats(1), 10_000), "1 sat + 1%");
         assert_eq!(fee(Msat::from_msat(100), 100), "0.1 sat + 0.01%");
-        let fees = |base, ppm, output_msat| licash_api::Fees {
-            spend: licash_api::Fee {
+        let fees = |base, output_msat| licash_api::Fees {
+            spend: licash_api::SpendFee {
                 base: Msat::sats(base),
-                ppm,
             },
             output_msat: Msat::from_msat(output_msat),
             ..Default::default()
         };
-        assert_eq!(payment_fee(&fees(0, 0, 0)), "free");
-        assert_eq!(payment_fee(&fees(1, 100, 0)), "1 sat + 0.01%");
-        assert_eq!(
-            payment_fee(&fees(1, 100, 100)),
-            "1 sat + 0.01% + 0.1 sat a note"
-        );
-        assert_eq!(payment_fee(&fees(0, 0, 2_000)), "2 sat a note");
-        assert_eq!(payment_fee(&fees(0, 0, 1_250)), "1.25 sat a note");
+        assert_eq!(payment_fee(&fees(0, 0)), "free");
+        assert_eq!(payment_fee(&fees(1, 0)), "1 sat");
+        assert_eq!(payment_fee(&fees(1, 100)), "1 sat + 0.1 sat a note");
+        assert_eq!(payment_fee(&fees(0, 2_000)), "2 sat a note");
+        assert_eq!(payment_fee(&fees(0, 1_250)), "1.25 sat a note");
         let all = licash_api::Fees {
-            lock: licash_api::Fee {
+            lock: licash_api::SpendFee {
                 base: Msat::sats(2),
-                ppm: 0,
             },
-            ..fees(1, 100, 100)
+            ..fees(1, 100)
         };
         assert_eq!(
             super::fees(&all),
-            "1 sat + 0.01% + 0.1 sat a note a payment, 2 sat a lock, free a refund"
+            "1 sat + 0.1 sat a note a payment, 2 sat a lock, free a refund"
         );
         assert_eq!(percent(25_000), "2.5%");
         assert_eq!(percent(1), "1 ppm");

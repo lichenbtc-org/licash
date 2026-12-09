@@ -116,57 +116,23 @@ drops the notes its hub proves spent since (it shows the spend, which the
 wallet verifies: a hub's word alone drops nothing) and takes the change
 those spends paid the wallet. Only the notes' own holder can ask.
 
-Notes are unlinked from the payment that made them as they are received,
-and a payment's change as it is sent, so that their hub cannot tell where
-one came from when it is spent; `notes unlink` asks again for those left linked.
-A hub that restarted no longer unlinks the notes it issued before: the
-wallet renews them, paying them to itself for notes it unlinks, once, if
-the hub's fee on them is at most `--renew-ppm` parts per million of their
-value, or its spending schedule is at most 1 sat base, that relative rate,
-and 0.1 sat per output (`LICASH_WALLET_RENEW_PPM`, 1000 by default, 0 for
-free renewals only). Live contract ceilings take precedence. `history`
-lists a renewal as a payment to the wallet's own address. A payment's notes
-worth a tenth of a sat at most that renewing would leave nothing of (a
-millisatoshi of change, say) are forgotten instead, as gone, rather than
-tried again on each sync.
+A note is of any amount, and the hub it is spent at never learns what it
+was worth (see [value-notes.md](value-notes.md)): a payment makes one note
+for its payee and one of change, for the hub's flat fee. A wallet keeps
+what it is paid as it is, so a backup taken before a payment does not know
+the change, and `notes check` takes it from the hub as above.
 
-Ordinary payments opportunistically consolidate already unlinked notes and
-shape their change toward 18 to 24 notes, using the smallest feasible
-largest denomination. This leaves receiving room below the 32-note claim
-limit without tying a distribution to a contract's cap. Linked notes are
-not added merely to consolidate. Any increase in the payment's fee must
-fit its live contract ceilings or the automatic fee allowance above.
-Notes of under a sat (1, 5, 10, 50, 100 and 500 msat) are made in the
-fewest that make up what an amount has below a sat, and kept apart from
-that count (at most 15 of them); past that they count as any note, so a
-remint merges them into sats. A payment's change may be rounded down to
-a multiple of a denomination (5 msat, 10 msat and so on), what is below
-it paid to its hub with the fee: the rounding that leaves the wallet the
-most is taken, so no note of change is made that costs more in its
-hub's fee per note than giving it up, and never of the amount paid. The resulting denominations can change whether a later Lightning lock
-needs a paid self-payment to make exact notes. Consolidation also consumes
-old notes: keep wallet backups current, since a stale copy does not know
-the replacement notes and cannot recover them from the seed alone.
-
-A wallet that mostly receives gathers many small notes, so `notes unlink`,
-`receive FILE`, `lock claim` and `resume` also maintain them: at most one remint per hub
-of unlinked notes to itself, toward the same distribution. Notes rest 1 to 6
-hours after unlinking (a few minutes when nearing the 32-note limit), as
-does the hub after each remint, so that a remint follows no payment closely.
-Its fee must fit the live contract ceilings or the automatic allowance
-above, and at most 1% of the notes held at that hub (at least 1 sat) is
-spent on it in any 24 hours. A paid remint must also cost less than the
-notes it removes past the healthy 24 are worth, counting the smallest notes
-it spends: someone sending the wallet dust to force remints (its hub, say)
-never earns more in fees than it sent. So large notes alone are split
-automatically only where that is free; a payment's change or `notes optimize`
-splits them otherwise. A failed remint never fails the command, and
-one refused for its fee is not retried at a higher one. `notes optimize <hub>`
-previews a remint with its fee; `notes optimize <hub> --max-fee SAT` makes it
-now, within that fee and the contract ceilings, bypassing the rests, the
-daily budget and the worth rule. `history` lists a remint as `optimized
-notes`, with how many notes went in and how many it keeps (`notes_in` and
-`notes_kept` with `--json`), and its fee.
+A hub knows the amount of a note issued in public (a deposit, a payment
+received over Lightning) or named in a close that did not complete. The
+wallet pays such notes to itself, in one spend a hub, so that it holds
+notes the hub knows nothing of: after it receives or claims one, on
+`resume`, and when `notes refresh` asks, for the hub's flat fee. Notes
+worth no more than that fee stay as they are. `history` lists the spend as
+a payment to the wallet's own address, `refreshed notes` with its fee
+(`"refresh": true` with `--json`), and `receive`, `lock claim`, `swap`,
+`bearer` and `resume` tell how many notes they refreshed (`"refreshed"` with
+`--json`, none if the hub did not answer: the next try refreshes them). A
+failed refresh never fails the command.
 A wallet file of a build since beta-1 is read, an earlier version of a
 component stepped forward at its first open; one of a later version is
 refused and left as it is ([releases.md](releases.md#compatibility)).
@@ -224,8 +190,8 @@ to wait for collection to finish now. Keep `watch` running, or schedule
 Restart an existing `watch` process after upgrading so it shares the
 collection lock with the new CLI.
 `pay` does not mail older receipts:
-a slow relay must not delay a new payment kept at its hub. Its change is
-still unlinked before exit. Payments kept at the hub appear on Nostr only
+a slow relay must not delay a new payment kept at its hub. What its hub knows is
+still refreshed before exit. Payments kept at the hub appear on Nostr only
 if they missed the hour. `pay --note TEXT` tells the payee TEXT (its words
 one space apart, at most 200 bytes), and `--share-code` the wallet's own
 code, proved to the payee alone (a proof they could have forged
@@ -287,7 +253,7 @@ delivery failures and actionable warnings remain visible without logging.
 To see where a slow `pay` spends its time, run it with
 `RUST_LOG=warn,licash_wallet=debug,licash_transport=debug,licash_tor=debug`
 and `--log json` (which keeps timestamps): each step (spans `plan`, `send`,
-`deliver`, `unlink`) is told as it ends with its `time.busy` and
+`deliver`) is told as it ends with its `time.busy` and
 `time.idle`, each request by method, path (never its query), bytes each way,
 status and `ms`, over `--tor` each stream opened with its `circuit_ms` and
 each spare lane taken, and once released, the time its change took to open
@@ -599,7 +565,7 @@ The fees a hub charges as a contract opens there are the most the wallet
 agreed to pay it, kept with the contract in the wallet file. A hub may
 raise its fees whenever it likes: while it charges more than agreed (at
 several live contracts, the least of each fee), payments and locks there
-are refused, its notes are not renewed, and `hub list` says so. `hub fees
+are refused, its notes are not refreshed, and `hub list` says so. `hub fees
 <hub>` asks the hub again and shows what it charges beside what was agreed;
 `hub fees <hub> --yes` agrees to what was last shown, each fee raised to
 it and none lowered. Contracts opened before fees were kept with them hold
@@ -827,7 +793,7 @@ imports all the same. `device export HUB --to CODE --out FILE --yes` on
 the first freezes HUB there and writes its notes at HUB, and the refunds
 of its payments stuck there, sealed to that code; `device import FILE`
 imports them on the other, as a bridge's are. Frozen, the wallet pays,
-locks, unlinks, renews and remakes nothing at HUB, nor do its own
+locks and refreshes nothing at HUB, nor do its own
 recoveries claim those notes; it still receives there, and the same
 export again, to the same code, hands over what arrived since. `device
 exported` lists the hubs frozen. To undo it, `device discard SOURCE` on
@@ -841,7 +807,7 @@ With `--tor`, the wallet reaches hubs, swap providers and Nostr relays,
 onion services included, through a Tor client of its own (Arti), which
 keeps its state in `tor/` next to the wallet file. Each payment it takes
 from an inbox, each payment on from an extra code, each check of whether a
-payee collected a payment and each unlinking at a hub runs on circuits and
+payee collected a payment and each refreshing at a hub runs on circuits and
 connections of its own; the rest shares one circuit per host. `--proxy
 socks5h://127.0.0.1:9050` goes through a Tor daemon instead, without
 that split. A hub that is an onion service needs `--tor` or such a

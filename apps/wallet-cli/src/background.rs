@@ -20,7 +20,6 @@ pub struct Collection {
     wallet: PathBuf,
     tor: bool,
     proxy: Option<String>,
-    renew_ppm: u32,
     collect_min: Msat,
 }
 
@@ -30,7 +29,6 @@ impl Collection {
             wallet,
             tor: cli.tor,
             proxy: cli.proxy.clone(),
-            renew_ppm: cli.renew_ppm,
             collect_min: cli.collect_min,
         }
     }
@@ -53,7 +51,6 @@ impl Collection {
             .arg("collect-background")
             .env("LICASH_WALLET_TOR", if self.tor { "true" } else { "false" })
             .env_remove("LICASH_WALLET_PROXY")
-            .env("LICASH_WALLET_RENEW_PPM", self.renew_ppm.to_string())
             .env(
                 "LICASH_WALLET_COLLECT_MIN",
                 self.collect_min.to_string().trim_end_matches(" sat"),
@@ -132,7 +129,6 @@ impl Collection {
         let collect = async {
             let (http, tor) = transport_at(&self.wallet, self.tor, self.proxy.as_deref())?;
             let wallet = Wallet::open(&self.wallet, http)?;
-            wallet.set_renew_limit(self.renew_ppm);
             wallet.set_collect_minimum(self.collect_min);
             if !wallet.hubs()?.is_empty() {
                 let route = route(tor, self.proxy.as_deref())?;
@@ -144,7 +140,7 @@ impl Collection {
                     }
                 });
                 if !collected.received.is_empty() {
-                    wallet.unlink().await.context("unlink collected notes")?;
+                    wallet.refresh().await.context("refresh collected notes")?;
                 }
             }
             anyhow::Ok(())

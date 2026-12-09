@@ -173,7 +173,7 @@ async fn pay(
         s.hub.trim_end_matches('/') == at && s.payee == info.address && s.amount == amount
     });
     if let Some(sent) = last.filter(|s| s.state == State::Done) {
-        let release = wallet.payment(&sent.id)?.release;
+        let release = wallet.payment_release(&sent.id)?;
         if let Ok(status) = post(hub, digest, &release, proxy).await? {
             return Ok(status);
         }
@@ -182,9 +182,9 @@ async fn pay(
         eprintln!("paying {hub} {} for the check", crate::say::sat(amount));
     }
     let paid = wallet.send(hub, &info.address, amount).await?;
-    // Its change, linked to it until then.
-    crate::unlink(wallet).await;
-    let posted = post(hub, digest, &paid.payment.release, proxy).await;
+    crate::refresh(wallet).await;
+    let release = wallet.payment_release(&paid.id)?;
+    let posted = post(hub, digest, &release, proxy).await;
     match posted.with_context(|| format!("payment {} made, not posted: upload again", paid.id))? {
         Ok(status) => Ok(status),
         Err(why) => bail!("{hub}: payment {} refused ({why})", paid.id),

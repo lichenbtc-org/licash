@@ -4,7 +4,7 @@ mod support;
 use std::{path::Path, process::Output};
 
 use axum::{extract::State, http::StatusCode, routing::post, Router};
-use licash_api::Fee;
+use licash_api::SpendFee;
 use licash_chain_client::Source;
 use serde_json::Value;
 use support::{wallet, Server};
@@ -26,7 +26,7 @@ fn json(file: &Path, args: &[&str]) -> Value {
 
 #[test]
 fn an_accepted_spend_with_a_lost_response_keeps_its_inputs_and_retries_identically() {
-    let hub = Server::with_tweaks(Fee::default());
+    let hub = Server::with_tweaks(SpendFee::default());
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("wallet.sqlite");
     ok(wallet(&file, &["init"], None));

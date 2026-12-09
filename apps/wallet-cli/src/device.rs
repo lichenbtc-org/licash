@@ -26,7 +26,7 @@ pub enum DeviceCommand {
     },
     /// Freeze this wallet's notes at HUB and export them to the wallet
     /// that showed the pairing CODE, written to --out for it to import.
-    /// Frozen, the wallet spends nothing at HUB and unlinks nothing there,
+    /// Frozen, the wallet spends nothing at HUB and refreshes nothing there,
     /// until unfrozen; it still receives. The same again, to the same
     /// code, exports what was received meanwhile too.
     Export {

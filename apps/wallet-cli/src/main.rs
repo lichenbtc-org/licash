@@ -1,7 +1,6 @@
 //! `licash-wallet`: pay and get paid through Licash hubs.
 
 use std::{
-    collections::HashMap,
     io::{IsTerminal, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -18,8 +17,8 @@ use licash_api::Payment;
 use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
-    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PartTo,
-    PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
+    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PaymentCode,
+    PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
@@ -73,16 +72,6 @@ struct Cli {
     /// Print results as JSON.
     #[arg(long, global = true)]
     json: bool,
-    /// The most to pay renewing notes, in parts per million.
-    ///
-    /// Renew notes a hub no longer unlinks since it restarted, paying them
-    /// to the wallet itself, only if its fee on them is at most this many
-    /// parts per million of their value, or its spending schedule is at
-    /// most 1 sat base, this rate and 0.1 sat per output. Contract ceilings
-    /// take precedence. 0 renews them only for free.
-    #[arg(long, global = true, env = "LICASH_WALLET_RENEW_PPM",
-          default_value_t = licash_wallet::RENEW_PPM)]
-    renew_ppm: u32,
     /// Collect no payment paying less, in sat, from hubs' inboxes or the
     /// mailbox: neither kept nor acknowledged, so that a flood of tiny
     /// payments costs nothing to keep or spend. Their payers mail them
@@ -189,7 +178,7 @@ enum Command {
     /// AMOUNT, a code asking for it. --lightning makes an invoice, --deposit
     /// an address on Bitcoin paying notes, --onchain shows the code to pay on
     /// Bitcoin, --address the Licash address. Given a FILE (`-` for stdin)
-    /// holding a payment handed over, takes it and unlinks its notes. Given
+    /// holding a payment handed over, takes it and refreshes its notes. Given
     /// the text of a bearer note (as the argument, in a FILE or on stdin,
     /// or the parts of its animated QR code, one a line), takes its money.
     Receive(receive::Args),
@@ -203,7 +192,7 @@ enum Command {
         #[arg(long, value_enum)]
         kind: Option<HistoryKind>,
     },
-    /// Finish the payments under way and unlink the notes still linked.
+    /// Finish the payments under way and refresh the notes their hub knows.
     Resume {
         /// The chain, for its height: a protected invoice's payment, or a
         /// deposit's, is taken only at a height the wallet knows of itself
@@ -364,7 +353,7 @@ enum Command {
         #[command(subcommand)]
         command: PaymentCommand,
     },
-    /// The wallet's notes: collect, unlink, optimize, check.
+    /// The wallet's notes: collect, refresh, check.
     Notes {
         #[command(subcommand)]
         command: NotesCommand,
@@ -446,7 +435,7 @@ enum HubCommand {
     /// What the hub at URL charges now, asked again, beside what the
     /// wallet agreed to pay it at most: its fees as the wallet's contracts
     /// there opened. A hub charging more is paid nothing, and its notes
-    /// are not renewed, until --yes agrees to what was shown.
+    /// are not refreshed, until --yes agrees to what was shown.
     Fees {
         url: String,
         /// Agree to its fees, as last shown.
@@ -512,23 +501,16 @@ enum NotesCommand {
     /// Collect the payments kept for this wallet.
     ///
     /// Receive the payments the wallet's hubs keep for it and those sent to
-    /// its mailbox, on the relays its hubs name, and unlink their notes;
+    /// its mailbox, on the relays its hubs name, and refresh their notes;
     /// then mail the payments due to their payees, as `payment deliver` does.
     Collect,
-    /// Unlink the notes held from the payments they came in.
-    Unlink,
-    /// Preview or make a smaller-denomination note layout.
+    /// Pay the notes a hub knows the amount of to the wallet itself.
     ///
-    /// Preview a smaller-denomination note layout at a trusted hub.
-    /// --max-fee executes it within that satoshi limit, bypassing automatic
-    /// rest periods, the daily shaping budget and the rule that an automatic
-    /// remint costs less than the surplus notes it merges, but not contract
-    /// ceilings.
-    Optimize {
-        hub: String,
-        #[arg(long)]
-        max_fee: Option<Msat>,
-    },
+    /// A note issued in public (a deposit, a payment received over
+    /// Lightning) or named in a close that did not complete is known to its
+    /// hub with its amount. Paying it to the wallet itself, in one spend a
+    /// hub, makes notes the hub knows nothing of, for the hub's fee.
+    Refresh,
     /// Drop the notes a restored copy of this wallet spent.
     ///
     /// Drop the notes a copy of this wallet spent, as after restoring an
@@ -937,7 +919,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             *collection = Some(background);
         }
     }
-    wallet.set_renew_limit(cli.renew_ppm);
     wallet.set_collect_minimum(cli.collect_min);
     contract::agree(&wallet, &path);
     match cli.command {
@@ -1047,7 +1028,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let info = wallet.add_hub(&url).await?;
             let fees = info.fees;
             let charges =
-                match fees.spend == licash_api::Fee::default() && fees.output_msat.is_zero() {
+                match fees.spend == licash_api::SpendFee::default() && fees.output_msat.is_zero() {
                     true => "trusted: it charges no fee".to_owned(),
                     false => format!("trusted: it charges {} a payment", say::payment_fee(&fees)),
                 };
@@ -1190,38 +1171,25 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         } => {
             let sends = wallet.sends()?;
             let notes = wallet.payment_notes()?;
-            // An optimization's notes in and kept, not to count them.
-            let mut optimized = HashMap::new();
-            for s in sends
-                .iter()
-                .filter(|s| s.is_optimization(&wallet.address()))
-            {
-                optimized.insert(s.id.clone(), optimized_notes(&wallet, &s.id)?);
-            }
+            // The wallet's notes paid to itself by a refresh, no payment.
+            let refreshes = wallet.journal()?.maintenance;
             if json {
                 let rows = sends.iter().map(|s| {
                     let (note, from) = note_json(notes.get(&s.id));
-                    let mut row = json!({
+                    let row = json!({
                         "id": s.id, "hub": s.hub, "payee": encode(&s.payee),
                         "amount": say::json_sat(s.amount), "fee": say::json_sat(s.fee), "state": state(&s.state), "created_at": s.created_at,
-                        "optimization": s.is_optimization(&wallet.address()),
+                        "refresh": refreshes.contains(&s.id),
                         "note": note, "shared_code": from.is_some(),
                     });
-                    if let Some(counts) = optimized.get(&s.id) {
-                        row["notes_in"] = json!(counts.map(|c| c.0));
-                        row["notes_kept"] = json!(counts.map(|c| c.1));
-                    }
                     row
                 });
                 show(true, rows.collect(), String::new());
             } else {
                 let receipts = wallet.receipts()?;
                 let sent = sends.iter().map(|s| {
-                    let amount = if let Some(counts) = optimized.get(&s.id) {
-                        let counts = counts.map_or_else(String::new, |(spent, kept)| {
-                            format!(", {spent} in, {kept} kept")
-                        });
-                        format!("optimized notes{counts}, fee {}", say::sat(s.fee))
+                    let amount = if refreshes.contains(&s.id) {
+                        format!("refreshed notes, fee {}", say::sat(s.fee))
                     } else {
                         say::plus(s.amount, s.fee)
                     };
@@ -1359,80 +1327,26 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 None => only_hub(&wallet)?,
             };
             let received = wallet.claim(&hub, &id, &bytes(&preimage)?).await?;
-            let unlinked = unlink(&wallet).await;
+            let refreshed = refresh(&wallet).await;
             let amount = received.amount;
             show(
                 json,
                 json!({
                     "id": received.id, "hub": received.hub, "amount": say::json_sat(amount),
-                    "unlinked": unlinked,
+                    "refreshed": refreshed,
                 }),
                 format!("received {}", say::sat(amount)),
             );
         }
         Command::Notes {
-            command: NotesCommand::Unlink,
+            command: NotesCommand::Refresh,
         } => {
-            let unlinked = wallet.unlink().await?;
-            let optimized = maintain(&wallet).await;
+            let refreshed = wallet.refresh().await?;
             show(
                 json,
-                json!({ "unlinked": unlinked, "optimized": optimized }),
-                format!("unlinked {unlinked} notes"),
+                json!({ "refreshed": refreshed }),
+                format!("refreshed {refreshed} notes"),
             );
-        }
-        Command::Notes {
-            command: NotesCommand::Optimize { hub, max_fee },
-        } => {
-            let hub = hub.trim_end_matches('/');
-            anyhow::ensure!(
-                wallet.hubs()?.iter().any(|(url, _)| url == hub),
-                "{hub} is no hub this wallet trusts"
-            );
-            let (quote, id) = match max_fee {
-                Some(max_fee) => match wallet.optimize_notes(hub, max_fee).await? {
-                    Some(done) => (Some(done.quote), Some(done.id)),
-                    None => (None, None),
-                },
-                None => {
-                    wallet.add_hub(hub).await?;
-                    (wallet.optimization_quote(hub)?, None)
-                }
-            };
-            match quote {
-                Some(quote) => {
-                    let status = if id.is_some() { "optimized" } else { "preview" };
-                    let mut line = format!(
-                        "{status}: {} to {} notes, reminting {}, fee {}{}",
-                        quote.notes_before,
-                        quote.notes_after,
-                        say::sat(quote.value),
-                        say::sat(quote.fee),
-                        say::share(quote.fee, quote.value)
-                            .map(|s| format!(" ({s})"))
-                            .unwrap_or_default(),
-                    );
-                    if id.is_none() {
-                        line.push_str(&format!(
-                            "\n--max-fee {} executes this within that limit",
-                            quote.fee
-                        ));
-                    }
-                    show(
-                        json,
-                        json!({ "hub": quote.hub, "value": say::json_sat(quote.value),
-                        "fee": say::json_sat(quote.fee),
-                        "notes_before": quote.notes_before, "notes_after": quote.notes_after,
-                        "id": id, "optimized": id.is_some() }),
-                        line,
-                    );
-                }
-                None => show(
-                    json,
-                    json!({ "hub": hub, "optimized": false }),
-                    "no note optimization available (or one is pending)".into(),
-                ),
-            }
         }
         Command::History {
             kind: Some(HistoryKind::Invoices),
@@ -1543,9 +1457,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 }
                 swap => swap?,
             };
-            let unlinked = unlink(&wallet).await;
+            let refreshed = refresh(&wallet).await;
             let mut shown = swap_json(&swap);
-            shown["unlinked"] = json!(unlinked);
+            shown["refreshed"] = json!(refreshed);
             match &swap.state {
                 SwapState::Failed(reason) => {
                     show(json, shown, swap_line(&swap));
@@ -2180,9 +2094,7 @@ async fn born(
 async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     let resumed = wallet.resume().await?;
     let bearers = wallet.resume_bearers().await?;
-    let unlinked = unlink(wallet).await;
-    // `unlink` also runs best-effort maintenance. No optimization payment
-    // is returned as a handover by the wallet's resume.
+    let refreshed = refresh(wallet).await;
     let mut lines = Vec::new();
     for paid in &resumed.paid {
         let id = &paid.id;
@@ -2229,7 +2141,7 @@ async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
             "bearers": bearers.moved.iter().map(bearer::resumed_json).collect::<Vec<_>>(),
             "bearers_pending": bearers.failed.iter()
                 .map(|(id, r)| json!({ "id": id, "reason": r })).collect::<Vec<_>>(),
-            "unlinked": unlinked,
+            "refreshed": refreshed,
         }),
         lines.join("\n"),
     );
@@ -2382,10 +2294,10 @@ async fn pay(
             }
         }
     }
-    // Preserve change unlinking, but leave older receipts to delivery runs:
+    // Refresh what its hub knows, but leave older receipts to delivery runs:
     // a relay timeout must not hold up a new payment kept at its hub.
-    let _ = unlink(wallet)
-        .instrument(tracing::info_span!("unlink"))
+    let _ = refresh(wallet)
+        .instrument(tracing::info_span!("refresh"))
         .await;
     Ok(())
 }
@@ -2494,13 +2406,13 @@ async fn watch(
                 Vec::new()
             }
         };
-        let unlinking = async {
+        let refreshing = async {
             if !received.is_empty() {
-                unlink(wallet).await;
+                refresh(wallet).await;
             }
         };
         let (_, mailed, _) = tokio::join!(
-            unlinking,
+            refreshing,
             deliver_due(wallet, route),
             bridge::top_up_due(wallet, json)
         );
@@ -2602,13 +2514,13 @@ async fn mailbox(
         .map(|(_, paid)| paid.id.clone())
         .collect();
     let received = collected_said(collected);
-    let unlinking = async {
+    let refreshing = async {
         match received.is_empty() {
             true => Some(0),
-            false => unlink(wallet).await,
+            false => refresh(wallet).await,
         }
     };
-    let (unlinked, _) = tokio::join!(unlinking, deliver_due(wallet, route));
+    let (refreshed, _) = tokio::join!(refreshing, deliver_due(wallet, route));
     let notes = wallet.payment_notes()?;
     let rows: Vec<_> = received
         .iter()
@@ -2640,7 +2552,7 @@ async fn mailbox(
     }
     show(
         json,
-        json!({ "received": rows, "at_codes": code_rows, "unlinked": unlinked }),
+        json!({ "received": rows, "at_codes": code_rows, "refreshed": refreshed }),
         lines.join("\n"),
     );
     Ok(())
@@ -2718,48 +2630,19 @@ fn route(tor: Option<licash_tor::Tor>, proxy: Option<&str>) -> anyhow::Result<Ro
     })
 }
 
-/// Unlink what can be: a failure leaves notes linked until the next try.
-async fn unlink(wallet: &Wallet<Http>) -> Option<usize> {
-    let unlinked = match wallet.unlink().await {
-        Ok(unlinked) => Some(unlinked),
+/// Refresh what can be: a failure leaves notes their hub knows as they are
+/// until the next try.
+async fn refresh(wallet: &Wallet<Http>) -> Option<usize> {
+    match wallet.refresh().await {
+        Ok(refreshed) => Some(refreshed),
         Err(e) => {
             eprintln!(
-                "warning: some notes stay linked for now ({}); resume unlinks them",
-                say::terminal(&e.to_string())
-            );
-            None
-        }
-    };
-    maintain(wallet).await;
-    unlinked
-}
-
-/// A failed background optimization never turns a successful payment or
-/// receipt into a failed command.
-async fn maintain(wallet: &Wallet<Http>) -> Option<usize> {
-    match wallet.maintain_notes().await {
-        Ok(optimized) => Some(optimized),
-        Err(e) => {
-            eprintln!(
-                "warning: note optimization deferred ({})",
+                "warning: some notes stay known to their hub for now ({}); resume refreshes them",
                 say::terminal(&e.to_string())
             );
             None
         }
     }
-}
-
-/// How many notes the optimization `id` spent, and how many of the
-/// wallet's it keeps instead, known before its hub releases them. None
-/// once given up: it spent none.
-fn optimized_notes(wallet: &Wallet<Http>, id: &str) -> anyhow::Result<Option<(usize, usize)>> {
-    let spent = wallet.operation_notes(id)?.spent.len();
-    let kept = wallet
-        .operation_parts(id)?
-        .into_iter()
-        .find(|part| matches!(part.to, PartTo::Kept))
-        .map_or(0, |part| part.notes.len());
-    Ok((spent > 0).then_some((spent, kept)))
 }
 
 /// The hub holding the most.
