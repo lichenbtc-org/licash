@@ -3357,7 +3357,12 @@ async fn stale_copy<T: licash_wallet::Transport>(
     copy_dir(&mine, &stale)?;
     let wallet = Wallet::open(&mine.join("wallet.sqlite"), Http::new(None)?)?;
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
-    wallet.send(&url, &bob, Msat::sats(32_768)).await?;
+    // A payment takes the largest notes first. Her funded notes may be the
+    // largest ones (of the slim graph they are 35 695 sat): it then pays
+    // more than they are worth, so that it takes one of the four notes her
+    // claim is of, not the funded one alone, which the claim leaves out.
+    let paid = 32_768.max(opened.funded + 1);
+    wallet.send(&url, &bob, Msat::sats(paid)).await?;
     let left = available(&wallet)?;
     ensure!(left < 131_072 + opened.funded, "{left} left");
     drop(wallet);
