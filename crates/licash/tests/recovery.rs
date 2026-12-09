@@ -1397,6 +1397,137 @@ fn second_claim_of_an_input_voids_the_outputs_of_a_lock_of_the_holders_own_notes
     assert!(owed(&[second(&unrelated)]).is_err());
 }
 
+/// A note is counted once: as an item, or through the outputs or refund of a
+/// lock of her own notes that spends it, never as both. The claim that names
+/// it both ways, whatever the lock's branch, its item order or its amount, is
+/// not a claim, so no filing of it reaches the statement (a filing decodes
+/// through the same constructor); each way alone is owed its value.
+#[test]
+fn a_note_is_counted_once_as_an_item_or_through_her_own_lock() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    let own = derive(SPEND, &hold, 4, 23, 40);
+    let own_note = mint(&o.issuer, &keyset, &own);
+    let refund = derive(SPEND, &hold, 4, 67, 0);
+    let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
+    let lock = timed_lock(terms(), vec![outd(&refund)]).unwrap();
+    let notes = std::slice::from_ref(&own_note);
+    let body = proposal(&keyset, notes, point(47), vec![outd(&carol)], Some(lock)).unwrap();
+    let owners = [owner(SPEND, 23, 40)];
+    let signed = sign_with(&keyset, body, notes, Authorization::Plain, &owners).unwrap();
+    let id = signed.proposal().id();
+    let source = || Source::OwnInputs {
+        id,
+        inputs: vec![own_note.message().clone()],
+        terms: terms(),
+    };
+    let pending = |branch, preimage| Item::Pending {
+        message: refund.message().clone(),
+        source: id,
+        branch,
+        index: 0,
+        amount: refund.amount(),
+        blinding: refund.blinding(),
+        preimage,
+    };
+    let build = |items: Vec<Item>, amount: u32, signers: &[&Derivation]| {
+        let mut authorizations: Vec<_> = signers.iter().map(|d| d.message().clone()).collect();
+        authorizations.sort();
+        let p = o.base.parts();
+        UnsignedClaim::new(
+            claim::Context {
+                base: o.base.digest(),
+                deposit: p.deposit,
+                cap: p.cap,
+            },
+            &p.keyset,
+            amount,
+            claim::Parts {
+                items,
+                sources: vec![source()],
+                activations: vec![],
+                authorizations,
+            },
+            LIMIT,
+        )
+    };
+
+    // The note is a settled item and an input of her own lock in one claim.
+    let twice = "overlapping timed claim value";
+    for branch_item in [pending(Branch::Refund, None), pending(Branch::Pay, Some(Z))] {
+        for amount in [4, 8] {
+            for first in [true, false] {
+                let mut items = vec![settled_item(&own), branch_item.clone()];
+                if !first {
+                    items.reverse();
+                }
+                let err = build(items, amount, &[&own, &refund]).unwrap_err();
+                assert_eq!(err, licash::Error::Protocol(twice.into()));
+            }
+        }
+    }
+
+    // Each way alone is owed the note's value, once.
+    let (chain, _) = activated_chain();
+    let owed_of = |items: Vec<Item>, signers: &[Derivation], witness: Witness| {
+        let unsigned = build(items, 4, &signers.iter().collect::<Vec<_>>()).unwrap();
+        let p = Publication::sign(unsigned, &hold_keys(signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 4,
+            claim_digest: *p.claim().digest(),
+        };
+        decide(&o, &request, &p, &witness, &[], Some(&chain))
+            .unwrap()
+            .owed
+    };
+    let held = Witness {
+        notes: vec![mint(&o.issuer, &keyset, &own)],
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    // As an item (the source is not referenced, so it is no part of it).
+    let as_item = Publication::sign(
+        claim(
+            &o,
+            vec![settled_item(&own)],
+            vec![],
+            vec![],
+            std::slice::from_ref(&own),
+            4,
+        ),
+        &hold_keys(std::slice::from_ref(&own)),
+        LIMIT,
+    )
+    .unwrap();
+    let request = Request {
+        amount: 4,
+        claim_digest: *as_item.claim().digest(),
+    };
+    assert_eq!(
+        decide(&o, &request, &as_item, &held, &[], Some(&chain))
+            .unwrap()
+            .owed,
+        4
+    );
+    // Through the lock's refund.
+    let through_lock = Witness {
+        notes: vec![],
+        sources: vec![SourceWitness::Signed {
+            signed,
+            notes: vec![own_note.clone()],
+        }],
+        activations: vec![],
+        funded: vec![],
+    };
+    let items = vec![pending(Branch::Refund, None)];
+    assert_eq!(
+        owed_of(items, &[own.clone(), refund.clone()], through_lock),
+        4
+    );
+}
+
 /// The value left after a counter is capped by the request, whatever the
 /// amounts of the surviving items add up to.
 #[test]
