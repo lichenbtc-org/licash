@@ -772,32 +772,59 @@ async fn a_wallet_locks_nothing_for_a_lock_fee_past_what_was_quoted_in_all() {
         .invoice_quote_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
-    assert!(quote.lock_fee > Msat::sats(0), "{quote:?}");
+    // The lock's fee, and the split of the change before it.
+    assert_eq!(quote.lock_fee, FEE.base + FEE.base, "{quote:?}");
     let all = quote.costs();
+    // Below the lock's fee alone: refused, nothing paid, not the split.
     let refused = client
         .pay_invoice_via_within(
             PROVIDER,
             A,
             &request,
             Msat::sats(100),
-            Some(all - Msat::sats(1)),
+            Some(all - Msat::sats(2)),
         )
         .await;
     match refused {
         Err(Error::FeeRose { agreed, asked, .. }) => {
-            assert_eq!((agreed, asked), (all - Msat::sats(1), all))
+            assert_eq!((agreed, asked), (all - Msat::sats(2), all - FEE.base))
         }
         other => panic!("{other:?}"),
     }
     assert!(client.locks().unwrap().is_empty());
+    assert!(client.sends().unwrap().is_empty());
     assert!(node.sent().is_empty());
     assert_eq!(client.balance().unwrap()[0].available, Msat::sats(HELD));
 
+    // Between the lock's fee alone and the quote: locked, its change in the
+    // lock, the split skipped as it would pass the ceiling.
     let lock = client
-        .pay_invoice_via_within(PROVIDER, A, &request, Msat::sats(100), Some(all))
+        .pay_invoice_via_within(PROVIDER, A, &request, Msat::sats(100), Some(all - FEE.base))
         .await
         .unwrap();
-    assert_eq!(lock.fee, quote.lock_fee);
+    assert_eq!(lock.fee, FEE.base);
+    assert!(client.sends().unwrap().is_empty());
+    assert_eq!(client.balance().unwrap()[0].available, Msat::sats(0));
+}
+
+/// Within the quote in all, a payment's change is split off before its
+/// lock, which then pays the hub its fee alone.
+#[tokio::test]
+async fn a_wallet_splits_its_change_off_a_lock_within_what_was_quoted_in_all() {
+    let (_net, _dir, node, _provider, client) = via().await;
+    let request = node.invoice(1_000_000, lock_hash(&[6; 32]), DELTA, Outcome::Hang);
+    let quote = client
+        .invoice_quote_via(PROVIDER, A, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    let lock = client
+        .pay_invoice_via_within(PROVIDER, A, &request, Msat::sats(100), Some(quote.costs()))
+        .await
+        .unwrap();
+    assert_eq!(lock.fee + FEE.base, quote.lock_fee);
+    assert_eq!(client.sends().unwrap().len(), 1);
+    let kept = Msat::sats(HELD) - lock.amount - lock.fee - FEE.base;
+    assert_eq!(client.balance().unwrap()[0].available, kept);
 }
 
 #[tokio::test]

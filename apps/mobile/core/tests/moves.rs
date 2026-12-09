@@ -472,11 +472,12 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
     let phone = hubs.phone(1_000);
     let swaps = Swaps::start(&hubs, 0x51, TERMS);
     let quoted = offers(&hubs, &phone, Some(300_000), 1);
-    // The provider's 1 and 1%, and the first hub's 1 on the lock.
+    // The provider's 1 and 1%, and the first hub's 1 on the lock and 1 on
+    // the split of the change before it.
     let offer = &quoted[0];
     assert_eq!(
         (offer.amount_msat, offer.lock_fee_msat, offer.fee_msat),
-        (300_000, 1_000, 5_000),
+        (300_000, 2_000, 6_000),
         "{offer:?}"
     );
     assert_eq!((&offer.from, &offer.to), (&hubs.url(0), &hubs.url(1)));
@@ -495,7 +496,8 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
     );
     until_moved(&phone, &moved.id);
     assert_eq!(held(&hubs, &phone, 1), 300_000);
-    assert_eq!(settled(&hubs, &phone, 0), 1_000_000 - 305_000);
+    // The split of the change before the lock is a payment of its own.
+    assert_eq!(settled(&hubs, &phone, 0), 1_000_000 - 306_000);
     match phone.details(Kind::Swap, moved.id.clone()).unwrap() {
         Details::Swap {
             from,
@@ -1030,7 +1032,8 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
     let request = node.invoice(100_000, lock_hash(&preimage), 6, Outcome::Pay(preimage));
 
     // No hub of the phone's has a gateway: the provider pays it, for its
-    // fee of 3 and the hub's 1 on the lock, from notes at the first hub.
+    // fee of 3 and the hub's 1 on the lock and 1 on the split of the change
+    // before it, from notes at the first hub.
     let quote = via_quote(&phone, &request);
     let provider = quote.provider.clone();
     assert_eq!(
@@ -1039,7 +1042,7 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
     );
     assert_eq!(provider.url, swaps.url());
     assert_eq!(provider.name.as_deref(), Some("provider 82"));
-    assert_eq!((provider.fee_msat, provider.lock_fee_msat), (3_000, 1_000));
+    assert_eq!((provider.fee_msat, provider.lock_fee_msat), (3_000, 2_000));
     assert_eq!(quote.fee_msat, provider.fee_msat + provider.lock_fee_msat);
     assert!(provider.refund_blocks > 6 + 18, "{provider:?}");
     let offers = phone.invoice_offers(request.clone()).unwrap();
@@ -1137,8 +1140,8 @@ fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
         )
         .unwrap();
     assert_eq!(paying.state, State::Pending);
-    // The 100 and its fees of 4 gone at once, the change alone pending.
-    assert_eq!(total(&phone), 1_000_000 - 104_000);
+    // The 100 and its fees of 5 gone at once, the change alone pending.
+    assert_eq!(total(&phone), 1_000_000 - 105_000);
 }
 
 #[test]

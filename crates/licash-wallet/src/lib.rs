@@ -1300,7 +1300,8 @@ impl<T: Transport> Wallet<T> {
     /// [`Wallet::send_fee`] of a lock of `amount` to another than the hub.
     pub fn lock_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
-        Ok(self.select(hub, amount, 1, &info.fees.locking())?.1.fee)
+        let (lock, split) = self.lock_cost(hub, &info.fees, amount)?;
+        Ok(lock.saturating_add(split))
     }
 
     /// What more the wallet needs at the hub at `url`, added, to pay

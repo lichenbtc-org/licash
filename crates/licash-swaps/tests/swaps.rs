@@ -835,23 +835,26 @@ async fn a_client_locks_nothing_for_a_swap_whose_lock_fee_passes_what_was_quoted
     let eco = Eco::new(60).await;
     let limits = SwapLimits::usual(Msat::sats(20));
     let (fee, _) = costs(20);
+    // Quoted with the split of the client's change before the lock.
     let lock_fee = eco.client.lock_fee(A, Msat::sats(20) + fee).unwrap();
-    assert!(lock_fee > Msat::sats(0));
+    assert_eq!(lock_fee, costs(20).1 + FEE.base);
     let all = fee + lock_fee;
+    // Below the lock's fee alone: refused, the split not made either.
     let refused = (eco.client).swap_within(
         PROVIDER,
         A,
         B,
         Msat::sats(20),
         limits,
-        Some(all - Msat::sats(1)),
+        Some(all - Msat::sats(2)),
     );
     match refused.await {
         Err(Error::FeeRose { agreed, asked, .. }) => {
-            assert_eq!((agreed, asked), (all - Msat::sats(1), all))
+            assert_eq!((agreed, asked), (all - Msat::sats(2), all - FEE.base))
         }
         other => panic!("{other:?}"),
     }
+    assert!(eco.client.sends().unwrap().is_empty());
     let swaps = eco.client.swaps().unwrap();
     assert!(
         matches!(&swaps[..], [s] if matches!(s.state, SwapState::Failed(_))),
@@ -861,9 +864,27 @@ async fn a_client_locks_nothing_for_a_swap_whose_lock_fee_passes_what_was_quoted
     assert_eq!(held(&eco.client, A), Msat::sats(100));
     assert!(eco.provider().records(10).unwrap().is_empty());
 
+    // Between the lock's fee alone and the quote: locked, its change in the
+    // lock, the split skipped as it would pass the ceiling.
+    let swap =
+        (eco.client).swap_within(PROVIDER, A, B, Msat::sats(20), limits, Some(all - FEE.base));
+    let swap = swap.await.unwrap();
+    assert_eq!(swap.fee, fee);
+    assert!(eco.client.sends().unwrap().is_empty());
+    let locked = |swap: &licash_wallet::Swap| {
+        let locks = eco.client.locks().unwrap();
+        locks
+            .into_iter()
+            .find(|l| Some(&l.id) == swap.lock.as_ref())
+    };
+    assert_eq!(locked(&swap).unwrap().fee, costs(20).1);
+
+    // Within the quote: the change split off first.
     let swap = (eco.client).swap_within(PROVIDER, A, B, Msat::sats(20), limits, Some(all));
-    assert_eq!(swap.await.unwrap().fee, fee);
-    assert_eq!(eco.client.locks().unwrap()[0].fee, lock_fee);
+    let swap = swap.await.unwrap();
+    assert_eq!(swap.fee, fee);
+    assert_eq!(eco.client.sends().unwrap().len(), 1);
+    assert_eq!(locked(&swap).unwrap().fee, costs(20).1);
 }
 
 #[tokio::test]
@@ -920,10 +941,11 @@ async fn a_client_asks_what_a_swap_costs_and_what_it_would_refuse() {
         .await
         .unwrap();
     assert_eq!((quoted.amount, quoted.fee), (Msat::sats(20), fee));
-    // A's fee on the lock that swap makes, of what the client holds now.
+    // A's fee on the lock that swap makes, of what the client holds now,
+    // and on the split of its change before it.
     assert_eq!(
         eco.client.lock_fee(A, Msat::sats(20) + fee).unwrap(),
-        lock_fee
+        lock_fee + FEE.base
     );
     // Its margin at B, the hub swapped to.
     assert_eq!(

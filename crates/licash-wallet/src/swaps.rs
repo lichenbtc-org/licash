@@ -262,7 +262,15 @@ impl<T: Transport> Wallet<T> {
         // Its lock prepared first, then the swap, its lock and its notes
         // taken at once: no follower ever sees the swap without its lock.
         let admitted = match self
-            .prepare_lock(at, &offer.address, total, hash, Some(expiry), Pays::Nothing)
+            .prepare_lock(
+                at,
+                &offer.address,
+                total,
+                hash,
+                Some(expiry),
+                Pays::Nothing,
+                costs.map(|most| most.saturating_sub(fee)),
+            )
             .await
         {
             // Its fee as the hub's lock signs it, not as quoted.

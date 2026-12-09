@@ -432,6 +432,21 @@ impl<T: Transport> Wallet<T> {
         request: &str,
         max_fee: Msat,
     ) -> Result<ViaQuote, Error> {
+        self.quoting_via(provider, url, request, max_fee, false)
+            .await
+    }
+
+    /// [`Wallet::invoice_quote_via`], its lock's fee leaving out the fee of
+    /// a split before it if `absorbing` it: a provider's own overhead, not
+    /// asked of its client.
+    async fn quoting_via(
+        &self,
+        provider: &str,
+        url: &str,
+        request: &str,
+        max_fee: Msat,
+        absorbing: bool,
+    ) -> Result<ViaQuote, Error> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
         let invoice = decode(request)?;
@@ -441,12 +456,16 @@ impl<T: Transport> Wallet<T> {
         let judge = |offer: &swaps::Info| via_terms(&provider, offer, at, &invoice, msat, max_fee);
         let (offer, (locked, fee, expiry)) = self.quoted_terms(&provider, judge).await?;
         let fees = self.agreed_fees(hub, &url, &info)?;
-        let (_, selection) = self.select(hub, locked, 1, &fees.locking())?;
+        let (lock_fee, split) = self.lock_cost(hub, &fees, locked)?;
+        let lock_fee = match absorbing {
+            true => lock_fee,
+            false => lock_fee.saturating_add(split),
+        };
         Ok(ViaQuote {
             info: offer,
             amount: Msat::from_msat(msat),
             fee,
-            lock_fee: selection.fee,
+            lock_fee,
             expiry,
             refund_blocks: refund_blocks(&info, expiry),
         })
@@ -487,7 +506,7 @@ impl<T: Transport> Wallet<T> {
         costs: Option<Msat>,
     ) -> Result<Lock, Error> {
         // Boxed: a lock's future is deep, and nested in its callers'.
-        Box::pin(self.paying_via(provider, url, request, max_fee, (costs, None))).await
+        Box::pin(self.paying_via(provider, url, request, max_fee, (costs, None), false)).await
     }
 
     /// [`Wallet::pay_invoice_via`], for the provider's fee and the hub's on
@@ -504,7 +523,15 @@ impl<T: Transport> Wallet<T> {
         costs: Msat,
         latest: u32,
     ) -> Result<Lock, Error> {
-        Box::pin(self.paying_via(provider, url, request, costs, (Some(costs), Some(latest)))).await
+        Box::pin(self.paying_via(
+            provider,
+            url,
+            request,
+            costs,
+            (Some(costs), Some(latest)),
+            true,
+        ))
+        .await
     }
 
     /// What [`Wallet::pay_invoice_via_by`] would lock, nothing locked:
@@ -519,7 +546,7 @@ impl<T: Transport> Wallet<T> {
         latest: u32,
     ) -> Result<ViaQuote, Error> {
         let quote = self
-            .invoice_quote_via(provider, url, request, costs)
+            .quoting_via(provider, url, request, costs, true)
             .await?;
         let (provider, url) = (hub_url(provider)?, hub_url(url)?);
         if quote.costs() > costs {
@@ -561,6 +588,7 @@ impl<T: Transport> Wallet<T> {
         request: &str,
         max_fee: Msat,
         (costs, latest): (Option<Msat>, Option<u32>),
+        absorbing: bool,
     ) -> Result<Lock, Error> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
@@ -601,8 +629,13 @@ impl<T: Transport> Wallet<T> {
                     provider: &provider,
                     invoice: &request,
                 };
+                // A provider's split of its own stock is its overhead, not
+                // charged against what it agreed with its client.
+                let most = costs
+                    .filter(|_| !absorbing)
+                    .map(|most| most.saturating_sub(fee));
                 let prepared = self
-                    .prepare_lock(at, &offer.address, amount, hash, Some(expiry), pays)
+                    .prepare_lock(at, &offer.address, amount, hash, Some(expiry), pays, most)
                     .await?;
                 // Its fee as the hub's lock signs it, not as quoted.
                 let asked = fee.saturating_add(prepared.fee);
