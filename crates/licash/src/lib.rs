@@ -7,7 +7,9 @@
 //! `chain`, `claim`, `hold`, `recovery`, `disclosure`, `inquiry`); interoperability
 //! (`source`, `route`). The Hub's statement over [`recovery::owed`] is
 //! `licash-hp`'s.
-//! `codec` holds the canonical bytes of what parties exchange.
+//! `codec` holds the canonical bytes of what parties exchange. Value notes
+//! (`docs/value-notes.md`) are `value`'s credentials, range, show and balance
+//! proofs.
 
 pub mod address;
 pub mod amount;
@@ -29,6 +31,7 @@ pub mod route;
 pub mod source;
 pub mod spend;
 pub mod unlink;
+pub mod value;
 
 pub use amount::Msat;
 
