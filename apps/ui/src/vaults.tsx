@@ -206,9 +206,8 @@ export function VaultStepCard(props: { next: Next }) {
   const [offering, setOffering] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  // The coins to move in, as the card's button asks: the chooser of where and how (Home.kt `MoveCoinSheet`).
-  const coins = useAnswer<SendableCoin[]>("sendable_coins");
-  const [moving, setMoving] = useState(false);
+  // The coins to move in, asked when the button is pressed (not kept asked: this card sits on pages shown while a contract is opened): the chooser of where and how (Home.kt `MoveCoinSheet`).
+  const [coins, setCoins] = useState<SendableCoin[] | null>(null);
   const words = stepWords(props.next);
   // The birthday written down: the wallet forgets it was to be asked, and Home asks its answers again.
   const noted = async () => {
@@ -233,11 +232,15 @@ export function VaultStepCard(props: { next: Next }) {
     );
   }
   // As Android's Home: the protection offered opens in a sheet over it; a vault to renew or to protect is its hub's page (the latter asking its cost at once).
-  const go = () => {
+  const go = async () => {
     const n = props.next;
     if (n.type === "fund") router.push({ page: "vaults", sub: "fund" });
     // Its coin to move, here; else its page lists what is onchain.
-    else if (n.type === "onchain") (coins?.length ? setMoving(true) : router.push({ page: "money", sub: "onchain" }));
+    else if (n.type === "onchain") {
+      const found = core.caps.onchain ? await core.call<SendableCoin[]>("sendable_coins").catch(() => []) : [];
+      if (found.length) setCoins(found);
+      else router.push({ page: "money", sub: "onchain" });
+    }
     else if (n.type === "confirm") setOffering(true);
     else if (n.type === "backup") setBackingUp(true);
     else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
@@ -250,12 +253,12 @@ export function VaultStepCard(props: { next: Next }) {
       </StepCard>
       {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}
       {backingUp ? <Phrase close={() => setBackingUp(false)} /> : null}
-      {moving && coins?.length ? (
+      {coins ? (
         <MoveCoinSheet
           coins={coins}
-          close={() => setMoving(false)}
+          close={() => setCoins(null)}
           moved={(activity) => {
-            setMoving(false);
+            setCoins(null);
             router.push({ page: "details", sub: keyOf(activity) });
           }}
         />
