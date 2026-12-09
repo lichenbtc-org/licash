@@ -15,8 +15,11 @@ use std::sync::Arc;
 use licash::{
     address::{Address, Ephemeral},
     amount::Msat,
+    claim::Branch,
     crypto::{random_scalar, ScalarBytes},
-    spend::{ProposalId, TimedTerms},
+    note::Keyset,
+    spend::{FundedOutput, Output, ProposalId, TimedTerms},
+    value::{own_lock_context, public_prove, PublicProof},
 };
 use licash_api::{Code, Problem};
 use licash_hub::{Error as HubError, Hub, Lock, Refusal, Settled};
@@ -138,14 +141,13 @@ impl Issuer {
         };
         let info = self.hub.info();
         let ephemeral = issue.ephemeral()?;
-        let (keyset, pay) = info
+        let keyset = info
             .keysets
-            .iter()
-            .find_map(|k| {
-                let pay = licash_wallet::pay_outputs(k, &ephemeral, &issue.address, issue.amount);
-                Some((k, pay.ok()?))
-            })
-            .ok_or_else(|| declined(format!("no keyset of the hub makes {}", issue.amount)))?;
+            .first()
+            .ok_or_else(|| unavailable("the hub has no keyset"))?;
+        let pay = vec![issue
+            .pay_output(keyset, &ephemeral)
+            .map_err(|e| declined(format!("the hub cannot make {}: {e}", issue.amount)))?];
         let terms = TimedTerms::new(
             checkpoint.profile(),
             checkpoint.commitment(),
@@ -187,10 +189,13 @@ impl Issuer {
         else {
             return false;
         };
-        let pay = licash_wallet::pay_outputs(keyset, &ephemeral, &issue.address, issue.amount);
+        let pay = issue.pay_output(keyset, &ephemeral);
         lock.own
             && proposal.ephemeral() == ephemeral.public()
-            && pay.is_ok_and(|pay| pay == proposal.outputs())
+            && pay.is_ok_and(|(output, masked, _)| {
+                matches!(proposal.outputs(), [made]
+                    if Output::new(output.commitment(), masked).is_ok_and(|o| o == *made))
+            })
             && proposal.lock().is_some_and(|l| {
                 l.terms().expiry() == issue.expiry && *l.terms().hash() == issue.hash
             })
@@ -261,6 +266,25 @@ impl Issue {
     /// A new ephemeral secret, to record before the hub locks.
     pub(crate) fn new_ephemeral() -> [u8; 32] {
         ScalarBytes::from_scalar(&random_scalar()).0
+    }
+
+    /// The one note of `amount` that pays the client, as a wallet paying
+    /// it makes it from `ephemeral`, with the hub's proof of its amount
+    /// under the context of the hash.
+    fn pay_output(
+        &self,
+        keyset: &Keyset,
+        ephemeral: &Ephemeral,
+    ) -> Result<(FundedOutput, u64, PublicProof), licash::Error> {
+        let derivation = ephemeral.derive(&self.address, self.amount, Branch::Pay, 0)?;
+        let output = FundedOutput::from_opening(keyset, derivation.opening())?;
+        let proof = public_prove(
+            keyset.value(),
+            &own_lock_context(&self.hash),
+            0,
+            derivation.opening(),
+        );
+        Ok((output, derivation.masked_amount(), proof))
     }
 
     fn ephemeral(&self) -> Result<Ephemeral, Problem> {

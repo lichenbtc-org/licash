@@ -11,7 +11,7 @@ use std::sync::Arc;
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash_api::{
     swaps::{self, LightningRequest, State},
-    Code, Fee,
+    Code, Fee, SpendFee,
 };
 use licash_hub::Timing;
 use licash_lightning::{
@@ -24,9 +24,8 @@ use net::{Link, Net, TIMING};
 
 const A: &str = "http://a.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 /// Locks of up to 141 blocks: room for an invoice's routes and the slack.
 const TIMED: Timing = Timing {
@@ -97,9 +96,13 @@ impl Eco {
         )
         .unwrap();
         client.add_hub(A).await.unwrap();
-        client
-            .receive(&net.pay(A, &client.address(), HELD))
-            .unwrap();
+        // In twenty notes: a lock leaves its change pending until it is
+        // settled, and tests lock more than once.
+        for _ in 0..20 {
+            client
+                .receive(&net.pay(A, &client.address(), HELD / 20))
+                .unwrap();
+        }
         let eco = Self {
             net,
             dir,

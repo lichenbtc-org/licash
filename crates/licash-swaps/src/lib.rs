@@ -112,6 +112,10 @@ pub use payouts::{Chain, PayoutLimits, NO_SHOW_VSIZE, PAYOUT_ROOM};
 pub use receives::{Receipt, ReceiptState, ReceiveTerms, RECEIVE_BLOCKS, RECEIVE_EXPIRY};
 use store::{now, Store};
 
+/// The outputs a lock of the provider's makes at most, whose hub fee it
+/// counts on: the payee's note and the change.
+pub(crate) const LOCK_OUTPUTS: usize = 2;
+
 /// Blocks a provider's lock leaves at least before it expires: for the
 /// client to claim it, and for the provider to follow it.
 pub const MIN_ROOM: u32 = licash_wallet::SWAP_ROOM;
@@ -349,7 +353,7 @@ pub struct Outcome {
     /// The hub's fee on the provider's lock at `to` once it paid, or its
     /// refund fee once refunded; none into the provider's own hub. Unknown
     /// while the lock is unsettled, and for a payout, whose miner fees go
-    /// unrecorded. The wallet's unlinking is not counted against a swap.
+    /// unrecorded. The wallet's refreshing of its notes is not counted against a swap.
     pub hub_fee: Option<Msat>,
 }
 
@@ -959,7 +963,7 @@ impl<T: Transport> Provider<T> {
                 .map_or(Msat::ZERO, |b| b.available);
             let free = available
                 .saturating_sub(self.reserved(&url)?)
-                .saturating_sub(info.fees.locking().at_most(available));
+                .saturating_sub(info.fees.locking().due(LOCK_OUTPUTS));
             let lead = self.lead(&url, locks)?;
             stock.push(Stock {
                 url,
@@ -1497,7 +1501,7 @@ impl<T: Transport> Provider<T> {
             let reserved = self.reserved(terms.to).map_err(unavailable)?;
             let needed = reserved
                 .saturating_add(request.amount)
-                .saturating_add(to_info.fees.locking().at_most(available));
+                .saturating_add(to_info.fees.locking().due(LOCK_OUTPUTS));
             if available < needed {
                 return Err(declined(format!(
                     "the provider holds too little at hub {} now",
@@ -1569,7 +1573,7 @@ impl<T: Transport> Provider<T> {
                 .wallet
                 .lock(&row.to, &address, row.amount, row.hash, Some(row.expiry))
                 .await;
-            // Another payment of the wallet, such as an unlinking, took a
+            // Another payment of the wallet, such as a refresh, took a
             // note it chose: nothing was locked.
             match locked {
                 Err(licash_wallet::Error::NoteTaken) if tries < 3 => tries += 1,
@@ -1757,8 +1761,10 @@ impl<T: Transport> Provider<T> {
         for (id, reason) in &resumed.pending {
             tracing::debug!(%id, reason, "payment pending");
         }
-        if let Err(e) = self.wallet.unlink().await {
-            tracing::warn!("notes stay linked for now: {e}");
+        // Notes whose hub knows what they were worth (issued in public) are
+        // paid to the wallet itself, so that a swap's notes are not known.
+        if let Err(e) = self.wallet.refresh().await {
+            tracing::warn!("notes stay known to their hubs for now: {e}");
         }
         // Of payouts, those whose clients claimed their coins only: the rest
         // follow the chain (Provider::follow_payouts).

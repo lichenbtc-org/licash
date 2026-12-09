@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use bitcoin::hashes::{sha256, Hash};
 use licash::spend::ChainProfile;
-use licash_api::{Code, Fee};
+use licash_api::{Code, Fee, SpendFee};
 use licash_lightning::{fake::Fake, HeldState, Node};
 use licash_swaps::{
     Config, DonationState, DonationTerms, Notice, Provider, INVOICE_CLTV, METADATA, SETTLE_MARGIN,
@@ -22,9 +22,8 @@ use net::{Conduct, Fault, Link, Net};
 
 const A: &str = "http://a.test";
 /// The hub's fee on each payment.
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 const TERMS: DonationTerms = DonationTerms {
     fee: Fee {
@@ -374,9 +373,8 @@ async fn a_donation_is_never_paid_on_for_more_than_the_providers_fee() {
     let (_, hash) = eco.donate(100).await;
     eco.net.refee(
         A,
-        Fee {
+        SpendFee {
             base: Msat::sats(3),
-            ppm: 0,
         },
     );
     eco.pay(hash, 40);

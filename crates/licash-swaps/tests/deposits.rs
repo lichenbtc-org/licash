@@ -19,16 +19,15 @@ use bitcoin::{
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{
     swaps::{self, DepositRequest},
-    Code, Fee, Funding, Hex, Problem, ReceiveState,
+    Code, Fee, Funding, Hex, Problem, ReceiveState, SpendFee,
 };
 use licash_swaps::{Chain, Config, DepositState, DepositTerms, Notice, Provider, RECEIVE_BLOCKS};
 use licash_wallet::{Blocks, Response, Transport, Wallet};
 use net::{one_time_address, Fault, Link, Net, View};
 
 const A: &str = "http://a.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 const TERMS: DepositTerms = DepositTerms {
     fee: Fee {

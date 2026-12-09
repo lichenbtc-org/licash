@@ -927,7 +927,7 @@ impl<T: Transport> Wallet<T> {
             }
         }
         let (mut items, mut keys) = (Vec::new(), Vec::new());
-        let received = self.received(keyset, proposal, None, None)?;
+        let received = self.received(keyset, proposal, None)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
             keys.push((
@@ -979,7 +979,7 @@ impl<T: Transport> Wallet<T> {
         let signatures = signatures.iter().map(|s| Signature(*s)).collect();
         let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
         let owner = self.owner_keys(row.owner)?;
-        let received = self.received(keyset, &proposal, row.amounts.as_deref(), row.owner)?;
+        let received = self.received(keyset, &proposal, row.owner)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
             keys.push((message.clone(), r.derivation.hold_key(owner.hold_root())?));
@@ -1100,7 +1100,7 @@ impl<T: Transport> Wallet<T> {
         // The refund outputs of the lock that are this wallet's: the others
         // are not its to claim.
         let outputs = self
-            .received(keyset, proposal, None, None)?
+            .received(keyset, proposal, None)?
             .into_iter()
             .filter(|r| r.branch == Branch::Refund && (r.position as usize) < lock.refund().len())
             .map(|r| {
@@ -1826,9 +1826,6 @@ struct OwedRow {
     activation: Option<String>,
     /// The one-time owner it pays, if not the main owner.
     owner: Option<u32>,
-    /// The amounts of its outputs, as the request that locked them named
-    /// them in public: a lock of its hub's own notes masks none.
-    amounts: Option<Vec<Msat>>,
 }
 
 /// The owed locks of keyset `?1` a recovery may claim at tip `?2`: unpaid
@@ -1850,7 +1847,7 @@ fn owed_rows(
 ) -> Result<Vec<([u8; 32], OwedRow)>, Error> {
     let mut stmt = c.prepare(&format!(
         "SELECT o.id, o.keyset, o.proposal, o.certificate, o.signatures, o.preimage, o.anchor,
-            a.activation, o.amounts
+            a.activation
          FROM owed_locks o LEFT JOIN owed_lock_activations a ON a.id = o.id
          {filter} ORDER BY o.id"
     ))?;
@@ -1866,11 +1863,6 @@ fn owed_rows(
                 anchor: r.get(6)?,
                 activation: r.get(7)?,
                 owner: None,
-                amounts: r.get::<_, Option<Vec<u8>>>(8)?.map(|bytes| {
-                    (bytes.as_chunks::<8>().0.iter())
-                        .map(|a| Msat::from_msat(u64::from_be_bytes(*a)))
-                        .collect()
-                }),
             },
         ))
     })?;

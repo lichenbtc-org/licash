@@ -581,7 +581,7 @@ impl<T: Transport> Wallet<T> {
         // hash.
         let ctx = value::own_lock_context(&hash);
         let proof = value::public_prove(keyset.value(), &ctx, 0, derivation.opening());
-        let outputs = [(output, proof)];
+        let outputs = [(output, derivation.masked_amount(), proof)];
         let body = licash_api::Deposit {
             receive: Receive::new(keyset.id(), &ephemeral.public(), &outputs, &hash),
             refund: Hex(x_only(&refund_key).serialize().to_vec()),
@@ -822,7 +822,7 @@ impl<T: Transport> Wallet<T> {
         };
         let (_, ephemeral, hash) = request.receive.terms().map_err(invalid)?;
         let outputs = request.receive.outputs().map_err(invalid)?;
-        let notes = Msat::checked_sum(outputs.iter().map(|(o, _)| o.amount()))
+        let notes = Msat::checked_sum(outputs.iter().map(|(o, _, _)| o.amount()))
             .ok_or_else(|| wrong("of outputs overflowing"))?;
         // A deposit's notes are worth its whole satoshis.
         if !notes.is_whole_sat() {

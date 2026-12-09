@@ -357,11 +357,7 @@ CREATE TABLE owed_locks (
     depth INTEGER NOT NULL,
     anchor BLOB,
     claimed_by BLOB,
-    created_at INTEGER NOT NULL,
-    -- The amounts of its outputs, 8 bytes each, as the receipt that asked
-    -- for them named them: those of a lock of its hub's own notes, which
-    -- masks none. NULL of a lock of a payer's.
-    amounts BLOB
+    created_at INTEGER NOT NULL
 ) STRICT;
 -- Its activation on Bitcoin, as JSON, and its block's height: deleted
 -- when a reorganization takes the block.

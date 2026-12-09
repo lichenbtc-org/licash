@@ -17,7 +17,7 @@ use licash::spend::{lock_hash, ChainProfile};
 use licash::Msat;
 use licash_api::{
     swaps::{self, LightningRequest, ReceiveRequest},
-    Fee, Hex, ReceiveState,
+    Fee, Hex, ReceiveState, SpendFee,
 };
 use licash_hub::Timing;
 use licash_lightning::fake::Fake;
@@ -31,9 +31,8 @@ const B: &str = "http://b.test";
 const T: &str = "http://t.test";
 /// The provider whose node made the invoice, at B.
 const R: &str = "http://r.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 const TIMED: Timing = Timing {
     window: 144,
@@ -180,7 +179,7 @@ impl Eco {
     }
 
     /// [`Eco::new`], both hubs charging `fee`.
-    async fn charging(peer: Option<&str>, fee: Fee) -> Self {
+    async fn charging(peer: Option<&str>, fee: SpendFee) -> Self {
         let net = Net::new();
         net.start_timed(A, fee, TIMED);
         net.start_timed(B, fee, TIMED);
@@ -383,29 +382,21 @@ async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
 }
 
 #[tokio::test]
-async fn a_provider_charges_the_hubs_fee_on_its_largest_note_through_a_peer() {
-    // The hubs charge 10% on all the notes a lock spends, change too: T
-    // locking a dozen sat to R from its largest note at B, 64 sat, pays B
-    // 6.4 sat of it, which its fee covers.
-    let fee = Fee {
-        base: Msat::sats(1),
-        ppm: 100_000,
+async fn a_provider_charges_the_hubs_fee_on_a_lock_through_a_peer() {
+    // The hubs charge 2 sat on a lock, whatever its amount: T locking a
+    // dozen sat to R pays B that, which its fee covers.
+    let fee = SpendFee {
+        base: Msat::sats(2),
     };
     let eco = Eco::charging(Some(R), fee).await;
     assert!(eco.t().refresh_peers().await.is_empty());
-    let largest = (eco.t().wallet().notes().unwrap().into_iter())
-        .filter(|n| n.hub == B)
-        .map(|n| n.denomination)
-        .max()
-        .unwrap();
-    assert_eq!(largest, Msat::sats(64));
     let (invoice, hash) = eco.receive(10, 11).await;
     let r_notes = eco.r().lightning_now().await.unwrap().notes;
     let t_notes = eco.t().lightning_now().await.unwrap().notes;
     let (r_fee, t_fee) = (r_notes[0].fee, t_notes[0].fee);
     let own = terms(&eco.t_node).fee;
-    assert_eq!(t_fee.ppm, r_fee.ppm + own.ppm + fee.ppm + 1);
-    let charged = fee.base + Msat::from_msat(6_400) + Msat::sats(1);
+    assert_eq!(t_fee.ppm, r_fee.ppm + own.ppm + 1);
+    let charged = fee.base + Msat::sats(1);
     assert_eq!(t_fee.base, r_fee.base + own.base + charged);
     let lock = eco
         .client

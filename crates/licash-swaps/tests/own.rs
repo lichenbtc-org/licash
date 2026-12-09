@@ -13,7 +13,7 @@ use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash::Msat;
 use licash_api::{
     swaps::{self, LightningRequest, ReceiveRequest, State},
-    Code, Fee, Hex, ReceiveState,
+    Code, Fee, Hex, ReceiveState, SpendFee,
 };
 use licash_hub::Timing;
 use licash_lightning::{fake::Fake, HeldState};
@@ -24,9 +24,8 @@ use net::{Link, Net, TIMING};
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee {
+const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
-    ppm: 0,
 };
 /// Locks of up to 141 blocks: room for an invoice's routes and the slack.
 /// Synced an hour after the last block, however slow the tests run: none
