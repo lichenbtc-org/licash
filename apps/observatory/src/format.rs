@@ -1,7 +1,7 @@
 //! Numbers, fees and times as the page says them (apps/DESIGN.md): amounts
 //! grouped with their unit, fees as sat and a share, times as spans.
 
-use licash_api::Fee;
+use licash_api::{Fee, SpendFee};
 use licash_wallet::Msat;
 
 /// `12,345 sat`.
@@ -107,6 +107,15 @@ pub fn terms(fee: &Fee) -> String {
         (base, Some(rate)) if base.is_zero() => rate,
         (base, None) => msat(base),
         (base, Some(rate)) => format!("{} + {rate}", msat(base)),
+    }
+}
+
+/// A hub's flat fee on a spend or a branch of a lock, whatever the amount
+/// (its notes' amounts are hidden from it): `1 sat`, or `None`.
+pub fn flat(fee: &SpendFee) -> String {
+    match fee.base.is_zero() {
+        true => "None".into(),
+        false => msat(fee.base),
     }
 }
 

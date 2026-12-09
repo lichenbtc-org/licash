@@ -1310,7 +1310,7 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
     let mut terms = Vec::new();
     match &t.fees {
         Some(fees) => {
-            terms.push(("Pay in Licash", format::terms(&fees.spend)));
+            terms.push(("Pay in Licash", format::flat(&fees.spend)));
             terms.push((
                 "On each note made",
                 if fees.output_msat.is_zero() {
@@ -1319,8 +1319,8 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
                     format::msat(fees.output_msat)
                 },
             ));
-            terms.push(("Locking", format::terms(&fees.lock)));
-            terms.push(("Refunding a lock", format::terms(&fees.refund)));
+            terms.push(("Locking", format::flat(&fees.lock)));
+            terms.push(("Refunding a lock", format::flat(&fees.refund)));
         }
         None => terms.push(("Fees", unknown())),
     }
