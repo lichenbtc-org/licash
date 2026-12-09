@@ -27,6 +27,8 @@
   --onchain: #a85f00;
   --reserve: #3c63b5;
   --hub-reserve: #7a4bc2;
+  /* A swap or payout provider's part of a fee, apart from the hub's (--primary) and the network's (--onchain) (Theme.kt). */
+  --provider: #8a3fa0;
   --outline: #c9c5ba;
   --outline-v: #ddd9ce;
   --error: #b3261e;
@@ -60,6 +62,7 @@
     --onchain: #f2a93b;
     --reserve: #8fb4ff;
     --hub-reserve: #d0a8ff;
+    --provider: #d69ae8;
     --outline: #39423f;
     --outline-v: #2a3230;
     --error: #ff8a80;
@@ -436,6 +439,16 @@ button.entry:hover .entry-title {
 
 .quiet-part {
   color: var(--outline);
+}
+
+/* The decimals of an amount in a value slot: smaller, and quieter where the slot is not already (Fraction.kt). */
+.fraction {
+  font-size: 0.8em;
+}
+
+.figure-number .fraction {
+  font-size: 0.5em;
+  color: var(--on-var);
 }
 
 .host {
@@ -2561,6 +2574,19 @@ textarea.dropping {
 
 .breakdown-other {
   background: var(--outline);
+}
+
+/* A fee's parts, by who gets them: three colors that tell apart (Breakdown.kt). */
+.breakdown-hub {
+  background: var(--primary);
+}
+
+.breakdown-provider {
+  background: var(--provider);
+}
+
+.breakdown-network {
+  background: var(--onchain);
 }
 
 .slider-head {

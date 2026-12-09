@@ -327,7 +327,7 @@ fun Entry(
         value?.let {
             Spacer(Modifier.width(12.dp))
             Text(
-                it,
+                withFraction(it),
                 modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
                 style = Amounts,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -363,7 +363,7 @@ fun Line(
         Text(label, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.width(16.dp))
         Text(
-            value,
+            withFraction(value),
             modifier = Modifier.weight(1f).alignByBaseline().then(if (tag != null) Modifier.testTag(tag) else Modifier),
             style = Amounts,
             color = valueColor.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },

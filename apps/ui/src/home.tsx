@@ -19,7 +19,7 @@ import { keyOf, nextStep, protection, shownHistory } from "./everyday";
 import { msatDigits, sat } from "./format";
 import { Icon } from "./icons";
 import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
-import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
+import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Value, Wordmark } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
@@ -99,7 +99,9 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
   const to = core.caps.holdings ? () => router.push({ page: "money" }) : undefined;
   const figures = (
     <div class="figures" data-testid="balance">
-      <span class={`figure-number ${figure ? figureSize(figure) : "large"}`}>{figure ?? "…"}</span>
+      <span class={`figure-number ${figure ? figureSize(figure) : "large"}`}>
+        <Value value={figure ?? "…"} />
+      </span>
       {figure ? <span class="figure-unit"> sat</span> : null}
     </div>
   );

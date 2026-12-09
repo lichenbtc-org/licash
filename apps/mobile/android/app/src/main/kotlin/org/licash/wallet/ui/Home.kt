@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.licash.core.Activity
 import org.licash.core.Holding
@@ -197,7 +198,7 @@ private fun Total(ui: Ui, open: () -> Unit) {
             else -> 36
         }
         Text(
-            figure,
+            withFraction(figure, 0.5.em, colors.onSurfaceVariant),
             modifier = Modifier.testTag("balance"),
             style = Figures.copy(fontSize = size.sp),
             maxLines = 1,

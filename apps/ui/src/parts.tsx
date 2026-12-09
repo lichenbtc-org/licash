@@ -8,7 +8,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
-import { amountText, host, middle, msatDigits, shortHost } from "./format";
+import { amountText, host, middle, msatDigits, shortHost, splitFraction } from "./format";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
 import { isLicashCode, shortCode } from "./send-logic";
@@ -64,6 +64,19 @@ export function Tile(props: { icon: IconName; tone?: "primary" | "secondary" | "
   );
 }
 
+/** A value in a slot: the decimals of an amount alone smaller and quieter, as one text (Fraction.kt `withFraction`); anything else as it is. */
+export function Value(props: { value: ComponentChildren }) {
+  const split = typeof props.value === "string" ? splitFraction(props.value) : null;
+  if (!split) return <>{props.value}</>;
+  return (
+    <>
+      {split[0]}
+      <span class="fraction">{split[1]}</span>
+      {split[2]}
+    </>
+  );
+}
+
 /**
  * A row of a list: its title (one line), a line under it, its value at the
  * end; with `onClick` it opens something, and says so with a chevron.
@@ -92,7 +105,7 @@ export function Entry(props: {
       </span>
       {props.value != null ? (
         <span class="entry-value" data-testid={props.valueTestid}>
-          {props.value}
+          <Value value={props.value} />
         </span>
       ) : null}
       {props.onClick ? <Icon name="chevron" size={20} class="chevron" /> : null}
@@ -115,7 +128,7 @@ export function Line(props: { label: ComponentChildren; value: ComponentChildren
     <div class="line" data-testid={props.testid}>
       <span class="label">{props.label}</span>
       <span class="value">
-        {props.value}
+        <Value value={props.value} />
         {props.quiet ? <span class="quiet-part"> · {props.quiet}</span> : null}
       </span>
     </div>
@@ -479,7 +492,9 @@ export function Figures(props: { msat: number | null; testid?: string; heading?:
   const text = props.msat === null ? "…" : msatDigits(props.msat);
   return (
     <div class={props.heading ? "figures heading" : "figures"} data-testid={props.testid}>
-      <span class="figure-number">{text}</span>
+      <span class="figure-number">
+        <Value value={text} />
+      </span>
       {props.msat === null ? null : <span class="figure-unit"> sat</span>}
     </div>
   );
