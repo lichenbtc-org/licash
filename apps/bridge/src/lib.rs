@@ -182,9 +182,6 @@ pub struct Bridge<T> {
     paying: Mutex<HashSet<[u8; 32]>>,
     /// The zap requests (by event id) whose invoices are being made now.
     zapping: Mutex<HashSet<[u8; 32]>>,
-    /// Held while its notes change hands other than by payments (unlinked)
-    /// or are exported: never both at once.
-    notes: tokio::sync::Mutex<()>,
     /// What its provider last said it takes to have it paid at its hub,
     /// once asked ([`Bridge::ask_provider`]).
     offer: Mutex<Option<ReceiveOffer>>,
@@ -389,7 +386,6 @@ impl<T: Transport> Bridge<T> {
             keys: Keys::new(secret),
             paying: Mutex::new(HashSet::new()),
             zapping: Mutex::new(HashSet::new()),
-            notes: tokio::sync::Mutex::new(()),
             offer: Mutex::new(None),
             invoicing: Mutex::new(HashMap::new()),
             answering: nwc::Answering::new(),
@@ -542,7 +538,7 @@ impl<T: Transport> Bridge<T> {
     /// an x-only key, and the refund of each lock of its payments under
     /// way, for the wallet of that key at this bridge to claim in a
     /// recovery of its own should the hub stop cooperating. Frozen first:
-    /// it pays nothing out, takes no new invoice, nor unlinks, from then
+    /// it pays nothing out and takes no new invoice from then
     /// on; the invoices it made are still taken. Refused while a payment
     /// under way has no lock yet, its notes neither its own nor a lock's:
     /// exported once its lock is made, or it is decided. The same again
@@ -578,7 +574,6 @@ impl<T: Transport> Bridge<T> {
             )?;
             Ok(())
         })?;
-        let _notes = self.notes.lock().await;
         // Frozen, no payment starts: each under way is one of these, and
         // one whose lock stands keeps it. One whose lock is settled is
         // decided at the next round, its notes then free: a retry's may be
@@ -1543,19 +1538,12 @@ impl<T: Transport> Bridge<T> {
                 Err(e) => tracing::warn!(hash = %hex::encode(payment.hash), "a payment: {e}"),
             }
         }
-        let mut received = false;
         for receipt in receipts {
             match self.follow_receipt(&receipt.hash).await {
-                Ok(r) if r.state != State::Pending => {
-                    decided += 1;
-                    received |= r.state == State::Settled;
-                }
+                Ok(r) if r.state != State::Pending => decided += 1,
                 Ok(_) => {}
                 Err(e) => tracing::warn!(hash = %hex::encode(receipt.hash), "an invoice: {e}"),
             }
-        }
-        if received {
-            self.unlink_received().await;
         }
         let before = now() - FORGET_EXPIRED.as_secs() as i64;
         let forgotten = self.store.write(|tx| store::forget_expired(tx, before))?;

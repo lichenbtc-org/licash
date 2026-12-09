@@ -295,7 +295,6 @@ impl<T: Transport> Bridge<T> {
         };
         if new {
             tracing::info!(id = %received.id, amount, "deposit credited");
-            self.unlink_received().await;
         }
         deposited.credited = Some(Credited {
             id: received.id,
@@ -470,16 +469,5 @@ impl<T: Transport> Bridge<T> {
             payment,
             failure: p.failure,
         })
-    }
-
-    /// Unlink the notes just received, unless frozen: as exported then.
-    pub(crate) async fn unlink_received(&self) {
-        let _notes = self.notes.lock().await;
-        let frozen = self.store.read(store::meta).map(|m| m.frozen_at.is_some());
-        if matches!(frozen, Ok(false)) {
-            if let Err(e) = self.wallet.unlink().await {
-                tracing::warn!("unlinking the notes received: {e}");
-            }
-        }
     }
 }
