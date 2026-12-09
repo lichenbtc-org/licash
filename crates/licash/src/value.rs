@@ -71,6 +71,15 @@ fn dec_nonzero(p: &Point, what: &str) -> Result<Pt, Error> {
     Ok(pt)
 }
 
+/// The context of a public-amount issuance (a deposit, a receive, a mint,
+/// a contract's funded notes): `H("licash/value/public", purpose ‖ id)`,
+/// `id` naming the request it answers. Each output is then issued at its
+/// position in the request, so the hub and the wallet agree on both
+/// without sending them.
+pub fn public_context(purpose: &str, id: &[u8]) -> [u8; 32] {
+    tagged_hash("licash/value/public", &[purpose.as_bytes(), &[0], id])
+}
+
 /// `m = H_s("licash/value/m", P ‖ Q)`.
 pub fn note_m(owner: &[u8; 32], hold: &[u8; 32]) -> Scalar {
     scalar_from_hash(&tagged_hash("licash/value/m", &[owner, hold]))
