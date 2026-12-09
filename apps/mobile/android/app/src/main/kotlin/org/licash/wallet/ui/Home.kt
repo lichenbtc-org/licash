@@ -253,12 +253,16 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     // The guide asked for, over once its vault ended before it was said ready: then forgotten.
     val due = setupDue(ui)
     LaunchedEffect(ui.guideSince, due) { if (ui.guideSince != null && !due) engine.guide(null) }
+    // What the live vaults have room for is moved to Licash, not given a contract: no offer is said for it.
+    val room = liveRoom(ui.contracts, holdings)
+    val offered = ui.offer != null && (ui.offerDeclined || !roomFor(ui.balance, room))
     val next = nextStep(
         ui,
         guided = due,
-        onBitcoin = waiting(ui.balance, offered = ui.offer != null, opening = ui.opening != null),
+        onBitcoin = waiting(ui.balance, offered = offered, opening = ui.opening != null),
         backupDue = engine.prefs.wordsDue,
         unprotected = unprotected,
+        room = room,
     ) ?: return
     if (next == Next.Fund) {
         val at = stage(ui)

@@ -47,7 +47,14 @@ internal const val AFTER_OPENING = "After it opens"
  * protected, else it protects what is not.
  */
 internal fun protectLabel(cover: HubCover): String =
-    if (cover.covered > 0uL && cover.missing == 0uL) "Open a new contract" else "Protect"
+    if (cover.protectedAll) "Open a new contract" else "Protect"
+
+/**
+ * What "Protected now" says: `held` alone (msat) when all of it counts as
+ * protected ([HubCover.protectedAll]), else `covered` of it.
+ */
+internal fun protectedNow(cover: HubCover, covered: ULong, held: ULong): String =
+    if (cover.protectedAll) msat(held) else "${msatDigits(covered)} of ${msat(held)}"
 
 /**
  * What the contracts opening put in her balance at a hub, in msat, while
@@ -220,7 +227,7 @@ internal fun HubPage(
     if (suggest && ui.opening == null) {
         Group("Not protected") {
             Text(
-                unprotectedWords(cover.missing, holding.hub),
+                unprotectedWords(cover.exposed, holding.hub),
                 modifier = Modifier.padding(vertical = 12.dp).testTag("unprotected"),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -231,12 +238,12 @@ internal fun HubPage(
                     busy = quoting,
                 ) { protect() }
                 BigButton("Cash out part", Modifier.weight(1f).testTag("suggest-cash-out"), quiet = true) {
-                    cashOut(holding.hub, cover.missing)
+                    cashOut(holding.hub, cover.exposed)
                 }
             }
             TextButton(onClick = {
-                engine.prefs.dismissUnprotected(holding.hub, cover.missing)
-                dismissed = cover.missing
+                engine.prefs.dismissUnprotected(holding.hub, cover.exposed)
+                dismissed = cover.exposed
             }, Modifier.testTag("suggest-dismiss")) { Text("Not now") }
         }
     }
@@ -244,7 +251,7 @@ internal fun HubPage(
         Group("Contracts") {
             // Of what is held here, how much those running protect.
             if (covers.any { it.state == ContractState.Protecting }) {
-                Line("Protected now", "${msatDigits(covers.sumOf { it.coversMsat })} of ${msat(held)}", tag = "hub-covered")
+                Line("Protected now", protectedNow(cover, covers.sumOf { it.coversMsat }, held), tag = "hub-covered")
                 Divider()
             }
             covers.forEachIndexed { i, c ->
@@ -290,10 +297,7 @@ internal fun HubPage(
     if (ui.developer) {
         Group("Notes") {
             if (notes.isEmpty()) Entry("None")
-            notes.forEachIndexed { i, n ->
-                if (i > 0) Divider()
-                Line("${msatDigits(n.denominationMsat)} sat × ${n.count}", msat(n.denominationMsat * n.count), tag = "denomination")
-            }
+            NoteList(notes)
         }
     }
 

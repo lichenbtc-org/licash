@@ -40,6 +40,13 @@ import kotlin.math.roundToLong
  * Pure, to be tested without a screen.
  */
 
+/**
+ * The least a payout output pays, in sat: Rust's `MIN_REST`
+ * (crates/licash-api). What is not protected under it could not be claimed
+ * in a dispute, so beside what is protected it is not said unprotected.
+ */
+const val LEAST_PAYOUT = 512uL
+
 /** How much of what the wallet holds is protected: all, some or none of it. */
 enum class Shield { ALL, SOME, NONE }
 
@@ -99,11 +106,12 @@ data class Protection(
     val total: ULong get() = protected + open
 
     /**
-     * What is not protected, as said: [open] of a whole sat at least, else
-     * none. A claim on Bitcoin pays no part of a sat, so less is never
-     * said unprotected beside what is, as [hubCover] counts too.
+     * What is not protected, as said: [open], unless something is protected
+     * and it is under [LEAST_PAYOUT], which a claim on Bitcoin could not pay
+     * out: then none, as [hubCover] counts too. With nothing protected, any
+     * amount is said not protected.
      */
-    val exposed: ULong get() = if (protected > 0uL && open < MSAT_PER_SAT) 0uL else open
+    val exposed: ULong get() = if (protected > 0uL && open < LEAST_PAYOUT * MSAT_PER_SAT) 0uL else open
 
     /** Of what is protected, the share not reserved, for a gauge: 0 to 1. */
     val ownShare: Float get() = if (protected == 0uL) 0f else (protected - reserved).toFloat() / protected.toFloat()
@@ -174,7 +182,7 @@ const val HELD_ONCHAIN = "Held onchain"
 
 /** What each means, where asked. */
 const val PROTECTED_MEANS =
-    "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline."
+    "Your Licash balance that you can recover onchain from a live contract, should its hub fail you. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline."
 const val NOT_PROTECTED_MEANS =
     "Held on credit: a hub owes it to you, on its word alone. Protect it with a contract, paid with a coin " +
         "you hold onchain, or cash it out onchain."
@@ -182,7 +190,7 @@ const val NOT_PROTECTED_MEANS =
 /** What bitcoin held is, beside what is protected: safe already, needing no contract. */
 const val SAFE_ONCHAIN_MEANS =
     "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects " +
-        "your notes at that hub, and adds the rest of the coin to your balance."
+        "your balance at that hub, and adds the rest of the coin to it."
 
 /**
  * What paying through a swap provider risks, said before paying: should it
@@ -712,6 +720,10 @@ fun addable(balance: Balance, opening: Boolean): Boolean =
  * counted. Null if there is none.
  */
 fun waiting(balance: Balance, offered: Boolean, opening: Boolean): ULong? {
-    if (offered || opening || balance.moving > 0uL || balance.onchain <= balance.kept) return null
-    return balance.onchain - balance.kept
+    if (offered || opening || balance.moving > 0uL) return null
+    return coinWaiting(balance)
 }
+
+/** What is on Bitcoin, paid to the wallet, beyond what it keeps on purpose: none if nothing. */
+fun coinWaiting(balance: Balance): ULong? =
+    if (balance.onchain > balance.kept) balance.onchain - balance.kept else null

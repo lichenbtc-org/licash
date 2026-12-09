@@ -13,6 +13,7 @@ import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.Notes
 import org.licash.core.Rate
+import org.licash.wallet.digits
 
 class CoverageTest {
     private val one = "https://one.example"
@@ -67,6 +68,45 @@ class CoverageTest {
         assertEquals(0uL, cover.missing)
         // Under a sat held: nothing to protect.
         assertNull(hubCover(one, Holding(one, 999uL, 0uL), emptyList(), emptyList()).says)
+    }
+
+    @Test
+    fun less_than_the_least_payout_missing_beside_a_live_contract_is_not_said_missing() {
+        // 7,331.15 sat held, 7,331 covered: protected, one figure on the hub's page.
+        val almost = HubCover(held = 7_331uL + 511uL, covered = 7_331uL, caps = 4_000_000uL, notes = 23uL)
+        assertEquals(511uL, almost.missing)
+        assertEquals(0uL, almost.exposed)
+        assertTrue(almost.protectedAll)
+        assertEquals("All protected, room for ${digits(4_000_000uL - 7_331uL)} sat more", almost.says)
+        assertEquals("Protect", protectLabel(almost.copy(covered = 0uL)))
+        assertEquals("Open a new contract", protectLabel(almost))
+        // The least payout itself is said, as before.
+        val least = almost.copy(held = 7_331uL + 512uL)
+        assertEquals(512uL, least.exposed)
+        assertFalse(least.protectedAll)
+        assertEquals("7,331 of 7,843 sat protected, 512 sat not", least.says)
+        // Nothing protected, or no contract: any amount is said.
+        assertEquals("100 sat not protected", HubCover(100uL, 0uL, 4_096uL, 1uL).says)
+        assertEquals("Not protected", HubCover(100uL, 0uL, 0uL, 1uL).says)
+        assertEquals(100uL, HubCover(100uL, 0uL, 4_096uL, 1uL).exposed)
+        // Never suggested for what is not said.
+        assertFalse(suggestProtecting(almost, hub(ContractTerms(100uL, 23_000uL, 1_005u, false, null)), null))
+    }
+
+    @Test
+    fun the_hub_page_says_one_figure_when_all_counts_as_protected() {
+        val all = HubCover(held = 7_842uL, covered = 7_331uL, caps = 4_000_000uL, notes = 3uL)
+        assertEquals("7,331.15 sat", protectedNow(all, 7_331_000uL, 7_331_150uL))
+        val some = all.copy(held = 9_000uL)
+        assertEquals("7,331 of 9,000 sat", protectedNow(some, 7_331_000uL, 9_000_000uL))
+    }
+
+    @Test
+    fun live_contracts_room_counts_once_per_hub_from_what_is_held() {
+        val contracts = listOf(contract(one, 4_096uL, 3_000_000uL), contract(two, 1_000uL, 0uL, ContractState.Confirming))
+        val held = listOf(Holding(one, 3_000_000uL, 0uL), Holding(two, 500_000uL, 0uL))
+        assertEquals(1_096uL, liveRoom(contracts, held))
+        assertEquals(0uL, liveRoom(emptyList(), held))
     }
 
     @Test

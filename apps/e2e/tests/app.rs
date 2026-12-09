@@ -2498,10 +2498,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         now * 100 <= protected,
         "{now} on credit, {protected} protected, {credit} on credit before"
     );
-    // Home says it is protected: all of it with less than a whole sat on
-    // credit, which no claim pays, else its share.
+    // Home says it is protected: all of it with none said on credit (the
+    // Balance page says none under 512 sat, which no claim pays), else its share.
     let share = phone.by_id("protection", 10).await?;
-    let says = if now_msat < 1_000 {
+    let says = if now_msat == 0 {
         share.text == "Protected"
     } else {
         share.text.ends_with("% protected")

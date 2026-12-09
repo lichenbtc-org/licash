@@ -37,6 +37,17 @@ data class HubCover(val held: ULong, val covered: ULong, val caps: ULong, val no
     /** Held there and not covered: on the hub's word alone. */
     val missing: ULong get() = if (held > covered) held - covered else 0uL
 
+    /**
+     * [missing], as said: none while a contract is live (`caps` above none)
+     * and protects something, and it is under [LEAST_PAYOUT], which could
+     * not be claimed. Without a contract, or with nothing protected, any
+     * amount is said.
+     */
+    val exposed: ULong get() = if (caps > 0uL && covered > 0uL && missing < LEAST_PAYOUT) 0uL else missing
+
+    /** Something is covered and nothing is said missing: the hub page says one figure, not "X of Y". */
+    val protectedAll: Boolean get() = covered > 0uL && exposed == 0uL
+
     /** How much more its contracts could cover, were more held there. */
     val room: ULong get() = if (caps > covered) caps - covered else 0uL
 
@@ -48,8 +59,8 @@ data class HubCover(val held: ULong, val covered: ULong, val caps: ULong, val no
         get() = when {
             held == 0uL && caps == 0uL -> null
             caps == 0uL -> "Not protected"
-            missing > 0uL && covered == 0uL -> "${sat(missing)} not protected"
-            missing > 0uL -> "${digits(covered)} of ${sat(held)} protected, ${sat(missing)} not"
+            exposed > 0uL && covered == 0uL -> "${sat(exposed)} not protected"
+            exposed > 0uL -> "${digits(covered)} of ${sat(held)} protected, ${sat(exposed)} not"
             room > 0uL -> "All protected, room for ${sat(room)} more"
             else -> "All protected, no room for more"
         }
@@ -75,6 +86,15 @@ fun hubCover(hub: String, holding: Holding?, contracts: List<Contract>, notes: L
     )
 }
 
+/**
+ * How much more the live contracts could cover in all, over the hubs
+ * `holdings` lists: each hub's [HubCover.room], once.
+ */
+fun liveRoom(contracts: List<Contract>, holdings: List<Holding>): ULong =
+    contracts.filter { it.state == ContractState.Protecting }
+        .map { it.hub.trimEnd('/') }.distinct()
+        .sumOf { hub -> hubCover(hub, holdings.find { sameHub(it.hub, hub) }, contracts, emptyList()).room }
+
 /** `now` once a contract covering up to `cap` opens, `funded` of it hers, joining what is held. */
 fun coverAfter(now: HubCover, cap: ULong, funded: ULong): HubCover {
     val held = now.held + funded
@@ -97,7 +117,7 @@ fun smallestContract(hub: Hub?): ULong? {
  */
 fun suggestProtecting(cover: HubCover, hub: Hub?, dismissed: ULong?): Boolean {
     val smallest = smallestContract(hub) ?: return false
-    return cover.missing >= smallest && (dismissed == null || cover.missing > dismissed)
+    return cover.exposed >= smallest && (dismissed == null || cover.exposed > dismissed)
 }
 
 /** What [suggestProtecting] says. */

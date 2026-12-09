@@ -6,7 +6,9 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.Balance
 import org.licash.core.Contract
+import org.licash.core.ContractQuote
 import org.licash.core.ContractState
+import org.licash.core.DepositCoin
 import org.licash.core.Hub
 import org.licash.core.NoOffer
 import org.licash.core.Rate
@@ -27,6 +29,13 @@ class NextStepTest {
         url = one, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
+    )
+
+    private val offer = ContractQuote(
+        hub = two, price = 23_000uL, cap = 131_071uL, blocks = 1_000u, protectsFor = 820u, mock = false,
+        coin = 32_331uL, download = 100_100_000uL, range = null, afterAssert = 180u,
+        coins = listOf(DepositCoin("aa:0", 32_331uL)), suggestedCap = 131_071uL, suggestedBlocks = 26_280u, dust = 330uL,
+        denominations = emptyList(), fundedNotes = 0u, exitBlocks = 864u,
     )
 
     private val held = Ui(
@@ -90,6 +99,32 @@ class NextStepTest {
     }
 
     @Test
+    fun a_contract_is_never_offered_for_bitcoin_the_live_contracts_have_room_to_cover() {
+        // The owner's case: a contract protecting at one hub, a coin onchain, and an offer at another hub.
+        val coin = Balance(0uL, 0uL, 87_331uL, 0uL, 55_000uL, 0uL, 0uL)
+        val ui = held.copy(
+            balance = coin,
+            offer = offer,
+            contracts = listOf(contract(one, 20_000u)),
+        )
+        // Without room counted: the card proposing a contract, as it was.
+        assertEquals(Next.Confirm, nextStep(ui, false, waiting(coin, offered = true, opening = false), false, null))
+        // The contract has room for the 32,331 sat that is not its own change: moved, not given a contract.
+        val room = 131_071uL
+        assertEquals(true, roomFor(coin, room))
+        val next = nextStep(ui, false, waiting(coin, offered = false, opening = false), false, null, room)
+        assertEquals(Next.OnBitcoin(32_331uL, null, roomy = true), next)
+        val words = stepWords(next!!)!!
+        assertEquals("32,331 sat ready to move", words.title)
+        assertEquals(ROOMY, words.line)
+        assertFalse(words.line.contains("contract with it"))
+        // Not enough room for all of it: the offer stays.
+        assertEquals(Next.Confirm, nextStep(ui, false, null, false, null, room = 32_330uL))
+        // An offer declined says nothing more, room or not.
+        assertNull(nextStep(ui.copy(offerDeclined = true), false, waiting(coin, offered = true, opening = false), false, null, room))
+    }
+
+    @Test
     fun a_coin_that_arrived_is_said_as_one_to_use_in_licash() {
         assertEquals(
             StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review"),
@@ -117,8 +152,8 @@ class NextStepTest {
     fun bitcoin_no_vault_is_offered_for_says_only_the_reason_the_wallet_found() {
         // Not looked yet, or looking: no reason claimed, "too little" least of all.
         val unknown = stepWords(Next.OnBitcoin(105_898uL))
-        assertEquals("105,898 sat onchain", unknown?.title)
-        assertEquals("See it", unknown?.action)
+        assertEquals("105,898 sat ready to move", unknown?.title)
+        assertEquals("Move it", unknown?.action)
         assertEquals("Not in Licash yet. Open a contract with it, or move it to Licash to use it there.", unknown?.line)
         assertFalse(unknown!!.line.contains("little"))
         assertEquals(unknown.line, notOffered(NoOffer.NoCoin))

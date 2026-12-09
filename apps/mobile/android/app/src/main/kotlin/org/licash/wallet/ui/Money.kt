@@ -156,21 +156,34 @@ private fun Summary(
     val joinWait = rememberWait(joining)
     Text(msat(share.total), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     if (share.total > 0uL) {
-        // Safe on Bitcoin apart from protected by contracts: bitcoin held
-        // protects notes once it pays for a contract. What a contract being
-        // opened takes is apart from both, in the onchain color, fainter.
+        // Licash first: what contracts protect, then what is not; then Bitcoin held, safe apart from
+        // protected by contracts (bitcoin held protects once it pays for a contract) and what a
+        // contract being opened takes, in the onchain color, fainter; the reserve last. What is
+        // not protected and under the least payout reads as protected: it is in that row.
         val coming = onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))
         val split = safeSplit(share, satToMsat(b.onchain), satToMsat(coming?.second ?: 0uL))
+        val contracts = split.contracts + (share.open - share.exposed)
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
                 .background(colors.surfaceContainerHighest),
         ) {
-            // One color for each of what is onchain, what contracts protect, and a reserve held in them.
+            // One color for each of what contracts protect, what is not, what is onchain, and a reserve held in them.
+            Part(contracts, colors.primary)
+            Part(share.exposed, colors.outline)
             Part(split.bitcoin, colors.onchain)
             Part(split.opening, colors.onchain.copy(alpha = OPENING_FAINT))
-            Part(split.contracts, colors.primary)
             Part(split.reserved, colors.reserve)
-            Part(share.exposed, colors.outline)
+        }
+        Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, contracts, "protected", PROTECTED_MEANS)
+        Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.exposed, "credit", NOT_PROTECTED_MEANS)
+        // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
+        if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
+            Entry(
+                "Protect it with your bitcoin",
+                sub = "A contract paid with an onchain coin covers it",
+                tag = "protect-with-bitcoin",
+                onClick = { go(ON_BITCOIN) },
+            )
         }
         if (split.bitcoin > 0uL) {
             Share(Glyphs.bitcoin, colors.onchain, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
@@ -178,19 +191,8 @@ private fun Summary(
         if (split.opening > 0uL) {
             Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming?.first ?: OPENING_ROW, split.opening, "safe-opening", OPENING_MEANS)
         }
-        Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, split.contracts, "protected", PROTECTED_MEANS)
         if (split.reserved > 0uL) {
             Share(Glyphs.vault, colors.reserve, RESERVE_HELD, split.reserved, "reserve-held", RESERVE_MEANS)
-        }
-        Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.open, "credit", NOT_PROTECTED_MEANS)
-        // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
-        if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
-            Entry(
-                "Protect it with your bitcoin",
-                sub = "A contract paid with an onchain coin covers notes here",
-                tag = "protect-with-bitcoin",
-                onClick = { go(ON_BITCOIN) },
-            )
         }
     }
     // Notes are how it is held, not what: counted in advanced mode only.

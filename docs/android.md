@@ -110,9 +110,11 @@ several coins at once), as does a tap on what Receive says it received.
 
 Home is the balance, a gauge of how much of it is protected, one line while
 something is going on, at most one suggested next step, Receive and Send.
-Less than a whole sat on credit beside what is protected reads as all
-protected, as on a hub's page (a claim on Bitcoin pays no part of a sat);
-a whole sat or more on credit never reads as 100%.
+Less than 512 sat on credit beside what is protected reads as all
+protected, as on a hub's page (512 sat is the least a payout pays, so a
+claim on Bitcoin could not pay it: `LEAST_PAYOUT`); 512 sat or more on
+credit never reads as 100%. With nothing protected, any amount is not
+protected.
 The balance counts the reserve of each contract whose price is paid (its
 funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until
@@ -192,13 +194,15 @@ Protection is offered for a coin at a trusted hub that takes it whole in
 the smallest contract it fills, its fee and interest (not its reserve, which
 stays hers, in the balance) no more than half the coin: the largest contract first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
-balance and no protection is offered for it ("N sat onchain", its card's
-button "See it"), and why, as far as the wallet found: none of its hubs
+balance and no protection is offered for it ("N sat ready to move", its card's
+button "Move it"), and why, as far as the wallet found: none of its hubs
 opens contracts, each has one of hers already (or one still closing), the
 coin is too little for the least contract, a contract would cost more than half
 of it, no contract takes it whole, or the best hub did not answer. Before the
 wallet has looked (after a start, until it has caught up with Bitcoin), it
-gives no reason. It
+gives no reason. Bitcoin that
+the live contracts have room to cover whole (`liveRoom`) is never offered a
+contract: its card says to move it to Licash. It
 opens the page for what is on Bitcoin: its amount, where it stands, and
 its coins. Each coin's row opens that coin's sheet, which acts on that
 coin only: "Open a contract with it" when a contract takes it whole (else

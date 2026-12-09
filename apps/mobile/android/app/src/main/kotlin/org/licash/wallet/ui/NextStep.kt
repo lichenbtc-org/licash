@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractState
 import org.licash.core.NoOffer
@@ -46,9 +47,10 @@ internal sealed interface Next {
 
     /**
      * Bitcoin arrived that no vault is offered for: `coin` sat, to use in
-     * Licash once moved there; `why` none is, once the wallet looked.
+     * Licash once moved there; `why` none is, once the wallet looked. `roomy`:
+     * the live contracts have room to cover it, so it is moved, not given one.
      */
-    data class OnBitcoin(val coin: ULong, val why: NoOffer? = null) : Next
+    data class OnBitcoin(val coin: ULong, val why: NoOffer? = null, val roomy: Boolean = false) : Next
 
     /** A wallet made here, never backed up, holding something. */
     data object Backup : Next
@@ -88,10 +90,18 @@ internal fun renewing(contracts: List<Contract>, height: UInt, opening: String?,
 }
 
 /**
+ * Whether the live contracts' `room` covers what is waiting on Bitcoin
+ * ([coinWaiting]) whole: then it is moved to Licash, never given a contract
+ * of its own.
+ */
+internal fun roomFor(balance: Balance, room: ULong): Boolean = coinWaiting(balance)?.let { it <= room } == true
+
+/**
  * The next step for `ui`, of those [Next] lists, in its order: `guided`
  * while [guiding], `onBitcoin` a coin no vault is offered for ([waiting]),
  * `backupDue` for a wallet made here not backed up yet, `unprotected` what
- * a hub holds beyond its vaults, if suggested.
+ * a hub holds beyond its vaults, if suggested. `room` is what the live
+ * vaults could still cover ([liveRoom]).
  */
 internal fun nextStep(
     ui: Ui,
@@ -99,10 +109,11 @@ internal fun nextStep(
     onBitcoin: ULong?,
     backupDue: Boolean,
     unprotected: Next.Protect?,
+    room: ULong = 0uL,
 ): Next? = when {
     guided -> Next.Fund
-    ui.offer != null && !ui.offerDeclined && ui.opening == null -> Next.Confirm
-    onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer)
+    ui.offer != null && !ui.offerDeclined && ui.opening == null && !roomFor(ui.balance, room) -> Next.Confirm
+    onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer, roomFor(ui.balance, room))
     backupDue && ui.balance.total > 0uL -> Next.Backup
     else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening) ?: unprotected
 }
@@ -114,7 +125,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
     Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review")
-    is Next.OnBitcoin -> StepWords("${sat(next.coin)} onchain", notOffered(next.why), "See it")
+    is Next.OnBitcoin -> StepWords("${sat(next.coin)} ready to move", if (next.roomy) ROOMY else notOffered(next.why), "Move it")
     Next.Backup -> StepWords(
         "Back up your wallet",
         "Save your 24 recovery words. Without them, a lost phone is lost money.",
@@ -131,6 +142,9 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         "Protect",
     )
 }
+
+/** What is said of bitcoin onchain that the live contracts have room to cover. */
+internal const val ROOMY = "Move it to Licash: your contract covers it there."
 
 /**
  * What is said of bitcoin onchain that no vault is offered for: why, as far

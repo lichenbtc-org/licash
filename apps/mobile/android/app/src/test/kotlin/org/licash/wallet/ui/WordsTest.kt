@@ -115,8 +115,8 @@ class WordsTest {
     @Test
     fun a_share_is_never_rounded_to_all_or_none() {
         assertEquals(1, protection(balance(notes = 1_000_000_000uL, onchain = 1uL)).percent)
-        assertEquals(99, protection(balance(notes = 1_000uL, onchain = 1_000_000uL)).percent)
-        assertEquals(50, protection(balance(notes = 500_000uL, onchain = 500uL)).percent)
+        assertEquals(99, protection(balance(notes = 512_000uL, onchain = 1_000_000uL)).percent)
+        assertEquals(50, protection(balance(notes = 600_000uL, onchain = 600uL)).percent)
     }
 
     @Test
@@ -137,7 +137,7 @@ class WordsTest {
     }
 
     @Test
-    fun less_than_a_sat_on_credit_beside_what_is_protected_is_not_said_unprotected() {
+    fun less_than_the_least_payout_on_credit_beside_what_is_protected_is_not_said_unprotected() {
         // 105,898 sat on Bitcoin and 0.313 sat in notes: protected, not 99%, as a hub's page says it.
         val held = protection(balance(notes = 313uL, onchain = 105_898uL))
         assertEquals(313uL, held.open)
@@ -145,14 +145,18 @@ class WordsTest {
         assertEquals(Shield.ALL, held.shield)
         assertEquals("Protected", held.label)
         assertEquals(100, held.percent)
-        // A part of a sat beside a whole one: the same.
-        assertEquals("Protected", protection(balance(notes = 500uL, onchain = 1uL)).label)
-        // A whole sat on credit is said, however small a share: never rounded to all.
-        val sat = protection(balance(notes = 1_000uL, onchain = 1_000_000uL))
-        assertEquals(1_000uL, sat.exposed)
-        assertEquals("99% protected", sat.label)
-        // Nothing protected: a part of a sat is not protected, said so.
+        // A whole sat, or up to 511: the same, no claim on Bitcoin pays under 512.
+        assertEquals("Protected", protection(balance(notes = 1_000uL, onchain = 1_000_000uL)).label)
+        val under = protection(balance(notes = 511_000uL, onchain = 1_000_000uL))
+        assertEquals(0uL, under.exposed)
+        assertEquals("Protected", under.label)
+        // The least payout on credit is said, however small a share: never rounded to all.
+        val least = protection(balance(notes = 512_000uL, onchain = 1_000_000uL))
+        assertEquals(512_000uL, least.exposed)
+        assertEquals("99% protected", least.label)
+        // Nothing protected: any amount is not protected, said so.
         assertEquals("Not protected", protection(balance(notes = 313uL)).label)
+        assertEquals("Not protected", protection(balance(notes = 511_000uL)).label)
     }
 
     @Test
