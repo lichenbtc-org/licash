@@ -199,25 +199,35 @@ private enum class CoinView { COIN, SEND, MOVE }
 /**
  * A coin's sheet, opened from its row on the onchain page: two ways to use
  * it, sending it onchain or moving it to Licash ([MoveCoinSheet]), which
- * asks where and how. A move made opens its page, to follow it (`open`).
+ * asks where and how. A move made opens its page, to follow it (`open`); a
+ * contract opened shows its hub's page (`toHub`).
  */
 @Composable
-internal fun CoinSheet(engine: Engine, ui: Ui, coin: SendableCoin, open: (Activity) -> Unit, dismiss: () -> Unit) {
+internal fun CoinSheet(
+    engine: Engine,
+    ui: Ui,
+    coin: SendableCoin,
+    open: (Activity) -> Unit,
+    toHub: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
     var view by remember { mutableStateOf(CoinView.COIN) }
     when (view) {
         CoinView.SEND -> SendCoinSheet(engine, coin, dismiss)
-        CoinView.MOVE -> MoveCoinSheet(engine, ui, listOf(coin), dismiss) {
+        CoinView.MOVE -> MoveCoinSheet(engine, ui, listOf(coin), dismiss, toHub) {
             dismiss()
             open(it)
         }
         CoinView.COIN -> Sheet(sat(coin.value), dismiss = dismiss) {
             Column(Modifier.testTag("coin-sheet")) {
-                Say(MOVE_COIN_SAYS)
+                // With no hub to move it to, there is no way left: said instead.
+                val hubless = ui.hubs.isEmpty()
+                Say(if (hubless) MOVE_COIN_NO_HUB else MOVE_COIN_SAYS)
                 BigButton("Send onchain", Modifier.fillMaxWidth().testTag("coin-send"), quiet = true) {
                     view = CoinView.SEND
                 }
                 Spacer(Modifier.height(8.dp))
-                BigButton("Move to Licash", Modifier.fillMaxWidth().testTag("move-in"), quiet = true) {
+                BigButton("Move to Licash", Modifier.fillMaxWidth().testTag("move-in"), enabled = !hubless, quiet = true) {
                     view = CoinView.MOVE
                 }
             }

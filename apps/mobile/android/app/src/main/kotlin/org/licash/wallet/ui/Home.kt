@@ -253,7 +253,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
     // Before any step is looked for: once the coin moves, its card goes, and the sheet must stay to open the move.
     if (moving) {
-        MoveCoinSheet(engine, ui, coins, dismiss = { moving = false }) {
+        MoveCoinSheet(engine, ui, coins, dismiss = { moving = false }, toHub = money) {
             moving = false
             open(it)
         }
@@ -306,7 +306,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         }
     }
     when (sheet) {
-        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q) { sheet = null } }
+        Next.Confirm -> ui.offer?.let { q -> OfferSheet(engine, q, toHub = money) { sheet = null } }
         Next.Backup -> Phrase(engine) { sheet = null }
         else -> {}
     }

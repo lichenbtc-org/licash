@@ -49,6 +49,7 @@ internal const val MOVE_COIN_TITLE = "Move to Licash"
 
 /** Said on the coin's own sheet, over its two actions. */
 internal const val MOVE_COIN_SAYS = "Move it to Licash to use it there."
+internal const val MOVE_COIN_NO_HUB = "No hub to move it to."
 internal const val MOVE_COIN_CHOOSE = "Coin"
 internal const val MOVE_HUB_CHOOSE = "Hub"
 
@@ -114,10 +115,18 @@ internal fun canOpenWith(
  * the one is fixed. Adding it carries on without the sheet (the engine does
  * the move, [Engine.moveCoin]), so it may be left; it fails in words. Once
  * made, `moved` is told the move, to follow it. Opening a contract goes on
- * in the contract's own sheet. The view's move-in.tsx says the same.
+ * in the contract's own sheet, and once it is opened `toHub` (if given) shows
+ * that hub's page, where it is set up. The view's move-in.tsx says the same.
  */
 @Composable
-internal fun MoveCoinSheet(engine: Engine, ui: Ui, coins: List<SendableCoin>, dismiss: () -> Unit, moved: (Activity) -> Unit) {
+internal fun MoveCoinSheet(
+    engine: Engine,
+    ui: Ui,
+    coins: List<SendableCoin>,
+    dismiss: () -> Unit,
+    toHub: ((String) -> Unit)? = null,
+    moved: (Activity) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val feel = rememberFeel()
     var chosen by remember { mutableStateOf(largestCoin(coins)?.coin) }
@@ -149,7 +158,7 @@ internal fun MoveCoinSheet(engine: Engine, ui: Ui, coins: List<SendableCoin>, di
     val asked = quote
     if (opening && asked != null) {
         // The contract's own flow, for this coin: only closed, never declined.
-        OfferSheet(engine, asked, coin = coin.coin, dismiss = dismiss)
+        OfferSheet(engine, asked, coin = coin.coin, toHub = toHub, dismiss = dismiss)
         return
     }
     val roomy = hub != null && (rooms[hub.url] ?: 0uL) >= coin.value

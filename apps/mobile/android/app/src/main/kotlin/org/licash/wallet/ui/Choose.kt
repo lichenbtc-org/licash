@@ -55,16 +55,23 @@ internal fun fitting(q: ContractQuote): List<DepositCoin> {
  * sheet) it is not unasked, so it is only closed, never declined.
  */
 @Composable
-internal fun OfferSheet(engine: Engine, q: ContractQuote, coin: String? = null, dismiss: () -> Unit) {
+internal fun OfferSheet(
+    engine: Engine,
+    q: ContractQuote,
+    coin: String? = null,
+    toHub: ((String) -> Unit)? = null,
+    dismiss: () -> Unit,
+) {
     if (fitting(q).isEmpty()) return
-    Sheet("Open a contract with it", dismiss) { Offered(engine, q, done = dismiss, coin = coin) }
+    Sheet("Open a contract with it", dismiss) { Offered(engine, q, done = dismiss, coin = coin, toHub = toHub) }
 }
 
 /**
  * The protection offered for what was paid on Bitcoin, as [Choosing], in
  * a sheet or on a page: a coin on Bitcoin added to the balance, protected,
  * once accepted, or declined so it is not offered unasked again; `done`
- * either way. `verb` names accepting it.
+ * either way. `verb` names accepting it. Once accepted, `toHub` (if given)
+ * is told the hub, to show its page, where the contract's progress is.
  */
 @Composable
 internal fun Offered(
@@ -72,6 +79,7 @@ internal fun Offered(
     q: ContractQuote,
     verb: String = "Add",
     coin: String? = null,
+    toHub: ((String) -> Unit)? = null,
     done: () -> Unit,
 ) {
     val range = q.range ?: return
@@ -92,6 +100,7 @@ internal fun Offered(
         open = { chosen, price ->
             done()
             engine.openContract(q.hub, price, chosen)
+            toHub?.invoke(q.hub)
         },
         initial = coin,
         decline = if (coin != null) null else {

@@ -78,8 +78,8 @@ class CoverageTest {
         assertEquals(0uL, almost.exposed)
         assertTrue(almost.protectedAll)
         assertEquals("All protected, room for ${digits(4_000_000uL - 7_331uL)} sat more", almost.says)
-        assertEquals("Protect", protectLabel(almost.copy(covered = 0uL)))
-        assertEquals("New contract", protectLabel(almost))
+        assertEquals("Protect", protectLabel(almost.copy(covered = 0uL), null))
+        assertEquals("New contract", protectLabel(almost, null))
         // The least payout itself is said, as before.
         val least = almost.copy(held = 7_331uL + 512uL)
         assertEquals(512uL, least.exposed)

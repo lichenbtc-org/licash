@@ -1,6 +1,8 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Contract
 import org.licash.core.ContractState
@@ -13,12 +15,28 @@ class MoneyHubTest {
     )
 
     @Test
-    fun the_button_opens_a_new_contract_only_once_all_that_is_held_is_protected() {
-        assertEquals("Protect", protectLabel(HubCover(held = 0uL, covered = 0uL, caps = 0uL, notes = 0uL)))
-        assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 0uL, caps = 0uL, notes = 2uL)))
-        assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL)))
-        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL)))
-        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 3_000uL, notes = 2uL)))
+    fun the_button_says_protect_only_for_what_a_contract_could_cover() {
+        // Nothing held: nothing to protect, a new contract is a fresh one.
+        assertEquals("New contract", protectLabel(HubCover(held = 0uL, covered = 0uL, caps = 0uL, notes = 0uL), null))
+        assertEquals("New contract", protectLabel(HubCover(held = 0uL, covered = 0uL, caps = 0uL, notes = 0uL), 131_071uL))
+        // Less than the hub's smallest contract (0.313 sat held reads as none at all).
+        assertEquals("New contract", protectLabel(HubCover(held = 100uL, covered = 0uL, caps = 0uL, notes = 1uL), 131_071uL))
+        assertEquals("Protect", protectLabel(HubCover(held = 131_071uL, covered = 0uL, caps = 0uL, notes = 1uL), 131_071uL))
+        // Its smallest not known: any amount not protected is something to protect.
+        assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 0uL, caps = 0uL, notes = 2uL), null))
+        assertEquals("Protect", protectLabel(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL), null))
+        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 4_096uL, notes = 2uL), null))
+        assertEquals("New contract", protectLabel(HubCover(held = 3_000uL, covered = 3_000uL, caps = 3_000uL, notes = 2uL), null))
+    }
+
+    @Test
+    fun a_cash_out_needs_the_least_payout() {
+        assertFalse(canCashOut(0uL))
+        // 0.313 sat.
+        assertFalse(canCashOut(313uL))
+        assertFalse(canCashOut(511_999uL))
+        assertTrue(canCashOut(512_000uL))
+        assertEquals("Cash out takes at least 512 sat.", CASH_OUT_LEAST)
     }
 
     @Test

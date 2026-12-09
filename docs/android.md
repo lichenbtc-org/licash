@@ -212,11 +212,14 @@ the hubs that take deposits or open contracts), then "Add to balance" or "Open
 a contract", one recommended with a line why ("Your contract covers it" when
 that hub's live contracts have room for the coin, else a contract when the hub
 opens one for it). "Open a contract" goes on in the contract's own sheet for
-that coin; "Add to balance" moves the coin to the chosen hub whole, and opens
+that coin, and once it is confirmed the hub's page shows (where Home's
+"Opening a contract" line leads), with the contract setting up there; "Add to balance" moves the coin to the chosen hub whole, and opens
 the move's page, which lists its steps (the coin sent, confirmed, added to the
 balance), as a cash-out's does. It warns first if the coin is held back for a
-forced close's fees. The card Home shows for bitcoin ready to move opens the same
-chooser. That
+forced close's fees. With no hub to move it to, the coin's sheet says so and
+"Move to Licash" is grayed. The card Home shows for bitcoin ready to move opens the same
+chooser, and the card for a protection offered for bitcoin that arrived does the same:
+accepting it shows the hub's page. That
 page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
@@ -790,8 +793,10 @@ coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
 hub prices it: its cost (the hub's opening fee, flat, and its yearly interest, two rows
 of the bar) apart from her reserve, "stays yours". On a hub's page the
-button reads "New contract" once all that is held there is
-protected (a coin bought then protects that amount again), else "Protect";
+button reads "Protect" only when something is not protected that a contract could
+cover (at least the hub's smallest contract), else "New contract" (a coin bought
+then protects that amount again). "Cash out" is grayed under 512 sat (the least
+payout), with a line saying so;
 while nothing is in the balance there yet, what its contracts opening will
 put in is shown grayed, "After it opens". Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":

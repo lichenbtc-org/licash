@@ -39,16 +39,25 @@ import org.licash.wallet.explain
 import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.msat
 import org.licash.wallet.msatGroup
+import org.licash.wallet.sat
 
 /** Under the grayed balance of a hub whose contract is still opening. */
 internal const val AFTER_OPENING = "After it opens"
 
 /**
- * The button opening a contract: a new one once all that is held is
- * protected, else it protects what is not.
+ * The button opening a contract: "Protect" only when something is not
+ * protected that a contract could cover (what [HubCover.exposed] says, at
+ * least the hub's `smallest` contract, [smallestContract]; any amount if
+ * that is not known), else a "New contract" over what is held anyway.
  */
-internal fun protectLabel(cover: HubCover): String =
-    if (cover.protectedAll) "New contract" else "Protect"
+internal fun protectLabel(cover: HubCover, smallest: ULong?): String =
+    if (cover.exposed > 0uL && cover.exposed >= (smallest ?: 0uL)) "Protect" else "New contract"
+
+/** Whether `availableMsat` at a hub reaches [LEAST_PAYOUT], the least a cash-out pays out onchain. */
+internal fun canCashOut(availableMsat: ULong): Boolean = availableMsat >= LEAST_PAYOUT * MSAT_PER_SAT
+
+/** Said under a hub's buttons while what it holds is less than a cash-out takes. */
+internal val CASH_OUT_LEAST = "Cash out takes at least ${sat(LEAST_PAYOUT)}."
 
 /**
  * What "Protected now" says: `held` alone (msat) when all of it counts as
@@ -218,16 +227,24 @@ internal fun HubPage(
         BigButton(
             "Cash out",
             Modifier.weight(1f).testTag("cash-out"),
-            enabled = holding.availableMsat > 0uL,
+            enabled = canCashOut(holding.availableMsat),
             quiet = true,
         ) { cashOut(holding.hub, null) }
         if (hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) {
             BigButton(
-                if (quoting) "Asking…" else protectLabel(cover),
+                if (quoting) "Asking…" else protectLabel(cover, smallestContract(hub)),
                 Modifier.weight(1f).testTag("open-contract"),
                 busy = quoting,
             ) { protect() }
         }
+    }
+    if (holding.availableMsat > 0uL && !canCashOut(holding.availableMsat)) {
+        Text(
+            CASH_OUT_LEAST,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).testTag("cash-out-least"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     Waited(quoteWait, Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
     if (suggest && ui.opening == null) {

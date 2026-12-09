@@ -111,7 +111,7 @@ fun Money(
         val fail = { why: String -> error = why }
         when (at) {
             null -> Summary(engine, ui, held, notes, visited, go) { changed++ }
-            ON_BITCOIN -> OnBitcoin(engine, ui, open)
+            ON_BITCOIN -> OnBitcoin(engine, ui, open, toHub = go)
             else -> HubPage(
                 engine,
                 ui,
@@ -317,7 +317,7 @@ private fun Share(icon: ImageVector, tint: Color, label: String, amount: String,
  * to Licash.
  */
 @Composable
-private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit) {
+private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit, toHub: (String) -> Unit) {
     val b = ui.balance
     // Coins on their way: whole sat, as on Bitcoin.
     val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
@@ -354,7 +354,7 @@ private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit) {
             }
         }
     }
-    openCoin?.let { CoinSheet(engine, ui, it, open) { openCoin = null } }
+    openCoin?.let { CoinSheet(engine, ui, it, open, toHub) { openCoin = null } }
 }
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
