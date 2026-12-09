@@ -29,6 +29,13 @@ class SendTest {
     }
 
     @Test
+    fun send_all_is_offered_for_a_code_asking_no_amount_at_a_hub_of_the_wallets_only() {
+        assertTrue(offersAll(null, visit = false))
+        assertFalse(offersAll(500_000uL, visit = false))
+        assertFalse(offersAll(null, visit = true))
+    }
+
+    @Test
     fun a_payment_on_bitcoin_arrives_a_block_after_those_awaited() {
         assertEquals("about 10 min", arrives(0u))
         assertEquals("about 20 min", arrives(1u))

@@ -437,7 +437,16 @@ out on Bitcoin (`licash-swaps run --chain URL`) announced on a relay a hub of
 the app names (`--nostr-relay URL --announce-url URL`); a hub's page, behind
 the balance, cashes out notes there to an address that way, all of them or
 an amount chosen. A `licash:` code is paid in notes only, through a swap to
-a hub it names if the app trusts none. An amount outside what providers
+a hub it names if the app trusts none. A `licash:` code that
+names no amount also offers "Send all" under the amount: all the notes at the
+one hub of the code the wallet trusts and holds most at (never a swap), the
+amount solved to whole sat so that the hub's fee, notes made included, takes
+the rest. Under a sat stays behind as change (more only where the notes cannot
+be spent together: another keyset, or more notes than one payment spends); it
+is reviewed as any payment, held to the amount and fee quoted, and refused
+with nothing paid if the notes or the hub's terms changed. The web and desktop
+wallets offer it too (`pay_all_quote`). Lightning invoices carry their amounts
+and have no "all". An amount outside what providers
 pay out says the range ("Onchain sends here are 5,000 to 200,000 sat right
 now."), with a button to use the nearest amount allowed, raised to the least
 or lowered to the most.
