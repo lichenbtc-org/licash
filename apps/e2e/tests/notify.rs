@@ -28,8 +28,8 @@ async fn operators_are_notified_on_gotify() -> anyhow::Result<()> {
     assert_eq!(stock.priority, 8);
 
     // A payment received at hub 2, the provider's lock to its payee: the
-    // lock is notified as it is paid, of the notes the provider locked,
-    // which the hub sees, not of the amount received. The provider stocked
+    // lock is notified as it is paid, of the hub's income alone, as the
+    // amounts of value notes are hidden from it. The provider stocked
     // there first, its deposit's own lock paid before.
     eco.stock_at(eco.hub(2), 4_321).await?;
     let last = eco.notifications().await?.first().map_or(0, |n| n.id);
@@ -42,7 +42,8 @@ async fn operators_are_notified_on_gotify() -> anyhow::Result<()> {
             .find(|n| n.id > last && n.title == "hub2: Lock paid"))
     })
     .await?;
-    assert!(paid.message.starts_with("• Amount: "), "{paid:?}");
+    assert!(paid.message.starts_with("• Income: "), "{paid:?}");
+    assert!(!paid.message.contains("Amount"), "{paid:?}");
     assert_eq!(paid.priority, 3);
     Ok(())
 }
