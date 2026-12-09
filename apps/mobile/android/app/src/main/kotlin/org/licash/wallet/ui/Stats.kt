@@ -109,7 +109,7 @@ fun StatsScreen(engine: Engine, ui: Ui, back: () -> Unit) {
             if (error == null) Quiet("Reading your payments")
             return@Column
         }
-        val summary = summarize(data.events, data.unlinks, shown)
+        val summary = summarize(data.events, shown)
         if (summary.events == 0 && points.all { it.total == 0uL }) {
             Quiet(if (period == Period.ALL) "Nothing yet" else "Nothing this ${period.word.lowercase()}")
             return@Column
@@ -123,7 +123,7 @@ fun StatsScreen(engine: Engine, ui: Ui, back: () -> Unit) {
         More("More", Modifier.testTag("stats-more")) {
             Costing(summary)
             Spending(summary, ui.developer)
-            Timing(summary, ui.developer)
+            Timing(summary)
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -348,7 +348,7 @@ private fun Spending(s: Summary, developer: Boolean) {
             Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", said[i], share = share(fee, s.sent[way]?.amount ?: 0uL))
         }
         if (f.moving > 0uL) Line("Moving", said[ways.size], share = share(f.moving, s.moved.amount))
-        if (f.upkeep > 0uL) Line("Keeping notes in shape", said[ways.size + 1], share = share(f.upkeep, s.reshaped.amount))
+        if (f.upkeep > 0uL) Line("Refreshing notes", said[ways.size + 1], share = share(f.upkeep, s.refreshed.amount))
         if (f.protection > 0uL) Line("Contracts", said[ways.size + 2], share = share(f.protection, s.covered.amount))
         More("Who was paid") {
             val (hubs, providers, miners, unsplit) = msatGroup(listOf(f.hub, f.provider, f.network, f.unsplit))
@@ -359,9 +359,7 @@ private fun Spending(s: Summary, developer: Boolean) {
         }
         if (developer) {
             val parts = listOfNotNull(
-                s.optimizing?.let { "Optimizing" to it },
-                s.renewing?.let { "Renewing" to it },
-                s.normalizing?.let { "Exact notes" to it },
+                s.refreshing?.let { "Refreshing" to it },
             )
             if (parts.isNotEmpty()) {
                 More("Note upkeep") {
@@ -376,23 +374,17 @@ private fun Spending(s: Summary, developer: Boolean) {
 
 /** How long things usually took. */
 @Composable
-private fun Timing(s: Summary, developer: Boolean) {
+private fun Timing(s: Summary) {
     val rows = buildList {
         s.sending.forEach { (way, c) -> c.usualSecs?.let { add("Sending ${way.said().replaceFirstChar { it.lowercase() }}" to it) } }
         s.swapping?.usualSecs?.let { add("Moving between hubs" to it) }
-        s.optimizing?.usualSecs?.let { add("Optimizing notes" to it) }
-        if (developer) s.renewing?.usualSecs?.let { add("Renewing notes" to it) }
-        s.unlinking?.let { (_, times) -> add("Until notes are unlinked" to times.first) }
+        s.refreshing?.usualSecs?.let { add("Refreshing notes" to it) }
     }
     if (rows.isEmpty()) return
     Group("How long it takes") {
         rows.forEach { (title, secs) -> Line(title, took(secs), tag = "took $title") }
         More("About these times") {
             Say("The middle of them, from the start of each to its end. A payment that is not done yet, or failed, is not timed.")
-            s.unlinking?.let { (count, times) ->
-                Line("Notes unlinked", digits(count.toULong()))
-                Line("Average wait", took(times.second))
-            }
         }
     }
 }

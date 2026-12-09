@@ -25,7 +25,7 @@ class GlanceTest {
         Activity(id = id, kind = kind, state = state, amountMsat = 10_000_000uL, feeMsat = 0uL, detail = "", at = at)
 
     private fun hub() = Hub(
-        url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
         mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
@@ -71,7 +71,7 @@ class GlanceTest {
             Kind.ONCHAIN to "Receiving 10,000 sat",
             Kind.SWAP to "Moving 10,000 sat",
             Kind.CONTRACT to "Opening a contract",
-            Kind.OPTIMIZED to "Optimizing notes",
+            Kind.REFRESHED to "Refreshing notes",
             Kind.CLOSED to "Receiving 10,000 sat",
             Kind.SENT_TO_SELF to "Paying yourself",
         )
@@ -87,10 +87,10 @@ class GlanceTest {
 
     @Test
     fun notes_being_kept_in_shape_are_left_out_unless_advanced() {
-        val shaping = listOf(line(Kind.OPTIMIZED))
+        val shaping = listOf(line(Kind.REFRESHED))
         assertNull(glance(Ui(history = shaping, chain = synced, hubs = listOf(hub())), now))
         val advanced = glance(Ui(history = shaping, chain = synced, hubs = listOf(hub()), developer = true), now)
-        assertEquals("Optimizing notes", advanced?.text)
+        assertEquals("Refreshing notes", advanced?.text)
     }
 
     @Test

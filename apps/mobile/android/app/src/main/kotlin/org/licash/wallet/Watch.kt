@@ -56,8 +56,8 @@ internal fun watchOf(ui: Ui, now: Long): Watch {
     // A contract protecting nears its end by blocks: its exit is looked at now and then.
     val protecting = ui.contracts.any { it.state == ContractState.Protecting }
     return when {
-        contracting || disputed || under.any { it.kind != Kind.OPTIMIZED && !unpaid(it, ui.under[it.key]) } -> Watch.NOW
-        under.isNotEmpty() || asked || forcing || delivering || protecting || ui.noteMaintenance -> Watch.LATER
+        contracting || disputed || under.any { it.kind != Kind.REFRESHED && !unpaid(it, ui.under[it.key]) } -> Watch.NOW
+        under.isNotEmpty() || asked || forcing || delivering || protecting -> Watch.LATER
         else -> Watch.NONE
     }
 }
@@ -272,7 +272,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
             Kind.CONTRACT -> "Contract ready"
-            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
+            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.REFRESHED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
         }
         State.FAILED -> when (activity.kind) {
             Kind.SENT -> "Sending $amount"
@@ -282,7 +282,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "Adding $amount to your balance"
             Kind.INVOICE -> "Receiving $amount over Lightning"
             Kind.CONTRACT -> "Opening a contract"
-            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
+            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.REFRESHED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
         }?.let { "$it failed" }
     }
 }

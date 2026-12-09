@@ -117,7 +117,7 @@ fun ActivityDetails(
         }
         Text(
             figureFraction(
-                if (costOnly(activity)) optimizationCost(activity.feeMsat, activity.state)
+                if (costOnly(activity)) refreshCost(activity.feeMsat, activity.state)
                 else "$sign${msat(activity.amountMsat)}",
             ),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("amount"),
@@ -244,7 +244,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.SENT_ONCHAIN -> "Sent onchain"
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
-        Kind.OPTIMIZED -> "Keeping notes in shape"
+        Kind.REFRESHED -> "Refreshing notes"
         Kind.SENT_TO_SELF -> "Paid to yourself"
         Kind.CLOSED -> "Contract closed"
         Kind.BEARER -> if (activity.state == State.PENDING) "Bearer note, waiting" else "Bearer note"
@@ -254,11 +254,11 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
     activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
-        activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED || activity.kind == Kind.BEARER ||
+        activity.kind == Kind.CONTRACT || activity.kind == Kind.REFRESHED || activity.kind == Kind.BEARER ||
         activity.kind == Kind.SENT_TO_SELF
 
 /** Whether it costs its fee and pays nothing away: it shows that cost, not an amount. */
-internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.OPTIMIZED || activity.kind == Kind.SENT_TO_SELF
+internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.REFRESHED || activity.kind == Kind.SENT_TO_SELF
 
 /** What a wait for a block is, said the same way wherever one shows. */
 private const val CONFIRMING = "Confirming, about 10 min"
@@ -650,12 +650,12 @@ private fun Summary(
                     Line("Added to your balance", gained, tag = "gained")
                 }
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
-                if (activity.kind == Kind.OPTIMIZED) {
+                if (activity.kind == Kind.REFRESHED) {
                     // How many went in and how many it keeps, not to count them.
                     if (developer && !failed) {
-                        notes?.let(::optimizedNotes)?.let { Line("Notes", it, tag = "optimized-notes") }
+                        notes?.let(::refreshedNotes)?.let { Line("Notes", it, tag = "refreshed-notes") }
                     }
-                    Say("Smaller notes leave room for receiving and help recovery fit its note limit.")
+                    Say("Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it.")
                 }
             }
         }

@@ -123,8 +123,6 @@ class CoinSendTest {
         suggestedCap = 15_000_000uL,
         suggestedBlocks = 26_280u,
         dust = 330uL,
-        denominations = (0..31).map { 1uL shl it },
-        fundedNotes = 32u,
         exitBlocks = 864u,
     )
 
@@ -156,7 +154,7 @@ class CoinSendTest {
     }
 
     private fun hub(url: String = "https://hub.example", deposits: Boolean = false, contracts: Boolean = false) = Hub(
-        url = url, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = if (deposits) Range(1uL, 4_000uL) else null,
+        url = url, feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = if (deposits) Range(1uL, 4_000uL) else null,
         silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = if (contracts) ContractTerms(4_096uL, 23_000uL, 1_005u, false, null) else null,
     )

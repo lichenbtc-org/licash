@@ -28,9 +28,9 @@ describe("what is drawn", () => {
     expect(flow.out).toEqual([{ to: null, amount: 3000, notes: [2000, 1000] }]);
   });
   test("the hub's fee is one bar, not notes, and no note out", () => {
-    const flow = flowOf({ spent: [note(8000)], made: [], paid: [paid("payee", [4000, 2000]), paid("hub", [16, 4, 2, 1]), paid("kept", [1977])] })!;
+    const flow = flowOf({ spent: [note(8000)], made: [note(1977)], paid: [paid("payee", [6000]), paid("hub", [23]), paid("kept", [1977])] })!;
     expect(flow.out[1]).toEqual({ to: "hub", amount: 23, notes: [] });
-    expect(inAndOut(flow)).toBe("1 note in, 3 out (1 kept).");
+    expect(inAndOut(flow)).toBe("1 note in, 2 out (1 kept).");
   });
   test("spent and none made yet is drawn", () => expect(flowOf({ spent: [note(1000)], made: [], paid: [] })).toEqual({ spent: [1000], out: [] }));
 });

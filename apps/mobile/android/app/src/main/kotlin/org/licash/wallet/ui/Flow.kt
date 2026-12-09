@@ -56,7 +56,15 @@ internal fun bits(amount: ULong): Int = 64 - amount.countLeadingZeroBits()
  */
 internal fun flowOf(notes: NotesOf): Flow? {
     val spent = notes.spent.map { it.amountMsat }
-    val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map { Bucket(it.to, it.amountMsat, if (it.to == PaidTo.HUB) emptyList() else it.notesMsat) }
+    val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map {
+        // A part paid is one note; the wallet's own change are those it made; the hub's fee none.
+        val notes = when (it.to) {
+            PaidTo.KEPT -> notes.made.map { n -> n.amountMsat }
+            PaidTo.HUB -> emptyList()
+            else -> listOf(it.amountMsat)
+        }
+        Bucket(it.to, it.amountMsat, notes)
+    }
     val out = paid.ifEmpty {
         notes.made.takeIf { it.isNotEmpty() }
             ?.let { made -> listOf(Bucket(null, made.sumOf { it.amountMsat }, made.map { it.amountMsat })) }
@@ -82,13 +90,12 @@ internal fun inAndOut(flow: Flow): String {
 }
 
 /**
- * How many notes a note optimization spent and how many the wallet keeps
- * instead, known before its hub makes them: `41 in, 22 kept`. Null if it
- * spent none, as one given up.
+ * How many notes a refresh spent and how many the wallet keeps instead:
+ * `41 in, 22 kept`. Null if it spent none, as one given up.
  */
-internal fun optimizedNotes(notes: NotesOf): String? {
+internal fun refreshedNotes(notes: NotesOf): String? {
     if (notes.spent.isEmpty()) return null
-    val kept = notes.paid.find { it.to == PaidTo.KEPT }?.notesMsat?.size ?: notes.made.size
+    val kept = notes.made.size
     return "${notes.spent.size} in, $kept kept"
 }
 

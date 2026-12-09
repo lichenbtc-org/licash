@@ -17,7 +17,7 @@ import org.licash.wallet.Ui
 
 class SetupTest {
     private fun hub() = Hub(
-        url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
         mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
@@ -33,7 +33,7 @@ class SetupTest {
         hub = "https://hub.example", price = 23_000uL, cap = 131_071uL, blocks = 1_000u, protectsFor = 820u, mock = false,
         coin = 50_000uL, download = 100_100_000uL, range = null, afterAssert = 180u,
         coins = listOf(DepositCoin("aa:0", 50_000uL)), suggestedCap = 131_071uL, suggestedBlocks = 26_280u, dust = 330uL,
-        denominations = emptyList(), fundedNotes = 0u, exitBlocks = 864u,
+        exitBlocks = 864u,
     )
 
     private val none = Ui(wallet = true)

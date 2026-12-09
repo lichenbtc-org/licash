@@ -271,7 +271,6 @@ private fun NetworkPage(engine: Engine, ui: Ui, open: (Page) -> Unit) {
 private fun HubsPage(engine: Engine, ui: Ui) {
     val scope = rememberCoroutineScope()
     var shown by remember { mutableStateOf<Hub?>(null) }
-    var optimizing by remember { mutableStateOf<Hub?>(null) }
     // Approving a hub's fees: its sheet stays while it is done.
     var approving by remember { mutableStateOf(false) }
     var approveError by remember { mutableStateOf<String?>(null) }
@@ -318,7 +317,6 @@ private fun HubsPage(engine: Engine, ui: Ui) {
                     approving = false
                 }
             },
-            optimize = if (ui.developer) ({ shown = null; optimizing = hub }) else null,
             approving = approving,
             approveError = approveError,
             approveWait = approveWait,
@@ -327,7 +325,6 @@ private fun HubsPage(engine: Engine, ui: Ui) {
             approveError = null
         }
     }
-    optimizing?.let { hub -> OptimizeNotes(engine, hub) { optimizing = null } }
 }
 
 /** The app's version, what it keeps on the phone, and its logs to share. */
@@ -510,7 +507,6 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
         }
     }
     if (ui.wallet) Group("Tap to send") { TapToSend(engine) }
-    if (ui.wallet) Group("Renewing notes") { RenewLimit(engine) }
     if (ui.wallet) {
         Group("Recovery safety") {
             ExitMargin(engine)
@@ -571,53 +567,6 @@ private fun TapToSend(engine: Engine) {
     ) {
         on = it
         engine.prefs.tapToSend = it
-    }
-}
-
-/**
- * The most the wallet pays, on its own, to renew notes a hub that
- * restarted can no longer unlink: in parts per million of them.
- */
-@Composable
-private fun RenewLimit(engine: Engine) {
-    val scope = rememberCoroutineScope()
-    var ppm by remember { mutableStateOf(engine.renewLimit()?.toString() ?: "") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var saved by remember { mutableStateOf(false) }
-    val asked = ppm.trim().toUIntOrNull()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Most to pay", style = MaterialTheme.typography.bodyLarge)
-        Info(
-            "Renewing notes",
-            "A hub that restarted can no longer unlink the notes it issued before. " +
-                "The wallet swaps them for new ones there within this share, or if its fees are at most " +
-                "1 sat base, this rate and 0.1 sat per output. Contracts' agreed fees take precedence. 0 means free only.",
-        )
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Field(
-            ppm,
-            { ppm = it; error = null; saved = false },
-            "Parts per million",
-            error ?: asked?.let { "${percent(it.toULong())} of the notes renewed" } ?: "0 for free renewals only",
-            Modifier.weight(1f),
-            failed = error != null || (ppm.isNotBlank() && asked == null),
-            number = true,
-        )
-        FilledTonalButton(
-            enabled = asked != null && !saved,
-            onClick = {
-                if (asked != null) {
-                    scope.launch {
-                        engine.setRenewLimit(asked).onSuccess { saved = true }.onFailure { error = explain(it) }
-                    }
-                }
-            },
-        ) { Text(if (saved) "Saved" else "Save") }
     }
 }
 

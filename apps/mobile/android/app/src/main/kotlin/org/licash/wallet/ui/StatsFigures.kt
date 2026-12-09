@@ -13,7 +13,6 @@ import org.licash.core.BalanceSample
 import org.licash.core.Flow as Purpose
 import org.licash.core.StatEvent
 import org.licash.core.State
-import org.licash.core.Unlink
 import org.licash.core.Way
 import org.licash.wallet.digits
 import org.licash.wallet.msat
@@ -133,7 +132,7 @@ internal data class Fees(
     val sending: Map<Way, ULong> = emptyMap(),
     /** Bitcoin turned into notes, and notes moved between hubs. */
     val moving: ULong = 0uL,
-    /** Optimizing, renewing and the notes made to pay exact amounts. */
+    /** Refreshing: notes paid to the wallet itself, as their hub knew their amounts. */
     val upkeep: ULong = 0uL,
     val protection: ULong = 0uL,
     /** Of the total, the hub's, swap providers' and Bitcoin's, as recorded. */
@@ -158,27 +157,23 @@ internal data class Summary(
     val sending: Map<Way, Costs>,
     val moving: Costs?,
     val swapping: Costs?,
-    val optimizing: Costs?,
-    val renewing: Costs?,
-    val normalizing: Costs?,
+    val refreshing: Costs?,
     val protecting: Costs?,
-    /** What the fees were charged on: what moved, what was reshaped, what contracts protect at most. */
+    /** What the fees were charged on: what moved, what was refreshed, what contracts protect at most. */
     val moved: Tally,
-    val reshaped: Tally,
+    val refreshed: Tally,
     val covered: Tally,
-    /** How long notes waited to be unlinked, in seconds. */
-    val unlinking: Pair<Int, Pair<Long, Long>>?,
     /** The events in the span at all. */
     val events: Int,
 )
 
 private val WAYS = listOf(Way.LICASH, Way.LIGHTNING, Way.BITCOIN)
 
-/** What keeps the notes in shape: optimizing, renewing, and making notes of the exact amounts a payment needs. */
-private val UPKEEP = setOf(Purpose.OPTIMIZED, Purpose.RENEWED, Purpose.NORMALIZED)
+/** What keeps the notes private: refreshing them. */
+private val UPKEEP = setOf(Purpose.REFRESHED)
 
-/** The figures of `events` and `unlinks` within `span`. */
-internal fun summarize(events: List<StatEvent>, unlinks: List<Unlink>, span: Span): Summary {
+/** The figures of `events` within `span`. */
+internal fun summarize(events: List<StatEvent>, span: Span): Summary {
     val within = events.filter { e -> e.at?.let { it in span } ?: (span == EVER) }
     val done = within.filter { it.state == State.DONE }
     fun tally(flow: Purpose) = WAYS.associateWith { way ->
@@ -188,7 +183,6 @@ internal fun summarize(events: List<StatEvent>, unlinks: List<Unlink>, span: Spa
         costs(done.filter { it.flow == flow && (way == null || it.way == way) })
     }
     val moves = done.filter { it.flow == Purpose.MOVED }
-    val waited = unlinks.filter { it.at in span || span == EVER }.map { it.waited.toLong() }
     return Summary(
         received = tally(Purpose.RECEIVED),
         sent = tally(Purpose.SENT),
@@ -197,14 +191,11 @@ internal fun summarize(events: List<StatEvent>, unlinks: List<Unlink>, span: Spa
         sending = WAYS.mapNotNull { way -> of(Purpose.SENT, way)?.let { way to it } }.toMap(),
         moving = costs(moves.filter { it.way == Way.BITCOIN }),
         swapping = costs(moves.filter { it.way == Way.LICASH }),
-        optimizing = of(Purpose.OPTIMIZED, null),
-        renewing = of(Purpose.RENEWED, null),
-        normalizing = of(Purpose.NORMALIZED, null),
+        refreshing = of(Purpose.REFRESHED, null),
         protecting = of(Purpose.PROTECTION, null),
         moved = done.filter { it.flow == Purpose.MOVED }.fold(Tally()) { t, e -> t + e },
-        reshaped = done.filter { it.flow in UPKEEP }.fold(Tally()) { t, e -> t + e },
+        refreshed = done.filter { it.flow in UPKEEP }.fold(Tally()) { t, e -> t + e },
         covered = done.filter { it.flow == Purpose.PROTECTION }.fold(Tally()) { t, e -> t + e },
-        unlinking = waited.takeIf { it.isNotEmpty() }?.let { it.size to (median(it) to it.sum() / it.size) },
         events = within.size,
     )
 }

@@ -85,7 +85,6 @@ import org.licash.core.LnurlPay
 import org.licash.core.MoveQuote
 import org.licash.core.Network
 import org.licash.core.NoOffer
-import org.licash.core.NoteOptimization
 import org.licash.core.Notes
 import org.licash.core.NotesOf
 import org.licash.core.Paid
@@ -128,8 +127,6 @@ data class Ui(
     val hubs: List<Hub> = emptyList(),
     /** The hubs charging more than agreed as a contract opened there: not paid until approved. */
     val raised: List<FeesRaised> = emptyList(),
-    /** Note work waiting for another sync, including privacy rest. */
-    val noteMaintenance: Boolean = false,
     val tor: Boolean = false,
     /** What Tor is being turned to, from the tap until the wallet has opened again: null if not being turned. */
     val torWanted: Boolean? = null,
@@ -959,13 +956,6 @@ class Engine(context: Context) {
                 failed("looking for a contract to offer", e)
             }
         }
-        // Common SDK guards handle privacy rest, fee ceilings and the
-        // daily budget. Failure here does not fail completed sync work.
-        try {
-            locked { it.maintainNotes() }
-        } catch (e: LicashException) {
-            AppLog.info("note maintenance deferred: ${explain(e)}")
-        }
         // Bridges whose rules say so topped up out of the notes: each on its own.
         try {
             locked { it.topUpBridges() }.forEach { t ->
@@ -991,7 +981,7 @@ class Engine(context: Context) {
 
     /**
      * Take the payments in the mailbox, each told of at once, their notes
-     * unlinked after: whether there were any.
+     * refreshed after: whether there were any.
      */
     /**
      * How long the last look in the mailbox finding nothing took, its relays
@@ -1267,9 +1257,6 @@ class Engine(context: Context) {
                 val raised = runCatching { it.feesRaised() }
                     .onFailure { e -> AppLog.warn("reading the fees agreed", e) }
                     .getOrDefault(state.value.raised)
-                val noteMaintenance = runCatching { it.noteMaintenanceNeeded() }
-                    .onFailure { e -> AppLog.warn("reading future note work", e) }
-                    .getOrDefault(state.value.noteMaintenance)
                 val onTheirWay = runCatching { it.onTheirWay() }
                     .onFailure { e -> AppLog.warn("reading the payments on their way", e) }
                     .getOrDefault(state.value.onTheirWay)
@@ -1284,7 +1271,7 @@ class Engine(context: Context) {
                     .getOrDefault(state.value.contacts)
                 Shown(
                     it.network(), it.balance(), history, it.hubs(), raised, it.tor(), contracts, paid, recoveries,
-                    under, noteMaintenance, onTheirWay, cold, contacts,
+                    under, onTheirWay, cold, contacts,
                 )
             }
         }.onFailure { AppLog.warn("reading the wallet", it) }.getOrNull()
@@ -1292,7 +1279,6 @@ class Engine(context: Context) {
             when {
                 wallet == null -> it.copy(
                     wallet = false,
-                    noteMaintenance = false,
                     network = prefs.network,
                     developer = prefs.developer,
                     tor = prefs.tor,
@@ -1311,7 +1297,6 @@ class Engine(context: Context) {
                     paid = shown.paid,
                     recoveries = shown.recoveries,
                     under = shown.under,
-                    noteMaintenance = shown.noteMaintenance,
                     asked = prefs.askedAt,
                     onTheirWay = shown.onTheirWay,
                     cold = shown.cold,
@@ -1389,7 +1374,6 @@ class Engine(context: Context) {
         val paid: List<PaidContract>,
         val recoveries: List<Recovery>,
         val under: Map<String, Details>,
-        val noteMaintenance: Boolean,
         val onTheirWay: UInt,
         val cold: ColdStorage?,
         val contacts: Map<String, String>,
@@ -1715,18 +1699,6 @@ class Engine(context: Context) {
     suspend fun approveFees(raised: FeesRaised): Result<Unit> = io {
         locked { it.approveFees(raised.hub, raised.charged) }
         refresh()
-    }
-
-    suspend fun optimizationQuote(hub: String): Result<NoteOptimization?> =
-        io { local { it.optimizationQuote(hub) } }
-
-    /** The shown fee is a hard cap, including if inventory changed since. */
-    suspend fun optimizeNotes(quote: NoteOptimization): Result<NoteOptimization?> = io {
-        try {
-            locked { it.optimizeNotes(quote.hub, quote.feeMsat) }
-        } finally {
-            refresh()
-        }
     }
 
     suspend fun code(amountMsat: ULong?): Result<Code> = io { local { it.paymentCode(amountMsat) } }
@@ -2382,7 +2354,7 @@ class Engine(context: Context) {
     /** What it holds at hubs it only visited, to pay a payee there. */
     suspend fun visited(): Result<List<Holding>> = io { local { it.visited() } }
 
-    /** How many notes of each denomination it holds, at each hub. */
+    /** The notes it holds, at each hub. */
     suspend fun notes(): Result<List<Notes>> = io { local { it.notes() } }
 
     /** The payment `id` made, as handed over: to hand its payee again. */
@@ -2503,18 +2475,6 @@ class Engine(context: Context) {
         }
     }
 
-    /** Renew notes a restarted hub no longer unlinks for at most `ppm` parts per million of them. */
-    suspend fun setRenewLimit(ppm: UInt): Result<Unit> = io {
-        mutex.withLock {
-            prefs.renewPpm = ppm
-            wallet?.setRenewLimit(ppm)
-        }
-        Unit
-    }
-
-    /** The most the wallet pays to renew notes, in parts per million, if there is a wallet. */
-    fun renewLimit(): UInt? = wallet?.renewLimit()
-
     /** Her consent to exit contracts ending, if given: none before a first contract opens. */
     suspend fun exitConsent(): Result<ExitConsent?> = io { local { it.exitConsent() } }
 
@@ -2571,9 +2531,8 @@ class Engine(context: Context) {
         Unit
     }
 
-    /** The wallet `w` opened, as its owner set it: what its renewals may cost. */
+    /** The wallet `w` opened, as its owner set it. */
     private fun configured(w: Wallet): Wallet {
-        prefs.renewPpm?.let { w.setRenewLimit(it) }
         // Its coins on Bitcoin looked for while the phone rests, too.
         ScanJob.schedule(app)
         return w

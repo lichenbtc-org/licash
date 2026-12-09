@@ -26,7 +26,7 @@ class NextStepTest {
     )
 
     private fun hub() = Hub(
-        url = one, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
+        url = one, feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
     )
@@ -35,7 +35,7 @@ class NextStepTest {
         hub = two, price = 23_000uL, cap = 131_071uL, blocks = 1_000u, protectsFor = 820u, mock = false,
         coin = 32_331uL, download = 100_100_000uL, range = null, afterAssert = 180u,
         coins = listOf(DepositCoin("aa:0", 32_331uL)), suggestedCap = 131_071uL, suggestedBlocks = 26_280u, dust = 330uL,
-        denominations = emptyList(), fundedNotes = 0u, exitBlocks = 864u,
+        exitBlocks = 864u,
     )
 
     private val held = Ui(

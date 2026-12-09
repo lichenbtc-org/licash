@@ -355,10 +355,10 @@ fun charge(rate: Rate): String = when {
 }
 
 /**
- * What a hub charges a payment in Licash: its rate and, if it charges for
- * the notes a payment makes, that for each: `1 sat + 0.01% + 0.1 sat a note`.
+ * What a hub charges a payment in Licash: its flat fee and, if it charges
+ * for the notes a payment makes, that for each: `1 sat + 0.1 sat a note`.
  */
-fun paying(hub: Hub): String = paying(Rate(hub.feeBaseMsat, hub.feePpm), hub.feeOutputMsat)
+fun paying(hub: Hub): String = paying(Rate(hub.feeBaseMsat, 0uL), hub.feeOutputMsat)
 
 /** [paying], of a `rate` and a fee of `outputMsat` thousandths of a sat for each note made. */
 fun paying(rate: Rate, outputMsat: ULong): String {
@@ -388,39 +388,20 @@ fun raises(raised: FeesRaised): List<Raise> {
 /** Why a hub's fees are the owner's to approve, said wherever they are. */
 const val RAISED_MEANS = "This hub raised its fees since your contract there opened. Nothing is paid there until you approve them."
 
-/** An optimization moves no amount away: show only its fee, not `0 sat`. */
-internal fun optimizationCost(fee: ULong, state: State): String = when {
+/** A refresh moves no amount away: show only its fee, not `0 sat`. */
+internal fun refreshCost(fee: ULong, state: State): String = when {
     state == State.FAILED -> "Not charged"
     fee == 0uL -> "Free"
     else -> "Fee ${msat(fee)}"
 }
 
-/** The notes of under a sat, in msat, largest first, as hubs issue them. */
-private val SUB_SAT = listOf(500uL, 100uL, 50uL, 10uL, 5uL, 1uL)
-
-/** The fewest notes `amount` msat is made in: a sat's powers of two, and [SUB_SAT] for the rest. */
-internal fun notesIn(amount: ULong): ULong {
-    val sat = amount / 1_000uL
-    var rest = amount % 1_000uL
-    var notes = sat.countOneBits().toULong()
-    for (d in SUB_SAT) {
-        notes += rest / d
-        rest %= d
-    }
-    return notes
-}
-
 /**
- * The most a hub charges on paying `amount`, in msat, said before the
- * notes it takes are known: its rate on the amount, and its fee on as many
- * notes as the amount and what is left of it can be made in.
+ * The most a hub charges on paying, in msat: its flat fee, and its fee on
+ * the two notes a payment makes, the payee's and the change.
  */
-fun payingUpTo(hub: Hub, amount: ULong): ULong {
-    val sat = amount / 1_000uL
-    val notes = 2uL * ((ULong.SIZE_BITS - sat.countLeadingZeroBits()).toULong() + notesIn(amount % 1_000uL))
-    val made = if (notes != 0uL && hub.feeOutputMsat > ULong.MAX_VALUE / notes) ULong.MAX_VALUE else hub.feeOutputMsat * notes
-    val due = feeDue(amount, org.licash.core.Rate(hub.feeBaseMsat, hub.feePpm))
-    return if (ULong.MAX_VALUE - due < made) ULong.MAX_VALUE else due + made
+fun payingUpTo(hub: Hub): ULong {
+    val made = if (hub.feeOutputMsat > ULong.MAX_VALUE / 2uL) ULong.MAX_VALUE else hub.feeOutputMsat * 2uL
+    return if (ULong.MAX_VALUE - hub.feeBaseMsat < made) ULong.MAX_VALUE else hub.feeBaseMsat + made
 }
 
 /** What protection under the mock authority is worth, said wherever one shows. */

@@ -14,7 +14,6 @@ import org.licash.core.BalanceSample
 import org.licash.core.Flow
 import org.licash.core.StatEvent
 import org.licash.core.State
-import org.licash.core.Unlink
 import org.licash.core.Way
 
 class StatsFiguresTest {
@@ -113,7 +112,7 @@ class StatsFiguresTest {
 
     @Test
     fun what_has_no_amount_has_no_share_and_what_was_not_timed_has_no_time() {
-        val c = costs(listOf(event(Flow.OPTIMIZED, amount = 0uL, fee = 1_000uL)))!!
+        val c = costs(listOf(event(Flow.REFRESHED, amount = 0uL, fee = 1_000uL)))!!
         assertEquals(1_000uL, c.usualFee)
         assertNull(c.usualPpm)
         assertNull(c.usualSecs)
@@ -135,7 +134,7 @@ class StatsFiguresTest {
             event(Flow.SENT, Way.LIGHTNING, 300uL, fee = 0uL, state = State.FAILED, time = 130),
             event(Flow.SENT, Way.LICASH, 400uL, fee = 0uL, state = State.PENDING, time = 140),
         )
-        val s = summarize(events, emptyList(), Span(0, 1_000))
+        val s = summarize(events, Span(0, 1_000))
         assertEquals(Tally(2, 1_200uL), s.received[Way.LICASH])
         assertEquals(Tally(1, 3_000uL), s.received[Way.BITCOIN])
         assertNull(s.received[Way.LIGHTNING])
@@ -145,14 +144,14 @@ class StatsFiguresTest {
         assertEquals(6, s.events)
         assertEquals(2uL, s.fees.total)
         // All time has all of it.
-        assertEquals(7, summarize(events, emptyList(), EVER).events)
+        assertEquals(7, summarize(events, EVER).events)
     }
 
     @Test
     fun a_coin_whose_block_time_is_not_known_counts_in_all_time_only() {
         val events = listOf(event(Flow.RECEIVED, Way.BITCOIN, 3_000uL, time = null))
-        assertEquals(0, summarize(events, emptyList(), Span(0, 1_000)).events)
-        assertEquals(Tally(1, 3_000uL), summarize(events, emptyList(), EVER).received[Way.BITCOIN])
+        assertEquals(0, summarize(events, Span(0, 1_000)).events)
+        assertEquals(Tally(1, 3_000uL), summarize(events, EVER).received[Way.BITCOIN])
     }
 
     @Test
@@ -162,9 +161,7 @@ class StatsFiguresTest {
             event(Flow.SENT, Way.LIGHTNING, fee = 2uL, hub = 2uL),
             event(Flow.MOVED, Way.LICASH, fee = 5uL, hub = 1uL, provider = 4uL),
             event(Flow.MOVED, Way.BITCOIN, fee = 100uL, hub = 100uL),
-            event(Flow.OPTIMIZED, amount = 0uL, fee = 1uL, hub = 1uL),
-            event(Flow.RENEWED, fee = 3uL, hub = 3uL),
-            event(Flow.NORMALIZED, fee = 1uL, hub = 1uL),
+            event(Flow.REFRESHED, amount = 0uL, fee = 1uL, hub = 1uL),
             // A contract's price: no part of it is told.
             event(Flow.PROTECTION, Way.BITCOIN, amount = 10_000uL, fee = 50uL),
             // Nothing paid for what failed or came.
@@ -172,13 +169,13 @@ class StatsFiguresTest {
             event(Flow.RECEIVED, fee = 0uL),
         )
         val f = fees(events)
-        assertEquals(262uL, f.total)
+        assertEquals(258uL, f.total)
         assertEquals(mapOf(Way.BITCOIN to 100uL, Way.LIGHTNING to 2uL), f.sending)
         assertEquals(105uL, f.moving)
-        assertEquals(5uL, f.upkeep)
+        assertEquals(1uL, f.upkeep)
         assertEquals(50uL, f.protection)
         assertEquals(102uL, f.payments)
-        assertEquals(109uL, f.hub)
+        assertEquals(105uL, f.hub)
         assertEquals(8uL, f.provider)
         assertEquals(95uL, f.network)
         assertEquals(50uL, f.unsplit)
@@ -191,34 +188,19 @@ class StatsFiguresTest {
             event(Flow.SENT, Way.LICASH, 1_000uL, fee = 1uL, took = 1uL),
             event(Flow.SENT, Way.LIGHTNING, 1_000uL, fee = 5uL, took = 4uL),
             event(Flow.SENT, Way.LIGHTNING, 1_000uL, fee = 7uL, took = 8uL),
-            event(Flow.OPTIMIZED, amount = 0uL, fee = 1uL, took = 2uL),
+            event(Flow.REFRESHED, amount = 0uL, fee = 1uL, took = 2uL),
             event(Flow.PROTECTION, Way.BITCOIN, amount = 100_000uL, fee = 500uL),
         )
-        val s = summarize(events, emptyList(), EVER)
+        val s = summarize(events, EVER)
         assertEquals(1uL, s.sending[Way.LICASH]!!.usualFee)
         assertEquals(6uL, s.sending[Way.LIGHTNING]!!.usualFee)
         assertEquals(6L, s.sending[Way.LIGHTNING]!!.usualSecs)
         assertNull(s.sending[Way.BITCOIN])
-        assertEquals(2L, s.optimizing!!.usualSecs)
+        assertEquals(2L, s.refreshing!!.usualSecs)
         assertEquals(Tally(1, 100_000uL), s.covered)
         assertEquals(500uL, s.protecting!!.usualFee)
         assertEquals(5_000L, s.protecting.usualPpm)
         assertEquals("0.50%", ppmShare(s.protecting.usualPpm))
-    }
-
-    @Test
-    fun notes_unlinked_in_a_period_are_timed_by_their_wait() {
-        val unlinks = listOf(
-            Unlink(at = 100L, waited = 60uL, amountMsat = 1uL),
-            Unlink(at = 200L, waited = 3_600uL, amountMsat = 1uL),
-            Unlink(at = 300L, waited = 120uL, amountMsat = 1uL),
-            Unlink(at = 9_000L, waited = 99uL, amountMsat = 1uL),
-        )
-        val s = summarize(emptyList(), unlinks, Span(0, 1_000))
-        assertEquals(3, s.unlinking!!.first)
-        assertEquals(120L, s.unlinking.second.first)
-        assertEquals(1_260L, s.unlinking.second.second)
-        assertNull(summarize(emptyList(), emptyList(), EVER).unlinking)
     }
 
     @Test

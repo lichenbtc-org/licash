@@ -120,7 +120,7 @@ internal fun Offered(
  * makes a cap.
  */
 internal fun fitAt(q: ContractQuote, range: ContractRange, blocks: UInt, coin: DepositCoin, least: ULong = 0uL): ContractFit? =
-    contractFit(range, blocks, coin.value, least, 0uL, q.dust, q.denominations, q.fundedNotes)
+    contractFit(range, blocks, coin.value, least, 0uL, q.dust)
 
 /**
  * What protection is for, which sizes it at first: to pay, the smallest
@@ -289,7 +289,7 @@ internal interface Terms {
 /** The [Terms] of `range` over `blocks`, as `q` quotes them. */
 internal fun termsOf(q: ContractQuote, range: ContractRange, blocks: UInt): Terms = object : Terms {
     override fun fit(coin: ULong, least: ULong) =
-        contractFit(range, blocks, coin, least, 0uL, q.dust, q.denominations, q.fundedNotes)
+        contractFit(range, blocks, coin, least, 0uL, q.dust)
 
     override fun price(cap: ULong, funded: ULong) = contractPrice(range, cap, blocks, funded)
     override fun capAtLeast(sat: ULong) = contractCapAtLeast(range, sat)

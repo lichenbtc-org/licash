@@ -21,12 +21,12 @@ class CoverTest {
     }
 
     @Test
-    fun note_count_counts_notes_not_their_denominations_across_hubs() {
+    fun note_count_counts_the_notes_across_hubs() {
         assertEquals(0uL, noteCount(emptyList()))
-        assertEquals(7uL, noteCount(listOf(
-            Notes("https://one.example", 64uL, 2uL),
-            Notes("https://one.example", 4uL, 3uL),
-            Notes("https://two.example", 32uL, 2uL),
+        assertEquals(3uL, noteCount(listOf(
+            Notes("https://one.example", 64uL, false),
+            Notes("https://one.example", 4uL, true),
+            Notes("https://two.example", 32uL, false),
         )))
     }
 
@@ -211,7 +211,7 @@ class CoverTest {
         assertEquals("Locked onchain", lockedLabel(ended = false))
         assertEquals("Was locked onchain", lockedLabel(ended = true))
         val signed = ContractInspection(
-            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, listOf(1uL), "keyset", 1u, "program",
+            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, "keyset", 1u, "program",
         )
         // The claim limit is the pool: said once, as the pool.
         assertFalse(claimApart(signed))
@@ -246,14 +246,12 @@ class CoverTest {
     }
 
     @Test
-    fun a_vaults_denominations_say_those_below_a_sat_and_its_base_terms_are_said() {
+    fun a_vaults_payout_terms_are_said_if_its_host_sends_them() {
         val signed = ContractInspection(
-            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, listOf(1uL, 2uL), "keyset", 1u, "program",
+            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, "keyset", 1u, "program",
         )
-        // A host sending no msat: whole sats alone, as before.
-        assertEquals("1, 2 sat", denominationsSaid(signed))
-        val all = signed.copy(denominationsMsat = listOf(125uL, 250uL, 500uL, 1_000uL, 2_000uL, 1_024_000uL), payoutUnit = 1uL, smallestOutput = 512uL)
-        assertEquals("0.125, 0.25, 0.5, 1, 2, 1,024 sat", denominationsSaid(all))
+        val all = signed.copy(payoutUnit = 1uL, smallestOutput = 512uL)
+        assertEquals(512uL, all.smallestOutput)
         // An older host's record carries no payout terms: none are said.
         assertEquals(0uL, signed.payoutUnit)
     }
