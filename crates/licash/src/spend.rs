@@ -608,21 +608,90 @@ fn branch_number(branch: Branch) -> u32 {
     }
 }
 
-/// `f` of each item, in order: one thread per item but the first where
-/// threads exist, so that the range proofs of a spend's outputs run side by
-/// side. The work and the results are those of `items.iter().map(f)`.
+/// The helper threads that range proofs may run on, in all, so that callers
+/// serving many spends at once cannot make one thread per output each.
+#[cfg(not(target_arch = "wasm32"))]
+struct HelperBudget {
+    used: std::sync::atomic::AtomicUsize,
+    limit: usize,
+}
+
+/// A taken helper slot, given back when dropped, a panic included.
+#[cfg(not(target_arch = "wasm32"))]
+struct HelperSlot<'a>(&'a HelperBudget);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl HelperBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            limit,
+        }
+    }
+
+    /// A slot if fewer than `limit` are taken, else none.
+    fn take(&self) -> Option<HelperSlot<'_>> {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        self.used
+            .try_update(AcqRel, Acquire, |n| (n < self.limit).then_some(n + 1))
+            .ok()
+            .map(|_| HelperSlot(self))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for HelperSlot<'_> {
+    fn drop(&mut self) {
+        self.0
+            .used
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// `f` of each item, in order: the range proofs of a spend's outputs run
+/// side by side where threads exist. Helper threads, past the calling one,
+/// number at most the machine's cores in all, over every caller: an item
+/// with no slot free, or whose thread cannot start, runs on the calling
+/// thread. The work and the results are those of `items.iter().map(f)`.
 #[cfg(not(target_arch = "wasm32"))]
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    static BUDGET: std::sync::OnceLock<HelperBudget> = std::sync::OnceLock::new();
+    let budget = BUDGET.get_or_init(|| {
+        HelperBudget::new(std::thread::available_parallelism().map_or(1, usize::from))
+    });
+    par_map_within(budget, items, f)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn par_map_within<T: Sync, R: Send>(
+    budget: &HelperBudget,
+    items: &[T],
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let Some((first, rest)) = items.split_first() else {
         return Vec::new();
     };
     std::thread::scope(|scope| {
         let f = &f;
-        let spawned: Vec<_> = rest.iter().map(|x| scope.spawn(move || f(x))).collect();
+        let spawned: Vec<_> = rest
+            .iter()
+            .map(|x| {
+                let slot = budget.take()?;
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let _slot = slot;
+                        f(x)
+                    })
+                    .ok()
+            })
+            .collect();
         let mut out = vec![f(first)];
-        out.extend(spawned.into_iter().map(|t| match t.join() {
-            Ok(r) => r,
-            Err(panic) => std::panic::resume_unwind(panic),
+        out.extend(rest.iter().zip(spawned).map(|(x, t)| match t {
+            None => f(x),
+            Some(t) => match t.join() {
+                Ok(r) => r,
+                Err(panic) => std::panic::resume_unwind(panic),
+            },
         }));
         out
     })
@@ -1003,4 +1072,67 @@ impl<'a> Reader<'a> {
 pub fn lock_hash(preimage: &[u8; 32]) -> [u8; 32] {
     use sha2::Digest;
     sha2::Sha256::digest(preimage).into()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod par_map_tests {
+    use super::{par_map_within, HelperBudget};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[test]
+    fn par_map_bounds_live_threads_over_many_callers() {
+        const CALLERS: usize = 64;
+        const LIMIT: usize = 4;
+        let budget = HelperBudget::new(LIMIT);
+        let live = AtomicUsize::new(0);
+        let high = AtomicUsize::new(0);
+        let items: Vec<usize> = (0..32).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..CALLERS {
+                scope.spawn(|| {
+                    let out = par_map_within(&budget, &items, |&i| {
+                        let now = live.fetch_add(1, SeqCst) + 1;
+                        high.fetch_max(now, SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        live.fetch_sub(1, SeqCst);
+                        i * 2
+                    });
+                    assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+                });
+            }
+        });
+        assert!(
+            high.load(SeqCst) <= LIMIT + CALLERS,
+            "{}",
+            high.load(SeqCst)
+        );
+        assert_eq!(budget.used.load(SeqCst), 0);
+    }
+
+    #[test]
+    fn par_map_with_no_slots_runs_on_the_caller() {
+        let budget = HelperBudget::new(0);
+        let me = std::thread::current().id();
+        let out = par_map_within(&budget, &[1, 2, 3], |&i| {
+            assert_eq!(std::thread::current().id(), me);
+            i + 1
+        });
+        assert_eq!(out, [2, 3, 4]);
+    }
+
+    #[test]
+    fn par_map_panic_is_resumed_and_frees_its_slot() {
+        let budget = HelperBudget::new(4);
+        let caught = std::panic::catch_unwind(|| {
+            par_map_within(&budget, &[0, 1, 2, 3], |&i| {
+                if i == 2 {
+                    panic!("item 2");
+                }
+                i
+            })
+        });
+        let panic = caught.expect_err("the panic is resumed");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"item 2"));
+        assert_eq!(budget.used.load(SeqCst), 0);
+    }
 }
