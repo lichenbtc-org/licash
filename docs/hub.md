@@ -594,7 +594,11 @@ once; never issued, the wallet's claim names them, and a recovery pays
 them. The hub lends the rest of the cap, as its operator lets it:
 `--contracts-lend` sat of one contract at most and `--contracts-lend-total`
 sat of all its live contracts together (signed or under way, not ended or
-given up), both 0 by default. So by default it lends nothing but the few
+given up), both 0 by default of the binary. `deploy/hub/hub.env.example`
+sets them for a new setup to 2,097,152 sat and 100,000,000 sat, so a hub
+set up from it lends from its own funds, as far as its contracts' wallet
+holds them (fund that wallet onchain); a running hub changes only when its
+operator sets them. A hub left at 0 lends nothing but the few
 sat (511 at most) that round a holder's part up to a cap, and a hub's own
 liquidity at stake is its reserve in each contract alone: what it can lose
 of one is that reserve and what it lent. What it lends is also no more than
@@ -620,7 +624,7 @@ lent its contracts whose F is buried (3 blocks and its funding depth) and
 unspent, the parts of their caps their holders did not fund; what it minted
 counts for good, so contracts ending lower what it may mint again, and none
 is clawed back. A hub that opens no contracts, or lends nothing (the
-default), mints only with `--beyond-lent`: notes no bitcoin of its own in a
+binary's default), mints only with `--beyond-lent`: notes no bitcoin of its own in a
 contract backs, on the operator's word. Nothing is minted when it opens a
 contract: only on this ask. The command writes the ask in `<data>/mint/`,
 tagged with a key of the seed, and the running hub (not a standby, not
@@ -637,7 +641,7 @@ says, under `contracts`, `funds`: the most it lends of one contract's cap
 now, and `full: true` while a new opening is refused (as many contracts
 live, or openings under way or unfunded, as it takes, or its wallet short
 of its reserve; absent otherwise). They are hints, up to a minute old: the
-offer is what binds. A hub lending less than 512 sat (none, by default) is
+offer is what binds. A hub lending less than 512 sat (none, with the binary's defaults) is
 `unfunded`: only a contract its holder funds whole opens there. A hub saying
 neither reads as having room; the app grays a recommended or announced hub
 that is full, and `licash-wallet contract terms` prints `room none` with why
