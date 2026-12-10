@@ -73,6 +73,7 @@ import org.licash.core.FrozenHub
 import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.HubExport
+import org.licash.core.HubWays
 import org.licash.core.HubsFound
 import org.licash.core.ImportSource
 import org.licash.core.ImportedNotes
@@ -2354,6 +2355,12 @@ class Engine(context: Context) {
      * whether it has room for a vault, asked before it is chosen.
      */
     suspend fun hubSays(url: String): Result<Hub> = io { local { it.hubSays(url) } }
+
+    /**
+     * The ways in and out of the added hub at `url`, as its swap providers
+     * advertise them: none if they say nothing of it.
+     */
+    suspend fun hubWays(url: String): Result<HubWays?> = io { local { it.hubWays(url) } }
 
     /**
      * The hubs announced on the relays its hubs name and on the default

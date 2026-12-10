@@ -283,7 +283,9 @@ private fun HubsPage(engine: Engine, ui: Ui) {
     Group("More hubs") { FoundHubs(engine, ui, auto = false) }
     shown?.let { hub ->
         HubFees(
+            engine,
             hub,
+            ui.developer,
             full = true,
             raised = raised(hub),
             approve = { r ->

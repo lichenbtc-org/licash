@@ -7,8 +7,12 @@ import org.licash.core.ContractRange
 import org.licash.core.ContractTerms
 import org.licash.core.Fees
 import org.licash.core.FeesRaised
+import org.licash.core.FoundHub
 import org.licash.core.Hub
+import org.licash.core.HubRails
 import org.licash.core.HubRoom
+import org.licash.core.HubWay
+import org.licash.core.HubWays
 import org.licash.core.HubsFound
 import org.licash.core.Rate
 import org.licash.core.State
@@ -153,6 +157,47 @@ class HubsTest {
         assertEquals("3 more did not answer", unanswered(found(3u, 0u), tor = false))
         assertEquals("3 more did not answer: try with Tor on", unanswered(found(3u, 2u), tor = false))
         assertEquals("3 more did not answer", unanswered(found(3u, 2u), tor = true))
+    }
+
+    private fun way(providers: UInt, most: ULong? = null, fee: ULong? = null) = HubWay(providers, most, fee)
+
+    private fun ways(into: HubWay, out: HubWay, outBy: HubRails = HubRails(HubWay(0u, null, null), HubWay(0u, null, null), HubWay(0u, null, null))) =
+        HubWays(200_000_000uL, into, out, HubRails(into, HubWay(0u, null, null), HubWay(0u, null, null)), outBy)
+
+    @Test
+    fun a_found_hub_says_in_words_how_much_can_leave_it() {
+        val none = way(0u)
+        assertNull(outWords(null))
+        assertEquals("Out up to 200,000 sat", outWords(ways(none, way(2u, 200_000_000uL, 1_000uL))))
+        assertEquals("No way out now", outWords(ways(way(1u, 5_000_000uL), none)))
+        // Providers that take none of it say no more than none.
+        assertEquals("No way out now", outWords(ways(none, way(1u, null, null))))
+        val found = FoundHub(name = null, hub = hub(), ways = ways(none, way(1u, 1_500uL)))
+        // A hub opening no contracts says so first, as before.
+        assertEquals("It opens no contracts. · Out up to 1.5 sat", foundAbout(found))
+        assertEquals("It opens no contracts.", foundAbout(found.copy(ways = null)))
+    }
+
+    @Test
+    fun moving_money_is_one_row_each_way_and_the_rails_in_advanced_mode() {
+        val none = way(0u)
+        val out = way(3u, 200_000_000uL, 240_000uL)
+        val rows = wayRows(ways(none, out, HubRails(none, out, way(1u, 1_000_000uL))), developer = false)
+        assertEquals(
+            listOf(
+                WayRow("In", "None now", null, "ways-in"),
+                WayRow("Out", "Up to 200,000 sat", "Fee 240 sat · 0.12% · 3 providers", "ways-out"),
+            ),
+            rows,
+        )
+        val all = wayRows(ways(none, out, HubRails(none, out, way(1u, 1_000_000uL))), developer = true)
+        assertEquals(
+            listOf("ways-in", "ways-out") + listOf("licash", "onchain", "lightning").map { "ways-in-$it" } +
+                listOf("licash", "onchain", "lightning").map { "ways-out-$it" },
+            all.map { it.tag },
+        )
+        assertEquals(WayRow("Out · over Lightning", "Up to 1,000 sat", "1 provider", "ways-out-lightning"), all.last())
+        assertEquals("Out · onchain", all[6].title)
     }
 
     @Test

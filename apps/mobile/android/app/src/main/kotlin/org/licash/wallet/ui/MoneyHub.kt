@@ -310,7 +310,7 @@ internal fun HubPage(
         }
     }
 
-    if (fees && hub != null) HubFees(hub) { fees = false }
+    if (fees && hub != null) HubFees(engine, hub, ui.developer) { fees = false }
     quote?.let { q ->
         // Of terms chosen within what the hub allows: paid, whole, from a coin held that a contract
         // takes, or with notes.

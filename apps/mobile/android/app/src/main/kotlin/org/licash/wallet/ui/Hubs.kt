@@ -39,7 +39,10 @@ import org.licash.core.ContractRange
 import org.licash.core.FeesRaised
 import org.licash.core.FoundHub
 import org.licash.core.Hub
+import org.licash.core.HubRails
 import org.licash.core.HubRoom
+import org.licash.core.HubWay
+import org.licash.core.HubWays
 import org.licash.core.HubsFound
 import org.licash.core.Network
 import org.licash.core.NoteOptimization
@@ -85,6 +88,61 @@ internal fun about(hub: Hub): String = listOfNotNull(
     hub.contracts?.let { "Contracts" },
 ).joinToString(" · ")
 
+/**
+ * What a found hub's swap providers let move out of it, in words under its
+ * name: none if they could not be asked.
+ */
+internal fun outWords(ways: HubWays?): String? = ways?.let {
+    val most = it.out.mostMsat
+    if (it.out.providers > 0u && most != null) "Out up to ${msat(most)}" else "No way out now"
+}
+
+/** A found hub's line under its name: why not to start there or what it charges, then [outWords]. */
+internal fun foundAbout(found: FoundHub): String =
+    listOfNotNull(noRoom(found.hub) ?: about(found.hub), outWords(found.ways)).joinToString(" · ")
+
+/** A row of what moves money into or out of a hub: `tag` names its value. */
+internal data class WayRow(val title: String, val value: String, val sub: String?, val tag: String)
+
+private fun providersOf(count: UInt): String = if (count == 1u) "1 provider" else "$count providers"
+
+/** One way, as a row: the most it moves, its cheapest fee at `amount` and how many providers offer it. */
+private fun wayRow(title: String, tag: String, way: HubWay, amount: ULong): WayRow {
+    val most = way.mostMsat
+    if (way.providers == 0u || most == null) return WayRow(title, "None now", null, tag)
+    val sub = listOfNotNull(way.feeMsat?.let { "Fee ${msatFeeOf(it, amount)}" }, providersOf(way.providers))
+    return WayRow(title, "Up to ${msat(most)}", sub.joinToString(" · "), tag)
+}
+
+/**
+ * The rows of how money moves into and out of a hub: one each way, and in
+ * advanced mode (`developer`) one for each rail of them too.
+ */
+internal fun wayRows(ways: HubWays, developer: Boolean): List<WayRow> {
+    val amount = ways.amountMsat
+    val rows = mutableListOf(wayRow("In", "ways-in", ways.into, amount), wayRow("Out", "ways-out", ways.out, amount))
+    if (developer) {
+        fun rails(direction: String, tag: String, by: HubRails) = listOf(
+            wayRow("$direction · Licash", "$tag-licash", by.licash, amount),
+            wayRow("$direction · onchain", "$tag-onchain", by.onchain, amount),
+            wayRow("$direction · over Lightning", "$tag-lightning", by.lightning, amount),
+        )
+        rows += rails("In", "ways-in", ways.intoBy) + rails("Out", "ways-out", ways.outBy)
+    }
+    return rows
+}
+
+/** How money moves in and out of a hub, as the providers advertise it. */
+@Composable
+internal fun MovingMoney(ways: HubWays, developer: Boolean) {
+    Group("Moving money") {
+        wayRows(ways, developer).forEachIndexed { i, row ->
+            if (i > 0) Divider()
+            Entry(row.title, value = row.value, sub = row.sub, tag = row.tag)
+        }
+    }
+}
+
 /** How many announced hubs did not answer, and whether Tor would reach them: nothing if all did. */
 internal fun unanswered(found: HubsFound, tor: Boolean): String? {
     if (found.silent == 0u) return null
@@ -99,7 +157,9 @@ internal fun unanswered(found: HubsFound, tor: Boolean): String? {
  */
 @Composable
 internal fun HubFees(
+    engine: Engine,
     hub: Hub,
+    developer: Boolean,
     full: Boolean = false,
     raised: FeesRaised? = null,
     approve: (FeesRaised) -> Unit = {},
@@ -110,6 +170,8 @@ internal fun HubFees(
     dismiss: () -> Unit,
 ) {
     val blockSecs = LocalBlockSeconds.current
+    var ways by remember(hub.url) { mutableStateOf<HubWays?>(null) }
+    LaunchedEffect(hub.url) { ways = engine.hubWays(hub.url).getOrNull() }
     Sheet(if (full) name(hub.url) else "Fees and limits", dismiss, dismissable = !approving) {
         if (full) {
             SelectionContainer {
@@ -142,6 +204,7 @@ internal fun HubFees(
         Group("Paying") {
             Entry("In Licash", value = paying(hub), tag = "fee-pay")
         }
+        ways?.let { MovingMoney(it, developer) }
         hub.contracts?.let {
             Group("Contracts") {
                 // Terms chosen within its range, priced by cap and length;
@@ -320,7 +383,7 @@ internal fun FoundHubs(engine: Engine, ui: Ui, auto: Boolean) {
         Entry(
             f.name ?: name(f.hub.url),
             modifier = Modifier.testTag("add-found").alpha(if (why == null) 1f else 0.6f),
-            sub = why ?: about(f.hub),
+            sub = foundAbout(f),
             onClick = { adding = f },
         )
         Divider()
@@ -350,6 +413,7 @@ internal fun FoundHubs(engine: Engine, ui: Ui, auto: Boolean) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Line("Paying", paying(f.hub))
+            f.ways?.let { MovingMoney(it, ui.developer) }
             noRoom(f.hub)?.let { Problem(it) }
             Say(HUB_PROTECTS)
             // Stays here while it is added, which asks the hub a few times:

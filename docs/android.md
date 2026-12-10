@@ -835,7 +835,7 @@ Licash). Behind Bitcoin, it is asked all the same: opening waits to catch up fir
 Bitcoin first", with a Cancel while nothing is asked of the hub), then
 goes on by itself. Adding a coin without protection waits the same way. A hub's "Fees and limits" lists its opening fee ("Flat, the same for any size"), interest, reserve,
 "Protected amount", length and "If it goes silent" ("Onchain within ...") a short row each;
-a rate under 0.01% is said in ppm there (and in the hub's interest), where a percent could not be read. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
+a rate under 0.01% is said in ppm there (and in the hub's interest), where a percent could not be read. When the hub's swap providers advertise ways to move money, a "Moving money" group there (and in a found hub's sheet) has an "In" and an "Out" row: the most one moves, its cheapest fee at a reference amount and how many providers offer it, or "None now"; advanced mode adds a row for each rail (Licash, onchain, over Lightning). The found hubs come ranked by the core, kept in that order, each saying "Out up to ..." or "No way out now" under its name. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
 in the background, one at a time, the step it is at shown; several
 contracts at a hub, and at several hubs, add up. Each says what it covers
 now of the hub's notes once unfolded: what its recovery would claim of them
