@@ -259,6 +259,8 @@ pub fn stats<T: Transport>(
 /// contract's funding ends, as the balance counts them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
+    /// The contract's id: its recovery's claim of her notes ends with it.
+    pub id: [u8; 32],
     /// The transaction and the value, in sat, of that coin.
     pub coin: (Txid, u64),
     /// Her reserve, in sat, held until `reserve_until`: none if not told.
@@ -276,7 +278,8 @@ pub struct Held {
 /// found and spent. A note counts from its arrival until what spent
 /// it ended; a coin from the time of its block until the block that
 /// spent it; what `held` contracts keep of hers from the end of the coin
-/// that paid for them. A moment between a coin's spend and the notes it
+/// that paid for them. A note a contract's recovery claimed, as its fold
+/// does, counts until that contract paid her back. A moment between a coin's spend and the notes it
 /// made is in neither: about, not exact. `time_of` tells the time of the
 /// block at a height, if it can be told.
 pub fn balance_over<T: Transport>(
@@ -308,6 +311,12 @@ fn replay(
     instants: Vec<i64>,
     time_of: &dyn Fn(u32) -> Option<i64>,
 ) -> Vec<BalancePoint> {
+    // A claimed note is spent when its contract paid her back; if that is
+    // not known yet, it counts still.
+    let paid_back: HashMap<[u8; 32], i64> = held
+        .iter()
+        .filter_map(|h| Some((h.id, h.reserve_until?)))
+        .collect();
     // Each coin from its block's time until the first of its spend's
     // block and its move's notes; one whose block's time is not known
     // is not placed.
@@ -337,7 +346,8 @@ fn replay(
             for n in &journal.notes {
                 let held = n.added_at <= at
                     && n.spent_at.is_none_or(|s| s > at)
-                    && n.gone_at.is_none_or(|g| g > at);
+                    && n.gone_at.is_none_or(|g| g > at)
+                    && (n.claimed_by.and_then(|id| paid_back.get(&id))).is_none_or(|p| *p > at);
                 if held {
                     *hubs.entry(&n.hub).or_default() += n.amount;
                 }
@@ -836,12 +846,14 @@ mod tests {
                 amount: Msat::from_msat(64_511_000),
                 added_at: 500,
                 spent_at: None,
+                claimed_by: None,
                 gone_at: None,
                 unlinked_at: None,
             }],
             ..Journal::default()
         };
         let held = [Held {
+            id: [7; 32],
             coin: (deposit, 100_000),
             reserve: 25_000,
             reserve_until: None,
@@ -864,5 +876,73 @@ mod tests {
         // As it was: the reserve and her part missing until the notes.
         assert_eq!(at(&[])[2..5], [0, 0, 0]);
         assert_eq!(at(&[])[6], 64_511);
+    }
+
+    /// A coin of 200,000 sat funds a contract that lends nothing (reserve
+    /// 25,000, her part 165,000 issued as notes, a price of 10,000), then a
+    /// fold closes it: the hub retires her notes through the contract's
+    /// recovery, which records no time for them, and a coin of 190,000
+    /// comes back. The balance is 190,000 from the funding to the end and
+    /// never more: the claimed notes are not held again after the fold.
+    #[test]
+    fn a_folded_contracts_claimed_notes_are_not_counted_after_it_paid_her_back() {
+        use bitcoin::hashes::Hash as _;
+        use licash_wallet::{CoinSpan, NoteSpan};
+        let (deposit, funding, back) = (
+            Txid::from_byte_array([1; 32]),
+            Txid::from_byte_array([2; 32]),
+            Txid::from_byte_array([3; 32]),
+        );
+        let id = [7; 32];
+        let coin = |txid, value, height, spent_by, spent_height| CoinSpan {
+            txid,
+            value,
+            height,
+            change: false,
+            spent_by,
+            spent_height,
+        };
+        let journal = Journal {
+            coins: vec![
+                coin(deposit, 200_000, 10, Some(funding), Some(11)),
+                coin(back, 190_000, 90, None, None),
+            ],
+            notes: vec![NoteSpan {
+                hub: "http://hub".into(),
+                amount: Msat::from_msat(165_000_000),
+                added_at: 500,
+                spent_at: None,
+                claimed_by: Some(id),
+                gone_at: None,
+                unlinked_at: None,
+            }],
+            ..Journal::default()
+        };
+        let held = [Held {
+            id,
+            coin: (deposit, 200_000),
+            reserve: 25_000,
+            reserve_until: Some(900),
+            funded: 165_000,
+            funded_until: Some(500),
+        }];
+        let times = |height: u32| Some(i64::from(height) * 10);
+        let instants = vec![50, 105, 110, 499, 500, 899, 900, 5_000];
+        let points = replay(&journal, &HashMap::new(), &held, instants, &times);
+        let totals: Vec<u64> = (points.iter())
+            .map(|p| (p.licash_msat + p.bitcoin_msat) / 1_000)
+            .collect();
+        let total = 190_000;
+        assert_eq!(
+            totals,
+            [0, 200_000, total, total, total, total, total, total]
+        );
+        // Not paid back yet: her notes are still the contract's claim.
+        let open = [Held {
+            reserve_until: None,
+            ..held[0].clone()
+        }];
+        let points = replay(&journal, &HashMap::new(), &open, vec![5_000], &times);
+        assert_eq!(points[0].licash_msat / 1_000, 165_000);
     }
 }

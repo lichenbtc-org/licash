@@ -32,8 +32,12 @@ pub struct NoteSpan {
     pub amount: Msat,
     pub added_at: i64,
     /// When the operation spending it ended: none while it is held, or if
-    /// a contract's recovery claimed it (which records no time).
+    /// a contract's recovery claimed it (which records no time: see
+    /// `claimed_by`).
     pub spent_at: Option<i64>,
+    /// The id of the contract whose recovery claimed it, a fold's or a
+    /// forced close's: the note is gone when that contract paid her back.
+    pub claimed_by: Option<[u8; 32]>,
     /// When its hub showed a copy of the wallet spent it, or the wallet
     /// forgot it, worth less than renewing it costs, if either.
     pub gone_at: Option<i64>,
@@ -85,7 +89,8 @@ impl<T: Transport> Wallet<T> {
             // A note is spent when what spends it ended.
             let mut stmt = c.prepare(
                 "SELECT r.url, n.denom, n.added_at,
-                    COALESCE(s.done_at, l.settled_at), n.gone_at, n.unlinked_at
+                    COALESCE(s.done_at, l.settled_at), n.gone_at, n.unlinked_at,
+                    CASE WHEN n.spent_kind = 'recovery' THEN n.spent_by END
                  FROM notes n
                  JOIN keysets k ON k.id = n.keyset
                  JOIN hubs h ON h.id = k.hub AND h.trusted = 1
@@ -102,6 +107,7 @@ impl<T: Transport> Wallet<T> {
                     spent_at: r.get(3)?,
                     gone_at: r.get(4)?,
                     unlinked_at: r.get(5)?,
+                    claimed_by: r.get(6)?,
                 })
             })?;
             for row in rows {

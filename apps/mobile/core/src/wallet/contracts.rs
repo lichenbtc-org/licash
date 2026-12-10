@@ -1066,6 +1066,7 @@ fn held(
             Some(ended.unwrap_or(0))
         };
         held.push(Held {
+            id: c.id,
             coin: (c.deposit.txid, c.value),
             reserve: reserves.get(&c.id).copied().unwrap_or(0),
             reserve_until: ended,
@@ -1842,6 +1843,7 @@ mod tests {
         let got = held(all, 100, &reserves, receipts.clone(), &never, &times);
         let coin = (c.deposit.txid, 100_000);
         let expected = Held {
+            id: c.id,
             coin,
             reserve: 25_000,
             reserve_until: None,
