@@ -188,7 +188,7 @@ services:
         until licash-wallet hub add $$hub >/dev/null; do sleep 1; done; done;
         exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
         --chain http://licash:licash@bitcoind:18443 --payout-min 1000 --payout-margin 36
-        --payout-fee-share 0
+        --payout-fee-share 0 --confirm 31
         --nostr-relay ws://relay:8080 --announce-url http://127.0.0.1:${LICASH_E2E_SWAPS:-38340}
         --announce-name swaps --name swaps --notify gotify://gotify/$$(cat /notify/token)
         --no-contracts --lnd https://swaps-ln:8080

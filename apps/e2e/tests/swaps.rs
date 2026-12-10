@@ -16,10 +16,11 @@ use rand_core::{OsRng, RngCore};
 const STOCK: u64 = 60_000;
 
 /// Blocks the provider's lock at hub 2 expires before its client's at hub
-/// 1, at least: hub 2's depth of 3 and reaction of 6, 33 after them to get
-/// a refund request confirmed, hub 2's window of 144, 1 to read the
-/// preimage, its margin of 12 to claim with it, and 1.
-const LEAD: u32 = 3 + 6 + 33 + 144 + 1 + 12 + 1;
+/// 1, at least: hub 2's depth of 3 and reaction of 6, 31 after them to get
+/// a refund request confirmed (the stack's provider runs `--confirm 31`),
+/// 2 of grace to refund, hub 2's window of 144, 1 to read the preimage, its
+/// margin of 12 to claim with it, and 1.
+const LEAD: u32 = 3 + 6 + 31 + 2 + 144 + 1 + 12 + 1;
 
 fn held(wallet: &Wallet, hub: &str) -> Msat {
     let balance = wallet.balance().unwrap();

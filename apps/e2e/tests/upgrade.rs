@@ -393,8 +393,9 @@ async fn upgrade_verify_on_current() -> anyhow::Result<()> {
     let at_hub2 = available(&wallet, hub2)?;
     let amount = Msat::sats(SWAPPED / 2);
     // The provider's margin at hub2 includes the hub's depth and reaction
-    // since beta-1 (194 blocks then, 200 now on this stack, its --confirm
-    // 33 instead of 36): within the 200 beta-1's `--max-margin` allows.
+    // since beta-1 and 2 blocks of grace to refund (194 blocks then, 200
+    // now on this stack, its --confirm 31 instead of the default 33):
+    // within the 200 beta-1's `--max-margin` allows.
     let limits = SwapLimits {
         margin: 200,
         ..SwapLimits::usual(amount)
