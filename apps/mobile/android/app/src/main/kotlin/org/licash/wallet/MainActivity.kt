@@ -422,6 +422,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.amount,
                                 toReceive = { screen = Screen.Receive() },
                                 toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
+                                toHub = { screen = Screen.Money(from = s.from, at = it, direct = true) },
                                 progress = { screen = Screen.Details(it, s.from) },
                                 bearerOnly = s.bearerOnly,
                             ) { screen = s.from }

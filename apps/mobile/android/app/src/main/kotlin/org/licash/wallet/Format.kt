@@ -159,6 +159,8 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.Failed -> plain(e.reason)
     is LicashException.BearerClaimed -> BEARER_CLAIMED
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
+    is LicashException.OutsideRange -> payoutRangeSaid(PayoutRange(e.least, e.most), null)
+    is LicashException.ContractEndsSoon -> contractEndsSoonSaid(e.hub)
     is ChainException.Failed -> plain(e.reason)
     else -> plain(e.message ?: e.toString())
 }
@@ -273,8 +275,27 @@ fun noNotesHeld(e: Throwable): Boolean = e is LicashException.Invalid && e.reaso
 /** Said when no one pays out, and the range they would is not known. */
 internal const val NO_PAYOUT_SAID = "No one can send onchain right now. Try later."
 
-/** What may be sent onchain now, said once an amount is outside it: the reason, and the range. */
-fun payoutRangeSaid(range: PayoutRange): String = "Onchain sends here are ${digits(range.least)} to ${sat(range.most)} right now."
+/**
+ * What may be sent onchain now, said once `asked` is outside it: the least
+ * it takes, or the most, whichever `asked` passes; both if it is not known.
+ */
+fun payoutRangeSaid(range: PayoutRange, asked: ULong?): String = when {
+    asked != null && asked < range.least -> "The smallest onchain payment is ${sat(range.least)}."
+    asked != null && asked > range.most -> "The largest onchain payment is ${sat(range.most)}."
+    else -> "Onchain payments here are ${digits(range.least)} to ${sat(range.most)}."
+}
+
+/** What the amount step says of what providers pay out, once it is known. */
+fun payoutLeastSaid(range: PayoutRange): String = "The smallest onchain payment is ${sat(range.least)}"
+
+/** Said of a contract that ends before a lock a payout needs could be protected: what to do about it. */
+fun contractEndsSoonSaid(hub: String): String = "Your contract at ${host(hub)} ends too soon for this. Renew it first."
+
+/** Said of a payout that failed: the sentence, its core reason kept for Advanced. */
+fun payoutFailedSaid(e: Throwable): String = when (e) {
+    is LicashException.Unavailable -> "Couldn't reach the provider. Try again in a moment."
+    else -> "The payment didn't go through."
+}
 
 /** The amount nearest `asked` that `range` allows, if `asked` is outside it: raised to the least, or lowered to the most. None if all of it, or within. */
 fun nearestAllowed(asked: ULong?, range: PayoutRange?): ULong? = when {

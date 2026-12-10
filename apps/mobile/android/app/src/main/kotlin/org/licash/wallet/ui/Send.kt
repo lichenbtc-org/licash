@@ -85,7 +85,10 @@ import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
 import org.licash.wallet.noHub
 import org.licash.wallet.noPayout
+import org.licash.wallet.contractEndsSoonSaid
 import org.licash.wallet.nearestAllowed
+import org.licash.wallet.payoutFailedSaid
+import org.licash.wallet.payoutLeastSaid
 import org.licash.wallet.payoutRangeSaid
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
@@ -139,10 +142,22 @@ private sealed interface Step {
     class FeeRose(val agreed: ULong, val asked: ULong, val requote: () -> Unit) : Step
     /** A hub charging more than agreed, in the way of a payment: made `again` once approved. */
     class Approve(val raised: FeesRaised, val again: () -> Unit) : Step
-    data class Failed(val why: String, val title: String = "Couldn't pay") : Step
+    /** Failed as `why` says; `raw`, the core's own reason, is shown in Advanced only, and `again`, if any, is what Try again does. */
+    class Failed(
+        val why: String,
+        val title: String = "Couldn't pay",
+        val raw: String? = null,
+        val again: (() -> Unit)? = null,
+    ) : Step
 
-    /** The amount is outside what providers pay out: `range` said, `nearest` allowed offered instead. */
-    data class OutsideRange(val range: PayoutRange, val address: String, val nearest: ULong) : Step
+    /**
+     * The amount `asked` is outside what providers pay out: `range` said,
+     * `nearest` allowed offered instead, if the notes held pay it.
+     */
+    data class OutsideRange(val range: PayoutRange, val address: String, val asked: ULong?, val nearest: ULong?) : Step
+
+    /** The contract at `hub` ends too soon for the payout: renewed first. */
+    data class ContractEnds(val hub: String) : Step
     /** A note the hub of a payment would not carry: paid without it if the user says. */
     data class NoNote(val code: String, val amount: ULong?, val hub: String) : Step
 
@@ -179,6 +194,8 @@ fun Send(
     toReceive: (() -> Unit)? = null,
     // Money's onchain page, where a coin is sent whole.
     toCoins: (() -> Unit)? = null,
+    // A hub's page, where a contract is renewed.
+    toHub: ((String) -> Unit)? = null,
     // A payment under way, opened to follow it.
     progress: ((Activity) -> Unit)? = null,
     // Only a bearer note to take: scanned or pasted, no paying and no making.
@@ -216,6 +233,12 @@ fun Send(
             // Its progress page, if this screen can open one, else told it is being added.
             progress?.invoke(it) ?: run { step = Step.Adding(it.amountMsat) }
         }
+    }
+    // What providers pay out to the address being paid, once known: said on the amount step.
+    var addressRange by remember { mutableStateOf<PayoutRange?>(null) }
+    val addressing = (step as? Step.Address)?.address
+    LaunchedEffect(addressing) {
+        addressRange = addressing?.let { engine.payoutRange(it, cashOut).getOrNull() }
     }
     // This wallet's own address, once cashing out to it.
     var own by remember { mutableStateOf(ownAddress) }
@@ -285,10 +308,13 @@ fun Send(
         return engine.payoutQuote(address, amount, cashOut).fold(
             { Step.Payout(it, amount) },
             { e ->
-                // An amount outside what providers pay out: said with the range, the nearest allowed to send instead.
-                val range = if (noPayout(e)) engine.payoutRange(address, cashOut).getOrNull() else null
-                val nearest = nearestAllowed(amount, range)
-                if (range != null && nearest != null) Step.OutsideRange(range, address, nearest) else run {
+                // An amount outside what providers pay out: said with the range, the nearest the notes held pay to send instead.
+                val said = e as? LicashException.OutsideRange
+                val held = if (said != null || noPayout(e)) engine.payoutRange(address, cashOut).getOrNull() else null
+                val range = said?.let { PayoutRange(it.least, it.most) } ?: held
+                val nearest = nearestAllowed(amount, held)
+                if (e is LicashException.ContractEndsSoon) Step.ContractEnds(e.hub)
+                else if (range != null && (said != null || nearest != null)) Step.OutsideRange(range, address, amount, nearest) else run {
                     // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address:
                     // no provider or no notes to pay it from, they are the way; too little in the balance, they are the other.
                     val coins = engine.sendableCoins().getOrDefault(emptyList()).size
@@ -442,7 +468,13 @@ fun Send(
         scope.launch {
             step = engine.payOut(quote, asked).fold(
                 { Step.PayingOut(it.amountMsat, quote.depth, it) },
-                { e -> unpaid(e, { quote(quote.address, asked) }) { payOut(quote, asked) } },
+                { e ->
+                    if (e is LicashException.ContractEndsSoon) return@fold Step.ContractEnds(e.hub)
+                    when (val failed = unpaid(e, { quote(quote.address, asked) }) { payOut(quote, asked) }) {
+                        is Step.Failed -> Step.Failed(payoutFailedSaid(e), failed.title, failed.why) { quote(quote.address, asked) }
+                        else -> failed
+                    }
+                },
             )
         }
     }
@@ -615,6 +647,7 @@ fun Send(
                             is Step.Address -> ToAddress(
                                 s.address,
                                 own = s.address == own,
+                                range = addressRange,
                                 prefill = cashOutAmount.takeIf { cashOut != null },
                                 all = if (cashOut != null) "Cash out all" else "Send all",
                             ) { amount -> quote(s.address, amount) }
@@ -693,7 +726,21 @@ fun Send(
                                 back,
                             )
                             is Step.FeeRose -> Ask("The fee went up", feeRose(s.agreed, s.asked), "See new price", s.requote, back)
-                            is Step.Failed -> Ask(s.title, s.why, "Try again", { step = Step.Looking }, back, failed = true)
+                            is Step.Failed -> Ask(
+                                s.title,
+                                if (ui.developer && s.raw != null) "${s.why}\n\n${s.raw}" else s.why,
+                                "Try again",
+                                s.again ?: { step = Step.Looking },
+                                back,
+                                failed = true,
+                            )
+                            is Step.ContractEnds -> Ask(
+                                "Can't send yet",
+                                contractEndsSoonSaid(s.hub),
+                                "Renew",
+                                { toHub?.invoke(s.hub) ?: back() },
+                                back,
+                            )
                             is Step.AddFirst -> {
                                 LaunchedEffect(s) { if (ui.offer == null && s.addable) quoted = engine.protectable() }
                                 LaunchedEffect(s, ui.balance) { heldCoins = engine.sendableCoins().getOrDefault(emptyList()) }
@@ -736,13 +783,15 @@ fun Send(
                             is Step.OutsideRange -> Outcome(
                                 Tone.ASK,
                                 "Can't send that amount onchain",
-                                payoutRangeSaid(s.range),
+                                payoutRangeSaid(s.range, s.asked),
                                 detailTag = "outside-range",
                             ) {
-                                BigButton("Use ${sat(s.nearest)}", Modifier.fillMaxWidth().testTag("use-nearest")) {
-                                    quote(s.address, s.nearest)
+                                s.nearest?.let { nearest ->
+                                    BigButton("Use ${sat(nearest)}", Modifier.fillMaxWidth().testTag("use-nearest")) {
+                                        quote(s.address, nearest)
+                                    }
+                                    Spacer(Modifier.height(12.dp))
                                 }
-                                Spacer(Modifier.height(12.dp))
                                 BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                             }
                             Step.CoinsInstead -> Ask(
@@ -1097,7 +1146,7 @@ private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -
  * all. The keyboard's action continues to what it costs, to confirm.
  */
 @Composable
-private fun ToAddress(address: String, own: Boolean, prefill: ULong?, all: String, quote: (ULong?) -> Unit) {
+private fun ToAddress(address: String, own: Boolean, range: PayoutRange?, prefill: ULong?, all: String, quote: (ULong?) -> Unit) {
     var amount by remember { mutableStateOf(prefill?.toLong()) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
@@ -1108,6 +1157,14 @@ private fun ToAddress(address: String, own: Boolean, prefill: ULong?, all: Strin
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        range?.let {
+            Text(
+                payoutLeastSaid(it),
+                modifier = Modifier.padding(top = 4.dp).testTag("least"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(32.dp))
         BigButton("Continue", Modifier.fillMaxWidth().testTag("continue"), enabled = amount != null) {
             amount?.let { quote(it.toULong()) }

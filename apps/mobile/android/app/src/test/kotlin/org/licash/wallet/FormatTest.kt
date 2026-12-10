@@ -202,7 +202,10 @@ class FormatTest {
         assertTrue(noPayout(LicashException.Invalid("no swap provider found pays 21000 sat out on Bitcoin now")))
         assertFalse(noPayout(LicashException.Invalid("not an address")))
         val range = PayoutRange(least = 38_400uL, most = 10_000_000uL)
-        assertEquals("Onchain sends here are 38,400 to 10,000,000 sat right now.", payoutRangeSaid(range))
+        assertEquals("The smallest onchain payment is 38,400 sat.", payoutRangeSaid(range, 21_000uL))
+        assertEquals("The largest onchain payment is 10,000,000 sat.", payoutRangeSaid(range, 20_000_000uL))
+        assertEquals("Onchain payments here are 38,400 to 10,000,000 sat.", payoutRangeSaid(range, null))
+        assertEquals("The smallest onchain payment is 38,400 sat", payoutLeastSaid(range))
         // Below the least: raised to it. Above the most: lowered to it.
         assertEquals(38_400uL, nearestAllowed(21_000uL, range))
         assertEquals(10_000_000uL, nearestAllowed(20_000_000uL, range))
@@ -211,5 +214,28 @@ class FormatTest {
         assertNull(nearestAllowed(10_000_000uL, range))
         assertNull(nearestAllowed(null, range))
         assertNull(nearestAllowed(21_000uL, null))
+    }
+
+    @Test
+    fun a_typed_refusal_is_said_without_reading_the_core_text() {
+        assertEquals(
+            "The smallest onchain payment is 32,300 sat.",
+            payoutRangeSaid(PayoutRange(32_300uL, 10_000_000uL), 5_000uL),
+        )
+        assertEquals(
+            "Your contract at hub.example ends too soon for this. Renew it first.",
+            explain(LicashException.ContractEndsSoon("https://hub.example")),
+        )
+        assertEquals(
+            "Onchain payments here are 32,300 to 10,000,000 sat.",
+            explain(LicashException.OutsideRange(32_300uL, 10_000_000uL)),
+        )
+    }
+
+    @Test
+    fun a_payout_failing_is_one_sentence_not_the_cores() {
+        val core = LicashException.Invalid("a lock at https://hub expiring at 3662252 is owed its refund at depth 3 only after block 3662138")
+        assertEquals("The payment didn't go through.", payoutFailedSaid(core))
+        assertEquals("Couldn't reach the provider. Try again in a moment.", payoutFailedSaid(LicashException.Unavailable("down")))
     }
 }
