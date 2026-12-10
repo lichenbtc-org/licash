@@ -484,7 +484,7 @@ fun Send(
     // A sender's phone held against this one, if turned on: the bearer note it shows, read as scanned.
     TapReader(engine.prefs.tapToSend && cashOut == null && step == Step.Looking) { read(it) }
     // Each step after a wait tells how long it took.
-    val wait = rememberWait(step is Step.Busy || step == Step.Planning || step == Step.Quoting)
+    val wait = rememberWait(step is Step.Busy || step == Step.Planning || step == Step.Quoting, failed = step is Step.Failed)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(
             when {
@@ -1039,7 +1039,7 @@ private fun Providers(load: suspend () -> Result<List<Offer>>) {
     var offers by remember { mutableStateOf<List<Offer>?>(null) }
     var asking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val wait = rememberWait(asking)
+    val wait = rememberWait(asking, failed = error != null)
     Spacer(Modifier.height(16.dp))
     val list = offers
     if (list == null) {

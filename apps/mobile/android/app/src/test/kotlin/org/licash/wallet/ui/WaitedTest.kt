@@ -34,6 +34,21 @@ class WaitedTest {
     }
 
     @Test
+    fun aFailedWaitSaysNothingOfHowLongItTook() {
+        val wait = Wait()
+        wait.turn(true, 0)
+        wait.turn(false, 16_000, failed = true)
+        assertNull(wait.says(17_000))
+
+        val late = Wait()
+        late.turn(true, 0)
+        late.turn(false, 16_000)
+        assertEquals("Took 16 s", late.says(17_000))
+        late.turn(false, 17_000, failed = true)
+        assertNull(late.says(18_000))
+    }
+
+    @Test
     fun aNewWaitForgetsTheLast() {
         val wait = Wait()
         wait.turn(true, 0)

@@ -196,7 +196,7 @@ private fun GetAccount(engine: Engine, added: (Bridge) -> Unit) {
                     choosing = false
                 }
             }
-            Waited(rememberWait(choosing))
+            Waited(rememberWait(choosing, failed = error != null))
             error?.let { Problem(it) }
         }
     }
@@ -235,7 +235,7 @@ private fun AddBridge(engine: Engine, added: (Bridge) -> Unit) {
         },
         modifier = Modifier.padding(vertical = 8.dp).testTag("add-bridge"),
     ) { Text(if (adding) "…" else "Add") }
-    Waited(rememberWait(adding))
+    Waited(rememberWait(adding, failed = error != null))
     error?.let { Problem(it) }
 }
 
@@ -381,7 +381,7 @@ private fun AmountAction(action: String, tag: String, run: suspend (ULong) -> Re
             modifier = Modifier.testTag(tag),
         ) { Text(if (busy) "…" else action) }
     }
-    Waited(rememberWait(busy))
+    Waited(rememberWait(busy, failed = error != null))
     said?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     error?.let { Problem(it) }
 }
@@ -442,7 +442,7 @@ private fun NameAddress(engine: Engine, url: String, address: String?, done: (Br
                 TextButton(enabled = !busy, onClick = { name(null) }) { Text("Clear") }
             }
         }
-        Waited(rememberWait(busy))
+        Waited(rememberWait(busy, failed = error != null))
         error?.let { Problem(it) }
     }
 }
@@ -505,7 +505,7 @@ private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
                 TextButton(onClick = done, modifier = Modifier.testTag("connected-done")) { Text("Done") }
             }
         }
-        Waited(rememberWait(busy))
+        Waited(rememberWait(busy, failed = error != null))
         error?.let { Problem(it) }
     }
 }

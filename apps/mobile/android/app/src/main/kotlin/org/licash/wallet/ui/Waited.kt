@@ -32,15 +32,20 @@ class Wait {
     var took: Long? by mutableStateOf(null)
         private set
 
-    /** The wait starts, or ends, at `now`: told each time it may have. */
-    fun turn(waiting: Boolean, now: Long) {
+    /**
+     * The wait starts, or ends, at `now`: told each time it may have. A wait
+     * that `failed` says nothing of how long it took: only that it failed.
+     */
+    fun turn(waiting: Boolean, now: Long, failed: Boolean = false) {
         val began = since
         if (waiting && began == null) {
             since = now
             took = null
         } else if (!waiting && began != null) {
-            took = now - began
+            took = if (failed) null else now - began
             since = null
+        } else if (!waiting && failed) {
+            took = null
         }
     }
 
@@ -58,12 +63,12 @@ class Wait {
 fun lasted(ms: Long): String =
     if (ms < 10_000) "${ms / 1000}.${ms % 1000 / 100} s" else ticking((ms / 1000).toULong())
 
-/** The wait of a screen, `waiting` or not now. */
+/** The wait of a screen, `waiting` or not now, and `failed` if what it waited on did. */
 @Composable
-fun rememberWait(waiting: Boolean): Wait {
+fun rememberWait(waiting: Boolean, failed: Boolean = false): Wait {
     val wait = remember { Wait() }
-    // Once each time `waiting` changes, before what reads it composes.
-    remember(waiting) { wait.turn(waiting, SystemClock.elapsedRealtime()) }
+    // Once each time `waiting` or `failed` changes, before what reads it composes.
+    remember(waiting, failed) { wait.turn(waiting, SystemClock.elapsedRealtime(), failed) }
     return wait
 }
 

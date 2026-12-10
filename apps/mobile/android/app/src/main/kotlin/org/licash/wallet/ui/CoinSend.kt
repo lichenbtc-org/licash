@@ -102,7 +102,7 @@ internal fun SendCoinSheet(engine: Engine, coin: SendableCoin, dismiss: () -> Un
     var sending by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val wait = rememberWait(sending)
+    val wait = rememberWait(sending, failed = error != null)
     // An address typed again is a new one to review: the quote shown was of the last.
     fun edit(text: String) {
         address = text
