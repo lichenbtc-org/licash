@@ -99,7 +99,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   scale, curves between. On the left what goes in, "You send" and, once the
   hub has quoted, "The hub adds"; on the right where it goes: "To spend now"
   (primary green), "Back when it ends" (the reserve's blue), "Hub fee" (its
-  fee and interest), "Network fee" (amber, only when something is left over)
+  fee and interest, rose, the color of a cost), "Network fee" (amber, only when something is left over)
   and "Room to receive" (the hub's violet, fed by "The hub adds"). The hub's
   reserve is not known before a contract opens, so it is never drawn; a first
   deposit shows her side only and says that interest comes off "To spend

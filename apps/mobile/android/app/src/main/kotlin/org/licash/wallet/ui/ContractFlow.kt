@@ -169,7 +169,7 @@ private fun FlowEnd.color(): Color {
         FlowEnd.HUB -> colors.hubReserve
         FlowEnd.SPEND -> colors.primary
         FlowEnd.RESERVE -> colors.reserve
-        FlowEnd.FEE -> colors.secondary
+        FlowEnd.FEE -> colors.cost
         FlowEnd.NETWORK -> colors.onchain
         FlowEnd.ROOM -> colors.hubReserve
     }

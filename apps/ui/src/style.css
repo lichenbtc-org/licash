@@ -27,6 +27,7 @@
   --onchain: #a85f00;
   --reserve: #3c63b5;
   --hub-reserve: #7a4bc2;
+  --cost: #b0306a;
   /* A swap or payout provider's part of a fee, apart from the hub's (--primary) and the network's (--onchain) (Theme.kt). */
   --provider: #8a3fa0;
   --outline: #c9c5ba;
@@ -62,6 +63,7 @@
     --onchain: #f2a93b;
     --reserve: #8fb4ff;
     --hub-reserve: #d0a8ff;
+    --cost: #f48fb8;
     --provider: #d69ae8;
     --outline: #39423f;
     --outline-v: #2a3230;
@@ -2636,7 +2638,7 @@ textarea.dropping {
 }
 
 .flow-bar.flow-fee {
-  background: var(--secondary);
+  background: var(--cost);
 }
 
 .flow-bar.flow-network {
@@ -2660,7 +2662,7 @@ textarea.dropping {
 }
 
 .flow-ribbon.flow-fee {
-  stroke: var(--secondary);
+  stroke: var(--cost);
 }
 
 .flow-ribbon.flow-network {

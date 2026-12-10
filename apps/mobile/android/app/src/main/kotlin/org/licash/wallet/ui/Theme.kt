@@ -81,6 +81,11 @@ private val ReserveLight = Color(0xFF3C63B5)
 private val HubReserveDark = Color(0xFFD0A8FF)
 private val HubReserveLight = Color(0xFF7A4BC2)
 
+// What a contract costs her, the hub's fee in its flow picture: a rose, apart from the reserve's blue,
+// the spendable green and the hub's violet, 3:1 and more on both backgrounds. The web's --cost.
+private val CostDark = Color(0xFFF48FB8)
+private val CostLight = Color(0xFFB0306A)
+
 // The swap or payout provider's part of a fee, apart from the hub's (the primary green) and the
 // Bitcoin network's (onchain, amber): a violet, 3:1 and more on both backgrounds. The web's --provider.
 private val ProviderDark = Color(0xFFD69AE8)
@@ -96,6 +101,9 @@ internal val ColorScheme.reserve: Color get() = if (dark) ReserveDark else Reser
 
 /** The color of the hub's reserve in a contract's lock, apart from the pool (green) and hers (blue). The web's --hub-reserve is the same. */
 internal val ColorScheme.hubReserve: Color get() = if (dark) HubReserveDark else HubReserveLight
+
+/** The color of what a contract costs, its hub fee in the flow picture. */
+internal val ColorScheme.cost: Color get() = if (dark) CostDark else CostLight
 
 /** The color of a swap or payout provider's part of a fee, in a fee's bar and legend. */
 internal val ColorScheme.provider: Color get() = if (dark) ProviderDark else ProviderLight
