@@ -1,25 +1,23 @@
-//! State written by release beta-1 keeps working once the services and the
-//! wallet are replaced by this checkout's builds. Run by `apps/e2e/upgrade.sh`
-//! alone (they need its two stages of the stack, and `run.sh` skips them):
+//! State written by release beta-1, before value notes, is refused by this
+//! checkout's builds and left as it is (docs/value-notes.md): beta-1 carries
+//! on with it. Run by `apps/e2e/upgrade.sh` alone (they need its stages of
+//! the stack, and `run.sh` skips them):
 //!
 //! - `upgrade_seed_with_beta_1`, on the stack running the beta-1 images,
 //!   drives the beta-1 wallet CLI (in the beta-1 swaps image, which carries
 //!   it, on the host's network) to write a wallet file: notes at both hubs,
 //!   a swap, two contracts at hub1, an account at the bridge with a
 //!   Lightning Address, and a Lightning payment under way.
-//! - `upgrade_verify_on_current`, once every service runs the current
-//!   images over the same volumes, opens that file with the current wallet
-//!   library and uses all of it.
+//! - `upgrade_refused_on_current`, once the current hubs refused beta-1's
+//!   ledgers and beta-1's hubs run again over them, has the current wallet
+//!   library refuse that file, then the beta-1 wallet CLI read the same
+//!   balances from it.
 
 use std::{os::unix::fs::MetadataExt, path::PathBuf};
 
 use anyhow::{ensure, Context};
-use bitcoin::FeeRate;
-use licash::Msat;
-use licash_contracts::holder::{self, recovery, Fate, Node};
 use licash_e2e::{until, Eco, Wallet, OUTSIDE};
 use licash_transport::Http;
-use licash_wallet::{LockState, SwapLimits, SwapState};
 use serde_json::{json, Value};
 use tokio::process::Command;
 
@@ -298,196 +296,26 @@ fn rows(balance: &Value) -> anyhow::Result<Vec<(String, u64, u64)>> {
     Ok(rows)
 }
 
-/// What `wallet` holds at `hub`, spendable.
-fn available(wallet: &Wallet, hub: &str) -> anyhow::Result<Msat> {
-    let balance = wallet.balance()?;
-    Ok((balance.iter().find(|b| b.hub == hub)).map_or(Msat::ZERO, |b| b.available))
-}
-
-fn hex_32(text: &str) -> anyhow::Result<[u8; 32]> {
-    let mut bytes = [0; 32];
-    hex::decode_to_slice(text, &mut bytes)?;
-    Ok(bytes)
-}
-
 #[tokio::test]
 #[ignore = "needs apps/e2e/upgrade.sh"]
-async fn upgrade_verify_on_current() -> anyhow::Result<()> {
+async fn upgrade_refused_on_current() -> anyhow::Result<()> {
     let eco = Eco::up().await?;
-    let (hub1, hub2) = (eco.hub(1), eco.hub(2));
     let dir = upgrade_dir()?;
     let state: Value = serde_json::from_slice(&std::fs::read(dir.join("state.json"))?)?;
-    let path = dir.join("wallet.sqlite");
 
-    // The file beta-1 wrote, opened by the current library: its hubs and
-    // balances as beta-1 reported them, before anything is resumed.
-    let wallet = Wallet::open(&path, Http::new(None)?)?;
-    let hubs: Vec<String> = wallet.hubs()?.into_iter().map(|(h, _)| h).collect();
-    assert!(hubs.contains(&hub1.to_owned()) && hubs.contains(&hub2.to_owned()));
-    let seen: Vec<_> = {
-        let mut seen: Vec<_> = (wallet.balance()?.iter())
-            .map(|b| (b.hub.clone(), b.available.msat(), b.pending.msat()))
-            .collect();
-        seen.sort();
-        seen
+    let refused = match Wallet::open(&dir.join("wallet.sqlite"), Http::new(None)?) {
+        Ok(_) => anyhow::bail!("the current library opened the wallet of beta-1"),
+        Err(error) => error.to_string(),
     };
-    assert_eq!(seen, rows(&state["balance"])?);
-
-    // Its contracts, live at hub1, carried on against the chain.
-    let node = Node(eco.chain().parse()?);
-    let ids: Vec<String> = (state["contracts"].as_array().context("contracts")?.iter())
-        .map(|c| c.as_str().unwrap_or_default().to_owned())
-        .collect();
-    let listed = holder::list(&path)?;
-    let mut found: Vec<String> = listed
-        .iter()
-        .map(|c| licash_contracts::hex_id(&c.id))
-        .collect();
-    found.sort();
-    let mut expected = ids.clone();
-    expected.sort();
-    assert_eq!(found, expected);
-    for contract in &listed {
-        assert_eq!(contract.hub, hub1);
-        assert_eq!(contract.fate, Some(Fate::Live), "{contract:?}");
-    }
-    holder::resume(&wallet, &node, &path).await?;
-
-    // Its notes paid on: to a new wallet at hub1, by a payment code.
-    let bob = eco.wallet("bob")?;
-    bob.add_hub(hub1).await?;
-    let code = bob.payment_code(&[hub1.to_owned()])?;
-    let code = code.licash.context("a Licash code")?;
-    let before = available(&wallet, hub1)?;
-    wallet.pay_code(hub1, &code, Msat::sats(1_000)).await?;
-    until("bob paid", 60, || async {
-        let inbox = bob.collect_inbox().await?;
-        let got: Msat = inbox.received.iter().map(|r| r.amount).sum();
-        Ok((got == Msat::sats(1_000)).then_some(()))
-    })
-    .await?;
-    assert!(available(&wallet, hub1)? < before - Msat::sats(1_000));
-
-    // The Lightning payment under way, through the provider replaced
-    // meanwhile, paid once the outside node settles.
-    let held = &state["held"];
-    let lock = held["lock"].as_str().context("a lock")?;
-    let preimage = held["preimage"].as_str().context("a preimage")?;
-    let ours = (wallet.locks()?.into_iter().find(|l| l.id == lock)).context("the lock")?;
-    assert_eq!(ours.state, LockState::Locked);
-    eco.lncli(OUTSIDE, &["settleinvoice", preimage]).await?;
-    let lock = until("the payment's lock paid", 180, || async {
-        Ok(match wallet.follow_lock(lock).await {
-            Ok(lock) if matches!(lock.state, LockState::Paid(_)) => Some(lock),
-            Ok(_) | Err(licash_wallet::Error::Pending { .. }) => None,
-            Err(e) => return Err(e.into()),
-        })
-    })
-    .await?;
-    assert_eq!(lock.state, LockState::Paid(hex_32(preimage)?));
-
-    // The swap beta-1 made is in its history, and a new one is made.
-    wallet.resume().await?;
-    assert_eq!(wallet.swaps()?.len(), 1);
-    eco.stock_at(hub2, SWAPPED).await?;
-    let at_hub2 = available(&wallet, hub2)?;
-    let amount = Msat::sats(SWAPPED / 2);
-    // The provider's margin at hub2 includes the hub's depth and reaction
-    // since beta-1 and 2 blocks of grace to refund (194 blocks then, 200
-    // now on this stack, its --confirm 31 instead of the default 33):
-    // within the 200 beta-1's `--max-margin` allows.
-    let limits = SwapLimits {
-        margin: 200,
-        ..SwapLimits::usual(amount)
-    };
-    let swap = wallet.swap(eco.swaps(), hub1, hub2, amount, limits).await?;
-    assert_eq!(swap.state, SwapState::Done, "{swap:?}");
-    assert_eq!(available(&wallet, hub2)?, at_hub2 + amount);
-
-    // The bridge account, registered by beta-1 under the old signed
-    // requests, answers the current wallet's under the current bridge's.
-    let bridge = state["bridge"].as_str().context("a bridge")?;
-    let account = wallet.bridge_account(bridge).await?;
-    assert_eq!(
-        account.balance,
-        state["bridge_balance_msat"].as_u64().unwrap()
-    );
-    assert_eq!(
-        account.lightning_address,
-        state["address"].as_str().map(str::to_owned)
-    );
-    let more = Msat::sats(2_000);
-    wallet
-        .top_up_bridge(bridge, more, Some(Msat::sats(50)))
-        .await?;
-    let topped = until("the account topped up", 180, || async {
-        let account = wallet.bridge_account(bridge).await?;
-        Ok((account.balance > account_balance(&state)).then_some(account.balance))
-    })
-    .await?;
-    assert_eq!(topped, account_balance(&state) + more.msat());
-    // And paid at its address from outside, as before the upgrade.
-    eco.bridge_ready(bridge, hub2, 200).await?;
-    let pay = eco
-        .get_json(&format!("{bridge}/.well-known/lnurlp/alice"))
-        .await?;
-    let callback = pay["callback"].as_str().context("a callback")?;
-    let invoice = eco.get_json(&format!("{callback}?amount=200000")).await?;
-    let request = invoice["pr"].as_str().context("an invoice")?;
-    let paying = eco.pay(OUTSIDE, request);
-    let paid = until("the address paid", 180, || async {
-        let account = wallet.bridge_account(bridge).await?;
-        Ok((account.balance > topped).then_some(account.balance))
-    })
-    .await?;
-    assert!(paying.await??, "the outside node's payment failed");
-    assert!(
-        (topped + 190_000..=topped + 200_000).contains(&paid),
-        "{paid}"
+    ensure!(
+        refused.contains("a wallet of a build before value notes")
+            && refused.contains("left as it is"),
+        "{refused}"
     );
 
-    // One contract closed early with its hub.
-    let (cooperative, forced) = (hex_32(&ids[0])?, hex_32(&ids[1])?);
-    let fold = holder::close(&wallet, &node, &path, &cooperative).await?;
-    eco.mine(1).await?;
-    let closed = (holder::list(&path)?
-        .into_iter()
-        .find(|c| c.id == cooperative))
-    .unwrap();
-    assert_eq!(closed.folded, Some(fold), "{closed:?}");
-    // In the block just mined, there being no transaction index.
-    let tip = eco.core("getbestblockhash", json!([])).await?;
-    let block = eco.core("getblock", json!([tip, 1])).await?;
-    let txids = block["tx"].as_array().context("a block's transactions")?;
-    assert!(txids.iter().any(|t| *t == fold.to_string()), "{block}");
-
-    // The other forced closed, though its hub answers, and carried through
-    // its windows to the sweep.
-    let rate = FeeRate::from_sat_per_vb_u32(2);
-    let first = recovery::force_close(&wallet, &node, &path, &forced, rate).await?;
-    assert!(first.error.is_none(), "{first:?}");
-    let done = until("the forced close done", 900, || async {
-        let height = eco.height().await?;
-        let step = (recovery::advance(&wallet, &node, &path, rate).await?)
-            .into_iter()
-            .find(|r| r.id == forced)
-            .context("the recovery")?;
-        if step.stage == recovery::Stage::Done {
-            return Ok(Some(step));
-        }
-        // Up to the block before the next step waits for.
-        let wait = step
-            .next_at
-            .map_or(1, |at| at.saturating_sub(height + 1).max(1));
-        eco.mine(wait).await?;
-        Ok(None)
-    })
-    .await?;
-    assert!(done.error.is_none(), "{done:?}");
-    assert!(done.received.unwrap_or(0) > 0, "{done:?}");
+    let beta = Beta::new(&eco)?;
+    beta.run(&["resume"]).await?;
+    let balance = beta.json(&["balance"]).await?;
+    assert_eq!(rows(&balance)?, rows(&state["balance"])?);
     Ok(())
-}
-
-fn account_balance(state: &Value) -> u64 {
-    state["bridge_balance_msat"].as_u64().unwrap_or(0)
 }
