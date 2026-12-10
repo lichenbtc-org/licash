@@ -88,6 +88,8 @@ pub enum Failure {
     NoteUnkept { hub: String },
     #[error("someone already took this bearer note")]
     BearerClaimed,
+    #[error("No bridge found. Add one by its address below.")]
+    NoBridge,
 }
 
 impl Failure {
@@ -154,6 +156,7 @@ impl From<LicashError> for Failure {
             LicashError::BearerClaimed => Self::BearerClaimed,
             LicashError::OutsideRange { least, most } => Self::OutsideRange { least, most },
             LicashError::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
+            LicashError::NoBridge => Self::NoBridge,
             LicashError::Failed { .. } => Self::Failed { reason },
             // The web wallet has no Tor: nothing it does is meant to need it.
             LicashError::NeedsTor => Self::Invalid { reason },
@@ -184,6 +187,7 @@ impl From<licash_wallet::Error> for Failure {
             E::BearerClaimed => Self::BearerClaimed,
             E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
             E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
+            E::NoBridge { .. } => Self::NoBridge,
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {
@@ -822,6 +826,14 @@ mod tests {
             claimed
         );
         assert_eq!(Failure::from(LicashError::BearerClaimed).json(), claimed);
+        let no_bridge = json!({"kind": "no_bridge",
+            "message": "No bridge found. Add one by its address below."});
+        let wallet_says = licash_wallet::Error::NoBridge {
+            network: "mutinynet".into(),
+            found: 0,
+        };
+        assert_eq!(Failure::from(wallet_says).json(), no_bridge);
+        assert_eq!(Failure::from(LicashError::NoBridge).json(), no_bridge);
     }
 
     #[test]

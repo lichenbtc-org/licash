@@ -267,7 +267,10 @@ async fn bridges_unfit_or_down_are_passed_over() {
     };
     let (_dir, wallet) = self::wallet(&bridges);
     let refused = wallet.adopt_bridge(&[plain]).await;
-    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(Error::NoBridge { .. })),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
@@ -283,10 +286,14 @@ async fn no_qualifying_candidate_is_a_clear_error() {
     let (_dir, wallet) = wallet(&bridges);
     for candidates in [vec![], vec![candidate("down.test", true)]] {
         let refused = wallet.adopt_bridge(&candidates).await;
-        let Err(Error::Invalid(message)) = refused else {
+        let Err(Error::NoBridge { network, found }) = &refused else {
             panic!("{refused:?}");
         };
-        assert!(message.contains("no open bridge"), "{message}");
+        assert_eq!((network.as_str(), *found), ("regtest", candidates.len()));
+        assert!(
+            refused.unwrap_err().to_string().contains("no open bridge"),
+            "the CLI's words"
+        );
     }
     assert!(wallet.bridges().unwrap().is_empty());
 }

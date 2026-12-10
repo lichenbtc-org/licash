@@ -145,6 +145,9 @@ fun percent(ppm: ULong): String {
 /** What taking, or taking back, a bearer note says when somebody took it first. */
 const val BEARER_CLAIMED = "Someone already took this bearer note."
 
+/** What choosing a bridge says when none is open to keep: one is added by its address. */
+const val NO_BRIDGE = "No bridge found. Add one by its address below."
+
 /** What went wrong, for the user. */
 fun explain(e: Throwable): String = when (e) {
     is LicashException.Invalid -> plain(e.reason)
@@ -158,6 +161,7 @@ fun explain(e: Throwable): String = when (e) {
         "${host(e.hub)} raised its fees since your contract there opened. Approve them in Settings, under Hubs, to pay there."
     is LicashException.Failed -> plain(e.reason)
     is LicashException.BearerClaimed -> BEARER_CLAIMED
+    is LicashException.NoBridge -> NO_BRIDGE
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
     is LicashException.OutsideRange -> payoutRangeSaid(PayoutRange(e.least, e.most), null)
     is LicashException.ContractEndsSoon -> contractEndsSoonSaid(e.hub)

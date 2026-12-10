@@ -285,6 +285,12 @@ pub enum Error {
     /// be made. Nothing was locked.
     #[error("a contract at hub {hub} ends too soon for a lock the payout needs: renew it first")]
     ContractEndsSoon { hub: String },
+    /// None of the `found` bridges is an open one on `network`, reached as
+    /// the wallet may: one is added by its URL.
+    #[error(
+        "no open bridge on {network} among the {found} found: `bridge add` adds one by its URL"
+    )]
+    NoBridge { network: String, found: usize },
     /// The hub at `hub` keeps no note with a payment it keeps, so its payee
     /// may take the payment without its note: nothing was paid. Its
     /// owner's to pay without the note, or elsewhere.

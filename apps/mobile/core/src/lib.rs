@@ -197,6 +197,10 @@ pub enum LicashError {
     /// is left to take.
     #[error("someone already took this bearer note")]
     BearerClaimed,
+    /// No open bridge to keep among those found: one is added by its
+    /// address.
+    #[error("No bridge found. Add one by its address below.")]
+    NoBridge,
 }
 
 impl From<licash_wallet::Error> for LicashError {
@@ -216,6 +220,7 @@ impl From<licash_wallet::Error> for LicashError {
             E::BearerClaimed => Self::BearerClaimed,
             E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
             E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
+            E::NoBridge { .. } => Self::NoBridge,
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {

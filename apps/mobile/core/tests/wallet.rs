@@ -4167,3 +4167,22 @@ fn a_send_another_device_took_the_place_of_in_a_block_is_no_line_pending_for_eve
     assert_eq!(alice.balance().unwrap(), Balance::default());
     assert!(alice.sendable_coins().unwrap().is_empty());
 }
+
+#[test]
+fn no_bridge_found_is_a_kind_of_its_own_with_the_short_words() {
+    let wallet_says = licash_wallet::Error::NoBridge {
+        network: "mutinynet".into(),
+        found: 0,
+    };
+    assert_eq!(
+        wallet_says.to_string(),
+        "no open bridge on mutinynet among the 0 found: `bridge add` adds one by its URL"
+    );
+    let phone = LicashError::from(wallet_says);
+    assert!(matches!(phone, LicashError::NoBridge), "{phone:?}");
+    assert_eq!(
+        phone.to_string(),
+        "No bridge found. Add one by its address below."
+    );
+    assert_eq!(serde_json::to_value(&phone).unwrap()["kind"], "no_bridge");
+}

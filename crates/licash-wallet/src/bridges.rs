@@ -442,11 +442,10 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if eligible.is_empty() {
-            return Err(Error::Invalid(format!(
-                "no open bridge on {network} among the {} found: \
-                 `bridge add` adds one by its URL",
-                candidates.len()
-            )));
+            return Err(Error::NoBridge {
+                network,
+                found: candidates.len(),
+            });
         }
         for bridge in &eligible {
             let found = self.has_bridge_account(&bridge.url, &bridge.info).await;

@@ -913,4 +913,10 @@ fn the_host_answers_the_bearer_calls_as_the_other_hosts_do() {
     let claimed = failure(LicashError::BearerClaimed);
     assert_eq!(claimed["kind"], "bearer_claimed");
     assert_eq!(claimed["message"], "someone already took this bearer note");
+    let none = failure(LicashError::NoBridge);
+    assert_eq!(none["kind"], "no_bridge");
+    assert_eq!(
+        none["message"],
+        "No bridge found. Add one by its address below."
+    );
 }

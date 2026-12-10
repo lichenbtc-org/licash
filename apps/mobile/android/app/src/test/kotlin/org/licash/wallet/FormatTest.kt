@@ -52,6 +52,11 @@ class FormatTest {
     }
 
     @Test
+    fun no_bridge_to_keep_is_said_briefly() {
+        assertEquals("No bridge found. Add one by its address below.", explain(LicashException.NoBridge()))
+    }
+
+    @Test
     fun a_hub_charging_more_than_agreed_is_named_and_where_to_approve_it() {
         val said = explain(org.licash.core.LicashException.FeesRaised("https://hub.example:8443"))
         assertEquals(
