@@ -484,10 +484,11 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
         "{offer:?}"
     );
     assert_eq!((&offer.from, &offer.to), (&hubs.url(0), &hubs.url(1)));
-    // Its lock at the second hub expires 35 blocks before the phone's: the
+    // Its lock at the second hub expires 37 blocks before the phone's: the
     // hub's depth of 1 and reaction of 2, 4 to confirm a refund request
-    // after them, 20, 1 to read the preimage, 6 and 1.
-    assert_eq!(offer.margin, 35, "{offer:?}");
+    // after them, 20, 1 to read the preimage, 6 and 1, and the 2 the hub
+    // is given to refund before the provider is alerted.
+    assert_eq!(offer.margin, 37, "{offer:?}");
     assert_eq!(offer.provider, swaps.url());
     assert_eq!(offer.provider_name.as_deref(), Some("provider 81"));
 
