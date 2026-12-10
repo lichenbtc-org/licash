@@ -2587,6 +2587,8 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
             fund_by,
             timeout,
             refund,
+            came_back,
+            refund_blocks,
         } => {
             assert_eq!((hub, hash), (url.clone(), moving.id.clone()));
             assert_eq!(pays, Some(moving.amount_msat / 1_000 + 100));
@@ -2596,7 +2598,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
             assert_eq!(script, sent.output[0].script_pubkey);
             assert_eq!(depth, Some(2));
             assert!(fund_by.unwrap() < timeout.unwrap());
-            assert_eq!(refund, None);
+            assert_eq!((refund, came_back, refund_blocks), (None, None, None));
             assert_eq!(shown, Some(payment));
         }
         other => panic!("{other:?}"),
@@ -3137,6 +3139,19 @@ fn a_phone_takes_back_the_coins_of_a_move_its_hub_never_locked_to_it_as_far_as_i
     let refunded_in = format!("refunded in {txid}");
     assert_eq!(detail(&alice), (State::Failed, refunded_in));
     assert_eq!(alice.balance().unwrap().onchain, value);
+    // The move says what came back, and no longer waits for it.
+    match alice.details(Kind::Moved, id).unwrap() {
+        Details::Moved {
+            refund,
+            came_back,
+            refund_blocks,
+            ..
+        } => assert_eq!(
+            (refund, came_back, refund_blocks),
+            (Some(txid), Some(value), None)
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// A payment of a deposit the phone knows of only from its hub, as one

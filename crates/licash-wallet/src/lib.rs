@@ -291,6 +291,15 @@ pub enum Error {
         "no open bridge on {network} among the {found} found: `bridge add` adds one by its URL"
     )]
     NoBridge { network: String, found: usize },
+    /// A provider's deposit for notes at the hub at `hub` could time out
+    /// after block `horizon`, when her contracts there are closed, so that
+    /// notes locked for it could not be claimed under their protection:
+    /// nothing was paid, the deposit canceled.
+    #[error(
+        "a deposit at {hub} could be claimed only after block {horizon}, when her contracts \
+         there are closed: it would be unprotected"
+    )]
+    Unprotected { hub: String, horizon: u32 },
     /// The hub at `hub` keeps no note with a payment it keeps, so its payee
     /// may take the payment without its note: nothing was paid. Its
     /// owner's to pay without the note, or elsewhere.
@@ -1062,6 +1071,23 @@ impl<T: Transport> Wallet<T> {
         let hub = info.locks.as_ref().map_or(0, |l| l.height);
         let tip = self.tip()?.unwrap_or(0).max(hub);
         Ok(self.lock_horizon(url, tip)?.is_some())
+    }
+
+    /// Refuse, as [`Error::Unprotected`], a lock at the hub at `url` that
+    /// could be owed its claim only after block `owed`, should
+    /// [`Wallet::guard_locks`]' horizon there say her contracts are closed
+    /// by then: none set, or none protecting there, it is allowed.
+    pub(crate) fn protected_to(&self, url: &str, owed: u32) -> Result<(), Error> {
+        let (_, info) = self.hub(url)?;
+        let hub = info.locks.as_ref().map_or(0, |l| l.height);
+        let tip = self.tip()?.unwrap_or(0).max(hub);
+        match self.lock_horizon(url, tip)? {
+            Some(horizon) if owed > horizon => Err(Error::Unprotected {
+                hub: url.to_owned(),
+                horizon,
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// [`Wallet::guard_reveals`]' guard, if set.

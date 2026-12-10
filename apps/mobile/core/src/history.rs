@@ -539,7 +539,22 @@ fn moved_details<T: Transport>(
         (None, None) => None,
     };
     let refund = match &deposit.state {
-        DepositState::Refunded(txid) => Some(txid.to_string()),
+        DepositState::Refunded(txid) => Some(*txid),
+        _ => None,
+    };
+    let came_back = match refund {
+        Some(txid) => wallet
+            .silent_coins()?
+            .into_iter()
+            .find(|c| c.outpoint.txid == txid)
+            .map(|c| c.value),
+        None => None,
+    };
+    // A payment made for notes never added is the wallet's again at the
+    // deposit's timeout.
+    let waiting = matches!(deposit.state, DepositState::Canceled(_)) && payment.is_some();
+    let refund_blocks = match (waiting, terms.map(|t| t.timeout), next) {
+        (true, Some(timeout), Some(next)) => Some(timeout.saturating_sub(next)),
         _ => None,
     };
     Ok(Details::Moved {
@@ -552,7 +567,9 @@ fn moved_details<T: Transport>(
         provider: deposit.provider,
         payment,
         depth,
-        refund,
+        refund: refund.map(|txid| txid.to_string()),
+        came_back,
+        refund_blocks,
     })
 }
 

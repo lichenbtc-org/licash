@@ -236,6 +236,7 @@ impl<T: Transport> Wallet<T> {
                     pending.push((id, reason));
                     followed.push(self.deposit_record(&hash)?);
                 }
+                Err(Error::Unprotected { .. }) => followed.push(self.deposit_record(&hash)?),
                 Err(e) => return Err(e),
             }
         }
@@ -402,6 +403,13 @@ impl<T: Transport> Wallet<T> {
                 }
                 Err(e) => return Err(e),
             };
+            // Nothing is kept of terms refused: the deposit moved nothing.
+            if let Err(e) = self.protected_to(url, terms.timeout.saturating_add(via.depth)) {
+                if matches!(e, Error::Unprotected { .. }) {
+                    self.cancel_deposit(hash, &e.to_string())?;
+                }
+                return Err(e);
+            }
             let network = licash_onchain::network(self.network());
             self.store
                 .write(|tx| keep_terms(tx, hash, &htlc, &terms, network))?;

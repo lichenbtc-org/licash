@@ -1700,6 +1700,35 @@ impl Wallet {
         self.move_chosen(chain, hub.as_deref(), coin)
     }
 
+    /// What moving the coin `coin` (`txid:vout`, of
+    /// [`Wallet::sendable_coins`]) whole to notes costs, as the provider
+    /// the market ranks first asks now, else the hub itself
+    /// ([`Wallet::move_coin_to_licash`], of the same arguments): the sat
+    /// that do not come to the notes, those paying the Bitcoin transaction
+    /// among them. Nothing is asked of it to be kept, nor paid.
+    pub fn move_coin_fee(&self, coin: String, hub: Option<String>) -> Result<u64, LicashError> {
+        let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
+        let opening = self.opening_coins()?;
+        let (providers, hub, _) = self.move_ways(hub.as_deref(), rate)?;
+        let coin = sending::free_coin(&self.wallet, &opening, &coin)?;
+        let providers = self.ranked_deposits(providers, coin.value)?;
+        let notes = match (providers.first(), hub) {
+            (Some((at, provider)), _) => self.operation(self.wallet.silent_deposit_quote(
+                &provider.url,
+                at,
+                coin.outpoint,
+                rate,
+            ))?,
+            (None, Some((hub, _))) => self.operation(self.wallet.silent_deposit_quote_at(
+                &hub,
+                coin.outpoint,
+                rate,
+            ))?,
+            (None, None) => unreachable!("a provider or a hub, else returned above"),
+        };
+        Ok(coin.value.saturating_sub(notes))
+    }
+
     /// The coins paid on Bitcoin that can be sent whole to an address, the
     /// largest first: those held free, none reserved by a move, a
     /// contract's funding or a challenge's fee, nor to be deposited by a
@@ -1916,20 +1945,24 @@ impl Wallet {
         })
     }
 
-    /// Move the coin `choose` picks, given the least a deposit takes, whole
-    /// and alone to notes, through the provider the market ranks first that
-    /// takes it, else a hub trusted: the move, under way. At the hub `at`
-    /// alone if given: its providers, else itself.
-    fn move_chosen(
+    /// Where a move may go at `rate`, at the hub `at` alone if given:
+    /// through the providers announced, as the market ranks them; else,
+    /// none announced, at a hub trusted, as hubs of earlier releases
+    /// still take them (later ones refuse, naming providers). And the
+    /// least a coin deposited by the first of them holds.
+    #[allow(clippy::type_complexity)]
+    fn move_ways(
         &self,
-        chain: Arc<dyn ChainSource>,
         at: Option<&str>,
-        choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
-    ) -> Result<Activity, LicashError> {
-        let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-        // Through the providers announced, as the market ranks them;
-        // else, none announced, at a hub trusted, as hubs of earlier
-        // releases still take them (later ones refuse, naming providers).
+        rate: FeeRate,
+    ) -> Result<
+        (
+            Vec<(String, licash_nostr::wallet::DepositProvider)>,
+            Option<(String, licash_api::Deposits)>,
+            u64,
+        ),
+        LicashError,
+    > {
         let mut providers = self.deposit_offers()?;
         let mut hubs = self.wallet.hubs()?;
         if let Some(at) = at {
@@ -1947,6 +1980,21 @@ impl Wallet {
                 }))
             }
         };
+        Ok((providers, hub, least))
+    }
+
+    /// Move the coin `choose` picks, given the least a deposit takes, whole
+    /// and alone to notes, through the provider the market ranks first that
+    /// takes it, else a hub trusted: the move, under way. At the hub `at`
+    /// alone if given: its providers, else itself.
+    fn move_chosen(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        at: Option<&str>,
+        choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
+    ) -> Result<Activity, LicashError> {
+        let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
+        let (providers, hub, least) = self.move_ways(at, rate)?;
         let coin = choose(least)?;
         // Each hub's providers in the order the market ranks them for it.
         let providers = self.ranked_deposits(providers, coin.value)?;

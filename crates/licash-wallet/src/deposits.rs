@@ -967,7 +967,7 @@ impl<T: Transport> Wallet<T> {
 
     pub(crate) async fn advance_deposit(&self, hash: &[u8; 32]) -> Result<Deposit, Error> {
         let pending = |e: Error| match e {
-            Error::Pending { .. } | Error::UnknownPayment(_) => e,
+            Error::Pending { .. } | Error::UnknownPayment(_) | Error::Unprotected { .. } => e,
             e => Error::Pending {
                 id: hex::encode(hash),
                 reason: e.to_string(),

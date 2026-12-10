@@ -201,6 +201,12 @@ pub enum LicashError {
     /// address.
     #[error("No bridge found. Add one by its address below.")]
     NoBridge,
+    /// A move of a coin to notes at the hub at `hub` was not started: its
+    /// coin could time out after the wallet's contracts there are closed,
+    /// so claiming the notes would be unprotected, and the coin is still
+    /// the wallet's. Open a contract with it instead.
+    #[error("your contracts would not protect this move right now")]
+    Unprotected { hub: String },
 }
 
 impl From<licash_wallet::Error> for LicashError {
@@ -221,6 +227,7 @@ impl From<licash_wallet::Error> for LicashError {
             E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
             E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             E::NoBridge { .. } => Self::NoBridge,
+            E::Unprotected { hub, .. } => Self::Unprotected { hub },
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {
@@ -1657,6 +1664,11 @@ pub enum Details {
         timeout: Option<u32>,
         /// The transaction taking it back, if one did.
         refund: Option<String>,
+        /// What that transaction paid the wallet, once it is seen.
+        came_back: Option<u64>,
+        /// While a failed move's payment waits to be taken back, the
+        /// blocks left until it is.
+        refund_blocks: Option<u32>,
     },
     /// A Lightning invoice paid through `hub`: the `preimage` its payment
     /// bought once paid, or why it was not. Paid by `hub`'s gateway, or by

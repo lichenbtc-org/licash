@@ -991,6 +991,42 @@ async fn a_deposit_asks_its_provider_to_pay_a_one_time_address_whose_notes_are_s
     assert!(held() <= Msat::sats(100));
 }
 
+/// Terms whose coin could time out after her contracts are closed are
+/// never paid: the deposit is canceled with nothing kept of the terms, and
+/// terms within the horizon, or none protecting, are kept as ever.
+#[tokio::test]
+async fn terms_timing_out_after_her_contracts_close_are_refused_before_a_coin_is_paid() {
+    let eco = Eco::new(TERMS).await;
+    let wallet = eco.client(0x6d).await;
+    let horizon = |h: Option<u32>| Arc::new(move |_: &[String], _: u32| Ok::<_, String>(h));
+    wallet.guard_locks(horizon(Some(0)));
+    let refused = wallet.deposit_through(PROVIDER, A, 1_000).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(licash_wallet::Error::Unprotected { horizon: 0, .. })
+        ),
+        "{refused:?}"
+    );
+    let kept = wallet.deposits().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].terms.is_none());
+    assert!(matches!(
+        kept[0].state,
+        licash_wallet::DepositState::Canceled(_)
+    ));
+    wallet.guard_locks(horizon(Some(u32::MAX)));
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    assert!(deposit.terms.is_some());
+    wallet.guard_locks(horizon(None));
+    assert!(wallet
+        .deposit_through(PROVIDER, A, 1_000)
+        .await
+        .unwrap()
+        .terms
+        .is_some());
+}
+
 /// A wallet asking where a deposit stands that its provider canceled and
 /// forgot, never paid, finds it canceled once it is older than a provider
 /// keeps one: pending until then, as a provider that lost it.

@@ -1983,6 +1983,28 @@ impl<T: Transport> Wallet<T> {
             .await
     }
 
+    /// The notes [`Wallet::deposit_silent`] of the same arguments would
+    /// get for the coin, as the hub's terms say now: nothing asked of it,
+    /// nor recorded.
+    pub async fn silent_deposit_quote_at(
+        &self,
+        url: &str,
+        coin: OutPoint,
+        rate: FeeRate,
+    ) -> Result<u64, Error> {
+        let url = hub_url(url)?;
+        self.not_visited(&url)?;
+        let (_, info) = self.refresh(&url).await?;
+        let offer = info
+            .deposits
+            .ok_or_else(|| Error::Invalid(format!("hub {url} takes no deposits")))?;
+        let least = least_deposited(&offer, rate);
+        let (amount, _) = self.whole(coin, rate, (offer.min, offer.max), least, &url, |a| {
+            offer.pays(a)
+        })?;
+        Ok(amount)
+    }
+
     /// The notes [`Wallet::deposit_silent_through`] of the same arguments
     /// would get for the coin, as the provider's terms say now: nothing
     /// asked of it, nor recorded.
