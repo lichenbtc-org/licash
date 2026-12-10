@@ -22,11 +22,12 @@ describe("what a contract's money does", () => {
     expect(flow.links.reduce((n, l) => n + l.amount, 0)).toBe(50_000);
     expect(offerFlow(50_000, 10_000, 25_000, 15_000, 0).to.some((n) => n.label === "Network fee")).toBe(false);
   });
-  test("fixed terms spend the coin whole: the price is the cost, the rest hers, the hub adding the rest of the cover", () => {
-    const flow = quoteFlow(30_000, 12_000, 100_000);
-    expect(said(flow.to)).toEqual([["To spend now", 18_000], ["Hub fee", 12_000], ["Room to receive", 82_000]]);
+  test("fixed terms spend the coin whole: the price is her reserve and the hub's fee, the rest hers, the hub adding the rest of the cover", () => {
+    const flow = quoteFlow(30_000, 12_000, 100_000, 5_000);
+    expect(said(flow.to)).toEqual([["To spend now", 18_000], ["Back when it ends", 5_000], ["Hub fee", 7_000], ["Room to receive", 82_000]]);
     expect(said(flow.from)).toEqual([["You send", 30_000], ["The hub adds", 82_000]]);
-    expect(said(quoteFlow(12_000, 12_000, 0).to)).toEqual([["Hub fee", 12_000]]);
+    expect(said(quoteFlow(30_000, 12_000, 100_000, 0).to).slice(0, 2)).toEqual([["To spend now", 18_000], ["Hub fee", 12_000]]);
+    expect(said(quoteFlow(12_000, 12_000, 0, 20_000).to)).toEqual([["Back when it ends", 12_000]]);
   });
   test("a first deposit draws her side only and says interest comes off what she spends", () => {
     const split = { fee: 10_000, reserve: 25_000, spend: 15_000, interest: false };

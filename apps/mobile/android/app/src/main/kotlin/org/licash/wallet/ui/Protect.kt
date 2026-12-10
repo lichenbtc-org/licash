@@ -712,11 +712,13 @@ internal const val SETUP_TAKES = "A few minutes, then a confirmation onchain"
  * What protecting at a hub covers, lasts and costs, before it is paid:
  * to pay it, or to get a coin on Bitcoin that pays it first. A coin is spent
  * whole: it pays the price, and the rest of it is her part of the contract.
+ * `reserve` is what of the price the hub's terms say she gets back (0 if not known).
  */
 @Composable
 internal fun ProtectSheet(
     q: ContractQuote,
     hub: String,
+    reserve: ULong,
     open: () -> Unit,
     payWithNotes: () -> Unit,
     cashOutFirst: () -> Unit,
@@ -734,7 +736,7 @@ internal fun ProtectSheet(
         if (coin != null) {
             // The coin is spent whole: the price, and the rest is hers, issued back as notes.
             Line("Paid with", "${sat(coin)} onchain", tag = "contract-paid-with")
-            ContractFlowPicture(quoteFlow(coin, q.price, q.cap))
+            ContractFlowPicture(quoteFlow(coin, q.price, q.cap, reserve))
             BigButton(
                 "Protect for ${sat(q.price)}",
                 Modifier.fillMaxWidth().testTag("protect"),

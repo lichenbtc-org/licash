@@ -862,6 +862,7 @@ function Protect() {
 export function ProtectSheet(props: { hub: string; close: () => void }) {
   const core = useCore();
   const router = useRouter();
+  const hubs = useAnswer<Hub[]>("hubs");
   const holdings = useAnswer<Holding[]>("holdings");
   const contracts = useAnswer<Contract[]>("contracts");
   const notes = useAnswer<Notes[]>("notes");
@@ -968,7 +969,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
           {q.coin !== null ? (
             <>
               <Line label="Paid with" value={`${sat(q.coin)} onchain`} testid="contract-paid-with" />
-              <ContractFlowPicture flow={quoteFlow(q.coin, q.price, q.cap)} />
+              <ContractFlowPicture flow={quoteFlow(q.coin, q.price, q.cap, hubs?.find((h) => h.url.replace(/\/+$/, "") === props.hub.replace(/\/+$/, ""))?.contracts?.range?.reserve ?? 0)} />
               {act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
               <Button label={`Protect for ${sat(q.price)}`} onClick={() => open(q.price, null)} testid="protect" />
             </>

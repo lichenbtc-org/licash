@@ -92,12 +92,16 @@ internal fun offerFlow(coin: ULong, fee: ULong, reserve: ULong, funded: ULong, h
 
 /**
  * What a contract of fixed terms does with the coin of `coin` sat that pays
- * it whole: the `price` is its cost, the rest her part, issued back as
- * notes to spend, and the hub adds the rest of its `cap` as room to receive.
+ * it whole: the `price` is the `reserve` held for her (as the hub's terms
+ * say, none known if 0) and the hub's fee, the rest of the coin her part,
+ * issued back as notes to spend, and the hub adds the rest of its `cap` as
+ * room to receive.
  */
-internal fun quoteFlow(coin: ULong, price: ULong, cap: ULong): ContractFlow {
+internal fun quoteFlow(coin: ULong, price: ULong, cap: ULong, reserve: ULong): ContractFlow {
     val part = if (coin > price) coin - price else 0uL
-    return offerFlow(coin, minOf(coin, price), 0uL, part, cap - minOf(cap, part))
+    val cost = minOf(coin, price)
+    val held = minOf(reserve, cost)
+    return offerFlow(coin, cost - held, held, part, cap - minOf(cap, part))
 }
 
 /**

@@ -104,8 +104,8 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   reserve is not known before a contract opens, so it is never drawn; a first
   deposit shows her side only and says that interest comes off "To spend
   now". Amounts under the labels, bars never thinner than can be seen.
-  A hub of fixed terms shows it too, "Hub fee" the price and "To spend now" her
-  part. A fee and a reserve are told apart by these colors wherever both are
+  A hub of fixed terms shows it too: its price split into "Back when it ends"
+  (the reserve its terms say) and "Hub fee", and "To spend now" her part. A fee and a reserve are told apart by these colors wherever both are
   drawn (the fee's bar has no reserve).
 - **More** under a fee lists its terms as lines that add up to the total:
   base fee, rate times amount, notes times their fee, rounding. When they

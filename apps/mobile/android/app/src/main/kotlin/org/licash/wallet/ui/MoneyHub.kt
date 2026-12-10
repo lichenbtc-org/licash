@@ -362,6 +362,7 @@ internal fun HubPage(
             ProtectSheet(
                 q,
                 engine.called(q.hub),
+                hub?.contracts?.range?.reserve ?: 0uL,
                 open = {
                     quote = null
                     engine.openContract(q.hub, q.price)
