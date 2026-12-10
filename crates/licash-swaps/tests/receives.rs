@@ -1407,10 +1407,16 @@ async fn a_receipt_paid_while_the_provider_refreshes_is_locked_once_it_is_done()
     db.execute("UPDATE notes SET known_to_hub = 1", []).unwrap();
     drop(db);
     let node = Arc::new(Fake::new());
-    let provider = Provider::create(wallet, Config::default())
-        .unwrap()
-        .take_receives(node.clone(), TERMS)
-        .unwrap();
+    let provider = Provider::create(
+        wallet,
+        Config {
+            min: Msat::sats(100),
+            ..Config::default()
+        },
+    )
+    .unwrap()
+    .take_receives(node.clone(), TERMS)
+    .unwrap();
     let provider = Arc::new(provider);
     let payee = Wallet::create(
         &dir.path().join("payee.sqlite"),
@@ -1435,6 +1441,8 @@ async fn a_receipt_paid_while_the_provider_refreshes_is_locked_once_it_is_done()
     provider.receive(&request, None).await.unwrap();
     node.pay_held(hash, net.view(A).height() + CLTV);
 
+    let max_before = provider.info().unwrap().hubs[0].max;
+    assert!(max_before > Msat::ZERO);
     // The refresh under way, its payment held back at the hub.
     armed.store(true, Ordering::SeqCst);
     let stepping = {
@@ -1449,6 +1457,9 @@ async fn a_receipt_paid_while_the_provider_refreshes_is_locked_once_it_is_done()
         held.iter().all(|b| b.available < Msat::sats(100)),
         "{held:?}"
     );
+    let advertised = provider.info().unwrap().hubs[0].max;
+    assert_eq!(advertised, max_before, "info advertised less in flight");
+    assert!(provider.check_stock().unwrap().is_empty());
     let following = {
         let provider = provider.clone();
         tokio::spawn(async move { provider.follow_receives().await })
@@ -1469,4 +1480,11 @@ async fn a_receipt_paid_while_the_provider_refreshes_is_locked_once_it_is_done()
     let receipt = provider.receipt(&hash).unwrap().unwrap();
     assert_eq!(receipt.state, ReceiptState::Locked);
     assert_eq!(provider.wallet().locks().unwrap().len(), 1);
+    let events = provider.events(0, 100).unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e.notice(), Some(Notice::Alert { .. }))),
+        "{events:?}"
+    );
 }

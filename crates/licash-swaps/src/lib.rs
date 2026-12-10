@@ -77,7 +77,7 @@ use licash_api::{
     swaps::{self, Hub, Request, State},
     Code, Fee, Locks, Problem,
 };
-use licash_wallet::{LockState, Transport, Wallet};
+use licash_wallet::{Balance, LockState, Transport, Wallet};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -535,6 +535,25 @@ struct Stock {
     lead: Option<u32>,
 }
 
+/// What the wallet held at each hub as its notes were paid to itself, for
+/// as long as it is kept ([`Provider::step`]).
+struct Refreshing<'a> {
+    kept: &'a Mutex<Option<Vec<Balance>>>,
+}
+
+impl<'a> Refreshing<'a> {
+    fn begin(kept: &'a Mutex<Option<Vec<Balance>>>, held: Vec<Balance>) -> Self {
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
+        Self { kept }
+    }
+}
+
+impl Drop for Refreshing<'_> {
+    fn drop(&mut self) {
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 /// A swap in hand, so that no other task takes it on meanwhile.
 struct Hold<'a> {
     busy: &'a Mutex<HashSet<[u8; 32]>>,
@@ -591,6 +610,10 @@ pub struct Provider<T: Transport> {
     /// and recorded, and while its wallet pays its notes to itself
     /// ([`Provider::step`]): what it holds is not known between the two.
     taking: tokio::sync::Mutex<()>,
+    /// What it held at each hub before that refresh, while it is in flight:
+    /// what reads that do not wait for it ([`Provider::info`], quotes,
+    /// [`Provider::check_stock`]) take as held, not what is in flight.
+    refreshing: Mutex<Option<Vec<Balance>>>,
     /// The hubs the operator was told the provider holds too little at.
     short: Mutex<HashSet<String>>,
     /// The hubs the operator was told usual wallets refuse its lead at.
@@ -806,6 +829,7 @@ impl<T: Transport> Provider<T> {
             config,
             busy: Mutex::default(),
             taking: tokio::sync::Mutex::default(),
+            refreshing: Mutex::default(),
             short: Mutex::default(),
             long: Mutex::default(),
             short_on_chain: Default::default(),
@@ -952,7 +976,15 @@ impl<T: Transport> Provider<T> {
     /// there: what it holds, less what the swaps it took will lock and the
     /// most the hub's fee comes to.
     fn stock(&self) -> Result<Vec<Stock>, Error> {
-        let balance = self.wallet.balance()?;
+        let refreshing = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let balance = match refreshing {
+            Some(held) => held,
+            None => self.wallet.balance()?,
+        };
         let mut stock = Vec::new();
         for (url, info) in self.wallet.hubs()? {
             let Some(locks) = &info.locks else {
@@ -1766,9 +1798,11 @@ impl<T: Transport> Provider<T> {
         // Notes whose hub knows what they were worth (issued in public) are
         // paid to the wallet itself, so that a swap's notes are not known.
         // Held back from what a request is checked against: while they are
-        // in flight the wallet does not count them as available.
+        // in flight the wallet does not count them as available, and what
+        // is read without waiting takes what it held before.
         {
             let _taking = self.taking.lock().await;
+            let _refreshing = Refreshing::begin(&self.refreshing, self.wallet.balance()?);
             if let Err(e) = self.wallet.refresh().await {
                 tracing::warn!("notes stay known to their hubs for now: {e}");
             }
