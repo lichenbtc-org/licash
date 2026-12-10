@@ -177,6 +177,7 @@ class StatsFiguresTest {
         assertEquals(105uL, f.moving)
         assertEquals(5uL, f.upkeep)
         assertEquals(50uL, f.protection)
+        assertEquals(102uL, f.payments)
         assertEquals(109uL, f.hub)
         assertEquals(8uL, f.provider)
         assertEquals(95uL, f.network)

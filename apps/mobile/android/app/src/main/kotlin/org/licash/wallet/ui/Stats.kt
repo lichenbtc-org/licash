@@ -165,25 +165,39 @@ private fun Stepper(label: String, older: Boolean, newer: Boolean, back: () -> U
     }
 }
 
-/** What the fees came to, first: the number that says whether it is cheap. */
+/** What paying cost, first: the number that says whether it is cheap, and what contracts cost apart. */
 @Composable
 private fun Overview(s: Summary) {
     val sent = s.sent.values.fold(0uL) { sum, t -> sum + t.amount }
+    val paid = s.fees.payments
     Spacer(Modifier.height(16.dp))
     Text("Fees paid", Modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
         Text(
-            figureFraction(if (s.fees.total == 0uL) "None" else msat(s.fees.total)),
+            figureFraction(if (paid == 0uL) "None" else msat(paid)),
             Modifier.testTag("stats-fees"),
             style = Heading,
         )
-        share(s.fees.total, sent)?.let {
+        share(paid, sent)?.let {
             Text(
                 " · $it of what you sent",
                 Modifier.padding(bottom = 6.dp).testTag("stats-fees-share"),
                 MaterialTheme.colorScheme.outline,
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+    if (s.fees.protection > 0uL) {
+        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
+            Text(
+                "Contracts ${msat(s.fees.protection)}",
+                Modifier.testTag("stats-contract-fees"),
+                MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            share(s.fees.protection, s.covered.amount)?.let {
+                Text(" · $it", Modifier.testTag("stats-contract-fees-share"), MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

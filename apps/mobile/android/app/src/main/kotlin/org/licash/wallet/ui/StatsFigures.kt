@@ -142,7 +142,10 @@ internal data class Fees(
     val network: ULong = 0uL,
     /** The rest: a fee not told apart. */
     val unsplit: ULong = 0uL,
-)
+) {
+    /** What sending cost in all, by any way: what the share of what was sent is of. */
+    val payments: ULong get() = sending.values.fold(0uL) { sum, fee -> sum + fee }
+}
 
 /** All of a span's figures. */
 internal data class Summary(

@@ -14,6 +14,7 @@ import {
   change,
   chartPaths,
   instants,
+  paymentFees,
   periodLabel,
   ppmShare,
   spanOf,
@@ -132,20 +133,29 @@ export function Stats() {
   );
 }
 
-/** What the fees came to, first: the number that says whether it is cheap. */
+/** What paying cost, first: the number that says whether it is cheap, and what contracts cost apart. */
 function Overview(props: { s: Summary }) {
   const sent = Object.values(props.s.sent).reduce((n, t) => n + t!.amount, 0);
-  const part = share(props.s.fees.total, sent);
+  const paid = paymentFees(props.s.fees);
+  const part = share(paid, sent);
+  const contracts = props.s.fees.protection;
+  const contractPart = share(contracts, props.s.covered.amount);
   return (
     <div class="overview">
       <span class="overline">Fees paid</span>
       <div class="figures heading">
         <span class="figure-number" data-testid="stats-fees">
-          <Value value={props.s.fees.total === 0 ? "None" : msatDigits(props.s.fees.total)} />
+          <Value value={paid === 0 ? "None" : msatDigits(paid)} />
         </span>
-        {props.s.fees.total === 0 ? null : <span class="figure-unit"> sat</span>}
+        {paid === 0 ? null : <span class="figure-unit"> sat</span>}
         {part ? <span class="quiet-part" data-testid="stats-fees-share"> · {part} of what you sent</span> : null}
       </div>
+      {contracts > 0 ? (
+        <div class="quiet-part" data-testid="stats-contract-fees">
+          Contracts {msat(contracts)}
+          {contractPart ? <span data-testid="stats-contract-fees-share"> · {contractPart}</span> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

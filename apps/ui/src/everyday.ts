@@ -250,6 +250,9 @@ const medianOf = (values: number[]): number => {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 
+/** What sending cost in all, by any way: what the share of what was sent is of (StatsFigures.kt `Fees.payments`). */
+export const paymentFees = (f: FeeFigures): number => sum(Object.values(f.sending) as number[]);
+
 /** The settled fees of `events`: the core counts none for what failed or is under way. */
 export function feesOf(events: StatEvent[]): FeeFigures {
   const f: FeeFigures = { total: 0, sending: {}, moving: 0, upkeep: 0, protection: 0, hub: 0, provider: 0, network: 0, unsplit: 0 };

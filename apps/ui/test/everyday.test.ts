@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costOnly, costs, day,  instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { averaged, barOf, change, chartPaths, costOnly, costs, day,  instants, median, nextStep, paymentFees, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
 import { titleOf } from "../src/activity";
 import { balance, history, stats } from "./fixtures";
 import type { Activity, StatEvent } from "../src/types";
@@ -91,7 +91,21 @@ describe("stats figures", () => {
     expect(s.fees.hub).toBe(2000);
     expect(s.fees.unsplit).toBe(1000 + (5000 - 3000));
     expect(s.fees.sending).toEqual({ licash: 1000, lightning: 5000 });
+    expect(paymentFees(s.fees)).toBe(6000);
     expect(summarize(events, [], spanOf("all", NOW, 0)).events).toBe(6);
+  });
+
+  test("what sending cost leaves out moving, upkeep and contracts", () => {
+    const events = [
+      event({ id: "1", fee_msat: 1000 }),
+      event({ id: "2", flow: "moved", fee_msat: 500 }),
+      event({ id: "3", flow: "optimized", fee_msat: 300 }),
+      event({ id: "4", flow: "protection", way: "bitcoin", amount_msat: 10_000_000, fee_msat: 20_000_000 }),
+    ];
+    const f = summarize(events, [], spanOf("month", NOW, 0)).fees;
+    expect(f.total).toBe(20_001_800);
+    expect(f.protection).toBe(20_000_000);
+    expect(paymentFees(f)).toBe(1000);
   });
 
   test("the fixture's events summarize without throwing", () => {
