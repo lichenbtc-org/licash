@@ -47,6 +47,7 @@ mod deposits_via;
 mod disputes;
 mod exports;
 pub mod frames;
+mod hub_ways;
 mod imports;
 mod inquiry;
 mod journal;
@@ -114,6 +115,7 @@ pub use deposits::{
 pub use deposits_via::DepositOffer;
 pub use disputes::{Dispute, Witness, Witnessed};
 pub use exports::{ExportedHub, Pairing};
+pub use hub_ways::{hub_ways, rank_hubs, HubWays, Rails, Way, REFERENCE_AMOUNT};
 pub use imports::{Imported, ImportedSource, SealedNotes};
 pub use inquiry::Checked;
 pub use journal::{CoinSpan, Journal, NoteSpan};
