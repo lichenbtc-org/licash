@@ -131,6 +131,8 @@ data class Ui(
     /** Note work waiting for another sync, including privacy rest. */
     val noteMaintenance: Boolean = false,
     val tor: Boolean = false,
+    /** What Tor is being turned to, from the tap until the wallet has opened again: null if not being turned. */
+    val torWanted: Boolean? = null,
     val chain: ChainStatus = ChainStatus(),
     /** How far looking for payments on Bitcoin got, once looking. */
     val scan: Scan? = null,
@@ -2454,14 +2456,33 @@ class Engine(context: Context) {
 
     /**
      * Reach hubs, relays and Bitcoin through Tor, or not: the wallet opens
-     * again, and the light client starts again its new way.
+     * again, and the light client starts again its new way. [Ui.torWanted]
+     * tells of it at once and until it is done; if it fails, Tor is as it
+     * was, the wallet open again that way.
      */
-    suspend fun setTor(on: Boolean): Result<Unit> = io {
+    suspend fun setTor(on: Boolean): Result<Unit> = withContext(NonCancellable) {
+        val before = prefs.tor
+        val reopen = wallet != null
+        state.update { it.copy(torWanted = on) }
+        try {
+            io { turnTor(on, reopen) }
+                .onFailure {
+                    AppLog.warn("turning Tor ${if (on) "on" else "off"}", it)
+                    io { turnTor(before, reopen) }.onFailure { e -> AppLog.warn("turning Tor back", e) }
+                }
+                .also { io { refresh() } }
+                .map { }
+        } finally {
+            state.update { it.copy(torWanted = null) }
+        }
+    }
+
+    private suspend fun turnTor(on: Boolean, reopen: Boolean) {
         try {
             mutex.withLock {
                 prefs.tor = on
-                wallet?.let {
-                    it.destroy()
+                if (reopen) {
+                    wallet?.destroy()
                     wallet = null
                     wallet = configured(Wallet.open(walletDir, tor()))
                 }
@@ -2473,7 +2494,6 @@ class Engine(context: Context) {
                 if (!on) closeTor()
             }
         }
-        refresh()
     }
 
     /** Renew notes a restarted hub no longer unlinks for at most `ppm` parts per million of them. */

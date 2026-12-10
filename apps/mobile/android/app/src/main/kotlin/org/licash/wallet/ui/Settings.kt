@@ -222,7 +222,21 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
 }
 
 /** What the Network row says: whether Tor is on, which is not seen elsewhere on the first page. */
-internal fun networkValue(ui: Ui): String = if (ui.tor) "Tor on" else "Tor off"
+internal fun networkValue(ui: Ui): String = if (torShown(ui)) "Tor on" else "Tor off"
+
+/** Whether the Tor switch shows on: what it is being turned to, at once, else how it stands. */
+internal fun torShown(ui: Ui): Boolean = ui.torWanted ?: ui.tor
+
+/** What the Tor status row says: "Starting" while Tor is being turned on, or not yet telling how it stands. */
+internal fun torValue(ui: Ui): String {
+    val tor = ui.torStatus
+    return when {
+        ui.torWanted == true || tor == null -> "Starting"
+        tor.ready -> "Connected"
+        tor.blocked != null -> "Stuck"
+        else -> "${tor.percent}%"
+    }
+}
 
 /** Bitcoin, opening how far the app follows it; Tor, switched here, and how it stands. */
 @Composable
@@ -233,20 +247,20 @@ private fun NetworkPage(engine: Engine, ui: Ui, open: (Page) -> Unit) {
         val (state, detail) = status(ui, ui.developer)
         Entry("Bitcoin", value = state, sub = detail, icon = Glyphs.bitcoin, tag = "chain") { open(Page.Bitcoin) }
         Divider()
-        Toggle("Tor", ui.tor, sub = "Hides where you are, slower", icon = Icons.Filled.Lock, means = TOR_MEANS) { on ->
+        Toggle(
+            "Tor",
+            torShown(ui),
+            sub = "Hides where you are, slower",
+            icon = Icons.Filled.Lock,
+            means = TOR_MEANS,
+            enabled = ui.torWanted == null,
+        ) { on ->
             torFailed = null
             scope.launch { engine.setTor(on).onFailure { torFailed = explain(it) } }
         }
-        if (ui.tor) {
+        if (torShown(ui)) {
             Divider()
-            val tor = ui.torStatus
-            val value = when {
-                tor == null -> "Starting"
-                tor.ready -> "Connected"
-                tor.blocked != null -> "Stuck"
-                else -> "${tor.percent}%"
-            }
-            Entry("Tor status", value = value, tag = "tor-status") { open(Page.Tor) }
+            Entry("Tor status", value = torValue(ui), tag = "tor-status") { open(Page.Tor) }
         }
     }
     torFailed?.let { Problem(it) }

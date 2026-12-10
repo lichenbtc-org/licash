@@ -393,6 +393,7 @@ fun Toggle(
     sub: String? = null,
     icon: ImageVector? = null,
     means: String? = null,
+    enabled: Boolean = true,
     set: (Boolean) -> Unit,
 ) {
     val feel = rememberFeel()
@@ -402,7 +403,7 @@ fun Toggle(
         set(to)
     }
     Row(
-        Modifier.fillMaxWidth().clickable { turn(!on) }.heightIn(min = 56.dp).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { turn(!on) }.heightIn(min = 56.dp).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let { Tile(it, MaterialTheme.colorScheme.primary) }
@@ -419,6 +420,7 @@ fun Toggle(
         Switch(
             checked = on,
             onCheckedChange = turn,
+            enabled = enabled,
             modifier = Modifier.testTag("toggle $title"),
             colors = switchColors(MaterialTheme.colorScheme),
         )
