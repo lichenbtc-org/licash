@@ -33,6 +33,7 @@ import org.licash.core.DepositCoin
 import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.HubRoom
+import org.licash.core.NoOffer
 import org.licash.core.contractRoom
 import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
@@ -87,11 +88,13 @@ internal data class MoveAdvice(val way: MoveWay, val why: String?)
 /**
  * What to recommend for a coin at a hub: adding it when the live contracts
  * there have room for it (`roomy`), else a contract of its own when the hub
- * opens one for it (`canOpen`); with only adding left, nothing to say. `live`:
- * the contracts there are more than none, to word what lacks.
+ * opens one for it (`canOpen`) and it is not `costly` (more than half the
+ * coin, as Home says, [notOffered]); with only adding left, nothing to say.
+ * `live`: the contracts there are more than none, to word what lacks.
  */
-internal fun moveAdvice(roomy: Boolean, canOpen: Boolean, live: Boolean): MoveAdvice = when {
+internal fun moveAdvice(roomy: Boolean, canOpen: Boolean, live: Boolean, costly: Boolean): MoveAdvice = when {
     roomy -> MoveAdvice(MoveWay.ADD, "Your contract covers it")
+    canOpen && costly -> MoveAdvice(MoveWay.ADD, notOffered(NoOffer.Costly))
     canOpen -> MoveAdvice(MoveWay.OPEN, if (live) "Your contracts would not cover it" else "No contract covers it yet")
     else -> MoveAdvice(MoveWay.ADD, null)
 }
@@ -164,7 +167,7 @@ internal fun MoveCoinSheet(
     val roomy = hub != null && (rooms[hub.url] ?: 0uL) >= coin.value
     val canOpen = hub != null && canOpenWith(hub, hub.contracts?.let(::contractRoom), quote, coin)
     val live = hub != null && ui.contracts.any { sameHub(it.hub, hub.url) && it.state == ContractState.Protecting }
-    val advice = moveAdvice(roomy, canOpen, live)
+    val advice = moveAdvice(roomy, canOpen, live, costly = quote?.costly?.contains(coin.coin) == true)
     val way = (picked?.takeIf { it == MoveWay.ADD || canOpen }) ?: advice.way
     Sheet(MOVE_COIN_TITLE, dismiss = dismiss) {
         Column(Modifier.testTag("move-coin")) {

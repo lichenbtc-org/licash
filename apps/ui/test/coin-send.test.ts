@@ -31,6 +31,7 @@ import {
   moveHubs,
 } from "../src/move-in-logic";
 import { noNotesHeld } from "../src/send-logic";
+import { notOffered } from "../src/vault-logic";
 import type { CoinSendQuote, ContractQuote, Failure, Hub, SendableCoin } from "../src/types";
 
 const coin: SendableCoin = { coin: `${"ab".repeat(32)}:1`, value: 123_456, height: 800_000, fee_coin: false };
@@ -92,11 +93,18 @@ describe("a contract opens with a coin", () => {
     expect(defaultMoveHub([], {}, 5000)).toBeNull();
   });
   test("adding is recommended when the contracts have room, else a contract when one opens", () => {
-    expect(moveAdvice(true, true, true)).toEqual({ way: "add", why: "Your contract covers it" });
-    expect(moveAdvice(true, false, true)).toEqual({ way: "add", why: "Your contract covers it" });
-    expect(moveAdvice(false, true, true)).toEqual({ way: "open", why: "Your contracts would not cover it" });
-    expect(moveAdvice(false, true, false)).toEqual({ way: "open", why: "No contract covers it yet" });
-    expect(moveAdvice(false, false, true)).toEqual({ way: "add", why: null });
+    expect(moveAdvice(true, true, true, false)).toEqual({ way: "add", why: "Your contract covers it" });
+    expect(moveAdvice(true, false, true, false)).toEqual({ way: "add", why: "Your contract covers it" });
+    expect(moveAdvice(false, true, true, false)).toEqual({ way: "open", why: "Your contracts would not cover it" });
+    expect(moveAdvice(false, true, false, false)).toEqual({ way: "open", why: "No contract covers it yet" });
+    expect(moveAdvice(false, false, true, false)).toEqual({ way: "add", why: null });
+  });
+  test("a costly contract is never recommended, and says why as Home does", () => {
+    const why = notOffered({ type: "costly" }, () => "");
+    expect(moveAdvice(false, true, true, true)).toEqual({ way: "add", why });
+    expect(moveAdvice(false, true, false, true)).toEqual({ way: "add", why });
+    expect(moveAdvice(true, true, true, true)).toEqual({ way: "add", why: "Your contract covers it" });
+    expect(moveAdvice(false, false, true, true)).toEqual({ way: "add", why: null });
   });
 });
 

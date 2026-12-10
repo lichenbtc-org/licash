@@ -77,7 +77,7 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   const roomy = !!hub && (rooms[hub.url] ?? 0) >= coin.value;
   const canOpen = !!hub && canOpenWith(hub, room, quote, fits, coin);
   const live = !!hub && contracts.some((c) => sameHub(c.hub, hub.url) && c.state.type === "protecting");
-  const advice = moveAdvice(roomy, canOpen, live);
+  const advice = moveAdvice(roomy, canOpen, live, !!quote?.costly.includes(coin.coin));
   const way: MoveWay = picked && (picked === "add" || canOpen) ? picked : advice.way;
   const warning = coinWarning(coin);
   const move = async () => {

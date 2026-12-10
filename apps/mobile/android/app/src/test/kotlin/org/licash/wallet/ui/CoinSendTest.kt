@@ -12,6 +12,7 @@ import org.licash.core.ContractTerms
 import org.licash.core.DepositCoin
 import org.licash.core.Hub
 import org.licash.core.HubRoom
+import org.licash.core.NoOffer
 import org.licash.core.Range
 import org.licash.core.Rate
 import org.licash.core.LicashException
@@ -175,12 +176,21 @@ class CoinSendTest {
 
     @Test
     fun adding_is_recommended_when_the_contracts_have_room_else_a_contract_when_one_opens() {
-        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = true, live = true))
-        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = false, live = true))
-        assertEquals(MoveAdvice(MoveWay.OPEN, "Your contracts would not cover it"), moveAdvice(roomy = false, canOpen = true, live = true))
-        assertEquals(MoveAdvice(MoveWay.OPEN, "No contract covers it yet"), moveAdvice(roomy = false, canOpen = true, live = false))
+        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = true, live = true, costly = false))
+        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = false, live = true, costly = false))
+        assertEquals(MoveAdvice(MoveWay.OPEN, "Your contracts would not cover it"), moveAdvice(roomy = false, canOpen = true, live = true, costly = false))
+        assertEquals(MoveAdvice(MoveWay.OPEN, "No contract covers it yet"), moveAdvice(roomy = false, canOpen = true, live = false, costly = false))
         // No contract to open: adding is all there is, nothing to recommend.
-        assertEquals(MoveAdvice(MoveWay.ADD, null), moveAdvice(roomy = false, canOpen = false, live = true))
+        assertEquals(MoveAdvice(MoveWay.ADD, null), moveAdvice(roomy = false, canOpen = false, live = true, costly = false))
+    }
+
+    @Test
+    fun a_costly_contract_is_never_recommended_and_says_why_as_home_does() {
+        val why = notOffered(NoOffer.Costly)
+        assertEquals(MoveAdvice(MoveWay.ADD, why), moveAdvice(roomy = false, canOpen = true, live = true, costly = true))
+        assertEquals(MoveAdvice(MoveWay.ADD, why), moveAdvice(roomy = false, canOpen = true, live = false, costly = true))
+        assertEquals(MoveAdvice(MoveWay.ADD, "Your contract covers it"), moveAdvice(roomy = true, canOpen = true, live = true, costly = true))
+        assertEquals(MoveAdvice(MoveWay.ADD, null), moveAdvice(roomy = false, canOpen = false, live = true, costly = true))
     }
 
     @Test

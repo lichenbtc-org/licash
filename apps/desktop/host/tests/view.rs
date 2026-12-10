@@ -322,7 +322,7 @@ fn more() -> String {
         "blocks": 4_320, "protects_for": 4_000, "mock": false, "coin": 120_000,
         "download": 1_000_000, "range": range, "after_assert": 144, "coins": [coin],
         "suggested_cap": 100_000, "suggested_blocks": 4_320, "dust": 330,
-        "denominations": [1, 2, 4], "funded_notes": 3, "exit_blocks": 2_016});
+        "denominations": [1, 2, 4], "funded_notes": 3, "exit_blocks": 2_016, "costly": []});
     let app = json!({"key": "ab".repeat(32), "name": "Wallet app", "pay": true,
         "receive": true, "max_payment_msat": 1_000_000, "budget_msat": 10_000_000,
         "period": "monthly", "spent_msat": 5_000, "expires_at": null, "revoked": false,

@@ -556,6 +556,8 @@ export interface ContractQuote {
   denominations: number[];
   funded_notes: number;
   exit_blocks: number;
+  /** Of `coins`, those a contract costs more than half of (Home's `costly`): none is recommended to open with. */
+  costly: string[];
 }
 
 export type NoOffer =

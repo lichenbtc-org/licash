@@ -525,6 +525,7 @@ export const contractQuote: ContractQuote = {
       "value": 100000
     }
   ],
+  "costly": [],
   "denominations": [
     1,
     2,
@@ -654,6 +655,7 @@ export const contractOffers: ContractOffer[] = [
           "value": 100000
         }
       ],
+      "costly": [],
       "denominations": [
         1,
         2,

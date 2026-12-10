@@ -630,7 +630,26 @@ pub async fn quote<T: Transport>(
         denominations,
         funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
         exit_blocks: holder::windows(&offer).exit_blocks(),
+        costly: costly_coins(&range, suggested_blocks, &coins),
     })
+}
+
+/// Of `coins`, the outpoints of those a contract within `range` over
+/// `blocks` costs too much of, as [`best`] weighs it.
+fn costly_coins(
+    range: &licash_api::ContractRange,
+    blocks: u32,
+    coins: &[licash_wallet::SilentCoin],
+) -> Vec<String> {
+    (coins.iter())
+        .filter(|c| {
+            absorbing(range, blocks, c.value).is_some_and(|fitted| {
+                let price = range.price(fitted.cap, blocks, fitted.funded);
+                holder::fees::costly(price, range.reserve, c.value).is_some()
+            })
+        })
+        .map(|c| c.outpoint.to_string())
+        .collect()
 }
 
 /// The contract to offer the wallet, if any: for its largest coin on
@@ -1395,6 +1414,38 @@ mod tests {
         };
         let hubs = [(HUB.to_owned(), small)];
         assert_eq!(best(&hubs, 10_000_000), Err(NoOffer::NoFit));
+    }
+
+    #[test]
+    fn a_quote_marks_the_coins_home_would_call_costly() {
+        let coin = |n: u8, value| licash_wallet::SilentCoin {
+            outpoint: OutPoint::new(Txid::from_byte_array([n; 32]), 0),
+            value,
+            height: 100,
+            change: false,
+            spending: None,
+        };
+        let coins = [coin(1, 105_898), coin(2, 15_000), coin(3, 12_000)];
+        let blocks = mutinynet().suggested_blocks();
+        let small_reserve = licash_api::ContractRange {
+            reserve: 1_000,
+            ..mutinynet()
+        };
+        let costly = costly_coins(&small_reserve, blocks, &coins);
+        let at = |n: usize| coins[n].outpoint.to_string();
+        assert!(!costly.contains(&at(0)));
+        assert!(costly.contains(&at(1)));
+        for c in &coins {
+            let hubs = [("https://other.example".to_owned(), small_reserve.clone())];
+            let home = best(&hubs, c.value) == Err(NoOffer::Costly);
+            assert_eq!(
+                costly.contains(&c.outpoint.to_string()),
+                home,
+                "{}",
+                c.value
+            );
+        }
+        assert!(costly_coins(&mutinynet(), blocks, &coins[..1]).is_empty());
     }
 
     #[test]

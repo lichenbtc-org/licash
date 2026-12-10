@@ -927,6 +927,12 @@ pub struct ContractQuote {
     /// before opening one: hers are back on Bitcoin this long after she
     /// asks at most.
     pub exit_blocks: u32,
+    /// Those of `coins` a contract at the suggested blocks costs more than
+    /// half of ([`holder::fees::costly`]), as Home weighs it
+    /// ([`NoOffer::Costly`]): none is recommended to open with.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = []))]
+    pub costly: Vec<String>,
 }
 
 /// The contract offered for the wallet's bitcoin, or why none is

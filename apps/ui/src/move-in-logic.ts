@@ -5,6 +5,7 @@
 
 import { sat } from "./format";
 import type { ContractQuote, DepositCoin, Hub, SendableCoin } from "./types";
+import { notOffered } from "./vault-logic";
 
 export const MOVE_COIN_TITLE = "Move to Licash";
 /** Said on the coin's own sheet, over its two actions. */
@@ -54,11 +55,13 @@ export interface MoveAdvice {
 
 /**
  * What to recommend for a coin at a hub: adding it when the live contracts there have room for
- * it (`roomy`), else a contract of its own when the hub opens one for it (`canOpen`); with only
- * adding left, nothing to say. `live`: the contracts there are more than none.
+ * it (`roomy`), else a contract of its own when the hub opens one for it (`canOpen`) and it is
+ * not `costly` (more than half the coin, as Home says); with only adding left, nothing to say.
+ * `live`: the contracts there are more than none.
  */
-export function moveAdvice(roomy: boolean, canOpen: boolean, live: boolean): MoveAdvice {
+export function moveAdvice(roomy: boolean, canOpen: boolean, live: boolean, costly: boolean): MoveAdvice {
   if (roomy) return { way: "add", why: "Your contract covers it" };
+  if (canOpen && costly) return { way: "add", why: notOffered({ type: "costly" }, () => "") };
   if (canOpen) return { way: "open", why: live ? "Your contracts would not cover it" : "No contract covers it yet" };
   return { way: "add", why: null };
 }
