@@ -8,6 +8,7 @@
 
 import type { Page } from "playwright";
 import type { ContractQuote, ContractRange } from "../../src/types";
+import { NO_RANGE } from "../../src/choose-logic";
 import { contractQuote, paidQuote } from "../fixtures";
 import { fit, price, pricing } from "./pricing-stand-in";
 import { scenariosU13 } from "./scenarios-u13";
@@ -156,7 +157,7 @@ export const scenariosU12: Record<string, Scenario> = {
   "choose-exit-long": over("vault-next-protect", { contract_quote: quoteOf({ exit_blocks: 60_000 }) }, toChoose),
   // The hub catching up: asked now all the same.
   "choose-mock": over("vault-next-protect", { contract_quote: quoteOf({ mock: true }) }, toChoose),
-  // The calls: a hub with a range is opened of the terms shown; one without, of its fixed terms.
+  // The calls: a hub with a range is opened of the terms shown; a quote with none opens no sheet of terms.
   "choose-opens-chosen": over("vault-next-protect", { contract_quote: quoteOf(), open_chosen_contract: record("open_chosen_contract", opened) }, async (page) => {
     await toChoose(page);
     await click(page, "protect");
@@ -164,11 +165,10 @@ export const scenariosU12: Record<string, Scenario> = {
     const want = chosenCall(quoteOf(), HUB);
     await expectCall(page, want.name, want.args);
   }),
-  "choose-opens-fixed": over("vault-next-protect", { contract_quote: quoteOf({ range: null, price: 900, cap: 100_000, coin: 120_000 }), open_contract: record("open_contract", opened) }, async (page) => {
-    await toChoose(page);
-    await click(page, "protect");
-    await page.getByTestId("vaults").waitFor();
-    await expectCall(page, "open_contract", { hub: HUB, max_price: 900 });
+  "choose-no-range": over("vault-next-protect", { contract_quote: quoteOf({ range: null, price: 900, cap: 100_000, coin: 120_000 }) }, async (page) => {
+    await click(page, "next-step-go");
+    await page.getByText(NO_RANGE).waitFor();
+    if ((await page.getByTestId("protect").count()) > 0) throw new Error("a quote with no range opens a sheet of terms");
   }),
   "choose-notes-quote-call": over("vault-next-protect", { contract_quote: quoteOf({ coins: [], coin: null }), paid_contract_quote: record("paid_contract_quote", paidQuote) },
     async (page) => {

@@ -330,6 +330,7 @@ export const USE_LESS = "The same contract, moving out only the cost, the reserv
 export const BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this.";
 export const RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect with it.";
 export const NO_COIN = "A contract is paid from bitcoin you hold onchain, and there is none to pay it yet. Receive some onchain, then open it.";
+export const NO_RANGE = "This hub does not let the terms of a contract be chosen, which is how this wallet opens one.";
 export const NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, or beyond what the largest contract takes.";
 
 // ---- How a vault is opened ----

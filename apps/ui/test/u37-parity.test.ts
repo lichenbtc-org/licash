@@ -48,7 +48,7 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Cold.kt", "COLD_MEANS", "settings-apps.tsx"],
     ["Protect.kt", "CLAIM_MEANS", "vaults.tsx"],
     ["Protect.kt", "OUTPUT_MEANS", "vault-logic.ts"],
-    ["Choose.kt", "PAY_WITH_NOTES", "vaults.tsx"],
+    ["Choose.kt", "NO_RANGE", "choose-logic.ts"],
     ["Funding.kt", "USE_BALANCE_SAYS", "vaults.tsx"],
     ["Money.kt", "OPENING_MEANS", "money.tsx"],
     ["Funding.kt", "SPLIT_INTEREST", "vault-logic.ts"],

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { feelConfirm } from "./feel";
 import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
-import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
+import { MOCK, NO_RANGE, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
 import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
@@ -28,7 +28,7 @@ import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
 import { PreparingHelp } from "./preparing-help";
 import { ONCHAIN_SUB } from "./receive-logic";
-import { FIXED_PART, bitcoinLink, explorerAddressLink, explorerLink, sendSub } from "./send-logic";
+import { bitcoinLink, explorerAddressLink, explorerLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
   FUND_SEND,
@@ -85,7 +85,7 @@ import {
   type FundingStage,
   type Next,
 } from "./vault-logic";
-import { ContractFlowPicture, depositFlow, quoteFlow } from "./contract-flow";
+import { ContractFlowPicture, depositFlow } from "./contract-flow";
 import type {
   Balance,
   Code,
@@ -107,8 +107,6 @@ import type {
 
 const VAULT_MEANS = "A contract locks bitcoin onchain beside yours at a hub. If the hub ever stops, the app claims what you hold there from it, up to what the contract covers.";
 const USE_BALANCE_SAYS = "Pay for your contract from your balance: no deposit needed. A swap provider turns part of it into the contract's coin, and the contract opens on it by itself.";
-/** What paying a protect sheet's price from notes is, said over its button (Protect.kt `PAY_WITH_NOTES`). */
-const PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to this wallet onchain, and the contract opens on it once it confirms. Should it not be, the coin stays yours.";
 /** What the claim limit is, beside the pool (Protect.kt `CLAIM_MEANS`). */
 const CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. The recovery outcome decides how the pool and reserves are paid.";
 const LOCK_MEANS =
@@ -855,14 +853,13 @@ function Protect() {
 
 /**
  * What protecting at a hub covers, lasts and costs, before it is paid, as
- * Android's MoneyHub.kt asks it: a hub that lets the terms be chosen (its
- * quote has a range) gets the sheet choosing them, paid from a coin or from
- * notes; one with fixed terms, only what they are.
+ * Android's MoneyHub.kt asks it: the sheet choosing the terms within the
+ * hub's range, paid from a coin or from notes (the same `ChooseSheet` as
+ * Home's offer). A quote with no range, which no hub sends, is said so.
  */
 export function ProtectSheet(props: { hub: string; close: () => void }) {
   const core = useCore();
   const router = useRouter();
-  const hubs = useAnswer<Hub[]>("hubs");
   const holdings = useAnswer<Holding[]>("holdings");
   const contracts = useAnswer<Contract[]>("contracts");
   const notes = useAnswer<Notes[]>("notes");
@@ -955,39 +952,11 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
     );
   }
   return (
-    <>
     <Sheet title={`Protect at ${name}`} close={props.close}>
       {ask.failure ? <Problem title="Couldn't ask the hub" failure={ask.failure} /> : null}
       {!q && !ask.failure ? <Say text="Asking the hub…" /> : null}
-      {q ? (
-        <>
-          <Line label="Covers up to" value={sat(q.cap)} testid="quote-cap" />
-          <Line label="For" value={blocksSpanOf(q.protects_for)} testid="quote-for" />
-          <Line label="Cost" value={sat(q.price)} testid="quote-price" />
-          <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
-          {q.mock ? <p class="hint error">{MOCK}</p> : null}
-          {q.coin !== null ? (
-            <>
-              <Line label="Paid with" value={`${sat(q.coin)} onchain`} testid="contract-paid-with" />
-              <ContractFlowPicture flow={quoteFlow(q.coin, q.price, q.cap, hubs?.find((h) => h.url.replace(/\/+$/, "") === props.hub.replace(/\/+$/, ""))?.contracts?.range?.reserve ?? 0)} />
-              {act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
-              <Button label={`Protect for ${sat(q.price)}`} onClick={() => open(q.price, null)} testid="protect" />
-            </>
-          ) : (
-            <>
-              <Say text="Paid from one onchain coin you hold, spent whole, and none you hold pays for it." />
-              <Say text={PAY_WITH_NOTES} />
-              {act.failure ? <Problem title="Couldn't get the quote" failure={act.failure} /> : null}
-              <Button label={`Pay ${sat(q.price + FIXED_PART)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub, from: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
-              <Say text="Or cash out to yourself first, then protect." />
-              <Button label={`Cash out ${sat(q.price + FIXED_PART)}`} kind="quiet" onClick={() => cashOutTo(q.price + FIXED_PART)} testid="cash-out-first" />
-            </>
-          )}
-        </>
-      ) : null}
+      {q ? <Say text={NO_RANGE} /> : null}
     </Sheet>
-    {storageSheet}
-    </>
   );
 }
 

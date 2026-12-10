@@ -104,9 +104,17 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   reserve is not known before a contract opens, so it is never drawn; a first
   deposit shows her side only and says that interest comes off "To spend
   now". Amounts under the labels, bars never thinner than can be seen.
-  A hub of fixed terms shows it too: its price split into "Back when it ends"
-  (the reserve its terms say) and "Hub fee", and "To spend now" her part. A fee and a reserve are told apart by these colors wherever both are
+  A fee and a reserve are told apart by these colors wherever both are
   drawn (the fee's bar has no reserve).
+- **One screen shows a contract's terms** (`Choosing`, web `ChooseSheet`),
+  whatever opens it: Home, a coin's sheet, Send, the Move chooser and a
+  hub's page all show the same rows, flow picture and buttons (`protect`,
+  `pay-with-notes`, `cash-out-first`). What differs is only what the caller
+  passes: a way to pay with notes, to decline, to cash out. A second sheet
+  for "the same terms" is a bug. What follows paying with notes (the swap
+  provider's fee, and Pay) is another step, `PaidSheet`, not a variant of
+  the terms. Hubs no longer send fixed terms, so a quote with no range
+  has no sheet: it is said to be unavailable.
 - **More** under a fee lists its terms as lines that add up to the total:
   base fee, rate times amount, notes times their fee, rounding. When they
   would not add up, it is not shown.
