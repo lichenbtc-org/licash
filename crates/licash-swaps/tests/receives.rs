@@ -45,8 +45,8 @@ const HELD: u64 = 1_000;
 /// Blocks the payer's HTLCs outlive the provider's lock by, at least: the
 /// lock's expiry at depth and A's reaction (1 and 2), the refund request's
 /// confirmation (33), A's window (20), reading the preimage, the provider's
-/// margin (12) and one.
-const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1;
+/// margin (12), one and the alert's grace (2).
+const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1 + 2;
 
 struct Eco {
     net: Arc<Net>,
@@ -416,8 +416,14 @@ async fn a_hub_neither_paying_nor_refunding_a_receipts_lock_is_alerted_never_can
     eco.pay(hash, CLTV);
     eco.follow().await;
     let withhold = |fault| eco.net.fail(licash_api::REFUND, fault);
-    // Expired at depth and A's reaction: A owes the refund, and withholds it.
-    eco.mine(RECEIVE_BLOCKS + 3 + 1 + 2).await;
+    // Expired at depth and A's reaction: A owes the refund, and withholds
+    // it. Not told on that block, A refunds on its tick after it: two
+    // blocks later.
+    eco.mine(RECEIVE_BLOCKS + 3 + 1 + 2 + 1).await;
+    withhold(Fault::Lost);
+    assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);
+    assert!(eco.alerts().is_empty());
+    eco.mine(1).await;
     withhold(Fault::Lost);
     let pending = eco.provider().follow_receives().await.unwrap();
     assert_eq!(pending.len(), 1, "{pending:?}");
@@ -452,7 +458,7 @@ async fn a_hub_whose_reported_height_froze_is_alerted_on_by_the_nodes_tip() {
             eco.net.fail(licash_api::INFO, Fault::Lost);
         }
     };
-    let alert_at = RECEIVE_BLOCKS + 3 + 1 + 2;
+    let alert_at = RECEIVE_BLOCKS + 3 + 1 + 2 + 2;
     quietly(alert_at - 1);
     eco.net.fail(licash_api::REFUND, Fault::Lost);
     assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);

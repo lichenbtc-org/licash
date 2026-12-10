@@ -119,6 +119,12 @@ pub const MIN_ROOM: u32 = licash_wallet::SWAP_ROOM;
 /// Blocks to read a preimage the hub published on Bitcoin.
 pub const DETECT: u32 = 1;
 
+/// Blocks a hub is given past the height its refund is due before the
+/// operator is told it keeps the preimage: a hub refunds on its own tick
+/// after the block, seconds on a chain of fast blocks, so an alert at the
+/// due height itself fires just before a hub that is about to refund.
+const REFUND_GRACE: u32 = 2;
+
 /// Why a provider call failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -185,9 +191,11 @@ impl Config {
     /// hub's reaction, both as it announces them, then the operator's
     /// [`Config::confirm`] blocks to have the refund request confirmed, so
     /// the hub's depth and reaction never eat into them. None only if the
-    /// sum overflows.
+    /// sum overflows. The lead adds the `REFUND_GRACE` the operator is
+    /// given before being told of a hub keeping the preimage, so the grace
+    /// never eats into those `confirm` blocks.
     pub fn lead(&self, locks: &Locks, span: u32) -> Option<u32> {
-        self.hop(locks).forced_lead(span)
+        self.hop(locks).forced_lead(span)?.checked_add(REFUND_GRACE)
     }
 
     /// Blocks by which the client's lock outlives the provider's at its
@@ -227,19 +235,23 @@ impl Withheld {
     /// The timing of a lock expiring at `expiry`, at a hub of `depth` and
     /// `reaction`, whose refund request may confirm at `last` at the latest
     /// for the provider still to claim in time. Told once the lock expired
-    /// at depth and the hub's reaction passed, which gives the request
-    /// `confirm` blocks, unless `last` leaves fewer: then at `last` less
-    /// `confirm` at the latest, whatever the hub's depth and reaction are
-    /// now. Never before the lock's expiry at depth: a refund requested
-    /// then is owed, one confirmed before would have been given up.
+    /// at depth and the hub's reaction passed, and the hub's `REFUND_GRACE`
+    /// after, which gives the request `confirm` blocks, unless `last`
+    /// leaves fewer: then at `last` less `confirm` at the latest, whatever
+    /// the hub's depth and reaction are now, the grace cut short. Never
+    /// before the lock's expiry at depth: a refund requested then is owed,
+    /// one confirmed before would have been given up.
     fn of(expiry: u32, depth: u32, reaction: u32, confirm: u32, last: u32) -> Self {
         let request_after = expiry.saturating_add(depth);
         let decided = request_after.saturating_add(reaction);
-        let alert_at = decided.min(last.saturating_sub(confirm)).max(request_after);
+        let alert_at = decided
+            .saturating_add(REFUND_GRACE)
+            .min(last.saturating_sub(confirm))
+            .max(request_after);
         Self {
             alert_at,
             request_after,
-            deadline: decided.saturating_add(confirm).min(last).max(alert_at),
+            deadline: alert_at.saturating_add(confirm).min(last).max(alert_at),
         }
     }
 }
@@ -2278,14 +2290,14 @@ mod tests {
             let lead = config.lead(&locks, span).unwrap();
             assert_eq!(
                 lead,
-                depth + reaction + config.confirm + span + DETECT + 12 + 1
+                depth + reaction + config.confirm + span + DETECT + 12 + 1 + REFUND_GRACE
             );
             // A lock made as the lead says, paying the client's at `settle_by`.
             let settle_by = expiry + lead;
             let tail = config.hop(&locks).forced_tail(span).unwrap();
             let due = Withheld::of(expiry, depth, reaction, config.confirm, settle_by - tail);
             assert_eq!(due.request_after, expiry + depth);
-            assert_eq!(due.alert_at, expiry + depth + reaction);
+            assert_eq!(due.alert_at, expiry + depth + reaction + REFUND_GRACE);
             assert_eq!(
                 due.deadline - due.alert_at,
                 config.confirm,
@@ -2324,7 +2336,7 @@ mod tests {
         ] {
             let locks = at(window, depth, reaction);
             // All the hub's terms add to the lead is what they force.
-            let own = config.confirm + DETECT + config.margin + 1;
+            let own = config.confirm + DETECT + config.margin + 1 + REFUND_GRACE;
             assert_eq!(config.lead(&locks, window), Some(locks.forced() + own));
             for span in [window, window + 6] {
                 let lead = config.lead(&locks, span).unwrap();
@@ -2332,10 +2344,10 @@ mod tests {
                 assert!(lead <= allowed, "{lead} > {allowed} at {locks:?}");
             }
         }
-        // At a hub of the usual terms: 200, 206 under contracts, of 225.
+        // At a hub of the usual terms: 202, 208 under contracts, of 225.
         let usual_hub = at(144, 3, 6);
-        assert_eq!(config.lead(&usual_hub, 144), Some(200));
-        assert_eq!(config.lead(&usual_hub, 150), Some(206));
+        assert_eq!(config.lead(&usual_hub, 144), Some(202));
+        assert_eq!(config.lead(&usual_hub, 150), Some(208));
         assert_eq!(usual.margin_at(&usual_hub), 225);
     }
 
@@ -2347,18 +2359,42 @@ mod tests {
         let settle_by = expiry + config.lead(&made, span).unwrap();
         let last = settle_by - config.hop(&made).forced_tail(span).unwrap();
         let kept = Withheld::of(expiry, 3, 6, config.confirm, last);
-        assert_eq!((kept.alert_at, kept.deadline), (expiry + 9, last));
+        assert_eq!(
+            (kept.alert_at, kept.deadline),
+            (expiry + 9 + REFUND_GRACE, last)
+        );
         // Raised since to 100: told at the same height, not 91 blocks later,
         // the deadline unmoved.
         let raised = Withheld::of(expiry, 3, 100, config.confirm, last);
         assert_eq!(raised.alert_at, kept.alert_at);
         assert_eq!(raised.deadline, last);
         assert!(raised.deadline - raised.alert_at >= config.confirm);
-        // Lowered since: told earlier, never before the lock's expiry at depth.
+        // Lowered since: told earlier, a grace after the refund is due, never
+        // before the lock's expiry at depth.
         let lowered = Withheld::of(expiry, 3, 0, config.confirm, last);
-        assert_eq!(lowered.alert_at, expiry + 3);
+        assert_eq!(lowered.alert_at, expiry + 3 + REFUND_GRACE);
         let none = Withheld::of(expiry, 3, 0, config.confirm, expiry);
         assert_eq!(none.alert_at, expiry + 3);
+    }
+
+    #[test]
+    fn the_alert_waits_a_grace_after_the_refund_is_due_unless_the_provider_needs_the_time() {
+        let confirm = Config::default().confirm;
+        let (expiry, depth, reaction) = (500, 3, 6);
+        let due = expiry + depth + reaction;
+        let roomy = Withheld::of(expiry, depth, reaction, confirm, due + 100);
+        assert_eq!(roomy.alert_at, due + REFUND_GRACE);
+        assert_eq!(roomy.request_after, expiry + depth);
+        assert_eq!(roomy.deadline, due + REFUND_GRACE + confirm);
+        // The grace is cut to what leaves `confirm` blocks before `last`.
+        for cut in 0..REFUND_GRACE {
+            let tight = Withheld::of(expiry, depth, reaction, confirm, due + confirm + cut);
+            assert_eq!(tight.alert_at, due + cut);
+            assert_eq!(tight.deadline, due + confirm + cut);
+        }
+        // A hub that follows no chain is given the grace all the same.
+        let plain = Withheld::of(expiry, 1, 0, confirm, u32::MAX);
+        assert_eq!(plain.alert_at, expiry + 1 + REFUND_GRACE);
     }
 
     #[test]

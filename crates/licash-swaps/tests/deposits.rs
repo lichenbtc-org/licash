@@ -49,8 +49,8 @@ const HELD: u64 = 3_000;
 /// Blocks by which the provider's lock expires before the coin times out,
 /// at least: A's depth and reaction (1 and 2), the refund request's
 /// confirmation (33), A's window (20), reading the preimage, the provider's
-/// margin (12) and one, then the sweep.
-const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1;
+/// margin (12), one and the alert's grace (2), then the sweep.
+const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1 + 2;
 /// Blocks from the request to the coin's timeout.
 const TIMEOUT: u32 = TERMS.window + TERMS.depth + RECEIVE_BLOCKS + LEAD + TERMS.sweep + 3;
 /// The payer's refund key.
@@ -666,8 +666,17 @@ async fn a_hub_neither_paying_nor_refunding_a_deposits_lock_is_alerted() {
         .unwrap()
         .expiry
         .unwrap();
-    // Expired at depth and A's reaction: A owes the refund, and withholds it.
-    eco.mine(expiry + 1 + 2 - eco.height()).await;
+    // Expired at depth and A's reaction: A owes the refund, and withholds
+    // it. Not told on that block, A refunds on its tick after it: two
+    // blocks later.
+    eco.mine(expiry + 1 + 2 + 1 - eco.height()).await;
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    assert_eq!(
+        eco.provider.follow_deposits(&eco.pool).await.unwrap().len(),
+        1
+    );
+    assert!(eco.alerts().is_empty());
+    eco.mine(1).await;
     eco.net.fail(licash_api::REFUND, Fault::Lost);
     let pending = eco.provider.follow_deposits(&eco.pool).await.unwrap();
     assert_eq!(pending.len(), 1, "{pending:?}");
@@ -693,7 +702,7 @@ async fn a_hub_whose_reported_height_froze_is_alerted_on_by_the_chains_tip() {
         .unwrap();
     // The chain moves on, the provider's view of A does not: its wallet
     // is not asked of A again.
-    let alert_at = expiry + 1 + 2;
+    let alert_at = expiry + 1 + 2 + 2;
     let quietly = |blocks: u32| {
         eco.net.mine(A, blocks, None);
         for _ in 0..10 {

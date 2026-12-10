@@ -279,8 +279,8 @@ enough for the provider to force the preimage out on Bitcoin, should the
 hub keep it, and settle 18 blocks before the HTLCs expire: the invoice's
 final CLTV delta is the hub's lead (the hub's depth and reaction, the refund
 request's confirmation, the span the hub's disclosure counts within, a block
-to read the preimage, the provider's margin and one), 18 blocks, 15 for the
-wallet to claim and 3 of slack, about 236 blocks on a hub with a day's
+to read the preimage, the provider's margin, one and the alert's grace of 2
+blocks), 18 blocks, 15 for the wallet to claim and 3 of slack, about 238 blocks on a hub with a day's
 window, depth 3 and reaction 6. A lock that expired, neither paid nor
 refunded, alerts the operator and never cancels the invoice. At most
 `--receive-max-open` receipts are under way at once (100 by default), and
@@ -484,9 +484,10 @@ than the client's by that span, as the signed terms of the contracts
 protecting its notes at that hub set it (the longest of them; the response window the hub says
 its contracts have under `--no-contracts`), `--confirm` (the blocks to get
 the request confirmed, 33 by default, counted from the alert, which comes
-once the lock expired at depth and the hub's reaction passed, so a hub's
-depth and reaction lengthen the lead, never shorten the operator's time),
-the hub's depth and reaction, and `--margin`, and
+once the lock expired at depth and the hub's reaction passed and the hub
+had 2 blocks more to refund, as it does on its own tick after the block, so
+a hub's depth and reaction lengthen the lead, never shorten the operator's
+time), the hub's depth and reaction, the 2 blocks, and `--margin`, and
 `/v1/swaps/info` gives that margin for each hub. With no live contract at
 a hub, it locks nothing there unless it trusts that hub. A swap is
 declined unless the source hub admits a lock that late, which takes a
@@ -495,7 +496,9 @@ equal windows, the provider swaps nothing. It makes no refund request
 itself: a high-priority alert names the provider's lock left neither paid
 nor refunded after it expired, the height after which the request is owed
 and the height it must confirm by, `--confirm` blocks after the alert. The
-alert fires on the highest height any hub the provider's wallet knows (or its
+alert comes 2 blocks after the hub's refund is due (the hub refunds on its
+own tick after the block), unless that leaves fewer than `--confirm`
+blocks. It fires on the highest height any hub the provider's wallet knows (or its
 own node) reports, not the suspect hub's alone, and no later than the last
 height leaving `--confirm` blocks before the client's lock needs the
 preimage, whatever the hub announces after the lock. Swaps, receipts and
@@ -520,7 +523,7 @@ before the client's lock expires, without the hub's window, and take in up
 to SAT of that hub's notes with no contract there, besides what contracts
 protect (none are alerted of as missing while SAT is above zero). Swaps,
 receipts and deposits then fit between hubs of a day's window: a receipt's
-invoice asks a final CLTV delta of about 83 blocks there instead of 236.
+invoice asks a final CLTV delta of about 83 blocks there instead of 238.
 The trust is the operator's alone: a hub that keeps a preimage anyway, or
 stops answering past the lead, keeps what the provider locked there, and
 no contract recovers what it holds there beyond what contracts protect.
