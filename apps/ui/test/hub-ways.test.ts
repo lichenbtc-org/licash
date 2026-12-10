@@ -32,8 +32,8 @@ describe("how money moves at a hub", () => {
   test("shows one row in and one out, each rail only in advanced mode", () => {
     expect(wayRows(hubWays, false).map((r) => r.title)).toEqual(["In", "Out"]);
     const rows = wayRows(hubWays, true);
-    expect(rows.map((r) => r.title)).toEqual(["In", "Out", "In · Licash", "In · Onchain", "In · Lightning", "Out · Licash", "Out · Onchain", "Out · Lightning"]);
-    expect(rows.find((r) => r.title === "In · Lightning")!.value).toBe("None now");
-    expect(rows.find((r) => r.title === "Out · Onchain")!.sub).toBe("Fee 400 sat · 0.4% · 2 providers");
+    expect(rows.map((r) => r.title)).toEqual(["In", "Out", "In · Licash", "In · onchain", "In · over Lightning", "Out · Licash", "Out · onchain", "Out · over Lightning"]);
+    expect(rows.find((r) => r.title === "In · over Lightning")!.value).toBe("None now");
+    expect(rows.find((r) => r.title === "Out · onchain")!.sub).toBe("Fee 400 sat · 0.4% · 2 providers");
   });
 });

@@ -31,8 +31,8 @@ export function wayRow(title: string, way: HubWay, amount_msat: number): WayRow 
 
 const RAILS: [string, keyof HubWays["into_by"]][] = [
   ["Licash", "licash"],
-  ["Onchain", "onchain"],
-  ["Lightning", "lightning"],
+  ["onchain", "onchain"],
+  ["over Lightning", "lightning"],
 ];
 
 /** The rows of "Moving money": one in, one out; in advanced mode each rail of each too. */
