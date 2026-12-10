@@ -866,7 +866,8 @@ Longer windows have costs:
   `--lock-reaction` blocks): from her request's deadline back, the hub's
   response window, her exit margin, a timeout's slack, a day of Bitcoin's
   blocks and that lock. Wallets offer no contract with under 1,008 such
-  blocks (a week on Bitcoin, 8.4 hours on Mutinynet) and show a contract's
+  blocks (a week on Bitcoin, 8.4 hours on Mutinynet; none asked on regtest,
+  whose tests' contracts are a few hundred blocks) and show a contract's
   length as them, the day it is to be renewed by beside it. The hub logs a
   warning at start when its shortest contract (`min_blocks` in its info) is
   below that: its holders then choose a longer one, or, if

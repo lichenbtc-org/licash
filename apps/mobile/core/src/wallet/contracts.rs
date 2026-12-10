@@ -577,13 +577,13 @@ pub async fn quote<T: Transport>(
     quoted(wallet, tip, hub).await?.ok_or_else(|| {
         LicashError::invalid(format!(
             "{hub} offers no contract long enough to be of use ({} blocks)",
-            holder::LEAST_USEFUL
+            holder::least_useful(wallet.network())
         ))
     })
 }
 
 /// [`quote`], or none if the longest contract the hub offers leaves under
-/// [`holder::LEAST_USEFUL`] blocks to pay in ([`holder::least_blocks`]).
+/// [`holder::least_useful`] blocks to pay in ([`holder::least_blocks`]).
 async fn quoted<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     tip: u32,
@@ -612,7 +612,7 @@ async fn quoted<T: Transport>(
     // Of use to her only until the lock guard refuses a full lock there.
     let (margin, lock) = (lock_margin(wallet), lock_blocks(wallet, &hub));
     let lost_blocks = holder::useless_blocks(&offer, margin, lock);
-    let least = holder::least_blocks(&offer, margin, lock);
+    let least = holder::least_blocks(wallet.network(), &offer, margin, lock);
     if least > range.max_blocks {
         return Ok(None);
     }

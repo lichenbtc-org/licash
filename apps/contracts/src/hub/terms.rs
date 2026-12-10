@@ -718,7 +718,7 @@ impl Timing {
         Ok(())
     }
 
-    /// The fewest blocks a contract lasts for [`crate::holder::LEAST_USEFUL`]
+    /// The fewest blocks a contract lasts for [`crate::holder::least_useful`]
     /// of them to be of use to a holder with no exit margin, its locks
     /// living `lock` blocks at most ([`crate::holder::least_blocks`]): what
     /// the hub's least contract should reach.
@@ -729,7 +729,7 @@ impl Timing {
             bounds: self.bounds(&quote),
             quote,
         };
-        Ok(crate::holder::least_blocks(&offer, 0, lock))
+        Ok(crate::holder::least_blocks(self.profile, &offer, 0, lock))
     }
 
     /// The blocks the hub's prover has for a proof its quotes commit it

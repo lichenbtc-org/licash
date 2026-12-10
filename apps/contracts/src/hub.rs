@@ -885,7 +885,7 @@ impl Openings {
     }
 
     /// Warn if the contracts it quotes, their least `min_blocks` long, leave
-    /// holders fewer than [`crate::holder::LEAST_USEFUL`] blocks to make
+    /// holders fewer than [`crate::holder::least_useful`] blocks to make
     /// payments in once their locks, `window` blocks long at most with the
     /// hub's `reaction`, are held to their exit's plan: wallets offer no
     /// contract there that short.

@@ -1105,7 +1105,7 @@ pub enum NoOffer {
     /// answer or refused one now.
     Unanswered { hub: String },
     /// Even the longest contract the hubs offer leaves under a week of
-    /// Bitcoin's blocks to pay in ([`licash_contracts::holder::LEAST_USEFUL`]).
+    /// Bitcoin's blocks to pay in ([`licash_contracts::holder::least_useful`]).
     TooShort,
 }
 

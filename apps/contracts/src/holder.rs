@@ -71,9 +71,21 @@ pub fn after_assert(quote: &Quote) -> u32 {
     (windows + SPARE).max(AFTER_ASSERT)
 }
 
-/// The fewest useful blocks ([`useful_blocks`]) a contract is offered for:
-/// a week of Bitcoin's blocks.
+/// The fewest useful blocks ([`useful_blocks`]) a contract is offered for
+/// on the networks with a week of blocks to pay in: 1,008 of Bitcoin's,
+/// and as many of signet's and Mutinynet's (8.4 hours there).
 pub const LEAST_USEFUL: u32 = 1_008;
+
+/// The fewest useful blocks a contract is offered for on `profile`:
+/// [`LEAST_USEFUL`], but for regtest's, none. Its tests mine a few hundred
+/// blocks a contract, fewer than its exit's plan holds back ([`useless_blocks`]),
+/// so they have no week of blocks to pay in and no least length is asked.
+pub const fn least_useful(profile: licash::spend::ChainProfile) -> u32 {
+    match profile {
+        licash::spend::ChainProfile::Core30DefaultRegtest => 0,
+        _ => LEAST_USEFUL,
+    }
+}
 
 /// The blocks she has to respond to the hub's request, at least.
 pub const RESPONSE_WINDOW: u16 = 8;
@@ -1299,10 +1311,19 @@ pub fn useful_blocks(offer: &Offer, blocks: u32, exit_margin: u32, lock: u32) ->
     blocks.saturating_sub(useless_blocks(offer, exit_margin, lock))
 }
 
-/// The fewest blocks a contract on `offer` is worth opening for: those
-/// [`LEAST_USEFUL`] blocks are of use ([`useful_blocks`]) in.
-pub fn least_blocks(offer: &Offer, exit_margin: u32, lock: u32) -> u32 {
-    useless_blocks(offer, exit_margin, lock).saturating_add(LEAST_USEFUL)
+/// The fewest blocks a contract on `offer` is worth opening for on
+/// `profile`: those [`least_useful`] blocks are of use ([`useful_blocks`])
+/// in; none where it asks no blocks of use.
+pub fn least_blocks(
+    profile: licash::spend::ChainProfile,
+    offer: &Offer,
+    exit_margin: u32,
+    lock: u32,
+) -> u32 {
+    match least_useful(profile) {
+        0 => 0,
+        least => useless_blocks(offer, exit_margin, lock).saturating_add(least),
+    }
 }
 
 /// The notes she funds `funded` sat of a contract on `quote` with: refused
@@ -2499,7 +2520,7 @@ mod tests {
                     let force_at = safety.request_by.unwrap() - exit::DAY;
                     assert_eq!(renew_by + lock, force_at, "{what}");
                     // The least length is just as long as a week's blocks.
-                    let least = least_blocks(&offer, margin, lock);
+                    let least = least_blocks(profile, &offer, margin, lock);
                     assert_eq!(useful_blocks(&offer, least, margin, lock), LEAST_USEFUL);
                     assert!(useful_blocks(&offer, least - 1, margin, lock) < LEAST_USEFUL);
                 }
@@ -2514,6 +2535,49 @@ mod tests {
                 max_headers: 0,
             };
             assert_eq!(useful_blocks(&offer, 100, 0, exit::full_lock(&locks)), 0);
+        }
+    }
+
+    /// A week of blocks to pay in is asked of every network but regtest,
+    /// whose contracts of a few hundred blocks have none: it asks no least
+    /// length, so its tests' contracts keep the hub's.
+    #[cfg(feature = "node")]
+    #[test]
+    fn regtest_asks_no_least_length_and_the_others_a_week_of_use() {
+        use crate::hub::terms::{Range, Timing, CAP};
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
+        let keyset = keyset.keyset().unwrap();
+        let range = Range {
+            min_cap: CAP,
+            max_cap: 100_000_000,
+            max_blocks: 26_280,
+            ppm_year: 10_000,
+            ppm_year_funded: 0,
+        };
+        for (profile, least_useful_blocks) in [
+            (ChainProfile::Core30DefaultRegtest, 0),
+            (ChainProfile::Core30Signet, LEAST_USEFUL),
+            (ChainProfile::Core30Mainnet, LEAST_USEFUL),
+            (ChainProfile::Mutinynet, LEAST_USEFUL),
+        ] {
+            assert_eq!(least_useful(profile), least_useful_blocks, "{profile}");
+            let timing = Timing::of(profile, range).unwrap();
+            let checkpoint = Checkpoint::genesis(profile).unwrap();
+            let quote = timing.quote_for(keyset.clone(), checkpoint, CAP, 26_280, 0);
+            let offer = Offer {
+                bounds: timing.bounds(&quote),
+                quote,
+            };
+            let least = least_blocks(profile, &offer, 0, 240);
+            if least_useful_blocks == 0 {
+                assert_eq!(least, 0, "{profile}");
+            } else {
+                assert_eq!(
+                    useful_blocks(&offer, least, 0, 240),
+                    LEAST_USEFUL,
+                    "{profile}"
+                );
+            }
         }
     }
 
