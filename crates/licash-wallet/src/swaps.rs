@@ -605,6 +605,19 @@ impl<T: Transport> Wallet<T> {
         self.fresh_terms(&hub_url(provider)?).await
     }
 
+    /// What each swap provider asked says of itself, as it answered within
+    /// the time terms are kept ([`Wallet::keep_terms`]): nothing is asked.
+    /// None if terms are not kept, or none was asked lately.
+    pub fn kept_providers(&self) -> Vec<swaps::Info> {
+        let fresh = self.terms_for.load(std::sync::atomic::Ordering::Relaxed);
+        let fresh = Duration::from_secs(fresh);
+        let kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
+        (kept.values())
+            .filter(|(_, at)| at.elapsed() < fresh)
+            .map(|(info, _)| info.clone())
+            .collect()
+    }
+
     /// What `judge` makes of the terms of the provider at `provider`, a
     /// URL as [`hub_url`] makes it, for a quote, and those terms: as it
     /// answered within the time they are kept ([`Wallet::keep_terms`]),

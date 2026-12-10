@@ -1337,6 +1337,19 @@ async fn a_quote_the_terms_kept_refuse_asks_again() {
     quote().await.unwrap();
 }
 
+/// What providers asked said, read back asking nothing: only while terms
+/// are kept.
+#[tokio::test]
+async fn providers_asked_are_read_back_only_while_terms_are_kept() {
+    let eco = Eco::new().await;
+    let asked = eco.client.provider_info(PROVIDER).await.unwrap();
+    assert!(eco.client.kept_providers().is_empty());
+    eco.client.keep_terms(licash_wallet::TERMS_FRESH);
+    let kept = eco.client.kept_providers();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].address, asked.address);
+}
+
 #[tokio::test]
 async fn a_payout_is_refused_beyond_its_terms_before_any_lock() {
     let eco = Eco::new().await;
