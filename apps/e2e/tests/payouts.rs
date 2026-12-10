@@ -150,13 +150,17 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
     );
     assert!(status["onchain"]["free"].as_u64() > Some(0), "{status}");
 
-    // Beyond what it pays out: Alice locks nothing.
+    // Beyond what it pays out (its largest coin less the claim's fee): Alice
+    // locks nothing.
     let max = eco.swaps_info().await?.chain.unwrap().max;
     let e = alice
         .payout_quote(eco.swaps(), hub1, &payee, max, Msat::sats(3_000), rate)
         .await
         .unwrap_err();
-    assert!(matches!(e, licash_wallet::Error::Invalid(_)), "{e}");
+    assert!(
+        matches!(&e, licash_wallet::Error::OutsideRange { most, asked, .. } if most < asked && *asked == max),
+        "{e}"
+    );
     assert_eq!(alice.payouts()?.len(), 1);
     // Paid out through before: found first from now on, once the provider
     // found its change again (told the preimage, it is done before any
