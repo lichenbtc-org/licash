@@ -85,7 +85,7 @@ import {
   type FundingStage,
   type Next,
 } from "./vault-logic";
-import { ContractFlowPicture, depositFlow } from "./contract-flow";
+import { ContractFlowPicture, depositFlow, quoteFlow } from "./contract-flow";
 import type {
   Balance,
   Code,
@@ -968,7 +968,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
           {q.coin !== null ? (
             <>
               <Line label="Paid with" value={`${sat(q.coin)} onchain`} testid="contract-paid-with" />
-              <Line label="Into your balance" value={sat(Math.max(0, q.coin - q.price))} testid="contract-funded" />
+              <ContractFlowPicture flow={quoteFlow(q.coin, q.price, q.cap)} />
               {act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
               <Button label={`Protect for ${sat(q.price)}`} onClick={() => open(q.price, null)} testid="protect" />
             </>

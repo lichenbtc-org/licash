@@ -733,14 +733,8 @@ internal fun ProtectSheet(
         val coin = q.coin
         if (coin != null) {
             // The coin is spent whole: the price, and the rest is hers, issued back as notes.
-            val part = if (coin > q.price) coin - q.price else 0uL
             Line("Paid with", "${sat(coin)} onchain", tag = "contract-paid-with")
-            Breakdown(
-                listOf(
-                    satSlice("Cost", minOf(coin, q.price), Part.FEE, "contract-cost"),
-                    satSlice("Into your balance", part, Part.BALANCE, "contract-funded"),
-                ),
-            )
+            ContractFlowPicture(quoteFlow(coin, q.price, q.cap))
             BigButton(
                 "Protect for ${sat(q.price)}",
                 Modifier.fillMaxWidth().testTag("protect"),

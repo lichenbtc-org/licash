@@ -21,26 +21,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import org.licash.wallet.sat
 
 /*
  * A whole split into its parts, as one bar and a legend of amounts: what of
- * an amount a fee is, or the parts of a contract's cover. One view of
- * it, in place of a sentence of percentages. The parts are pure data
- * ([Slice]), to be tested without a screen.
+ * an amount a fee is. One view of it, in place of a sentence of
+ * percentages. The parts are pure data ([Slice]), to be tested without a
+ * screen.
  */
 
 /**
- * What a part of a [Breakdown] is, which gives its color: a contract's, or
- * a fee's by who gets it ([HUB], [PROVIDER], [NETWORK]).
+ * What a part of a [Breakdown] is, which gives its color: a fee's by who
+ * gets it ([HUB], [PROVIDER], [NETWORK]), [FEE] for any other.
  */
-internal enum class Part { FEE, INTEREST, RESERVE, BALANCE, OTHER, HUB, PROVIDER, NETWORK }
+internal enum class Part { FEE, HUB, PROVIDER, NETWORK }
 
-/** One part of a [Breakdown]: `weight` its width of the bar, `value` as said in the legend, `tag` its row's test tag. */
-internal data class Slice(val label: String, val weight: ULong, val value: String, val part: Part, val tag: String? = null)
-
-/** A part in sat, said as `value` is. */
-internal fun satSlice(label: String, amount: ULong, part: Part, tag: String? = null) = Slice(label, amount, sat(amount), part, tag)
+/** One part of a [Breakdown]: `weight` its width of the bar, `value` as said in the legend. */
+internal data class Slice(val label: String, val weight: ULong, val value: String, val part: Part)
 
 /**
  * Who gets a part of a fee, by its name, which gives it its color: the hub,
@@ -66,10 +62,6 @@ private fun Part.color(): Color {
     val colors = MaterialTheme.colorScheme
     return when (this) {
         Part.FEE -> colors.secondary
-        Part.INTEREST -> colors.secondary.copy(alpha = 0.5f)
-        Part.RESERVE -> colors.tertiary
-        Part.BALANCE -> colors.primary
-        Part.OTHER -> colors.outline
         Part.HUB -> colors.primary
         Part.PROVIDER -> colors.provider
         Part.NETWORK -> colors.onchain
@@ -100,7 +92,7 @@ internal fun Breakdown(slices: List<Slice>, modifier: Modifier = Modifier, whole
     }
     for (s in shown) {
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp).then(if (s.tag != null) Modifier.testTag(s.tag) else Modifier),
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(s.part.color()))

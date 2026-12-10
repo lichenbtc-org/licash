@@ -451,7 +451,7 @@ internal fun ChooseSheet(
  * open again what is protected there already. First what is protected at
  * the hub once it opens (`cover`, the hub's now, with it), then what it is
  * for, which sizes it, then what it covers, how long, what it costs and
- * the coin that pays it as one bar of where it goes ([Breakdown]), with the
+ * the coin that pays it as a picture of where it goes ([ContractFlowPicture]), with the
  * part the hub funds. Under More, how long and how much exactly, how long
  * her money takes back should the hub go silent (in sight if long), and
  * with no coin, using less of her balance or cashing out to herself by hand

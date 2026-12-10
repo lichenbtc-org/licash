@@ -2711,22 +2711,6 @@ textarea.dropping {
   background: var(--secondary);
 }
 
-.breakdown-interest {
-  background: color-mix(in srgb, var(--secondary) 50%, var(--highest));
-}
-
-.breakdown-reserve {
-  background: var(--on-var);
-}
-
-.breakdown-balance {
-  background: var(--primary);
-}
-
-.breakdown-other {
-  background: var(--outline);
-}
-
 /* A fee's parts, by who gets them: three colors that tell apart (Breakdown.kt). */
 .breakdown-hub {
   background: var(--primary);

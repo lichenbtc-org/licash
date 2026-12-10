@@ -63,6 +63,12 @@ export function offerFlow(coin: number, fee: number, reserve: number, funded: nu
   return { from, to, links: to.map((n) => ({ from: n.end === "room" ? "hub" : "you", to: n.end, amount: n.amount })) };
 }
 
+/** What a contract of fixed terms does with the coin of `coin` sat that pays it whole: the `price` is its cost, the rest her part, issued back as notes to spend, and the hub adds the rest of its `cap` as room to receive. */
+export function quoteFlow(coin: number, price: number, cap: number): ContractFlow {
+  const part = Math.max(0, coin - price);
+  return offerFlow(coin, Math.min(coin, price), 0, part, Math.max(0, cap - part));
+}
+
 /** What a first deposit of `deposit` sat does at a hub, `split` as its terms say now: her side only, as the hub's part is not known before it opens. When the hub takes interest, it comes off what she can spend: said so, not drawn. */
 export function depositFlow(deposit: number, split: DepositSplit): ContractFlow {
   const to = ([

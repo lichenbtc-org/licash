@@ -3,23 +3,18 @@
 // is. One view of it, in place of a sentence of percentages.
 // The parts are plain data (`Slice`), so they are tested without a screen.
 
-import { sat } from "./format";
 import { Value } from "./parts";
 
-/** What a part is, which gives its color: a contract's, or a fee's by who gets it (hub, provider, network). */
-export type Part = "fee" | "interest" | "reserve" | "balance" | "other" | "hub" | "provider" | "network";
+/** What a part is, which gives its color: a fee's by who gets it (hub, provider, network), "fee" for any other. */
+export type Part = "fee" | "hub" | "provider" | "network";
 
-/** One part: `weight` its width of the bar, `value` as said in the legend, `testid` its row's. */
+/** One part: `weight` its width of the bar, `value` as said in the legend. */
 export interface Slice {
   label: string;
   weight: number;
   value: string;
   part: Part;
-  testid?: string;
 }
-
-/** A part in sat, said as `value` is. */
-export const satSlice = (label: string, amount: number, part: Part, testid?: string): Slice => ({ label, weight: amount, value: sat(amount), part, testid });
 
 /** Who gets a part of a fee, by its name, which gives it its color: the hub, a provider, the Bitcoin network; "fee" for any other (Breakdown.kt `feePart`). */
 export function feePart(who: string): Part {
@@ -46,7 +41,7 @@ export function Breakdown(props: { slices: Slice[]; whole?: number }) {
         ))}
       </div>
       {shown.map((s) => (
-        <div key={s.label} class="breakdown-row" data-testid={s.testid}>
+        <div key={s.label} class="breakdown-row">
           <span class={`breakdown-dot breakdown-${s.part}`} />
           <span class="breakdown-label">{s.label}</span>
           <span class="breakdown-value">
