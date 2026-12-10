@@ -371,11 +371,15 @@ impl<T: Transport> Wallet<T> {
     /// last said of itself. `rate` is the fee rate the wallet judges a
     /// claim confirms at soon: the claim is budgeted at a few times that or
     /// the provider's, the higher. Refused as [`Error::Invalid`] if the
-    /// provider pays nothing out on Bitcoin, takes no lock at `from`, pays
-    /// out not that much, or the payout costs more than `max_fee` on top of
-    /// the amount ([`PayoutQuote::costs`]): which bounds the claim's fee
-    /// too, whatever rate the provider names. Nothing is recorded or
-    /// locked: [`Wallet::payout`] checks it again.
+    /// provider pays nothing out on Bitcoin, takes no lock at `from`, or the
+    /// payout costs more than `max_fee` on top of the amount
+    /// ([`PayoutQuote::costs`]): which bounds the claim's fee too, whatever
+    /// rate the provider names. Refused as [`Error::OutsideRange`] if it
+    /// pays out not that much. Where [`Wallet::guard_locks`] says her
+    /// contracts at `from` end, the quote's lock expires no later than they
+    /// protect, if the provider's coin fits; else refused as
+    /// [`Error::ContractEndsSoon`]. Nothing is recorded or locked:
+    /// [`Wallet::payout`] checks it again.
     pub async fn payout_quote(
         &self,
         provider: &str,
@@ -390,6 +394,14 @@ impl<T: Transport> Wallet<T> {
         let (script, address, _) = self.payout_payee(to)?;
         self.hub(&from)?;
         let (_, from_info) = self.refresh(&from).await?;
+        // The lock expires where her contracts there still protect its
+        // refund, if the app says where.
+        let protected = match from_info.locks.as_ref() {
+            Some(locks) => self
+                .lock_horizon(&from, locks.height)?
+                .map(|horizon| horizon.saturating_sub(locks.min_depth.max(1))),
+            None => None,
+        };
         let terms = Terms {
             provider: &provider,
             from: (&from, &from_info),
@@ -399,6 +411,7 @@ impl<T: Transport> Wallet<T> {
             max_fee,
             rate,
             expiry: None,
+            protected,
         };
         let judge = |info: &swaps::Info| terms.quote(info.clone(), Preimage::draw());
         Ok(self.quoted_terms(&provider, judge).await?.1)
@@ -425,8 +438,7 @@ impl<T: Transport> Wallet<T> {
         if info.hub(&from_info.address).is_none() || info.address == from_info.address {
             return Ok(None);
         }
-        let budget = claim_budget(&script, chain.max, &chain, rate)?;
-        let most = chain.max.saturating_sub(budget);
+        let (_, most, _) = claim_span(&script, &chain, rate)?;
         Ok((most > 0 && chain.max >= chain.min).then_some(most))
     }
 
@@ -452,10 +464,7 @@ impl<T: Transport> Wallet<T> {
         if info.hub(&from_info.address).is_none() || info.address == from_info.address {
             return Ok(None);
         }
-        // A claim's size is the same whatever it pays.
-        let budget = claim_budget(&script, chain.max, &chain, rate)?;
-        let dust = script.minimal_non_dust().to_sat();
-        let least = chain.min.saturating_sub(budget).max(dust);
+        let (least, _, budget) = claim_span(&script, &chain, rate)?;
         Ok((least.saturating_add(budget) <= chain.max).then_some(least))
     }
 
@@ -503,6 +512,7 @@ impl<T: Transport> Wallet<T> {
             max_fee: quote.max_fee,
             rate: quote.rate,
             expiry: Some(quote.expiry),
+            protected: None,
         };
         // Asked again, within the quote's bounds.
         let quote = terms.quote(info, quote.preimage.clone())?;
@@ -1546,13 +1556,19 @@ struct Terms<'a> {
     rate: FeeRate,
     /// The latest the wallet's lock may expire at, if bounded.
     expiry: Option<u32>,
+    /// The latest it may expire at for its refund to be protected, if the
+    /// wallet's contracts at the hub bound it: a quote the provider's coin
+    /// does not fit under is refused as [`Error::ContractEndsSoon`].
+    protected: Option<u32>,
 }
 
 impl Terms<'_> {
     /// The quote of the provider saying `info` of itself, for a payout
     /// drawn under `preimage`, unless it pays out nothing for a lock at
-    /// `from`, not that much now, times its coin out too soon for a lock
-    /// expiring by the bound, or asks more than allowed.
+    /// `from`, not that much now ([`Error::OutsideRange`]), times its coin
+    /// out too soon for a lock expiring by the bound or, as the wallet's
+    /// contracts at `from` end before, for one that is protected
+    /// ([`Error::ContractEndsSoon`]), or asks more than allowed.
     fn quote(&self, info: swaps::Info, preimage: Preimage) -> Result<PayoutQuote, Error> {
         let (provider, (from, from_info)) = (self.provider, self.from);
         let refuse = |why: String| Err(Error::Invalid(format!("provider {provider} {why}")));
@@ -1578,19 +1594,29 @@ impl Terms<'_> {
         let latest = self.expiry.map_or(latest, |bound| bound.min(latest));
         let soonest = (locks.height.saturating_add(chain.margin)).saturating_add(PAYOUT_WINDOW);
         let latest = latest.min(soonest);
-        if latest.saturating_sub(chain.margin) < locks.height.saturating_add(2 * CLAIM_ROOM) {
+        let too_soon = |latest: u32| {
+            latest.saturating_sub(chain.margin) < locks.height.saturating_add(2 * CLAIM_ROOM)
+        };
+        if too_soon(latest) {
             return refuse(format!(
                 "times its coin out {} blocks before a lock at {from} expires: too soon to claim it",
                 chain.margin
             ));
         }
+        let latest = self.protected.map_or(latest, |bound| bound.min(latest));
+        if too_soon(latest) {
+            return Err(Error::ContractEndsSoon { hub: from.into() });
+        }
         let budget = claim_budget(self.script, self.amount, &chain, self.rate)?;
         let value = self.amount.saturating_add(budget);
         if value < chain.min || value > chain.max {
-            return refuse(format!(
-                "pays out coins of {} to {} sat now, not {value}",
-                chain.min, chain.max
-            ));
+            let (least, most, _) = claim_span(self.script, &chain, self.rate)?;
+            return Err(Error::OutsideRange {
+                provider: provider.into(),
+                least,
+                most,
+                asked: self.amount,
+            });
         }
         let coin =
             Msat::from_sat(value).ok_or_else(|| Error::Invalid("a coin too large".into()))?;
@@ -1647,6 +1673,22 @@ fn claim_budget(
         .saturating_mul(rate)
         .saturating_mul(HEADROOM)
         .div_ceil(1000))
+}
+
+/// What a provider of `chain` pays out to `script` as it says: the least
+/// (its smallest coin less its claim's fee, and no dust), the most (its
+/// largest coin less the same), and the fee the claim is budgeted at. A
+/// claim's size is the same whatever it pays.
+fn claim_span(
+    script: &ScriptBuf,
+    chain: &swaps::Chain,
+    rate: FeeRate,
+) -> Result<(u64, u64, u64), Error> {
+    let budget = claim_budget(script, chain.max, chain, rate)?;
+    let most = chain.max.saturating_sub(budget);
+    let dust = script.minimal_non_dust().to_sat();
+    let least = chain.min.saturating_sub(budget).max(dust);
+    Ok((least, most, budget))
 }
 
 fn claim_vsize(script: &ScriptBuf, amount: u64) -> Result<u64, Error> {

@@ -269,6 +269,22 @@ pub enum Error {
     BearerClaimed,
     #[error("{0}")]
     Invalid(String),
+    /// A payout of `asked` sat on Bitcoin, which the swap provider `provider`
+    /// pays out not at all: it pays out `least` to `most` sat now, by its
+    /// terms as said. Nothing was locked.
+    #[error("provider {provider} pays out {least} to {most} sat now, not {asked}")]
+    OutsideRange {
+        provider: String,
+        least: u64,
+        most: u64,
+        asked: u64,
+    },
+    /// No lock at the hub `hub` fits what the wallet's contracts there
+    /// protect: they end too soon for a payout through a swap provider,
+    /// whose coin needs a lock that lives longer. Renewing them lets it
+    /// be made. Nothing was locked.
+    #[error("a contract at hub {hub} ends too soon for a lock the payout needs: renew it first")]
+    ContractEndsSoon { hub: String },
     /// The hub at `hub` keeps no note with a payment it keeps, so its payee
     /// may take the payment without its note: nothing was paid. Its
     /// owner's to pay without the note, or elsewhere.

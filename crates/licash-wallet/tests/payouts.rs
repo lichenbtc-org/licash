@@ -218,6 +218,59 @@ async fn a_quotes_expiry_bounds_its_lock() {
     assert_eq!(eco.client.payouts().unwrap().len(), 1);
 }
 
+/// Where her contracts at the hub end before a lock of the quote's usual
+/// expiry is protected, the quote's lock expires where they still protect
+/// it, and the payout is made; where no lock the provider's coin fits can
+/// be, the quote is refused as the contract ending too soon, nothing locked.
+#[tokio::test]
+async fn a_quote_caps_its_lock_to_what_the_contracts_protect() {
+    let eco = Eco::new().await;
+    let quote = || {
+        eco.client
+            .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
+    };
+    let usual = quote().await.unwrap();
+    let ending = |blocks: u32| -> licash_wallet::LockHorizon {
+        Arc::new(move |_: &[String], tip: u32| Ok(Some(tip + blocks)))
+    };
+    eco.client.guard_locks(ending(80));
+    let capped = quote().await.unwrap();
+    assert!(
+        capped.expiry < usual.expiry,
+        "{} {}",
+        capped.expiry,
+        usual.expiry
+    );
+    assert!(capped.expiry < usual.expiry - 20, "{}", capped.expiry);
+    let payout = eco.client.payout(&capped).await.unwrap();
+    let lock = eco.client.locks().unwrap().remove(0);
+    assert_eq!(Some(&lock.id), payout.lock.as_ref());
+    assert!(
+        lock.expiry <= capped.expiry,
+        "{} {}",
+        lock.expiry,
+        capped.expiry
+    );
+}
+
+#[tokio::test]
+async fn a_quote_no_lock_fits_is_refused_as_the_contract_ending_too_soon() {
+    let eco = Eco::new().await;
+    eco.client
+        .guard_locks(Arc::new(|_: &[String], tip: u32| Ok(Some(tip + 40))));
+    let e = eco
+        .client
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
+        .await
+        .unwrap_err();
+    match e {
+        Error::ContractEndsSoon { hub } => assert!(hub.contains("a.test"), "{hub}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(eco.client.locks().unwrap().is_empty());
+    assert!(eco.client.payouts().unwrap().is_empty());
+}
+
 /// A payout is quoted to expire as soon as its coin may be paid and
 /// claimed, not as late as its hub admits: the provider's coin and the
 /// wallet's notes are held no longer than that if either never goes on.
@@ -1230,7 +1283,7 @@ async fn the_most_a_provider_pays_out_is_its_largest_coin_less_the_claims_fee() 
     };
     assert_eq!(quote(most).await.unwrap().value(), TERMS.max);
     match quote(most + 1).await {
-        Err(Error::Invalid(reason)) => assert!(reason.contains("pays out coins of"), "{reason}"),
+        Err(Error::OutsideRange { most: top, .. }) => assert_eq!(top, most),
         other => panic!("{other:?}"),
     }
     // A provider paying nothing out on Bitcoin pays out no most.
@@ -1268,7 +1321,7 @@ async fn the_least_a_provider_pays_out_is_its_smallest_coin_less_the_claims_fee(
     };
     assert_eq!(quote(least).await.unwrap().value(), terms.min);
     match quote(least - 1).await {
-        Err(Error::Invalid(reason)) => assert!(reason.contains("pays out coins of"), "{reason}"),
+        Err(Error::OutsideRange { least: low, .. }) => assert_eq!(low, least),
         other => panic!("{other:?}"),
     }
     // Its smallest coin all claim fee: what pays no dust, at least.
@@ -1379,10 +1432,12 @@ async fn a_payout_is_refused_beyond_its_terms_before_any_lock() {
         quote(PAYEE, 100, Msat::sats(MAX_FEE)).await,
         "too little to pay on Bitcoin",
     );
-    refused(
-        quote(PAYEE, 4800, Msat::sats(MAX_FEE)).await,
-        "pays out coins of 500 to 5000",
-    );
+    match quote(PAYEE, 4800, Msat::sats(MAX_FEE)).await {
+        Err(e @ Error::OutsideRange { .. }) => {
+            assert!(e.to_string().contains("not 4800"), "{e}");
+        }
+        other => panic!("{other:?}"),
+    }
     let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
     refused(quote(mainnet, 1000, Msat::sats(MAX_FEE)).await, "not on");
     refused(
