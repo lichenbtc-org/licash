@@ -423,6 +423,8 @@ fn unknown_calls_and_arguments_are_refused() {
     // The coin to move is named: none is a refusal, not an unknown call.
     let none = refused(&host, "move_coin_to_licash", json!({}));
     assert_eq!(none["kind"], "invalid", "{none}");
+    let fee = refused(&host, "move_coin_fee", json!({}));
+    assert_eq!(fee["kind"], "invalid", "{fee}");
     let named = refused(&host, "move_coin_to_licash", json!({"coin": "x:0"}));
     assert!(
         named["message"].as_str().unwrap().contains("chain source"),

@@ -919,4 +919,9 @@ fn the_host_answers_the_bearer_calls_as_the_other_hosts_do() {
         none["message"],
         "No bridge found. Add one by its address below."
     );
+    let unprotected = failure(LicashError::Unprotected {
+        hub: "https://h.test".into(),
+    });
+    assert_eq!(unprotected["kind"], "unprotected");
+    assert_eq!(unprotected["hub"], "https://h.test");
 }

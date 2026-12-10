@@ -981,6 +981,10 @@ export type Details =
       fund_by: number | null;
       timeout: number | null;
       refund: string | null;
+      /** What the refund paid the wallet, once seen. */
+      came_back: number | null;
+      /** While a failed move's payment waits to be taken back, the blocks left. */
+      refund_blocks: number | null;
     }
   | {
       type: "lightning";

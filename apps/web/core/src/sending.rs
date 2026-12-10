@@ -295,7 +295,7 @@ mod tests {
     /// move goes on to ask the hubs, of which this wallet trusts none.
     #[tokio::test]
     async fn a_coin_named_for_a_move_is_refused_unless_free_in_the_sentences_of_a_send() {
-        use crate::onchain::move_to_licash;
+        use crate::onchain::{move_fee, move_to_licash};
         let fake = Fake::new(Chain::new(3));
         let dir = tempfile::tempdir().unwrap();
         let wallet = wallet(&fake, &dir);
@@ -321,6 +321,15 @@ mod tests {
         };
         let elsewhere = at("https://other.test").await.unwrap_err();
         assert!(refused(elsewhere).contains("that hub takes no coins"));
+        // What it would cost is asked of the same coins, refused as it is.
+        let fee = |coin: String| {
+            let wallet = &wallet;
+            async move { move_fee(wallet, &[], NOW, &coin, None).await }
+        };
+        let unread = fee("x".into()).await.unwrap_err();
+        assert_eq!(refused(unread), "That is not a coin of this wallet.");
+        let free = fee(held.to_string()).await.unwrap_err();
+        assert!(refused(free).contains("no hub trusted takes"));
     }
 
     /// Nor is one a contract being opened will deposit.

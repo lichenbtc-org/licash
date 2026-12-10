@@ -40,6 +40,17 @@ export function blocksSpan(blocks: number, secs = 600): string {
   return `${days} days`;
 }
 
+/** Where a failed move stands: what came back, or when its coin does (Details.kt `failedMove`). */
+const failedMove = (d: Extract<Details, { type: "moved" }>, secs: number): string => {
+  if (d.came_back !== null) {
+    const lost = Math.max(0, (d.pays ?? d.came_back) + (d.payment?.fee ?? 0) - d.came_back);
+    return `Came back: ${sat(d.came_back)}${lost > 0 ? ` (${sat(lost)} in network fees)` : ""}`;
+  }
+  if (d.payment === null) return "Not added. Nothing was taken.";
+  if (d.refund !== null || !d.refund_blocks) return "Not added. Your money comes back by itself.";
+  return `Not added. Your money comes back by itself in about ${blocksSpan(d.refund_blocks, secs)}.`;
+};
+
 const notPaid = (blocks: number | null, secs: number) =>
   !blocks ? "Not paid. Your money comes back by itself." : `Not paid. Your money comes back by itself in about ${blocksSpan(blocks, secs)}.`;
 
@@ -50,6 +61,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
     if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : "Nothing was taken."}`;
     if (d?.type === "swap") return `${a.detail}. ${d.lock === null ? "Nothing was taken." : "Your money comes back by itself."}`;
     if (d?.type === "contract" && d.funding === null) return `${a.detail}. Nothing was taken.`;
+    if (d?.type === "moved") return failedMove(d, secs);
     return a.detail;
   }
   if (a.state === "pending" && d?.type === "lightning" && d.provider !== null && d.failure !== null) return notPaid(d.refund_blocks, secs);
@@ -190,7 +202,7 @@ export function DetailsPage() {
   const tip = Math.max(state?.scan?.height ?? 0, details?.type === "payout" ? details.progress.tip : 0);
   const isComing = coming !== null;
   const failed = activity.state === "failed";
-  const sign = isComing ? "+" : signOf(activity.kind);
+  const sign = isComing ? "+" : signOf(activity.kind, activity.state);
   const needs = details?.type === "payout" ? needsOf(activity, details.progress, advanced, secs) : null;
   const contact = names[keyOf(activity)];
   const noted = activity.kind === "sent" || activity.kind === "received";

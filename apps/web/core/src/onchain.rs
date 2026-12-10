@@ -424,6 +424,73 @@ pub fn opening_coins<T: Transport>(_: &Wallet<T>, _: i64) -> Result<Vec<OutPoint
     Ok(Vec::new())
 }
 
+/// What each of `providers` takes for a deposit at each of `hubs`, with
+/// the hub and the provider, those that take none left out.
+async fn deposit_offers<W: Wire>(
+    wallet: &Wallet<W>,
+    providers: &[String],
+    hubs: &[(String, licash_api::Info)],
+) -> Vec<(String, String, licash_wallet::DepositOffer)> {
+    let mut offers = Vec::new();
+    for (hub, _) in hubs {
+        for provider in providers {
+            if let Ok(offer) = wallet.deposit_offer(provider, hub).await {
+                offers.push((hub.clone(), provider.clone(), offer));
+            }
+        }
+    }
+    offers
+}
+
+/// What moving the coin `coin` (`txid:vout`) whole to notes costs, as
+/// [`move_to_licash`] of the same arguments would: the sat that do not
+/// come to the notes, those paying the Bitcoin transaction among them.
+/// Nothing is asked of a provider to be kept, nor paid.
+pub async fn move_fee<W: Wire>(
+    wallet: &Wallet<W>,
+    providers: &[String],
+    now: i64,
+    coin: &str,
+    hub: Option<&str>,
+) -> Result<u64, Failure> {
+    let opening = opening_coins(wallet, now)?;
+    let coin = licash_mobile::sending::free_coin(wallet, &opening, coin)?;
+    let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
+    let mut hubs = wallet.hubs()?;
+    if let Some(only) = hub {
+        hubs.retain(|(url, _)| url == only);
+    }
+    let offers = deposit_offers(wallet, providers, &hubs).await;
+    let mut ranked = Vec::new();
+    for (hub, _) in &hubs {
+        let at: Vec<_> = offers.iter().filter(|o| o.0 == *hub).cloned().collect();
+        let offer = |(_, provider, offer): &(String, String, licash_wallet::DepositOffer)| {
+            ProviderOffer::deposit(provider, offer, coin.value)
+        };
+        let value = Msat::from_sat(coin.value).unwrap_or(Msat::MAX);
+        ranked.extend(wallet.rank_providers(ProviderKind::Deposit, hub, value, at, offer)?);
+    }
+    let notes = match ranked.first() {
+        Some((hub, provider, _)) => {
+            wallet
+                .silent_deposit_quote(provider, hub, coin.outpoint, rate)
+                .await?
+        }
+        None => {
+            let direct = hubs.iter().find(|(_, info)| info.deposits.is_some());
+            let (hub, _) = direct.ok_or_else(|| {
+                Failure::invalid(
+                    "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+                )
+            })?;
+            wallet
+                .silent_deposit_quote_at(hub, coin.outpoint, rate)
+                .await?
+        }
+    };
+    Ok(coin.value.saturating_sub(notes))
+}
+
 /// Move a coin paid on Bitcoin, whole and alone, to notes: through the swap
 /// provider of `providers` that takes it for least, else at a hub trusted
 /// that takes deposits itself, broadcast through `chain`: the move, under
@@ -451,14 +518,7 @@ pub async fn move_to_licash<W: Wire>(
     if let Some(only) = hub {
         hubs.retain(|(url, _)| url == only);
     }
-    let mut offers = Vec::new();
-    for (hub, _) in &hubs {
-        for provider in providers {
-            if let Ok(offer) = wallet.deposit_offer(provider, hub).await {
-                offers.push((hub.clone(), provider.clone(), offer));
-            }
-        }
-    }
+    let offers = deposit_offers(wallet, providers, &hubs).await;
     let direct = hubs
         .iter()
         .find_map(|(url, info)| Some((url.clone(), info.deposits?)));

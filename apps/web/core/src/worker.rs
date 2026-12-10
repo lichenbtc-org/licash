@@ -1676,6 +1676,11 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let wallet = w()?;
             onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now(), Some(&coin), hub.as_deref()).await?
         };
+        // What moving that coin costs, as `move_coin_to_licash` would ask it.
+        "move_coin_fee" false (coin: String, hub: Option<String>) => {
+            let wallet = w()?;
+            onchain::move_fee(wallet.as_ref(), &providers(), unix_now(), &coin, hub.as_deref()).await?
+        };
         // One coin on Bitcoin sent whole to an address, no hub asked
         // (`licash_mobile::sending`): the coins free to send, what sending one
         // costs, and the send. A send that cannot be broadcast now answers

@@ -196,6 +196,7 @@ export function plain(reason: string): string {
 export function explain(f: Failure): string {
   if (f.kind === "outside_range") return payoutRangeSaid({ least: Number(f.least), most: Number(f.most) }, null);
   if (f.kind === "contract_ends_soon") return contractEndsSoonSaid(String(f.hub));
+  if (f.kind === "unprotected") return MOVE_UNPROTECTED;
   if (f.kind === "insufficient") return `Not enough: ${msat(Number(f.needed_msat))} needed, ${msat(Number(f.available_msat))} available.`;
   if (f.kind === "invalid" || f.kind === "unavailable" || f.kind === "failed") return plain(typeof f.reason === "string" ? f.reason : f.message);
   return plain(f.message);
@@ -211,6 +212,9 @@ export const noNotesHeld = (f: Failure): boolean => f.kind === "invalid" && reas
 
 /** Whether `f` says no hub the code names holds the amount and its fee: the payer holds too little there. */
 export const noHub = (f: Failure): boolean => f.kind === "invalid" && NO_HUB.test(reasonOf(f));
+
+/** Said when a move to notes would not be protected by the contracts there (Format.kt `MOVE_UNPROTECTED`). */
+export const MOVE_UNPROTECTED = "Your contracts would not protect this move right now.";
 
 /** Said when no one pays out, and the range they would is not known (Format.kt `NO_PAYOUT_SAID`). */
 export const NO_PAYOUT_SAID = "No one can send onchain right now. Try later.";

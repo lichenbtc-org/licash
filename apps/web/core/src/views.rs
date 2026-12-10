@@ -90,6 +90,8 @@ pub enum Failure {
     BearerClaimed,
     #[error("No bridge found. Add one by its address below.")]
     NoBridge,
+    #[error("your contracts would not protect this move right now")]
+    Unprotected { hub: String },
 }
 
 impl Failure {
@@ -157,6 +159,7 @@ impl From<LicashError> for Failure {
             LicashError::OutsideRange { least, most } => Self::OutsideRange { least, most },
             LicashError::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             LicashError::NoBridge => Self::NoBridge,
+            LicashError::Unprotected { hub } => Self::Unprotected { hub },
             LicashError::Failed { .. } => Self::Failed { reason },
             // The web wallet has no Tor: nothing it does is meant to need it.
             LicashError::NeedsTor => Self::Invalid { reason },
@@ -188,6 +191,7 @@ impl From<licash_wallet::Error> for Failure {
             E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
             E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             E::NoBridge { .. } => Self::NoBridge,
+            E::Unprotected { hub, .. } => Self::Unprotected { hub },
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {
@@ -834,6 +838,17 @@ mod tests {
         };
         assert_eq!(Failure::from(wallet_says).json(), no_bridge);
         assert_eq!(Failure::from(LicashError::NoBridge).json(), no_bridge);
+        let unprotected = json!({"kind": "unprotected", "hub": "https://h.test",
+            "message": "your contracts would not protect this move right now"});
+        let wallet_says = licash_wallet::Error::Unprotected {
+            hub: "https://h.test".into(),
+            horizon: 7,
+        };
+        assert_eq!(Failure::from(wallet_says).json(), unprotected);
+        let core_says = LicashError::Unprotected {
+            hub: "https://h.test".into(),
+        };
+        assert_eq!(Failure::from(core_says).json(), unprotected);
     }
 
     #[test]

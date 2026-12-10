@@ -79,7 +79,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
   const coming = props.coming ?? false;
   const failed = !coming && a.state === "failed";
   const under = coming || a.state === "pending";
-  const sign = coming ? "+" : signOf(a.kind);
+  const sign = coming ? "+" : signOf(a.kind, a.state);
   // A bearer note says where it stands: Waiting, Taken, Taken back (Bearer.kt `bearerLineState`).
   const bearer = a.kind === "bearer" && !coming;
   const tone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : a.kind === "swap" ? "secondary" : "quiet";

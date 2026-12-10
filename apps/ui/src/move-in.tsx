@@ -44,6 +44,8 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   const [moving, setMoving] = useState(false);
   const [opening, setOpening] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [unprotected, setUnprotected] = useState(false);
+  const [fee, setFee] = useState<number | null>(null);
   const [quote, setQuote] = useState<ContractQuote | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   // Said only until she leaves it: a move that ends after that is not followed.
@@ -68,6 +70,16 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
       live = false;
     };
   }, [core, hub?.url, !!hub?.contracts]);
+  // What moving it costs, read for the coin and hub shown, before the tap.
+  useEffect(() => {
+    setFee(null);
+    if (!coin || !hub) return;
+    let live = true;
+    core.call<number>("move_coin_fee", { coin: coin.coin, hub: hub.url }).then((f) => live && setFee(f), () => {});
+    return () => {
+      live = false;
+    };
+  }, [core, coin?.coin, hub?.url]);
   const fits = useFitting(quote);
   if (!coin) return null;
   if (opening && quote) {
@@ -84,11 +96,16 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
     if (way === "open") return setOpening(true);
     setMoving(true);
     setFailure(null);
+    setUnprotected(false);
     try {
       const activity = await core.call<Activity>("move_coin_to_licash", { coin: coin.coin, hub: hub?.url ?? null });
       if (!left.current) props.moved(activity);
     } catch (e) {
-      if (!left.current) setFailure(explain(failureOf(e)));
+      if (!left.current) {
+        const f = failureOf(e);
+        setUnprotected(f.kind === "unprotected");
+        setFailure(explain(f));
+      }
     } finally {
       if (!left.current) setMoving(false);
     }
@@ -167,7 +184,13 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
             })}
           </div>
         ) : null}
+        {way === "add" && fee !== null ? (
+          <div data-testid="move-coin-fee">
+            <Say text={`Fee ${sat(fee)}`} />
+          </div>
+        ) : null}
         {failure ? <Problem title="Couldn't move it" failure={failure} /> : null}
+        {unprotected && canOpen ? <Button label="Open a contract with it" kind="quiet" onClick={() => setOpening(true)} testid="move-open-instead" /> : null}
         {moving ? <Waited stage={MOVE_SETTING_UP} leave /> : null}
         <Actions>
           <Button label={way === "open" ? "Continue" : moveCoinLabel(coin)} onClick={move} disabled={!hub || moving} testid="move-in-anyway" />
