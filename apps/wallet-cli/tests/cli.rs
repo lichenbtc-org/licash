@@ -1003,14 +1003,14 @@ fn swap_providers_announced_on_nostr_are_discovered_where_they_answer() {
     let mut max: Vec<u64> = hubs.iter().map(|h| h["max"].as_u64().unwrap()).collect();
     max.sort();
     assert_eq!(max, [0, 150]);
-    // Its lock at either hub, of a window of 20, expires 35 blocks before
+    // Its lock at either hub, of a window of 20, expires 37 blocks before
     // the client's: the hub's depth of 1 and reaction of 2, 4 after them to
-    // confirm a refund request, 20, 1 to read the preimage, its margin of 6
-    // and 1.
+    // confirm a refund request, 2 of grace to refund, 20, 1 to read the
+    // preimage, its margin of 6 and 1.
     let margins: Vec<u64> = hubs.iter().map(|h| h["margin"].as_u64().unwrap()).collect();
     assert_eq!(
         (margins, found[0]["margin"].as_u64()),
-        (vec![35, 35], Some(35))
+        (vec![37, 37], Some(37))
     );
     let text = ok(wallet(&nowhere, &args, None));
     assert_eq!(
