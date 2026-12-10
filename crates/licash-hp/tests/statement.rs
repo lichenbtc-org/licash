@@ -1307,13 +1307,18 @@ mod chained {
 
         let id = PI1_ALONE_FROM;
         assert!(two_claims_void(id) && !two_claims_void(id - 1));
-        let (f, spent) = stale_on(id);
-        let witness = signed_request(3, &f.e, f.b).1;
+        let items = RequestKeys::e_items();
+        let (f, spent, witness) = loop {
+            let (f, spent) = stale_on(id);
+            let witness = signed_request(3, &f.e, f.b).1;
+            if witness[..items].iter().any(|i| i == &[15]) {
+                break (f, spent, witness);
+            }
+        };
         // A response of 1: her claim, owed 128 without evidence, 64 with.
         let x = carried_exit(&f.base, &witness, &f.bytes, 1, leaf_published);
         let (mut input, _) = on(&f.base, &x, &[], 9);
         assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
-        let items = RequestKeys::e_items();
         let other = signed_request(3, &[0x55; 32], f.b).1[..items].to_vec();
         input.other_e = Some(other.clone());
         let journal = contract(&f.base).journal();
