@@ -1436,7 +1436,7 @@ mod tests {
         assert!(!costly.contains(&at(0)));
         assert!(costly.contains(&at(1)));
         for c in &coins {
-            let hubs = [("https://other.example".to_owned(), small_reserve.clone())];
+            let hubs = [("https://other.example".to_owned(), small_reserve)];
             let home = best(&hubs, c.value) == Err(NoOffer::Costly);
             assert_eq!(
                 costly.contains(&c.outpoint.to_string()),

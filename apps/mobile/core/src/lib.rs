@@ -928,7 +928,7 @@ pub struct ContractQuote {
     /// asks at most.
     pub exit_blocks: u32,
     /// Those of `coins` a contract at the suggested blocks costs more than
-    /// half of ([`holder::fees::costly`]), as Home weighs it
+    /// half of (`holder::fees::costly`), as Home weighs it
     /// ([`NoOffer::Costly`]): none is recommended to open with.
     #[serde(default)]
     #[cfg_attr(feature = "native", uniffi(default = []))]
@@ -940,6 +940,7 @@ pub struct ContractQuote {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ContractOffer {
     Quoted { quote: ContractQuote },
     NotOffered { why: NoOffer },
