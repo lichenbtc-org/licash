@@ -293,10 +293,26 @@ export const scenarios: Record<string, Scenario> = {
   "settings-how-licash-works": { state: open, answers: wallet, script: settings("to-tour", "tour-next", "tour-next") },
   "settings-about": { state: open, answers: wallet, script: settings("to-about") },
   "settings-about-advanced": { state: open, answers: wallet, script: advanced("to-about") },
+  // Restore, after Android's: the backup folder, the backup file or the words to choose, then each.
+  "restore": {
+    state: { ...open, open: false, stored: "none", network: null } as HostState,
+    answers: {},
+    script: go("tour-skip", "to-restore"),
+  },
+  "restore-words": {
+    state: { ...open, open: false, stored: "none", network: null } as HostState,
+    answers: {},
+    script: go("tour-skip", "to-restore", "restore-words"),
+  },
   "restore-file": {
     state: { ...open, open: false, stored: "none", network: null } as HostState,
     answers: {},
-    script: go("tour-skip", "to-restore", "to-restore-file"),
+    script: go("tour-skip", "to-restore", "restore-file"),
+  },
+  "restore-files": {
+    state: { ...open, open: false, stored: "none", network: null } as HostState,
+    answers: {},
+    script: go("tour-skip", "to-restore", "restore-folder"),
   },
   "not-saved": {
     state: open,

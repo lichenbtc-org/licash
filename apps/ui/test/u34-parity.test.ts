@@ -131,3 +131,25 @@ describe("the folder chosen in the desktop app", () => {
   });
   test("with no dialog (no app), none is offered", () => expect(canReadFolder(desktop([]))).toBe(false));
 });
+
+describe("one words view and one restore, as Android's (Backup.kt Phrase, Restore)", () => {
+  const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Backup.kt";
+  const defined = async (pattern: RegExp) => {
+    const found: string[] = [];
+    for await (const name of new Bun.Glob("*.tsx").scan("src")) if (pattern.test(await Bun.file(`src/${name}`).text())) found.push(name);
+    return found;
+  };
+  test("each is defined once, in one file", async () => {
+    expect(await defined(/^(export )?function Phrase\(/m)).toEqual(["settings-backup.tsx"]);
+    expect(await defined(/^(export )?function Restore\(/m)).toEqual(["restore.tsx"]);
+    expect(await defined(/RestoreFromFile|function Words\(/)).toEqual([]);
+  });
+  test("the entries and fields of Restore carry Android's tags", async () => {
+    const kotlin = await Bun.file(ANDROID).text();
+    const view = await Bun.file("src/restore.tsx").text();
+    for (const tag of ["restore-folder", "restore-file", "restore-words", "phrase", "restore-birthday", "restore", "find-backup"]) {
+      expect(kotlin).toContain(`"${tag}"`);
+      expect(view).toContain(`testid="${tag}"`);
+    }
+  });
+});

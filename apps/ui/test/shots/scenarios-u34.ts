@@ -35,10 +35,10 @@ const fakeFolder = async (page: Page) => {
 
 export const scenariosU34: Record<string, Scenario> = {
   // Restore: the folder the backups are kept in, chosen, its files found by the wallet's own folder.
-  "restore-folder": from("restore-file", {
+  "restore-folder": from("restore-files", {
     caps: "web-vaults",
     script: async (page) => {
-      await scenarios["restore-file"]!.script!(page);
+      await scenarios["restore-files"]!.script!(page);
       await fakeFolder(page);
       await page.getByTestId("restore-folder-pick").waitFor();
       await page.getByTestId("restore-folder-pick").click();
@@ -47,7 +47,7 @@ export const scenariosU34: Record<string, Scenario> = {
     },
   }),
   // The desktop app: the system's dialog names the folder, the host reads it (the view makes no read of its own).
-  "restore-folder-desktop": from("restore-file", {
+  "restore-folder-desktop": from("restore-files", {
     tauri: true,
     answers: () => ({
       read_backup_folder: [
@@ -56,7 +56,7 @@ export const scenariosU34: Record<string, Scenario> = {
       ],
     }),
     script: async (page) => {
-      await scenarios["restore-file"]!.script!(page);
+      await scenarios["restore-files"]!.script!(page);
       await page.getByTestId("restore-folder-pick").click();
       await page.getByText("2 files chosen").waitFor();
       const asked = await page.evaluate(() => JSON.stringify((window as unknown as { __invoked: unknown[] }).__invoked));
@@ -64,11 +64,11 @@ export const scenariosU34: Record<string, Scenario> = {
     },
   }),
   // A browser that cannot read a folder is not offered one.
-  "restore-no-folder": from("restore-file", {
+  "restore-no-folder": from("restore-files", {
     caps: "web-vaults",
     script: async (page) => {
       await page.evaluate(() => void delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker);
-      await scenarios["restore-file"]!.script!(page);
+      await scenarios["restore-files"]!.script!(page);
       await page.getByTestId("restore-files-pick").waitFor();
       if (await page.getByTestId("restore-folder-pick").count()) throw new Error("a folder is offered where none can be read");
     },

@@ -1,19 +1,16 @@
-// Backup, after Android's Backup.kt: the 24 words behind their warning,
-// the backup file saved as a download, and (here, for the first run's
-// Restore) a wallet brought back from a backup file or from the encrypted
-// files of a backup together with its words.
+// Backup, after Android's Backup.kt: the 24 words behind their warning
+// (`Phrase`, the one view of them), the backup file saved as a download, and
+// the encrypted backup in files.
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
-import { BACKUP_BOTH, WORDS_NOT_VAULT, WRITE_DOWN, parsePhrase, phraseCopy } from "./backup-says";
-import { PasswordFields, validPassword } from "./browser-controls";
-import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
-import { canReadFolder, chooseBackupFolder } from "./folder-read";
+import { BACKUP_BOTH, ONE_COPY, WORDS_NOT_VAULT, WRITE_DOWN, phraseCopy } from "./backup-says";
+import { canShare, saveFile, shareFile } from "./files";
 import { COPY_ADVICE, COPY_WARNING, WORDS_COPIED, copySecret } from "./secret-copy";
-import { Actions, Button, Entry, Group, Notice, Problem, Say, Sheet, TopBar } from "./parts";
-import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
+import { Button, Entry, Group, Notice, Problem, Say, Sheet } from "./parts";
+import type { Contract, PreparedBackup, StateBundle } from "./types";
 
 /** A moment, in the person's own language and zone. */
 export const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
@@ -49,7 +46,8 @@ export function Backup() {
   );
 }
 
-export function Phrase(props: { close: () => void }) {
+/** The 24 words behind a warning; `close` is told whether they were shown. */
+export function Phrase(props: { close: (shown: boolean) => void }) {
   const core = useCore();
   const [words, setWords] = useState<string[] | null>(null);
   const [birthday, setBirthday] = useState<number | null>(null);
@@ -58,7 +56,7 @@ export function Phrase(props: { close: () => void }) {
   const [copying, setCopying] = useState(false);
   const { failure, run } = useAction();
   return (
-    <Sheet title={words && copying ? "Copy the words?" : "Recovery words"} close={props.close}>
+    <Sheet title={words && copying ? "Copy the words?" : "Recovery words"} close={() => props.close(words !== null)}>
       {words && copying ? (
         <>
           <Notice text={COPY_WARNING} testid="copy-warning" />
@@ -92,7 +90,7 @@ export function Phrase(props: { close: () => void }) {
             </>
           ) : null}
           {copied ? <Say text={WORDS_COPIED} /> : null}
-          <Button label="Done" onClick={props.close} testid="words-done" />
+          <Button label="Done" onClick={() => props.close(true)} testid="words-done" />
           <Button label={copied ? "Copied" : "Copy words"} kind="quiet" disabled={copied} onClick={() => setCopying(true)} testid="copy-words" />
         </>
       ) : (
@@ -131,7 +129,7 @@ function BackupFile(props: { close: () => void }) {
       ) : (
         <>
           <Say text="Everything this wallet holds, as of now. It is not encrypted: keep it private." />
-          <Say text="Use it on one phone only: a wallet live on two phones can lose money." />
+          <Say text={ONE_COPY} />
           {failure ? <Problem title="Couldn't save the file" failure={failure} /> : null}
           <Button
             label="Save file"
@@ -196,136 +194,5 @@ function EncryptedBackup(props: { close: () => void }) {
         </>
       )}
     </Sheet>
-  );
-}
-
-/**
- * The first run's Restore, from a file: a backup file (everything, as saved)
- * or the encrypted files of a backup with the words that open them.
- */
-export function RestoreFromFile(props: {
-  back: () => void;
-  making: () => Record<string, unknown>;
-  onStarted: () => void;
-  onRestored: () => void;
-  onFailed: () => void;
-}) {
-  const core = useCore();
-  const [files, setFiles] = useState<Staged[]>([]);
-  // Whether the files came from the backup folder, as Android says of its words (Backup.kt "in the folder").
-  const [folderRead, setFolderRead] = useState(false);
-  const [words, setWords] = useState("");
-  const [found, setFound] = useState<BackupFound | null>(null);
-  // A browser wallet is unlocked by a password of its own, set as it is restored.
-  const [password, setPassword] = useState("");
-  const [repeated, setRepeated] = useState("");
-  const picking = useAction();
-  const restoring = useAction();
-  // The birthday line copying the words adds is not a word (it has no field here: the files hold it).
-  const phrase = parsePhrase(words).words;
-  const count = phrase.split(/\s+/).filter(Boolean).length;
-  const network = props.making().network as Network;
-  const chainAndTor = () => {
-    const { chain, tor } = props.making();
-    return { ...(chain ? { chain } : {}), ...(tor ? { tor } : {}) };
-  };
-  const started = async (restore: () => Promise<unknown>) => {
-    props.onStarted();
-    if ((await restoring.run(restore)) === undefined) props.onFailed();
-    else props.onRestored();
-  };
-  return (
-    <main class="page" data-testid="restore-file">
-      <TopBar title="Restore from a backup" back={props.back} />
-      {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
-      {core.caps.stateBundle ? <Group title="Backup file">
-        <div class="stack">
-          <p class="hint">Everything, as saved.</p>
-          {core.caps.lock && !validPassword(password, repeated) ? (
-            <p class="hint" data-testid="restore-file-password-first">Choose a password for this browser first.</p>
-          ) : (
-            <PickFile
-              label="Choose the backup file"
-              testid="restore-file-pick"
-              chosen={async ([file]) => {
-                await started(async () => {
-                  const most = await core.call<number>("state_bundle_most").catch(() => undefined);
-                  const bundle = await readFile(file!, most);
-                  return core.call("from_state_bundle", { bundle: bundle.base64, ...(core.caps.lock ? { password } : {}), ...chainAndTor() });
-                });
-              }}
-            />
-          )}
-        </div>
-      </Group> : null}
-      <Group title="Encrypted backup files">
-        <div class="stack">
-          <p class="hint">{folderRead ? "Your 24 words open the backups in the folder." : "Your 24 words open the backup files."}</p>
-          {canReadFolder(core) ? (
-            <>
-            <p class="hint">Everything, as last backed up.</p>
-            <Button
-              label="Choose the backup folder"
-              kind="quiet"
-              testid="restore-folder-pick"
-              onClick={async () => {
-                setFound(null);
-                const read = await picking.run(async () => {
-                  const most = await core.call<number>("backup_file_most").catch(() => 64 * 1024 * 1024);
-                  const staged = await chooseBackupFolder(core, most);
-                  if (!staged) return null;
-                  if (!staged.length) throw { kind: "failed", message: "No backup files are in that folder." };
-                  return staged;
-                });
-                if (read) (setFiles(read), setFolderRead(true));
-              }}
-            />
-            </>
-          ) : null}
-          <PickFile
-            label={files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} chosen` : "Choose the files"}
-            testid="restore-files-pick"
-            multiple
-            chosen={async (picked) => {
-              setFound(null);
-              const most = await core.call<number>("backup_file_most").catch(() => undefined);
-              const read = await picking.run(() => Promise.all(picked.map((file) => readFile(file, most))));
-              if (read) (setFiles(read), setFolderRead(false));
-            }}
-          />
-          <textarea rows={4} value={words} onInput={(e) => (setWords(e.currentTarget.value), setFound(null))} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="restore-files-words" />
-          {picking.failure ? <Problem title="Couldn't read the files" failure={picking.failure} /> : null}
-          {found ? (
-            <>
-              <Say text={`Your backup of ${when(found.made_at)}: everything as it was then.`} />
-              {found.newer_unusable ? <Say text="A newer one is in these files but cannot be used yet: wait for the sync to finish, or restore this older one." /> : null}
-              {found.writers > 1 ? <Say text={`Backups of ${found.writers} wallets are in these files: this is the newest, so use it on one device only.`} /> : null}
-            </>
-          ) : null}
-          {restoring.failure ? <Problem title="Couldn't restore" failure={restoring.failure} /> : null}
-          <Actions>
-            {found ? (
-              <Button
-                label="Restore"
-                disabled={core.caps.lock && !validPassword(password, repeated)}
-                onClick={() => started(() => core.call("from_backup", { phrase, network, files, generation: found.generation, ...(core.caps.lock ? { password } : {}), ...chainAndTor() }))}
-                testid="restore-files-go"
-              />
-            ) : (
-              <Button
-                label="Find backup"
-                disabled={!files.length || count !== 24}
-                onClick={async () => {
-                  const answer = await restoring.run(() => core.call<BackupFound | null>("find_backup", { phrase, network, files }));
-                  if (answer === null) restoring.run(() => Promise.reject({ kind: "failed", message: "No backup of these words there, on this network." }));
-                  else if (answer) setFound(answer);
-                }}
-                testid="restore-files-find"
-              />
-            )}
-          </Actions>
-        </div>
-      </Group>
-    </main>
   );
 }

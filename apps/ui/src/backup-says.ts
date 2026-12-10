@@ -15,6 +15,9 @@ export const BACKUP_SYNC = (folder: boolean, where: string): string =>
 export const BACKUP_BOTH = (folder: boolean): string =>
   `To restore you need this ${folder ? "folder" : "file"} and your 24 words.`;
 
+/** Said where a file holding everything is made or restored (Backup.kt `ONE_COPY`). */
+export const ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money.";
+
 /** Whether `typed` is a wallet birthday: a block number above 0 (Backup.kt `badBirthday`). */
 export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.trim());
 

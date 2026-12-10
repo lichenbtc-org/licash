@@ -47,8 +47,14 @@ export const scenariosU28: Record<string, Scenario> = {
     caps: "web",
     script: async (page) => {
       await makeWebWallet(page);
-      await page.getByTestId("wrote-them").waitFor();
+      await page.getByTestId("words-first").waitFor();
       if (await page.getByTestId("setup-backup").count()) throw new Error("the backup page is shown where nothing is kept");
+      if (!(await page.getByTestId("words-continue").isDisabled())) throw new Error("the words are passed before they are shown");
+      await page.getByTestId("setup-words").click();
+      await page.getByTestId("show-words").click();
+      await page.getByTestId("words").waitFor();
+      await page.getByTestId("words-done").click();
+      if (await page.getByTestId("words-continue").isDisabled()) throw new Error("the words are shown and still required");
     },
   }),
   // The web's wallet kept in the browser, where it can write to a folder (Chromium's): the page, the words and the backup to choose.

@@ -75,7 +75,7 @@ describe("the web wallet's payment details", () => {
       expect(host).toContain(`"${call}"`);
     }
     // The view asks the web for the password it seals the seed under, before it reads a file.
-    const page = await Bun.file("src/settings-backup.tsx").text();
+    const page = await Bun.file("src/restore.tsx").text();
     expect(page).toContain("core.caps.stateBundle");
     expect(page).toContain("core.caps.lock ? { password }");
     expect(page).toContain("restore-file-password-first");

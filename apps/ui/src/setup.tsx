@@ -8,9 +8,11 @@ import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
-import { BACKUP_BOTH, BACKUP_SYNC, birthdayHint, birthdayOk, parsePhrase } from "./backup-says";
+import { BACKUP_BOTH, BACKUP_SYNC } from "./backup-says";
 import { Cheer } from "./cheer";
-import { Phrase, RestoreFromFile } from "./settings-backup";
+import { NetworkChoices } from "./network-choices";
+import { Restore } from "./restore";
+import { Phrase } from "./settings-backup";
 import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
 import { HUB_MEANS, aboutHub } from "./settings-hubs";
 import { Tour } from "./tour";
@@ -74,33 +76,6 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
   );
 }
 
-/** The test networks, in Android's order (Onboarding.kt `TEST_NETWORK_CHIPS`). Mainnet is no chip, and is not called Bitcoin here: a wallet is made on a test network only (the host and the web page both refuse mainnet), which "Use mainnet" says too. */
-const NETWORKS: { network: Network; label: string }[] = [
-  { network: "signet", label: "Signet" },
-  { network: "mutinynet", label: "Mutinynet" },
-  { network: "regtest", label: "Regtest" },
-];
-
-/** What a test network is, said beside them (Onboarding.kt `TEST_NETWORKS`). */
-const TEST_NETWORKS = "Test networks use coins of no value: Mutinynet's are free from its faucet. A wallet keeps the network it is made on.";
-
-/** The test networks as chips, as Android's, the one chosen filled. */
-function NetworkChoices({ network, select }: { network: Network; select: (network: Network) => void }) {
-  return (
-    <>
-      <div class="net-chips" role="radiogroup" aria-label="Network">
-        {NETWORKS.map((n) => (
-          <label key={n.network} class={`net-chip${n.network === network ? " on" : ""}`}>
-            <input type="radio" name="network" checked={n.network === network} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
-            <span>{n.label}</span>
-          </label>
-        ))}
-      </div>
-      <p class="net-says">{TEST_NETWORKS}</p>
-    </>
-  );
-}
-
 export function Setup(props: { state: HostState; onStarted: () => void; onDone: () => void }) {
   const core = useCore();
   // A wallet open already (a first run left on its words or hub): there.
@@ -139,7 +114,7 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     case "backup":
       return <BackupFirst next={() => setPage("hub")} />;
     case "words":
-      return <Words onDone={() => setPage("hub")} />;
+      return <WordsFirst onDone={() => setPage("hub")} />;
     case "hub":
       return <FirstHub onDone={props.onDone} />;
   }
@@ -186,80 +161,6 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
           ),
         }}
       />
-    </main>
-  );
-}
-
-function Restore(props: {
-  back: () => void;
-} & ({
-  reset: { network: Network | null };
-} | {
-  reset?: never;
-  making: () => Record<string, unknown>;
-  onStarted: () => void;
-  onRestored: () => void;
-  onFailed: () => void;
-})) {
-  const core = useCore();
-  const [words, setWords] = useState("");
-  const [birthday, setBirthday] = useState("");
-  const [network, setNetwork] = useState<Network>("mutinynet");
-  const [password, setPassword] = useState("");
-  const [repeated, setRepeated] = useState("");
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [fromFile, setFromFile] = useState(false);
-  // What was pasted may carry the `birthday BLOCK` line copying the words adds: not a word.
-  const phrase = parsePhrase(words).words;
-  const count = phrase.split(/\s+/).filter(Boolean).length;
-  const badBirthday = birthday !== "" && !birthdayOk(birthday);
-  const restore = async () => {
-    setFailure(null);
-    if (!props.reset) props.onStarted();
-    try {
-      const from = birthday.trim() ? { birthday: Number(birthday.trim()) } : {};
-      await core.call("restore", {
-        ...(props.reset ? { network: props.reset.network ?? network } : props.making()),
-        words: phrase,
-        ...from,
-        ...(core.caps.lock ? { password } : {}),
-      });
-      if (!props.reset) props.onRestored();
-    } catch (e) {
-      if (!props.reset) props.onFailed();
-      setFailure(failureOf(e));
-    }
-  };
-  if (fromFile && !props.reset) {
-    return <RestoreFromFile back={() => setFromFile(false)} making={props.making} onStarted={props.onStarted} onRestored={props.onRestored} onFailed={props.onFailed} />;
-  }
-  return (
-    <main class="page" data-testid="restore">
-      <TopBar title="Restore" back={props.back} />
-      <p class="hint">{props.reset
-        ? "Use this wallet's 24 words to set a new password."
-        : core.kind === "web"
-          ? "The 24 words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only."
-          : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
-      {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
-      <textarea rows={6} value={words} onInput={(e) => {
-        const pasted = parsePhrase(e.currentTarget.value);
-        if (pasted.birthday === null) return setWords(e.currentTarget.value);
-        setBirthday(pasted.birthday);
-        setWords(pasted.words);
-      }} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="words-input" />
-      {core.caps.onchain ? <More label="Advanced">
-        <Field label="Wallet birthday (optional)" hint={birthdayHint(core.kind, badBirthday)} error={badBirthday}>
-          <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value.replace(/\D/g, ""))} placeholder={core.kind === "web" ? "now" : "its first"} aria-invalid={badBirthday} data-testid="restore-from" />
-        </Field>
-      </More> : null}
-      {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
-      {failure ? <Problem title="Couldn't restore" failure={failure} /> : null}
-      <Actions>
-        <Button label={props.reset ? "Set a new password" : "Restore"} onClick={restore}
-          disabled={count !== 24 || badBirthday || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
-        {core.caps.backupFiles && !props.reset ? <Button label="Restore from a backup file" kind="quiet" onClick={() => setFromFile(true)} testid="to-restore-file" /> : null}
-      </Actions>
     </main>
   );
 }
@@ -314,31 +215,31 @@ function BackupFirst(props: { next: () => void }) {
   );
 }
 
-function Words(props: { onDone: () => void }) {
-  const core = useCore();
-  const [words, setWords] = useState<string[] | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  useEffect(() => {
-    core.call<string>("words").then(
-      (phrase) => setWords(phrase.split(/\s+/)),
-      (e) => setFailure(failureOf(e)),
-    );
-  }, [core]);
+/**
+ * A wallet in a tab's memory, where nothing survives the tab: the words are
+ * shown before anything else, and gone past only once shown.
+ */
+function WordsFirst(props: { onDone: () => void }) {
+  const [sheet, setSheet] = useState(false);
+  const [shown, setShown] = useState(false);
   return (
-    <main class="page" data-testid="words">
+    <main class="page" data-testid="words-first">
       <TopBar title="Your 24 words" />
       <p class="hint">Write them down, in order, and keep them offline. Anyone with them takes the coins onchain.</p>
-      {failure ? <Problem title="Couldn't show the words" failure={failure} /> : null}
       <Group>
-        <ol class="words" data-testid="words-list">
-          {(words ?? []).map((word, i) => (
-            <li key={i}>{word}</li>
-          ))}
-        </ol>
+        <Entry title="Recovery words" sub={shown ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setSheet(true)} testid="setup-words" />
       </Group>
       <Actions>
-        <Button label="I wrote them down" onClick={props.onDone} disabled={!words} testid="wrote-them" />
+        <Button label="Continue" disabled={!shown} onClick={props.onDone} testid="words-continue" />
       </Actions>
+      {sheet ? (
+        <Phrase
+          close={(seen) => {
+            setSheet(false);
+            if (seen) setShown(true);
+          }}
+        />
+      ) : null}
     </main>
   );
 }

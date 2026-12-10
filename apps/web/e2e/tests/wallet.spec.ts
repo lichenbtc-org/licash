@@ -882,14 +882,14 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   await skipTour(a);
   await a.getByTestId("network-regtest").check();
   await a.getByTestId("to-restore").click();
-  await a.getByTestId("to-restore-file").click();
+  await a.getByTestId("restore-folder").click();
   await a.getByTestId("restore-files-pick-input").setInputFiles(file);
-  await a.getByTestId("restore-files-words").fill(words);
-  await a.getByTestId("restore-files-find").click();
-  await expect(a.getByTestId("restore-files-go")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("phrase").fill(words);
+  await a.getByTestId("find-backup").click();
+  await expect(a.getByTestId("restore")).toBeVisible({ timeout: MINUTE });
   await a.getByTestId("password").fill(PASSWORD);
   await a.getByTestId("password-repeat").fill(PASSWORD);
-  await a.getByTestId("restore-files-go").click();
+  await a.getByTestId("restore").click();
   await a.getByTestId("hubs-done").click({ timeout: 2 * MINUTE });
   await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
   await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
@@ -933,7 +933,7 @@ test("14. the wallet is saved as the full backup file, erased, and restored from
   await skipTour(a);
   await a.getByTestId("network-regtest").check();
   await a.getByTestId("to-restore").click();
-  await a.getByTestId("to-restore-file").click();
+  await a.getByTestId("restore-file").click();
   await expect(a.getByTestId("restore-file-password-first")).toBeVisible();
   await a.getByTestId("password").fill(PASSWORD);
   await a.getByTestId("password-repeat").fill(PASSWORD);

@@ -329,15 +329,15 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     contexts.push(made.context);
     return made.page;
   };
-  /** The wallet of a new browser, restored by `pick` on the restore page, reading Bitcoin through the stack's Esplora, on its vaults' page. */
-  const restored = async (page: Page, pick: () => Promise<void>) => {
+  /** The wallet of a new browser, restored by `pick` on the restore page's `entry`, reading Bitcoin through the stack's Esplora, on its vaults' page. */
+  const restored = async (page: Page, entry: "restore-file" | "restore-folder", pick: () => Promise<void>) => {
     await page.goto("/");
     await page.getByTestId("tour-skip").click({ timeout: 15_000 });
     const done = page.getByTestId("tour-done");
     if (await done.isVisible()) await done.click();
     await page.getByTestId("network-regtest").check();
     await page.getByTestId("to-restore").click();
-    await page.getByTestId("to-restore-file").click();
+    await page.getByTestId(entry).click();
     await pick();
     await page.getByTestId("hubs-done").click({ timeout: 2 * MINUTE });
     await expect(page.getByTestId("home")).toBeVisible({ timeout: MINUTE });
@@ -389,7 +389,7 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     // The storage is lost: the full backup file alone restores the vault, protecting.
     await contexts[0]!.close();
     const second = await fresh();
-    await restored(second, async () => {
+    await restored(second, "restore-file", async () => {
       await password(second);
       await second.getByTestId("restore-file-pick-input").setInputFiles(bundleFile);
     });
@@ -398,13 +398,13 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     // Lost again: the encrypted files and the words restore it, and it is closed with the hub.
     await contexts[1]!.close();
     const third = await fresh();
-    await restored(third, async () => {
+    await restored(third, "restore-folder", async () => {
       await third.getByTestId("restore-files-pick-input").setInputFiles(encryptedFile);
-      await third.getByTestId("restore-files-words").fill(words);
-      await third.getByTestId("restore-files-find").click();
-      await expect(third.getByTestId("restore-files-go")).toBeVisible({ timeout: MINUTE });
+      await third.getByTestId("phrase").fill(words);
+      await third.getByTestId("find-backup").click();
+      await expect(third.getByTestId("restore")).toBeVisible({ timeout: MINUTE });
       await password(third);
-      await third.getByTestId("restore-files-go").click();
+      await third.getByTestId("restore").click();
     });
     await expect.poll(async () => (mine(1), await stood(third)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe("Protecting");
     const vault = third.getByTestId("contract");

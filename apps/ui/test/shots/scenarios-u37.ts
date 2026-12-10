@@ -44,18 +44,16 @@ export const scenariosU37: Record<string, Scenario> = {
     },
   }),
   // Restore from the words: the birthday asked in Android's words, a block number or nothing (Backup.kt).
-  "restore-birthday-bad": from("restore-file", {
+  "restore-birthday-bad": from("restore-words", {
     script: async (page) => {
-      await page.getByTestId("tour-skip").first().click();
-      await page.getByTestId("to-restore").first().click();
-      await page.locator("summary", { hasText: /^Advanced$/ }).click();
+      await scenarios["restore-words"]!.script!(page);
       await page.getByText("The block written with the words. Empty: looks through all of Bitcoin.").waitFor();
-      await page.getByTestId("words-input").fill(Array.from({ length: 24 }, () => "abandon").join(" "));
-      await page.getByTestId("restore-from").fill("12x0");
-      if ((await page.getByTestId("restore-from").inputValue()) !== "120") throw new Error("a birthday takes digits only");
-      await page.getByTestId("restore-from").fill("0");
+      await page.getByTestId("phrase").fill(Array.from({ length: 24 }, () => "abandon").join(" "));
+      await page.getByTestId("restore-birthday").fill("12x0");
+      if ((await page.getByTestId("restore-birthday").inputValue()) !== "120") throw new Error("a birthday takes digits only");
+      await page.getByTestId("restore-birthday").fill("0");
       await page.getByText("A block number").waitFor();
-      if (!(await page.getByTestId("restore-button").isDisabled())) throw new Error("Restore is on with a birthday of 0");
+      if (!(await page.getByTestId("restore").isDisabled())) throw new Error("Restore is on with a birthday of 0");
     },
   }),
   // A swap's technical lines say when its lock expires and that the notes come back (Details.kt, Details.Swap).
