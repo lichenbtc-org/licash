@@ -173,6 +173,8 @@ pub struct Bridge<T> {
     keys: Keys,
     /// The payments being made or followed now, by hash.
     paying: Mutex<HashSet<[u8; 32]>>,
+    /// The zap requests (by event id) whose invoices are being made now.
+    zapping: Mutex<HashSet<[u8; 32]>>,
     /// Held while its notes change hands other than by payments (unlinked)
     /// or are exported: never both at once.
     notes: tokio::sync::Mutex<()>,
@@ -267,7 +269,8 @@ struct Receiving {
     via: String,
 }
 
-/// A payment being made or followed, for as long as it is held.
+/// A payment being made or followed, or a zap request being answered, for
+/// as long as it is held.
 struct Turn<'a> {
     paying: &'a Mutex<HashSet<[u8; 32]>>,
     hash: [u8; 32],
@@ -378,6 +381,7 @@ impl<T: Transport> Bridge<T> {
             audiences,
             keys: Keys::new(secret),
             paying: Mutex::new(HashSet::new()),
+            zapping: Mutex::new(HashSet::new()),
             notes: tokio::sync::Mutex::new(()),
             offer: Mutex::new(None),
             invoicing: Mutex::new(HashMap::new()),
@@ -1017,6 +1021,21 @@ impl<T: Transport> Bridge<T> {
         Ok(Turn {
             paying: &self.paying,
             hash,
+        })
+    }
+
+    /// The turn to answer the zap request of `id`, or `Quota` if it is
+    /// being answered now.
+    fn zap_turn(&self, id: [u8; 32]) -> Result<Turn<'_>, Error> {
+        let mut zapping = self.zapping.lock().unwrap_or_else(PoisonError::into_inner);
+        if !zapping.insert(id) {
+            return Err(Error::Quota(
+                "this zap request is being answered: later".into(),
+            ));
+        }
+        Ok(Turn {
+            paying: &self.zapping,
+            hash: id,
         })
     }
 

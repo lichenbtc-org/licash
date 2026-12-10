@@ -2118,6 +2118,79 @@ async fn invoices_of_an_address_asked_at_once_are_admitted_within_the_most_unpai
     );
 }
 
+/// A zap request asked at once makes one invoice: the others are refused
+/// to ask later, and asked again, it is that invoice.
+#[tokio::test]
+async fn a_zap_request_asked_at_once_makes_one_invoice() {
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
+    let net = Net::with(Config {
+        public_urls: vec!["https://pay.test/".into()],
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    let gate = Arc::new((std::sync::Mutex::new(0), tokio::sync::Notify::new()));
+    let reaches = reaching(&net.app, &net.provider);
+    let wallet = Wallet::open(&path, Gated(reaches, gate.clone())).unwrap();
+    let gated = Bridge::open(wallet, net.bridge.config().clone()).unwrap();
+    gated.round().await.unwrap();
+    let (zapper, recipient) = (Keys::generate(), Keys::generate());
+    let now = licash_store::now() as u64;
+    let request = |content: &str| {
+        EventBuilder::new(Kind::ZapRequest, content)
+            .tags([
+                Tag::public_key(recipient.public_key()),
+                Tag::custom("relays", ["wss://zaps.test"]),
+            ])
+            .custom_created_at(Timestamp::from_secs(now))
+            .finalize(&zapper)
+            .unwrap()
+            .as_json()
+    };
+    let invoices = || -> i64 {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM bridge_invoices", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = invoices();
+
+    // A request alone: the provider requests it takes.
+    let solo = request("solo");
+    *gate.0.lock().unwrap() = 0;
+    gated
+        .pay_address("alice", 5_000, Some(&solo), None)
+        .await
+        .unwrap();
+    let needed = *gate.0.lock().unwrap();
+
+    // The same request, four at once: one of them is made, as if alone.
+    let zap = request("together");
+    *gate.0.lock().unwrap() = 0;
+    let results = futures_util::future::join_all(
+        (0..4).map(|_| gated.pay_address("alice", 5_000, Some(&zap), None)),
+    )
+    .await;
+    let made: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+    let later = results
+        .iter()
+        .filter(|r| matches!(r, Err(Error::Quota(m)) if m.ends_with("later")))
+        .count();
+    assert_eq!((made.len(), later), (1, 3), "{results:?}");
+    assert_eq!(*gate.0.lock().unwrap(), needed);
+    assert_eq!(invoices() - before, 2);
+
+    // Asked again once made, it is the invoice made.
+    let again = gated
+        .pay_address("alice", 5_000, Some(&zap), None)
+        .await
+        .unwrap();
+    assert_eq!(&again, made[0]);
+    assert_eq!(invoices() - before, 2);
+}
+
 /// An account has at most so many invoices pending: more once some are
 /// paid or expire.
 #[tokio::test]

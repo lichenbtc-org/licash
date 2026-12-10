@@ -125,7 +125,8 @@ At its first `--public-url https://domain`, the bridge serves LNURL-pay at
 It accepts NIP-57 zap requests made within the last 10 minutes (and not
 more than a minute ahead of its clock), naming no other address's `lnurl`
 if they name one, and takes each request once: the same one again, for the
-same amount, gets its invoice back while unpaid, and is refused otherwise.
+same amount, gets its invoice back while unpaid, and is refused otherwise;
+asked again while its invoice is being made, it is refused: ask again later.
 It publishes the zap receipt on the
 requested relays once paid: up to 8 of them, and only `wss://` relays at a
 public address or public domain. It drops loopback, private, link-local,

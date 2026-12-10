@@ -343,10 +343,14 @@ impl<T: Transport> Bridge<T> {
             .lightning_base()
             .unwrap_or_default()
             .trim_end_matches('/');
+        // Held until its invoice is made, so that the same request asked
+        // at once makes one invoice, not several of which one is kept.
+        let mut turn = None;
         let zap = match nostr {
             Some(nostr) => {
                 let pay_url = format!("{base}/.well-known/lnurlp/{name}");
                 let event = zap_request(nostr, amount, &pay_url, crate::now())?;
+                turn = Some(self.zap_turn(event.id.to_bytes())?);
                 // Once: its invoice again while unpaid, for the same
                 // amount, as a payer asking twice has it; no other
                 // invoice, or none once paid, expired or of another
@@ -392,7 +396,9 @@ impl<T: Transport> Bridge<T> {
         };
         let receipt = self
             .receive(id, None, true, amount, comment.as_deref(), Some(hash), zap)
-            .await?;
+            .await;
+        drop(turn);
+        let receipt = receipt?;
         Ok(answer(base, &name, &receipt.invoice, &receipt.hash))
     }
 
