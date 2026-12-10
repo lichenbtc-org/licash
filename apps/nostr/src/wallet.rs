@@ -1417,15 +1417,58 @@ pub async fn payout_providers_with<T: Transport>(
     announced: &Announcements,
     relays: &[String],
     route: &Route,
+    pair: (&str, &str),
+    amount: u64,
+    limits: (Msat, FeeRate),
+) -> anyhow::Result<Vec<PayoutProvider>> {
+    let found = payout_providers_refused(wallet, announced, relays, route, pair, amount, limits);
+    Ok(found.await?.0)
+}
+
+/// [`payout_providers_with`], and with them why providers asked paid
+/// nothing out, as far as it is said of the payout asked for: each
+/// [`Error::OutsideRange`] and [`Error::ContractEndsSoon`] that
+/// refused it, to tell the amount outside what is paid out, or the
+/// contract that ends too soon, where none is found.
+pub async fn payout_providers_refused<T: Transport>(
+    wallet: &Wallet<T>,
+    announced: &Announcements,
+    relays: &[String],
+    route: &Route,
     (from, to): (&str, &str),
     amount: u64,
     (max_fee, rate): (Msat, FeeRate),
-) -> anyhow::Result<Vec<PayoutProvider>> {
+) -> anyhow::Result<(Vec<PayoutProvider>, Vec<Error>)> {
     let network = wallet.network().name();
     let used = wallet.proven_providers()?;
-    let ask = |url: String| async move {
-        let quote = wallet.payout_quote(&url, from, to, amount, max_fee, rate);
-        quote.await
+    let refused = std::sync::Mutex::new(Vec::new());
+    let ask = |url: String| {
+        let refused = &refused;
+        async move {
+            let quote = wallet.payout_quote(&url, from, to, amount, max_fee, rate);
+            let quote = quote.await;
+            let said = match &quote {
+                Err(Error::OutsideRange {
+                    provider,
+                    least,
+                    most,
+                    asked,
+                }) => Some(Error::OutsideRange {
+                    provider: provider.clone(),
+                    least: *least,
+                    most: *most,
+                    asked: *asked,
+                }),
+                Err(Error::ContractEndsSoon { hub }) => {
+                    Some(Error::ContractEndsSoon { hub: hub.clone() })
+                }
+                _ => None,
+            };
+            if let Some(said) = said {
+                refused.lock().unwrap_or_else(|e| e.into_inner()).push(said);
+            }
+            quote
+        }
     };
     let on = (relays, route, network);
     let answering = announced.answering(on, &used, ask, |q: &PayoutQuote| q.info.nostr.as_deref());
@@ -1441,13 +1484,15 @@ pub async fn payout_providers_with<T: Transport>(
         .collect();
     let offer = |p: &PayoutProvider| ProviderOffer::payout(&p.url, &p.quote);
     let amount = Msat::from_sat(amount).unwrap_or(Msat::MAX);
-    Ok(wallet.rank_providers(
+    let ranked = wallet.rank_providers(
         ProviderKind::Payout,
         hub_scope(from),
         amount,
         providers,
         offer,
-    )?)
+    )?;
+    let refused = refused.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok((ranked, refused))
 }
 
 /// A swap provider announced on Nostr that pays Lightning invoices from

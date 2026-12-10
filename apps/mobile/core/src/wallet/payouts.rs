@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use licash_nostr::wallet::{hub_relays, payout_providers_with};
+use licash_nostr::wallet::{hub_relays, payout_providers_refused};
 use licash_wallet::PayoutState;
 
 use super::Wallet;
@@ -29,9 +29,9 @@ impl Wallet {
         hub: Option<String>,
     ) -> Result<PayoutQuote, LicashError> {
         let _timed = crate::log::timed("payout_quote");
-        let (asked, found) = self.payout_found(&address, amount, hub)?;
+        let (asked, found, refused) = self.payout_found(&address, amount, hub)?;
         let Some(best) = found.into_iter().next() else {
-            return Err(payouts::no_provider(asked.first));
+            return Err(payouts::no_provider_because(asked.first, &refused));
         };
         self.payout_offer(&asked, best)
     }
@@ -63,7 +63,7 @@ impl Wallet {
         hub: Option<String>,
     ) -> Result<Vec<PayoutQuote>, LicashError> {
         let _timed = crate::log::timed("payout_offers");
-        let (asked, found) = self.payout_found(&address, amount, hub)?;
+        let (asked, found, refused) = self.payout_found(&address, amount, hub)?;
         let mut offers = Vec::new();
         for provider in found {
             let url = provider.url.clone();
@@ -73,7 +73,7 @@ impl Wallet {
             }
         }
         match offers.is_empty() {
-            true => Err(payouts::no_provider(asked.first)),
+            true => Err(payouts::no_provider_because(asked.first, &refused)),
             false => Ok(offers),
         }
     }
@@ -147,14 +147,21 @@ impl Wallet {
         ))
     }
 
-    /// The payout asked for, and the providers announced that quote it,
-    /// the one to prefer first.
+    /// The payout asked for, the providers announced that quote it, the one
+    /// to prefer first, and what the others said refusing it.
     fn payout_found(
         &self,
         address: &str,
         amount: Option<u64>,
         hub: Option<String>,
-    ) -> Result<(Asked, Vec<licash_nostr::wallet::PayoutProvider>), LicashError> {
+    ) -> Result<
+        (
+            Asked,
+            Vec<licash_nostr::wallet::PayoutProvider>,
+            Vec<licash_wallet::Error>,
+        ),
+        LicashError,
+    > {
         let asked = payouts::asked(&self.wallet, address, amount, hub)?;
         let relays = hub_relays(&self.wallet)?;
         if relays.is_empty() {
@@ -163,7 +170,7 @@ impl Wallet {
             ));
         }
         let limits = (max_fee(asked.first), claim_rate());
-        let found = payout_providers_with(
+        let found = payout_providers_refused(
             &self.wallet,
             &self.announced,
             &relays,
@@ -172,10 +179,10 @@ impl Wallet {
             asked.first,
             limits,
         );
-        let found = self
+        let (found, refused) = self
             .operation(found)
             .map_err(|e| LicashError::from_any(e, |reason| LicashError::Unavailable { reason }))?;
-        Ok((asked, found))
+        Ok((asked, found, refused))
     }
 
     /// The quote of paying out as `asked` through `provider`: all the notes

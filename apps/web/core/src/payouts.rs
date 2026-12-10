@@ -16,13 +16,14 @@ use crate::{
 
 /// The providers' quotes of paying out as `asked`, in the order the market
 /// ranks them ([`licash_wallet::Wallet::rank_offers`]): each that pays it
-/// out, as it answers now.
+/// out, as it answers now, and what those that refused it said of it.
 async fn found<T: Transport>(
     wallet: &Wallet<T>,
     providers: &[String],
     asked: &Asked,
-) -> Result<Vec<licash_wallet::PayoutQuote>, Failure> {
+) -> Result<(Vec<licash_wallet::PayoutQuote>, Vec<licash_wallet::Error>), Failure> {
     let mut found = Vec::new();
+    let mut refused = Vec::new();
     for provider in providers {
         let quote = wallet.payout_quote(
             provider,
@@ -33,13 +34,15 @@ async fn found<T: Transport>(
             claim_rate(),
         );
         // One that does not pay it out, or does not answer, is left out.
-        if let Ok(quote) = quote.await {
-            found.push(quote);
+        match quote.await {
+            Ok(quote) => found.push(quote),
+            Err(e) => refused.push(e),
         }
     }
     let amount = licash_wallet::Msat::from_sat(asked.first).unwrap_or(licash_wallet::Msat::MAX);
     let offer = |q: &licash_wallet::PayoutQuote| ProviderOffer::payout(&q.provider, q);
-    Ok(wallet.rank_providers(ProviderKind::Payout, &asked.hub, amount, found, offer)?)
+    let ranked = wallet.rank_providers(ProviderKind::Payout, &asked.hub, amount, found, offer)?;
+    Ok((ranked, refused))
 }
 
 /// What paying `amount` (all the notes there pay, if none) to `address`
@@ -55,7 +58,8 @@ pub async fn offers<T: Transport>(
 ) -> Result<Vec<PayoutQuote>, Failure> {
     let asked = shared::asked(wallet, address, amount, hub)?;
     let mut offers = Vec::new();
-    for quote in found(wallet, providers, &asked).await? {
+    let (found, refused) = found(wallet, providers, &asked).await?;
+    for quote in found {
         let provider = (quote.provider.clone(), None);
         // One that cannot be fitted is left out.
         if let Ok(offer) = shared::offer(wallet, &asked, provider, quote).await {
@@ -63,8 +67,7 @@ pub async fn offers<T: Transport>(
         }
     }
     if offers.is_empty() {
-        // The message the page knows: it says the range paid out instead.
-        return Err(shared::no_provider(asked.first).into());
+        return Err(shared::no_provider_because(asked.first, &refused).into());
     }
     Ok(offers)
 }

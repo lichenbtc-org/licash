@@ -72,6 +72,10 @@ pub enum Failure {
         asked_msat: u64,
         reason: String,
     },
+    #[error("no swap provider pays out less than {least} sat or more than {most} sat now")]
+    OutsideRange { least: u64, most: u64 },
+    #[error("a contract at hub {hub} ends too soon for this: renew it first")]
+    ContractEndsSoon { hub: String },
     #[error("{reason}")]
     Failed { reason: String },
     /// A vault not opened: the browser has not promised to keep the data it
@@ -148,6 +152,8 @@ impl From<LicashError> for Failure {
             },
             LicashError::NoteUnkept { hub } => Self::NoteUnkept { hub },
             LicashError::BearerClaimed => Self::BearerClaimed,
+            LicashError::OutsideRange { least, most } => Self::OutsideRange { least, most },
+            LicashError::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             LicashError::Failed { .. } => Self::Failed { reason },
             // The web wallet has no Tor: nothing it does is meant to need it.
             LicashError::NeedsTor => Self::Invalid { reason },
@@ -176,6 +182,8 @@ impl From<licash_wallet::Error> for Failure {
             E::FeesRaised { hub } => Self::FeesRaised { hub },
             E::NoteUnkept { hub } => Self::NoteUnkept { hub },
             E::BearerClaimed => Self::BearerClaimed,
+            E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
+            E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {

@@ -177,6 +177,14 @@ pub enum LicashError {
         asked_msat: u64,
         reason: String,
     },
+    /// No swap provider pays the amount out on Bitcoin: they pay out `least`
+    /// to `most` sat now. Nothing was paid.
+    #[error("no swap provider pays out less than {least} sat or more than {most} sat now")]
+    OutsideRange { least: u64, most: u64 },
+    /// The wallet's contracts at the hub at `hub` end too soon for a lock
+    /// a payout on Bitcoin needs: renew them first. Nothing was paid.
+    #[error("a contract at hub {hub} ends too soon for this: renew it first")]
+    ContractEndsSoon { hub: String },
     /// The wallet's own storage failed.
     #[error("{reason}")]
     Failed { reason: String },
@@ -206,6 +214,8 @@ impl From<licash_wallet::Error> for LicashError {
             E::FeesRaised { hub } => Self::FeesRaised { hub },
             E::NoteUnkept { hub } => Self::NoteUnkept { hub },
             E::BearerClaimed => Self::BearerClaimed,
+            E::OutsideRange { least, most, .. } => Self::OutsideRange { least, most },
+            E::ContractEndsSoon { hub } => Self::ContractEndsSoon { hub },
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {

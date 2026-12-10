@@ -88,6 +88,29 @@ pub fn no_provider(amount: u64) -> LicashError {
     ))
 }
 
+/// Why no swap provider found pays `amount` sat out, as far as the
+/// providers said so, `refused` by each: a contract that ends too soon for
+/// any lock, else the amount outside the range they pay out, the widest of
+/// theirs; else as [`no_provider`].
+pub fn no_provider_because(amount: u64, refused: &[licash_wallet::Error]) -> LicashError {
+    use licash_wallet::Error as E;
+    if let Some(hub) = refused.iter().find_map(|e| match e {
+        E::ContractEndsSoon { hub } => Some(hub.clone()),
+        _ => None,
+    }) {
+        return LicashError::ContractEndsSoon { hub };
+    }
+    let ranges = refused.iter().filter_map(|e| match e {
+        E::OutsideRange { least, most, .. } => Some((*least, *most)),
+        _ => None,
+    });
+    let range = ranges.reduce(|(least, most), (l, m)| (least.min(l), most.max(m)));
+    match range {
+        Some((least, most)) => LicashError::OutsideRange { least, most },
+        None => no_provider(amount),
+    }
+}
+
 /// `hub`, else the hub trusted holding the most.
 pub fn hub_of<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
@@ -389,5 +412,35 @@ mod tests {
         assert_eq!(range(0), None);
         // No provider pays out from there.
         assert_eq!(span(&[], 30_000_000), None);
+    }
+
+    #[test]
+    fn providers_refusing_say_why_no_one_pays_out() {
+        use licash_wallet::Error as E;
+        let outside = |least, most| E::OutsideRange {
+            provider: "p".into(),
+            least,
+            most,
+            asked: 5_000,
+        };
+        let ends = || E::ContractEndsSoon { hub: "h".into() };
+        let said = |refused: &[E]| no_provider_because(5_000, refused);
+        // The widest range of those that refused for it.
+        match said(&[outside(38_400, 1_000_000), outside(32_300, 900_000)]) {
+            LicashError::OutsideRange { least, most } => {
+                assert_eq!((least, most), (32_300, 1_000_000))
+            }
+            other => panic!("{other:?}"),
+        }
+        // A contract ending too soon is the one to renew, whatever the range.
+        assert!(matches!(
+            said(&[outside(38_400, 1_000_000), ends()]),
+            LicashError::ContractEndsSoon { hub } if hub == "h"
+        ));
+        // Nothing said: as before.
+        let none = said(&[E::Invalid("down".into())]);
+        assert!(
+            matches!(none, LicashError::Invalid { reason } if reason.contains("no swap provider"))
+        );
     }
 }
