@@ -30,6 +30,14 @@ repos:
         language: pygrep
         entry: '^\s*(-\s+)?uses:\s*(?!\./)[^\s@]+@(?![0-9a-f]{40}(\s|$))'
         files: ^\.github/.*\.ya?ml$
+      # Each base image at a digest, its tag kept to read: a tag can be
+      # moved to other contents, which the next build would then publish.
+      # scripts/update-dependencies.sh moves them. Stage names pass.
+      - id: images-pinned
+        name: Docker base images pinned to a digest
+        language: pygrep
+        entry: '(?i)^[ \t]*from[ \t]+(--\S+[ \t]+)*(?!--)(?!\S*@sha256:)\S*[:/]'
+        files: (^|/)Dockerfile[^/]*$
       - id: cargo-fmt
         name: cargo fmt
         entry: scripts/check fmt

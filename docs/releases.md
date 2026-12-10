@@ -18,6 +18,8 @@ Once every job passes on `main`, CI publishes:
   `ghcr.io/lichenbtc-org/licash-<image>` (hub, its standby, its prover,
   wallet, swaps, observatory, bridge). A deployment follows `main`, or names
   a `sha-<commit>` to choose when it moves. No image is tagged `latest`.
+  They build on base images pinned by digest, moved by
+  `scripts/update-dependencies.sh`.
 - the Android app, `licash-main.apk`, and the desktop installers, with their
   `SHA256SUMS` and the app's `version.json`, on the `main-build` prerelease,
   replaced each time.

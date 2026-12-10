@@ -8,7 +8,7 @@
 # with genuine proofs (see docs/hub.md).
 ARG TARGETARCH
 
-FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS build
+FROM --platform=$BUILDPLATFORM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 ARG TARGETPLATFORM
 # The commit built, if told (CI): the hub names the prover image of the
 # same commit for the machines it rents (--rent-image).
@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # each pinned by its digest, and the programs contracts open under
 # (sp1/programs). The prover-worker target below copies /opt/sp1 by its
 # parts: name a new one there too.
-FROM rust:1-trixie AS prover-amd64
+FROM rust:1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS prover-amd64
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler libprotobuf-dev golang-go patch \
     && rm -rf /var/lib/apt/lists/*
@@ -94,13 +94,13 @@ RUN --mount=type=cache,id=licash-sp1-registry,target=/usr/local/cargo/registry,s
 
 # No prover on ARM: SP1's GPU server is x86-64 only, and a proof on the
 # CPU takes more memory (48 GB) than ARM hubs have.
-FROM --platform=$BUILDPLATFORM debian:trixie-slim AS prover-none
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS prover-none
 RUN mkdir -p /opt/sp1
 FROM prover-none AS prover-arm64
 FROM prover-none AS prover-arm
 FROM prover-${TARGETARCH} AS prover
 
-FROM debian:trixie-slim AS runtime
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 # Root certificates, for notifications and Esplora over HTTPS; the C++
 # runtime, for SP1's GPU server; an SSH client, for the machines it rents
 # to prove (--rent-key).
@@ -145,7 +145,7 @@ CMD ["run"]
 # apart from what changes with each build (the prover and the programs),
 # so that a host that pulled an earlier release pulls the small one alone.
 # The parts copied are the prover stage's whole /opt/sp1.
-FROM debian:trixie-slim AS prover-worker
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS prover-worker
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 openssh-server \
     && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
