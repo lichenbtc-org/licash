@@ -1,6 +1,6 @@
 //! An axum router served as an onion service.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use futures_util::{future::Either, FutureExt, StreamExt};
@@ -27,6 +27,10 @@ const RETRY: Duration = Duration::from_secs(60);
 
 /// Bound accepted streams, including clients that never send HTTP headers.
 const MAX_STREAMS: usize = 128;
+/// One circuit's share of them, so one client cannot take every place.
+const MAX_CIRCUIT_STREAMS: usize = 16;
+/// Past this many open streams Arti closes the circuit itself.
+const BACKSTOP_CIRCUIT_STREAMS: u32 = 64;
 const HEADERS: Duration = Duration::from_secs(120);
 
 /// A new, random [`Circuit`]: never the same as one before a restart.
@@ -81,10 +85,9 @@ impl Tor {
                 tracing::warn!("Tor, for the onion service: {e}");
                 tokio::time::sleep(RETRY).await;
             }
-            let mut tasks = tokio::task::JoinSet::new();
+            let mut tasks = Streams::default();
             while let Some(request) = streams.next().await {
-                while tasks.try_join_next().is_some() {}
-                if tasks.len() >= MAX_STREAMS {
+                if !tasks.has_room(request.0) {
                     // No task is spawned for an excess stream. Bound even
                     // rejection so the accept loop cannot hang on a peer.
                     let _ = tokio::time::timeout(
@@ -97,10 +100,10 @@ impl Tor {
                     continue;
                 }
                 let (circuit, request) = request;
-                tasks.spawn(answer(
-                    request,
-                    router.clone().layer(axum::Extension(circuit)),
-                ));
+                tasks.spawn(
+                    circuit,
+                    answer(request, router.clone().layer(axum::Extension(circuit))),
+                );
             }
         });
         Ok(Onion {
@@ -118,7 +121,41 @@ fn config(nickname: &str, pow: bool) -> anyhow::Result<OnionServiceConfig> {
     Ok(OnionServiceConfigBuilder::default()
         .nickname(nickname)
         .enable_pow(pow)
+        // A backstop: Arti tears down a circuit past this many open
+        // streams, well above what `MAX_CIRCUIT_STREAMS` admits.
+        .max_concurrent_streams_per_circuit(BACKSTOP_CIRCUIT_STREAMS)
         .build()?)
+}
+
+/// The live streams of the service, in all and per [`Circuit`].
+#[derive(Default)]
+struct Streams {
+    tasks: tokio::task::JoinSet<()>,
+    /// The circuit of each live task, kept after a panic or abort too.
+    circuits: HashMap<tokio::task::Id, Circuit>,
+}
+
+impl Streams {
+    /// Whether a stream of `circuit` may be admitted: the service and the
+    /// circuit both have a place left. Frees the places of finished streams.
+    fn has_room(&mut self, circuit: Circuit) -> bool {
+        while let Some(done) = self.tasks.try_join_next_with_id() {
+            let id = match done {
+                Ok((id, ())) => id,
+                Err(e) => e.id(),
+            };
+            self.circuits.remove(&id);
+        }
+        self.circuits.len() < MAX_STREAMS
+            && self.circuits.values().filter(|&&c| c == circuit).count() < MAX_CIRCUIT_STREAMS
+    }
+
+    /// Run `stream`, one of `circuit`'s, until it ends. Call after
+    /// [`Self::has_room`].
+    fn spawn(&mut self, circuit: Circuit, stream: impl Future<Output = ()> + Send + 'static) {
+        let id = self.tasks.spawn(stream).id();
+        self.circuits.insert(id, circuit);
+    }
 }
 
 /// The streams of the rendezvous `rend` once accepted, each with its
@@ -194,6 +231,55 @@ mod tests {
     fn an_onion_service_may_ask_for_a_proof_of_work() {
         config("licash-test", true).unwrap();
         config("licash-test", false).unwrap();
+    }
+
+    /// Fill `streams` with `n` never-ending streams of `circuit`.
+    fn fill(streams: &mut Streams, circuit: Circuit, n: usize) {
+        for _ in 0..n {
+            assert!(streams.has_room(circuit));
+            streams.spawn(circuit, std::future::pending());
+        }
+    }
+
+    #[tokio::test]
+    async fn one_circuit_at_its_share_is_refused_while_another_is_admitted() {
+        let (greedy, other) = (Circuit([1; 16]), Circuit([2; 16]));
+        let mut streams = Streams::default();
+        fill(&mut streams, greedy, MAX_CIRCUIT_STREAMS);
+        assert!(!streams.has_room(greedy));
+        assert!(streams.has_room(other));
+    }
+
+    #[tokio::test]
+    async fn a_finished_stream_frees_its_circuits_place() {
+        let a = Circuit([1; 16]);
+        let mut streams = Streams::default();
+        fill(&mut streams, a, MAX_CIRCUIT_STREAMS - 1);
+        streams.spawn(a, async {});
+        assert!(!streams.has_room(a));
+        tokio::task::yield_now().await;
+        assert!(streams.has_room(a));
+        assert_eq!(streams.circuits.len(), MAX_CIRCUIT_STREAMS - 1);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_panics_frees_its_circuits_place() {
+        let a = Circuit([1; 16]);
+        let mut streams = Streams::default();
+        fill(&mut streams, a, MAX_CIRCUIT_STREAMS - 1);
+        streams.spawn(a, async { panic!("a stream failed") });
+        tokio::task::yield_now().await;
+        assert!(streams.has_room(a));
+        assert_eq!(streams.circuits.len(), MAX_CIRCUIT_STREAMS - 1);
+    }
+
+    #[tokio::test]
+    async fn the_service_cap_holds_across_circuits() {
+        let mut streams = Streams::default();
+        for i in 0..MAX_STREAMS / MAX_CIRCUIT_STREAMS {
+            fill(&mut streams, Circuit([i as u8; 16]), MAX_CIRCUIT_STREAMS);
+        }
+        assert!(!streams.has_room(Circuit([0xff; 16])));
     }
 
     #[tokio::test(start_paused = true)]

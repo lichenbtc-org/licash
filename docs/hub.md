@@ -458,8 +458,8 @@ On the clear web the hub (like the bridge, a swap provider and the
 observatory) speaks HTTP/1.1 to at most 1,024 connections at once,
 closing any more as they arrive, and closes a connection whose request
 headers take more than 30 seconds to arrive, or that stays idle that long
-between requests. Its onion service takes at most 128 streams, each given
-120 seconds for its headers.
+between requests. Its onion service takes at most 128 streams (16 per
+circuit), each given 120 seconds for its headers.
 
 The hub serves at most 256 requests at once (`/health` aside); any past
 them receive 503 at once rather than wait
@@ -510,8 +510,8 @@ not one whose answer alone was lost, which the opening's resumption sends
 again only if the hub did not answer it),
 and from a new quote at an opening's start, whose deposit the hub gave up
 with it, at most twice: each asks for another of the 8 deposits a coin may
-ask a hub for. Onion services accept at most 128 streams and allow two minutes
-to receive HTTP headers, without limiting a valid response's duration.
+ask a hub for. Onion services accept at most 128 streams (16 per circuit) and allow two
+minutes to receive HTTP headers, without limiting a valid response's duration.
 
 With `--nostr-relay URL --announce-url URL` (and `--chain`), the hub
 announces itself on Nostr relays for wallets to discover, under a key
