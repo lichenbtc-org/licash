@@ -81,6 +81,11 @@ export function torWord(tor: TorStatus | null): string {
   return tor.blocked ? "Stuck" : `${tor.percent}%`;
 }
 
+/** The Tor switch while Tor is turned: what it is turned to, shown at once, and not to be turned again until it is done. */
+export function torSwitch(tor: boolean, wanted: boolean | null): { on: boolean; busy: boolean } {
+  return { on: wanted ?? tor, busy: wanted !== null };
+}
+
 export function Settings(props: { state: HostState }) {
   const core = useCore();
   const router = useRouter();
@@ -222,6 +227,16 @@ function Network(props: { state: HostState; open: (sub: string) => void }) {
   const [advanced] = useAdvanced();
   const tor = useTorStatus(props.state.tor);
   const { failure, run } = useAction();
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const turning = torSwitch(props.state.tor, wanted);
+  const turn = async (on: boolean) => {
+    setWanted(on);
+    try {
+      await run(() => core.call("settings", { tor: on }));
+    } finally {
+      setWanted(null);
+    }
+  };
   const bitcoin = bitcoinStatus(props.state, advanced, readsBitcoin(core.kind, props.state));
   const trouble = bitcoinTrouble(props.state);
   return (
@@ -229,9 +244,9 @@ function Network(props: { state: HostState; open: (sub: string) => void }) {
       <Group>
         {core.caps.onchain ? <Entry title="Bitcoin" value={bitcoin.word} sub={trouble ?? bitcoin.detail} wrap icon="bitcoin" onClick={() => props.open("bitcoin")} testid="to-bitcoin" /> : null}
         {core.caps.tor ? (
-          <Toggle title="Tor" sub="Hides where you are, slower" icon="lock" on={props.state.tor} set={(on) => run(() => core.call("settings", { tor: on }))} means={TOR_MEANS} testid="tor" />
+          <Toggle title="Tor" sub="Hides where you are, slower" icon="lock" on={turning.on} disabled={turning.busy} set={(on) => void turn(on)} means={TOR_MEANS} testid="tor" />
         ) : null}
-        {core.caps.tor && props.state.tor ? <Entry title="Tor status" value={torWord(tor)} onClick={() => props.open("tor")} testid="to-tor" /> : null}
+        {core.caps.tor && turning.on ? <Entry title="Tor status" value={torWord(tor)} onClick={() => props.open("tor")} testid="to-tor" /> : null}
       </Group>
       {failure ? <Problem title="Couldn't change it" failure={failure} /> : null}
     </>

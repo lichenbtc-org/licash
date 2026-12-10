@@ -155,6 +155,7 @@ export function Toggle(props: {
   sub?: string;
   icon?: IconName;
   means?: string;
+  disabled?: boolean;
   testid?: string;
 }) {
   return (
@@ -167,6 +168,7 @@ export function Toggle(props: {
           role="switch"
           class="switch"
           checked={props.on}
+          disabled={props.disabled}
           onChange={(e) => {
             feelToggle(e.currentTarget.checked);
             props.set(e.currentTarget.checked);

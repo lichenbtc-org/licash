@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
 import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
-import { bitcoinStatus, titleOf, torWord } from "../src/settings";
+import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
 import { contractQuote, feesRaised, found, hubWithVaults } from "./fixtures";
 
@@ -71,6 +71,13 @@ describe("network words", () => {
     expect(torWord({ percent: 100, ready: true, summary: "", blocked: null })).toBe("Connected");
     expect(torWord({ percent: 10, ready: false, summary: "", blocked: "no route" })).toBe("Stuck");
     expect(torWord({ percent: 45, ready: false, summary: "", blocked: null })).toBe("45%");
+  });
+
+  test("shows the Tor switch as turned at once, and not to be turned again meanwhile", () => {
+    expect(torSwitch(false, null)).toEqual({ on: false, busy: false });
+    expect(torSwitch(false, true)).toEqual({ on: true, busy: true });
+    expect(torSwitch(true, false)).toEqual({ on: false, busy: true });
+    expect(torSwitch(true, null)).toEqual({ on: true, busy: false });
   });
 });
 
