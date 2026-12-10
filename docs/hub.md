@@ -857,6 +857,16 @@ Longer windows have costs:
   windows are longer than the network's, the response window's twice (it
   comes before her request and after it). The hub refuses to start if that
   is more than `--contracts-max-blocks`.
+- A contract is of use to a holder only until her wallet's exit plan
+  stops allowing a lock of the hub's full length (`--lock-window` less
+  `--lock-reaction` blocks): from her request's deadline back, the hub's
+  response window, her exit margin, a timeout's slack, a day of Bitcoin's
+  blocks and that lock. Wallets offer no contract with under 1,008 such
+  blocks (a week on Bitcoin, 8.4 hours on Mutinynet) and show a contract's
+  length as them, the day it is to be renewed by beside it. The hub logs a
+  warning at start when its shortest contract (`min_blocks` in its info) is
+  below that: its holders then choose a longer one, or, if
+  `--contracts-max-blocks` does not reach it, are offered none.
 - `--lock-window` must cover the response window: the hub refuses to start
   otherwise. A longer lock window makes the hub reachable by fewer swap
   providers, which need the source hub's lock window to be longer than the

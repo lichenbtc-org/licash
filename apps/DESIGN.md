@@ -127,6 +127,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
 | Protected, Not protected, for the state | Covered by a contract, on credit (said only inside the (i)) |
 | Contract, for what protects notes: Open a contract, Close contract, Protected by contracts | Vault (said only in the tour's gold analogy), recovery contract, protection (Technical details and advanced mode aside) |
 | Setting up, Confirming, Protecting / Live, Ending, Ended, Failed | Opening, funding, asserting |
+| How long a contract is of use, as `N left · renew by Dec 12` while it protects, `Reserve back around Dec 12` once ending, `Renew by Dec 12.` before it opens | Protects until, Ends by itself in, Open the app before (those, with their blocks, only in advanced mode) |
 | Hub, named by its host | URL, keyset, mint |
 | Arrives in about 20 min | 2 blocks deep, confirmations |
 | Fee, Total | Base + ppm (but `3 ppm` below 0.01%, as every rate), margin |
