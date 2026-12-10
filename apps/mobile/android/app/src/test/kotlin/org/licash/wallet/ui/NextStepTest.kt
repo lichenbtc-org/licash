@@ -19,9 +19,9 @@ class NextStepTest {
     private val one = "https://one.example"
     private val two = "https://two.example"
 
-    private fun contract(hub: String, until: UInt, state: ContractState = ContractState.Protecting) = Contract(
+    private fun contract(hub: String, until: UInt, state: ContractState = ContractState.Protecting, renewBy: UInt = 0u) = Contract(
         id = "c$until", hub = hub, state = state, mock = false, cap = 131_071uL, price = 1_000uL, funded = 0uL,
-        fundedReceived = false, paidFrom = 50_000uL, protectsUntil = until, closesAt = until + 100u, funding = null,
+        fundedReceived = false, paidFrom = 50_000uL, protectsUntil = until, renewBy = renewBy, closesAt = until + 100u, funding = null,
         createdAt = 0L, coversMsat = 0uL, step = null, transfer = null,
     )
 
@@ -63,6 +63,19 @@ class NextStepTest {
             Next.Renew(two, 500u),
             renewing(listOf(soon, contract(two, 10_500u), contract(one, 20_000u)), 10_000u, null),
         )
+    }
+
+    @Test
+    fun a_vault_is_renewed_by_the_block_payments_fail_from_not_the_one_it_stops_protecting_at() {
+        // Protecting for 10,000 more blocks, but to be renewed within 500: now.
+        val early = contract(one, 20_000u, renewBy = 10_500u)
+        assertEquals(Next.Renew(one, 500u), renewing(listOf(early), 10_000u, null))
+        // Past that block already, still protecting: renew now.
+        assertEquals(Next.Renew(one, 0u), renewing(listOf(contract(one, 20_000u, renewBy = 9_900u)), 10_000u, null))
+        // Protecting far past two weeks of blocks, and to be renewed after them: not yet.
+        assertNull(renewing(listOf(contract(one, 20_000u, renewBy = 15_000u)), 10_000u, null))
+        // Another protecting past that block at its hub renewed it.
+        assertNull(renewing(listOf(early, contract(one, 30_000u, renewBy = 25_000u)), 10_000u, null))
     }
 
     @Test
@@ -136,7 +149,7 @@ class NextStepTest {
     fun each_step_says_what_to_do_in_a_line() {
         assertNull(stepWords(Next.Fund))
         assertEquals(
-            StepWords("Your contract at One ends in 7 days", "Open a new one to stay protected.", "Renew"),
+            StepWords("Renew your contract at One within 7 days", "Open a new one to keep paying there.", "Renew"),
             stepWords(Next.Renew(one, 1_008u), "One"),
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)
@@ -168,6 +181,7 @@ class NextStepTest {
             "Your contract at hub.example is still closing. Move it to Licash, or protect it once that is over.",
             notOffered(NoOffer.Busy("https://hub.example/", closing = true)),
         )
+        assertEquals("No hub offers a contract long enough to be of use. Move it to Licash to use it there.", notOffered(NoOffer.TooShort))
         assertEquals("A contract would cost more than half of it. Move it to Licash to use it there.", notOffered(NoOffer.Costly))
         assertEquals("No contract takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
         assertEquals(

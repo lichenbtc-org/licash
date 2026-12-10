@@ -316,7 +316,6 @@ private fun Unfolded(
     // The amounts of this card, read against each other: all to the same decimals (a row not shown holds none).
     val said = msatGroup(listOf(if (cover.on) c.coversMsat else 0uL, satToMsat(cost), satToMsat(known ?: 0uL)))
     if (cover.on) Line("Covers now", said[0], tag = "covers")
-    if (cover.ends != null) Line("Ends by itself in", cover.ends)
     if (!cover.failed) {
         if (known == null) {
             Line("Paid", said[1], tag = "contract-paid")
@@ -332,11 +331,11 @@ private fun Unfolded(
     }
     val now = System.currentTimeMillis() / 1000
     val blockSecs = blockSeconds(network)
-    // Until when it protects, a date for everyone: its block too in advanced mode.
+    // Its blocks, in advanced mode alone: when it is to be renewed by, protects until and ends by itself.
     if (developer) {
+        if (cover.on) Line("Renew by", atBlock(c.renewal(), height, blockSecs, now))
         Line("Protects until", atBlock(c.protectsUntil, height, blockSecs, now))
-    } else if (cover.on) {
-        blockDay(c.protectsUntil, height, blockSecs, now)?.let { Line("Protects until", it) }
+        cover.ends?.let { Line("Ends by itself in", it) }
     }
     if (cover.held) {
         // The latest day to come back and act, at a glance; what it means, when tapped.

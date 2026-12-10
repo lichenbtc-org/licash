@@ -55,7 +55,7 @@ internal sealed interface Next {
     /** A wallet made here, never backed up, holding something. */
     data object Backup : Next
 
-    /** The vault at `hub` stops protecting in `blocks` blocks. */
+    /** The vault at `hub` is to be renewed within `blocks` blocks: 0 if that is past. */
     data class Renew(val hub: String, val blocks: UInt) : Next
 
     /**
@@ -65,12 +65,15 @@ internal sealed interface Next {
     data class Protect(val hub: String, val missing: ULong, val first: Boolean = false) : Next
 }
 
-/** Blocks before a vault stops protecting that Home suggests renewing it: two weeks of Bitcoin's. */
+/** The block a vault is to be renewed by: where its terms are not read, the block it stops protecting. */
+internal fun Contract.renewal(): UInt = if (renewBy > 0u) renewBy else protectsUntil
+
+/** Blocks before a vault is to be renewed by that Home suggests renewing it: two weeks of Bitcoin's. */
 internal const val RENEW_BLOCKS = 2_016u
 
 /**
  * The vault to renew in `contracts` at chain `height`: one protecting that
- * stops within `within` blocks, at a hub with no other vault protecting
+ * is to be renewed within `within` blocks, at a hub with no other vault protecting
  * longer nor one being opened (`opening`). The soonest to end first.
  */
 internal fun renewing(contracts: List<Contract>, height: UInt, opening: String?, within: UInt = RENEW_BLOCKS): Next.Renew? {
@@ -79,14 +82,14 @@ internal fun renewing(contracts: List<Contract>, height: UInt, opening: String?,
     fun renewed(hub: String) = opening?.let { sameHub(it, hub) } == true || contracts.any {
         sameHub(it.hub, hub) && (
             it.state == ContractState.Opening || it.state == ContractState.Confirming ||
-                (it.state == ContractState.Protecting && it.protectsUntil > height + within)
+                (it.state == ContractState.Protecting && it.renewal() > height + within)
             )
     }
     return contracts
-        .filter { it.state == ContractState.Protecting && it.protectsUntil > height && it.protectsUntil - height <= within }
+        .filter { it.state == ContractState.Protecting && it.protectsUntil > height && it.renewal() <= height + within }
         .filter { !renewed(it.hub) }
-        .minByOrNull { it.protectsUntil }
-        ?.let { Next.Renew(it.hub, it.protectsUntil - height) }
+        .minByOrNull { it.renewal() }
+        ?.let { Next.Renew(it.hub, if (it.renewal() > height) it.renewal() - height else 0u) }
 }
 
 /**
@@ -132,8 +135,8 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         "Back up",
     )
     is Next.Renew -> StepWords(
-        "Your contract at $hub ends in ${span(next.blocks.toLong(), blockSecs)}",
-        "Open a new one to stay protected.",
+        if (next.blocks == 0u) "Renew your contract at $hub now" else "Renew your contract at $hub within ${span(next.blocks.toLong(), blockSecs)}",
+        "Open a new one to keep paying there.",
         "Renew",
     )
     is Next.Protect -> StepWords(
@@ -163,6 +166,7 @@ internal fun notOffered(why: NoOffer?): String = when (why) {
     NoOffer.Costly -> "A contract would cost more than half of it. Move it to Licash to use it there."
     NoOffer.NoFit -> "No contract takes this coin whole. See what each hub offers."
     is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or move it to Licash."
+    NoOffer.TooShort -> "No hub offers a contract long enough to be of use. Move it to Licash to use it there."
 }
 
 /**

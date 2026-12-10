@@ -424,9 +424,10 @@ const val MOCK = "Test only: protects nothing"
 /**
  * A protection as a row says it: where it `stands`, in a word; whether it
  * is `on`, protecting now, `runs`, protecting or about to, or `failed`;
- * whether the hub's bitcoin is `held` behind it; how long it has `left` to
- * protect, and in how long it `ends`, the hub's bitcoin back to it, while
- * the chain's height is known.
+ * whether the hub's bitcoin is `held` behind it; one line of `left`: while it
+ * protects, how long it has and the day to renew it by, once ending, the day
+ * its reserve comes back; and in how long it `ends`, the hub's bitcoin back
+ * to it, while the chain's height is known.
  */
 data class Cover(
     val stands: String,
@@ -439,7 +440,14 @@ data class Cover(
 )
 
 /** `contract`, in words, at the chain's `height`: 0 while unknown. */
-fun cover(contract: Contract, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SECONDS): Cover {
+fun cover(
+    contract: Contract,
+    height: Int,
+    blockSecs: UInt = BITCOIN_BLOCK_SECONDS,
+    now: Long = System.currentTimeMillis() / 1000,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): Cover {
     val state = contract.state
     val on = state == ContractState.Protecting
     val runs = on || state == ContractState.Opening || state == ContractState.Confirming
@@ -459,7 +467,17 @@ fun cover(contract: Contract, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SECON
         runs = runs,
         failed = state is ContractState.Failed,
         held = held,
-        left = if (runs && known) "${span(contract.protectsUntil.toLong() - height, blockSecs)} left" else null,
+        left = when {
+            !known -> null
+            on -> {
+                val by = contract.renewal()
+                val day = blockDay(by, height, blockSecs, now, zone, locale)
+                if (day == null) "Renew now" else "${span(by.toLong() - height, blockSecs)} left · renew by $day"
+            }
+            state == ContractState.Ending ->
+                blockDay(contract.closesAt, height, blockSecs, now, zone, locale)?.let { "Reserve back around $it" }
+            else -> null
+        },
         ends = if ((runs || held) && known) span(contract.closesAt.toLong() - height, blockSecs) else null,
     )
 }

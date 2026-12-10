@@ -32,18 +32,23 @@ class CoverTest {
 
     private val created = 1_800_000_000L
 
-    private fun contract(state: ContractState, mock: Boolean = true) = Contract(
+    private fun contract(state: ContractState, mock: Boolean = true, renewBy: UInt = 1_721u) = Contract(
         id = "c0", hub = "https://hub.example", state = state, mock = mock, cap = 131_071uL, price = 23_000uL, funded = 0uL, fundedReceived = false,
-        paidFrom = 33_000uL, protectsUntil = 1_861u, closesAt = 2_005u, funding = null, createdAt = created,
+        paidFrom = 33_000uL, protectsUntil = 1_861u, renewBy = renewBy, closesAt = 2_005u, funding = null, createdAt = created,
         coversMsat = 0uL, step = null, transfer = null,
     )
+
+    private val zone = java.time.ZoneOffset.UTC
+    private val us = java.util.Locale.US
+    private fun cover(contract: Contract, height: Int, blockSecs: UInt = 600u) = cover(contract, height, blockSecs, created, zone, us)
 
     @Test
     fun a_protection_says_where_it_stands_and_how_long_it_has_in_time() {
         val on = cover(contract(ContractState.Protecting), height = 1_000)
         assertEquals("Protecting", on.stands)
         assertTrue(on.on && on.runs && on.held && !on.failed)
-        assertEquals("6 days left", on.left)
+        // 721 blocks to renew by: 5 days of Bitcoin's blocks, and the day they end, in one line.
+        assertEquals("5 days left · renew by Jan 20", on.left)
         assertEquals("7 days", on.ends)
 
         val opening = cover(contract(ContractState.Opening), height = 1_000)
@@ -57,9 +62,9 @@ class CoverTest {
 
     @Test
     fun the_same_blocks_leave_a_twentieth_of_the_time_on_mutinynet() {
-        // 861 blocks to go: 6 days at 10 minutes a block, 7 hours at 30 seconds (the close, 1 005, 8).
+        // 721 blocks to renew by: 5 days at 10 minutes a block, 6 hours at 30 seconds (the close, 1 005, 8).
         val on = cover(contract(ContractState.Protecting), height = 1_000, blockSecs = 30u)
-        assertEquals("7 hours left", on.left)
+        assertEquals("6 hours left · renew by Jan 15", on.left)
         assertEquals("8 hours", on.ends)
     }
 
@@ -75,7 +80,8 @@ class CoverTest {
         val ending = cover(contract(ContractState.Ending), height = 1_900)
         assertEquals("Ending", ending.stands)
         assertTrue(ending.held && !ending.runs && !ending.on)
-        assertNull(ending.left)
+        // Its reserve comes back with the close: said as a day.
+        assertEquals("Reserve back around Jan 16", ending.left)
         assertEquals("18 hours", ending.ends)
 
         val ended = cover(contract(ContractState.Closed), height = 2_100)

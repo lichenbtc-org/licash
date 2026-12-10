@@ -507,8 +507,8 @@ internal fun Choosing(
         )
     }
     val s = size(less)
-    // It stops protecting a little before it ends.
-    val protectsFor = if (blocks > q.afterAssert) blocks - q.afterAssert else 0u
+    // Of use to her only until it is to be renewed, well before it ends.
+    val protectsFor = if (blocks > q.lostBlocks) blocks - q.lostBlocks else 0u
     val warned = exitWarning(q.exitBlocks, blockSecs) != null
     if (s == null) {
         Text(
@@ -523,7 +523,7 @@ internal fun Choosing(
         Line("Lasts", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
         if (warned) ExitLine(q.exitBlocks)
         More(modifier = Modifier.testTag("contract-more")) {
-            Lasting(blocks, range, q.afterAssert) { blocks = it }
+            Lasting(blocks, range, q.lostBlocks) { blocks = it }
             if (!warned) ExitLine(q.exitBlocks)
         }
         Worth(q.mock)
@@ -579,7 +579,7 @@ internal fun Choosing(
     ContractFlowPicture(offerFlow(s.value, cost, range.reserve, s.funded, s.cap - s.funded))
     if (warned) ExitLine(q.exitBlocks)
     More(modifier = Modifier.testTag("contract-more")) {
-        Lasting(blocks, range, q.afterAssert) { blocks = it }
+        Lasting(blocks, range, q.lostBlocks) { blocks = it }
         if (s.high > s.low) {
             Sliding(PROTECTED_AMOUNT, sat(s.cap), "contract-cap-value")
             Slider(
@@ -676,14 +676,14 @@ private fun Sliding(label: String, value: String, tag: String) {
 
 /**
  * How long a contract lasts, chosen on a slider in whole days within
- * `range`, if it allows more than one, with how long it protects (it stops
- * `afterAssert` blocks before it ends) and the day it ends beside it.
+ * `range`, if it allows more than one, with how long it is of use (`lost`
+ * blocks of it are not: it is renewed by then) and the day that ends beside it.
  */
 @Composable
-private fun Lasting(blocks: UInt, range: ContractRange, afterAssert: UInt, choose: (UInt) -> Unit) {
+private fun Lasting(blocks: UInt, range: ContractRange, lost: UInt, choose: (UInt) -> Unit) {
     if (range.maxBlocks <= range.minBlocks) return
     val blockSecs = LocalBlockSeconds.current
-    val protects = (if (blocks > afterAssert) blocks - afterAssert else 0u).toLong()
+    val protects = (if (blocks > lost) blocks - lost else 0u).toLong()
     val now = System.currentTimeMillis() / 1000
     Sliding("How long", "${span(protects, blockSecs)}, until ${day(now + protects * blockSecs.toLong(), now)}", "contract-blocks-value")
     Slider(
@@ -718,8 +718,8 @@ internal const val NO_COIN = "A contract is paid from bitcoin you hold onchain, 
 internal const val NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, " +
     "or beyond what the largest contract takes."
 
-/** What protection asks of its owner, said before it is paid for: its end, `ends`, as a day. */
-internal fun duty(ends: String): String = "Open the app before $ends to renew."
+/** What protection asks of its owner, said before it is paid for: the day to renew by, `by`. */
+internal fun duty(by: String): String = "Renew by $by."
 
 /** The blocks at `value` of a slider from `least` to `most`, in whole days (`perDay` blocks) but at its ends. */
 internal fun blocksAt(value: Float, least: UInt, most: UInt, perDay: UInt): UInt {

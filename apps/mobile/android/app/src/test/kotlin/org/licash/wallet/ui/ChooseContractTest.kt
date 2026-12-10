@@ -130,7 +130,7 @@ class ChooseContractTest {
 
     @Test
     fun what_protection_asks_says_the_day_it_ends() {
-        assertEquals("Open the app before May 21 to renew.", duty("May 21"))
+        assertEquals("Renew by May 21.", duty("May 21"))
     }
 
     @Test
