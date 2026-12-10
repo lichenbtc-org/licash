@@ -189,8 +189,8 @@ class FundingTest {
         assertNull(openingProgress(fresh))
         // Its step not known yet: at the start.
         assertEquals(0f, openingProgress(opening)!!, 0f)
-        val at = contract(300L, ContractState.Opening).copy(step = OpeningStep.Signing)
-        assertEquals(5f / SETUP_STEPS, openingProgress(opening.copy(contracts = listOf(at)))!!, 1e-6f)
+        val at = contract(300L, ContractState.Opening).copy(step = OpeningStep.Signing, progress = 400u)
+        assertEquals(0.4f, openingProgress(opening.copy(contracts = listOf(at)))!!, 1e-6f)
         // Protecting: ready, not opening.
         assertNull(openingProgress(opening.copy(contracts = listOf(contract(300L, ContractState.Protecting)))))
     }

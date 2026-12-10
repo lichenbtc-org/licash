@@ -90,7 +90,7 @@ internal const val BACKUP_BOTH = "To restore you need this folder and your 24 wo
 internal const val ONE_BLOCK = "One block is enough."
 
 /** What setting a vault up waits on at `step`: asking its hub, before it says. */
-internal fun openingSays(step: OpeningStep?): String = step?.let { setup(it).second } ?: "Asking the hub"
+internal fun openingSays(step: OpeningStep?): String = step?.let { setupSays(it) } ?: "Asking the hub"
 
 /**
  * Where setting up is, kept while the screens it opens are shown: `left`
@@ -554,15 +554,15 @@ private fun Opening(engine: Engine, vault: Contract?, see: (hub: String) -> Unit
         }
         if (step != null) {
             LinearProgressIndicator(
-                progress = { setup(step, transfer).first / SETUP_STEPS },
+                progress = { vault?.let(::openingBar) ?: 0f },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("setup-progress"),
             )
         } else {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 4.dp))
         }
-        transfer?.let { timeLeft(it, busy) }?.let {
+        vault?.takeIf { step != null && it.secondsLeft > 0uL }?.let {
             Text(
-                it,
+                timeLeft(it.secondsLeft),
                 modifier = Modifier.testTag("setup-left"),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
@@ -573,7 +573,7 @@ private fun Opening(engine: Engine, vault: Contract?, see: (hub: String) -> Unit
                 Line("Step", "${stepNumber(step)} of ${SETUP_STEPS.toInt()}", tag = "setup-step")
                 if (step is OpeningStep.Confirming) Line("Confirmations", "${step.confirmations}", tag = "setup-confirmations")
                 transfer?.let {
-                    Line("Sent", transferred(it, busy = busy, withLeft = false), tag = "setup-transfer")
+                    Line("Sent", transferred(it, busy = busy), tag = "setup-transfer")
                 }
             }
         }

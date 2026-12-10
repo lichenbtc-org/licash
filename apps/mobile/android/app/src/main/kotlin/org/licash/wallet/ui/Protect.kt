@@ -115,7 +115,7 @@ internal fun CoverRow(
         }
     }
     // While it is set up: the step it is at.
-    val step = c.step?.let { setup(it, c.transfer) }
+    val step = c.step?.takeIf { c.secondsLeft > 0uL }
     val tint = when {
         forcing != null -> if (forcing.failed) colors.error else colors.tertiary
         cover.failed -> colors.error
@@ -136,7 +136,7 @@ internal fun CoverRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Up to ${sat(c.cap)}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                (forcing?.says ?: step?.second ?: cover.left)?.let {
+                (forcing?.says ?: step?.let { timeLeft(c.secondsLeft) } ?: cover.left)?.let {
                     Text(
                         it,
                         modifier = if (step != null) Modifier.testTag("contract-step") else Modifier,
@@ -144,8 +144,16 @@ internal fun CoverRow(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                // How fast what it sends and gets goes, while it does.
-                c.transfer?.takeIf { forcing == null && step != null }?.let {
+                // What it waits on and how fast what it sends and gets goes, in advanced mode alone.
+                if (developer && forcing == null && step != null) {
+                    Text(
+                        setupSays(step),
+                        modifier = Modifier.testTag("contract-waits"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                c.transfer?.takeIf { developer && forcing == null && step != null }?.let {
                     Text(
                         transferred(it, busy = c.step is OpeningStep.Preparing),
                         modifier = Modifier.testTag("contract-transfer"),
@@ -167,9 +175,9 @@ internal fun CoverRow(
             )
         }
         // What it is worth, in sight while it runs: nobody is to count on what protects nothing.
-        step?.let { (done, _) ->
+        step?.let {
             LinearProgressIndicator(
-                progress = { done / SETUP_STEPS },
+                progress = { openingBar(c) },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
         }
@@ -703,8 +711,8 @@ internal fun Worth(mock: Boolean) {
  */
 internal const val FIXED_PART = 1_000uL
 
-/** How long opening a contract takes: a tester's took under four minutes, then its funding confirms. */
-internal const val SETUP_TAKES = "A few minutes, then a confirmation onchain"
+/** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS`. */
+internal const val SETUP_TAKES = "About 15 min"
 
 /** What a protection paid for with notes waits for: its coin of `value` sat on Bitcoin. */
 internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is onchain"
@@ -727,7 +735,7 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
         Line("Swap fee", msat(q.payout.feeMsat), tag = "paid-fees")
         Line("Swap provider", q.payout.providerName ?: q.payout.provider, tag = "paid-provider")
         Say(
-            "Paid from your balance here. The contract opens on the coin once it confirms, " +
+            "Paid from your balance here. The contract opens on the coin once it confirms, and takes " +
                 "${SETUP_TAKES.replaceFirstChar { it.lowercase() }}. Should it not be, the coin stays yours.",
         )
         BigButton(

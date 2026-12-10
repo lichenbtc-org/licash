@@ -156,7 +156,7 @@ class SetupTest {
         assertEquals("15,000 sat is in your balance to spend.", readyMoney(15_000uL, null))
         assertNull(readyMoney(0uL, 25_000uL))
         assertEquals("Asking the hub", openingSays(null))
-        assertEquals(setup(OpeningStep.Signing).second, openingSays(OpeningStep.Signing))
+        assertEquals(setupSays(OpeningStep.Signing), openingSays(OpeningStep.Signing))
         assertEquals("One block is enough.", ONE_BLOCK)
     }
 }

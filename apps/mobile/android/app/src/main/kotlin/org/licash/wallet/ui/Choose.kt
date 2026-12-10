@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import org.licash.core.ContractFit
@@ -495,7 +494,6 @@ internal fun Choosing(
     receiveOnchain: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val download = android.text.format.Formatter.formatShortFileSize(LocalContext.current, q.download.toLong())
     val blockSecs = LocalBlockSeconds.current
     var blocks by remember(q) { mutableStateOf(q.suggestedBlocks.coerceIn(range.minBlocks, range.maxBlocks)) }
     // The coins a contract of her part takes whole, the smallest first: it
@@ -623,7 +621,7 @@ internal fun Choosing(
             }
         }
         if (!warned) ExitLine(q.exitBlocks)
-        Line("Takes", "$SETUP_TAKES · $download")
+        Line("Takes", SETUP_TAKES)
     }
     val now = System.currentTimeMillis() / 1000
     Text(

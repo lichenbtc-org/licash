@@ -167,8 +167,8 @@ internal fun setupWords(at: FundingStage): StepWords = StepWords(
 internal fun openingProgress(ui: Ui, at: FundingStage = stage(ui)): Float? {
     if (at != FundingStage.OPENING) return null
     val vault = guidedVault(ui, ui.guideSince) ?: return 0f
-    val step = vault.step ?: return 0f
-    return setup(step, vault.transfer).first / SETUP_STEPS
+    if (vault.step == null) return 0f
+    return openingBar(vault)
 }
 
 /**

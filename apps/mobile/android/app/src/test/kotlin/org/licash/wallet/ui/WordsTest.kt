@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Balance
+import org.licash.core.Contract
+import org.licash.core.ContractState
 import org.licash.core.Kind
 import org.licash.core.OpeningStep
 import org.licash.core.Transfer
@@ -282,12 +284,12 @@ class WordsTest {
     }
 
     @Test
-    fun a_setup_preparing_says_how_long_so_far_between_its_first_steps() {
+    fun a_setup_preparing_says_what_it_does_with_no_counter() {
         assertEquals("45 s", ticking(45uL))
         assertEquals("2 min 05 s", ticking(125uL))
-        val (done, says) = setup(OpeningStep.Preparing(125uL))
-        assertEquals("Preparing it, a few minutes · 2 min 05 s", says)
-        assertTrue(done > setup(OpeningStep.Terms).first && done < setup(OpeningStep.Choosing).first)
+        assertEquals("Preparing the contract", setupSays(OpeningStep.Preparing(125uL)))
+        assertEquals("Preparing the contract", preparingSays(OpeningStep.Preparing(12uL)))
+        assertFalse(setupSays(OpeningStep.Preparing(12uL)).contains("min"))
     }
 
     @Test
@@ -295,86 +297,53 @@ class WordsTest {
         assertEquals("Preparing the contract: 3 of 78 parts", preparingSays(OpeningStep.Preparing(12uL, 3u, 78u)))
         assertEquals("Preparing the contract: 0 of 78 parts", preparingSays(OpeningStep.Preparing(1uL, 0u, 78u)))
         assertEquals("Preparing the contract: finishing", preparingSays(OpeningStep.Preparing(90uL, 78u, 78u)))
-        // Not counted (the phone's core garbles in one go): as before, the time it has.
-        assertEquals("Preparing it, a few minutes · 12 s", preparingSays(OpeningStep.Preparing(12uL)))
-        // Its bar moves between the step before it and the one after.
-        assertEquals(0.75f, setup(OpeningStep.Preparing(1uL, 0u, 78u)).first, 1e-6f)
-        assertEquals(1.125f, setup(OpeningStep.Preparing(1uL, 39u, 78u)).first, 1e-6f)
-        assertEquals(1.5f, setup(OpeningStep.Preparing(1uL, 78u, 78u)).first, 1e-6f)
-        assertEquals(0.75f, setup(OpeningStep.Preparing(1uL)).first, 1e-6f)
     }
 
     @Test
-    fun a_setup_says_how_much_it_sent_how_fast_and_how_long_the_rest_takes() {
+    fun a_setup_says_the_time_left_the_core_estimated_never_zero() {
+        assertEquals("About 15 min left", timeLeft(900uL))
+        assertEquals("About 1 min left", timeLeft(60uL))
+        assertEquals("About 2 min left", timeLeft(90uL))
+        assertEquals("Less than a minute left", timeLeft(59uL))
+        assertEquals("Less than a minute left", timeLeft(0uL))
+        assertEquals("About 89 min left", timeLeft(89uL * 60uL))
+        assertEquals("About 2 hours left", timeLeft(90uL * 60uL))
+        assertEquals("About 3 hours left", timeLeft(3uL * 3600uL))
+    }
+
+    @Test
+    fun a_setup_bar_is_the_cores_progress() {
+        val c = Contract(
+            id = "c0", hub = "https://hub.example", state = ContractState.Opening, mock = false, cap = 131_071uL, price = 1_000uL,
+            funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
+            funding = null, createdAt = 0L, coversMsat = 0uL, step = null, transfer = null,
+        )
+        assertEquals(0f, openingBar(c), 0f)
+        assertEquals(0.25f, openingBar(c.copy(progress = 250u)), 1e-6f)
+        assertEquals(1f, openingBar(c.copy(progress = 5_000u)), 0f)
+    }
+
+    @Test
+    fun a_setup_says_how_much_it_sent_and_how_fast_for_advanced_mode() {
         assertEquals("0.0 MB of about 100 MB", transferred(Transfer(0uL, 0uL, 100_100_000uL, true)))
-        assertEquals(
-            "12 MB of about 100 MB · 1.5 MB/s · about 58 s left",
-            transferred(Transfer(12_000_000uL, 8uL, 100_100_000uL, true)),
-        )
-        assertEquals(
-            "1.0 MB of about 100 MB · 0.1 MB/s · about 17 min left",
-            transferred(Transfer(1_000_000uL, 10uL, 100_100_000uL, true)),
-        )
-        assertEquals(
-            "99 MB of about 99 MB · 9.9 MB/s · almost done",
-            transferred(Transfer(99_000_000uL, 10uL, 99_100_000uL, true)),
-        )
-        assertEquals(
-            "1.0 MB of about 541 MB · 0.1 MB/s · about 2 h left",
-            transferred(Transfer(1_000_000uL, 10uL, 541_000_000uL, true)),
-        )
-        assertEquals(
-            "0.1 MB of about 250 MB · 2 kB/s · about 33 h left",
-            transferred(Transfer(100_000uL, 48uL, 250_000_000uL, true)),
-        )
+        assertEquals("12 MB of about 100 MB · 1.5 MB/s", transferred(Transfer(12_000_000uL, 8uL, 100_100_000uL, true)))
+        assertEquals("1.0 MB of about 100 MB · 0.1 MB/s", transferred(Transfer(1_000_000uL, 10uL, 100_100_000uL, true)))
+        assertEquals("0.1 MB of about 250 MB · 2 kB/s", transferred(Transfer(100_000uL, 48uL, 250_000_000uL, true)))
+        // The core's guess, ten instances: no knowledge, so no size.
+        val guess = Transfer(5_000_000uL, 10uL, 251_000_000uL, false)
+        assertFalse(sized(guess))
+        assertEquals("5.0 MB sent · 0.5 MB/s", transferred(guess))
         // While the wallet prepares the contract itself, its slow start says nothing of the network.
         assertEquals("0.1 MB of about 250 MB", transferred(Transfer(100_000uL, 48uL, 250_000_000uL, true), busy = true))
-        // Past what was expected: no time left to say.
         assertEquals("120 MB of about 100 MB · 12 MB/s", transferred(Transfer(120_000_000uL, 10uL, 100_100_000uL, true)))
     }
 
     @Test
-    fun a_setup_tells_no_time_left_until_the_hub_said_how_much_it_sends() {
-        // The core's guess, ten instances: no knowledge, so no size, speed-only, and no time.
-        val guess = Transfer(5_000_000uL, 10uL, 251_000_000uL, false)
-        assertFalse(sized(guess))
-        assertEquals("5.0 MB sent · 0.5 MB/s", transferred(guess))
-        assertNull(timeLeft(guess))
-        // Said by the hub: time left at its speed, but not from a first few seconds.
-        val known = Transfer(12_000_000uL, 8uL, 100_100_000uL, true)
-        assertTrue(sized(known))
-        assertEquals("about 58 s left", timeLeft(known))
-        assertNull(timeLeft(known.copy(seconds = 4uL)))
-        assertNull(timeLeft(known, busy = true))
-        // The details leave the time to the line that says it.
-        assertEquals("12 MB of about 100 MB · 1.5 MB/s", transferred(known, withLeft = false))
-    }
-
-    @Test
-    fun the_upload_step_moves_the_bar_with_the_bytes_sent() {
-        val upload = OpeningStep.Uploading
-        // Size unknown (the guess) or no traffic yet: at its start, past choosing.
-        assertEquals(2f, setup(upload).first, 1e-6f)
-        assertEquals(2f, setup(upload, Transfer(9_000_000uL, 3uL, 251_000_000uL, false)).first, 1e-6f)
-        assertTrue(setup(upload).first > setup(OpeningStep.Choosing).first)
-        // 252 of 275 MB reads nearly done for the step, as the next one starts.
-        val late = setup(upload, Transfer(252_000_000uL, 100uL, 275_000_000uL, true)).first
-        assertEquals(2f + 2f * 252f / 275f, late, 1e-4f)
-        assertTrue(late > 3.8f && late < setup(OpeningStep.Signatures).first)
-        // Never backwards through the steps, and no further than the next one even past what was expected.
-        val steps = listOf(
-            setup(OpeningStep.Terms).first,
-            setup(OpeningStep.Preparing(1uL, 78u, 78u)).first,
-            setup(OpeningStep.Choosing).first,
-            setup(upload).first,
-            setup(upload, Transfer(100uL, 1uL, 200uL, true)).first,
-            late,
-            setup(upload, Transfer(300_000_000uL, 1uL, 300_000_000uL, true)).first,
-            setup(OpeningStep.Signatures).first,
-            setup(OpeningStep.Signing).first,
-            setup(OpeningStep.Confirming(0u)).first,
-        )
-        assertEquals(steps.sorted(), steps)
+    fun a_setup_names_each_step_and_numbers_them_in_order() {
+        assertEquals("Asking the hub", setupSays(OpeningStep.Terms))
+        assertEquals("Sending to the hub", setupSays(OpeningStep.Uploading))
+        assertEquals("Waiting for Bitcoin", setupSays(OpeningStep.Confirming(0u)))
+        assertEquals("Confirming", setupSays(OpeningStep.Confirming(1u)))
         assertEquals(1, stepNumber(OpeningStep.Terms))
         assertEquals(SETUP_STEPS.toInt(), stepNumber(OpeningStep.Confirming(0u)))
     }

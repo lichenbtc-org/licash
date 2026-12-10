@@ -594,22 +594,15 @@ private fun answered(recovery: Recovery, height: Int, blockSecs: UInt): String {
 /** The steps of setting a protection up, the last its payment confirming. */
 const val SETUP_STEPS = 7f
 
-/**
- * How far setting a protection up is, in steps done of [SETUP_STEPS], and
- * what it waits on, in a word or two.
- */
-fun setup(step: OpeningStep, transfer: Transfer? = null): Pair<Float, String> = when (step) {
-    OpeningStep.Terms -> 0f to "Asking the hub"
-    // Preparing spans 0.75 to 1.5 of the steps: by its parts, where they are counted.
-    is OpeningStep.Preparing -> (
-        if (step.total > 0u) 0.75f + 0.75f * minOf(step.done, step.total).toFloat() / step.total.toFloat() else 0.75f
-        ) to preparingSays(step)
-    OpeningStep.Choosing -> 1.5f to "The hub is choosing"
-    // Uploading spans 2 to 4 of the steps, the most of the wait: by the bytes sent, once the size is known.
-    OpeningStep.Uploading -> (2f + 2f * uploaded(transfer)) to "Sending to the hub"
-    OpeningStep.Signatures -> 4f to "Waiting for the hub"
-    OpeningStep.Signing -> 5f to "Signing"
-    is OpeningStep.Confirming -> 6f to if (step.confirmations == 0u) "Waiting for Bitcoin" else "Confirming"
+/** What setting a protection up waits on, in a word or two. */
+fun setupSays(step: OpeningStep): String = when (step) {
+    OpeningStep.Terms -> "Asking the hub"
+    is OpeningStep.Preparing -> preparingSays(step)
+    OpeningStep.Choosing -> "The hub is choosing"
+    OpeningStep.Uploading -> "Sending to the hub"
+    OpeningStep.Signatures -> "Waiting for the hub"
+    OpeningStep.Signing -> "Signing"
+    is OpeningStep.Confirming -> if (step.confirmations == 0u) "Waiting for Bitcoin" else "Confirming"
 }
 
 /** Which of the [SETUP_STEPS] `step` is, from 1. */
@@ -625,21 +618,17 @@ fun stepNumber(step: OpeningStep): Int = when (step) {
 
 /**
  * Whether `t` knows how much it sends in all: the hub said, not the core's
- * guess, which is no knowledge: no size nor time is told from it.
+ * guess, which is no knowledge: no size is told from it.
  */
 fun sized(t: Transfer): Boolean = t.expectedKnown
 
-/** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known. */
-fun uploaded(t: Transfer?): Float =
-    if (t == null || !sized(t) || t.expected == 0uL) 0f else (t.bytes.toDouble() / t.expected.toDouble()).coerceIn(0.0, 1.0).toFloat()
-
 /**
  * What preparing a contract says: how many parts are done when they are
- * counted (never on this phone: the core garbles in one go), else that it
- * takes a few minutes, with the time it has.
+ * counted (never on this phone: the core garbles in one go), else just
+ * that it is being prepared: the time left is said once, apart.
  */
 fun preparingSays(step: OpeningStep.Preparing): String = when {
-    step.total == 0u -> "Preparing it, a few minutes · ${ticking(step.seconds)}"
+    step.total == 0u -> "Preparing the contract"
     step.done < step.total -> "Preparing the contract: ${step.done} of ${step.total} parts"
     else -> "Preparing the contract: finishing"
 }
@@ -651,43 +640,36 @@ fun ticking(seconds: ULong): String {
 }
 
 /**
- * What setting a protection up sent and got so far, its speed and about
- * how long the rest takes at it: `12 MB of about 100 MB · 1.5 MB/s · about
- * 1 min left`. Its speed once a second has passed, the rest once some is;
- * neither while the wallet works out a step itself (`busy`), which its
- * seconds count too: what little went then said nothing of the network.
+ * About how long setting a protection up takes still, from the core's
+ * estimate in `seconds`: `About 15 min left`, never 0 while it goes on.
  */
-fun transferred(t: Transfer, busy: Boolean = false, withLeft: Boolean = true): String {
+fun timeLeft(seconds: ULong): String {
+    val left = seconds.toLong()
+    return when {
+        left < 60 -> "Less than a minute left"
+        left < 90 * 60 -> "About ${(left + 30) / 60} min left"
+        else -> "About ${(left + 1800) / 3600} hours left"
+    }
+}
+
+/** How far `c`, being set up, is, from 0 to 1: the core's, by the same estimate as its time left. */
+fun openingBar(c: Contract): Float = (c.progress.toFloat() / 1000f).coerceIn(0f, 1f)
+
+/**
+ * What setting a protection up sent and got so far and its speed: `12 MB of
+ * about 100 MB · 1.5 MB/s`, for advanced mode and details. Its speed once a
+ * second has passed; not while the wallet works out a step itself (`busy`),
+ * which its seconds count too: what little went then said nothing of the
+ * network.
+ */
+fun transferred(t: Transfer, busy: Boolean = false): String {
     val parts = mutableListOf(if (sized(t)) "${megabytes(t.bytes)} of about ${megabytes(t.expected)}" else "${megabytes(t.bytes)} sent")
     if (!busy && t.seconds > 0uL && t.bytes > 0uL) {
         val rate = t.bytes / t.seconds
         // Under 0.1 MB/s, as over Tor at times, in kB/s: not 0.0 MB/s.
         parts += if (rate < 100_000uL) "${rate / 1000uL} kB/s" else "${megabytes(rate)}/s"
-        if (withLeft) timeLeft(t, busy)?.let { parts += it }
     }
     return parts.joinToString(" · ")
-}
-
-/** The seconds of speed a time left is told after: a first few seconds say little of it. */
-private const val MIN_RATE_SECONDS = 5uL
-
-/**
- * About how long the rest of what `t` sends takes at its speed, `about 1
- * min left`: none until the hub said how much it is ([sized]), nor while
- * the wallet works out a step itself (`busy`), nor from a first few
- * seconds, nor past what was expected.
- */
-fun timeLeft(t: Transfer, busy: Boolean = false): String? {
-    if (busy || !sized(t) || t.seconds < MIN_RATE_SECONDS || t.bytes == 0uL) return null
-    val rate = t.bytes / t.seconds
-    if (t.expected <= t.bytes || rate == 0uL) return null
-    val left = ((t.expected - t.bytes) / rate).toLong()
-    return when {
-        left == 0L -> "almost done"
-        left < 60 -> "about $left s left"
-        left < 90 * 60 -> "about ${(left + 59) / 60} min left"
-        else -> "about ${(left + 1800) / 3600} h left"
-    }
 }
 
 /** `bytes` in megabytes, to a tenth below 10: `0.4 MB`, `12 MB`. */
