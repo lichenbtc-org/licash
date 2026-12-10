@@ -19,9 +19,10 @@ use futures_util::{
 
 use licash_api::{Info, Payment};
 use licash_wallet::{
-    DepositOffer, DonationAddress, Error, HubId, LicashCode, Msat, Paid, PaymentCode, PaymentNote,
-    PayoutQuote, ProviderKind, ProviderOffer, ReceiveOffer, Received, SwapLimits, SwapQuote,
-    SwapState, Transport, ViaQuote, Wallet, Witnessed,
+    hub_ways, rank_hubs, DepositOffer, DonationAddress, Error, HubId, HubWays, LicashCode, Msat,
+    Paid, PaymentCode, PaymentNote, PayoutQuote, ProviderKind, ProviderOffer, ReceiveOffer,
+    Received, SwapLimits, SwapQuote, SwapState, Transport, ViaQuote, Wallet, Witnessed,
+    REFERENCE_AMOUNT,
 };
 
 use crate::{mailbox, watch::Watch, Found, Role, Route, LIFETIME};
@@ -1161,18 +1162,24 @@ pub struct AnnouncedHub {
     pub key: String,
     pub name: Option<String>,
     pub info: Info,
+    /// The ways in and out of it as the swap providers announced advertise
+    /// them ([`hub_ways`]): none if they could not be asked.
+    pub ways: Option<HubWays>,
 }
 
 /// The hubs announced on `relays` for `wallet`'s network, asked through
 /// `route`, but those the wallet trusts: each at the first URL it was
-/// announced at that answers as the key that announced it. What a hub says
-/// of itself there is only shown: adding it is the owner's call.
+/// announced at that answers as the key that announced it, the best first
+/// ([`hubs_found`], for [`REFERENCE_AMOUNT`]). What a hub says of itself
+/// there is only shown: adding it is the owner's call.
 pub async fn hubs_announced<T: Transport>(
     wallet: &Wallet<T>,
     relays: &[String],
     route: &Route,
 ) -> anyhow::Result<Vec<AnnouncedHub>> {
-    Ok(hubs_found(wallet, relays, route).await?.hubs)
+    Ok(hubs_found(wallet, relays, route, REFERENCE_AMOUNT)
+        .await?
+        .hubs)
 }
 
 /// What looking for hubs found ([`hubs_found`]).
@@ -1186,12 +1193,56 @@ pub struct HubsFound {
     pub silent: Vec<Found>,
 }
 
+/// The most swap providers announced asked in one look for hubs: those
+/// asked at once, [`ASKED_AT_ONCE`], in an order of their own.
+const PROVIDERS_ASKED: usize = ASKED_AT_ONCE;
+
+/// What the swap providers announced on `relays` for `wallet`'s network say
+/// of themselves: each asked through `route` at the first URL announced
+/// that answers as the key that announced it, a few dozen of them at most,
+/// the others no longer waited for than a few seconds once one answered.
+/// Those not answering are left out.
+pub async fn providers_found<T: Transport>(
+    wallet: &Wallet<T>,
+    relays: &[String],
+    route: &Route,
+) -> anyhow::Result<Vec<licash_api::swaps::Info>> {
+    let found = crate::discover(relays, route, Role::Swaps, wallet.network().name()).await?;
+    let asked = few(crate::reachable(found, route), PROVIDERS_ASKED);
+    let ask = |url: String| async move { wallet.provider_info(&url).await };
+    let nostr: fn(&licash_api::swaps::Info) -> Option<&str> = |i| i.nostr.as_deref();
+    let answering = answering(asked, ask, nostr, Some(QUOTE_GRACE_LEAST)).await?;
+    Ok(answering.into_iter().map(|(_, _, info)| info).collect())
+}
+
+/// `hubs` with the ways in and out of each for `amount`, as `providers`
+/// advertise them (none for all if they are not known), the best first
+/// ([`rank_hubs`]).
+fn ranked(
+    mut hubs: Vec<AnnouncedHub>,
+    providers: Option<&[licash_api::swaps::Info]>,
+    amount: Msat,
+) -> Vec<AnnouncedHub> {
+    for hub in &mut hubs {
+        hub.ways = providers.map(|p| hub_ways(&hub.info.address, p, amount));
+    }
+    let pairs: Vec<_> = hubs.iter().map(|h| (&h.info, h.ways.as_ref())).collect();
+    let order = rank_hubs(&pairs, amount);
+    let mut hubs: Vec<Option<AnnouncedHub>> = hubs.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| hubs[i].take()).collect()
+}
+
 /// [`hubs_announced`], and the announcements of hubs that did not answer:
-/// down, refusing the route, or reached only through Tor.
+/// down, refusing the route, or reached only through Tor. The hubs come
+/// with the ways in and out of each for `amount`, as the swap providers
+/// announced advertise them, and in the order [`rank_hubs`] gives: the
+/// providers failing to answer leaves the ways unknown, never fails the
+/// look for hubs.
 pub async fn hubs_found<T: Transport>(
     wallet: &Wallet<T>,
     relays: &[String],
     route: &Route,
+    amount: Msat,
 ) -> anyhow::Result<HubsFound> {
     let network = wallet.network().name();
     let found = crate::discover(relays, route, Role::Hub, network).await?;
@@ -1201,7 +1252,12 @@ pub async fn hubs_found<T: Transport>(
     // Those reached only through Tor, with Tor off: not asked, told of.
     let asked = few(crate::reachable(found.clone(), route), HUBS_ASKED);
     // Each hub waited for: all those answering are shown.
-    let answering = answering(asked, ask, |i: &Info| i.nostr.as_deref(), None).await?;
+    let hubs_asked = answering(asked, ask, |i: &Info| i.nostr.as_deref(), None);
+    let (answering, providers) = join(hubs_asked, providers_found(wallet, relays, route)).await;
+    let answering = answering?;
+    let providers = providers
+        .inspect_err(|e| tracing::debug!("swap providers not found: {e}"))
+        .ok();
     let mut hubs: Vec<AnnouncedHub> = answering
         .into_iter()
         .filter(|(_, _, info)| !trusted.contains(&info.address))
@@ -1210,6 +1266,7 @@ pub async fn hubs_found<T: Transport>(
             key: service.key,
             name: service.announcement.name,
             info,
+            ways: None,
         })
         .collect();
     // One hub announced by two keys: once.
@@ -1227,6 +1284,7 @@ pub async fn hubs_found<T: Transport>(
                 && !urls.any(|u| answered.contains(u.trim().trim_end_matches('/')))
         })
         .collect();
+    let hubs = ranked(hubs, providers.as_deref(), amount);
     Ok(HubsFound { hubs, silent })
 }
 
@@ -1759,6 +1817,100 @@ mod tests {
         found.key = format!("{key:064}");
         found.announcement.urls = vec![url.into()];
         found
+    }
+
+    fn address(n: u8) -> licash::address::Address {
+        licash::address::OwnerKeys::from_seed(&[n; 32])
+            .unwrap()
+            .address()
+    }
+
+    fn announced_hub(n: u8, spend_ppm: u64) -> AnnouncedHub {
+        let fees = licash_api::Fees {
+            spend: licash_api::Fee {
+                base: Msat::ZERO,
+                ppm: spend_ppm,
+            },
+            ..licash_api::Fees::default()
+        };
+        AnnouncedHub {
+            url: format!("https://hub{n}.example"),
+            key: format!("{n:064}"),
+            name: None,
+            info: Info::new(&[], address(n), fees, None),
+            ways: None,
+        }
+    }
+
+    fn swapping_between(a: u8, b: u8) -> licash_api::swaps::Info {
+        let listed = |n| licash_api::swaps::Hub {
+            address: address(n),
+            max: Msat::sats(500_000),
+            margin: None,
+            takes: None,
+            pinned: None,
+        };
+        licash_api::swaps::Info {
+            address: address(200),
+            fee: licash_api::Fee::default(),
+            min: Msat::sats(1_000),
+            max: Msat::sats(500_000),
+            margin: 12,
+            hubs: vec![listed(a), listed(b)],
+            nostr: None,
+            chain: None,
+            lightning: None,
+            donations: None,
+            receive: None,
+            deposits: None,
+            features: Vec::new(),
+        }
+    }
+
+    fn urls(hubs: &[AnnouncedHub]) -> Vec<&str> {
+        hubs.iter().map(|h| h.url.as_str()).collect()
+    }
+
+    #[test]
+    fn hubs_found_are_ranked_by_the_ways_the_providers_advertise() {
+        let hubs = vec![
+            announced_hub(1, 10_000),
+            announced_hub(2, 1_000),
+            announced_hub(3, 0),
+        ];
+        let providers = [swapping_between(1, 2)];
+        let ranked = ranked(hubs, Some(&providers), REFERENCE_AMOUNT);
+        assert_eq!(
+            urls(&ranked),
+            [
+                "https://hub2.example",
+                "https://hub1.example",
+                "https://hub3.example"
+            ]
+        );
+        let ways = |i: usize| ranked[i].ways.expect("ways known");
+        assert_eq!((ways(0).into.providers, ways(0).out.providers), (1, 1));
+        assert_eq!((ways(2).into.providers, ways(2).out.providers), (0, 0));
+        assert_eq!(ways(0).amount, REFERENCE_AMOUNT);
+    }
+
+    #[test]
+    fn hubs_found_without_providers_are_ranked_by_themselves_with_no_ways() {
+        let hubs = vec![
+            announced_hub(1, 10_000),
+            announced_hub(2, 1_000),
+            announced_hub(3, 0),
+        ];
+        let ranked = ranked(hubs, None, REFERENCE_AMOUNT);
+        assert_eq!(
+            urls(&ranked),
+            [
+                "https://hub3.example",
+                "https://hub2.example",
+                "https://hub1.example"
+            ]
+        );
+        assert!(ranked.iter().all(|h| h.ways.is_none()));
     }
 
     #[test]

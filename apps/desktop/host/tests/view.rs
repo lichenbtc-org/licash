@@ -206,6 +206,7 @@ fn the_view_reads_what_the_host_answers() {
         [FoundHub {
             name: Some("Hub".into()),
             hub: hub(),
+            ways: None,
         }],
     );
     fixtures += &constant(
@@ -770,6 +771,59 @@ fn the_host_says_whether_a_hub_has_room_for_a_vault() {
     assert_eq!(room(false, json!(2_000_000)), json!("open"));
     assert_eq!(room(true, json!(2_000_000)), json!("full"));
     assert_eq!(room(false, json!(100)), json!("unfunded"));
+}
+
+/// The ways in and out of a hub as the view reads them: the core's
+/// records written as the wallet's own types write them, nothing said of
+/// a hub whose ways are unknown, and the call for an added hub.
+#[test]
+fn the_host_says_the_ways_in_and_out_of_a_hub() {
+    let way = |providers: u32, most: Option<u64>, fee: Option<u64>| licash_mobile::HubWay {
+        providers,
+        most_msat: most,
+        fee_msat: fee,
+    };
+    let none = way(0, None, None);
+    let rails = licash_mobile::HubRails {
+        licash: way(3, Some(500_000_000), Some(120_000_000)),
+        onchain: none,
+        lightning: none,
+    };
+    let ways = licash_mobile::HubWays {
+        amount_msat: 100_000_000,
+        into: rails.licash,
+        out: none,
+        into_by: rails,
+        out_by: licash_mobile::HubRails::default(),
+    };
+    let found = FoundHub {
+        name: None,
+        hub: hub(),
+        ways: Some(ways),
+    };
+    let shown = serde_json::to_value(&found).unwrap();
+    let licash = json!({"providers": 3, "most_msat": 500_000_000, "fee_msat": 120_000_000});
+    let nothing = json!({"providers": 0});
+    assert_eq!(
+        shown["ways"],
+        json!({"amount_msat": 100_000_000, "into": licash, "out": nothing,
+            "into_by": {"licash": licash, "onchain": nothing, "lightning": nothing},
+            "out_by": {"licash": nothing, "onchain": nothing, "lightning": nothing}})
+    );
+    let unknown = FoundHub {
+        ways: None,
+        ..found
+    };
+    assert!(serde_json::to_value(&unknown)
+        .unwrap()
+        .get("ways")
+        .is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = licash_desktop::Host::new(dir.path(), |_: &State| {}).unwrap();
+    answered(&host, "create", json!({"network": "regtest"}));
+    let refused = host.call("hub_ways", json!({"url": "https://hub.example"}));
+    assert!(refused.is_err());
 }
 
 /// Bearer notes' calls dispatch with the names and JSON the other hosts

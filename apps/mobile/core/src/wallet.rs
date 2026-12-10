@@ -13,7 +13,9 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin};
+use licash_wallet::{
+    in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin, REFERENCE_AMOUNT,
+};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
@@ -26,9 +28,9 @@ use crate::{
     msat, onchain_msat,
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
     Activity, Balance, BearerItem, BearerQuote, ChainError, ChainSource, Code, ContractTerms,
-    Details, FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice,
-    Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State,
-    TorClient,
+    Details, FoundHub, Holding, Hub, HubWays, HubsFound, InvoiceQuote, Kind, LicashError,
+    LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan,
+    Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -541,11 +543,26 @@ impl Wallet {
             .map_err(|e| LicashError::from_any(e, |reason| LicashError::Unavailable { reason }))?;
         Ok(found
             .iter()
-            .map(|h| FoundHub {
-                name: h.name.clone(),
-                hub: hub(&h.url, &h.info, self.wallet.network()),
-            })
+            .map(|h| found_hub(h, self.wallet.network()))
             .collect())
+    }
+
+    /// The ways in and out of the hub at `url`, one the wallet uses, for
+    /// the reference amount, as the swap providers asked lately say
+    /// ([`Wallet::warm_providers`]): asking nothing. None if none was
+    /// asked lately, so that nothing is known.
+    pub fn hub_ways(&self, url: String) -> Result<Option<HubWays>, LicashError> {
+        let same = |a: &str| a.trim_end_matches('/') == url.trim().trim_end_matches('/');
+        let hubs = self.wallet.hubs()?;
+        let Some((_, info)) = hubs.iter().find(|(u, _)| same(u)) else {
+            return Err(LicashError::UnknownHub { url });
+        };
+        let providers = self.wallet.kept_providers();
+        if providers.is_empty() {
+            return Ok(None);
+        }
+        let ways = licash_wallet::hub_ways(&info.address, &providers, REFERENCE_AMOUNT);
+        Ok(Some(ways.into()))
     }
 
     /// Look for the swap providers announced on the relays the hubs
@@ -602,7 +619,7 @@ impl Wallet {
         if asked.is_empty() {
             return Err(LicashError::invalid("no relays to find hubs on"));
         }
-        let found = hubs_found(&self.wallet, &asked, &self.route);
+        let found = hubs_found(&self.wallet, &asked, &self.route, REFERENCE_AMOUNT);
         let found = self
             .runtime
             .block_on(found)
@@ -615,10 +632,7 @@ impl Wallet {
             hubs: found
                 .hubs
                 .iter()
-                .map(|h| FoundHub {
-                    name: h.name.clone(),
-                    hub: hub(&h.url, &h.info, self.wallet.network()),
-                })
+                .map(|h| found_hub(h, self.wallet.network()))
                 .collect(),
             silent: found.silent.len() as u32,
             silent_onion: found.silent.iter().filter(onion_only).count() as u32,
@@ -2122,6 +2136,17 @@ impl Wallet {
     }
 }
 
+fn found_hub(
+    found: &licash_nostr::wallet::AnnouncedHub,
+    network: licash::spend::ChainProfile,
+) -> FoundHub {
+    FoundHub {
+        name: found.name.clone(),
+        hub: hub(&found.url, &found.info, network),
+        ways: found.ways.map(Into::into),
+    }
+}
+
 fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile) -> Hub {
     Hub {
         url: url.to_owned(),
@@ -2230,6 +2255,35 @@ mod tests {
     use licash_wallet::{Deposit, DepositState, Msat};
 
     use super::{before_fee, seen_paid};
+
+    #[test]
+    fn ways_become_records_that_read_as_the_wallets_json() {
+        let way = licash_wallet::Way {
+            providers: 2,
+            most: Some(Msat::sats(500)),
+            fee: None,
+        };
+        let ways = licash_wallet::HubWays {
+            amount: Msat::sats(100),
+            into: way,
+            out: licash_wallet::Way::default(),
+            into_by: licash_wallet::Rails {
+                licash: way,
+                ..Default::default()
+            },
+            out_by: licash_wallet::Rails::default(),
+        };
+        let record: crate::HubWays = ways.into();
+        assert_eq!(record.amount_msat, 100_000);
+        assert_eq!(record.into.most_msat, Some(500_000));
+        assert_eq!(record.into_by.licash.providers, 2);
+        let json = serde_json::to_value(record).unwrap();
+        assert_eq!(json, serde_json::to_value(ways).unwrap());
+        assert_eq!(
+            serde_json::from_value::<crate::HubWays>(json).unwrap(),
+            record
+        );
+    }
 
     /// What the app goes by to gray a hub: open unless the hub says it
     /// is full or lends nothing of a contract, as hubs before any said

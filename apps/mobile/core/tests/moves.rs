@@ -969,6 +969,13 @@ fn a_phone_asks_the_providers_kept_ahead_of_a_quote() {
     let phone = hubs.phone(1_000);
     // None kept: none asked.
     assert_eq!(phone.warm_providers().unwrap(), 0);
+    let url = phone.hubs().unwrap()[0].url.clone();
+    // Nobody asked: no ways known, none made up.
+    assert_eq!(phone.hub_ways(url.clone()).unwrap(), None);
+    assert!(matches!(
+        phone.hub_ways("https://unknown.test".into()),
+        Err(licash_mobile::LicashError::UnknownHub { .. })
+    ));
     let swapping = Swaps::start(&hubs, 0x51, TERMS);
     // Once kept, each asked: its announcement may take a moment to come.
     let mut asked = 0;
@@ -981,6 +988,12 @@ fn a_phone_asks_the_providers_kept_ahead_of_a_quote() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert_eq!(asked, 1);
+    // What it said, read back asking nothing.
+    let ways = phone
+        .hub_ways(url)
+        .unwrap()
+        .expect("ways of a hub it lists");
+    assert_eq!(ways.amount_msat, 100_000_000);
     // Gone, still announced: asked, not answering.
     drop(swapping);
     assert_eq!(phone.warm_providers().unwrap(), 0);

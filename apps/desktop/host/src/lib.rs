@@ -947,6 +947,7 @@ impl Host {
             "hubs" false () => w.hubs();
             "add_hub" true (url: String) => w.add_hub(url);
             "relearn_hub" true (url: String) => w.relearn_hub(url);
+            "hub_ways" false (url: String) => w.hub_ways(url);
             "discover_hubs" false () => w.discover_hubs();
             "find_hubs" false (relays: Vec<String>) => w.find_hubs(with_default_relays(w, relays));
             "balance" false () => w.balance();

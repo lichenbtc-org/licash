@@ -607,6 +607,88 @@ pub struct FoundHub {
     pub name: Option<String>,
     /// What it says of itself, at the URL it answered at.
     pub hub: Hub,
+    /// The ways in and out of it as the swap providers announced advertise
+    /// them: none if they could not be asked.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ways: Option<HubWays>,
+}
+
+/// One way of moving value into or out of a hub, as the swap providers
+/// advertise it ([`licash_wallet::Way`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct HubWay {
+    /// The providers offering it that take the amount asked.
+    pub providers: u32,
+    /// The most any provider listing the hub moves this way now: none if
+    /// none offers it.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_msat: Option<u64>,
+    /// The least a provider taking the amount charges for it: none if none
+    /// takes it.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee_msat: Option<u64>,
+}
+
+/// The ways of one direction, by the rail the value moves on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct HubRails {
+    /// Between the hub and another hub, as a swap.
+    pub licash: HubWay,
+    /// Between the hub and Bitcoin.
+    pub onchain: HubWay,
+    /// Between the hub and Lightning.
+    pub lightning: HubWay,
+}
+
+/// The ways in and out of a hub for `amount_msat`
+/// ([`licash_wallet::HubWays`]): a hint from the providers' own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct HubWays {
+    pub amount_msat: u64,
+    /// All the ways in, of any rail.
+    pub into: HubWay,
+    /// All the ways out, of any rail.
+    pub out: HubWay,
+    pub into_by: HubRails,
+    pub out_by: HubRails,
+}
+
+impl From<licash_wallet::Way> for HubWay {
+    fn from(way: licash_wallet::Way) -> Self {
+        HubWay {
+            providers: way.providers,
+            most_msat: way.most.map(|m| m.msat()),
+            fee_msat: way.fee.map(|m| m.msat()),
+        }
+    }
+}
+
+impl From<licash_wallet::Rails> for HubRails {
+    fn from(rails: licash_wallet::Rails) -> Self {
+        HubRails {
+            licash: rails.licash.into(),
+            onchain: rails.onchain.into(),
+            lightning: rails.lightning.into(),
+        }
+    }
+}
+
+impl From<licash_wallet::HubWays> for HubWays {
+    fn from(ways: licash_wallet::HubWays) -> Self {
+        HubWays {
+            amount_msat: ways.amount.msat(),
+            into: ways.into.into(),
+            out: ways.out.into(),
+            into_by: ways.into_by.into(),
+            out_by: ways.out_by.into(),
+        }
+    }
 }
 
 /// What looking for hubs on Nostr found ([`Wallet::find_hubs`]).
