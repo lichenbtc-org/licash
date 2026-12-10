@@ -169,6 +169,8 @@ struct Worker {
     checking: bool,
     revision: u64,
     relearned: Option<Instant>,
+    // When a round last asked the hubs whether the bearer notes waiting were taken.
+    bearers_looked: Option<Instant>,
     // The contacts, as the settings file keeps them, where there is none
     // (a wallet kept in memory): gone with the wallet.
     contacts_in_memory: Option<String>,
@@ -340,6 +342,7 @@ impl Worker {
     fn forget_looks(&mut self) {
         self.problem = None;
         self.relearned = None;
+        self.bearers_looked = None;
         self.health.forget();
         self.checking = false;
         self.chain_checked = false;
@@ -508,6 +511,7 @@ async fn round_of_the_wallet() {
     follow_payouts(&wallet).await;
     run_cold(&wallet).await;
     top_up_bridges(&wallet).await;
+    look_into_bearers(&wallet).await;
     #[cfg(feature = "vaults")]
     {
         let base = WORKER.with_borrow(Worker::chain_base);
@@ -561,6 +565,31 @@ async fn top_up_bridges(wallet: &WebWallet) {
         .await
         .is_ok_and(|done| !done.is_empty())
     {
+        WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
+    }
+}
+
+/// If a bearer note waits and no round asked the hubs about one for five
+/// minutes, ask whether it was taken, as Android's rounds do. Never takes
+/// one back; the page is told when a note's state changed.
+async fn look_into_bearers(wallet: &WebWallet) {
+    let due = WORKER.with_borrow(|worker| {
+        worker
+            .bearers_looked
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(300))
+    });
+    if !due {
+        return;
+    }
+    let waiting = bearers::list(wallet).is_ok_and(|all| {
+        all.iter()
+            .any(|b| b.state == licash_mobile::BearerStatus::Waiting)
+    });
+    if !waiting {
+        return;
+    }
+    WORKER.with_borrow_mut(|worker| worker.bearers_looked = Some(Instant::now()));
+    if bearers::check(wallet).await.is_ok() {
         WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
     }
 }

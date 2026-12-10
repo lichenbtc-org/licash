@@ -8,7 +8,7 @@ import org.licash.core.LicashException
 
 class BearerCheckTest {
     @Test
-    fun a_round_looks_into_waiting_notes_at_most_once_an_hour() {
+    fun a_round_looks_into_waiting_notes_at_most_once_every_five_minutes() {
         // Never yet: the first round that finds one waiting.
         assertTrue(bearerCheckDue(0L, 5_000L))
         assertFalse(bearerCheckDue(1_000L, 1_000L + BEARER_CHECK_MS - 1))

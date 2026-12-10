@@ -312,8 +312,16 @@ fun Bearers(engine: Engine, ui: Ui, id: String, back: () -> Unit) {
             // Not waiting any more: said, with the way out.
             Spacer(Modifier.height(32.dp))
             if (said == null) {
+                item?.let {
+                    Text(
+                        msat(it.amountMsat),
+                        modifier = Modifier.fillMaxWidth().testTag("bearer-gone-amount"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Text(
-                    item?.let { bearerState(it) } ?: "No longer waiting",
+                    item?.let { bearerRow(it, System.currentTimeMillis() / 1000) } ?: "No longer waiting",
                     modifier = Modifier.fillMaxWidth().testTag("bearer-gone"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

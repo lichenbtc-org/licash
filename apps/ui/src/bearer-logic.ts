@@ -3,7 +3,7 @@
 // the scanner does with what `bearer_scan` made of a frame.
 
 import { failureOf } from "./core";
-import { msat, share } from "./format";
+import { ago, msat, share } from "./format";
 import type { Activity, BearerItem, BearerQuote, BearerScanned, BearerState, Failure, ScanRead } from "./types";
 
 /** Said before a bearer note is made, and again where it is shown. Plain: it is money in the open. */
@@ -29,6 +29,9 @@ export function stateWords(item: Pick<BearerItem, "state" | "reason">): string {
   const said = words[item.state];
   return item.state === "failed" && item.reason ? `${said}: ${item.reason}` : said;
 }
+
+/** A note not waiting any more, where it stands and how long ago it was made (Bearer.kt `bearerRow`). */
+export const goneWords = (item: Pick<BearerItem, "state" | "reason" | "created_at">, now = Date.now() / 1000): string => `${stateWords(item)} · ${ago(item.created_at, now)}`;
 
 /** A fee exactly, as Details says it (`2.173 sat · 9.1%`), so that the preview, the result and the history agree. */
 function exactFee(fee: number, of: number): string {

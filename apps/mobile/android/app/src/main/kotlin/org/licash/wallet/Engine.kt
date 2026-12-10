@@ -2426,20 +2426,23 @@ class Engine(context: Context) {
     /** The bearer notes made or taken here, newest first: what the wallet knows, asking no hub. */
     suspend fun bearers(): Result<List<BearerItem>> = io { local { it.bearers() } }
 
-    /** Ask the hubs whether the bearer notes waiting were taken, as asked: never takes any back. */
+    /**
+     * Ask the hubs whether the bearer notes waiting were taken, as asked:
+     * never takes any back. Not a round's look ([lookIntoBearers]): a note
+     * made or opened must not put off the next one.
+     */
     suspend fun checkBearers(): Result<List<BearerItem>> = io {
-        bearersCheckedAt = SystemClock.elapsedRealtime()
         val items = locked { it.checkBearers() }
         refresh()
         items
     }
 
-    /** When, in [SystemClock.elapsedRealtime], bearer notes were last looked into; 0 not yet. */
+    /** When, in [SystemClock.elapsedRealtime], a round last looked into bearer notes; 0 not yet. */
     @Volatile private var bearersCheckedAt = 0L
 
     /**
-     * From a round: if a bearer note waits and none was looked into for an
-     * hour, ask the hubs whether it was taken. Never takes one back.
+     * From a round: if a bearer note waits and no round looked into one for
+     * [BEARER_CHECK_MS], ask the hubs whether it was taken. Never takes one back.
      */
     private suspend fun lookIntoBearers() {
         val now = SystemClock.elapsedRealtime()
@@ -2678,11 +2681,11 @@ internal fun offeredCoin(q: ContractQuote): String? = q.coins.firstOrNull()?.out
 internal fun offerDeclined(q: ContractQuote?, declined: String?): Boolean =
     q != null && declined != null && offeredCoin(q) == declined
 
-/** How long between the looks of a round into the bearer notes waiting, in ms: an hour. */
-internal const val BEARER_CHECK_MS = 60 * 60_000L
+/** How long between the looks of a round into the bearer notes waiting, in ms: five minutes. */
+internal const val BEARER_CHECK_MS = 5 * 60_000L
 
 /**
  * Whether a round looks into the bearer notes waiting: none was looked
- * into yet (`last` 0), or an hour ago or more, `last` and `now` on one clock.
+ * into yet (`last` 0), or [BEARER_CHECK_MS] ago or more, `last` and `now` on one clock.
  */
 internal fun bearerCheckDue(last: Long, now: Long): Boolean = last == 0L || now - last >= BEARER_CHECK_MS

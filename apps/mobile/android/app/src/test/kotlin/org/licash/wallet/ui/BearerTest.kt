@@ -49,6 +49,7 @@ class BearerTest {
     @Test
     fun a_row_says_its_state_and_age() {
         assertEquals("Waiting · 5 min ago", bearerRow(item(BearerStatus.WAITING), 1_300L))
+        assertEquals("Claimed by someone · 5 min ago", bearerRow(item(BearerStatus.CLAIMED), 1_300L))
     }
 
     @Test

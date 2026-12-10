@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { arrivedText } from "../src/arrivals";
 import { netOf } from "../src/everyday";
 import { doing } from "../src/home-logic";
-import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
+import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, goneWords, verdictOf } from "../src/bearer-logic";
 import { TAKE_BEARER, fileWay } from "../src/receive-logic";
 import { sendIntent, sendSub } from "../src/send-logic";
 import { parentOf, Router, type HistoryHost } from "../src/router";
@@ -32,6 +32,10 @@ describe("where a bearer note stands, in words", () => {
     expect(stateWords(item("taken_back"))).toBe("Taken back");
     expect(stateWords(item("received"))).toBe("Received");
     expect(stateWords(item("claimed"))).toBe("Claimed by someone");
+  });
+
+  test("a note not waiting any more keeps the time it was made", () => {
+    expect(goneWords(item("claimed"), 1_300)).toBe("Claimed by someone · 5 min ago");
   });
 
   test("a failure says why, if it is known", () => {

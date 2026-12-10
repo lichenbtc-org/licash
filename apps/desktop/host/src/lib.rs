@@ -137,6 +137,8 @@ pub struct Host {
     stopped: std::sync::atomic::AtomicBool,
     /// When the hubs were last asked what they serve.
     learned: Mutex<Option<Instant>>,
+    /// When a round last asked the hubs whether the bearer notes waiting were taken.
+    bearers_looked: Mutex<Option<Instant>>,
     /// How the hubs, the relays and Bitcoin answered the last rounds.
     health: Mutex<connections::Health>,
     /// How many refreshes were asked: a round that began before the last
@@ -391,6 +393,7 @@ impl Host {
             bearer_scan: BearerScan::new(),
             stopped: Default::default(),
             learned: Mutex::default(),
+            bearers_looked: Mutex::default(),
             health: Mutex::default(),
             refreshes: Default::default(),
             background: Mutex::default(),

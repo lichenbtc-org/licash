@@ -20,6 +20,9 @@ pub const ROUND: Duration = Duration::from_secs(20);
 /// How often the hubs are asked again what they serve.
 const RELEARN: Duration = Duration::from_secs(10 * 60);
 
+/// How often a round asks the hubs whether the bearer notes waiting were taken.
+const BEARER_LOOK: Duration = Duration::from_secs(5 * 60);
+
 /// How often the swap providers announced are looked for again, and
 /// after a failure to.
 const PROVIDERS: Duration = Duration::from_secs(15 * 60);
@@ -289,8 +292,29 @@ impl Host {
         if let Err(e) = w.balance().and_then(|balance| w.record_balance(balance)) {
             tracing::info!("writing the balance down: {e}");
         }
+        self.look_into_bearers(w);
         self.find_providers(&open);
         self.finish(&open, asked, &urls, problems);
+    }
+
+    /// If a bearer note waits and no round asked the hubs about one for
+    /// [`BEARER_LOOK`], ask whether it was taken. Never takes one back.
+    fn look_into_bearers(&self, w: &Arc<Wallet>) {
+        if lock(&self.bearers_looked).is_some_and(|at| at.elapsed() < BEARER_LOOK) {
+            return;
+        }
+        let waiting = w.bearers().is_ok_and(|all| {
+            all.iter()
+                .any(|b| b.state == licash_mobile::BearerStatus::Waiting)
+        });
+        if !waiting {
+            return;
+        }
+        *lock(&self.bearers_looked) = Some(Instant::now());
+        let _held = self.hold();
+        if let Err(e) = w.check_bearers() {
+            tracing::info!("bearer notes not looked into: {e}");
+        }
     }
 
     /// What a round owes its deadlines and the progress the user watches,

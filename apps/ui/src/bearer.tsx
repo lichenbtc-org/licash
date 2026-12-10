@@ -13,7 +13,7 @@ import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
 import { msat, msatOf, shortHost } from "./format";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet } from "./parts";
-import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { useRouter } from "./router";
 import { explain } from "./send-logic";
 import type { Activity, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
@@ -235,8 +235,9 @@ export function BearerLine(props: { id: string; close: () => void }) {
   if (!checked || !items) return null;
   return (
     <Sheet title="Bearer note" close={props.close}>
+      {found ? <p class="line-text center" data-testid="bearer-gone-amount">{msat(found.amount_msat)}</p> : null}
       <p class="line-text center wrap" data-testid="bearer-gone">
-        {found ? stateWords(found) : "No longer waiting"}
+        {found ? goneWords(found) : "No longer waiting"}
       </p>
       <Button label="Done" onClick={props.close} testid="done" />
     </Sheet>
