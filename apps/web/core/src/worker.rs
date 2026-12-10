@@ -1465,9 +1465,11 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "logs" false () => weblog::LOG.recent();
         "export_logs" false () => export_logs();
-        "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &nostr(), &[]).await;
+        "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &[]).await;
         "find_hubs" false (relays: Vec<String>) =>
-            ops::discover(w()?.as_ref(), &deploy(), &nostr(), &relays).await;
+            ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &relays).await;
+        // The ways in and out of a hub added, from the providers last asked.
+        "hub_ways" false (url: String) => ops::hub_ways_of(w()?.as_ref(), &nostr(), &hub_url(&url)?)?;
         "balance" false () => ops::balance(w()?.as_ref())?;
         "history" false () => {
             let times = WORKER.with_borrow(|worker| worker.times.clone());

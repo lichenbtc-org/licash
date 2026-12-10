@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use licash::spend::ChainProfile;
-use licash_wallet::{Msat, PaymentCode};
+use licash_api::swaps;
+use licash_wallet::{hub_ways, rank_hubs, HubWays, Msat, PaymentCode, REFERENCE_AMOUNT};
 
 pub use licash_mobile::{
     Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, PayoutRange, Scanned,
@@ -273,6 +274,36 @@ impl Hub {
 pub struct FoundHub {
     pub name: Option<String>,
     pub hub: Hub,
+    /// The ways in and out, as the swap providers asked advertise them: none
+    /// if they could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ways: Option<HubWays>,
+}
+
+impl FoundHub {
+    /// `found`, each with what its hub says of itself, in the order
+    /// [`rank_hubs`] gives, with the ways `providers` offer into and out of
+    /// each for [`REFERENCE_AMOUNT`]. Without `providers` (they could not be
+    /// asked) no hub has ways, and the order goes by what each says alone.
+    pub fn ranked(
+        mut found: Vec<(FoundHub, licash_api::Info)>,
+        providers: Option<&[swaps::Info]>,
+    ) -> Vec<FoundHub> {
+        if let Some(providers) = providers {
+            for (hub, info) in &mut found {
+                hub.ways = Some(hub_ways(&info.address, providers, REFERENCE_AMOUNT));
+            }
+        }
+        let order = {
+            let hubs: Vec<_> = found
+                .iter()
+                .map(|(hub, info)| (info, hub.ways.as_ref()))
+                .collect();
+            rank_hubs(&hubs, REFERENCE_AMOUNT)
+        };
+        let mut found: Vec<_> = found.into_iter().map(|(hub, _)| Some(hub)).collect();
+        order.into_iter().filter_map(|i| found[i].take()).collect()
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -453,6 +484,109 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(actual, expected.iter().copied().collect());
+    }
+
+    fn address(n: u8) -> licash::address::Address {
+        licash::address::OwnerKeys::from_seed(&[n; 32])
+            .unwrap()
+            .address()
+    }
+
+    fn found_hub(n: u8) -> (FoundHub, licash_api::Info) {
+        let info = licash_api::Info::new(&[], address(n), licash_api::Fees::default(), None);
+        let hub = Hub::of(
+            format!("https://hub{n}.test"),
+            &info,
+            ChainProfile::Core30DefaultRegtest,
+        );
+        let found = FoundHub {
+            name: None,
+            hub,
+            ways: None,
+        };
+        (found, info)
+    }
+
+    fn provider_at(hubs: &[u8]) -> swaps::Info {
+        let listed = |n: &u8| swaps::Hub {
+            address: address(*n),
+            max: Msat::sats(500_000),
+            margin: None,
+            takes: None,
+            pinned: None,
+        };
+        swaps::Info {
+            address: address(200),
+            fee: licash_api::Fee::default(),
+            min: Msat::sats(1_000),
+            max: Msat::sats(500_000),
+            margin: 12,
+            hubs: hubs.iter().map(listed).collect(),
+            nostr: None,
+            chain: None,
+            lightning: None,
+            donations: None,
+            receive: None,
+            deposits: None,
+            features: Vec::new(),
+        }
+    }
+
+    fn urls(found: &[FoundHub]) -> Vec<&str> {
+        found.iter().map(|f| f.hub.url.as_str()).collect()
+    }
+
+    #[test]
+    fn hubs_found_with_providers_asked_are_ranked_by_their_ways() {
+        let providers = [provider_at(&[2, 3]), provider_at(&[3, 4])];
+        let found = vec![found_hub(1), found_hub(2), found_hub(3)];
+        let ranked = FoundHub::ranked(found, Some(&providers));
+        assert_eq!(
+            urls(&ranked),
+            [
+                "https://hub3.test",
+                "https://hub2.test",
+                "https://hub1.test"
+            ]
+        );
+        let providers_of = |i: usize| ranked[i].ways.unwrap().out.providers;
+        assert_eq!(
+            (providers_of(0), providers_of(1), providers_of(2)),
+            (2, 1, 0)
+        );
+    }
+
+    #[test]
+    fn hubs_found_without_providers_asked_have_no_ways_and_keep_their_order() {
+        let found = vec![found_hub(3), found_hub(1), found_hub(2)];
+        let ranked = FoundHub::ranked(found, None);
+        assert_eq!(
+            urls(&ranked),
+            [
+                "https://hub3.test",
+                "https://hub1.test",
+                "https://hub2.test"
+            ]
+        );
+        assert!(ranked.iter().all(|f| f.ways.is_none()));
+        let json = serde_json::to_value(&ranked[0]).unwrap();
+        assert!(json.get("ways").is_none());
+    }
+
+    #[test]
+    fn ways_of_a_hub_found_serialize_as_the_views_read_them() {
+        let providers = [provider_at(&[1, 2])];
+        let ranked = FoundHub::ranked(vec![found_hub(1)], Some(&providers));
+        let json = serde_json::to_value(&ranked[0]).unwrap();
+        let ways = &json["ways"];
+        assert_eq!(ways["amount_msat"], REFERENCE_AMOUNT.msat());
+        keys(ways, &["amount_msat", "into", "out", "into_by", "out_by"]);
+        keys(&ways["into_by"], &["licash", "onchain", "lightning"]);
+        keys(&ways["out_by"], &["licash", "onchain", "lightning"]);
+        assert_eq!(ways["into"]["providers"], 1);
+        assert_eq!(ways["into"]["most_msat"], 500_000_000);
+        assert_eq!(ways["into_by"]["onchain"]["providers"], 0);
+        assert!(ways["into_by"]["onchain"].get("most_msat").is_none());
     }
 
     #[test]

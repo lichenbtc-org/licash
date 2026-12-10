@@ -14,8 +14,10 @@ hubs and swap providers on onion services too.
 
 - Hubs by URL, from those the deploy names (`--hub`), or found announced
   on Nostr ("Find hubs"): a hub found is shown only if it answers at an
-  announced URL naming the key that announced it. Adding it is the
-  person's call.
+  announced URL naming the key that announced it. Hubs found come ranked,
+  and with the ways in and out the swap providers advertise, not only by
+  what each says of itself ("hub_ways" gives them again for a hub added).
+  Adding it is the person's call.
 - Licash addresses: a payment to one at a hub both wallets trust is kept
   there for the payee, who collects it from the hub's inbox. The address
   names the wallet's Nostr mailbox when a hub it trusts names relays. A

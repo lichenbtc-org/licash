@@ -11,7 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use futures_util::future::join_all;
+use futures_util::{future::join_all, stream, StreamExt};
 use licash_api::{swaps, Info, Payment};
 use licash_nostr::{
     announce::{self, Found, Role},
@@ -22,12 +22,12 @@ use nostr::prelude::{Event, Keys, PublicKey, SecretKey, Timestamp};
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
-    found,
+    found::{self, MOST_ASKED},
     health::Relays,
     mail::{self, Budget, Looking, Seen, LOOK},
     operations::WebWallet,
     relay::{within, Relay},
-    views::Failure,
+    views::{merge_providers, Failure},
 };
 
 /// How long a service announced is given to answer for its URL.
@@ -37,6 +37,11 @@ const ANSWER: Duration = Duration::from_secs(15);
 /// again, or after a try that reached no relay.
 const PROVIDERS_EVERY: Duration = Duration::from_secs(15 * 60);
 const PROVIDERS_RETRY: Duration = Duration::from_secs(60);
+
+/// How long what providers said of themselves is used for ranking hubs
+/// before they are asked again, and how many are asked at once.
+const INFOS_FRESH: Duration = Duration::from_secs(60);
+const INFOS_AT_ONCE: usize = 16;
 
 /// The bytes of announcements a look takes from a relay.
 const ANNOUNCEMENTS_HELD: usize = 8 << 20;
@@ -60,6 +65,10 @@ pub struct Nostr {
     /// that announced them: never written to disk.
     providers: RefCell<Vec<String>>,
     providers_next: Cell<Option<Instant>>,
+    /// What providers last said of themselves, when they were asked: kept to
+    /// count the ways in and out of hubs, never written to disk.
+    infos: RefCell<Vec<swaps::Info>>,
+    infos_at: Cell<Option<Instant>>,
 }
 
 /// What mailing the payments due came to.
@@ -121,11 +130,62 @@ impl Nostr {
         *self.seen.borrow_mut() = Seen::default();
         self.providers.borrow_mut().clear();
         self.providers_next.set(None);
+        self.infos.borrow_mut().clear();
+        self.infos_at.set(None);
     }
 
     /// The swap providers found announced.
     pub fn providers(&self) -> Vec<String> {
         self.providers.borrow().clone()
+    }
+
+    /// What the providers asked last said of themselves: none if none was
+    /// asked, or none answered.
+    pub fn kept_infos(&self) -> Option<Vec<swaps::Info>> {
+        let infos = self.infos.borrow();
+        (!infos.is_empty()).then(|| infos.clone())
+    }
+
+    /// What the providers `known` and those found announced say of
+    /// themselves now: as kept if asked within [`INFOS_FRESH`], else asked
+    /// again, each for no longer than [`ANSWER`]. With no provider known the
+    /// announcements are read first. None if no one could be asked or none
+    /// answered: the ways are then unknown, not none.
+    pub async fn provider_infos(
+        &self,
+        wallet: &WebWallet,
+        known: &[String],
+    ) -> Option<Vec<swaps::Info>> {
+        if self
+            .infos_at
+            .get()
+            .is_some_and(|at| at.elapsed() < INFOS_FRESH)
+        {
+            return Some(self.infos.borrow().clone());
+        }
+        if known.is_empty() && self.providers.borrow().is_empty() {
+            self.refresh_providers(wallet).await;
+        }
+        let known: Vec<String> = known
+            .iter()
+            .map(|url| url.trim_end_matches('/').to_owned())
+            .collect();
+        let mut urls = merge_providers(&known, &self.providers());
+        urls.truncate(MOST_ASKED);
+        let asks = urls
+            .into_iter()
+            .map(|url| async move { within(ANSWER, wallet.provider_info(&url)).await?.ok() });
+        let infos: Vec<swaps::Info> = stream::iter(asks)
+            .buffer_unordered(INFOS_AT_ONCE)
+            .filter_map(|info| async move { info })
+            .collect()
+            .await;
+        if infos.is_empty() {
+            return None;
+        }
+        *self.infos.borrow_mut() = infos.clone();
+        self.infos_at.set(Some(Instant::now()));
+        Some(infos)
     }
 
     /// The announcements of `role` on the relays asked, and those `more`,

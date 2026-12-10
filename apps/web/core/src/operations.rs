@@ -5,7 +5,8 @@ use licash_mobile::{
     LightningInvoice,
 };
 use licash_wallet::{
-    Background, Error, Msat, Payable, PaymentCode, PaymentNote, ProviderKind, ProviderOffer, Wallet,
+    hub_ways, Background, Error, HubWays, Msat, Payable, PaymentCode, PaymentNote, ProviderKind,
+    ProviderOffer, Wallet, REFERENCE_AMOUNT,
 };
 use serde_json::{json, Value};
 
@@ -30,10 +31,13 @@ pub fn hubs(wallet: &WebWallet) -> Result<Vec<Hub>, Failure> {
 
 /// The hubs the deploy names that answer, then those announced on Nostr
 /// (also on the relays `relays`) that answer as the key that announced them,
-/// each hub once.
+/// each hub once, in the order [`FoundHub::ranked`] gives by what the swap
+/// providers `providers` and those announced advertise. Providers not
+/// answering leave the hubs without ways, in the order found.
 pub async fn discover(
     wallet: &WebWallet,
     deploy: &[String],
+    providers: &[String],
     nostr: &Nostr,
     relays: &[String],
 ) -> Vec<FoundHub> {
@@ -42,10 +46,15 @@ pub async fn discover(
     for url in deploy {
         if let Ok(info) = wallet.hub_info(url).await {
             addresses.push(info.address);
-            found.push(FoundHub {
-                name: host(url),
-                hub: Hub::of(url.clone(), &info, wallet.network()),
-            });
+            let hub = Hub::of(url.clone(), &info, wallet.network());
+            found.push((
+                FoundHub {
+                    name: host(url),
+                    hub,
+                    ways: None,
+                },
+                info,
+            ));
         }
     }
     for (name, url, info) in nostr.hubs(wallet, relays).await {
@@ -53,12 +62,39 @@ pub async fn discover(
             continue;
         }
         addresses.push(info.address);
-        found.push(FoundHub {
-            name: name.or_else(|| host(&url)),
-            hub: Hub::of(url, &info, wallet.network()),
-        });
+        let hub = Hub::of(url.clone(), &info, wallet.network());
+        found.push((
+            FoundHub {
+                name: name.or_else(|| host(&url)),
+                hub,
+                ways: None,
+            },
+            info,
+        ));
     }
-    found
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let infos = nostr.provider_infos(wallet, providers).await;
+    FoundHub::ranked(found, infos.as_deref())
+}
+
+/// The ways in and out of the hub at `url` for [`REFERENCE_AMOUNT`], as the
+/// providers last asked advertise them: none if the hub is not trusted or
+/// no provider was asked.
+pub fn hub_ways_of(
+    wallet: &WebWallet,
+    nostr: &Nostr,
+    url: &str,
+) -> Result<Option<HubWays>, Failure> {
+    let Some(providers) = nostr.kept_infos() else {
+        return Ok(None);
+    };
+    Ok(wallet
+        .hubs()?
+        .into_iter()
+        .find(|(kept, _)| kept == url)
+        .map(|(_, info)| hub_ways(&info.address, &providers, REFERENCE_AMOUNT)))
 }
 
 fn host(url: &str) -> Option<String> {
