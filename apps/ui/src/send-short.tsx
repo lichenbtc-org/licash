@@ -169,17 +169,17 @@ export function NothingYet(props: { header: preact.JSX.Element; why: string; rec
   );
 }
 
-/** The amount is outside what providers pay out: `range` said, `nearest` allowed offered instead. */
-export function OutsideRange(props: { header: preact.JSX.Element; range: PayoutRange; nearest: number; use: () => Promise<void>; cancel: () => void }) {
+/** The amount `asked` is outside what providers pay out: `range` said, `nearest` allowed offered instead, if the notes held pay it. */
+export function OutsideRange(props: { header: preact.JSX.Element; range: PayoutRange; asked: number | null; nearest: number | null; use: () => Promise<void>; cancel: () => void }) {
   return (
     <main class="page" data-testid="send-outside-range">
       {props.header}
       <Outcome mark="ask" title="Can't send that amount onchain" detail={
           <p class="line-text pre" data-testid="outside-range">
-          {payoutRangeSaid(props.range)}
+          {payoutRangeSaid(props.range, props.asked)}
         </p>
         }>
-        <Button label={`Use ${sat(props.nearest)}`} onClick={props.use} testid="use-nearest" />
+        {props.nearest !== null ? <Button label={`Use ${sat(props.nearest)}`} onClick={props.use} testid="use-nearest" /> : null}
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>
     </main>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADDING, RECEIVE_FIRST, addFirst, addable, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, notesIn, payingUpTo, payoutRangeSaid, plain } from "../src/send-logic";
+import { ADDING, RECEIVE_FIRST, addFirst, addable, contractEndsSoonSaid, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, notesIn, payingUpTo, payoutFailedSaid, payoutLeastSaid, payoutRangeSaid, plain } from "../src/send-logic";
 import { balance } from "./fixtures";
 import type { Failure } from "../src/types";
 
@@ -44,7 +44,19 @@ describe("what the core says, in the app's words", () => {
 describe("an amount outside what providers pay out onchain", () => {
   const range = { least: 38_400, most: 10_000_000 };
   test("the range is said in plain words", () => {
-    expect(payoutRangeSaid(range)).toBe("Onchain sends here are 38,400 to 10,000,000 sat right now.");
+    expect(payoutRangeSaid(range, 21_000)).toBe("The smallest onchain payment is 38,400 sat.");
+    expect(payoutRangeSaid(range, 20_000_000)).toBe("The largest onchain payment is 10,000,000 sat.");
+    expect(payoutRangeSaid(range, null)).toBe("Onchain payments here are 38,400 to 10,000,000 sat.");
+    expect(payoutLeastSaid(range)).toBe("The smallest onchain payment is 38,400 sat");
+  });
+  test("a typed refusal is said without reading the core's text", () => {
+    expect(explain({ kind: "outside_range", least: 32_300, most: 10_000_000, message: "x" })).toBe("Onchain payments here are 32,300 to 10,000,000 sat.");
+    expect(explain({ kind: "contract_ends_soon", hub: "https://hub.example", message: "x" })).toBe("Your contract at hub.example ends too soon for this. Renew it first.");
+    expect(contractEndsSoonSaid("https://hub.example")).toBe("Your contract at hub.example ends too soon for this. Renew it first.");
+  });
+  test("a payout failing is one sentence, not the core's", () => {
+    expect(payoutFailedSaid(invalid("a lock at https://hub expiring at 3662252 is owed its refund at depth 3 only after block 3662138"))).toBe("The payment didn't go through.");
+    expect(payoutFailedSaid({ kind: "unavailable", message: "down" })).toBe("Couldn't reach the provider. Try again in a moment.");
   });
   test("below the least is raised to it, above the most lowered to it", () => {
     expect(nearestAllowed(21_000, range)).toBe(38_400);

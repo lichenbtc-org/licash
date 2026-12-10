@@ -29,12 +29,15 @@ import {
   FINISHES_BY_ITSELF,
   addable,
   arrives,
+  contractEndsSoonSaid,
   explain,
   heldBack,
   lack,
   noHub,
   noPayout,
   nearestAllowed,
+  payoutFailedSaid,
+  payoutLeastSaid,
   payoutOffer,
   sendIntent,
   shortAddress,
@@ -42,7 +45,7 @@ import {
   takes,
   takesWords,
 } from "./send-logic";
-import { blockSeconds, blocksSpan } from "./vault-logic";
+import { blockSeconds, blocksSpan, heldSub } from "./vault-logic";
 import { raises } from "./settings-hubs";
 import { AddFirst, NothingYet, OutsideRange, TypedAmount } from "./send-short";
 import type {
@@ -66,6 +69,9 @@ import type {
   SendableCoin,
 } from "./types";
 
+/** The failures `attempt` asks about, as a payment's own page: not a failure to say (Send.kt `unpaid`). */
+const ASKED = ["unknown_hub", "fee_rose", "fees_raised", "note_unkept"];
+
 /** What is to be paid, once read, and what paying it costs. */
 type Step =
   | { at: "paste" }
@@ -77,7 +83,7 @@ type Step =
   /** Too little to pay with, and nothing held at all. */
   | { at: "nothing"; why: string }
   /** No provider pays out as much as asked: about `most` sat instead. */
-  | { at: "outside-range"; range: PayoutRange; address: string; nearest: number }
+  | { at: "outside-range"; range: PayoutRange; address: string; asked: number | null; nearest: number | null }
   | { at: "code"; quote: PayQuote; amountMsat: number | null; provider?: string; through?: string }
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
   | { at: "address"; address: string }
@@ -115,6 +121,18 @@ export function Send() {
   const { codes } = useCodes();
   const [failure, setFailure] = useState<{ title: string; failure: Failure } | null>(null);
   const pasted = text.trim();
+  // What providers pay out to the address being paid, once known: said on the amount step (Send.kt `addressRange`).
+  const [addressRange, setAddressRange] = useState<PayoutRange | null>(null);
+  const addressing = step.at === "address" ? step.address : null;
+  useEffect(() => {
+    setAddressRange(null);
+    if (addressing === null) return;
+    let live = true;
+    core.call<PayoutRange | null>("payout_range", { address: addressing, hub: cashOut }).then((r) => live && setAddressRange(r), () => {});
+    return () => {
+      live = false;
+    };
+  }, [addressing]);
   const [payee, setPayee] = useState<string | null>(null);
 
   /** Said in the app's words, as Android's `explain` has it. */
@@ -269,6 +287,15 @@ export function Send() {
       }
     });
 
+  /** The contract at `hub` ends too soon for the payout: renewed on the hub's page first (Send.kt `Step.ContractEnds`). */
+  const contractEnds = (hub: string): Step => ({
+    at: "ask",
+    title: "Can't send yet",
+    why: contractEndsSoonSaid(hub),
+    action: "Renew",
+    act: () => router.push({ page: "money", sub: heldSub(hub) }),
+  });
+
   /** To Money's onchain page, where a coin is sent whole. */
   const seeCoins = () => router.push({ page: "money", sub: "onchain" });
 
@@ -281,9 +308,14 @@ export function Send() {
     } catch (e) {
       const failure = failureOf(e);
       // An amount outside what providers pay out: said with the range, the nearest allowed to send instead.
-      const range = noPayout(failure) ? await core.call<PayoutRange | null>("payout_range", { address, hub: cashOut }).catch(() => null) : null;
-      const nearest = nearestAllowed(asked, range);
-      if (range !== null && nearest !== null) return setStep({ at: "outside-range", range, address, nearest });
+      // The contract at the hub ends too soon for any lock the payout needs: renewed first, not tried again.
+      if (failure.kind === "contract_ends_soon") return setStep(contractEnds(String(failure.hub)));
+      const said = failure.kind === "outside_range" ? { least: Number(failure.least), most: Number(failure.most) } : null;
+      // The range the notes held pay, if any, to offer the nearest allowed.
+      const held = said || noPayout(failure) ? await core.call<PayoutRange | null>("payout_range", { address, hub: cashOut }).catch(() => null) : null;
+      const range = said ?? held;
+      const nearest = nearestAllowed(asked, held);
+      if (range !== null && (said !== null || nearest !== null)) return setStep({ at: "outside-range", range, address, asked, nearest });
       // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address.
       const coins = core.caps.onchain ? await core.call<SendableCoin[]>("sendable_coins").catch(() => []) : [];
       // Nothing in Licash to pay from, or no provider to pay it out: the coins are the way.
@@ -473,6 +505,11 @@ export function Send() {
           <p class="quiet center wrap" data-testid="to">
             {mine ? "To this wallet" : `To ${shortAddress(step.address)}`}
           </p>
+          {addressRange ? (
+            <p class="quiet center wrap" data-testid="least">
+              {payoutLeastSaid(addressRange)}
+            </p>
+          ) : null}
           {problem}
           <Actions follow>
             <Button label="Continue" onClick={() => attempt(() => payoutStep(step.address, sats, true))} disabled={!sats} testid="continue" />
@@ -627,8 +664,22 @@ export function Send() {
       const pay = (): Promise<void> =>
         attempt(
           async () => {
-            const paid = await core.call<Activity>("pay_out", { quote: q });
-            setStep({ at: "done", title: `Sending ${msat(paid.amount_msat)}`, line: `Arrives in ${arrives(q.depth, secs)}`, progress: paid });
+            try {
+              const paid = await core.call<Activity>("pay_out", { quote: q });
+              setStep({ at: "done", title: `Sending ${msat(paid.amount_msat)}`, line: `Arrives in ${arrives(q.depth, secs)}`, progress: paid });
+            } catch (e) {
+              const failure = failureOf(e);
+              if (failure.kind === "contract_ends_soon") return setStep(contractEnds(String(failure.hub)));
+              if (ASKED.includes(failure.kind)) throw e;
+              // A sentence and one action; the core's reason is Advanced's (Send.kt `payOut`).
+              setStep({
+                at: "ask",
+                title: "Couldn't pay",
+                why: advanced ? `${payoutFailedSaid(failure)}\n\n${explain(failure)}` : payoutFailedSaid(failure),
+                action: "Try again",
+                act: () => void attempt(async () => payoutStep(q.address, step.asked, true)),
+              });
+            }
           },
           pay,
           async () => payoutStep(q.address, step.asked, true),
@@ -671,7 +722,16 @@ export function Send() {
     case "nothing":
       return <NothingYet header={header} why={step.why} receive={() => router.replace({ page: "receive" })} cancel={back} />;
     case "outside-range":
-      return <OutsideRange header={header} range={step.range} nearest={step.nearest} cancel={back} use={() => attempt(() => payoutStep(step.address, step.nearest, true))} />;
+      return (
+        <OutsideRange
+          header={header}
+          range={step.range}
+          asked={step.asked}
+          nearest={step.nearest}
+          cancel={back}
+          use={() => attempt(() => payoutStep(step.address, step.nearest, true))}
+        />
+      );
     case "ask":
       return (
         <main class="page" data-testid="send-ask">

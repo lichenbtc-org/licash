@@ -132,7 +132,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
 | Fee, Total | Base + ppm (but `3 ppm` below 0.01%, as every rate), margin |
 | Onchain, over Lightning, in Licash, for where money is or goes | On Bitcoin, On-chain, L1, LN |
 | Bitcoin, for the network the app catches up with, its fees and the money itself | Onchain for those |
-| Couldn't pay, Can't send onchain | Error, failed (alone) |
+| Couldn't pay, Can't send onchain, Can't send yet (a contract to renew first) | Error, failed (alone) |
 | Protected amount, for how much a contract covers | Size, cap |
 | One block is enough | Confirmations (how deep is under Details) |
 | Address, Licash address, for what a wallet is paid at | Code, payment code (the CLI and the protocol keep `code`) |

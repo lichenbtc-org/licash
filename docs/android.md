@@ -459,9 +459,17 @@ is reviewed as any payment, held to the amount and fee quoted, and refused
 with nothing paid if the notes or the hub's terms changed. The web and desktop
 wallets offer it too (`pay_all_quote`). Lightning invoices carry their amounts
 and have no "all". An amount outside what providers
-pay out says the range ("Onchain sends here are 5,000 to 200,000 sat right
-now."), with a button to use the nearest amount allowed, raised to the least
-or lowered to the most.
+pay out says so with the one bound it passes ("The smallest onchain payment is
+5,000 sat."), with a button to use the nearest amount allowed, raised to the
+least or lowered to the most, if the notes held pay it; the amount step says
+the smallest once it is known. The core refuses it as a typed `OutsideRange`
+carrying the widest range the providers asked pay out. A payout's lock is
+quoted to expire where the wallet's contracts at the hub still protect its
+refund; where no lock the provider's coin fits can be, the core refuses as a
+typed `ContractEndsSoon`, and the app says "Your contract at HUB ends too soon
+for this. Renew it first." with a Renew button, in place of the review. A
+payout that fails otherwise says one sentence and Try again; the core's reason
+is shown in Advanced mode only.
 
 Payouts and moves on Bitcoin claim their coins by the taproot key path when
 the provider (or hub) names the `cosign` feature: the app and the provider
