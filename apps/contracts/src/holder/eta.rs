@@ -1,13 +1,15 @@
 //! How long opening a contract still takes, said once for every app: an
-//! estimate that starts at [`FIRST_GUESS`], counts down with the time
-//! passed, and turns to the upload's own speed once ten seconds of it are
-//! seen, plus the wait for Bitcoin's next block. It only rises at a pace
-//! ([`DOUBLING`]), so a swing of the speed is not a swing of the figure.
-//! Kept in memory only, as the traffic it is told from.
+//! estimate that starts at [`FIRST_GUESS`] and counts down with the time
+//! passed, and once the upload begins turns to its own speed, plus the wait
+//! for Bitcoin's next block. The speed starts as the one that keeps the
+//! first guess true and gives way to the measured one as the upload goes,
+//! so a slow start or a lull between two instances does not swing it. The
+//! figure rises at a pace ([`GROWTH`]) only. Kept in memory only, as the
+//! traffic it is told from.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
-use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// What opening a contract is said to take before its upload says more, in
 /// seconds: a tester's took under four minutes with the confirmation after
@@ -17,16 +19,21 @@ pub const FIRST_GUESS: u64 = 15 * 60;
 /// The seconds of upload after which its speed is believed.
 const SPEED_AFTER: u64 = 10;
 
-/// The seconds a speed is remembered for: a sample counts for half of it
-/// that long after.
-const SPEED_MEMORY: f64 = 10.0;
+/// The seconds of upload the first guess counts for, at the speed it
+/// implies, against what is measured: the guess is half the say after this
+/// long an upload.
+const PRIOR_SECONDS: f64 = 60.0;
 
-/// The shortest span a speed is sampled over, in seconds.
-const SAMPLE: Duration = Duration::from_secs(1);
+/// The seconds of an upload the first guess is spread over at least.
+const MIN_UPLOAD: u64 = 300;
 
-/// In how many seconds the figure may double, at most: it falls as fast as
+/// The seconds between two instances done that are not yet a stall: the
+/// ones in flight are sent meanwhile, at the speed so far.
+const GRACE: f64 = 90.0;
+
+/// How much the figure may grow in a minute, at most: it falls as fast as
 /// it is told, and rises no faster.
-const DOUBLING: f64 = 30.0;
+const GROWTH: f64 = 1.2;
 
 /// How many blocks bury the funding: one is enough.
 const BLOCKS: u64 = 1;
@@ -63,50 +70,45 @@ pub struct Upload {
     pub speed: Option<f64>,
 }
 
-/// The speed of an upload in bytes a second, smoothed: each span of at
-/// least a second is blended into it by how long it lasted, so that a
-/// stall pulls it down as it goes on and a burst does not set it.
+/// How an upload's speed is told, in bytes a second: the first guess's own
+/// speed, blended with the measured one by how long the upload has gone,
+/// seconds counted up to the last instance done. An instance is whole when
+/// it is counted, so those in flight, up to [`GRACE`] seconds of them, are
+/// counted as sent at that speed; past it the silence slows it.
 #[derive(Clone, Copy, Debug)]
 pub struct Pace {
-    rate: Option<f64>,
-    at: Instant,
+    start: Instant,
     bytes: u64,
-    total: u64,
+    prior: f64,
 }
 
 impl Pace {
-    /// A pace from `now`, `total` bytes in.
-    pub fn new(now: Instant, total: u64) -> Self {
+    /// An upload begun at `now` with `bytes` in, of `expected` in all, that
+    /// the first guess has `budget` seconds for.
+    pub fn new(now: Instant, bytes: u64, expected: u64, budget: u64) -> Self {
+        let seconds = budget.max(MIN_UPLOAD) as f64;
         Self {
-            rate: None,
-            at: now,
-            bytes: total,
-            total,
+            start: now,
+            bytes,
+            prior: expected.saturating_sub(bytes) as f64 / seconds,
         }
     }
 
-    /// `total` bytes are in at `now`.
-    pub fn sample(&mut self, total: u64, now: Instant) {
-        self.total = total;
-        if now.saturating_duration_since(self.at) >= SAMPLE {
-            self.rate = self.speed(now);
-            self.at = now;
-            self.bytes = total;
-        }
+    /// The seconds since it began.
+    pub fn seconds(&self, now: Instant) -> u64 {
+        now.saturating_duration_since(self.start).as_secs()
     }
 
-    /// The speed at `now`, the bytes since the last sample counting for the
-    /// time since it: none before a first span has passed.
-    pub fn speed(&self, now: Instant) -> Option<f64> {
-        let span = now.saturating_duration_since(self.at).as_secs_f64();
-        if span < SAMPLE.as_secs_f64() {
-            return self.rate;
-        }
-        let latest = self.total.saturating_sub(self.bytes) as f64 / span;
-        Some(match self.rate {
-            None => latest,
-            Some(rate) => rate + (latest - rate) * (1.0 - (-span / SPEED_MEMORY).exp()),
-        })
+    /// The bytes in all sent at `now`, those in flight counted, and the
+    /// speed, with `total` bytes in, the last counted `last`.
+    pub fn read(&self, total: u64, last: Instant, now: Instant) -> (u64, f64) {
+        let since = |t: Instant| t.saturating_duration_since(self.start).as_secs_f64();
+        let (counted, silent) = (since(last), (since(now) - since(last)).max(0.0));
+        let sent = total.saturating_sub(self.bytes) as f64;
+        let at = |seconds: f64| (self.prior * PRIOR_SECONDS + sent) / (PRIOR_SECONDS + seconds);
+        let flying = at(counted) * silent.min(GRACE);
+        let speed = at(counted + (silent - GRACE).max(0.0));
+        (total.saturating_add(flying as u64), speed)
     }
 }
 
@@ -149,14 +151,14 @@ pub struct Shown {
 
 /// What to show at `elapsed` seconds for the `target`, after `previous`:
 /// the target, but not more than the last figure counted down, nor more
-/// than doubled for every [`DOUBLING`] seconds gone, and at least a second.
+/// than grown by [`GROWTH`] for every minute gone, and at least a second.
 pub fn settle(previous: Option<Shown>, target: u64, elapsed: u64) -> Shown {
     let (limit, before) = match previous {
         None => (target, 0),
         Some(p) => {
             let gone = elapsed.saturating_sub(p.at);
             let counted = p.left.saturating_sub(gone);
-            let grown = (p.left.max(60) as f64 * (gone as f64 / DOUBLING).exp2()) as u64;
+            let grown = (p.left.max(60) as f64 * GROWTH.powf(gone as f64 / 60.0)) as u64;
             (target.min(grown.max(counted)), p.permille)
         }
     };
@@ -169,15 +171,59 @@ pub fn settle(previous: Option<Shown>, target: u64, elapsed: u64) -> Shown {
     }
 }
 
-static PACES: LazyLock<Mutex<HashMap<[u8; 32], Pace>>> = LazyLock::new(Mutex::default);
-static SHOWN: LazyLock<Mutex<HashMap<[u8; 32], Shown>>> = LazyLock::new(Mutex::default);
+/// What is known of an opening's time left.
+#[derive(Default)]
+struct Track {
+    last: Option<Instant>,
+    pace: Option<Pace>,
+    shown: Option<Shown>,
+}
 
-/// Opening `id` has `total` bytes sent and got in all.
-pub(super) fn counted(id: &[u8; 32], total: u64) {
-    let now = Instant::now();
-    let mut all = PACES.lock().unwrap_or_else(PoisonError::into_inner);
-    let pace = all.entry(*id).or_insert_with(|| Pace::new(now, total));
-    pace.sample(total, now);
+impl Track {
+    /// The time left `elapsed` seconds after the opening was asked for, at
+    /// `now`, at `stage`, where a block takes `block_seconds`: with its
+    /// `traffic`, bytes sent and got and what it is expected to send in
+    /// all, if known, else `guess`.
+    fn eta(
+        &mut self,
+        (now, elapsed): (Instant, u64),
+        stage: Stage,
+        block_seconds: u64,
+        traffic: Option<(u64, Option<u64>)>,
+        guess: u64,
+    ) -> Eta {
+        let upload = traffic
+            .filter(|_| stage == Stage::Uploading)
+            .map(|(bytes, expected)| {
+                let expected = expected.unwrap_or(guess).max(bytes);
+                let budget = FIRST_GUESS.saturating_sub(elapsed + block_seconds);
+                let pace = self
+                    .pace
+                    .get_or_insert_with(|| Pace::new(now, bytes, expected, budget));
+                let (sent, speed) = pace.read(bytes, self.last.unwrap_or(now), now);
+                Upload {
+                    bytes: sent.min(expected - expected / 20).max(bytes),
+                    expected,
+                    seconds: pace.seconds(now),
+                    speed: Some(speed),
+                }
+            });
+        let target = target(stage, elapsed, block_seconds, upload);
+        let shown = settle(self.shown, target, elapsed);
+        self.shown = Some(shown);
+        Eta {
+            seconds_left: shown.left,
+            permille: shown.permille,
+        }
+    }
+}
+
+static TRACKS: LazyLock<Mutex<HashMap<[u8; 32], Track>>> = LazyLock::new(Mutex::default);
+
+/// Opening `id` has bytes sent and got in just now.
+pub(super) fn counted(id: &[u8; 32]) {
+    let mut all = TRACKS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.entry(*id).or_default().last = Some(Instant::now());
 }
 
 /// The time left of opening `id`, asked for at `created_at` (seconds since
@@ -188,29 +234,21 @@ pub fn eta(id: &[u8; 32], created_at: i64, stage: Stage, block_seconds: u64, gue
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let elapsed = now.saturating_sub(u64::try_from(created_at).unwrap_or(0));
-    let upload = super::driver::traffic(id).map(|t| Upload {
-        bytes: t.bytes,
-        expected: t.expected.unwrap_or(guess).max(t.bytes),
-        seconds: t.since.elapsed().as_secs(),
-        speed: PACES
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .and_then(|p| p.speed(Instant::now())),
-    });
-    let target = target(stage, elapsed, block_seconds, upload);
-    let mut all = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let shown = settle(all.get(id).copied(), target, elapsed);
-    all.insert(*id, shown);
-    Eta {
-        seconds_left: shown.left,
-        permille: shown.permille,
-    }
+    let traffic = super::driver::traffic(id).map(|t| (t.bytes, t.expected));
+    let mut all = TRACKS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.entry(*id).or_default().eta(
+        (Instant::now(), elapsed),
+        stage,
+        block_seconds,
+        traffic,
+        guess,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use web_time::Duration;
 
     const MB: f64 = 1_000_000.0;
     const BLOCK: u64 = 600;
@@ -224,35 +262,74 @@ mod tests {
         }
     }
 
-    /// An upload of `size` MB at `rate` MB/s from second `start`, one
-    /// second at a time to second `until`: what is shown each second.
-    fn run(size: f64, rate: f64, start: u64, until: u64) -> Vec<Shown> {
+    /// An opening of `expected` bytes to upload, `block` seconds to a
+    /// block, seen each second to second `until`, `sent` being the bytes
+    /// counted by then and `stage` where it is: what is shown each second.
+    fn play(
+        expected: u64,
+        block: u64,
+        until: u64,
+        stage: impl Fn(u64) -> Stage,
+        sent: impl Fn(u64) -> u64,
+    ) -> Vec<Shown> {
         let t0 = Instant::now();
-        let mut pace = Pace::new(t0, 0);
-        let mut shown = None;
+        let mut track = Track::default();
+        let mut seen = 0;
         let mut all = Vec::new();
         for second in 1..=until {
             let now = t0 + Duration::from_secs(second);
-            let sent = (rate * MB * (second.saturating_sub(start)) as f64).min(size * MB);
-            pace.sample(sent as u64, now);
-            let (stage, up) = if second < start {
-                (Stage::Early, None)
-            } else if sent >= size * MB {
-                (
-                    Stage::Late,
-                    Some(upload(sent, size * MB, second - start, pace.speed(now))),
-                )
-            } else {
-                (
-                    Stage::Uploading,
-                    Some(upload(sent, size * MB, second - start, pace.speed(now))),
-                )
-            };
-            let next = settle(shown, target(stage, second, BLOCK, up), second);
-            shown = Some(next);
-            all.push(next);
+            let bytes = sent(second);
+            if bytes != seen {
+                seen = bytes;
+                track.last = Some(now);
+            }
+            track.eta(
+                (now, second),
+                stage(second),
+                block,
+                Some((bytes, Some(expected))),
+                expected,
+            );
+            all.push(track.shown.unwrap());
         }
         all
+    }
+
+    /// An upload of `size` MB at `rate` MB/s from second `start`, counted
+    /// every second.
+    fn run(size: f64, rate: f64, start: u64, until: u64) -> Vec<Shown> {
+        let expected = (size * MB) as u64;
+        let sent = move |second: u64| {
+            ((rate * MB * second.saturating_sub(start) as f64) as u64).min(expected)
+        };
+        let stage = move |second: u64| match second {
+            s if s < start => Stage::Early,
+            s if sent(s) >= expected => Stage::Late,
+            _ => Stage::Uploading,
+        };
+        play(expected, BLOCK, until, stage, sent)
+    }
+
+    /// The seconds after asking and the bytes in then of the opening on
+    /// Mutinynet over Tor that took 670 s, and showed 64, 80, 5, 3, 1 and
+    /// 4 minutes: chosen at 126, an instance of 25.1 MB home at each time
+    /// of the list, F broadcast at 563, its funding in at 670.
+    const INSTANCES: [u64; 10] = [180, 234, 280, 296, 320, 367, 398, 454, 492, 543];
+
+    fn mutinynet() -> Vec<Shown> {
+        let expected = 10 * 25_100_000 + 5_000;
+        let sent = |second: u64| {
+            let done = INSTANCES.iter().filter(|&&at| at <= second).count() as u64;
+            5_000 + done * 25_100_000
+        };
+        let stage = |second: u64| match second {
+            0..=125 => Stage::Early,
+            126..=542 => Stage::Uploading,
+            543..=562 => Stage::Late,
+            563..=669 => Stage::Confirming { confirmations: 0 },
+            _ => Stage::Confirming { confirmations: 1 },
+        };
+        play(expected, 30, 670, stage, sent)
     }
 
     #[test]
@@ -293,25 +370,13 @@ mod tests {
         let left = |s: usize| shown[s - 1].left;
         assert!(left(1) >= 898 && left(1) <= 900);
         assert!(left(60) <= 840);
-        // Ten seconds of upload in, the rest at 0.25 MB/s: about 1,000 s,
-        // then the block.
-        let near = |s: usize, want: u64| left(s).abs_diff(want) * 10 <= want;
-        assert!(
-            near(400, (253.0 - 0.25 * 340.0) as u64 * 4 + BLOCK),
-            "{}",
-            left(400)
-        );
-        assert!(
-            near(
-                1_000,
-                (253.0_f64 - 0.25 * 940.0).max(0.0) as u64 * 4 + BLOCK
-            ),
-            "{}",
-            left(1_000)
-        );
+        let near = |s: usize, want: u64| left(s).abs_diff(want) * 5 <= want;
+        let truth = |s: f64| (253.0_f64 - 0.25 * (s - 60.0)).max(0.0) as u64 * 4 + BLOCK;
+        assert!(near(400, truth(400.0)), "{}", left(400));
+        assert!(near(1_000, truth(1_000.0)), "{}", left(1_000));
         for pair in shown.windows(2) {
             assert!(
-                pair[1].left <= (pair[0].left.max(60) as f64 * 1.03) as u64 + 1,
+                pair[1].left <= (pair[0].left.max(60) as f64 * 1.003) as u64 + 1,
                 "{pair:?}"
             );
             assert!(pair[1].permille >= pair[0].permille);
@@ -331,51 +396,74 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_raises_it_no_faster_than_a_doubling_each_half_minute() {
-        let t0 = Instant::now();
-        let mut pace = Pace::new(t0, 0);
-        let mut shown = None;
-        let mut sent = 0.0;
-        let mut seen: Vec<Shown> = Vec::new();
-        for second in 1..=200u64 {
-            let now = t0 + Duration::from_secs(second);
-            if second <= 40 {
-                sent += 5.0 * MB;
-            }
-            pace.sample(sent as u64, now);
-            let up = upload(sent, 253.0 * MB, second, pace.speed(now));
-            let next = settle(
-                shown,
-                target(Stage::Uploading, second, BLOCK, Some(up)),
-                second,
-            );
-            shown = Some(next);
-            seen.push(next);
-        }
+    fn a_stall_raises_it_no_faster_than_a_fifth_a_minute() {
+        let size = (253.0 * MB) as u64;
+        let sent = |second: u64| ((5.0 * MB) as u64 * second.min(40)).min(size);
+        let seen = play(size, BLOCK, 600, |_| Stage::Uploading, sent);
         let after_burst = seen[39].left;
         assert!(after_burst <= 160 + BLOCK, "{after_burst}");
-        let end = seen[199].left;
-        assert!(end > after_burst * 2, "{end} after {after_burst}");
-        for (i, pair) in seen.windows(2).enumerate() {
-            assert!(pair[1].left <= pair[0].left * 2 + 1, "{i} {pair:?}");
-        }
-        for pair in seen[40..].windows(31).map(|w| (w[0], w[30])) {
-            assert!(pair.1.left <= pair.0.left.max(60) * 2 + 1, "{pair:?}");
+        let end = seen[599].left;
+        assert!(end > after_burst, "{end} after {after_burst}");
+        for (i, pair) in seen.windows(61).map(|w| (w[0], w[60])).enumerate() {
+            assert!(
+                pair.1.left <= (pair.0.left.max(60) as f64 * 1.21) as u64 + 1,
+                "{i} {pair:?}"
+            );
         }
     }
 
     #[test]
-    fn the_speed_blends_spans_by_their_length() {
+    fn the_speed_is_the_guess_first_and_the_measure_by_and_by() {
         let t0 = Instant::now();
-        let mut pace = Pace::new(t0, 0);
-        assert_eq!(pace.speed(t0 + Duration::from_millis(500)), None);
-        pace.sample(1_000_000, t0 + Duration::from_secs(1));
-        assert_eq!(pace.speed(t0 + Duration::from_secs(1)), Some(1_000_000.0));
-        pace.sample(1_000_000, t0 + Duration::from_secs(11));
-        let slowed = pace.speed(t0 + Duration::from_secs(11)).unwrap();
-        assert!(slowed < 370_000.0 && slowed > 365_000.0, "{slowed}");
-        let pending = pace.speed(t0 + Duration::from_secs(41)).unwrap();
-        assert!(pending < slowed, "{pending}");
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let pace = Pace::new(t0, 0, 300_000_000, 600);
+        let (sent, speed) = pace.read(0, t0, at(0));
+        assert_eq!((sent, speed), (0, 500_000.0));
+        let (sent, speed) = pace.read(0, t0, at(60));
+        assert_eq!(sent, 30_000_000);
+        assert_eq!(speed, 500_000.0);
+        let (sent, speed) = pace.read(0, t0, at(190));
+        assert_eq!(sent, 45_000_000);
+        assert!(
+            speed < 500_000.0 / 2.0 && speed > 500_000.0 / 3.0,
+            "{speed}"
+        );
+        let (_, fast) = pace.read(1_000_000_000, at(600), at(600));
+        assert!(fast > 1_400_000.0 && fast < 1_600_000.0, "{fast}");
+    }
+
+    #[test]
+    fn the_first_guess_spreads_over_five_minutes_at_least() {
+        let t0 = Instant::now();
+        let (_, speed) = Pace::new(t0, 0, 300_000_000, 10).read(0, t0, t0);
+        assert_eq!(speed, 1_000_000.0);
+    }
+
+    #[test]
+    fn on_mutinynet_over_tor_it_falls_steadily_from_fifteen_minutes() {
+        let shown = mutinynet();
+        let left = |s: usize| shown[s - 1].left;
+        assert!(left(1) >= 898 && left(1) <= 900);
+        assert!(shown.iter().all(|s| s.left <= 900));
+        for (i, w) in shown.windows(61).enumerate() {
+            let (before, after) = (w[0].left.max(60), w[60].left);
+            assert!(
+                after * 100 <= before * 125 + 100,
+                "{i}: {before} then {after}"
+            );
+        }
+        for second in [130, 200, 300, 400, 500] {
+            let truth = 670 - second as u64;
+            let said = left(second);
+            assert!(
+                said <= truth * 2 + 60 && said * 2 + 60 >= truth,
+                "{second}: said {said}, took {truth}"
+            );
+        }
+        assert!(left(660) <= 60, "{}", left(660));
+        for pair in shown.windows(2) {
+            assert!(pair[1].permille >= pair[0].permille);
+        }
     }
 
     #[test]
