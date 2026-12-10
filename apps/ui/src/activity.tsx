@@ -40,8 +40,15 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
   return words[a.kind];
 }
 
+/** What a failed line says: Failed, or for a move whose coin the wallet gets back, Coming back and then Came back (History.kt `failedLineState`). */
+export function failedLineState(a: Pick<Item, "kind" | "detail">): string {
+  if (a.kind !== "moved") return "Failed";
+  if (a.detail.startsWith("refunded in ")) return "Came back";
+  return a.detail.startsWith("refund ") ? "Coming back" : "Failed";
+}
+
 function glyph(a: Item, coming: boolean): IconName {
-  if (a.state === "failed" && !coming) return "warning";
+  if (a.state === "failed" && !coming && failedLineState(a) === "Failed") return "warning";
   if (coming) return "down";
   switch (a.kind) {
     case "lightning":
@@ -77,7 +84,9 @@ export function optimizationCost(fee: number, failed: boolean): string {
 export function ActivityRow(props: { activity: Item; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
   const a = props.activity;
   const coming = props.coming ?? false;
-  const failed = !coming && a.state === "failed";
+  const ended = !coming && a.state === "failed";
+  const failedState = failedLineState(a);
+  const failed = ended && failedState === "Failed";
   const under = coming || a.state === "pending";
   const sign = coming ? "+" : signOf(a.kind, a.state);
   // A bearer note says where it stands: Waiting, Taken, Taken back (Bearer.kt `bearerLineState`).
@@ -89,7 +98,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
   if (props.contact) lines.push({ text: `${a.kind === "sent" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
   if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
   if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
-  if (failed) lines.push({ text: "Failed", tone: "error" });
+  if (ended) lines.push({ text: failedState, tone: failed ? "error" : undefined });
   else if (bearer) lines.push({ text: bearerLineState(a.state, a.detail), testid: under ? "pending" : "bearer-state", tone: under ? "pending" : undefined });
   else if (under) lines.push({ text: "Pending", testid: "pending", tone: "pending" });
   else if (a.at) lines.push({ text: day(a.at, props.now ?? Date.now() / 1000) });

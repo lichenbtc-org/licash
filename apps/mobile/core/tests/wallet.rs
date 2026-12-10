@@ -3031,6 +3031,14 @@ fn a_phone_takes_back_the_coins_of_a_move_whose_notes_it_never_claimed() {
     }
     alice.resume().unwrap();
     assert_eq!(alice.balance().unwrap().notes_msat, 0);
+    let line = alice
+        .history()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == moving.id);
+    let line = line.unwrap();
+    assert_eq!(line.state, State::Failed);
+    assert!(line.detail.starts_with("refund due: "), "{}", line.detail);
     let refunds = |net: &Net| -> Vec<Transaction> {
         let sent = net.sent().into_iter();
         let spending = sent.filter(|t| t.input.iter().any(|i| i.previous_output == funding));

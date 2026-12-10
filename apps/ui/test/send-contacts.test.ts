@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ALL, PENDING, bearerLineState, linesOf } from "../src/activity";
+import { ALL, PENDING, bearerLineState, failedLineState, linesOf } from "../src/activity";
 import { matching, recentContacts } from "../src/contacts";
 import { keyOf } from "../src/everyday";
 import type { Activity, Contact } from "../src/types";
@@ -48,6 +48,14 @@ describe("Activity's filter and its bearer note lines (History.kt)", () => {
     expect([ALL, PENDING]).toEqual(["All", "Pending"]);
     expect(linesOf(lines, false).map((a) => a.id)).toEqual(["a", "b", "c", "d"]);
     expect(linesOf(lines, true).map((a) => a.id)).toEqual(["b", "c"]);
+  });
+
+  test("a failed move line says whether its coin came back", () => {
+    expect(failedLineState({ kind: "moved", detail: "refunded in ab" })).toBe("Came back");
+    expect(failedLineState({ kind: "moved", detail: "refund ab on its way" })).toBe("Coming back");
+    expect(failedLineState({ kind: "moved", detail: "refund due: never told paid" })).toBe("Coming back");
+    expect(failedLineState({ kind: "moved", detail: "never told paid" })).toBe("Failed");
+    expect(failedLineState({ kind: "sent", detail: "refunded in ab" })).toBe("Failed");
   });
 
   test("a bearer note line says waiting, taken or taken back", () => {

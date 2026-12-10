@@ -35,6 +35,16 @@ class HistoryTest {
     }
 
     @Test
+    fun a_failed_move_line_says_whether_its_coin_came_back() {
+        fun failed(kind: Kind, detail: String) = line(kind, "m").copy(state = State.FAILED, detail = detail)
+        assertEquals("Came back", failedLineState(failed(Kind.MOVED, "refunded in ab")))
+        assertEquals("Coming back", failedLineState(failed(Kind.MOVED, "refund ab on its way")))
+        assertEquals("Coming back", failedLineState(failed(Kind.MOVED, "refund due: never told paid")))
+        assertEquals("Failed", failedLineState(failed(Kind.MOVED, "never told paid")))
+        assertEquals("Failed", failedLineState(failed(Kind.SENT, "refunded in ab")))
+    }
+
+    @Test
     fun a_bearer_note_line_says_waiting_taken_or_taken_back() {
         assertEquals("Waiting", bearerLineState(State.PENDING, "id"))
         assertEquals("Taken", bearerLineState(State.DONE, "id"))

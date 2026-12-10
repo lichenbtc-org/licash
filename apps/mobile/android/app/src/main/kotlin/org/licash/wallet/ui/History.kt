@@ -100,6 +100,17 @@ internal fun lines(ui: Ui, pending: Boolean): List<Activity> =
 internal fun shown(ui: Ui): List<Activity> = ui.history.filter { ui.developer || it.kind != Kind.OPTIMIZED }
 
 /**
+ * What a failed line says: Failed, or for a move whose coin the wallet gets back, Coming back
+ * and then Came back (the core's `detail` of the move says which, `refund` first).
+ */
+internal fun failedLineState(activity: Activity): String = when {
+    activity.kind != Kind.MOVED -> "Failed"
+    activity.detail.startsWith("refunded in ") -> "Came back"
+    activity.detail.startsWith("refund ") -> "Coming back"
+    else -> "Failed"
+}
+
+/**
  * A line of the history: an icon of its kind and direction, what it was,
  * its day, and its amount. One under way or failed says so in place of
  * its day.
@@ -107,7 +118,10 @@ internal fun shown(ui: Ui): List<Activity> = ui.history.filter { ui.developer ||
 @Composable
 private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, contact: String? = null, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val failed = !coming && activity.state == State.FAILED
+    val ended = !coming && activity.state == State.FAILED
+    val failedState = failedLineState(activity)
+    val lost = failedState == "Failed"
+    val failed = ended && lost
     val under = coming || activity.state == State.PENDING
     val sign = when {
         unsigned(activity) -> ""
@@ -172,7 +186,11 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
                 )
             }
             when {
-                failed -> Text("Failed", style = MaterialTheme.typography.bodySmall, color = colors.error)
+                ended -> Text(
+                    failedState,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lost) colors.error else colors.onSurfaceVariant,
+                )
                 // A bearer note says where it stands: Waiting, Taken, Taken back.
                 activity.kind == Kind.BEARER && !coming -> Text(
                     bearerLineState(activity.state, activity.detail),

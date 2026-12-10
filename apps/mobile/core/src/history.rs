@@ -948,6 +948,9 @@ pub fn confirmations(height: Option<u32>, next: Option<u32>) -> u32 {
 pub fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
     let (state, detail) = match &deposit.state {
         DepositState::Received => (State::Done, deposit.hub.clone()),
+        DepositState::Canceled(why) if deposit.funding.is_some() => {
+            (State::Failed, format!("refund due: {why}"))
+        }
         DepositState::Canceled(why) => (State::Failed, why.clone()),
         DepositState::Refunded(txid) => (State::Failed, format!("refunded in {txid}")),
         _ => (State::Pending, deposit.hub.clone()),
