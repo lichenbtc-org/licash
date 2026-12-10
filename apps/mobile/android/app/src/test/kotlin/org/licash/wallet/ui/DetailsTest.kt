@@ -36,7 +36,7 @@ class DetailsTest {
     private fun deposit(confirmations: UInt?, depth: UInt? = 2u) = Details.Moved(
         hub = "https://hub.example", hash = "h", provider = null, pays = null, address = "bc1q",
         payment = confirmations?.let { Onchain(txid = "t", fee = null, height = null, confirmations = it) },
-        depth = depth, fundBy = null, timeout = null, refund = null, cameBack = null, refundBlocks = null,
+        depth = depth, fundBy = null, timeout = null, refund = null, cameBack = null, refundBlocks = null, waiting = false,
     )
 
     private fun swap(lock: String?) = Details.Swap(
@@ -97,6 +97,8 @@ class DetailsTest {
         assertEquals("Confirming, about 20 min", status(moved, false, deposit(0u)))
         assertEquals("Confirming, about 10 min", status(moved, false, deposit(1u)))
         assertEquals("Almost there", status(moved, false, deposit(2u)))
+        assertEquals("Waiting on the hub", status(moved, false, deposit(2u).copy(waiting = true)))
+        assertEquals("Confirming, about 10 min", status(moved, false, deposit(1u).copy(waiting = true)))
         assertEquals("In your balance", status(line(Kind.MOVED, State.DONE), false, deposit(2u)))
     }
 

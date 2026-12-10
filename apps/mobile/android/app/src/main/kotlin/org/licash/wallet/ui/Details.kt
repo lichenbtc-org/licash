@@ -345,7 +345,11 @@ private fun moving(activity: Activity, move: Details.Moved, blockSecs: UInt): St
     val paid = move.payment ?: return "Waiting for its payment"
     val depth = (move.depth ?: 1u).toInt()
     val left = depth - paid.confirmations.toInt()
-    return if (left > 0) "Confirming, about ${minutes(left.toLong(), blockSecs)} min" else "Almost there"
+    return when {
+        left > 0 -> "Confirming, about ${minutes(left.toLong(), blockSecs)} min"
+        move.waiting -> "Waiting on the hub"
+        else -> "Almost there"
+    }
 }
 
 /** A step of a coin moving to Licash, as the timeline draws it. */
