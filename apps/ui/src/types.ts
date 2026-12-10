@@ -524,6 +524,10 @@ export interface Contract {
   created_at: number;
   step: OpeningStep | null;
   transfer: Transfer | null;
+  /** About how long setting it up takes still, in seconds, at least 1; 0 unless it is opening or confirming (Contract::seconds_left). */
+  seconds_left?: number;
+  /** How far setting it up is, in thousandths, by the same estimate (Contract::progress). */
+  progress?: number;
 }
 
 export interface ContractRange {

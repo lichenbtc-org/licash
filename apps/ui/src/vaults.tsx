@@ -72,7 +72,8 @@ import {
   sameHub,
   shownContract,
   splitFraction,
-  setupStep,
+  setupSays,
+  openingBar,
   stepNumber,
   timeLeft,
   stageSays,
@@ -329,7 +330,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const [planning, setPlanning] = useState(false);
   const here = cover(c, height, secs);
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
-  const step = c.step ? setupStep(c.step, c.transfer) : null;
+  const step = c.step && (c.seconds_left ?? 0) > 0 ? c.step : null;
+  const left = step ? timeLeft(c.seconds_left ?? 0) : null;
   const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
   // Where nothing watches the vault closed: when to open the app, once its deadline is near and she has not let it be exited.
   const core = useCore();
@@ -355,14 +357,19 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
         </span>
         <span class="entry-text">
           <span class="entry-title">Up to {sat(c.cap)}</span>
-          {(forced?.says ?? step?.says ?? here.left) ? (
+          {(forced?.says ?? left ?? here.left) ? (
             <span class="entry-sub wrap" data-testid={step ? "contract-step" : undefined}>
-              {forced?.says ?? step?.says ?? here.left}
+              {forced?.says ?? left ?? here.left}
             </span>
           ) : null}
-          {c.transfer && !forced && step ? (
+          {advanced && !forced && step ? (
+            <span class="entry-sub wrap" data-testid="contract-waits">
+              {setupSays(step)}
+            </span>
+          ) : null}
+          {advanced && c.transfer && !forced && step ? (
             <span class="entry-sub wrap" data-testid="contract-transfer">
-              {transferred(c.transfer, c.step?.type === "preparing")}
+              {transferred(c.transfer, step?.type === "preparing")}
             </span>
           ) : null}
         </span>
@@ -370,7 +377,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
           {forced?.stands ?? here.stands}
         </span>
       </button>
-      {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
+      {step ? <progress class="bar" value={openingBar(c)} max={1} aria-label="Setting up" /> : null}
       {step && !forced ? <PreparingHelp id={c.id} step={c.step} /> : null}
       {step && !forced && unwatched ? <Notice {...settingUpSays(core.kind === "web")} testid="setting-up-open" /> : null}
       {before ? (
@@ -904,7 +911,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         <Line label="Of it back into your balance" value={sat(paid.funded)} testid="paid-funded" />
         <Line label="Swap fee" value={msat(paid.payout.fee_msat)} testid="paid-fees" />
         <Line label="Swap provider" value={paid.payout.provider_name ?? shortHost(paid.payout.provider)} testid="paid-provider" />
-        <Say text={`Paid from your balance here. The contract opens on the coin once it confirms, ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
+        <Say text={`Paid from your balance here. The contract opens on the coin once it confirms, and takes ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
         {act.failure ? <Problem title="Couldn't pay for it" failure={act.failure} /> : null}
         <Button label={`Pay ${msat(total)}`} onClick={async () => {
             if ((await act.run(() => core.call("open_paid_contract", { quote: paid }))) !== undefined) done();
@@ -1125,7 +1132,7 @@ function fundDetail(stage: FundingStage, at: FundingStage, now: { coming: number
     case "in_block":
       return STAGES.indexOf(at) < STAGES.indexOf(stage) ? "One block is enough." : here && !now.offered ? "No contract fits it yet. Send more, or see it under your balance." : undefined;
     case "opening":
-      return here ? (now.vault?.step ? setupStep(now.vault.step).says : "Asking the hub") : undefined;
+      return here ? (now.vault?.step ? setupSays(now.vault.step) : "Asking the hub") : undefined;
     default:
       return undefined;
   }
@@ -1139,15 +1146,15 @@ function OpeningProgress(props: { vault: Contract | null }) {
   if (!props.vault || !step) return <progress class="bar" aria-label="Setting up" />;
   const transfer = props.vault.transfer;
   const busy = step.type === "preparing";
-  const left = transfer ? timeLeft(transfer, busy) : null;
+  const left = (props.vault.seconds_left ?? 0) > 0 ? timeLeft(props.vault.seconds_left ?? 0) : null;
   return (
     <div class="stack">
-      <progress class="bar" value={setupStep(step, transfer).done} max={SETUP_STEPS} aria-label="Setting up" data-testid="setup-progress" />
+      <progress class="bar" value={openingBar(props.vault)} max={1} aria-label="Setting up" data-testid="setup-progress" />
       {left ? <p class="hint" data-testid="setup-left">{left}</p> : null}
       <More label="Details">
         <Line label="Step" value={`${stepNumber(step)} of ${SETUP_STEPS}`} testid="setup-step" />
         {step.type === "confirming" ? <Line label="Confirmations" value={String(step.confirmations)} testid="setup-confirmations" /> : null}
-        {transfer ? <Line label="Sent" value={transferred(transfer, busy, false)} testid="setup-transfer" /> : null}
+        {transfer ? <Line label="Sent" value={transferred(transfer, busy)} testid="setup-transfer" /> : null}
       </More>
     </div>
   );

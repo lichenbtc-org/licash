@@ -333,7 +333,8 @@ export const exitWarning = (blocks: number, blockSecs: number): string | null =>
 export const EXIT_MEANS =
   "Should the hub stop answering, your wallet claims your money onchain. Each hub chooses how long it gets to respond and prove its side: longer suits a hub that may be down a while, shorter brings your money back sooner. This is the most it can take, counted from your claim.";
 export const MOCK = "This contract is a test one: it protects nothing.";
-export const SETUP_TAKES = "A few minutes, then a confirmation onchain";
+/** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS` (Protect.kt `SETUP_TAKES`). */
+export const SETUP_TAKES = "About 15 min";
 export const PROTECTED_AMOUNT = "Protected amount";
 export const USE_LESS = "The same contract, moving out only the cost, the reserve and 1,000 sat. The hub funds nearly all of it and charges interest on it, so it costs more.";
 export const BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this.";

@@ -507,7 +507,8 @@ fn more() -> String {
         "state": {"type": "protecting"}, "mock": false, "cap": 100_000, "covers_msat": 100_000_000,
         "price": 900, "reserve": 1_000, "funded": 0, "funded_received": false, "paid_from": 0,
         "protects_until": 900_000, "renew_by": 899_000, "closes_at": 901_000, "funding": null, "created_at": 1_700_000_000,
-        "step": {"type": "preparing", "seconds": 4}, "transfer": {"bytes": 10, "seconds": 2, "expected": 100, "expected_known": true}}),
+        "step": {"type": "preparing", "seconds": 4}, "transfer": {"bytes": 10, "seconds": 2, "expected": 100, "expected_known": true},
+        "seconds_left": 900, "progress": 20}),
     );
     add("contractQuote", "ContractQuote", quote.clone());
     // A hub's vaults as the wallet reads them: of a range to choose within, and fixed.

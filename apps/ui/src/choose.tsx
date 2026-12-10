@@ -383,7 +383,7 @@ export function Choosing(props: ChoosingProps) {
             </div>
           ) : null}
           {warned ? null : <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} />}
-          <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
+          <Line label="Takes" value={SETUP_TAKES} />
         </More>
       </div>
       {core.caps.watchesClosed ? (

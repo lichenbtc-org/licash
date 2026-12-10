@@ -43,7 +43,8 @@ import {
   watchPreparing,
   type PreparingWatch,
   stageSays,
-  setupStep,
+  setupSays,
+  openingBar,
   SETUP_STEPS,
   sized,
   stepNumber,
@@ -93,44 +94,37 @@ describe("a vault as a card", () => {
     expect(cover(protecting({ mock: true }), 1).stands).toBe("Protecting");
   });
   test("steps of setting up", () => {
-    expect(setupStep({ type: "preparing", seconds: 125 })).toEqual({ done: 0.75, says: "Preparing it, a few minutes · 2 min 05 s" });
-    expect(setupStep({ type: "confirming", confirmations: 0 }).says).toBe("Waiting for Bitcoin");
-    expect(setupStep({ type: "confirming", confirmations: 1 }).says).toBe("Confirming");
+    expect(setupSays({ type: "preparing", seconds: 125 })).toBe("Preparing the contract");
+    expect(setupSays({ type: "confirming", confirmations: 0 })).toBe("Waiting for Bitcoin");
+    expect(setupSays({ type: "confirming", confirmations: 1 })).toBe("Confirming");
+    expect(setupSays({ type: "terms" })).toBe("Asking the hub");
+    expect(setupSays({ type: "uploading" })).toBe("Sending to the hub");
+    expect(stepNumber({ type: "terms" })).toBe(1);
+    expect(stepNumber({ type: "confirming", confirmations: 0 })).toBe(SETUP_STEPS);
   });
-  test("what a transfer says", () => {
-    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s · about 58 s left");
+  test("what a transfer says, for advanced mode", () => {
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s");
     expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 }, true)).toBe("12.0 MB of about 100.0 MB");
-    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 }, false, false)).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s");
-  });
-  test("no time left until the hub said how much it sends, nor from a first few seconds (Words.kt timeLeft)", () => {
     const guess = { bytes: 5_000_000, seconds: 10, expected: 251_000_000, expected_known: false };
     expect(sized(guess)).toBe(false);
     expect(transferred(guess)).toBe("5.0 MB sent · 0.5 MB/s");
-    expect(timeLeft(guess)).toBeNull();
-    const known = { bytes: 12_000_000, seconds: 8, expected: 100_100_000, expected_known: true };
-    expect(timeLeft(known)).toBe("about 58 s left");
-    expect(timeLeft({ ...known, seconds: 4 })).toBeNull();
-    expect(timeLeft(known, true)).toBeNull();
+    expect(transferred({ bytes: 100_000, expected: 250_000_000, expected_known: true, seconds: 48 })).toBe("0.1 MB of about 250.0 MB · 2 kB/s");
   });
-  test("the upload step moves the bar with the bytes sent, never backwards (Words.kt setup)", () => {
-    const up = { type: "uploading" } as const;
-    expect(setupStep(up).done).toBe(2);
-    expect(setupStep(up, { bytes: 9_000_000, seconds: 3, expected: 251_000_000, expected_known: false }).done).toBe(2);
-    expect(setupStep(up, { bytes: 252_000_000, seconds: 100, expected: 275_000_000, expected_known: true }).done).toBeCloseTo(2 + (2 * 252) / 275, 4);
-    const steps = [
-      setupStep({ type: "terms" }).done,
-      setupStep({ type: "preparing", seconds: 1, done: 78, total: 78 }).done,
-      setupStep({ type: "choosing" }).done,
-      setupStep(up).done,
-      setupStep(up, { bytes: 100, seconds: 1, expected: 200, expected_known: true }).done,
-      setupStep(up, { bytes: 300_000_000, seconds: 1, expected: 300_000_000, expected_known: true }).done,
-      setupStep({ type: "signatures" }).done,
-      setupStep({ type: "signing" }).done,
-      setupStep({ type: "confirming", confirmations: 0 }).done,
-    ];
-    expect(steps).toEqual([...steps].sort((a, b) => a - b));
-    expect(stepNumber({ type: "terms" })).toBe(1);
-    expect(stepNumber({ type: "confirming", confirmations: 0 })).toBe(SETUP_STEPS);
+  test("the time left is the core's estimate, never zero (Words.kt timeLeft)", () => {
+    expect(timeLeft(900)).toBe("About 15 min left");
+    expect(timeLeft(60)).toBe("About 1 min left");
+    expect(timeLeft(90)).toBe("About 2 min left");
+    expect(timeLeft(59)).toBe("Less than a minute left");
+    expect(timeLeft(0)).toBe("Less than a minute left");
+    expect(timeLeft(89 * 60)).toBe("About 89 min left");
+    expect(timeLeft(90 * 60)).toBe("About 2 hours left");
+    expect(timeLeft(3 * 3600)).toBe("About 3 hours left");
+  });
+  test("the bar is the core's progress (Words.kt openingBar)", () => {
+    const opening = { ...protecting(), progress: 0, state: { type: "opening" } } as Contract;
+    expect(openingBar(opening)).toBe(0);
+    expect(openingBar({ ...opening, progress: 250 })).toBe(0.25);
+    expect(openingBar({ ...opening, progress: 5_000 })).toBe(1);
   });
   test("spans of blocks", () => {
     expect(blocksSpan(0)).toBe("now");
@@ -456,27 +450,21 @@ describe("how far preparing a contract is", () => {
     expect(preparingSays(preparing(3, 78))).toBe("Preparing the contract: 3 of 78 parts");
     expect(preparingSays(preparing(0, 78))).toBe("Preparing the contract: 0 of 78 parts");
     expect(preparingSays(preparing(78, 78))).toBe("Preparing the contract: finishing");
-    expect(setupStep(preparing(3, 78)).says).toBe("Preparing the contract: 3 of 78 parts");
+    expect(setupSays(preparing(3, 78))).toBe("Preparing the contract: 3 of 78 parts");
   });
-  test("as before where they are not counted, the time it has with it", () => {
-    expect(preparingSays(preparing(0, 0, 125))).toBe("Preparing it, a few minutes · 2 min 05 s");
-    expect(preparingSays({ type: "preparing", seconds: 125 })).toBe("Preparing it, a few minutes · 2 min 05 s");
-  });
-  test("its bar moves between the step before it and the one after", () => {
-    expect(setupStep(preparing(0, 78)).done).toBe(0.75);
-    expect(setupStep(preparing(39, 78)).done).toBeCloseTo(1.125);
-    expect(setupStep(preparing(78, 78)).done).toBe(1.5);
-    expect(setupStep(preparing(0, 0)).done).toBe(0.75);
+  test("with no counter where they are not counted", () => {
+    expect(preparingSays(preparing(0, 0, 125))).toBe("Preparing the contract");
+    expect(preparingSays({ type: "preparing", seconds: 125 })).toBe("Preparing the contract");
   });
 });
 
 describe("preparing says the same on Android", () => {
   test("its words", async () => {
     const words = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Words.kt").text();
-    expect(words).toContain('"Preparing it, a few minutes · ${ticking(step.seconds)}"');
+    expect(words).toContain('"Preparing the contract"');
+    expect(words).toContain('"About ${(left + 30) / 60} min left"');
     expect(words).toContain('"Preparing the contract: ${step.done} of ${step.total} parts"');
     expect(words).toContain('"Preparing the contract: finishing"');
-    expect(words).toContain("0.75f + 0.75f *");
   });
 });
 

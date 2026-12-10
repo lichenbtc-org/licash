@@ -168,10 +168,10 @@ const partsOf = (step: Extract<OpeningStep, { type: "preparing" }>): { done: num
   return total > 0 ? { done: Math.min(step.done ?? 0, total), total } : null;
 };
 
-/** What preparing a contract says: how many parts are done when they are counted, else that it takes a few minutes, with the time it has (Words.kt `preparingSays`). */
+/** What preparing a contract says: how many parts are done when they are counted, else just that it is being prepared: the time left is said once, apart (Words.kt `preparingSays`). */
 export function preparingSays(step: Extract<OpeningStep, { type: "preparing" }>): string {
   const parts = partsOf(step);
-  if (!parts) return `Preparing it, a few minutes · ${ticking(step.seconds)}`;
+  if (!parts) return "Preparing the contract";
   return parts.done < parts.total ? `Preparing the contract: ${parts.done} of ${parts.total} parts` : "Preparing the contract: finishing";
 }
 
@@ -207,62 +207,49 @@ export const PREPARING_RESTART = "Nothing is lost: it starts the preparation ove
 /** Whether `t` knows how much it sends in all: the hub said, not the core's guess, which is no knowledge (Words.kt `sized`). */
 export const sized = (t: Transfer): boolean => t.expected_known;
 
-/** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known (Words.kt `uploaded`). */
-export const uploaded = (t: Transfer | null | undefined): number => (!t || !sized(t) || t.expected === 0 ? 0 : Math.min(1, Math.max(0, t.bytes / t.expected)));
-
 /** Which of the {@link SETUP_STEPS} `step` is, from 1 (Words.kt `stepNumber`). */
 export function stepNumber(step: OpeningStep): number {
   return { terms: 1, preparing: 2, choosing: 3, uploading: 4, signatures: 5, signing: 6, confirming: 7 }[step.type];
 }
 
-/** How far setting up is, in steps of {@link SETUP_STEPS}, and what it waits on (Words.kt `setup`). */
-export function setupStep(step: OpeningStep, transfer?: Transfer | null): { done: number; says: string } {
+/** What setting up waits on, in a word or two (Words.kt `setupSays`). */
+export function setupSays(step: OpeningStep): string {
   switch (step.type) {
     case "terms":
-      return { done: 0, says: "Asking the hub" };
-    case "preparing": {
-      // Preparing spans 0.75 to 1.5 of the steps: by its parts, where they are counted.
-      const parts = partsOf(step);
-      return { done: parts ? 0.75 + (0.75 * parts.done) / parts.total : 0.75, says: preparingSays(step) };
-    }
+      return "Asking the hub";
+    case "preparing":
+      return preparingSays(step);
     case "choosing":
-      return { done: 1.5, says: "The hub is choosing" };
+      return "The hub is choosing";
     case "uploading":
-      // Uploading spans 2 to 4 of the steps, the most of the wait: by the bytes sent, once the size is known.
-      return { done: 2 + 2 * uploaded(transfer), says: "Sending to the hub" };
+      return "Sending to the hub";
     case "signatures":
-      return { done: 4, says: "Waiting for the hub" };
+      return "Waiting for the hub";
     case "signing":
-      return { done: 5, says: "Signing" };
+      return "Signing";
     case "confirming":
-      return { done: 6, says: step.confirmations === 0 ? "Waiting for Bitcoin" : "Confirming" };
+      return step.confirmations === 0 ? "Waiting for Bitcoin" : "Confirming";
   }
 }
 
+/** About how long setting up takes still, from the core's estimate in `seconds`: `About 15 min left`, never 0 while it goes on (Words.kt `timeLeft`). */
+export function timeLeft(seconds: number): string {
+  return seconds < 60 ? "Less than a minute left" : seconds < 90 * 60 ? `About ${Math.floor((seconds + 30) / 60)} min left` : `About ${Math.floor((seconds + 1800) / 3600)} hours left`;
+}
+
+/** How far `c`, being set up, is, from 0 to 1: the core's, by the same estimate as its time left (Words.kt `openingBar`). */
+export const openingBar = (c: Contract): number => Math.min(1, Math.max(0, (c.progress ?? 0) / 1000));
+
 const megabytes = (bytes: number): string => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
-/** What setting up sent and got so far, and its speed, and with `withLeft` the time left (Words.kt `transferred`). */
-export function transferred(t: Transfer, busy = false, withLeft = true): string {
+/** What setting up sent and got so far, and its speed, for advanced mode and details (Words.kt `transferred`). */
+export function transferred(t: Transfer, busy = false): string {
   const parts = [sized(t) ? `${megabytes(t.bytes)} of about ${megabytes(t.expected)}` : `${megabytes(t.bytes)} sent`];
   if (!busy && t.seconds > 0 && t.bytes > 0) {
     const rate = Math.floor(t.bytes / t.seconds);
     parts.push(rate < 100_000 ? `${Math.floor(rate / 1000)} kB/s` : `${megabytes(rate)}/s`);
-    const left = withLeft ? timeLeft(t, busy) : null;
-    if (left) parts.push(left);
   }
   return parts.join(" · ");
-}
-
-/** The seconds of speed a time left is told after: a first few seconds say little of it. */
-const MIN_RATE_SECONDS = 5;
-
-/** About how long the rest takes at its speed: none until the hub said how much it is, nor while the wallet works a step out itself, nor from a first few seconds, nor past what was expected (Words.kt `timeLeft`). */
-export function timeLeft(t: Transfer, busy = false): string | null {
-  if (busy || !sized(t) || t.seconds < MIN_RATE_SECONDS || t.bytes === 0) return null;
-  const rate = Math.floor(t.bytes / t.seconds);
-  if (t.expected <= t.bytes || rate === 0) return null;
-  const left = Math.floor((t.expected - t.bytes) / rate);
-  return left === 0 ? "almost done" : left < 60 ? `about ${left} s left` : left < 90 * 60 ? `about ${Math.floor((left + 59) / 60)} min left` : `about ${Math.floor((left + 1800) / 3600)} h left`;
 }
 
 export interface Forcing {

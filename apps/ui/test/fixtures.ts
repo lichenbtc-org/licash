@@ -577,9 +577,11 @@ export const contract: Contract = {
   "mock": false,
   "paid_from": 0,
   "price": 900,
+  "progress": 20,
   "protects_until": 900000,
   "renew_by": 899000,
   "reserve": 1000,
+  "seconds_left": 900,
   "state": {
     "type": "protecting"
   },
