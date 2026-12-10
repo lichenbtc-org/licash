@@ -1324,7 +1324,7 @@ async fn a_payout_is_declined_held_too_long_or_worth_too_little_for_its_fees() {
         .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await;
     assert!(
-        matches!(&quote, Err(Error::Invalid(why)) if why.contains("coins of 1600")),
+        matches!(&quote, Err(Error::OutsideRange { asked: 1_000, least, .. }) if *least > 1_000),
         "{quote:?}"
     );
     // The rate risen since its quote: declined once its lock is made, and
