@@ -5,9 +5,9 @@
 
 use licash_desktop::{failure, Connection, ConnectionKind, Reach, State};
 use licash_mobile::{
-    Activity, Balance, Code, ContractRange, ContractTerms, FoundHub, Hub, InvoiceQuote, Kind,
-    LicashError, LightningInvoice, LnurlPay, Network, Paid, PayQuote, PayoutQuote, Range, Rate,
-    Scan, Scanned, State as Stage, ViaProvider,
+    Activity, Balance, Code, ContractRange, ContractTerms, FoundHub, Hub, HubRails, HubWay,
+    HubWays, InvoiceQuote, Kind, LicashError, LightningInvoice, LnurlPay, Network, Paid, PayQuote,
+    PayoutQuote, Range, Rate, Scan, Scanned, State as Stage, ViaProvider,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -176,7 +176,7 @@ fn the_view_reads_what_the_host_answers() {
          ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractFee,\n  ContractFit,\n  ContractInspection,\n  \
          ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
          ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  \
-         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  \
+         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  HubWays,\n  \
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
          PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
@@ -208,6 +208,50 @@ fn the_view_reads_what_the_host_answers() {
             hub: hub(),
             ways: None,
         }],
+    );
+    let way = |providers, most: Option<u64>, fee: Option<u64>| HubWay {
+        providers,
+        most_msat: most.map(|sat| sat * 1_000),
+        fee_msat: fee.map(|sat| sat * 1_000),
+    };
+    let none = way(0, None, None);
+    fixtures += &constant(
+        "hubWays",
+        "HubWays",
+        HubWays {
+            amount_msat: 100_000_000,
+            into: way(3, Some(2_000_000), Some(250)),
+            out: way(2, Some(500_000), Some(400)),
+            into_by: HubRails {
+                licash: way(1, Some(1_000_000), Some(250)),
+                onchain: way(2, Some(2_000_000), Some(300)),
+                lightning: none,
+            },
+            out_by: HubRails {
+                licash: none,
+                onchain: way(2, Some(500_000), Some(400)),
+                lightning: way(1, Some(100_000), Some(0)),
+            },
+        },
+    );
+    fixtures += &constant(
+        "noWays",
+        "HubWays",
+        HubWays {
+            amount_msat: 100_000_000,
+            into: way(1, Some(300_000), Some(500)),
+            out: none,
+            into_by: HubRails {
+                licash: none,
+                onchain: way(1, Some(300_000), Some(500)),
+                lightning: none,
+            },
+            out_by: HubRails {
+                licash: none,
+                onchain: none,
+                lightning: none,
+            },
+        },
     );
     fixtures += &constant(
         "code",

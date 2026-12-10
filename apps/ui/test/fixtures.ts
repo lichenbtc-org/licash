@@ -32,13 +32,13 @@ import type {
   FeesRaised,
   ForceCloseFees,
   FoundHub,
-  HubWays,
   FrozenHub,
   Holding,
   HostState,
   Hub,
   HubExport,
   HubKeys,
+  HubWays,
   ImportedNotes,
   ImportSource,
   InvoiceQuote,
@@ -155,28 +155,6 @@ export const balance: Balance = {
   "fees": 0,
   "opening_coins": 0
 };
-export const hubWays: HubWays = {
-  amount_msat: 100_000_000,
-  into: { providers: 3, most_msat: 2_000_000_000, fee_msat: 250_000 },
-  out: { providers: 2, most_msat: 500_000_000, fee_msat: 400_000 },
-  into_by: {
-    licash: { providers: 1, most_msat: 1_000_000_000, fee_msat: 250_000 },
-    onchain: { providers: 2, most_msat: 2_000_000_000, fee_msat: 300_000 },
-    lightning: { providers: 0 },
-  },
-  out_by: {
-    licash: { providers: 0 },
-    onchain: { providers: 2, most_msat: 500_000_000, fee_msat: 400_000 },
-    lightning: { providers: 1, most_msat: 100_000_000, fee_msat: 0 },
-  },
-};
-export const noWays: HubWays = {
-  amount_msat: 100_000_000,
-  into: { providers: 1, most_msat: 300_000_000, fee_msat: 500_000 },
-  out: { providers: 0 },
-  into_by: { licash: { providers: 0 }, onchain: { providers: 1, most_msat: 300_000_000, fee_msat: 500_000 }, lightning: { providers: 0 } },
-  out_by: { licash: { providers: 0 }, onchain: { providers: 0 }, lightning: { providers: 0 } },
-};
 export const found: FoundHub[] = [
   {
     "name": "Hub",
@@ -207,6 +185,84 @@ export const found: FoundHub[] = [
     }
   }
 ];
+export const hubWays: HubWays = {
+  "amount_msat": 100000000,
+  "into": {
+    "providers": 3,
+    "most_msat": 2000000000,
+    "fee_msat": 250000
+  },
+  "out": {
+    "providers": 2,
+    "most_msat": 500000000,
+    "fee_msat": 400000
+  },
+  "into_by": {
+    "licash": {
+      "providers": 1,
+      "most_msat": 1000000000,
+      "fee_msat": 250000
+    },
+    "onchain": {
+      "providers": 2,
+      "most_msat": 2000000000,
+      "fee_msat": 300000
+    },
+    "lightning": {
+      "providers": 0
+    }
+  },
+  "out_by": {
+    "licash": {
+      "providers": 0
+    },
+    "onchain": {
+      "providers": 2,
+      "most_msat": 500000000,
+      "fee_msat": 400000
+    },
+    "lightning": {
+      "providers": 1,
+      "most_msat": 100000000,
+      "fee_msat": 0
+    }
+  }
+};
+export const noWays: HubWays = {
+  "amount_msat": 100000000,
+  "into": {
+    "providers": 1,
+    "most_msat": 300000000,
+    "fee_msat": 500000
+  },
+  "out": {
+    "providers": 0
+  },
+  "into_by": {
+    "licash": {
+      "providers": 0
+    },
+    "onchain": {
+      "providers": 1,
+      "most_msat": 300000000,
+      "fee_msat": 500000
+    },
+    "lightning": {
+      "providers": 0
+    }
+  },
+  "out_by": {
+    "licash": {
+      "providers": 0
+    },
+    "onchain": {
+      "providers": 0
+    },
+    "lightning": {
+      "providers": 0
+    }
+  }
+};
 export const code: Code = {
   "text": "licash1...",
   "qr": "LICASH1...",
