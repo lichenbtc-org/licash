@@ -688,6 +688,7 @@ mod tests {
             funded_received: true,
             paid_from: 0,
             protects_until: 0,
+            renew_by: 0,
             closes_at: 0,
             funding: None,
             created_at,

@@ -139,7 +139,28 @@ pub(super) fn planned_force_at(
 ) -> Result<u32> {
     let margin = consent(wallet_file)?.map_or(0, |c| c.exit_margin);
     let s = safety::of_seed(seed, network, wallet_file, id, tip, (margin, TIMEOUT_SLACK))?;
-    Ok(deadlines(s.request_by.unwrap_or(0), DAY).1)
+    Ok(planned_force(&s))
+}
+
+/// The block from which her exit forces a contract of safety `s` closed.
+fn planned_force(s: &safety::Safety) -> u32 {
+    deadlines(s.request_by.unwrap_or(0), DAY).1
+}
+
+/// Blocks a lock at a hub lasts at most, from the block it is made at: its
+/// expiry, at the depth it is owed its refund at, and the hub's reaction
+/// stay within its `window` ([`licash_api::Locks::latest_expiry`]).
+pub fn full_lock(locks: &licash_api::Locks) -> u32 {
+    locks.window.saturating_sub(locks.reaction)
+}
+
+/// The last block a lock of the hub's full length, `lock` blocks
+/// ([`full_lock`]), made then, is still allowed by the lock guard for a
+/// contract of safety `s`: its refund is owed by `planned_force_at`, the
+/// block the lock guard holds locks to. From the block after it payments
+/// there can be refused or shortened, so the contract is renewed by it.
+pub fn renew_by(s: &safety::Safety, lock: u32) -> u32 {
+    planned_force(s).saturating_sub(lock)
 }
 
 /// Revoke her consent: no step more is taken. Those under way go on.

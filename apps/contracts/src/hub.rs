@@ -884,6 +884,28 @@ impl Openings {
         self.timing().covers_locks(window)
     }
 
+    /// Warn if the contracts it quotes, their least `min_blocks` long, leave
+    /// holders fewer than [`crate::holder::LEAST_USEFUL`] blocks to make
+    /// payments in once their locks, `window` blocks long at most with the
+    /// hub's `reaction`, are held to their exit's plan: wallets offer no
+    /// contract there that short.
+    pub fn warn_if_short(&self, window: u32, reaction: u32) {
+        let timing = self.timing();
+        let lock = window.saturating_sub(reaction);
+        let min_blocks = timing.range().min_blocks;
+        match timing.least_useful_blocks(self.keyset.clone(), lock) {
+            Ok(least) if min_blocks < least => tracing::warn!(
+                min_blocks,
+                least,
+                "the contracts' least length leaves holders under {} blocks to pay in: \
+                 wallets offer no contract shorter than {least} blocks here",
+                crate::holder::LEAST_USEFUL
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("the contracts' useful length: {e:#}"),
+        }
+    }
+
     /// Its terms now.
     fn timing(&self) -> Timing {
         *self.timing.read().unwrap_or_else(|e| e.into_inner())

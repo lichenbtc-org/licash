@@ -69,6 +69,10 @@ pub fn after_assert(quote: &Quote) -> u32 {
     (windows + SPARE).max(AFTER_ASSERT)
 }
 
+/// The fewest useful blocks ([`useful_blocks`]) a contract is offered for:
+/// a week of Bitcoin's blocks.
+pub const LEAST_USEFUL: u32 = 1_008;
+
 /// The blocks she has to respond to the hub's request, at least.
 pub const RESPONSE_WINDOW: u16 = 8;
 
@@ -1248,10 +1252,7 @@ fn wanted(offer: &Offer, tip: u32, blocks: u32) -> Result<Wanted> {
         "the hub asks {response_window} blocks to respond in, more than {most}"
     );
     let request_height = close_height
-        .checked_sub(after_assert(&offer.quote))
-        .and_then(|h| h.checked_sub(u32::from(response_window)))
-        .and_then(|h| h.checked_sub(u32::from(offer.quote.graph.contest_window)))
-        .and_then(|h| h.checked_sub(u32::from(offer.quote.graph.assert_window)))
+        .checked_sub(request_to_close(offer))
         .filter(|a| *a > tip)
         .with_context(|| format!("{blocks} blocks leave no time to recover in"))?;
     Ok(Wanted {
@@ -1259,6 +1260,47 @@ fn wanted(offer: &Offer, tip: u32, blocks: u32) -> Result<Wanted> {
         close_height,
         response_window,
     })
+}
+
+/// The blocks from her request height to the close on `offer` ([`wanted`]):
+/// her window to contest the hub's response, the hub's to assert and
+/// everything [`after_assert`].
+fn request_to_close(offer: &Offer) -> u32 {
+    let g = &offer.quote.graph;
+    after_assert(&offer.quote)
+        + u32::from(response_window(offer))
+        + u32::from(g.contest_window)
+        + u32::from(g.assert_window)
+}
+
+/// The blocks of a contract's length that are no use for payments: from
+/// its opening, a request she must make to recover, with the hub's window
+/// to answer, her exit margin and a timeout's slack kept before it
+/// ([`safety::Safety::request_by`]), her exit's day for a forced close, and
+/// the full length of a lock the hub admits, `lock` blocks
+/// ([`exit::full_lock`]), are spent before the block it is renewed by
+/// ([`exit::renew_by`]).
+pub fn useless_blocks(offer: &Offer, exit_margin: u32, lock: u32) -> u32 {
+    request_to_close(offer)
+        + u32::from(response_window(offer))
+        + exit_margin
+        + exit::TIMEOUT_SLACK
+        + exit::DAY
+        + lock
+}
+
+/// The blocks of a contract of `blocks` on `offer` that are of use: those
+/// from its opening to the block it is renewed by, as the lock guard
+/// holds the locks of the hub at `locks` to its exit's plan
+/// ([`exit::renew_by`], `exit_margin` her consent's, or none).
+pub fn useful_blocks(offer: &Offer, blocks: u32, exit_margin: u32, lock: u32) -> u32 {
+    blocks.saturating_sub(useless_blocks(offer, exit_margin, lock))
+}
+
+/// The fewest blocks a contract on `offer` is worth opening for: those
+/// [`LEAST_USEFUL`] blocks are of use ([`useful_blocks`]) in.
+pub fn least_blocks(offer: &Offer, exit_margin: u32, lock: u32) -> u32 {
+    useless_blocks(offer, exit_margin, lock).saturating_add(LEAST_USEFUL)
 }
 
 /// The notes she funds `funded` sat of a contract on `quote` with: refused
@@ -2393,6 +2435,83 @@ mod tests {
             }
             // One block fewer than the least leaves less than that.
             assert!(timing.allows(CAP, r.min_blocks - 1).is_err());
+        }
+    }
+
+    /// The useful blocks of a length are those from opening to the block
+    /// her exit's plan lets a lock of the hub's full length be made by,
+    /// as her deadlines, her safety and her exit make it of the terms: on
+    /// Bitcoin's blocks and on Mutinynet's, with and without a margin.
+    #[cfg(feature = "node")]
+    #[test]
+    fn useful_blocks_are_those_before_the_exit_plans_refuse_a_full_lock() {
+        use crate::hub::terms::{Range, Timing, CAP};
+        let keyset = licash::note::IssuerKeys::from_seed(&[1; 32], 0, 4).unwrap();
+        let keyset = keyset.keyset().unwrap();
+        let range = Range {
+            min_cap: CAP,
+            max_cap: 100_000_000,
+            max_blocks: 26_280,
+            ppm_year: 10_000,
+            ppm_year_funded: 0,
+        };
+        for profile in [ChainProfile::Core30Mainnet, ChainProfile::Mutinynet] {
+            let timing = Timing::of(profile, range).unwrap();
+            let checkpoint = Checkpoint::genesis(profile).unwrap();
+            let tip = checkpoint.height();
+            let blocks = 26_280;
+            let mut quote = timing.quote_for(keyset.clone(), checkpoint, CAP, blocks, 0);
+            if profile == ChainProfile::Core30Mainnet {
+                quote.graph.id = licash::recovery::PI1_ALONE_FROM;
+            }
+            let offer = Offer {
+                bounds: timing.bounds(&quote),
+                quote,
+            };
+            for (window, reaction) in [(432, 6), (144, 0), (1_000, 12)] {
+                let locks = licash_api::Locks {
+                    checkpoint: licash_api::Hex(Vec::new()),
+                    height: tip,
+                    window,
+                    reaction,
+                    min_depth: 1,
+                    max_headers: 0,
+                };
+                let lock = exit::full_lock(&locks);
+                for margin in [0, 6, 2_016] {
+                    let wanted = wanted(&offer, tip, blocks).unwrap();
+                    let safety = safety::Safety::new(
+                        wanted.request_height,
+                        u32::from(wanted.response_window),
+                        margin,
+                        exit::TIMEOUT_SLACK,
+                        0,
+                        None,
+                    );
+                    let renew_by = exit::renew_by(&safety, lock);
+                    let useful = useful_blocks(&offer, blocks, margin, lock);
+                    let what = format!("{profile} {window} {reaction} {margin}");
+                    assert_eq!(renew_by, tip + useful, "{what}");
+                    // A full lock made then is owed its refund by the block
+                    // her exit forces closed, and one block later it is not.
+                    let force_at = safety.request_by.unwrap() - exit::DAY;
+                    assert_eq!(renew_by + lock, force_at, "{what}");
+                    // The least length is just as long as a week's blocks.
+                    let least = least_blocks(&offer, margin, lock);
+                    assert_eq!(useful_blocks(&offer, least, margin, lock), LEAST_USEFUL);
+                    assert!(useful_blocks(&offer, least - 1, margin, lock) < LEAST_USEFUL);
+                }
+            }
+            // A length too short to recover in is of no use at all.
+            let locks = licash_api::Locks {
+                checkpoint: licash_api::Hex(Vec::new()),
+                height: tip,
+                window: 432,
+                reaction: 6,
+                min_depth: 1,
+                max_headers: 0,
+            };
+            assert_eq!(useful_blocks(&offer, 100, 0, exit::full_lock(&locks)), 0);
         }
     }
 

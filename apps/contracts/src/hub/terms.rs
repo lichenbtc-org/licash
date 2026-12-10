@@ -718,6 +718,20 @@ impl Timing {
         Ok(())
     }
 
+    /// The fewest blocks a contract lasts for [`crate::holder::LEAST_USEFUL`]
+    /// of them to be of use to a holder with no exit margin, its locks
+    /// living `lock` blocks at most ([`crate::holder::least_blocks`]): what
+    /// the hub's least contract should reach.
+    pub fn least_useful_blocks(&self, keyset: Keyset, lock: u32) -> Result<u32> {
+        let checkpoint = Checkpoint::genesis(self.profile)?;
+        let quote = self.quote_for(keyset, checkpoint, CAP, self.min_blocks(), 0);
+        let offer = crate::Offer {
+            bounds: self.bounds(&quote),
+            quote,
+        };
+        Ok(crate::holder::least_blocks(&offer, 0, lock))
+    }
+
     /// The blocks the hub's prover has for a proof its quotes commit it
     /// to: the assert window less its response's burial, the block the
     /// assertion confirms in and the deadline margin (2).

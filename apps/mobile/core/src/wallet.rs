@@ -277,6 +277,9 @@ impl Wallet {
         tor: Option<Arc<TorClient>>,
         wallet: impl FnOnce(&Path, Http) -> Result<licash_wallet::Wallet<Http>, licash_wallet::Error>,
     ) -> Result<Arc<Self>, LicashError> {
+        // The contracts' list tells each when to renew it by: what was
+        // signed never changes, so it is read once, not at each refresh.
+        licash_contracts::keep_signed_graphs(8);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()

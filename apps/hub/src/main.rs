@@ -1515,6 +1515,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     openings
                         .check_lock_window(lock_window)
                         .context("--lock-window")?;
+                    openings.warn_if_short(lock_window, policy.timing.reaction);
                     if let Some(payout) = payout_wallet {
                         runtime
                             .block_on(openings.pay_out_to(payout))

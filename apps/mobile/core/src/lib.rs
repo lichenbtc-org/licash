@@ -804,6 +804,15 @@ pub struct Contract {
     /// The block from which it protects nothing: the last a recovery
     /// can start by.
     pub protects_until: u32,
+    /// The last block a payment at its hub is as long as usual, as its
+    /// exit plans it: the lock guard holds locks to the block her exit
+    /// forces it closed, so from after this one a lock of the hub's full
+    /// length can be refused or cut short, and the contract is to be
+    /// renewed by it. 0 unless it protects, and where its terms are not
+    /// read here.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub renew_by: u32,
     /// The block from which its collateral returns to the hub: closed.
     pub closes_at: u32,
     /// The transaction funding it, once known, its id in hex.
@@ -998,6 +1007,14 @@ pub struct ContractQuote {
     /// Blocks before its close that a contract stops protecting: it
     /// protects for its blocks less these.
     pub after_assert: u32,
+    /// Blocks of a contract's length, `blocks` less these, that are of use
+    /// for payments: until the block it is renewed by
+    /// ([`Contract::renew_by`]), a request to recover in, its windows and
+    /// the exit's plan before the end of its protection. A contract
+    /// protects for those few blocks before it is renewed, over the rest.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub lost_blocks: u32,
     /// The coins on Bitcoin free to pay for one, the largest first.
     pub coins: Vec<DepositCoin>,
     /// What a contract chosen is at first, within the range: half again
@@ -1063,6 +1080,9 @@ pub enum NoOffer {
     /// The hub it would be at, the best of them, and any after it, did not
     /// answer or refused one now.
     Unanswered { hub: String },
+    /// Even the longest contract the hubs offer leaves under a week of
+    /// Bitcoin's blocks to pay in ([`licash_contracts::holder::LEAST_USEFUL`]).
+    TooShort,
 }
 
 /// A coin of the wallet's on Bitcoin.

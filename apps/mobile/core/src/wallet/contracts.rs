@@ -574,6 +574,21 @@ pub async fn quote<T: Transport>(
     tip: u32,
     hub: &str,
 ) -> Result<ContractQuote, LicashError> {
+    quoted(wallet, tip, hub).await?.ok_or_else(|| {
+        LicashError::invalid(format!(
+            "{hub} offers no contract long enough to be of use ({} blocks)",
+            holder::LEAST_USEFUL
+        ))
+    })
+}
+
+/// [`quote`], or none if the longest contract the hub offers leaves under
+/// [`holder::LEAST_USEFUL`] blocks to pay in ([`holder::least_blocks`]).
+async fn quoted<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    hub: &str,
+) -> Result<Option<ContractQuote>, LicashError> {
     let (hub, terms) = contracting_hub(wallet, hub)?;
     let trust = licash_contracts::trust(wallet.network());
     let trust = trust.map_err(|e| LicashError::invalid(format!("{e:#}")))?;
@@ -594,6 +609,17 @@ pub async fn quote<T: Transport>(
     let price = offer.price();
     let blocks = offer.bounds.lock;
     let after_assert = holder::after_assert(&offer.quote);
+    // Of use to her only until the lock guard refuses a full lock there.
+    let (margin, lock) = (lock_margin(wallet), lock_blocks(wallet, &hub));
+    let lost_blocks = holder::useless_blocks(&offer, margin, lock);
+    let least = holder::least_blocks(&offer, margin, lock);
+    if least > range.max_blocks {
+        return Ok(None);
+    }
+    let shown = licash_api::ContractRange {
+        min_blocks: range.min_blocks.max(least),
+        ..range
+    };
     let (denominations, funded_notes) = holder::funding_notes(&offer.quote);
     // The coin that would pay one: the smallest a contract takes whole.
     let coin = holder::smallest_fit(
@@ -606,7 +632,7 @@ pub async fn quote<T: Transport>(
         0,
     )
     .map(|(coin, _)| coin);
-    Ok(ContractQuote {
+    Ok(Some(ContractQuote {
         hub,
         price,
         cap: u64::from(offer.quote.cap),
@@ -615,8 +641,9 @@ pub async fn quote<T: Transport>(
         mock: trust.mock,
         coin: coin.map(|c| c.value),
         download: upload(offer.quote.recipe.kept),
-        range: Some(range.into()),
+        range: Some(shown.into()),
         after_assert,
+        lost_blocks,
         coins: coins
             .iter()
             .map(|c| DepositCoin {
@@ -625,13 +652,31 @@ pub async fn quote<T: Transport>(
             })
             .collect(),
         suggested_cap: u64::from(suggested_cap),
-        suggested_blocks,
+        suggested_blocks: suggested_blocks.max(shown.min_blocks),
         dust: offer.quote.graph.dust,
         denominations,
         funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
         exit_blocks: holder::windows(&offer).exit_blocks(),
         costly: costly_coins(&range, suggested_blocks, &coins),
-    })
+    }))
+}
+
+/// The exit margin the lock guard plans with: her consent's, or none
+/// without it ([`holder::exit::guard_locks`]).
+fn lock_margin<T: Transport>(wallet: &licash_wallet::Wallet<T>) -> u32 {
+    let consent = super::exits::consent(wallet.path());
+    consent.ok().flatten().map_or(0, |c| c.exit_margin)
+}
+
+/// The blocks a lock at `hub` lasts at most ([`holder::exit::full_lock`]):
+/// none if it takes no locks.
+fn lock_blocks<T: Transport>(wallet: &licash_wallet::Wallet<T>, hub: &str) -> u32 {
+    let hubs = wallet.hubs().unwrap_or_default();
+    let at = |url: &str| url.trim_end_matches('/') == hub.trim_end_matches('/');
+    (hubs.iter())
+        .find(|(url, _)| at(url))
+        .and_then(|(_, info)| info.locks.as_ref())
+        .map_or(0, holder::exit::full_lock)
 }
 
 /// Of `coins`, the outpoints of those a contract within `range` over
@@ -704,11 +749,16 @@ pub async fn offer<T: Transport>(
         Ok(ranked) => ranked,
         Err(why) => return not(why),
     };
+    let mut short = false;
     for hub in &ranked {
-        match quote(wallet, tip, hub).await {
-            Ok(quote) => return Ok(ContractOffer::Quoted { quote }),
+        match quoted(wallet, tip, hub).await {
+            Ok(Some(quote)) => return Ok(ContractOffer::Quoted { quote }),
+            Ok(None) => short = true,
             Err(e) => tracing::info!(hub, "no contract offered there now: {e}"),
         }
+    }
+    if short {
+        return not(NoOffer::TooShort);
     }
     let hub = ranked.first().map_or_else(String::new, |h| (*h).to_owned());
     not(NoOffer::Unanswered { hub })
@@ -763,6 +813,7 @@ pub fn contract_record<T: Transport>(
     reserve: Option<u64>,
 ) -> Contract {
     let state = state(c, tip);
+    let renew_by = renew_by(wallet, tip, c, &state);
     let step = match state {
         ContractState::Opening => Some(match (c.phase, holder::stepping(&c.id)) {
             // Its terms got: working out what it commits to on them.
@@ -803,9 +854,40 @@ pub fn contract_record<T: Transport>(
         funded_received: c.funded_received,
         paid_from: c.value,
         protects_until: c.assert_height,
+        renew_by,
         closes_at: c.close_height,
         funding: c.funding.map(|t| t.to_string()),
         created_at: c.created_at,
+    }
+}
+
+/// The last block a lock of its hub's full length is allowed for `c`
+/// ([`holder::exit::renew_by`]): from the next payments there can be
+/// refused. None (0) unless it protects, or its terms are not read.
+fn renew_by<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    c: &holder::Contract,
+    state: &ContractState,
+) -> u32 {
+    if *state != ContractState::Protecting {
+        return 0;
+    }
+    let margin = lock_margin(wallet);
+    let safety = holder::safety::of(
+        wallet,
+        wallet.path(),
+        &c.id,
+        tip,
+        margin,
+        holder::exit::TIMEOUT_SLACK,
+    );
+    match safety {
+        Ok(s) => holder::exit::renew_by(&s, lock_blocks(wallet, &c.hub)),
+        Err(e) => {
+            tracing::warn!(id = %hex(&c.id), "no renew-by block to tell: {e:#}");
+            0
+        }
     }
 }
 
