@@ -7,8 +7,9 @@ so every change keeps working with the builds already out
 ([Contract generations](#contract-generations)).
 
 `beta-1` (December 2026) was the one tagged beta: its release, its app and
-its images (`:beta-1`) stay, and everything since upgrades from it
-([Upgrading from beta-1](#upgrading-from-beta-1)).
+its images (`:beta-1`) stay. Value notes are a reset: a hub or wallet
+(an app's, or a service's) of beta-1 is refused by the builds since, left as it is, and played by beta-1
+until it ends ([Upgrading from beta-1](#upgrading-from-beta-1)).
 
 ## What a build is
 
@@ -35,26 +36,30 @@ the one published (a clock behind) fails, fixed by a later commit.
 
 ## Upgrading from beta-1
 
-- **Android:** install `licash-main.apk` over the beta-1 app. The wallet,
-  its notes, contracts and settings are kept: no store changed format.
-- **Command line:** name the image `:main` instead of `:beta-1`; the volume
-  is read as it is.
-- **Hubs, standbys, swap providers, observatories:** move `LICASH_TAG` from
-  `beta-1` to `main` (or a `sha-<commit>`), hub before standby
-  ([deploy.md](deploy.md#upgrading)). Nothing to migrate: the same stores.
-  Install the new program before starting the hub: it quotes the slim
-  generation ([below](#contract-generations)), and contracts opened before
-  keep theirs.
-- **Bridges:** a bridge's store gains a column in place at its first start.
-  Its wallets' requests now name the bridge they are for
+Value notes ([value-notes.md](value-notes.md)) changed the stores of hubs
+and wallets: a build since refuses one of beta-1, leaves it as it is, and
+names the build that reads it.
+
+- **Android, command line:** spend or pay out the notes of a beta-1 wallet
+  with beta-1, and let its contracts close there; then make a new wallet
+  with `licash-main.apk` or the `:main` image.
+- **Hubs, standbys:** run beta-1 until its contracts close, then make a hub
+  anew with `init` in a new data directory on `main` (or a `sha-<commit>`),
+  hub before standby ([deploy.md](deploy.md#upgrading)). Install the new
+  program before starting the hub: it quotes the slim generation
+  ([below](#contract-generations)).
+- **Swap providers, observatories, bridges:** each keeps a wallet: pay out
+  its notes with beta-1, then start it on `main` (or a `sha-<commit>`) in
+  a new data directory.
+- **Bridges:** its wallets' requests now name the bridge they are for
   (`licash/bridge/request/v2`), which a bridge of beta-1 does not read and
   which a bridge since requires: apps of beta-1 cannot use an upgraded
   bridge, nor upgraded apps a bridge of beta-1. Upgrade a public bridge as
   its apps move to `main`.
 
 `apps/e2e/upgrade.sh` plays this: the regtest ecosystem on beta-1's images
-and a wallet of beta-1, then the same volumes and wallet under this
-checkout.
+and a wallet of beta-1, then this checkout's hubs refusing the same volumes
+and its library the same wallet, which beta-1 still reads.
 
 ## Compatibility
 

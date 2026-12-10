@@ -642,9 +642,10 @@ jobs:
         with:
           name: e2e-logs
           path: apps/target/e2e/
-  # What beta-1 wrote keeps working on this checkout's builds
-  # (apps/e2e/upgrade.sh, docs/releases.md): its services and its wallet
-  # seed the stack, which then runs on the images stack-images built.
+  # What beta-1 wrote, before value notes, is refused by this checkout's
+  # builds and left as it is (apps/e2e/upgrade.sh, docs/releases.md): its
+  # services and its wallet seed the stack, whose hubs then start on the
+  # images stack-images built.
   # Beta-1's images are built here from its tag, as the published hub image
   # is the production one, too large for a runner.
   upgrade-e2e:
@@ -693,7 +694,7 @@ jobs:
           path: ${{ runner.temp }}/stack
       - name: The stack's images, as stack-images built them
         run: for image in "$RUNNER_TEMP"/stack/*.tar.zst; do zstd -dc "$image" | docker load; done
-      - name: Services and wallet of beta-1, then this checkout's
+      - name: Services and wallet of beta-1, refused by this checkout's
         env:
           # This checkout's images are loaded; beta-1's are built.
           LICASH_E2E_BUILT: 1
