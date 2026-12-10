@@ -2119,6 +2119,65 @@ async fn a_provider_takes_notes_at_each_hub_only_within_its_limit_there() {
 }
 
 #[tokio::test]
+async fn a_provider_tells_how_much_more_it_takes_of_each_hubs_notes() {
+    let eco = Eco::new(200).await;
+    let fee = costs(20).0;
+    let provider = eco.provider();
+    let takes = |url| {
+        provider
+            .info()
+            .unwrap()
+            .hub(&eco.address(url))
+            .unwrap()
+            .takes
+    };
+    // Not limited: it does not say, which is not zero.
+    assert_eq!((takes(A), takes(B)), (None, None));
+
+    provider.limit_intake(limits(&[(A, 30)]));
+    assert_eq!(
+        (takes(A), takes(B)),
+        (Some(Msat::sats(30)), Some(Msat::ZERO))
+    );
+    let swap = eco
+        .client
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    let held = Msat::sats(20) + fee;
+    assert_eq!(takes(A), Some(Msat::sats(30) - held));
+
+    provider.limit_intake(None);
+    assert_eq!((takes(A), takes(B)), (None, None));
+}
+
+#[tokio::test]
+async fn a_hub_tells_how_much_more_it_takes_of_other_hubs_notes_and_none_of_its_own() {
+    let eco = Eco::issuing(30, no_guard()).await;
+    let provider = eco.provider();
+    let takes = |url| {
+        provider
+            .info()
+            .unwrap()
+            .hub(&eco.address(url))
+            .unwrap()
+            .takes
+    };
+    // Within its cap there; none of its own notes.
+    assert_eq!((takes(A), takes(B)), (Some(Msat::sats(30)), None));
+    provider.limit_intake(limits(&[(A, 10)]));
+    assert_eq!(takes(A), Some(Msat::sats(10)));
+    assert_eq!(takes(B), None);
+}
+
+#[tokio::test]
 async fn a_hub_takes_another_hubs_notes_within_its_cap_and_its_limit_both() {
     let eco = Eco::issuing(30, no_guard()).await;
     let provider = eco.provider();

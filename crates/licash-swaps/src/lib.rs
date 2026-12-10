@@ -858,21 +858,23 @@ impl<T: Transport> Provider<T> {
     pub fn info(&self) -> Result<swaps::Info, Error> {
         let mut hubs: Vec<Hub> = match &self.issuer {
             Some(issuer) => self.issuing(issuer)?,
-            None => self
-                .stock()?
-                .into_iter()
-                .map(|s| Hub {
-                    address: s.address,
-                    max: if s.lead.is_some() {
-                        s.free.min(self.config.max)
-                    } else {
-                        Msat::ZERO
-                    },
-                    margin: s.lead,
-                    takes: None,
-                    pinned: None,
-                })
-                .collect(),
+            None => {
+                let mut hubs = Vec::new();
+                for s in self.stock()? {
+                    hubs.push(Hub {
+                        address: s.address,
+                        max: if s.lead.is_some() {
+                            s.free.min(self.config.max)
+                        } else {
+                            Msat::ZERO
+                        },
+                        margin: s.lead,
+                        takes: self.room(&s.url)?,
+                        pinned: None,
+                    });
+                }
+                hubs
+            }
         };
         self.pin(&mut hubs)?;
         let margin = hubs
@@ -973,14 +975,15 @@ impl<T: Transport> Provider<T> {
             if info.address == own.address {
                 continue;
             }
+            let takes = self.room(&url)?;
             if self.source(issuer, &url)?.is_some() {
-                room = room.max(self.room(&url)?.unwrap_or(Msat::MAX));
+                room = room.max(takes.unwrap_or(Msat::MAX));
             }
             hubs.push(Hub {
                 address: info.address,
                 max: Msat::ZERO,
                 margin: None,
-                takes: None,
+                takes,
                 pinned: None,
             });
         }

@@ -537,6 +537,11 @@ lent its contracts (see [the hub's reference](hub.md)), and prints the
 provider stopped or beside it. Such notes are held on trust as any beyond
 what contracts protect, so `--trust-hub` covers them.
 
+For each hub, `/v1/swaps/info` gives `takes_msat`, the most of that hub's
+notes it still takes in (its limit there less what it holds and is owed);
+absent means no limit, never zero. A hub's own provider takes none of its
+own notes, and says none.
+
 For each hub, `/v1/swaps/info` relays the keysets its wallet keeps of that
 hub, with the hub's proof of identity signing them (`pinned`; its own
 hub's, as the hub says them, for a provider issuing there). A wallet
