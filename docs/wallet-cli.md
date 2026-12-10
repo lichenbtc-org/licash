@@ -757,6 +757,18 @@ those the wallet's hubs name, else well-known public relays (none on
 regtest), reached directly unless through `--tor` or `--proxy`, which add
 their onion services.
 
+Hubs are listed best first, and each says how many swap providers
+announced on the same relays advertise a way in and a way out of it for
+`--amount SAT` (default 100,000), up to what and from what fee: `in 3
+providers up to 500,000 sat from 120 sat (0.12%)  out 1 provider up to
+200,000 sat from free`, or `no way out now`. The order goes by more than a
+hub says of itself: room for a contract, a way in and out, the cost of a
+round trip and the providers moving value out. What providers advertise is
+a hint, not a promise, and their fees and the miners' are not the hub's. In
+`--json` each hub has `ways` (`null` if the providers could not be asked);
+with `--swaps` each hub a provider lists has `takes` where it says how much
+of that hub's notes it takes now.
+
 `bridge` keeps accounts at NWC bridges ([docs/bridge.md](bridge.md)), for
 apps to pay and be paid through Nostr Wallet Connect. `bridge add URL`
 registers the wallet's account there, with `--pairing CODE` at a bridge

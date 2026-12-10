@@ -1020,6 +1020,92 @@ fn swap_providers_announced_on_nostr_are_discovered_where_they_answer() {
 }
 
 #[test]
+fn hubs_discovered_come_with_the_ways_swap_providers_announced_advertise() {
+    use licash_nostr::{Announcement, Announcer, Role, Route};
+    let (a, b) = (Server::start(FEE), Server::start(FEE));
+    let swaps = Swaps::start(&[&a, &b], 200);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let relays = [relay];
+    let announce = |secret: [u8; 32], role: Role, url: String| {
+        let announcement = Announcement {
+            urls: vec![url],
+            network: "regtest".into(),
+            name: Some("announced".into()),
+        };
+        runtime.block_on(async {
+            let announcer = Announcer::new(&secret, role, &relays, &Route::Direct)
+                .await
+                .unwrap();
+            announcer.announce(&announcement).await.unwrap();
+        });
+    };
+    announce(a.hub.nostr_secret().unwrap(), Role::Hub, a.url());
+    announce(b.hub.nostr_secret().unwrap(), Role::Hub, b.url());
+    let dir = tempfile::tempdir().unwrap();
+    let nowhere = dir.path().join("none.sqlite");
+    let args = [
+        "discover",
+        "--relay",
+        &relays[0],
+        "--network",
+        "regtest",
+        "--amount",
+        "10",
+    ];
+
+    // No provider announced: no way in or out.
+    let found = json(&nowhere, &args);
+    assert_eq!(found.as_array().unwrap().len(), 2, "{found}");
+    for hub in found.as_array().unwrap() {
+        assert_eq!(hub["ways"]["into"]["providers"], 0, "{found}");
+        assert_eq!(hub["ways"]["out"]["providers"], 0, "{found}");
+    }
+    let text = ok(wallet(&nowhere, &args, None));
+    assert!(text.contains("\n  no way in now  no way out now"), "{text}");
+
+    // The provider announced: it locks at B alone, so moves value into B
+    // and out of A.
+    announce(
+        swaps.provider.nostr_secret().unwrap(),
+        Role::Swaps,
+        swaps.url(),
+    );
+    let found = json(&nowhere, &args);
+    let at = |url: String| {
+        let hubs = found.as_array().unwrap();
+        hubs.iter()
+            .find(|h| h["urls"][0] == url.as_str())
+            .unwrap_or_else(|| panic!("{url} not found in {found}"))
+            .clone()
+    };
+    let (at_a, at_b) = (at(a.url()), at(b.url()));
+    assert_eq!(at_b["ways"]["amount_msat"], 10_000);
+    assert_eq!(at_b["ways"]["into"]["providers"], 1, "{found}");
+    assert_eq!(at_b["ways"]["into"]["most_msat"], 150_000);
+    assert_eq!(at_a["ways"]["out"]["providers"], 1, "{found}");
+    assert_eq!(at_a["ways"]["into"]["providers"], 0, "{found}");
+    let text = ok(wallet(&nowhere, &args, None));
+    assert!(
+        text.contains("in 1 provider up to 150 sat from") && text.contains("no way in now"),
+        "{text}"
+    );
+
+    // The amount is for hubs alone.
+    failed(
+        wallet(
+            &nowhere,
+            &[
+                "discover", "--swaps", "--amount", "10", "--relay", &relays[0],
+            ],
+            None,
+        ),
+        2,
+        "--amount",
+    );
+}
+
+#[test]
 fn open_bridges_announced_on_nostr_are_found_those_at_trusted_hubs_first() {
     use licash_nostr::{Announcement, Announcer, Role, Route};
     let (a, b) = (Server::start(FEE), Server::start(FEE));

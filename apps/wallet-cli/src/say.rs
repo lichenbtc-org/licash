@@ -237,6 +237,40 @@ pub fn fee(base: Msat, ppm: u64) -> String {
     }
 }
 
+/// The ways in and out of a hub as swap providers advertise them, for the
+/// amount they were counted for: `in 3 providers up to 500,000 sat from 120
+/// sat (0.12%)  out 2 providers up to 200,000 sat from 300 sat (0.3%)`.
+pub fn ways(ways: &licash_wallet::HubWays) -> String {
+    format!(
+        "{}  {}",
+        way("in", &ways.into, ways.amount),
+        way("out", &ways.out, ways.amount)
+    )
+}
+
+fn way(direction: &str, way: &licash_wallet::Way, amount: Msat) -> String {
+    let providers = |n| format!("{n} provider{}", if n == 1 { "" } else { "s" });
+    match (way.providers, way.most, way.fee) {
+        (n, Some(most), Some(fee)) if n > 0 => {
+            let cost = match fee.is_zero() {
+                true => "free".to_owned(),
+                false => fee_of(fee, amount),
+            };
+            format!(
+                "{direction} {} up to {} from {cost}",
+                providers(n),
+                sat(most)
+            )
+        }
+        (_, Some(most), _) => format!(
+            "no way {direction} for {}, up to {}",
+            sat(amount),
+            sat(most)
+        ),
+        _ => format!("no way {direction} now"),
+    }
+}
+
 /// What swap providers said of a hub's keysets before it was added: how
 /// many keep those it showed this wallet, and how many say otherwise on
 /// their own word. Nothing if none answered.
@@ -324,6 +358,35 @@ mod tests {
         assert_eq!(plus(10_000, 12), "10,000 + 12 sat (0.12%)");
         assert_eq!(plus(22, 0), "22 + 0 sat");
         assert_eq!(between(1_000, 4_000), "1,000 to 4,000 sat");
+    }
+
+    #[test]
+    fn the_ways_in_and_out_of_a_hub_say_providers_limits_and_fees() {
+        use licash_wallet::{HubWays, Rails, Way};
+        let sats = Msat::sats;
+        let ways_of = |into, out| HubWays {
+            amount: sats(100_000),
+            into,
+            out,
+            into_by: Rails::default(),
+            out_by: Rails::default(),
+        };
+        let way = |providers: u32, most: u64, fee: Option<u64>| Way {
+            providers,
+            most: Some(sats(most)),
+            fee: fee.map(sats),
+        };
+        let both = ways_of(way(3, 500_000, Some(120)), way(1, 200_000, Some(0)));
+        assert_eq!(
+            ways(&both),
+            "in 3 providers up to 500,000 sat from 120 sat (0.12%)  \
+             out 1 provider up to 200,000 sat from free"
+        );
+        let none = ways_of(Way::default(), way(0, 50_000, None));
+        assert_eq!(
+            ways(&none),
+            "no way in now  no way out for 100,000 sat, up to 50,000 sat"
+        );
     }
 
     #[test]

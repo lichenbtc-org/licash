@@ -269,6 +269,16 @@ enum Command {
         /// at hubs the wallet trusts first.
         #[arg(long, conflicts_with = "swaps")]
         bridges: bool,
+        /// The amount, in sat, the ways in and out of each hub are counted
+        /// for, as the swap providers announced advertise them: hubs are
+        /// listed best first by those and what each hub says of itself.
+        #[arg(
+            long,
+            value_name = "SAT",
+            default_value = "100000",
+            conflicts_with_all = ["swaps", "bridges"]
+        )]
+        amount: Msat,
     },
     /// Money as text, to hand over: make, list, recover.
     ///
@@ -876,6 +886,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             network,
             swaps,
             bridges,
+            amount,
         } => {
             // Opening it reaches nothing.
             let known = match path.exists() {
@@ -899,7 +910,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let route = route(tor, cli.proxy.as_deref())?;
             let relays = discovery_relays(relays, known.as_ref(), network, &route)?;
             let at = (&relays[..], network.name(), role, &trusted[..]);
-            return discover(transport, route, at, json).await;
+            return discover(transport, route, at, amount, json).await;
         }
         _ => {}
     }
@@ -1835,19 +1846,17 @@ fn discovery_relays(
     Ok(public)
 }
 
-/// Print the services of `role` announced on `relays` for `network`, each
-/// at the URLs whose info names the key that announced it: bridges open to
-/// anyone only, those at hubs `trusted` first.
-async fn discover(
-    http: Http,
-    route: Route,
-    (relays, network, role, trusted): (&[String], &str, Role, &[String]),
-    json: bool,
-) -> anyhow::Result<()> {
+/// Each service of `found` with the URLs it announced that answer as the
+/// key that announced it, and what each says of itself, in the order
+/// announced.
+async fn answers(
+    http: &Arc<Http>,
+    route: &Route,
+    found: &[licash_nostr::Found],
+    role: Role,
+) -> anyhow::Result<Vec<Vec<(String, Answer)>>> {
     // Onion services are reached the way relays are, if through Tor.
     let onions = !matches!(route, Route::Direct);
-    let found = licash_nostr::discover(relays, &route, role, network).await?;
-    let http = Arc::new(http);
     let mut checks = tokio::task::JoinSet::new();
     let at_once = Arc::new(tokio::sync::Semaphore::new(CHECKS_AT_ONCE));
     for (i, service) in found.iter().enumerate() {
@@ -1875,9 +1884,68 @@ async fn discover(
             Err(e) => tracing::warn!(%url, "skipped: {e}"),
         }
     }
+    for (service, at) in found.iter().zip(&mut answered) {
+        let announced = &service.announcement.urls;
+        at.sort_by_key(|(url, _)| announced.iter().position(|u| u == url));
+    }
+    Ok(answered)
+}
+
+/// What the swap providers announced on `relays` for `network` say of
+/// themselves, to count the ways in and out of hubs by: none if they could
+/// not be looked for, which leaves the hubs listed without ways.
+async fn providers(
+    http: &Arc<Http>,
+    route: &Route,
+    relays: &[String],
+    network: &str,
+) -> Option<Vec<licash_api::swaps::Info>> {
+    let found = licash_nostr::discover(relays, route, Role::Swaps, network).await;
+    let found = found.inspect_err(|e| tracing::warn!("swap providers not found: {e}"));
+    let found = found.ok()?;
+    let answered = answers(http, route, &found, Role::Swaps).await;
+    let answered = answered.inspect_err(|e| tracing::warn!("swap providers not asked: {e}"));
+    let first = answered
+        .ok()?
+        .into_iter()
+        .filter_map(|at| at.into_iter().next());
+    Some(
+        first
+            .filter_map(|(_, answer)| match answer {
+                Answer::Swaps(info) => Some(*info),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Print the services of `role` announced on `relays` for `network`, each
+/// at the URLs whose info names the key that announced it: bridges open to
+/// anyone only, those at hubs `trusted` first; hubs best first, each with
+/// the ways in and out of it for `amount` that the swap providers announced
+/// advertise.
+async fn discover(
+    http: Http,
+    route: Route,
+    (relays, network, role, trusted): (&[String], &str, Role, &[String]),
+    amount: Msat,
+    json: bool,
+) -> anyhow::Result<()> {
+    let found = licash_nostr::discover(relays, &route, role, network).await?;
+    let http = Arc::new(http);
+    let (answered, providers) = match role {
+        Role::Hub => {
+            let asking = providers(&http, &route, relays, network);
+            let (answered, providers) = tokio::join!(answers(&http, &route, &found, role), asking);
+            (answered?, providers)
+        }
+        _ => (answers(&http, &route, &found, role).await?, None),
+    };
     let mut rows = Vec::new();
     let mut lines = Vec::new();
-    let mut services: Vec<_> = found.iter().zip(answered).collect();
+    let mut services: Vec<_> = (found.iter().zip(answered))
+        .filter(|(_, at)| !at.is_empty())
+        .collect();
     let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
     let at_trusted = |info: &licash_api::bridge::Info| trusted.iter().any(|t| same(t, &info.hub));
     services.retain(|(_, at)| !matches!(at.first(), Some((_, Answer::Bridge(info))) if !info.open));
@@ -1886,26 +1954,48 @@ async fn discover(
         Some((_, Answer::Bridge(info))) => !at_trusted(info),
         _ => false,
     });
-    for (service, mut at) in services {
-        if at.is_empty() {
-            continue;
-        }
-        // In the order announced.
-        let announced = &service.announcement.urls;
-        at.sort_by_key(|(url, _)| announced.iter().position(|u| u == url));
+    let mut hubs_ways: Vec<Option<licash_wallet::HubWays>> = vec![None; services.len()];
+    if let Some(providers) = &providers {
+        let ways = |(_, at): &(_, Vec<(String, Answer)>)| match at.first() {
+            Some((_, Answer::Hub(info))) => {
+                Some(licash_wallet::hub_ways(&info.address, providers, amount))
+            }
+            _ => None,
+        };
+        hubs_ways = services.iter().map(ways).collect();
+    }
+    if role == Role::Hub {
+        let hubs: Vec<_> = (services.iter().zip(&hubs_ways))
+            .filter_map(|((_, at), ways)| match at.first() {
+                Some((_, Answer::Hub(info))) => Some((&**info, ways.as_ref())),
+                _ => None,
+            })
+            .collect();
+        let order = licash_wallet::rank_hubs(&hubs, amount);
+        let mut ranked: Vec<_> = services.into_iter().zip(hubs_ways).map(Some).collect();
+        let (services_ranked, ways_ranked): (Vec<_>, Vec<_>) =
+            order.into_iter().filter_map(|i| ranked[i].take()).unzip();
+        services = services_ranked;
+        hubs_ways = ways_ranked;
+    }
+    for ((service, at), ways) in services.into_iter().zip(hubs_ways) {
         let urls: Vec<&str> = at.iter().map(|(url, _)| url.as_str()).collect();
         let name = service.announcement.name.as_deref().unwrap_or_default();
         let (key, shown) = (&service.key, &service.announcement.name);
         match &at[0].1 {
             Answer::Hub(info) => {
-                lines.push(format!(
+                let mut line = format!(
                     "{}  {}  {name}",
                     urls.join(" "),
                     say::payment_fee(&info.fees)
-                ));
+                );
+                if let Some(ways) = &ways {
+                    line += &format!("\n  {}", say::ways(ways));
+                }
+                lines.push(line);
                 rows.push(json!({
                     "key": key, "name": shown, "urls": urls, "fees": info.fees,
-                    "locks": info.locks.is_some(),
+                    "locks": info.locks.is_some(), "ways": ways,
                 }));
             }
             Answer::Swaps(info) => {
@@ -1918,10 +2008,14 @@ async fn discover(
                     info.hubs.len()
                 ));
                 let hubs = info.hubs.iter().map(|hub| {
-                    json!({
+                    let mut row = json!({
                         "address": encode(&hub.address), "max": say::json_sat(hub.max),
                         "margin": info.margin_at(hub),
-                    })
+                    });
+                    if let Some(takes) = hub.takes {
+                        row["takes"] = say::json_sat(takes);
+                    }
+                    row
                 });
                 rows.push(json!({
                     "key": key, "name": shown, "urls": urls, "fee": fee,
