@@ -254,15 +254,8 @@ internal fun HubPage(
                 modifier = Modifier.padding(vertical = 12.dp).testTag("unprotected"),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BigButton(
-                    if (quoting) "Asking…" else "Protect",
-                    Modifier.weight(1f).testTag("suggest-protect"),
-                    busy = quoting,
-                ) { protect() }
-                BigButton("Cash out part", Modifier.weight(1f).testTag("suggest-cash-out"), quiet = true) {
-                    cashOut(holding.hub, cover.exposed)
-                }
+            BigButton("Cash out part", Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("suggest-cash-out"), quiet = true) {
+                cashOut(holding.hub, cover.exposed)
             }
             TextButton(onClick = {
                 engine.prefs.dismissUnprotected(holding.hub, cover.exposed)

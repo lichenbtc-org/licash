@@ -342,10 +342,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
         <Group title="Not protected">
           <div class="stack">
             <p data-testid="unprotected">{`${sat(cover.exposed)} at ${shortHost(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
-            <Actions inline row>
-              <Button label="Protect" onClick={() => setProtecting(true)} testid="suggest-protect" />
-              <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.exposed)} testid="suggest-cash-out" />
-            </Actions>
+            <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.exposed)} testid="suggest-cash-out" />
             <Button
               label="Not now"
               kind="text"

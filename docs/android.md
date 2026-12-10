@@ -819,7 +819,8 @@ of the bar) apart from her reserve, "stays yours". On a hub's page the
 button reads "Protect" only when something is not protected that a contract could
 cover (at least the hub's smallest contract), else "New contract" (a coin bought
 then protects that amount again). "Cash out" is grayed under 512 sat (the least
-payout), with a line saying so;
+payout), with a line saying so; the card for notes not protected has "Cash out part" and
+"Not now" only, the one "Protect" being the page's own button;
 while nothing is in the balance there yet, what its contracts opening will
 put in is shown grayed, "After it opens". Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":
