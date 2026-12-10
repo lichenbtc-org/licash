@@ -468,6 +468,7 @@ mod tests {
                 "opening",
                 "covered_msat",
                 "reserved",
+                "opening_coins",
                 "fees",
             ],
         );
