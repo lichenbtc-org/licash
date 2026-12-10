@@ -61,6 +61,20 @@ const ANSWERING_ONE: usize = 8;
 #[derive(Default)]
 struct Busy(Mutex<HashMap<i64, usize>>);
 
+/// The places a request holds while it is answered: one of [`ANSWERING`]
+/// and one of [`ANSWERING_ONE`] of its account, given back once dropped
+/// or [`Places::release`]d. A request answered by [`answer`] holds none.
+#[derive(Default)]
+struct Places(Option<(tokio::sync::OwnedSemaphorePermit, Option<Taken>)>);
+
+impl Places {
+    /// Give the places back, for a request that goes on waiting on
+    /// something that holds up no other: a payment under way.
+    fn release(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// A place taken by a request of `account` ([`Busy::take`]), given back
 /// once dropped.
 struct Taken {
@@ -117,7 +131,8 @@ fn code(e: &Error) -> ErrorCode {
         Error::Quota(_) => ErrorCode::QuotaExceeded,
         Error::NotFound(_) => ErrorCode::NotFound,
         Error::Failed(_) => ErrorCode::PaymentFailed,
-        Error::Pending(_) | Error::Unavailable(_) => ErrorCode::Internal,
+        Error::Pending(_) => ErrorCode::Other,
+        Error::Unavailable(_) => ErrorCode::Internal,
     }
 }
 
@@ -174,11 +189,16 @@ pub async fn answer<T: Transport>(bridge: &Bridge<T>, event: &Event) -> Option<E
     if !addressed(bridge, event, Timestamp::now()) {
         return None;
     }
-    reply(bridge, event).await
+    reply(bridge, event, &mut Places::default()).await
 }
 
-/// The answer to `event`, a request [`addressed`] to this bridge.
-async fn reply<T: Transport>(bridge: &Bridge<T>, event: &Event) -> Option<Event> {
+/// The answer to `event`, a request [`addressed`] to this bridge, holding
+/// `places` while it is made, or not past what releases them.
+async fn reply<T: Transport>(
+    bridge: &Bridge<T>,
+    event: &Event,
+    places: &mut Places,
+) -> Option<Event> {
     let cipher = cipher_of(event);
     let secret = bridge.keys().secret_key();
     let request = cipher
@@ -186,7 +206,7 @@ async fn reply<T: Transport>(bridge: &Bridge<T>, event: &Event) -> Option<Event>
         .ok()
         .and_then(|plain| Request::from_json(plain).ok());
     let response = match request {
-        Some(request) => respond(bridge, &event.pubkey.to_bytes(), request).await,
+        Some(request) => respond(bridge, &event.pubkey.to_bytes(), request, places).await,
         // Not a request read as one: not answered as one.
         None => return None,
     };
@@ -206,10 +226,11 @@ async fn respond<T: Transport>(
     bridge: &Bridge<T>,
     client: &[u8; 32],
     request: Request,
+    places: &mut Places,
 ) -> Response {
     let method = request.method.clone();
     let answered = match bridge.link(client) {
-        Ok(link) => serve(bridge, &link, request.params).await,
+        Ok(link) => serve(bridge, &link, request.params, places).await,
         Err(e) => Err(e),
     };
     match answered {
@@ -243,6 +264,7 @@ async fn serve<T: Transport>(
     bridge: &Bridge<T>,
     link: &Link,
     params: RequestParams,
+    places: &mut Places,
 ) -> Result<ResponseResult, Error> {
     match params {
         RequestParams::GetInfo => {
@@ -278,8 +300,17 @@ async fn serve<T: Transport>(
                     "an amount for an invoice that asks another, or none".into(),
                 ));
             }
-            let paid = bridge.pay(crate::Payer::Link(link), &invoice, None).await?;
-            let paid = bridge.wait(paid).await?;
+            let mut paid = bridge.pay(crate::Payer::Link(link), &invoice, None).await?;
+            if paid.state == State::Pending {
+                // Waited for apart from the places, which a payment on its
+                // route would hold for minutes, against the account's other
+                // requests; its own count bounds the waiting instead, past
+                // which the payment is answered as under way at once.
+                places.release();
+                if let Some(_waiting) = bridge.answering().waiting(link.account) {
+                    paid = bridge.wait(paid, crate::NWC_PAY_WAIT).await?;
+                }
+            }
             match paid.state {
                 State::Settled => Ok(ResponseResult::PayInvoice(PayInvoiceResponse {
                     preimage: hex::encode(paid.preimage.unwrap_or_default()),
@@ -429,6 +460,9 @@ struct Answered {
 pub(crate) struct Answering {
     since: Timestamp,
     answered: Mutex<Answered>,
+    /// The payments each account's requests wait on, apart from the
+    /// places of [`ANSWERING`].
+    waiting: Arc<Busy>,
 }
 
 impl Answering {
@@ -436,7 +470,14 @@ impl Answering {
         Self {
             since: Timestamp::now(),
             answered: Mutex::default(),
+            waiting: Arc::default(),
         }
+    }
+
+    /// A place to wait on a payment for a request of `account`, unless
+    /// [`ANSWERING_ONE`] of its are waiting on one.
+    fn waiting(&self, account: i64) -> Option<Taken> {
+        self.waiting.take(account)
     }
 
     /// Note the request `id` of `created_at` answered `now`, of a live
@@ -624,8 +665,8 @@ pub async fn run<T: Transport + 'static>(
         }
         let (bridge, client) = (bridge.clone(), client.clone());
         tokio::spawn(async move {
-            let _slot = (slot, taken);
-            if let Some(response) = reply(&bridge, &event).await {
+            let mut places = Places(Some((slot, taken)));
+            if let Some(response) = reply(&bridge, &event, &mut places).await {
                 if let Err(e) = client.send_event(&response).await {
                     tracing::warn!("answering an NWC request: {e}");
                 }
@@ -720,6 +761,32 @@ mod tests {
         assert!(busy.take(1).is_none());
         drop((taken, again, other));
         assert!(busy.0.lock().unwrap().is_empty());
+    }
+
+    /// A request that goes on waiting on a payment gives both its places
+    /// back, to its account's other requests and everyone's; the waiting
+    /// has its own count of [`ANSWERING_ONE`] per account.
+    #[test]
+    fn a_request_waiting_on_a_payment_gives_its_places_back() {
+        let busy = Arc::new(Busy::default());
+        let answering = Arc::new(Semaphore::new(1));
+        let mut places = Places(Some((
+            answering.clone().try_acquire_owned().unwrap(),
+            busy.take(1),
+        )));
+        assert!(answering.clone().try_acquire_owned().is_err());
+        places.release();
+        assert!(answering.try_acquire_owned().is_ok());
+        assert!(busy.0.lock().unwrap().is_empty());
+
+        let answering = Answering::new();
+        let waiting: Vec<Taken> = (0..ANSWERING_ONE)
+            .map(|_| answering.waiting(1).expect("a place"))
+            .collect();
+        assert!(answering.waiting(1).is_none());
+        assert!(answering.waiting(2).is_some());
+        drop(waiting);
+        assert!(answering.waiting(1).is_some());
     }
 
     /// A request is answered once while it may be answered at all, and

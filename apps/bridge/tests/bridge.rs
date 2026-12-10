@@ -844,6 +844,94 @@ async fn nwc_pays_within_its_connections_budget_in_either_cipher() {
     assert_eq!(refused.error.unwrap().code, ErrorCode::Unauthorized);
 }
 
+/// A `pay_invoice` of an invoice still being paid after the minute a
+/// withdrawal waits is answered with the proof once it settles, not with
+/// an error its client takes for a failure.
+#[tokio::test]
+async fn nwc_pay_invoice_waits_past_a_minute_and_answers_with_the_proof() {
+    let net = Net::new(false).await;
+    let owner = net.owner(50_000).await;
+    let connected = net
+        .bridge
+        .connect(&owner, &connect(&[Permission::Pay], None))
+        .unwrap();
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let preimage = [9; 32];
+    let hash = lock_hash(&preimage);
+    let request = net.node.invoice(20_000, hash, 18, Outcome::Hang);
+    let pay = nip47::Request::pay_invoice(PayInvoiceRequest {
+        id: None,
+        invoice: request,
+        amount: None,
+    });
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let settles = async {
+        tokio::time::sleep(Duration::from_secs(150)).await;
+        net.node.resolve(hash, Outcome::Pay(preimage));
+    };
+    let (paid, ()) = tokio::join!(ask(&net, &uri, pay, Nip47Ciphers::NIP44V2), settles);
+    let Some(ResponseResult::PayInvoice(paid)) = paid.result else {
+        panic!("{paid:?}");
+    };
+    assert_eq!(paid.preimage, hex::encode(preimage));
+    assert_eq!(paid.fees_paid, Some(2_000));
+    assert!(started.elapsed() >= Duration::from_secs(150));
+    assert_eq!(balance(&net, &owner), 49_000 - 22_000);
+}
+
+/// A payment still under way after the longest an NWC `pay_invoice` waits
+/// is answered with an error that is not a failure, saying to look it up
+/// later, where it is found once it settles.
+#[tokio::test]
+async fn nwc_pay_invoice_still_under_way_after_ten_minutes_says_to_look_it_up() {
+    let net = Net::new(false).await;
+    let owner = net.owner(50_000).await;
+    let connected = net
+        .bridge
+        .connect(&owner, &connect(&[Permission::Pay], None))
+        .unwrap();
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let preimage = [10; 32];
+    let hash = lock_hash(&preimage);
+    let request = net.node.invoice(20_000, hash, 18, Outcome::Hang);
+    let pay = nip47::Request::pay_invoice(PayInvoiceRequest {
+        id: None,
+        invoice: request.clone(),
+        amount: None,
+    });
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let answered = ask(&net, &uri, pay, Nip47Ciphers::NIP44V2).await;
+    assert!(started.elapsed() >= licash_bridge::NWC_PAY_WAIT);
+    let error = answered.error.expect("an error");
+    assert_eq!(error.code, ErrorCode::Other);
+    assert!(
+        error.message.contains("lookup_invoice"),
+        "{}",
+        error.message
+    );
+
+    let lookup = |hash: [u8; 32]| {
+        nip47::Request::lookup_invoice(LookupInvoiceRequest {
+            payment_hash: Some(hex::encode(hash)),
+            invoice: None,
+        })
+    };
+    let state = |answer: nip47::Response| match answer.result {
+        Some(ResponseResult::LookupInvoice(found)) => found,
+        other => panic!("{other:?}"),
+    };
+    let found = state(ask(&net, &uri, lookup(hash), Nip47Ciphers::NIP44V2).await);
+    assert_eq!(found.state, Some(TransactionState::Pending));
+    net.node.resolve(hash, Outcome::Pay(preimage));
+    net.provider.follow_invoices().await.unwrap();
+    net.bridge.round().await.unwrap();
+    let found = state(ask(&net, &uri, lookup(hash), Nip47Ciphers::NIP44V2).await);
+    assert_eq!(found.state, Some(TransactionState::Settled));
+    assert_eq!(found.preimage, Some(hex::encode(preimage)));
+}
+
 /// A payment started again once it failed: its connection's budget still
 /// counts what the failed attempt cost, as its account paid it.
 #[tokio::test]

@@ -44,8 +44,15 @@ use rand_core::{OsRng, RngCore};
 
 use store::{Link, Payment, Receipt, Store};
 
-/// How long a payment is waited for before it is answered as under way.
+/// How long a payment is waited for before it is answered as under way,
+/// to a withdrawal.
 pub const PAY_WAIT: Duration = Duration::from_secs(60);
+
+/// How long a payment is waited for before it is answered as under way,
+/// to an NWC `pay_invoice`: its client takes any error for a failure, so
+/// the answer waits for the payment to be decided, which [`PAY_WAIT`]
+/// leaves many a route still to do.
+pub const NWC_PAY_WAIT: Duration = Duration::from_secs(600);
 
 /// The most activity an [`bridge::Account`] lists.
 const ACTIVITY: u32 = 50;
@@ -992,7 +999,7 @@ impl<T: Transport> Bridge<T> {
     ) -> Result<bridge::Payment, Error> {
         let owned = self.owned(key)?;
         let paid = self.pay(Payer::Owner(owned), &w.invoice, w.max_fee).await?;
-        let paid = self.wait(paid).await?;
+        let paid = self.wait(paid, PAY_WAIT).await?;
         Ok(bridge::Payment {
             state: paid.state,
             hash: hex::encode(paid.hash),
@@ -1003,11 +1010,21 @@ impl<T: Transport> Bridge<T> {
         })
     }
 
-    /// Follow `payment` until it is decided or [`PAY_WAIT`] passed.
-    pub(crate) async fn wait(&self, mut payment: Payment) -> Result<Payment, Error> {
+    /// Follow `payment` until it is decided or `limit` passed: every second
+    /// for the first [`PAY_WAIT`], every 5 after, as a long wait asks its
+    /// hub less.
+    pub(crate) async fn wait(
+        &self,
+        mut payment: Payment,
+        limit: Duration,
+    ) -> Result<Payment, Error> {
         let started = tokio::time::Instant::now();
-        while payment.state == State::Pending && started.elapsed() < PAY_WAIT {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+        while payment.state == State::Pending && started.elapsed() < limit {
+            let pause = match started.elapsed() < PAY_WAIT {
+                true => Duration::from_secs(1),
+                false => Duration::from_secs(5),
+            };
+            tokio::time::sleep(pause).await;
             payment = self.follow_payment(&payment.hash).await?;
         }
         Ok(payment)

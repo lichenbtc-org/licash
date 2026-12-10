@@ -241,6 +241,15 @@ request made before it started, which a run before may have answered: a
 client whose clock is behind may see its first requests after a restart
 go unanswered, and asks again.
 
+A `pay_invoice` still under way once the hub was asked gives its places
+back and keeps waiting apart, for at most 8 payments of one account at
+once, so that it holds up no other request. It is answered with the
+preimage and fees as soon as the payment settles, with `PAYMENT_FAILED` if
+it fails, and with `OTHER` ("ask with lookup_invoice later") if it is still
+under way after 10 minutes, or at once past those 8 waiting: an app takes
+any error for a failure, so none is sent before then. `lookup_invoice`
+finds the payment later. A withdrawal over HTTP waits 60 seconds.
+
 ## When the hub stops cooperating
 
 The notes the bridge holds are at its hub. Should the hub stop
