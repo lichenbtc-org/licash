@@ -36,19 +36,6 @@ class ContractFlowTest {
     }
 
     @Test
-    fun fixed_terms_spend_the_coin_whole_the_price_is_her_reserve_and_the_hubs_fee_the_rest_hers() {
-        val flow = quoteFlow(30_000uL, 12_000uL, 100_000uL, 5_000uL)
-        assertEquals(
-            listOf("To spend now" to 18_000uL, "Back when it ends" to 5_000uL, "Hub fee" to 7_000uL, "Room to receive" to 82_000uL),
-            flow.said(),
-        )
-        assertEquals(listOf("You send" to 30_000uL, "The hub adds" to 82_000uL), flow.from.map { it.label to it.amount })
-        // With no reserve known, all of the price is the fee; a reserve is never more than the price.
-        assertEquals(listOf("To spend now" to 18_000uL, "Hub fee" to 12_000uL), quoteFlow(30_000uL, 12_000uL, 0uL, 0uL).said())
-        assertEquals(listOf("Back when it ends" to 12_000uL), quoteFlow(12_000uL, 12_000uL, 0uL, 20_000uL).said())
-    }
-
-    @Test
     fun a_first_deposit_draws_her_side_only_and_says_interest_comes_off_what_she_spends() {
         val split = DepositSplit(fee = 10_000uL, reserve = 25_000uL, spend = 15_000uL, interest = false)
         val flow = depositFlow(50_000uL, split)

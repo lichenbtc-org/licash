@@ -155,23 +155,16 @@ internal fun HubPage(
         quoting = true
         refused = null
         scope.launch {
-            engine.contractQuote(holding.hub).fold({ quote = it }, { fail(explain(it)) })
+            engine.contractQuote(holding.hub).fold(
+                { if (it.range != null) quote = it else fail(NO_RANGE) },
+                { fail(explain(it)) },
+            )
             quoting = false
         }
     }
 
-    // With no coin on Bitcoin: one paid for with the notes here, of `cap` over `blocks` if chosen, a coin of `coin` sat at least.
-    fun payWithNotes(cap: ULong?, blocks: UInt?, coin: ULong? = null) {
-        quote = null
-        quoting = true
-        scope.launch {
-            engine.paidContractQuote(holding.hub, cap, blocks, coin).fold({ paidQuote = it }, { fail(explain(it)) })
-            quoting = false
-        }
-    }
-
-    // The same from the sheet choosing it, left open while asked: refused, it says why there, or as any
-    // failure once the sheet was closed meanwhile.
+    // With no coin on Bitcoin: one paid for with the notes here, asked from the sheet choosing it and left
+    // open while asked: refused, it says why there, or as any failure once the sheet was closed meanwhile.
     fun buy(cap: ULong, blocks: UInt, coin: ULong) {
         buying = true
         refused = null
@@ -319,8 +312,8 @@ internal fun HubPage(
 
     if (fees && hub != null) HubFees(hub) { fees = false }
     quote?.let { q ->
-        // Of terms chosen, if the hub lets them be: paid, whole, from a coin
-        // held that a contract takes.
+        // Of terms chosen within what the hub allows: paid, whole, from a coin held that a contract
+        // takes, or with notes.
         val range = q.range
         if (range != null) {
             ChooseSheet(
@@ -357,27 +350,6 @@ internal fun HubPage(
                         )
                     }
                 },
-            )
-        } else {
-            ProtectSheet(
-                q,
-                engine.called(q.hub),
-                hub?.contracts?.range?.reserve ?: 0uL,
-                open = {
-                    quote = null
-                    engine.openContract(q.hub, q.price)
-                },
-                payWithNotes = { payWithNotes(null, null) },
-                cashOutFirst = {
-                    quote = null
-                    scope.launch {
-                        engine.bitcoinAddress().fold(
-                            { payOwn("bitcoin:$it?amount=${btc(q.price + FIXED_PART)}", it) },
-                            { fail(explain(it)) },
-                        )
-                    }
-                },
-                dismiss = { quote = null },
             )
         }
     }

@@ -813,7 +813,13 @@ balance" keeps the same cover of a coin of its price and a 1,000 sat part,
 the hub funding nearly all of it, at more interest; and "Cash out ... to
 yourself instead" sends the same coin by hand. Paid as quoted: the
 coin quoted must still open the contract quoted, else it is quoted again.
-Once the coin arrives, Protect opens on it. Priced live as the
+Once the coin arrives, Protect opens on it. The same sheet (`Choosing`) opens from
+Home, a coin's sheet, Send, Move and a hub's page, with the same flow picture and
+buttons; the hub's page adds paying with notes and cashing out first. A quote
+with no range (hubs no longer send fixed terms, so none does) opens nothing and
+says "This hub does not let the terms of a contract be chosen". Paying with notes
+asks a swap provider, then a second sheet (`PaidSheet`) shows the coin bought, its
+swap fee and provider before "Pay". Priced live as the
 hub prices it: its cost (the hub's opening fee, flat, and its yearly interest, two rows
 of the bar) apart from her reserve, "stays yours". On a hub's page the
 button reads "Protect" only when something is not protected that a contract could

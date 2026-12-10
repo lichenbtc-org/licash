@@ -91,20 +91,6 @@ internal fun offerFlow(coin: ULong, fee: ULong, reserve: ULong, funded: ULong, h
 }
 
 /**
- * What a contract of fixed terms does with the coin of `coin` sat that pays
- * it whole: the `price` is the `reserve` held for her (as the hub's terms
- * say, none known if 0) and the hub's fee, the rest of the coin her part,
- * issued back as notes to spend, and the hub adds the rest of its `cap` as
- * room to receive.
- */
-internal fun quoteFlow(coin: ULong, price: ULong, cap: ULong, reserve: ULong): ContractFlow {
-    val part = if (coin > price) coin - price else 0uL
-    val cost = minOf(coin, price)
-    val held = minOf(reserve, cost)
-    return offerFlow(coin, cost - held, held, part, cap - minOf(cap, part))
-}
-
-/**
  * What a first deposit of `deposit` sat does at a hub, `split` as its
  * terms say now: her side only, as the hub's part is not known before it
  * opens. When the hub takes interest, it comes off what she can spend: said

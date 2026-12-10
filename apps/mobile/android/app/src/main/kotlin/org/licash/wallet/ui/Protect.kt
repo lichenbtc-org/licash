@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import org.licash.core.Contract
-import org.licash.core.ContractQuote
 import org.licash.core.PaidContractQuote
 import org.licash.core.ContractSafety
 import org.licash.core.ContractInspection
@@ -707,54 +706,6 @@ internal const val FIXED_PART = 1_000uL
 
 /** How long opening a contract takes: a tester's took under four minutes, then its funding confirms. */
 internal const val SETUP_TAKES = "A few minutes, then a confirmation onchain"
-
-/**
- * What protecting at a hub covers, lasts and costs, before it is paid:
- * to pay it, or to get a coin on Bitcoin that pays it first. A coin is spent
- * whole: it pays the price, and the rest of it is her part of the contract.
- * `reserve` is what of the price the hub's terms say she gets back (0 if not known).
- */
-@Composable
-internal fun ProtectSheet(
-    q: ContractQuote,
-    hub: String,
-    reserve: ULong,
-    open: () -> Unit,
-    payWithNotes: () -> Unit,
-    cashOutFirst: () -> Unit,
-    dismiss: () -> Unit,
-) {
-    val download = android.text.format.Formatter.formatShortFileSize(LocalContext.current, q.download.toLong())
-    Sheet("Protect at $hub", dismiss) {
-        Line("Covers up to", sat(q.cap), tag = "quote-cap")
-        Line("For", span(q.protectsFor.toLong(), LocalBlockSeconds.current), tag = "quote-for")
-        Line("Cost", sat(q.price), tag = "quote-price")
-        Line("Takes", "$SETUP_TAKES · $download")
-        Worth(q.mock)
-        Spacer(Modifier.height(8.dp))
-        val coin = q.coin
-        if (coin != null) {
-            // The coin is spent whole: the price, and the rest is hers, issued back as notes.
-            Line("Paid with", "${sat(coin)} onchain", tag = "contract-paid-with")
-            ContractFlowPicture(quoteFlow(coin, q.price, q.cap, reserve))
-            BigButton(
-                "Protect for ${sat(q.price)}",
-                Modifier.fillMaxWidth().testTag("protect"),
-            ) { open() }
-        } else {
-            Say("Paid from one onchain coin you hold, spent whole, and none you hold pays for it.")
-            Say(PAY_WITH_NOTES)
-            BigButton("Pay ${sat(q.price + FIXED_PART)} from notes", Modifier.fillMaxWidth().testTag("pay-with-notes")) {
-                payWithNotes()
-            }
-            Spacer(Modifier.height(8.dp))
-            Say("Or cash out to yourself first, then protect.")
-            BigButton("Cash out ${sat(q.price + FIXED_PART)}", Modifier.fillMaxWidth().testTag("cash-out-first"), quiet = true) {
-                cashOutFirst()
-            }
-        }
-    }
-}
 
 /** What a protection paid for with notes waits for: its coin of `value` sat on Bitcoin. */
 internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is onchain"

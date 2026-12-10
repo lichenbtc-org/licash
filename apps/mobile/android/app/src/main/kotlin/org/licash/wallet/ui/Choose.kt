@@ -707,9 +707,8 @@ internal const val BOUGHT_BY = "A swap provider turns your balance into the onch
 /** Said once paying with her balance is refused and nothing smaller is: what else pays. */
 internal const val RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect with it."
 
-/** Paying for a coin with notes, then protecting with it, in one step: said where a hub's terms are fixed ([ProtectSheet]). */
-internal const val PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to " +
-    "this wallet onchain, and the contract opens on it once it confirms. Should it not be, the coin stays yours."
+/** Said when a hub quotes no range of terms to choose within: the wallet opens contracts of terms chosen only. */
+internal const val NO_RANGE = "This hub does not let the terms of a contract be chosen, which is how this wallet opens one."
 
 /** Why no coin pays for a contract, none held. */
 internal const val NO_COIN = "A contract is paid from bitcoin you hold onchain, and there is none to pay it yet. " +
