@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costOnly, costs, day, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { averaged, barOf, change, chartPaths, costOnly, costs, day,  instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
 import { titleOf } from "../src/activity";
 import { balance, history, stats } from "./fixtures";
 import type { Activity, StatEvent } from "../src/types";
@@ -18,28 +18,7 @@ describe("a line's day, as Android says it", () => {
   });
 });
 
-describe("the history by day", () => {
-  test("labels today, yesterday, this year's days and older years", () => {
-    expect(dayLabel(local(2026, 12, 5, 8), NOW)).toBe("Today");
-    expect(dayLabel(local(2026, 12, 4, 23), NOW)).toBe("Yesterday");
-    expect(dayLabel(local(2026, 11, 20), NOW)).toBe("Fri, Nov 20");
-    expect(dayLabel(local(2025, 11, 20), NOW)).toBe("Thu, Nov 20, 2025");
-  });
-
-  test("groups newest first by local day; a line with no time goes with the one before", () => {
-    const items = [
-      { id: "a", at: local(2026, 12, 5, 11) },
-      { id: "b", at: local(2026, 12, 5, 1) },
-      { id: "c", at: null },
-      { id: "d", at: local(2026, 12, 4, 20) },
-      { id: "e", at: local(2026, 12, 1) },
-    ];
-    const days = groupByDay(items, NOW);
-    expect(days.map((d) => d.label)).toEqual(["Today", "Yesterday", "Tue, Dec 1"]);
-    expect(days.map((d) => d.items.map((i) => i.id).join(""))).toEqual(["abc", "d", "e"]);
-    expect(groupByDay([], NOW)).toEqual([]);
-  });
-
+describe("the history's lines", () => {
   test("signs: out is minus, a swap none", () => {
     expect([signOf("sent"), signOf("received"), signOf("swap"), signOf("optimized")]).toEqual(["−", "+", "", "−"]);
     // A bearer note made leaves the wallet; what comes back is a receipt.

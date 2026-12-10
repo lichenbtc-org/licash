@@ -27,18 +27,6 @@ const startOfDay = (seconds: number): number => {
   return d.getTime() / 1000;
 };
 
-/** A day as the history heads it: `Today`, `Yesterday`, `Mon, Dec 1`, with the year once not this one. */
-export function dayLabel(seconds: number, now: number): string {
-  const today = startOfDay(now);
-  const day = startOfDay(seconds);
-  const between = Math.round((today - day) / 86_400);
-  if (between === 0) return "Today";
-  if (between === 1) return "Yesterday";
-  const date = new Date(seconds * 1000);
-  const sameYear = date.getFullYear() === new Date(now * 1000).getFullYear();
-  return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
-}
-
 /** The time of day of a line, `2:05 PM`. */
 export const timeOf = (seconds: number): string => new Date(seconds * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
@@ -54,32 +42,8 @@ export function day(seconds: number, now: number): string {
   return new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
-export interface Day<T> {
-  label: string;
-  items: T[];
-}
-
-/**
- * `items` in the order given (newest first), cut into days by when each
- * happened; one with no time goes with the day of the one before it (the
- * first, with Today).
- */
-/** The lines of the history to show: those of notes kept in shape (an optimization, a renewal, a payment to oneself) only in advanced mode (History.kt `shown`). */
+/** The lines of the history to show: those of notes kept in shape (an optimization, a renewal) only in advanced mode (History.kt `shown`). */
 export const shownHistory = (history: Activity[], advanced: boolean): Activity[] => (advanced ? history : history.filter((a) => a.kind !== "optimized"));
-
-export function groupByDay<T extends { at: number | null }>(items: T[], now: number): Day<T>[] {
-  const days: Day<T>[] = [];
-  let key: number | null = null;
-  for (const item of items) {
-    const start: number = item.at === null ? key ?? startOfDay(now) : startOfDay(item.at);
-    if (start !== key || !days.length) {
-      key = start;
-      days.push({ label: dayLabel(start, now), items: [] });
-    }
-    days[days.length - 1]!.items.push(item);
-  }
-  return days;
-}
 
 /** The key a line of the history is known by, with its kind: ids repeat across kinds. */
 export const keyOf = (a: Pick<Activity, "kind" | "id">): string => `${a.kind}:${a.id}`;
