@@ -694,6 +694,8 @@ mod tests {
             created_at,
             step: None,
             transfer: None,
+            seconds_left: 0,
+            progress: 0,
         }
     }
 

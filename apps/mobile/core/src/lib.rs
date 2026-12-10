@@ -837,6 +837,18 @@ pub struct Contract {
     /// While [`ContractState::Opening`], what it sent to and got from its
     /// hub so far, if this run of the app drove it.
     pub transfer: Option<Transfer>,
+    /// While [`ContractState::Opening`] or [`ContractState::Confirming`]:
+    /// about how many seconds it takes still, at least 1, from 15 minutes
+    /// down and then from the upload's speed and the wait for a block; 0
+    /// otherwise.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub seconds_left: u64,
+    /// While it is opening or confirming: how far it is, in thousandths,
+    /// by the same estimate; never back. 0 otherwise.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub progress: u32,
 }
 
 /// What an opening sent to and got from its hub so far: `bytes` in

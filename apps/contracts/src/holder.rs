@@ -13,6 +13,7 @@ pub mod activation;
 mod chain;
 pub mod claims;
 mod driver;
+mod eta;
 pub mod exit;
 pub mod fees;
 mod fold;
@@ -39,6 +40,7 @@ use licash_wallet::{SilentCoin, Transport, Wallet};
 pub use chain::Chain;
 use driver::Driver;
 pub use driver::{garbled, latest_opening, stepping, traffic, Traffic};
+pub use eta::{eta, Eta, Stage};
 pub use fold::close;
 pub use licash_contract::opening::{Fate, Phase};
 #[cfg(feature = "node")]

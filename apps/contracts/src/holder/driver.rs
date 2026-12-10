@@ -294,6 +294,9 @@ fn count(id: &[u8; 32], bytes: usize) {
         expected: None,
     });
     traffic.bytes = traffic.bytes.saturating_add(bytes as u64);
+    let total = traffic.bytes;
+    drop(all);
+    super::eta::counted(id, total);
 }
 
 /// The opening `id` has `instances` of `bytes` each to upload still, from

@@ -839,12 +839,18 @@ pub fn contract_record<T: Transport>(
             expected: t.expected.unwrap_or(upload(10)).max(t.bytes),
             expected_known: t.expected.is_some(),
         });
+    let eta = step.map(opening_stage).map(|stage| {
+        let block_seconds = u64::from(wallet.network().block_seconds());
+        holder::eta(&c.id, c.created_at, stage, block_seconds, upload(10))
+    });
     Contract {
         id: hex(&c.id),
         hub: c.hub.clone(),
         state,
         step,
         transfer,
+        seconds_left: eta.map_or(0, |e| e.seconds_left),
+        progress: eta.map_or(0, |e| e.permille),
         mock: c.mock,
         cap: u64::from(c.cap),
         covers_msat: crate::onchain_msat(covers),
@@ -1216,6 +1222,18 @@ pub fn cost(price: u64, reserve: Option<u64>) -> u64 {
     price - reserve.unwrap_or(0).min(price)
 }
 
+/// Where an opening at `step` is, for its time left.
+fn opening_stage(step: OpeningStep) -> holder::Stage {
+    match step {
+        OpeningStep::Terms | OpeningStep::Preparing { .. } | OpeningStep::Choosing => {
+            holder::Stage::Early
+        }
+        OpeningStep::Uploading => holder::Stage::Uploading,
+        OpeningStep::Signatures | OpeningStep::Signing => holder::Stage::Late,
+        OpeningStep::Confirming { confirmations } => holder::Stage::Confirming { confirmations },
+    }
+}
+
 /// What an opening at `phase` waits on: what follows the last step done.
 /// The wallet preparing a contract for `seconds`, `garbled` instances of
 /// how many being built so far ([`holder::garbled`]).
@@ -1545,6 +1563,28 @@ mod tests {
         assert_eq!(confirmations(Some(300), 300), 1);
         assert_eq!(confirmations(Some(298), 300), 3);
         assert_eq!(confirmations(Some(301), 300), 1);
+    }
+
+    /// Every step of an opening has a place in its time left, the ones before
+    /// the upload alike.
+    #[test]
+    fn each_opening_step_has_a_stage_of_its_time_left() {
+        use holder::Stage::*;
+        let steps = [
+            (OpeningStep::Terms, Early),
+            (preparing(3, None), Early),
+            (OpeningStep::Choosing, Early),
+            (OpeningStep::Uploading, Uploading),
+            (OpeningStep::Signatures, Late),
+            (OpeningStep::Signing, Late),
+            (
+                OpeningStep::Confirming { confirmations: 2 },
+                Confirming { confirmations: 2 },
+            ),
+        ];
+        for (step, stage) in steps {
+            assert_eq!(opening_stage(step), stage);
+        }
     }
 
     /// How far the preparation has come reaches the apps as two numbers,
