@@ -1,5 +1,5 @@
 // What happened, after Android's History: the payments on their way first,
-// then the history newest first, cut into days; a line says what, whom, what
+// then the history newest first, as one flat list; a line says what, whom, what
 // for, when and how much, and opens its Details. Stats is an icon of the top
 // bar. The row is shared with Home.
 
@@ -7,11 +7,11 @@ import { useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
-import { costOnly, groupByDay, keyOf, shownHistory, signOf, timeOf } from "./everyday";
+import { costOnly, day, keyOf, shownHistory, signOf } from "./everyday";
 import { middle, msat } from "./format";
 import { Icon, type IconName } from "./icons";
 import { BearerLine } from "./bearer";
-import { Entry, Group, Segmented, TopBar } from "./parts";
+import { Segmented, TopBar, Value } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import type { Activity as Item, Kind } from "./types";
@@ -70,8 +70,9 @@ export function optimizationCost(fee: number, failed: boolean): string {
 }
 
 /**
- * One thing that happened: what it was, whom it was with, what it said it was
- * for, the code it was paid at, where it stands or when, and the amount at the end.
+ * One thing that happened, as Android's row: an icon in a circle, what it was,
+ * then a line each for whom it was with, what it said it was for, the code it
+ * was paid at and where it stands or its day, and the amount at the end.
  */
 export function ActivityRow(props: { activity: Item; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
   const a = props.activity;
@@ -79,21 +80,45 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
   const failed = !coming && a.state === "failed";
   const under = coming || a.state === "pending";
   const sign = coming ? "+" : signOf(a.kind);
-  const who = props.contact ? `${a.kind === "sent" ? "To" : "From"} ${props.contact}` : "";
   // A bearer note says where it stands: Waiting, Taken, Taken back (Bearer.kt `bearerLineState`).
   const bearer = a.kind === "bearer" && !coming;
-  const when = failed ? "Failed" : bearer ? bearerLineState(a.state, a.detail) : under ? "Pending" : a.at ? timeOf(a.at) : "";
-  const sub = [who, a.memo ?? "", a.code ? `To ${middle(a.code)}` : "", when].filter(Boolean);
-  return (
-    <Entry
-      title={bearer ? "Bearer note" : titleOf(a, coming)}
-      sub={sub.join(" · ")}
-      icon={glyph(a, coming)}
-      tone={failed ? "error" : sign === "+" && !under ? "primary" : a.kind === "swap" ? "secondary" : "secondary"}
-      value={costOnly(a.kind) ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`}
-      onClick={props.open}
-      testid="activity"
-    />
+  const tone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : a.kind === "swap" ? "secondary" : "quiet";
+  // The amount is the text's own color unless it is incoming, failed or still under way (History.kt).
+  const amountTone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : "";
+  const lines: { text: string; testid?: string; tone?: "error" | "pending" }[] = [];
+  if (props.contact) lines.push({ text: `${a.kind === "sent" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
+  if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
+  if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
+  if (failed) lines.push({ text: "Failed", tone: "error" });
+  else if (bearer) lines.push({ text: bearerLineState(a.state, a.detail), testid: under ? "pending" : "bearer-state", tone: under ? "pending" : undefined });
+  else if (under) lines.push({ text: "Pending", testid: "pending", tone: "pending" });
+  else if (a.at) lines.push({ text: day(a.at, props.now ?? Date.now() / 1000) });
+  const body = (
+    <>
+      <span class={`activity-icon ${tone}`}>
+        <Icon name={glyph(a, coming)} size={20} />
+      </span>
+      <span class="activity-text">
+        <span class="activity-title">{bearer ? "Bearer note" : titleOf(a, coming)}</span>
+        {lines.map((l) => (
+          <span key={l.text} class={l.tone ? `activity-line ${l.tone}` : "activity-line"} data-testid={l.testid}>
+            {l.text}
+          </span>
+        ))}
+      </span>
+      <span class={`activity-amount ${amountTone}`}>
+        <Value value={costOnly(a.kind) ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`} />
+      </span>
+    </>
+  );
+  return props.open ? (
+    <button class="activity-row" onClick={props.open} data-testid="activity">
+      {body}
+    </button>
+  ) : (
+    <div class="activity-row" data-testid="activity">
+      {body}
+    </div>
   );
 }
 
@@ -122,7 +147,6 @@ export function Activity() {
   const [pending, setPending] = useState(false);
   const [bearer, setBearer] = useState<string | null>(null);
   const shown = linesOf(shownHistory(history ?? [], advanced), pending);
-  const days = groupByDay(shown, now);
   return (
     <main class="page" data-testid="activity-page">
       <TopBar title="Activity" back={() => router.pop()}>
@@ -143,26 +167,21 @@ export function Activity() {
         choose={(f) => setPending(f === "pending")}
       />
       <PullToLook>
-        {incoming.length ? (
-          <Group title="On their way">
-            {incoming.map((a) => (
-              <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} />
-            ))}
-          </Group>
-        ) : null}
-        {days.map((day) => (
-          <Group key={day.label} title={day.label}>
-            {day.items.map((a) => (
-              <ActivityRow
-                key={keyOf(a)}
-                activity={a}
-                contact={names[keyOf(a)]}
-                // A bearer note waiting shows its code, to hand over or take back.
-                open={a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
-              />
-            ))}
-          </Group>
-        ))}
+        <div class="activity-list">
+          {incoming.map((a) => (
+            <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} now={now} />
+          ))}
+          {shown.map((a) => (
+            <ActivityRow
+              key={keyOf(a)}
+              activity={a}
+              contact={names[keyOf(a)]}
+              now={now}
+              // A bearer note waiting shows its code, to hand over or take back.
+              open={a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
+            />
+          ))}
+        </div>
         {history && !shown.length && !incoming.length ? <p class="empty start" data-testid="history-none">{pending ? "Nothing pending" : "Nothing yet"}</p> : null}
         {bearer ? <BearerLine id={bearer} close={() => setBearer(null)} /> : null}
       </PullToLook>

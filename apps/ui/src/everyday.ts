@@ -42,6 +42,18 @@ export function dayLabel(seconds: number, now: number): string {
 /** The time of day of a line, `2:05 PM`. */
 export const timeOf = (seconds: number): string => new Date(seconds * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
+/**
+ * When `seconds` was, as short as `now` lets it be said: the time today,
+ * `Yesterday`, `Nov 13`, and with its year once it is another (Words.kt `day`).
+ */
+export function day(seconds: number, now: number): string {
+  const between = Math.round((startOfDay(now) - startOfDay(seconds)) / 86_400);
+  if (between === 0) return timeOf(seconds);
+  if (between === 1) return "Yesterday";
+  const sameYear = new Date(seconds * 1000).getFullYear() === new Date(now * 1000).getFullYear();
+  return new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
 export interface Day<T> {
   label: string;
   items: T[];

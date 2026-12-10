@@ -410,6 +410,109 @@ button.entry:hover .entry-title {
   background: color-mix(in srgb, var(--error) 16%, transparent);
 }
 
+/* A line of the history, as Android's: a circle, its words one to a line, its amount. */
+.activity-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 8px 4px;
+  background: none;
+  border: none;
+  text-align: left;
+  color: inherit;
+}
+
+.activity-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --tint: var(--on-var);
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 14%, transparent);
+}
+
+.activity-icon.primary {
+  --tint: var(--primary);
+}
+
+.activity-icon.secondary {
+  --tint: var(--secondary);
+}
+
+.activity-icon.error {
+  --tint: var(--error);
+}
+
+.activity-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-title {
+  font-size: 16px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activity-line {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  color: var(--on-var);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activity-line.pending {
+  color: var(--tertiary, var(--primary));
+}
+
+.activity-line.error {
+  color: var(--error);
+}
+
+.activity-amount {
+  flex: none;
+  max-width: 55%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activity-amount.quiet {
+  color: var(--on-var);
+}
+
+.activity-amount.primary {
+  color: var(--primary);
+}
+
+.activity-amount.error {
+  color: var(--error);
+}
+
+button.activity-row:hover .activity-title {
+  color: var(--primary);
+}
+
 .line {
   display: flex;
   align-items: baseline;

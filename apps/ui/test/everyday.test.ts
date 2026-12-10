@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costOnly, costs, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { averaged, barOf, change, chartPaths, costOnly, costs, day, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
 import { titleOf } from "../src/activity";
 import { balance, history, stats } from "./fixtures";
 import type { Activity, StatEvent } from "../src/types";
@@ -7,6 +7,16 @@ import type { Activity, StatEvent } from "../src/types";
 /** A local time as seconds since 1970 (the groupings are by the local day). */
 const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime() / 1000;
 const NOW = local(2026, 12, 5);
+
+describe("a line's day, as Android says it", () => {
+  test("the time today, Yesterday, the date this year, the date with its year once another", () => {
+    expect(day(local(2026, 12, 5, 8), NOW)).toBe(new Date(local(2026, 12, 5, 8) * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+    expect(day(local(2026, 12, 4, 23), NOW)).toBe("Yesterday");
+    expect(day(local(2026, 12, 3), NOW)).toBe("Dec 3");
+    expect(day(local(2026, 11, 20), NOW)).toBe("Nov 20");
+    expect(day(local(2025, 11, 20), NOW)).toBe("Nov 20, 2025");
+  });
+});
 
 describe("the history by day", () => {
   test("labels today, yesterday, this year's days and older years", () => {
