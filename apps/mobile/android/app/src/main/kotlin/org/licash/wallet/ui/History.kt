@@ -110,7 +110,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
     val failed = !coming && activity.state == State.FAILED
     val under = coming || activity.state == State.PENDING
     val sign = when {
-        activity.kind == Kind.SWAP -> ""
+        unsigned(activity) -> ""
         !coming && paid(activity) -> "−"
         else -> "+"
     }

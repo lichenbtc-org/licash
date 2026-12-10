@@ -2079,6 +2079,10 @@ class Engine(context: Context) {
     /** An address on Bitcoin of this wallet's, to cash out to. */
     suspend fun bitcoinAddress(): Result<String> = io { local { it.bitcoinAddress() } }
 
+    /** What moving `coin` (`txid:vout`) whole into Licash costs, in sat, at `hub` if given: asked of no one to keep. */
+    suspend fun moveCoinFee(coin: String, hub: String? = null): Result<ULong> =
+        io { local { it.moveCoinFee(coin, hub) } }
+
     /**
      * Move `coin` (`txid:vout`) on Bitcoin, whole and alone, into Licash now,
      * one cashed out here too: at `hub` if given, else where the market

@@ -111,7 +111,7 @@ fun ActivityDetails(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         TopBar(title(activity, coming != null), back)
         val sign = when {
-            activity.kind == Kind.SWAP -> ""
+            unsigned(activity) -> ""
             paid(activity) -> "−"
             else -> "+"
         }
@@ -285,6 +285,7 @@ internal fun status(
     // Given up short of signing its funding: nothing paid.
     activity.state == State.FAILED && details is Details.Contract && details.funding == null ->
         "${activity.detail}. Nothing was taken."
+    activity.state == State.FAILED && details is Details.Moved -> failedMove(details, blockSecs)
     activity.state == State.FAILED -> activity.detail
     // A swap provider declined or failed it: its lock returns the sats once expired.
     activity.state == State.PENDING && details is Details.Lightning && details.provider != null &&
@@ -317,6 +318,26 @@ internal fun status(
         }
     }
 }
+
+/** Where a failed move stands: what came back, or when its coin does ([statusOf] of the view). */
+internal fun failedMove(move: Details.Moved, blockSecs: UInt): String {
+    val back = move.cameBack
+    if (back != null) {
+        val spent = (move.pays ?: back) + (move.payment?.fee ?: 0uL)
+        val lost = if (spent > back) spent - back else 0uL
+        return "Came back: ${sat(back)}" + if (lost > 0uL) " (${sat(lost)} in network fees)" else ""
+    }
+    val blocks = move.refundBlocks
+    return when {
+        move.payment == null -> "Not added. Nothing was taken."
+        move.refund != null || blocks == null || blocks == 0u -> "Not added. Your money comes back by itself."
+        else -> "Not added. Your money comes back by itself in about ${span(blocks.toLong(), blockSecs)}."
+    }
+}
+
+/** Whether a line shows no sign before its amount: a swap moves its own money, a move that failed added none. */
+internal fun unsigned(activity: Activity): Boolean =
+    activity.kind == Kind.SWAP || (activity.kind == Kind.MOVED && activity.state == State.FAILED)
 
 /** Where bitcoin coming into the balance stands: the blocks its hub waits for, as time. */
 private fun moving(activity: Activity, move: Details.Moved, blockSecs: UInt): String {

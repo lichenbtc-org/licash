@@ -17,6 +17,8 @@ import org.licash.core.Range
 import org.licash.core.Rate
 import org.licash.core.LicashException
 import org.licash.core.SendableCoin
+import org.licash.wallet.MOVE_UNPROTECTED
+import org.licash.wallet.explain
 import org.licash.wallet.noNotesHeld
 
 class CoinSendTest {
@@ -172,6 +174,11 @@ class CoinSendTest {
         assertEquals(b, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 4_999uL), 5_000uL))
         assertEquals(a, defaultMoveHub(listOf(a), emptyMap(), 5_000uL))
         assertNull(defaultMoveHub(emptyList(), emptyMap(), 5_000uL))
+    }
+
+    @Test
+    fun a_move_its_contracts_would_not_protect_is_refused_in_a_sentence() {
+        assertEquals(MOVE_UNPROTECTED, explain(LicashException.Unprotected("https://hub.example")))
     }
 
     @Test

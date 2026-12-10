@@ -148,6 +148,9 @@ const val BEARER_CLAIMED = "Someone already took this bearer note."
 /** What choosing a bridge says when none is open to keep: one is added by its address. */
 const val NO_BRIDGE = "No bridge found. Add one by its address below."
 
+/** What a move to notes says when the contracts there would not protect it, the coin still the wallet's. */
+const val MOVE_UNPROTECTED = "Your contracts would not protect this move right now."
+
 /** What went wrong, for the user. */
 fun explain(e: Throwable): String = when (e) {
     is LicashException.Invalid -> plain(e.reason)
@@ -162,6 +165,7 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.Failed -> plain(e.reason)
     is LicashException.BearerClaimed -> BEARER_CLAIMED
     is LicashException.NoBridge -> NO_BRIDGE
+    is LicashException.Unprotected -> MOVE_UNPROTECTED
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
     is LicashException.OutsideRange -> payoutRangeSaid(PayoutRange(e.least, e.most), null)
     is LicashException.ContractEndsSoon -> contractEndsSoonSaid(e.hub)

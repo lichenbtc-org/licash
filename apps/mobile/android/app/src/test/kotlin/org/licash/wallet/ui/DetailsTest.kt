@@ -36,7 +36,7 @@ class DetailsTest {
     private fun deposit(confirmations: UInt?, depth: UInt? = 2u) = Details.Moved(
         hub = "https://hub.example", hash = "h", provider = null, pays = null, address = "bc1q",
         payment = confirmations?.let { Onchain(txid = "t", fee = null, height = null, confirmations = it) },
-        depth = depth, fundBy = null, timeout = null, refund = null,
+        depth = depth, fundBy = null, timeout = null, refund = null, cameBack = null, refundBlocks = null,
     )
 
     private fun swap(lock: String?) = Details.Swap(
@@ -98,6 +98,23 @@ class DetailsTest {
         assertEquals("Confirming, about 10 min", status(moved, false, deposit(1u)))
         assertEquals("Almost there", status(moved, false, deposit(2u)))
         assertEquals("In your balance", status(line(Kind.MOVED, State.DONE), false, deposit(2u)))
+    }
+
+    @Test
+    fun a_move_that_failed_says_where_its_money_is() {
+        val failed = line(Kind.MOVED, State.FAILED)
+        assertEquals("Not added. Nothing was taken.", status(failed, false, deposit(null)))
+        assertEquals("Not added. Your money comes back by itself.", status(failed, false, deposit(1u)))
+        assertEquals(
+            "Not added. Your money comes back by itself in about 2 hours.",
+            status(failed, false, deposit(1u).copy(refundBlocks = 12u)),
+        )
+        val paid = Onchain(txid = "t", fee = 400u, height = null, confirmations = 1u)
+        val back = deposit(1u).copy(pays = 34_600u, payment = paid, refund = "r0", cameBack = 34_502u)
+        assertEquals("Came back: 34,502 sat (498 sat in network fees)", status(failed, false, back))
+        assertEquals("Came back: 34,502 sat", status(failed, false, back.copy(pays = 34_502u, payment = null)))
+        assertTrue(unsigned(failed))
+        assertFalse(unsigned(line(Kind.MOVED)))
     }
 
     @Test

@@ -12,6 +12,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,7 @@ import org.licash.core.DepositCoin
 import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.HubRoom
+import org.licash.core.LicashException
 import org.licash.core.NoOffer
 import org.licash.core.contractRoom
 import org.licash.core.SendableCoin
@@ -138,6 +140,8 @@ internal fun MoveCoinSheet(
     var moving by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var unprotected by remember { mutableStateOf(false) }
+    var fee by remember { mutableStateOf<ULong?>(null) }
     var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
     var quote by remember { mutableStateOf<ContractQuote?>(null) }
     var opening by remember { mutableStateOf(false) }
@@ -157,6 +161,11 @@ internal fun MoveCoinSheet(
         quote = null
         val h = hub
         if (h != null && h.contracts != null) engine.contractQuote(h.url).onSuccess { quote = it }
+    }
+    // What moving it costs, read for the coin and hub shown, before the tap.
+    LaunchedEffect(coin.coin, hub?.url) {
+        fee = null
+        if (hub != null) engine.moveCoinFee(coin.coin, hub.url).onSuccess { fee = it }
     }
     val asked = quote
     if (opening && asked != null) {
@@ -215,7 +224,11 @@ internal fun MoveCoinSheet(
                     ) { picked = option }
                 }
             }
+            fee?.takeIf { way == MoveWay.ADD }?.let { Column(Modifier.testTag("move-coin-fee")) { Say("Fee ${sat(it)}") } }
             error?.let { Problem(it) }
+            if (unprotected && canOpen) {
+                TextButton(onClick = { opening = true }, modifier = Modifier.testTag("move-open-instead")) { Text("Open a contract with it") }
+            }
             Spacer(Modifier.height(12.dp))
             BigButton(
                 if (way == MoveWay.OPEN) "Continue" else moveCoinLabel(coin),
@@ -229,6 +242,7 @@ internal fun MoveCoinSheet(
                 }
                 moving = true
                 error = null
+                unprotected = false
                 stage = null
                 scope.launch {
                     engine.moveCoin(coin.coin, hub?.url) { stage = it }
@@ -237,6 +251,7 @@ internal fun MoveCoinSheet(
                             moved(it)
                         }
                         .onFailure {
+                            unprotected = it is LicashException.Unprotected
                             error = explain(it)
                             feel.reject()
                         }
