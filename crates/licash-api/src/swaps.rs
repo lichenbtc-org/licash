@@ -287,6 +287,16 @@ pub struct Hub {
     /// so this covers the hub's response window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<u32>,
+    /// The most of this hub's notes it takes in now, for swaps out of it,
+    /// payouts and invoices paid from it: none if it does not say, as
+    /// providers older than its telling, or takes them without limit.
+    /// Unknown is not zero.
+    #[serde(
+        rename = "takes_msat",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub takes: Option<Msat>,
     /// The hub's keysets as the provider's wallet keeps them, with the
     /// hub's proof: what a wallet compares with the keysets it keeps of
     /// the same hub. None from providers older than its telling.

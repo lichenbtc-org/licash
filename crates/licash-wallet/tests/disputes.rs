@@ -75,6 +75,7 @@ fn provider(address: licash::address::Address, pinned: Option<Pinned>) -> swaps:
             address,
             max: Msat::sats(1_000),
             margin: None,
+            takes: None,
             pinned,
         }],
         nostr: None,

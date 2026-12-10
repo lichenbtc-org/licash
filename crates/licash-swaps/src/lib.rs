@@ -869,6 +869,7 @@ impl<T: Transport> Provider<T> {
                         Msat::ZERO
                     },
                     margin: s.lead,
+                    takes: None,
                     pinned: None,
                 })
                 .collect(),
@@ -979,6 +980,7 @@ impl<T: Transport> Provider<T> {
                 address: info.address,
                 max: Msat::ZERO,
                 margin: None,
+                takes: None,
                 pinned: None,
             });
         }
@@ -993,6 +995,7 @@ impl<T: Transport> Provider<T> {
                 address: own.address,
                 max,
                 margin: lead,
+                takes: None,
                 pinned: None,
             },
         );
