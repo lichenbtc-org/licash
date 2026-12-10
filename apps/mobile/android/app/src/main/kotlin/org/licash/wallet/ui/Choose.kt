@@ -193,6 +193,16 @@ internal fun capAt(value: Float, low: ULong, high: ULong): ULong {
 /** The steps of [capAt], in sat. */
 private const val CAP_STEP = 1_000.0
 
+/** How many caps a slider from `low` to `high` stops at: its ends and each 1,000 sat between. */
+internal fun capPositions(low: ULong, high: ULong): Int {
+    if (high <= low) return 1
+    val step = CAP_STEP.toULong()
+    return 2 + ((high - 1uL) / step - low / step).toInt()
+}
+
+/** Whether there is a cap to choose: at least 3 positions, else the suggested one is all there is. */
+internal fun capChoosable(low: ULong, high: ULong): Boolean = capPositions(low, high) >= 3
+
 /** What to cash out to herself to protect what she holds at a hub: a coin of `coin` sat opening `cap`, `funded` of it hers. */
 internal data class CashOutFirst(val cap: ULong, val coin: ULong, val funded: ULong)
 
@@ -550,7 +560,7 @@ internal fun Choosing(
     // Its size, after what it costs: at first her part only; larger, by
     // what it is for or as much as she likes under More, the hub funds
     // more of it, room to be paid more at its interest.
-    if (s.high > s.low) {
+    if (capChoosable(s.low, s.high)) {
         Text("What is it for?", modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyLarge)
         Segmented(
             Intent.entries.map { it.label },
@@ -580,7 +590,7 @@ internal fun Choosing(
     if (warned) ExitLine(q.exitBlocks)
     More(modifier = Modifier.testTag("contract-more")) {
         Lasting(blocks, range, q.lostBlocks) { blocks = it }
-        if (s.high > s.low) {
+        if (capChoosable(s.low, s.high)) {
             Sliding(PROTECTED_AMOUNT, sat(s.cap), "contract-cap-value")
             Slider(
                 value = s.cap.coerceIn(s.low, s.high).toFloat(),

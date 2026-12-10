@@ -27,6 +27,7 @@ import {
   blocksAt,
   blocksPerDay,
   capAt,
+  capChoosable,
   dayOf,
   duty,
   exitTint,
@@ -298,7 +299,7 @@ export function Choosing(props: ChoosingProps) {
   // What the hub is paid: its fee and interest.
   const cost = feeCost(fee!);
   const then = after(s, cover);
-  const room = s.high > s.low;
+  const room = capChoosable(s.low, s.high);
   const refused = props.refused && s.bought && props.refused.coin === s.value ? props.refused : null;
   return (
     <div class="choose">

@@ -119,6 +119,15 @@ export function capAt(value: number, low: number, high: number): number {
   return Math.min(Math.max(Math.round(at / CAP_STEP) * CAP_STEP, low), high);
 }
 
+/** How many caps a slider from `low` to `high` stops at: its ends and each 1,000 sat between. */
+export function capPositions(low: number, high: number): number {
+  if (high <= low) return 1;
+  return 2 + Math.floor((high - 1) / CAP_STEP) - Math.floor(low / CAP_STEP);
+}
+
+/** Whether there is a cap to choose: at least 3 positions, else the suggested one is all there is. */
+export const capChoosable = (low: number, high: number): boolean => capPositions(low, high) >= 3;
+
 /** Blocks in a day on a network whose blocks take `blockSecs` seconds. */
 export const blocksPerDay = (blockSecs: number): number => Math.max(1, Math.floor(86_400 / Math.max(1, blockSecs)));
 

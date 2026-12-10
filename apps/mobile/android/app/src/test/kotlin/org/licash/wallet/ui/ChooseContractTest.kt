@@ -1,7 +1,9 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.ContractFit
 
@@ -68,6 +70,19 @@ class ChooseContractTest {
         // Its ends as they are, though not of a thousand.
         assertEquals(970_123uL, capAt(970_200f, 970_123uL, 4_000_000uL))
         assertEquals(131_071uL, capAt(5f, 131_071uL, 131_071uL))
+    }
+
+    @Test
+    fun a_cap_is_chosen_only_with_three_positions_or_more() {
+        assertEquals(1, capPositions(131_071uL, 131_071uL))
+        assertEquals(2, capPositions(131_071uL, 131_582uL))
+        assertEquals(2, capPositions(131_000uL, 132_000uL))
+        assertEquals(3, capPositions(131_000uL, 132_001uL))
+        assertEquals(3, capPositions(130_999uL, 132_000uL))
+        assertEquals(3_031, capPositions(970_000uL, 4_000_000uL))
+        assertFalse(capChoosable(131_071uL, 131_582uL))
+        assertFalse(capChoosable(131_071uL, 131_071uL))
+        assertTrue(capChoosable(131_071uL, 133_000uL))
     }
 
     // 3,000 sat and a sat of interest per 1,000 sat of the hub's part.

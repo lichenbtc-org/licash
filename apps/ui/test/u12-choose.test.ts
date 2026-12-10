@@ -12,6 +12,8 @@ import {
   blocksAt,
   blocksPerDay,
   capAt,
+  capChoosable,
+  capPositions,
   cashOutAt,
   cashOutOwn,
   cashOutRoom,
@@ -192,6 +194,17 @@ describe("sliders (Choose.kt capAt, blocksAt)", () => {
     expect(capAt(250_500, 131_071, 5_000_000)).toBe(251_000);
     expect(capAt(9e9, 131_071, 5_000_000)).toBe(5_000_000);
     expect(capAt(1, 131_071, 100)).toBe(131_071);
+  });
+  test("a cap is chosen only with three positions or more (Choose.kt capPositions)", () => {
+    expect(capPositions(131_071, 131_071)).toBe(1);
+    expect(capPositions(131_071, 131_582)).toBe(2);
+    expect(capPositions(131_000, 132_000)).toBe(2);
+    expect(capPositions(131_000, 132_001)).toBe(3);
+    expect(capPositions(130_999, 132_000)).toBe(3);
+    expect(capPositions(970_000, 4_000_000)).toBe(3_031);
+    expect(capChoosable(131_071, 131_582)).toBe(false);
+    expect(capChoosable(131_071, 131_071)).toBe(false);
+    expect(capChoosable(131_071, 133_000)).toBe(true);
   });
   test("blocks in whole days but at its ends", () => {
     expect(blocksAt(4_032, 4_032, 100_000, 144)).toBe(4_032);
