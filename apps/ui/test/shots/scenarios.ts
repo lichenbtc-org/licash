@@ -26,6 +26,8 @@ import {
   safety,
   feesRaised,
   found,
+  hubWays,
+  noWays,
   history,
   invoice,
   invoiceQuote,
@@ -132,13 +134,14 @@ const settings = (...ids: string[]) => async (page: Page) => {
 };
 
 const FOUND = [
-  { name: "Example hub", hub: { ...found[0]!.hub, url: "https://hub2.mutinynet.example.org", mailbox: true, contracts: vaultTerms } },
-  { name: null, hub: { ...found[0]!.hub, url: ONION + ":8080", mailbox: false, contracts: null } },
+  { name: "Example hub", hub: { ...found[0]!.hub, url: "https://hub2.mutinynet.example.org", mailbox: true, contracts: vaultTerms }, ways: hubWays },
+  { name: null, hub: { ...found[0]!.hub, url: ONION + ":8080", mailbox: false, contracts: null }, ways: noWays },
 ];
 
 const hubAnswers = {
   find_hubs: { hubs: FOUND, silent: 2, silent_onion: 1 },
   hub_says: (args: Record<string, unknown>) => wallet.hubs.find((h) => h.url === args.url) ?? wallet.hubs[0],
+  hub_ways: (args: Record<string, unknown>) => (args.url === wallet.hubs[0]?.url ? hubWays : null),
   hub_resting_ms: 3_600_000,
   hub_answers_ms: 850,
   fees_raised: [],

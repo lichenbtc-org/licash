@@ -97,13 +97,14 @@ export function Entry(props: {
   onClick?: () => void;
   testid?: string;
   valueTestid?: string;
+  subTestid?: string;
 }) {
   const body = (
     <>
       {props.icon ? <Tile icon={props.icon} tone={props.tone} /> : null}
       <span class="entry-text">
         <span class={props.danger ? "entry-title danger" : "entry-title"}>{props.title}</span>
-        {props.sub ? <span class={props.wrap ? "entry-sub wrap" : "entry-sub"}>{props.sub}</span> : null}
+        {props.sub ? <span class={props.wrap ? "entry-sub wrap" : "entry-sub"} data-testid={props.subTestid}>{props.sub}</span> : null}
       </span>
       {props.value != null ? (
         <span class="entry-value" data-testid={props.valueTestid}>

@@ -32,6 +32,7 @@ import type {
   FeesRaised,
   ForceCloseFees,
   FoundHub,
+  HubWays,
   FrozenHub,
   Holding,
   HostState,
@@ -153,6 +154,28 @@ export const balance: Balance = {
   "reserved": 0,
   "fees": 0,
   "opening_coins": 0
+};
+export const hubWays: HubWays = {
+  amount_msat: 100_000_000,
+  into: { providers: 3, most_msat: 2_000_000_000, fee_msat: 250_000 },
+  out: { providers: 2, most_msat: 500_000_000, fee_msat: 400_000 },
+  into_by: {
+    licash: { providers: 1, most_msat: 1_000_000_000, fee_msat: 250_000 },
+    onchain: { providers: 2, most_msat: 2_000_000_000, fee_msat: 300_000 },
+    lightning: { providers: 0 },
+  },
+  out_by: {
+    licash: { providers: 0 },
+    onchain: { providers: 2, most_msat: 500_000_000, fee_msat: 400_000 },
+    lightning: { providers: 1, most_msat: 100_000_000, fee_msat: 0 },
+  },
+};
+export const noWays: HubWays = {
+  amount_msat: 100_000_000,
+  into: { providers: 1, most_msat: 300_000_000, fee_msat: 500_000 },
+  out: { providers: 0 },
+  into_by: { licash: { providers: 0 }, onchain: { providers: 1, most_msat: 300_000_000, fee_msat: 500_000 }, lightning: { providers: 0 } },
+  out_by: { licash: { providers: 0 }, onchain: { providers: 0 }, lightning: { providers: 0 } },
 };
 export const found: FoundHub[] = [
   {

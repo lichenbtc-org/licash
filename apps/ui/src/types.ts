@@ -143,9 +143,26 @@ export interface Contracts {
   exit_blocks: number | null;
 }
 
+/** What the swap providers a hub's neighbours advertise do in one direction: how many, the most any moves and the cheapest fee for `HubWays.amount_msat`. */
+export interface HubWay {
+  providers: number;
+  most_msat?: number;
+  fee_msat?: number;
+}
+
+/** How money moves into and out of a hub, in all and by each rail. */
+export interface HubWays {
+  amount_msat: number;
+  into: HubWay;
+  out: HubWay;
+  into_by: { licash: HubWay; onchain: HubWay; lightning: HubWay };
+  out_by: { licash: HubWay; onchain: HubWay; lightning: HubWay };
+}
+
 export interface FoundHub {
   name: string | null;
   hub: Hub;
+  ways?: HubWays | null;
 }
 
 export interface Code {

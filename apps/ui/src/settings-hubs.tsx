@@ -10,11 +10,12 @@ import { failureOf } from "./core";
 import { canShare, saveFile, shareFile } from "./files";
 import { RAISED_MEANS } from "./fees";
 import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
+import { wayRows, outLine } from "./hub-ways-logic";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { ScanSheet } from "./scanner";
-import type { Contracts, Failure, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubsFound, NoteOptimization } from "./types";
+import type { Contracts, Failure, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubWays, HubsFound, NoteOptimization } from "./types";
 
 export const HUB_MEANS =
   "A hub holds your balance and moves it for you. The amount your contract protects there, you can take back onchain without the hub. You can add more hubs later.";
@@ -29,6 +30,11 @@ export const hubSub = (url: string) => `hub:${encodeURIComponent(url)}`;
 export function aboutHub(hub: Hub): string {
   const fee = paying(hub);
   return [fee === "None" ? "No fee" : `Fee ${fee}`, hub.contracts ? "Contracts" : null].filter(Boolean).join(" · ");
+}
+
+/** A found hub in a line: what it charges, and where the money can go out when its neighbours say. */
+export function foundAbout(f: FoundHub): string {
+  return f.ways ? `${aboutHub(f.hub)} · ${outLine(f.ways)}` : aboutHub(f.hub);
 }
 
 /** Why a hub is no place for a new vault, if it says so (Android's `noRoom`); only where vaults are made. */
@@ -135,12 +141,13 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
           key={f.hub.url}
           title={f.name ?? shortHost(f.hub.url)}
           tooltip={host(f.hub.url)}
-          sub={noRoom(f.hub, core.caps.vaults) ?? aboutHub(f.hub)}
+          sub={noRoom(f.hub, core.caps.vaults) ?? foundAbout(f)}
           onClick={() => {
             join.clear();
             setPicked(f);
           }}
           testid="add-found"
+          subTestid={f.ways ? "found-out" : undefined}
         />
       ))}
       {shown && !shown.length ? <Entry title="None found" testid="none-found" /> : null}
@@ -160,6 +167,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
             {picked.hub.url}
           </p>
           <Line label="Paying" value={paying(picked.hub)} />
+          {picked.ways ? <MovingMoney ways={picked.ways} /> : null}
           {noRoom(picked.hub, core.caps.vaults) ? <p class="hint error">{noRoom(picked.hub, core.caps.vaults)}</p> : null}
           <Say text={HUB_PROTECTS} />
           <Button
@@ -176,6 +184,18 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
         </Sheet>
       ) : null}
     </>
+  );
+}
+
+/** How money moves into and out of a hub, from the swap providers advertised around it. */
+function MovingMoney(props: { ways: HubWays }) {
+  const [advanced] = useAdvanced();
+  return (
+    <Group title="Moving money">
+      {wayRows(props.ways, advanced).map((r) => (
+        <Entry key={r.title} title={r.title} sub={r.sub ?? undefined} value={r.value} testid={r.title === "In" ? "ways-in" : r.title === "Out" ? "ways-out" : "ways-rail"} />
+      ))}
+    </Group>
   );
 }
 
@@ -218,6 +238,7 @@ export function HubPage(props: { url: string }) {
   const resting = useAnswer<number | null>("hub_resting_ms", { url: props.url }, again);
   const answers = useAnswer<number | null>("hub_answers_ms", { url: props.url }, again);
   const raised = useAnswer<FeesRaised[]>("fees_raised")?.find((r) => r.hub === props.url) ?? null;
+  const ways = useAnswer<HubWays | null>("hub_ways", { url: props.url }, again);
   const frozen = useAnswer<FrozenHub[]>("exported_hubs")?.find((f) => f.hub === props.url) ?? null;
   const hub = says ?? listed;
   const secs = blockSeconds(useHostState()?.network ?? null);
@@ -254,6 +275,7 @@ export function HubPage(props: { url: string }) {
           <Group title="Paying">
             <Entry title="In Licash" value={paying(hub)} testid="fee-pay" />
           </Group>
+          {ways ? <MovingMoney ways={ways} /> : null}
           {core.caps.vaults && hub.contracts ? <VaultTerms contracts={hub.contracts} secs={secs} /> : null}
           <Group title="Held payments">
             <Entry title="Holding one" value={charge(hub.lock_fee)} />
