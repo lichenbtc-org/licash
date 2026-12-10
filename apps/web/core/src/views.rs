@@ -88,6 +88,8 @@ pub enum Failure {
     NoteUnkept { hub: String },
     #[error("someone already took this bearer note")]
     BearerClaimed,
+    #[error("no chain source: name one in the settings")]
+    NoChainSource,
     #[error("No bridge found. Add one by its address below.")]
     NoBridge,
     #[error("your contracts would not protect this move right now")]
@@ -849,6 +851,11 @@ mod tests {
             hub: "https://h.test".into(),
         };
         assert_eq!(Failure::from(core_says).json(), unprotected);
+        assert_eq!(
+            Failure::NoChainSource.json(),
+            json!({"kind": "no_chain_source",
+                "message": "no chain source: name one in the settings"})
+        );
     }
 
     #[test]

@@ -360,7 +360,7 @@ test("5d. notes are paid out on Bitcoin through a swap provider, and the payout 
   };
   // Its provider's coin is claimed through a chain source: with none, nothing is paid.
   await send();
-  await expect(a.getByTestId("problem")).toContainText(/no chain source/i, { timeout: MINUTE });
+  await expect(a.getByTestId("ask")).toContainText(/no chain source/i, { timeout: MINUTE });
   const esplora = await serveEsplora();
   try {
     await a.getByRole("button", { name: "Settings" }).click();

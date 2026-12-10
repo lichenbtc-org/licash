@@ -265,9 +265,7 @@ pub fn chain(
     base: Option<String>,
     profile: ChainProfile,
 ) -> Result<VaultChain<crate::fetch::Fetch>, crate::views::Failure> {
-    let base = base.ok_or_else(|| {
-        crate::views::Failure::invalid("no chain source: name one in the settings")
-    })?;
+    let base = base.ok_or(crate::views::Failure::NoChainSource)?;
     Ok(VaultChain::new(base, profile, crate::fetch::Fetch))
 }
 

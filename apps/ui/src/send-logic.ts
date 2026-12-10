@@ -232,8 +232,12 @@ export const payoutLeastSaid = (range: PayoutRange): string => `The smallest onc
 /** Said of a contract that ends before a lock a payout needs could be protected (Format.kt `contractEndsSoonSaid`). */
 export const contractEndsSoonSaid = (hub: string): string => `Your contract at ${shortHost(hub)} ends too soon for this. Renew it first.`;
 
-/** Said of a payout that failed: the sentence, its core reason kept for Advanced (Format.kt `payoutFailedSaid`). */
-export const payoutFailedSaid = (f: Failure): string => (f.kind === "unavailable" ? "Couldn't reach the provider. Try again in a moment." : "The payment didn't go through.");
+/** Said of a payout that failed: the sentence, its core reason kept for Advanced (Format.kt `payoutFailedSaid`, which has no `no_chain_source`: the app always reads a chain). */
+export function payoutFailedSaid(f: Failure): string {
+  if (f.kind === "unavailable") return "Couldn't reach the provider. Try again in a moment.";
+  if (f.kind === "no_chain_source") return "No chain source is set. Add one in Settings.";
+  return "The payment didn't go through.";
+}
 
 /** The amount nearest `asked` that `range` allows, if `asked` is outside it: raised to the least, or lowered to the most (Format.kt `nearestAllowed`). */
 export function nearestAllowed(asked: number | null, range: PayoutRange | null): number | null {

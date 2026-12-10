@@ -57,6 +57,7 @@ describe("an amount outside what providers pay out onchain", () => {
   test("a payout failing is one sentence, not the core's", () => {
     expect(payoutFailedSaid(invalid("a lock at https://hub expiring at 3662252 is owed its refund at depth 3 only after block 3662138"))).toBe("The payment didn't go through.");
     expect(payoutFailedSaid({ kind: "unavailable", message: "down" })).toBe("Couldn't reach the provider. Try again in a moment.");
+    expect(payoutFailedSaid({ kind: "no_chain_source", message: "no chain source: name one in the settings" })).toMatch(/no chain source/i);
   });
   test("below the least is raised to it, above the most lowered to it", () => {
     expect(nearestAllowed(21_000, range)).toBe(38_400);

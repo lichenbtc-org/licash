@@ -67,7 +67,6 @@ const RENEW_PPM: &str = "renew_ppm";
 /// none kept for the default.
 const CDN: &str = "cdn";
 const NO_WALLET: &str = "no wallet is open";
-const NO_CHAIN: &str = "no chain source: name one in the settings";
 
 /// How long a round may go on looking in blocks: the rounds are twenty
 /// seconds apart, and what the page is told comes between slices.
@@ -1168,7 +1167,7 @@ fn chain_source() -> Result<Esplora<Fetch>, Failure> {
     let wallet = current_wallet()?;
     let base = WORKER.with_borrow(Worker::chain_base);
     Ok(Esplora::new(
-        base.ok_or_else(|| Failure::invalid(NO_CHAIN))?,
+        base.ok_or(Failure::NoChainSource)?,
         wallet.network(),
         Fetch,
     ))
