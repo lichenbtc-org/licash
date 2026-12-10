@@ -75,7 +75,8 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
       if (done) return "In your balance";
       if (!d.payment) return "Waiting for its payment";
       const left = (d.depth ?? 1) - d.payment.confirmations;
-      return left > 0 ? `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min` : "Almost there";
+      if (left > 0) return `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min`;
+      return d.waiting ? "Waiting on the hub" : "Almost there";
     }
     case "coin":
       return d.sent_by ? "Sent onchain" : d.moving !== null ? "Being added to your balance" : d.contract ? "Spent on a contract" : "Yours, onchain";

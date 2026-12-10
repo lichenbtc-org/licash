@@ -11,7 +11,7 @@ import type { Details, Onchain } from "../src/types";
 type Moved = Extract<Details, { type: "moved" }>;
 const tx = (confirmations: number): Onchain => ({ txid: "t", fee: null, height: null, confirmations });
 const deposit = (confirmations: number | null, over: Partial<Moved> = {}): Moved =>
-  ({ type: "moved", hub: "https://hub.example", hash: "h", provider: null, pays: null, address: "bc1q", payment: confirmations === null ? null : tx(confirmations), depth: 2, fund_by: null, timeout: null, refund: null, came_back: null, refund_blocks: null, ...over }) as Moved;
+  ({ type: "moved", hub: "https://hub.example", hash: "h", provider: null, pays: null, address: "bc1q", payment: confirmations === null ? null : tx(confirmations), depth: 2, fund_by: null, timeout: null, refund: null, came_back: null, refund_blocks: null, waiting: false, ...over }) as Moved;
 const marks = (state: "pending" | "done" | "failed", move: Moved) => moveSteps(state, move).map((s) => s.mark);
 
 describe("a coin moving to Licash shows its steps", () => {
@@ -51,6 +51,15 @@ describe("a move that failed says where its money is", () => {
     expect(signOf("moved", "failed")).toBe("");
     expect(signOf("moved", "pending")).toBe("+");
     expect(signOf("moved")).toBe("+");
+  });
+});
+
+describe("a move whose coin is confirmed", () => {
+  const pending = { id: "h", kind: "moved", state: "pending", amount_msat: 34_160_000, fee_msat: 0, detail: "", at: 0, memo: null, code: null, from: null } as Activity;
+  test("says it waits on the hub while its claim is refused, else that it is almost there", () => {
+    expect(statusOf(pending, false, deposit(2))).toBe("Almost there");
+    expect(statusOf(pending, false, deposit(2, { waiting: true }))).toBe("Waiting on the hub");
+    expect(statusOf(pending, false, deposit(1, { waiting: true }), 600)).toBe("Confirming, about 10 min");
   });
 });
 

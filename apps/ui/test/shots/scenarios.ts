@@ -362,7 +362,7 @@ const detailsOf = (a: Activity): Details => {
     case "invoice":
       return { type: "invoice", hub, invoice: INVOICE, asks_msat: 1_520_000, failure: null };
     case "moved":
-      return { type: "moved", hub, hash: "cd".repeat(32), provider: ONION + ":8080", pays: 50_300, address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", payment: { txid: "ef".repeat(32), fee: 150, height: 100, confirmations: 1 }, depth: 3, fund_by: null, timeout: null, refund: null, came_back: null, refund_blocks: null };
+      return { type: "moved", hub, hash: "cd".repeat(32), provider: ONION + ":8080", pays: 50_300, address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", payment: { txid: "ef".repeat(32), fee: 150, height: 100, confirmations: 1 }, depth: 3, fund_by: null, timeout: null, refund: null, came_back: null, refund_blocks: null, waiting: false };
     case "swap":
       return { type: "swap", from: hub, to: "https://hub.mutinynet.example.org", provider: ONION + ":8080", lock: null, theirs: null, failure: null, provider_fee_msat: 60_000, lock_fee_msat: 30_000, expiry: null };
     default:

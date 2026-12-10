@@ -989,6 +989,8 @@ export type Details =
       came_back: number | null;
       /** While a failed move's payment waits to be taken back, the blocks left. */
       refund_blocks: number | null;
+      /** Its hub or provider last did not answer, or refused to claim its coin. */
+      waiting: boolean;
     }
   | {
       type: "lightning";
