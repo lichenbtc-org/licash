@@ -1064,6 +1064,40 @@ fn locks_settlements_and_refunds_replay_after_a_restart() {
 }
 
 #[test]
+fn a_settle_or_refund_asked_again_commits_nothing() {
+    let (files, hub, mut chain) = setup(policy());
+    let expiry = chain.height() + 5;
+    let paid = standard(&files, &hub, terms(&hub, expiry, 1));
+    hub.lock(&paid.signed, &paid.notes).unwrap();
+    let settled = hub.settle(&paid.id(), &SECRET).unwrap();
+    let back = standard(&files, &hub, terms(&hub, expiry, 1));
+    hub.lock(&back.signed, &back.notes).unwrap();
+    chain.mine(&hub, expiry + 1 - chain.height());
+    let refunded = hub.refund(&back.id()).unwrap();
+
+    let seq = || -> i64 {
+        rusqlite::Connection::open(&files.db)
+            .unwrap()
+            .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+            .unwrap()
+    };
+    let bytes = |issued: &[MintResponse]| -> Vec<Vec<u8>> {
+        issued.iter().map(MintResponse::to_bytes).collect()
+    };
+    let before = seq();
+    assert_eq!(
+        bytes(&hub.settle(&paid.id(), &SECRET).unwrap()),
+        bytes(&settled)
+    );
+    assert_eq!(bytes(&hub.refund(&back.id()).unwrap()), bytes(&refunded));
+    // Refused as ever, and a wrong preimage first.
+    assert_eq!(refused(hub.refund(&paid.id())), Refusal::Settled);
+    assert_eq!(refused(hub.settle(&back.id(), &SECRET)), Refusal::Settled);
+    assert_eq!(refused(hub.settle(&paid.id(), &[9; 32])), Refusal::Preimage);
+    assert_eq!(seq(), before);
+}
+
+#[test]
 fn a_refunded_lock_activated_in_time_after_a_reorganization_is_alerted() {
     let (files, hub, mut chain) = setup(policy());
     let expiry = chain.height() + 3;

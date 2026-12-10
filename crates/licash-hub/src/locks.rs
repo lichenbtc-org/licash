@@ -536,6 +536,17 @@ impl Hub {
             return Err(Refusal::Preimage.into());
         }
         let (keys, keyset) = self.keys(&keyset)?;
+        // A replay issues nothing and commits nothing: the write below
+        // stays the authority, should it race a first settlement.
+        match self.store.read(|c| settled_of(c, id))? {
+            Some(Settled::Pay) => {
+                return self
+                    .store
+                    .read(|c| self.issued_branch(c, id, keyset, Branch::Pay));
+            }
+            Some(Settled::Refund) => return Err(Refusal::Settled.into()),
+            None => {}
+        }
         let outputs = lock.proposal.outputs();
         let charge = self.lock_charge(&lock.proposal)?;
         let hub_payee = charge.count(Branch::Pay) == outputs.len();
@@ -633,6 +644,18 @@ impl Hub {
             .ok_or(Refusal::UnknownLock)?;
         let terms = lock.terms().clone();
         let (keys, keyset) = self.keys(&keyset)?;
+        // As in `settle`; a failed forward still records itself below.
+        if failed.is_none() {
+            match self.store.read(|c| settled_of(c, id))? {
+                Some(Settled::Refund) => {
+                    return self
+                        .store
+                        .read(|c| self.issued_branch(c, id, keyset, Branch::Refund));
+                }
+                Some(Settled::Pay) => return Err(Refusal::Settled.into()),
+                None => {}
+            }
+        }
         let outputs = lock.proposal.lock().expect("a lock").refund();
         let charge = self.lock_charge(&lock.proposal)?;
         let (issuances, income) = if lock.own {
