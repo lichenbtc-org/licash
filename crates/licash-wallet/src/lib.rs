@@ -1110,7 +1110,7 @@ impl<T: Transport> Wallet<T> {
     /// code this wallet is of trusts already: reached at once over plain
     /// HTTP if that wallet reaches it so.
     pub(crate) async fn add_trusted_hub(&self, url: &str) -> Result<Info, Error> {
-        self.add_hub_at(hub_url(url)?).await
+        self.add_hub_at(self.plain_hub_url(url)?).await
     }
 
     async fn add_hub_at(&self, url: String) -> Result<Info, Error> {
@@ -1354,7 +1354,7 @@ impl<T: Transport> Wallet<T> {
     /// Anyone on the way would answer for the hub in clear, and what it
     /// answers first is the hub the wallet trusts.
     fn new_hub_url(&self, url: &str) -> Result<String, Error> {
-        let url = hub_url(url)?;
+        let url = self.plain_hub_url(url)?;
         if !bridges::plain_http(&url) || self.network == ChainProfile::Core30DefaultRegtest {
             return Ok(url);
         }
@@ -1362,6 +1362,22 @@ impl<T: Transport> Wallet<T> {
             return Err(Error::Invalid(format!(
                 "{url}: a hub is reached over https://, or http:// of an onion \
                  service or this machine: in clear, anyone on the way could answer for it"
+            )));
+        }
+        Ok(url)
+    }
+
+    /// The hub URL `url` to ask, maybe for the first time: refused if it
+    /// holds a query, fragment, user or control character, which would
+    /// turn the requests made there (`{url}/v1/info`) into others, such
+    /// as a GET of another path on the host. A URL known already is let
+    /// through, as stored by a wallet that took it then.
+    fn plain_hub_url(&self, url: &str) -> Result<String, Error> {
+        let url = hub_url(url)?;
+        let unsafe_char = |c: char| c.is_control() || matches!(c, '?' | '#' | '@' | '\\');
+        if url.contains(unsafe_char) && self.hub_urls(&url)?.is_empty() {
+            return Err(Error::Invalid(format!(
+                "not a hub URL: {url}: it names no query, fragment or user"
             )));
         }
         Ok(url)

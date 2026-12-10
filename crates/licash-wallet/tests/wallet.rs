@@ -683,6 +683,41 @@ async fn only_hubs_added_are_trusted() {
 }
 
 #[tokio::test]
+async fn a_hub_url_with_a_query_fragment_or_user_is_refused_unasked() {
+    const PREFIXED: &str = "http://prefix.test/hub";
+    let net = network();
+    net.start(PREFIXED, FEE);
+    let bob = party(&net, 2).await;
+    let before = net.asked.lock().unwrap().len();
+    for url in [
+        "http://127.0.0.1:1/admin?a=b#",
+        "https://hub.test/#x",
+        "https://hub.test/x?y",
+        "https://user@hub.test",
+        "https://hub.test\\@evil.test",
+        "https://hub.test/\u{7f}",
+    ] {
+        assert!(
+            matches!(bob.add_hub(url).await, Err(Error::Invalid(_))),
+            "{url}"
+        );
+        assert!(
+            matches!(bob.hub_info(url).await, Err(Error::Invalid(_))),
+            "{url}"
+        );
+        let id = HubId([0; 16]);
+        assert!(
+            matches!(bob.visit(url, id).await, Err(Error::Invalid(_))),
+            "{url}"
+        );
+    }
+    assert_eq!(net.asked.lock().unwrap().len(), before, "no request made");
+    // A path prefix is a hub's own.
+    bob.add_hub(&format!("{PREFIXED}/")).await.unwrap();
+    assert!(bob.hubs().unwrap().iter().any(|(url, _)| url == PREFIXED));
+}
+
+#[tokio::test]
 async fn a_hub_proving_another_identity_or_none_is_refused() {
     const OTHER: &str = "http://other.test";
     let net = network();
