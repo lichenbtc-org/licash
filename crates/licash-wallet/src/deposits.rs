@@ -973,7 +973,14 @@ impl<T: Transport> Wallet<T> {
                 reason: e.to_string(),
             },
         };
-        self.advance_deposit_from(hash).await.map_err(pending)?;
+        let advanced = self.advance_deposit_from(hash).await.map_err(pending);
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        match &advanced {
+            Err(Error::Pending { reason, .. }) => waiting.insert(*hash, reason.clone()),
+            _ => waiting.remove(hash),
+        };
+        drop(waiting);
+        advanced?;
         self.deposit_record(hash)
     }
 }

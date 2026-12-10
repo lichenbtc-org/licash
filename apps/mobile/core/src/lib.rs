@@ -1633,6 +1633,9 @@ pub enum Kind {
 pub const BEARER_TAKEN_BACK: &str = "taken back";
 /// The `memo` of the line received by taking a bearer note from someone.
 pub const BEARER_MEMO: &str = "Bearer note";
+/// The `memo` of the line of a coin that came back from a move, taken
+/// back by the wallet once its payment was never claimed.
+pub const MOVE_REFUND_MEMO: &str = "Came back from a move";
 /// The `memo` of the line received by recovering a bearer note made here.
 pub const BEARER_TAKEN_BACK_MEMO: &str = "Bearer note, taken back";
 
@@ -1681,6 +1684,9 @@ pub enum Details {
         /// While a failed move's payment waits to be taken back, the
         /// blocks left until it is.
         refund_blocks: Option<u32>,
+        /// Its hub or provider last did not answer, or refused to claim
+        /// its coin, as far as the wallet has asked since it opened.
+        waiting: bool,
     },
     /// A Lightning invoice paid through `hub`: the `preimage` its payment
     /// bought once paid, or why it was not. Paid by `hub`'s gateway, or by

@@ -711,6 +711,9 @@ pub struct Wallet<T> {
     /// The chain's height as its application told it since opened, the
     /// highest ([`Wallet::saw_tip`]): 0 if never.
     told_tip: AtomicU32,
+    /// Why each deposit under way last waited, by hash, while it does
+    /// ([`Wallet::deposit_waiting`]).
+    waiting: Mutex<std::collections::HashMap<[u8; 32], String>>,
     /// Whether the wallet's extra codes are being collected
     /// ([`Wallet::collect_codes`]): once at a time.
     collecting_codes: std::sync::atomic::AtomicBool,
@@ -870,6 +873,7 @@ impl<T: Transport> Wallet<T> {
             reveals: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
+            waiting: Mutex::default(),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
             bearing: Mutex::default(),
@@ -923,6 +927,7 @@ impl<T: Transport> Wallet<T> {
             reveals: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
+            waiting: Mutex::default(),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
             bearing: Mutex::default(),
@@ -956,6 +961,15 @@ impl<T: Transport> Wallet<T> {
         let looked = self.silent_next()?.map(|next| next.saturating_sub(1));
         let told = Some(self.told_tip.load(Ordering::Relaxed)).filter(|told| *told > 0);
         Ok(told.max(looked))
+    }
+
+    /// Why the deposit of `hash` last waited when followed since the
+    /// wallet was opened (its provider or hub not answering, or refusing
+    /// to claim its coin), if it still does.
+    pub fn deposit_waiting(&self, hash: &str) -> Option<String> {
+        let hash: [u8; 32] = hex::decode(hash).ok()?.try_into().ok()?;
+        let kept = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        kept.get(&hash).cloned()
     }
 
     /// The network of the hubs the wallet trusts: a hub following another

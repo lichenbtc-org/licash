@@ -17,7 +17,7 @@ use licash_wallet::{
 use crate::{
     onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, Linking,
     LockStep, NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State, BEARER_MEMO,
-    BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO,
+    BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO, MOVE_REFUND_MEMO,
 };
 
 /// What [`history`] cannot read from the wallet.
@@ -164,6 +164,9 @@ pub fn history<T: Transport>(
             Some(hub) => (Kind::Closed, hub.clone()),
             None => (Kind::Onchain, format!("block {height}")),
         };
+        let refunded = deposits
+            .iter()
+            .any(|d| matches!(&d.state, DepositState::Refunded(txid) if *txid == outpoint.txid));
         Activity {
             id: outpoint.to_string(),
             kind,
@@ -173,7 +176,7 @@ pub fn history<T: Transport>(
             detail,
             // Its block's: until learned, with those under way first.
             at: parts.times.get(&height).copied(),
-            memo: None,
+            memo: refunded.then(|| MOVE_REFUND_MEMO.to_string()),
             from: None,
             code: None,
         }
@@ -557,6 +560,7 @@ fn moved_details<T: Transport>(
         (true, Some(timeout), Some(next)) => Some(timeout.saturating_sub(next)),
         _ => None,
     };
+    let waiting = wallet.deposit_waiting(&deposit.hash).is_some();
     Ok(Details::Moved {
         pays: terms.map(|t| t.pays),
         address: terms.map(|t| t.address.clone()),
@@ -570,6 +574,7 @@ fn moved_details<T: Transport>(
         refund: refund.map(|txid| txid.to_string()),
         came_back,
         refund_blocks,
+        waiting,
     })
 }
 

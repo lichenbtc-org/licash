@@ -2589,6 +2589,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
             refund,
             came_back,
             refund_blocks,
+            waiting,
         } => {
             assert_eq!((hub, hash), (url.clone(), moving.id.clone()));
             assert_eq!(pays, Some(moving.amount_msat / 1_000 + 100));
@@ -2599,6 +2600,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
             assert_eq!(depth, Some(2));
             assert!(fund_by.unwrap() < timeout.unwrap());
             assert_eq!((refund, came_back, refund_blocks), (None, None, None));
+            assert!(!waiting);
             assert_eq!(shown, Some(payment));
         }
         other => panic!("{other:?}"),
@@ -3148,10 +3150,17 @@ fn a_phone_takes_back_the_coins_of_a_move_its_hub_never_locked_to_it_as_far_as_i
             ..
         } => assert_eq!(
             (refund, came_back, refund_blocks),
-            (Some(txid), Some(value), None)
+            (Some(txid.clone()), Some(value), None)
         ),
         other => panic!("{other:?}"),
     }
+    // The coin that came back says so.
+    let history = alice.history().unwrap();
+    let coin = history
+        .iter()
+        .find(|a| a.id == format!("{txid}:0"))
+        .unwrap();
+    assert_eq!(coin.memo.as_deref(), Some(licash_mobile::MOVE_REFUND_MEMO));
 }
 
 /// A payment of a deposit the phone knows of only from its hub, as one

@@ -1027,6 +1027,65 @@ async fn terms_timing_out_after_her_contracts_close_are_refused_before_a_coin_is
         .is_some());
 }
 
+/// A deposit whose provider does not answer when its payment is told of
+/// is said to be waiting, until it is followed again.
+#[tokio::test]
+async fn a_deposit_whose_provider_does_not_answer_is_waiting_until_it_does() {
+    let eco = Eco::new(TERMS).await;
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wallet = Wallet::create(
+        &eco._dir.path().join("muted.sqlite"),
+        &[0x6e; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Mute {
+            client: wallet_client(&eco),
+            down: down.clone(),
+        },
+    )
+    .unwrap();
+    wallet.add_hub(A).await.unwrap();
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    assert_eq!(wallet.deposit_waiting(&deposit.hash), None);
+    let terms = deposit.terms.clone().unwrap();
+    eco.pay_to(&terms.address, terms.pays);
+    eco.mine(TERMS.depth).await;
+    down.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (_, pending) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(wallet.deposit_waiting(&deposit.hash).is_some());
+    down.store(false, std::sync::atomic::Ordering::Relaxed);
+    let (_, pending) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    assert_eq!(wallet.deposit_waiting(&deposit.hash), None);
+}
+
+/// A provider that answers as [`Client`] does, but of a deposit asked
+/// about while `down`, not at all.
+#[derive(Clone)]
+struct Mute {
+    client: Client,
+    down: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Transport for Mute {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let this = self.clone();
+        let url = url.to_owned();
+        async move {
+            let asked = url.len() > PROVIDER.len() + swaps::DEPOSITS.len() + 1;
+            let down = this.down.load(std::sync::atomic::Ordering::Relaxed);
+            if down && asked && url.starts_with(PROVIDER) {
+                return Err("provider down".into());
+            }
+            this.client.request(&url, body).await
+        }
+    }
+}
+
 /// A wallet asking where a deposit stands that its provider canceled and
 /// forgot, never paid, finds it canceled once it is older than a provider
 /// keeps one: pending until then, as a provider that lost it.
