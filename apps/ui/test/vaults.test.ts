@@ -7,6 +7,7 @@ import {
   consentProblem,
   coverAfter,
   cover,
+  renewal,
   OUTPUT_MEANS,
   denominationsSaid,
   depositSplit,
@@ -63,10 +64,21 @@ const hubWith = (over: Partial<Hub> = {}): Hub => ({ ...found[0]!.hub, url: "htt
 
 describe("a vault as a card", () => {
   test("says where it stands and how long it has", () => {
-    const c = cover(protecting({ protects_until: 900_000, closes_at: 902_016 }), 899_000);
+    const c = cover(protecting({ renew_by: 900_000, protects_until: 901_000, closes_at: 902_016 }), 899_000);
     expect(c).toMatchObject({ stands: "Live", on: true, runs: true, held: true, failed: false });
-    expect(c.left).toBe("7 days left");
+    // One line: the time to renew by, and the day.
+    expect(c.left).toMatch(/^7 days left · renew by [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/);
     expect(c.ends).toBe("21 days");
+  });
+  test("past its renew-by block it says so, and once ending when its reserve comes back", () => {
+    expect(cover(protecting({ renew_by: 898_000, protects_until: 901_000 }), 899_000).left).toBe("Renew now");
+    const ending = cover(protecting({ state: { type: "ending" }, closes_at: 902_016 }), 899_000);
+    expect(ending.left).toMatch(/^Reserve back around [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/);
+    expect(cover(protecting({ state: { type: "ending" }, closes_at: 899_000 }), 899_000).left).toBeNull();
+  });
+  test("a vault whose terms are not read is renewed by the block it stops protecting", () => {
+    expect(renewal(protecting({ renew_by: 0, protects_until: 901_000 }))).toBe(901_000);
+    expect(renewal(protecting({ renew_by: 900_000, protects_until: 901_000 }))).toBe(900_000);
   });
   test("says nothing of time while the chain is unknown", () => {
     expect(cover(protecting(), 0)).toMatchObject({ left: null, ends: null });
@@ -281,16 +293,20 @@ describe("Home's next step about vaults", () => {
     expect(stepWords({ type: "onchain", coin: 105_898, why: null })).toMatchObject({ title: "105,898 sat ready to move", action: "Move it" });
   });
   test("renew a vault ending within two weeks of blocks, unless renewed", () => {
-    const c = protecting({ hub: "https://hub.example", protects_until: 1000 + 1500 });
+    const c = protecting({ hub: "https://hub.example", renew_by: 1000 + 1500, protects_until: 1000 + 20_000 });
     expect(renewing([c], 1000)).toEqual({ type: "renew", hub: "https://hub.example", blocks: 1500 });
     expect(renewing([c], 0)).toBeNull();
-    expect(renewing([c, protecting({ id: "b", hub: "https://hub.example/", protects_until: 1000 + 9000 })], 1000)).toBeNull();
+    expect(renewing([c, protecting({ id: "b", hub: "https://hub.example/", renew_by: 1000 + 9000, protects_until: 1000 + 20_000 })], 1000)).toBeNull();
     expect(renewing([c, protecting({ id: "b", hub: "https://hub.example", state: { type: "opening" } })], 1000)).toBeNull();
-    expect(renewing([protecting({ protects_until: 1000 + 5000 })], 1000)).toBeNull();
+    expect(renewing([protecting({ renew_by: 1000 + 5000, protects_until: 1000 + 20_000 })], 1000)).toBeNull();
+    // Past its renew-by block but protecting still: renew now.
+    expect(renewing([protecting({ renew_by: 900, protects_until: 1000 + 20_000 })], 1000)?.blocks).toBe(0);
+    // Where its terms are not read, by the block it stops protecting.
+    expect(renewing([protecting({ renew_by: 0, protects_until: 1000 + 1500 })], 1000)?.blocks).toBe(1500);
   });
   test("the soonest to end first", () => {
-    const a = protecting({ id: "a", hub: "https://a", protects_until: 1800 });
-    const b = protecting({ id: "b", hub: "https://b", protects_until: 1200 });
+    const a = protecting({ id: "a", hub: "https://a", renew_by: 1800, protects_until: 9000 });
+    const b = protecting({ id: "b", hub: "https://b", renew_by: 1200, protects_until: 9000 });
     expect(renewing([a, b], 1000)?.hub).toBe("https://b");
   });
   test("then what a hub holds beyond its vaults", () => {
@@ -307,6 +323,7 @@ describe("Home's next step about vaults", () => {
     expect(notOffered({ type: "too_little" }, name)).toBe("Too little for a contract. Move it to Licash to use it there.");
     expect(notOffered({ type: "costly" }, name)).toBe("A contract would cost more than half of it. Move it to Licash to use it there.");
     expect(notOffered({ type: "no_fit" }, name)).toBe("No contract takes this coin whole. See what each hub offers.");
+    expect(notOffered({ type: "too_short" }, name)).toBe("No hub offers a contract long enough to be of use. Move it to Licash to use it there.");
     expect(notOffered({ type: "unanswered", hub: "x" }, name)).toBe("x offers no contract right now. Try later, or move it to Licash.");
   });
   test("a coin that arrived is said as one to use in Licash, not as one added to the balance", () => {

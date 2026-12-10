@@ -103,8 +103,21 @@ export interface Cover {
   ends: string | null;
 }
 
+/** The block a contract is to be renewed by: where its terms are not read (0), the block it stops protecting (Words.kt `renewal`). */
+export const renewal = (c: Contract): number => (c.renew_by > 0 ? c.renew_by : c.protects_until);
+
+const renewalLine = (c: Contract, height: number, blockSecs: number, now: number): string => {
+  const day = blockDay(renewal(c), height, blockSecs, now);
+  return day === null ? "Renew now" : `${blocksSpan(renewal(c) - height, blockSecs)} left · renew by ${day}`;
+};
+
+const reserveBack = (c: Contract, height: number, blockSecs: number, now: number): string | null => {
+  const day = blockDay(c.closes_at, height, blockSecs, now);
+  return day === null ? null : `Reserve back around ${day}`;
+};
+
 /** `contract` in words at the chain's `height` (0 while unknown). */
-export function cover(contract: Contract, height: number, blockSecs = 600): Cover {
+export function cover(contract: Contract, height: number, blockSecs = 600, now = Math.floor(Date.now() / 1000)): Cover {
   const type = contract.state.type;
   const on = type === "protecting";
   const runs = on || type === "opening" || type === "confirming";
@@ -124,7 +137,7 @@ export function cover(contract: Contract, height: number, blockSecs = 600): Cove
     runs,
     failed: type === "failed",
     held,
-    left: runs && known ? `${blocksSpan(contract.protects_until - height, blockSecs)} left` : null,
+    left: !known ? null : on ? renewalLine(contract, height, blockSecs, now) : type === "ending" ? reserveBack(contract, height, blockSecs, now) : null,
     ends: (runs || held) && known ? blocksSpan(contract.closes_at - height, blockSecs) : null,
   };
 }
@@ -612,16 +625,16 @@ export type Next =
   /** A wallet made here whose words were shown before its birthday was known: `block` to write down with them. */
   | { type: "birthday"; block: number };
 
-/** The vault to renew: one protecting that stops within `within` blocks, at a hub with no other protecting longer nor one being opened. */
+/** The vault to renew: one protecting that is to be renewed within `within` blocks, at a hub with no other protecting longer nor one being opened (NextStep.kt `renewing`). */
 export function renewing(contracts: Contract[], height: number, within = RENEW_BLOCKS): Extract<Next, { type: "renew" }> | null {
   if (height === 0) return null;
   const renewed = (hub: string) =>
-    contracts.some((c) => sameHub(c.hub, hub) && (c.state.type === "opening" || c.state.type === "confirming" || (c.state.type === "protecting" && c.protects_until > height + within)));
+    contracts.some((c) => sameHub(c.hub, hub) && (c.state.type === "opening" || c.state.type === "confirming" || (c.state.type === "protecting" && renewal(c) > height + within)));
   const due = contracts
-    .filter((c) => c.state.type === "protecting" && c.protects_until > height && c.protects_until - height <= within)
+    .filter((c) => c.state.type === "protecting" && c.protects_until > height && renewal(c) <= height + within)
     .filter((c) => !renewed(c.hub))
-    .sort((a, b) => a.protects_until - b.protects_until)[0];
-  return due ? { type: "renew", hub: due.hub, blocks: due.protects_until - height } : null;
+    .sort((a, b) => renewal(a) - renewal(b))[0];
+  return due ? { type: "renew", hub: due.hub, blocks: Math.max(0, renewal(due) - height) } : null;
 }
 
 /** What is paid to the wallet on Bitcoin beyond what it keeps on purpose, in sat: 0 if nothing (Words.kt `coinWaiting`). */
@@ -649,6 +662,8 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
       return "No contract takes this coin whole. See what each hub offers.";
     case "unanswered":
       return `${name(why.hub)} offers no contract right now. Try later, or move it to Licash.`;
+    case "too_short":
+      return "No hub offers a contract long enough to be of use. Move it to Licash to use it there.";
   }
 }
 

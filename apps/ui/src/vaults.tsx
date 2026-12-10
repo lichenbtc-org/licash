@@ -38,7 +38,6 @@ import {
   SETUP_STEPS,
   atBlock,
   balanceHub,
-  blockDay,
   blockSeconds,
   carriedOn,
   blocksSpan,
@@ -49,6 +48,7 @@ import {
   closeGets,
   closeMeans,
   cover,
+  renewal,
   costOf,
   OUTPUT_MEANS,
   denominationsSaid,
@@ -177,7 +177,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
     case "backup":
       return { title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" };
     case "renew":
-      return { title: `Your contract at ${shortHost(next.hub)} ends in ${blocksSpanOf(next.blocks)}`, line: "Open a new one to stay protected.", action: "Renew" };
+      return { title: next.blocks === 0 ? `Renew your contract at ${shortHost(next.hub)} now` : `Renew your contract at ${shortHost(next.hub)} within ${blocksSpanOf(next.blocks)}`, line: "Open a new one to keep paying there.", action: "Renew" };
     case "protect":
       return {
         title: `${sat(next.missing)} at ${shortHost(next.hub)} not protected`,
@@ -342,8 +342,9 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const cost = costOf(c);
   // The amounts of this card, read against each other: all to the same decimals (a row not shown holds none; Protect.kt `Unfolded`).
   const said = msatGroup([here.on ? c.covers_msat : 0, (cost ? cost.cost : c.price) * 1000, (cost?.reserve ?? 0) * 1000]) as [string, string, string];
-  // Until when it protects, a date for everyone: its block too in advanced mode (Protect.kt `Unfolded`).
-  const until = advanced ? atBlock(c.protects_until, height, secs, Date.now() / 1000) : here.on ? blockDay(c.protects_until, height, secs, Date.now() / 1000) : null;
+  // Its blocks, in advanced mode alone: when it is to be renewed by and protects until (Protect.kt `Unfolded`).
+  const until = advanced ? atBlock(c.protects_until, height, secs, Date.now() / 1000) : null;
+  const renewBy = advanced && here.on ? atBlock(renewal(c), height, secs, Date.now() / 1000) : null;
   return (
     <div class="vault" data-testid="contract">
       <button class="vault-head" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="contract-toggle">
@@ -390,7 +391,6 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
             <>
               {c.state.type === "failed" ? <Line label="Why" value={c.state.reason} /> : null}
               {here.on ? <Line label="Covers now" value={said[0]} testid="covers" /> : null}
-              {here.ends ? <Line label="Ends by itself in" value={here.ends} /> : null}
               {!here.failed ? (
                 cost ? (
                   <>
@@ -408,7 +408,9 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
                 </Notice>
               ) : null}
+              {renewBy ? <Line label="Renew by" value={renewBy} /> : null}
               {until ? <Line label="Protects until" value={until} /> : null}
+              {advanced && here.ends ? <Line label="Ends by itself in" value={here.ends} /> : null}
               {here.held && plan ? (
                 <>
                   <Line label="Come back by" value={safetyStatus(plan, height, secs, Date.now() / 1000, advanced)} testid="planning" />

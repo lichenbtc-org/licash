@@ -517,6 +517,8 @@ export interface Contract {
   funded_received: boolean;
   paid_from: number;
   protects_until: number;
+  /** The last block a payment at its hub is as long as usual: renew by it; 0 unless it protects (Contract::renew_by). */
+  renew_by: number;
   closes_at: number;
   funding: string | null;
   created_at: number;
@@ -566,6 +568,8 @@ export interface ContractQuote {
   download: number;
   range: ContractRange | null;
   after_assert: number;
+  /** Blocks of a contract's length that are no use for payments: it is of use for `blocks` less these. */
+  lost_blocks: number;
   coins: DepositCoin[];
   suggested_cap: number;
   suggested_blocks: number;
@@ -584,7 +588,8 @@ export type NoOffer =
   | { type: "too_little" }
   | { type: "costly" }
   | { type: "no_fit" }
-  | { type: "unanswered"; hub: string };
+  | { type: "unanswered"; hub: string }
+  | { type: "too_short" };
 
 export type ContractOffer =
   | { type: "quoted"; quote: ContractQuote }

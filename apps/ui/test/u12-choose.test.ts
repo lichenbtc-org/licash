@@ -321,7 +321,7 @@ describe("what it says", () => {
     expect(exitWarning(2_017, 30)).toBeNull();
   });
   test("what it asks of its owner, and the day it ends", () => {
-    expect(duty("Dec 12")).toBe("Open the app before Dec 12 to renew.");
+    expect(duty("Dec 12")).toBe("Renew by Dec 12.");
     const noon = new Date(2026, 11, 5, 12, 0).getTime() / 1000;
     expect(dayOf(noon + 7 * 86_400, noon)).toBe("Dec 12");
     expect(dayOf(noon - 86_400, noon)).toBe("Yesterday");
@@ -352,7 +352,7 @@ describe("the contract offer says what Android's does (Choose.kt)", () => {
   test("the smallest contract, the duty, and what is said with nothing to pay it", async () => {
     const source = (await kotlin()).replace(/"\s*\+\s*"/g, "");
     expect(source).toContain('"Smallest contract here: ${sat(cap)}"');
-    expect(source).toContain('"Open the app before $ends to renew."');
+    expect(source).toContain('"Renew by $by."');
     expect(source).toContain(`NO_COIN = "${NO_COIN}"`);
   });
 });

@@ -292,8 +292,8 @@ export interface Refused {
 
 // ---- What it says ----
 
-/** What protection asks of its owner, said before it is paid for: its end, `ends`, as a day. */
-export const duty = (ends: string): string => `Open the app before ${ends} to renew.`;
+/** What protection asks of its owner, said before it is paid for: the day to renew by, `by`. */
+export const duty = (by: string): string => `Renew by ${by}.`;
 
 /** `seconds` since 1970 as short as `now` lets it be said: the time today, `Yesterday`, `Nov 13`, with its year once it is another. */
 export function dayOf(seconds: number, now: number): string {

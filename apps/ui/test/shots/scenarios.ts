@@ -509,7 +509,7 @@ Object.assign(scenarios, {
 const HEIGHT = 899_000;
 const scanned = { ...open, scan: { from: 0, next: HEIGHT, height: HEIGHT, tweaks: false, found: 0, found_value: 0 } } as HostState;
 const HUB = "https://hub.mutinynet.example.org";
-const vault = (over: Record<string, unknown> = {}) => ({ ...contract, hub: HUB, state: { type: "protecting" }, step: null, transfer: null, mock: false, reserve: 1000, price: 1900, funded: 20_000, funded_received: true, covers_msat: 100_000_000, protects_until: HEIGHT + 20_000, closes_at: HEIGHT + 22_000, ...over });
+const vault = (over: Record<string, unknown> = {}) => ({ ...contract, hub: HUB, state: { type: "protecting" }, step: null, transfer: null, mock: false, reserve: 1000, price: 1900, funded: 20_000, funded_received: true, covers_msat: 100_000_000, protects_until: HEIGHT + 20_000, renew_by: HEIGHT + 19_000, closes_at: HEIGHT + 22_000, ...over });
 const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, denominations: [1, 2, 4, 8], denominations_msat: [1, 2, 4, 8, 16, 32, 64, 125, 250, 500, 1000, 2000, 4000, 8000], keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40), payout_unit: 1, smallest_output: 512, extra_output: 2_048 };
 const bitcoinCode = { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" };
 const vaulted = {
@@ -559,7 +559,7 @@ Object.assign(scenarios, {
   "vault-fund-seen": { state: { ...open, incoming: [activity({ id: "i1", kind: "onchain", amount_msat: 120_000_000, state: "pending" })] }, answers: empty, script: go("next-step-go") },
   "vault-next-confirm": { state: open, answers: { ...vaulted, balance: { ...balance, notes_msat: 0, onchain: 120_000, kept: 0 }, contract_offer: { type: "quoted", quote: contractQuote } } },
   "vault-next-onchain-busy": { state: open, answers: { ...vaulted, balance: { ...balance, notes_msat: 0, onchain: 20_000, kept: 0 }, contract_offer: { type: "not_offered", why: { type: "busy", hub: ONION, closing: false } } } },
-  "vault-next-renew": { state: scanned, answers: protecting({ protects_until: HEIGHT + 1_000 }) },
+  "vault-next-renew": { state: scanned, answers: protecting({ renew_by: HEIGHT + 1_000, protects_until: HEIGHT + 21_000 }) },
   "vault-next-protect": { state: scanned, answers: noVault },
   "vault-choose-hub": { state: scanned, answers: noVault, script: go("next-step-go") },
   "vault-quote": { state: scanned, answers: { ...noVault, contract_quote: ranged }, script: chooseHub },

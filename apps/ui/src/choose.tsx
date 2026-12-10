@@ -235,8 +235,8 @@ export function Choosing(props: ChoosingProps) {
       clearTimeout(timer);
     };
   }, [ask, q, range, coins, blocks, chosenCoin, chosenCap, cover.missing, cover.covered, buys, picked, less, asked]);
-  // It stops protecting a little before it ends.
-  const protectsFor = blocks > q.after_assert ? blocks - q.after_assert : 0;
+  // Of use to her only until it is to be renewed, well before it ends.
+  const protectsFor = blocks > q.lost_blocks ? blocks - q.lost_blocks : 0;
   const warned = exitWarning(q.exit_blocks, blockSecs) !== null;
   const lasting = range.max_blocks > range.min_blocks;
   const now = Math.floor(Date.now() / 1000);

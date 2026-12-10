@@ -578,6 +578,7 @@ export const contract: Contract = {
   "paid_from": 0,
   "price": 900,
   "protects_until": 900000,
+  "renew_by": 899000,
   "reserve": 1000,
   "state": {
     "type": "protecting"
@@ -615,6 +616,7 @@ export const contractQuote: ContractQuote = {
   "exit_blocks": 2016,
   "funded_notes": 3,
   "hub": "https://hub.example",
+  "lost_blocks": 600,
   "mock": false,
   "price": 900,
   "protects_for": 4000,
@@ -745,6 +747,7 @@ export const contractOffers: ContractOffer[] = [
       "exit_blocks": 2016,
       "funded_notes": 3,
       "hub": "https://hub.example",
+      "lost_blocks": 600,
       "mock": false,
       "price": 900,
       "protects_for": 4000,

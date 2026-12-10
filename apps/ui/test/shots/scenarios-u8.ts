@@ -37,7 +37,7 @@ const calm = () => (scenarios["home-funded"]!.answers.history as Activity[]).map
 const HUB = "https://hub.mutinynet.example.org";
 const notes = (b: Record<string, number>) => () => ({ balance: { ...balance, notes_msat: 1_234_567_000, onchain: 0, ...b } });
 const opening = { ...contract, id: "c2", hub: HUB, state: { type: "opening" }, step: { type: "uploading" } };
-const protecting = { ...contract, hub: HUB, state: { type: "protecting" }, covers_msat: 600_000_000, protects_until: 900_000 };
+const protecting = { ...contract, hub: HUB, state: { type: "protecting" }, covers_msat: 600_000_000, protects_until: 900_000, renew_by: 899_800 };
 const toReceive = (page: Page) => page.getByTestId("to-receive").click();
 const more = async (page: Page) => {
   await toReceive(page);
