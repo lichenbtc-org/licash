@@ -1160,14 +1160,13 @@ async fn spare<T: licash_wallet::Transport>(
     Ok(())
 }
 
-/// A forced close at a fee rate her purse falls short of, no coin of hers
-/// on Bitcoin: published within her reserve all the same, its fee a
-/// quarter of what it may pay, whatever the rate. Held out of blocks, it
-/// is bumped as its window passes, up to all her reserve, then she is
-/// told; once she allows more, one coin of hers pays the rest. Whichever
-/// version a block holds is hers. Her claim is carried in a leaf envelope:
-/// her commitment to it made once, and every version of P spending it, her
-/// purse's rest in its change.
+/// Of the slim graph, her forced close paid from coins of hers, her
+/// publication held out of blocks: it is bumped as its window passes, up to
+/// all that her commitment's coin and R hand it, then she is told; once she
+/// allows more, one coin of hers pays the rest, the one set aside for a
+/// challenge left alone. Whichever version a block holds is hers. Her claim
+/// is carried in a leaf envelope: her commitment to it made once, and every
+/// version of P spending it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_holder_bumps_her_leaf_publication_over_the_one_commitment() -> Result<()> {
@@ -1191,19 +1190,19 @@ async fn a_holder_bumps_her_leaf_publication_over_the_one_commitment() -> Result
     wallet.add_hub(&url).await?;
     wallet.watch_silent(None, rt.height()?)?;
     let to = wallet.fallback_address()?.script_pubkey();
-    rt.fund(&to, Amount::from_sat(60_000))?;
+    rt.fund(&to, Amount::from_sat(100_000))?;
     rt.mine(1)?;
-    ensure!(scan(&wallet, &chain).await? == 60_000);
+    ensure!(scan(&wallet, &chain).await? == 100_000);
     let opened = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask()).await?;
     let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 2_048)?;
     wallet.receive(&payment)?;
     rt.mine(2)?;
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
-    // Coins of hers, one to be set aside for a challenge: the other pays her
-    // commitment (about 400 000 sat at 20 sat/vB), and the challenge's coin
-    // is to be spent on her publication's fee only once she allows it.
+    // Coins of hers: one pays her commitment, one is set aside for a
+    // challenge and none else is spent on her publication's fee until she
+    // allows it: then the last pays the rest.
     let mut funded = Vec::new();
-    for sats in [500_000, 300_000] {
+    for sats in [SLIM_SPARE[0], SLIM_SPARE[1], 100_000] {
         let (coin, _) = rt.fund(
             &wallet.fallback_address()?.script_pubkey(),
             Amount::from_sat(sats),
@@ -1211,10 +1210,9 @@ async fn a_holder_bumps_her_leaf_publication_over_the_one_commitment() -> Result
         funded.push(coin);
     }
     rt.mine(1)?;
-    ensure!(scan(&wallet, &chain).await? >= 800_000);
+    ensure!(scan(&wallet, &chain).await? >= 220_000);
 
-    // 20 sat/vB: R's package alone is past her purse.
-    let rate = FeeRate::from_sat_per_vb(20).context("a rate")?;
+    let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -1392,7 +1390,7 @@ async fn a_hub_lets_an_honest_claim_time_out_to_its_holder() -> Result<()> {
         }
     }
     let done = done.context("never paid")?;
-    ensure!(done.received.is_some_and(|r| r > 3_000), "{done:?}");
+    swept_net(&rt, &done, rate)?;
     // The notes she was paid for on Bitcoin are spent at the hub: no
     // spend takes them.
     let claimed: Vec<licash::note::Message> =
@@ -2239,9 +2237,7 @@ async fn a_holder_recovers_her_cap_of_notes_beyond_it_from_a_hub_that_answered()
         now.stage == Stage::Done && now.claimed == 131_071,
         "{now:?}"
     );
-    let swept = rt.get_tx(&now.sweep.context("no sweep")?)?.output[0].value;
-    let swept = swept.to_sat();
-    ensure!(swept > 131_071, "{swept} swept");
+    let swept = swept_net(&rt, &now, rate)?;
     eprintln!("swept {swept} sat to her wallet of a claim of 131071");
     Ok(())
 }
@@ -3527,11 +3523,7 @@ async fn a_hub_that_responds_and_never_asserts_pays_her_whole_claim() -> Result<
     ensure!(done.assertion.is_none(), "{done:?}");
     ensure!(done.corrected == Some(98_304), "{done:?}");
     ensure!(done.timeout.is_some(), "not her timeout: {done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received > 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
+    swept_net(&s.rt, &done, s.rate)?;
     Ok(())
 }
 
@@ -3734,11 +3726,7 @@ async fn a_hub_that_lost_its_pinned_response_signs_no_other() -> Result<()> {
     );
     ensure!(done.corrected == Some(98_304), "{done:?}");
     ensure!(done.timeout.is_some(), "not her timeout: {done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received > 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
+    swept_net(&s.rt, &done, s.rate)?;
     Ok(())
 }
 
@@ -3898,6 +3886,48 @@ fn paid_its_way(rt: &Regtest, txid: &bitcoin::Txid) -> Result<()> {
     Ok(())
 }
 
+/// What her sweep of a payout paid her of `done`'s claim, checked against
+/// how a sweep is built ([`licash_contract::dispute::sweep_owned`]): one
+/// output of its inputs' value less the fee of its size at `rate`, leaving
+/// each payout output worth no more than its own input's fee. With no
+/// reserve of hers beside her claim (the slim graph), what she receives is
+/// her claim less that fee and what was left (bits of a claim, each at most
+/// its input's fee, so less than twice the widest input's fee in all):
+/// never more than it.
+fn swept_net(
+    rt: &Regtest,
+    done: &licash_contracts::holder::recovery::Recovery,
+    rate: bitcoin::FeeRate,
+) -> Result<u64> {
+    let sweep = rt.get_tx(&done.sweep.context("no sweep")?)?;
+    let received = done.received.context("nothing received")?;
+    ensure!(sweep.output.len() == 1, "{sweep:?}");
+    ensure!(sweep.output[0].value.to_sat() == received, "{done:?}");
+    let payout = done.payout.context("no payout")?;
+    let (mut from_payout, mut all, mut widest) = (0, 0, 0);
+    for input in &sweep.input {
+        let weight = bitcoin::Weight::from_wu(41 * 4 + input.witness.size() as u64);
+        widest = widest.max(rate.fee_wu(weight).context("a fee")?.to_sat());
+        let prev = &input.previous_output;
+        let value = rt.get_tx(&prev.txid)?.output[prev.vout as usize]
+            .value
+            .to_sat();
+        all += value;
+        if prev.txid == payout {
+            from_payout += value;
+        }
+    }
+    let fee = rate.fee_vb(sweep.vsize() as u64).context("a fee")?.to_sat();
+    ensure!(all - received == fee, "swept {all} less {fee}: {done:?}");
+    ensure!(
+        from_payout <= done.claimed && done.claimed - from_payout < 2 * widest,
+        "{from_payout} swept of a claim of {}: {done:?}",
+        done.claimed
+    );
+    ensure!(received < done.claimed, "{received} of {}", done.claimed);
+    Ok(received)
+}
+
 /// The fee of `tx`, of transactions the node has.
 fn fee_of(rt: &Regtest, tx: &bitcoin::Transaction) -> Result<u64> {
     let mut spent = 0;
@@ -4023,11 +4053,7 @@ async fn her_timeout_wins_over_a_late_answer_that_confirms_after_it() -> Result<
     let done = played(&s, |_| true).await?;
     ensure!(done.response.is_none(), "{done:?}");
     ensure!(done.timeout.is_some(), "not her timeout: {done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received > 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
+    swept_net(&s.rt, &done, s.rate)?;
     Ok(())
 }
 
@@ -4062,11 +4088,7 @@ async fn a_holder_challenges_a_false_assertion_and_its_failure_pays_her_whole_cl
         done.payout.is_some() && done.timeout == done.payout,
         "{done:?}"
     );
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received > 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
+    swept_net(&s.rt, &done, s.rate)?;
     // Her challenge and the hub's assertion, each at its presigned fee.
     paid_its_way(&s.rt, &done.assertion.context("no assertion")?)?;
     let challenge = done.challenge.context("no challenge")?;
@@ -4304,7 +4326,8 @@ async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request
             let value = t.output[vout as usize].value;
             ensure!(
                 value <= narrowest,
-                "output {vout} of {value} left, worth its input's fee {narrowest}"
+                "output {vout} of {value} left, worth its input's fee {narrowest}; kept {kept:?} of {:?}",
+                t.output.iter().map(|o| o.value.to_sat()).collect::<Vec<_>>()
             );
         }
         ensure!(
@@ -5273,7 +5296,7 @@ async fn a_disclosure_past_the_publication_window_after_the_response_counts_for_
         done.timeout.is_some() && done.payout == done.timeout,
         "not paid by her timeout: {done:?}"
     );
-    ensure!(done.received >= Some(done.claimed), "{done:?}");
+    swept_net(&s.rt, &done, s.rate)?;
     let alerted = alerts.lock().unwrap().clone();
     ensure!(
         alerted
@@ -6139,11 +6162,7 @@ async fn a_hub_restored_from_a_litestream_replica_under_load_finishes_its_disput
     );
     // His: all he claimed.
     let his_received = him.received.context("nothing received")?;
-    ensure!(
-        his_received >= his_claim.claimed,
-        "{his_received} of {}: {him:?}",
-        his_claim.claimed
-    );
+    swept_net(&rt, &him, rate)?;
     eprintln!("restored from Litestream: hers paid {received} of 131071, his {his_received}");
     Ok(())
 }
@@ -7158,11 +7177,7 @@ async fn a_hub_asked_to_dispute_her_whole_claim_loses_to_her_contest() -> Result
     ensure!(done.corrected == Some(0), "{done:?}");
     ensure!(done.assertion.is_none(), "{done:?}");
     ensure!(done.timeout.is_some(), "not her timeout: {done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received > 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
+    swept_net(&s.rt, &done, s.rate)?;
     Ok(())
 }
 
