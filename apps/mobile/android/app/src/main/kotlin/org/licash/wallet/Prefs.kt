@@ -15,6 +15,22 @@ private const val TOR_OFF_BY_DEFAULT = "tor_off_by_default"
 internal fun earlierTor(done: Boolean, walletHere: Boolean, chosen: Boolean, network: Network): Boolean? =
     if (done || !walletHere || chosen) null else network != Network.REGTEST
 
+/**
+ * Whether a light client should follow a chain: a wallet is here (opened
+ * or not, as on every install before this), or its network was chosen. The
+ * default network of a first launch is none of that, and downloads nothing.
+ */
+internal fun followsChain(walletHere: Boolean, networkChosen: Boolean): Boolean = walletHere || networkChosen
+
+/**
+ * The names of the chain directories of networks other than `own`, the
+ * network of an open wallet: made for one network for good, it never
+ * reads another's, which only a start before the network was chosen, or
+ * a wallet deleted since, left behind.
+ */
+internal fun strayChains(dirs: List<String>, own: String): List<String> =
+    dirs.filter { it.startsWith("chain-") && it != "chain-$own" }
+
 /** What the app keeps besides the wallet: settings, mostly for developers. */
 class Prefs(context: Context) {
     private val prefs = context.getSharedPreferences("licash", Context.MODE_PRIVATE)
@@ -38,6 +54,13 @@ class Prefs(context: Context) {
         get() = runCatching { Network.valueOf(prefs.getString("network", null)!!) }
             .getOrDefault(Network.BITCOIN)
         set(network) = prefs.edit().putString("network", network.name).apply()
+
+    /**
+     * Whether the network was ever chosen: by the owner, tapping a test
+     * network or making or restoring a wallet. Until then [network] is only
+     * the default, and nothing follows its chain.
+     */
+    val networkChosen: Boolean get() = prefs.contains("network")
 
     /** The only peers of the light client, comma separated, or none. */
     var peers: String

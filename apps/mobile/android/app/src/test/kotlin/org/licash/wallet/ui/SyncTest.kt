@@ -60,6 +60,13 @@ class SyncTest {
     }
 
     @Test
+    fun settings_tells_how_far_the_pinned_headers_are() {
+        assertEquals("42%", status(Ui(chain = ChainStatus(importing = 42)), developer = false).second)
+        assertNull(status(Ui(chain = ChainStatus(importing = 100)), developer = false).second)
+        assertEquals("37% stored", status(Ui(chain = ChainStatus(importing = 100, storing = 37)), developer = false).second)
+    }
+
+    @Test
     fun the_pinned_headers_download_before_any_node_is_looked_for() {
         val ui = Ui(chain = ChainStatus(importing = 42), hubs = listOf(hub()))
         val stages = stages(ui)

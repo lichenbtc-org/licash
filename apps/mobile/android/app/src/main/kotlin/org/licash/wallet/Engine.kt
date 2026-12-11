@@ -586,6 +586,10 @@ class Engine(context: Context) {
      * client: never directly instead.
      */
     private suspend fun startLight() {
+        if (!followsChain(wallet != null || walletExists(walletDir), prefs.networkChosen)) {
+            if (light != null) mutex.withLock { stopLight() }
+            return
+        }
         val network = wallet?.network() ?: prefs.network
         val tor = prefs.tor
         // It holds a password, never logged.
@@ -617,11 +621,27 @@ class Engine(context: Context) {
                 lightAt = SystemClock.elapsedRealtime()
                 synchronized(phases) { phases.clear() }
                 AppLog.info("light client of $name started")
+                dropStrayChains(name)
             }
             .onFailure { e ->
                 AppLog.warn("starting the light client", e)
                 state.update { it.copy(problem = explain(e)) }
             }
+    }
+
+    /**
+     * Forget the chains of the other networks while a wallet of `name` is
+     * open: its network is its for good, so they are never read again.
+     * Without an open wallet nothing is touched.
+     */
+    private fun dropStrayChains(name: String) {
+        if (wallet == null) return
+        val dirs = files.listFiles { f -> f.isDirectory }.orEmpty().map { it.name }
+        for (stray in strayChains(dirs, name)) {
+            AppLog.info("forgetting the unused $stray")
+            runCatching { File(files, stray).deleteRecursively() }
+                .onFailure { AppLog.warn("forgetting $stray", it) }
+        }
     }
 
     /**
@@ -1404,16 +1424,20 @@ class Engine(context: Context) {
     )
 
     /**
-     * A new wallet of the network chosen, born at the chain's height if known,
+     * A new wallet of the network chosen, born at the chain's height if its
+     * light client is caught up (it is not before the network is chosen),
      * else at the block this release pins (mined before it, so nothing of the
      * wallet's is earlier): never scanned from the first block.
      */
     suspend fun create(): Result<Unit> = io {
         mutex.withLock {
             val light = light
-            val pinned = Mobile.pinHeight(chainName(prefs.network)).toUInt()
+            // Chosen by making the wallet, if not before: its chain follows from now on.
+            val network = prefs.network
+            prefs.network = network
+            val pinned = Mobile.pinHeight(chainName(network)).toUInt()
             val birthday = if (light != null && light.synced()) light.height().toUInt() else pinned
-            wallet = configured(Wallet.create(walletDir, prefs.network, birthday, tor()))
+            wallet = configured(Wallet.create(walletDir, network, birthday, tor()))
             // Made here: its words never seen yet, saving them is suggested.
             prefs.wordsDue = true
             // And set up step by step, to its first vault.
