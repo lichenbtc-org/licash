@@ -34,10 +34,11 @@ use licash_hub_service::{
     Services,
 };
 use licash_mobile::{
-    activity_json, bearers::bearer_frames, default_relays, wallet_exists, Activity, Balance,
-    BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Fees, FeesRaised,
-    Kind, LicashError, Network, PaidTo, PayOffer, PayQuote, Rate, ScanRead, Scanned, State,
-    TorClient, Wallet, BEARER_MEMO, BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO,
+    activity_json, bearers::bearer_frames, default_relays, set_logger, wallet_exists, Activity,
+    Balance, BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Fees,
+    FeesRaised, Kind, LicashError, Logger, Network, Onchain, PaidTo, PayOffer, PayQuote, Rate,
+    ScanRead, Scanned, State, TorClient, Wallet, BEARER_MEMO, BEARER_TAKEN_BACK,
+    BEARER_TAKEN_BACK_MEMO,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
 use licash_wallet::PaymentCode;
@@ -427,6 +428,16 @@ impl ChainSource for Light {
     }
 }
 
+/// The lines logged, by level.
+#[derive(Default)]
+struct Lines(Mutex<Vec<(String, String)>>);
+
+impl Logger for Lines {
+    fn log(&self, level: String, line: String) {
+        self.0.lock().unwrap().push((level, line));
+    }
+}
+
 /// Look until caught up with the chain: the coins found, and their worth.
 fn scan(wallet: &Wallet, light: &Arc<Light>) -> (u32, u64) {
     let (mut found, mut value) = (0, 0);
@@ -610,6 +621,50 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
 }
 
 #[test]
+fn a_phone_refuses_a_move_of_too_little_and_retries_an_uncertain_broadcast() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", 0);
+
+    // Nothing paid on Bitcoin yet: too little to move.
+    match alice.move_to_licash(light.clone()) {
+        Err(LicashError::Insufficient {
+            needed_msat,
+            available_msat,
+        }) => {
+            assert_eq!(available_msat, 0);
+            assert!(needed_msat > 301_000, "{needed_msat}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // A generic broadcast error cannot prove the signed spend was never
+    // relayed. Its inputs stay reserved and scanning retries that spend.
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 3_000, 1);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    light.failing.store(true, Ordering::SeqCst);
+    let failed = alice.move_to_licash(light.clone());
+    assert!(
+        matches!(failed, Err(LicashError::Unavailable { .. })),
+        "{failed:?}"
+    );
+    let moving = Balance {
+        moving: 3_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), moving);
+    assert!(net.sent().is_empty());
+    light.failing.store(false, Ordering::SeqCst);
+    scan(&alice, &light);
+    assert_eq!(alice.balance().unwrap(), moving);
+    assert_eq!(net.sent().len(), 1);
+}
+
+#[test]
 fn a_phone_looks_for_payments_from_its_birthday_or_all_the_hub_indexed() {
     let net = Net::new(false);
     let light = Light::new(&net);
@@ -775,8 +830,10 @@ fn a_phone_sees_payments_to_its_fallback_address_on_their_way() {
 #[test]
 fn a_phone_whose_hubs_serve_no_tweaks_finds_its_fallback_payments_from_the_day_before_it_was_made()
 {
-    let net = Net::with(false, false);
+    let net = Net::with(true, false);
     let light = Light::new(&net);
+    let provider = Depositing::holding(&net, 5_000);
+    provider.announce(&net);
     // Its birthday unknown.
     let alice = net.wallet("alice", 0);
     let made = std::time::SystemTime::now()
@@ -805,6 +862,14 @@ fn a_phone_whose_hubs_serve_no_tweaks_finds_its_fallback_payments_from_the_day_b
     // Its first block kept as its birthday; no tweaks to look with.
     assert_eq!(alice.birthday(), Some(before + 1));
     assert!(!alice.scan(light.clone()).unwrap().tweaks);
+
+    // Moved to notes, whole and alone: no change.
+    alice.move_to_licash(light.clone()).unwrap();
+    let sent = net.sent();
+    assert_eq!((sent[0].input.len(), sent[0].output.len()), (1, 1));
+    net.confirm_sent();
+    assert_eq!(scan(&alice, &light), (0, 0));
+    assert_eq!(alice.balance().unwrap().onchain, 0);
 }
 
 #[test]
@@ -2338,6 +2403,11 @@ struct Depositing {
 
 impl Depositing {
     fn start(net: &Net) -> Self {
+        Self::holding(net, 3_000)
+    }
+
+    /// As [`Depositing::start`], holding `stock` sat at the hub.
+    fn holding(net: &Net, stock: u64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let wallet = licash_wallet::Wallet::create(
             &dir.path().join("wallet.sqlite"),
@@ -2350,7 +2420,7 @@ impl Depositing {
         let stocked = mint::paid(
             (&net.hub, &seed, &net.url),
             &wallet.address(),
-            Msat::sats(3_000),
+            Msat::sats(stock),
         );
         let (hub, chain) = (net.url.clone(), net.source.clone());
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -2555,6 +2625,904 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
         1,
         "by the key path: {sweep:?}"
     );
+}
+
+/// Let the provider's thread follow the chain a while.
+fn follow() {
+    std::thread::sleep(std::time::Duration::from_millis(300));
+}
+
+/// Scan and resume `wallet` until it holds notes, the provider following
+/// its payment on a thread of its own.
+fn resume_until_notes(wallet: &Wallet, light: &Arc<Light>) {
+    for _ in 0..50 {
+        scan(wallet, light);
+        wallet.resume().unwrap();
+        if notes(wallet) > 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    panic!("no notes came: {:?}", wallet.balance().unwrap());
+}
+
+/// A wallet `name` paid 3,000 sat on Bitcoin, which it moved to notes
+/// through the provider announced, its payment confirmed at depth.
+fn funded_by_move(net: &Net, light: &Arc<Light>, name: &str) -> Arc<Wallet> {
+    let wallet = net.wallet(name, net.height());
+    let code = wallet.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.qr, 3_000, 1);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&wallet, light), (1, 3_000));
+    wallet.move_to_licash(light.clone()).unwrap();
+    net.confirm_sent();
+    net.mine(1, Vec::new());
+    resume_until_notes(&wallet, light);
+    wallet
+}
+
+/// Alice's move of a 3,000 sat coin through the provider announced, paid
+/// and confirmed at depth, its notes locked by the provider and never
+/// claimed: what her payment spends, pays and times out at, and the move's
+/// id. She never resumed since, and knows none of it.
+fn moved_unclaimed(net: &Net, light: &Arc<Light>, alice: &Wallet) -> (OutPoint, u64, u32, String) {
+    let code = alice.bitcoin_code(None).unwrap();
+    net.mine(2, Vec::new());
+    let payment = net.pay_silent(&code.qr, 3_000, 1);
+    net.mine(1, vec![payment]);
+    net.mine(2, Vec::new());
+    assert_eq!(scan(alice, light), (1, 3_000));
+    let moving = alice.move_to_licash(light.clone()).unwrap();
+    let sent = net.sent();
+    let funding = OutPoint::new(sent[0].compute_txid(), 0);
+    let pays = moving.amount_msat / 1_000 + 201;
+    assert_eq!(sent[0].output[0].value.to_sat(), pays);
+    let timeout = match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
+        Details::Moved { timeout, .. } => timeout.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    net.confirm_sent();
+    for _ in 0..10 {
+        follow();
+        net.mine(1, Vec::new());
+    }
+    follow();
+    (funding, pays, timeout, moving.id)
+}
+
+/// The transactions sent spending `coin`.
+fn spending(net: &Net, coin: OutPoint) -> Vec<Transaction> {
+    let sent = net.sent().into_iter();
+    sent.filter(|t| t.input.iter().any(|i| i.previous_output == coin))
+        .collect()
+}
+
+#[test]
+fn a_phone_shows_the_notes_each_line_of_its_history_spent_and_made() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = funded_by_move(&net, &light, "alice");
+    let held = notes(&alice);
+    let history = alice.history().unwrap();
+    let moved = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
+    let got = alice.notes_of(Kind::Moved, moved.id.clone()).unwrap();
+    assert!(got.spent.is_empty(), "{got:?}");
+    // Issued in public, as a coin turned into notes is: its hub knows
+    // what they are worth, so the wallet paid them to itself, for the
+    // hub's fee.
+    let made: u64 = got.made.iter().map(|n| n.amount_msat).sum();
+    assert_eq!(made, held + 1_000);
+    assert!(got.made.iter().all(|n| n.known_to_hub), "{got:?}");
+    let refresh = history.iter().find(|a| a.kind == Kind::Refreshed).unwrap();
+    assert_eq!((refresh.amount_msat, refresh.fee_msat), (held, 1_000));
+    assert!(got
+        .made
+        .iter()
+        .all(|n| !n.made_by_itself && n.spent_by.as_ref() == Some(&refresh.id)));
+    let refreshed = alice.notes_of(Kind::Refreshed, refresh.id.clone()).unwrap();
+    assert_eq!(refreshed.spent.len(), got.made.len());
+    assert!(refreshed
+        .made
+        .iter()
+        .all(|n| n.made_by_itself && !n.known_to_hub));
+
+    let bob = net.wallet("bob", net.height());
+    let asked = bob.payment_code(Some(500_000)).unwrap();
+    let paid = alice.pay(asked.qr, None, None, None).unwrap();
+    let sent = alice.notes_of(Kind::Sent, paid.id.clone()).unwrap();
+    let spent: u64 = sent.spent.iter().map(|n| n.amount_msat).sum();
+    let change: u64 = sent.made.iter().map(|n| n.amount_msat).sum();
+    assert_eq!(spent, 501_000 + change, "{sent:?}");
+    assert!(sent
+        .spent
+        .iter()
+        .all(|n| n.spent_by.as_ref() == Some(&paid.id)));
+    assert!(sent.made.iter().all(|n| n.made_by == paid.id));
+    // Its change is hidden from its hub as it is made.
+    assert!(sent.made.iter().all(|n| !n.known_to_hub), "{sent:?}");
+    let after = alice
+        .notes_of(Kind::Refreshed, refresh.id.clone())
+        .unwrap()
+        .made;
+    let by = after
+        .iter()
+        .filter(|n| n.spent_by.as_ref() == Some(&paid.id));
+    assert_eq!(by.count(), sent.spent.len());
+
+    // A coin on Bitcoin alone: no notes; a line of none: refused.
+    let coin = history.iter().find(|a| a.kind == Kind::Onchain);
+    if let Some(coin) = coin {
+        assert_eq!(
+            alice.notes_of(Kind::Onchain, coin.id.clone()).unwrap(),
+            Default::default()
+        );
+    }
+    assert!(alice.notes_of(Kind::Moved, "00".repeat(32)).is_err());
+}
+
+#[test]
+fn a_phone_counts_what_it_did_and_what_it_cost_and_replays_its_balance() {
+    use licash_mobile::{Flow, Way};
+
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = funded_by_move(&net, &light, "alice");
+    // A payment in notes.
+    let bob = net.wallet("bob", net.height());
+    let code = bob.payment_code(Some(200_000)).unwrap();
+    let paid = alice.pay(code.qr, None, None, None).unwrap();
+    alice.resume().unwrap();
+
+    let stats = alice.stats(light.clone()).unwrap();
+    let of = |flow: Flow, way: Way| {
+        stats
+            .events
+            .iter()
+            .filter(|e| e.flow == flow && e.way == way)
+            .collect::<Vec<_>>()
+    };
+    // The coin that came, once; its conversion into notes, apart.
+    let came = of(Flow::Received, Way::Bitcoin);
+    assert_eq!(came.len(), 1, "{:?}", stats.events);
+    assert_eq!(
+        (came[0].amount_msat, came[0].fee_msat, came[0].state),
+        (3_000_000, 0, State::Done)
+    );
+    assert!(came[0].at.is_some());
+    let moved = of(Flow::Moved, Way::Bitcoin);
+    assert_eq!(moved.len(), 1, "{:?}", stats.events);
+    let history = alice.history().unwrap();
+    let line = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
+    assert_eq!(
+        (moved[0].amount_msat, moved[0].fee_msat),
+        (line.amount_msat, line.fee_msat)
+    );
+    assert_eq!(moved[0].hub_fee_msat, Some(line.fee_msat));
+
+    // The payment in notes, the hub's fee on it.
+    let sent = of(Flow::Sent, Way::Licash);
+    assert_eq!(
+        (sent.len(), sent[0].amount_msat),
+        (1, 200_000),
+        "{:?}",
+        stats.events
+    );
+    assert_eq!(
+        (sent[0].id.as_str(), sent[0].fee_msat),
+        (paid.id.as_str(), 1_000)
+    );
+
+    // The refresh of the notes its hub knew the amounts of, its fee its own.
+    let refreshed = of(Flow::Refreshed, Way::Licash);
+    assert_eq!(refreshed.len(), 1, "{:?}", stats.events);
+    assert_eq!(refreshed[0].fee_msat, 1_000);
+    assert!(history
+        .iter()
+        .any(|a| a.kind == Kind::Refreshed && a.id == refreshed[0].id));
+
+    // Fees add up to the history's.
+    let total: u64 = stats.events.iter().map(|e| e.fee_msat).sum();
+    let shown: u64 = history
+        .iter()
+        .filter(|a| a.state == State::Done)
+        .map(|a| a.fee_msat)
+        .sum();
+    assert_eq!(total, shown, "{:?}", stats.events);
+
+    // Replayed to now, the balance is what it is.
+    let balance = alice.balance().unwrap();
+    let now = i64::MAX;
+    let [point] = &alice.balance_over(vec![now], light.clone()).unwrap()[..] else {
+        panic!("one point");
+    };
+    assert_eq!(
+        point.licash_msat,
+        balance.notes_msat + balance.notes_pending_msat
+    );
+    assert_eq!(point.bitcoin_msat, balance.onchain * 1_000);
+    assert_eq!(
+        point.hubs.iter().map(|h| h.amount_msat).sum::<u64>(),
+        point.licash_msat
+    );
+    // And before anything, nothing.
+    let [before] = &alice.balance_over(vec![0], light.clone()).unwrap()[..] else {
+        panic!("one point");
+    };
+    assert_eq!((before.licash_msat, before.bitcoin_msat), (0, 0));
+}
+
+#[test]
+fn a_move_accepted_before_an_error_is_kept_and_rebroadcast_after_restart() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 3_000, 1);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    light.accepted_error.store(true, Ordering::SeqCst);
+    let failed = alice.move_to_licash(light.clone());
+    assert!(
+        matches!(failed, Err(LicashError::Unavailable { .. })),
+        "{failed:?}"
+    );
+    let accepted = net.sent();
+    assert_eq!(accepted.len(), 1);
+    assert!(!accepted[0].input[0].witness.is_empty());
+    assert_eq!(alice.balance().unwrap().moving, 3_000);
+    assert_eq!(alice.balance().unwrap().onchain, 0);
+    drop(alice);
+    let alice = Wallet::open(net.dir("alice"), None).unwrap();
+    light.accepted_error.store(false, Ordering::SeqCst);
+    scan(&alice, &light);
+    assert_eq!(net.sent(), accepted);
+    net.confirm_sent();
+    net.mine(1, Vec::new());
+    resume_until_notes(&alice, &light);
+    scan(&alice, &light);
+    assert_eq!(alice.balance().unwrap().moving, 0);
+    assert!(alice.balance().unwrap().notes_msat > 0);
+}
+
+#[test]
+fn the_coin_held_back_for_a_forced_closes_fees_is_not_refused_when_named_for_a_move() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let mut coins = Vec::new();
+    for (n, value) in [(1, 150_000), (2, 120_000)] {
+        let payment = net.pay_silent(&code.text, value, n);
+        coins.push(OutPoint::new(payment.compute_txid(), 0));
+        net.mine(1, vec![payment]);
+    }
+    assert_eq!(scan(&alice, &light), (2, 270_000));
+    contract_under(&net.dir("alice"), &net.url, "{}");
+    assert_eq!(alice.balance().unwrap().fees, 120_000);
+    // The user's choice is not refused for being it: the provider, which
+    // takes 5,000 sat at most, is the one to refuse the coin of 120,000 sat,
+    // and names it, not the largest.
+    let refused = invalid(alice.move_coin_to_licash(light.clone(), coins[1].to_string(), None));
+    assert!(
+        refused.starts_with("a coin of 120000 sat: more than"),
+        "{refused}"
+    );
+    assert!(net.sent().is_empty(), "{:?}", net.sent());
+}
+
+#[test]
+fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is_not_free() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", 0);
+    let pay = |value: u64, n: u8| {
+        let code = alice.bitcoin_code(None).unwrap();
+        let payment = net.pay_silent(&code.text, value, n);
+        let id = payment.compute_txid();
+        net.mine(1, vec![payment]);
+        OutPoint::new(id, 0)
+    };
+    let (big, aside, small) = (pay(50_000, 1), pay(30_000, 2), pay(3_000, 3));
+    assert_eq!(scan(&alice, &light), (3, 83_000));
+    opening_at(&net.dir("alice"), &net.url, aside);
+    let one = |coin: &str| alice.move_coin_to_licash(light.clone(), coin.into(), None);
+
+    // What is no free coin of the wallet is refused, nothing broadcast.
+    assert_eq!(invalid(one("x")), "That is not a coin of this wallet.");
+    let unknown = OutPoint::new(Txid::from_byte_array([9; 32]), 0);
+    assert_eq!(
+        invalid(one(&unknown.to_string())),
+        "That coin is not in this wallet."
+    );
+    assert_eq!(
+        invalid(one(&aside.to_string())),
+        "That coin is set aside for a contract being opened."
+    );
+    assert!(net.sent().is_empty(), "{:?}", net.sent());
+
+    // The smallest, not the largest, is the one deposited, whole and alone.
+    let moving = one(&small.to_string()).unwrap();
+    assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
+    let sent = net.sent();
+    assert_eq!((sent.len(), sent[0].input.len()), (1, 1));
+    assert_eq!(sent[0].input[0].previous_output, small);
+    let moved = moving.amount_msat / 1_000;
+    assert_eq!(3_000 - moved - 201, 2 * sent[0].vsize() as u64);
+    let others = alice.sendable_coins().unwrap();
+    assert_eq!(
+        others.iter().map(|c| c.coin.clone()).collect::<Vec<_>>(),
+        [big.to_string()]
+    );
+
+    // Being moved, it is no more to move.
+    assert_eq!(
+        invalid(one(&small.to_string())),
+        "That coin is already being spent."
+    );
+}
+
+#[test]
+fn a_move_whose_payment_is_in_a_block_is_moving_until_its_notes_arrive() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    net.mine(1, vec![net.pay_silent(&code.text, 3_000, 1)]);
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    let moving = alice.move_to_licash(light.clone()).unwrap();
+
+    // Its payment in a block, seen spent before its provider made the notes:
+    // neither the wallet's coins nor its notes, moving still.
+    net.confirm_sent();
+    assert_eq!(scan(&alice, &light).1, 0);
+    let confirmed = Balance {
+        moving: moving.amount_msat / 1_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), confirmed);
+
+    // Its notes received: counted once, as notes.
+    net.mine(1, Vec::new());
+    resume_until_notes(&alice, &light);
+    // Issued in public, they are refreshed for the hub's fee as they come.
+    let held = Balance {
+        notes_msat: moving.amount_msat - 1_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), held);
+}
+
+#[test]
+fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let url = alice.hubs().unwrap()[0].url.clone();
+    let code = alice.bitcoin_code(None).unwrap();
+    net.mine(2, Vec::new());
+    let paying = net.pay_silent(&code.qr, 3_000, 1);
+    net.mine(1, vec![paying.clone()]);
+    let paid_in = net.height();
+    net.mine(1, Vec::new());
+    scan(&alice, &light);
+    let id = OutPoint::new(paying.compute_txid(), 0).to_string();
+    let found = Onchain {
+        txid: paying.compute_txid().to_string(),
+        fee: None,
+        height: Some(paid_in),
+        confirmations: 2,
+    };
+    let coin = Details::Coin {
+        tx: found.clone(),
+        vout: 0,
+        change: false,
+        moving: None,
+        sent_by: None,
+        contract: false,
+    };
+    assert_eq!(alice.details(Kind::Onchain, id.clone()).unwrap(), coin);
+
+    // Moved: the provider's fee and the miners', and its payment in no block.
+    let moving = alice.move_to_licash(light.clone()).unwrap();
+    let sent = net.sent().remove(0);
+    let txid = sent.compute_txid().to_string();
+    let coin = Details::Coin {
+        tx: found,
+        vout: 0,
+        change: false,
+        moving: Some(txid.clone()),
+        sent_by: None,
+        contract: false,
+    };
+    assert_eq!(alice.details(Kind::Onchain, id).unwrap(), coin);
+    let paid = |confirmations, height| Onchain {
+        txid: txid.clone(),
+        fee: Some(3_000 - moving.amount_msat / 1_000 - 201),
+        height,
+        confirmations,
+    };
+    let moved = |payment| match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
+        Details::Moved {
+            hub,
+            hash,
+            provider: shown_provider,
+            pays,
+            address,
+            payment: shown,
+            depth,
+            fund_by,
+            timeout,
+            refund,
+            came_back,
+            refund_blocks,
+            waiting,
+        } => {
+            assert_eq!((hub, hash), (url.clone(), moving.id.clone()));
+            assert_eq!(shown_provider, Some(provider.url.clone()));
+            assert_eq!(pays, Some(moving.amount_msat / 1_000 + 201));
+            let address: bitcoin::Address<bitcoin::address::NetworkUnchecked> =
+                address.unwrap().parse().unwrap();
+            let script = address.assume_checked().script_pubkey();
+            assert_eq!(script, sent.output[0].script_pubkey);
+            assert_eq!(depth, None);
+            assert!(fund_by.unwrap() < timeout.unwrap());
+            assert_eq!((refund, came_back, refund_blocks), (None, None, None));
+            assert!(!waiting);
+            assert_eq!(shown, Some(payment));
+        }
+        other => panic!("{other:?}"),
+    };
+    moved(paid(0, None));
+
+    // In a block once the phone looked in it, deeper with each block.
+    net.confirm_sent();
+    let confirmed = net.height();
+    moved(paid(0, None));
+    scan(&alice, &light);
+    moved(paid(1, Some(confirmed)));
+    net.mine(1, Vec::new());
+    scan(&alice, &light);
+    moved(paid(2, Some(confirmed)));
+    resume_until_notes(&alice, &light);
+    let history = alice.history().unwrap();
+    let line = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
+    assert_eq!(line.state, State::Done);
+    moved(paid(2, Some(confirmed)));
+
+    let none = invalid(alice.details(Kind::Moved, "00".repeat(32)));
+    assert!(none.contains("nothing in the history"), "{none}");
+    assert!(invalid(alice.details(Kind::Onchain, "no".into())).contains("nothing"));
+    assert!(invalid(alice.details(Kind::Sent, "no".into())).contains("nothing"));
+}
+
+#[test]
+fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
+    let lines = Arc::new(Lines::default());
+    set_logger(lines.clone(), "info".into());
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let bob = net.wallet("bob", net.height());
+    let hubs = alice.hubs().unwrap();
+    assert_eq!(hubs.len(), 1);
+    assert_eq!(hubs[0].fee_base_msat, 1_000);
+    assert_eq!(hubs[0].deposits, None);
+    assert!(hubs[0].silent && hubs[0].mailbox);
+
+    // Paid at the silent payment address in her code on Bitcoin: found in
+    // the one block whose filter matches, and shown first in her history.
+    // Her code in notes says nothing of Bitcoin, nor her code on Bitcoin
+    // of notes.
+    let in_notes = alice.payment_code(None).unwrap();
+    assert!(
+        in_notes.qr.starts_with("LICASH:TLICASH1Q"),
+        "{}",
+        in_notes.qr
+    );
+    assert_eq!((&in_notes.address, &in_notes.silent), (&None, &None));
+    let code = alice.bitcoin_code(None).unwrap();
+    assert!(code.qr.starts_with("BITCOIN:BCRT1P"), "{}", code.qr);
+    assert!(code.qr.contains("?SP=TSP1Q"), "{}", code.qr);
+    assert!(!code.qr.contains("LICASH"), "{}", code.qr);
+    // The silent payment address on its own, as in the code.
+    let silent = code.silent.clone().expect("a silent payment address");
+    assert!(silent.starts_with("tsp1q"), "{silent}");
+    assert!(code.text.contains(&format!("sp={silent}")), "{}", code.text);
+    net.mine(2, Vec::new());
+    let payment = net.pay_silent(&code.qr, 3_000, 1);
+    net.mine(1, vec![payment]);
+    net.mine(2, Vec::new());
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    assert_eq!(light.fetched(), [6]);
+    let onchain = Balance {
+        onchain: 3_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), onchain);
+    let history = alice.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        (history[0].kind, history[0].amount_msat),
+        (Kind::Onchain, 3_000_000)
+    );
+    // Nothing new: nothing fetched.
+    assert_eq!(scan(&alice, &light), (0, 0));
+    assert_eq!(light.fetched(), [0; 0]);
+
+    // Moved to notes: all of it but the provider's fee and the miners' and
+    // the transaction's, under way until the deposit confirms at depth.
+    let moving = alice.move_to_licash(light.clone()).unwrap();
+    assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
+    assert_eq!(moving.fee_msat, 201_000);
+    let sent = net.sent();
+    assert_eq!(
+        (sent.len(), sent[0].input.len(), sent[0].output.len()),
+        (1, 1, 1)
+    );
+    let moved = moving.amount_msat / 1_000;
+    assert_eq!(moving.amount_msat % 1_000, 0);
+    assert_eq!(sent[0].output[0].value.to_sat(), moved + 201);
+    let fee = 3_000 - moved - 201;
+    assert_eq!(fee, 2 * sent[0].vsize() as u64);
+    let moving_balance = Balance {
+        moving: 3_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), moving_balance);
+    net.confirm_sent();
+    net.mine(1, Vec::new());
+    resume_until_notes(&alice, &light);
+    assert_eq!(scan(&alice, &light), (0, 0));
+    // Issued in public, they are refreshed for the hub's fee as they come.
+    let held = Balance {
+        notes_msat: moving.amount_msat - 1_000,
+        ..Balance::default()
+    };
+    assert_eq!(alice.balance().unwrap(), held);
+    let history = alice.history().unwrap();
+    assert_eq!(history.len(), 2, "{history:#?}");
+    let kinds: Vec<_> = history.iter().map(|a| (a.kind, a.state)).collect();
+    assert!(kinds.contains(&(Kind::Moved, State::Done)), "{kinds:?}");
+    assert!(kinds.contains(&(Kind::Refreshed, State::Done)), "{kinds:?}");
+    let logged = lines.0.lock().unwrap().clone();
+    assert!(
+        logged
+            .iter()
+            .any(|(level, line)| level == "INFO" && line.contains("moving to notes")),
+        "{logged:?}"
+    );
+
+    // More than she holds: what is needed and held.
+    let held = notes(&alice);
+    let open = bob.payment_code(None).unwrap();
+    match alice.pay(open.text, Some(held + 1), None, None) {
+        Err(LicashError::Insufficient {
+            needed_msat,
+            available_msat,
+        }) => {
+            // The msat over and the hub's 1 sat on it.
+            assert_eq!((needed_msat, available_msat), (held + 1_001, held));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(notes(&alice), held);
+
+    // Bob asks for 500 with a code naming his mailbox: she pays it there.
+    let asked = bob.payment_code(Some(500_000)).unwrap();
+    let scanned = alice.scanned(asked.qr.clone()).unwrap();
+    let wanted = Scanned::Code {
+        amount_msat: Some(500_000),
+        notes: true,
+    };
+    assert_eq!(scanned, wanted);
+    let paid = alice.pay(asked.qr, None, None, None).unwrap();
+    assert!(paid.delivered, "{paid:?}");
+    assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hubs[0].url));
+    assert_eq!((paid.handover, paid.undelivered), (None, None));
+    assert_eq!(notes(&alice), moving.amount_msat - 502_000);
+    let got = bob.collect().unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
+    // Each payment is taken once.
+    assert!(bob.collect().unwrap().is_empty());
+    assert_eq!(notes(&bob), 500_000);
+    let history = alice.history().unwrap();
+    let sent = Activity {
+        id: paid.id.clone(),
+        kind: Kind::Sent,
+        state: State::Done,
+        amount_msat: 500_000,
+        fee_msat: 1_000,
+        detail: hubs[0].url.clone(),
+        at: history[0].at,
+        memo: None,
+        from: None,
+        code: None,
+    };
+    assert_eq!(history[0], sent);
+    // That hub keeps no payments, so no note with one: refused, nothing
+    // paid, to pay without it if the user chooses.
+    let refused = alice.pay(
+        bob.payment_code(Some(5_000)).unwrap().qr,
+        None,
+        Some("hi".into()),
+        None,
+    );
+    assert!(
+        matches!(&refused, Err(LicashError::NoteUnkept { hub }) if *hub == hubs[0].url),
+        "{refused:?}"
+    );
+    assert_eq!(notes(&alice), moving.amount_msat - 502_000);
+
+    // The mailbox's relay down: a payment to hand over, which Bob takes
+    // once, and someone else not at all.
+    net.relay.as_ref().unwrap().shutdown();
+    let code = bob.payment_code(None).unwrap();
+    let paid = alice.pay(code.text, Some(100_000), None, None).unwrap();
+    assert!(!paid.delivered && paid.undelivered.is_some(), "{paid:?}");
+    let handover = paid.handover.unwrap();
+    assert_eq!(bob.scanned(handover.clone()).unwrap(), Scanned::Payment);
+    let carol = Wallet::create(net.dir("carol"), Network::Regtest, 0, None).unwrap();
+    let unknown = carol.receive(handover.clone(), false);
+    assert!(
+        matches!(&unknown, Err(LicashError::UnknownHub { url }) if *url == hubs[0].url),
+        "{unknown:?}"
+    );
+    let refused = invalid(carol.receive(handover.clone(), true));
+    assert!(refused.contains("pays this wallet nothing"), "{refused}");
+    assert_eq!(carol.hubs().unwrap().len(), 1);
+    let received = bob.receive(handover.clone(), false).unwrap();
+    assert_eq!(
+        (received.kind, received.amount_msat),
+        (Kind::Received, 100_000)
+    );
+    assert!(invalid(bob.receive(handover, false)).contains("received already"));
+    assert_eq!(notes(&bob), 600_000);
+    assert_eq!(notes(&alice), moving.amount_msat - 603_000);
+}
+
+#[test]
+fn a_phone_hands_its_refund_on_long_after_its_timeout() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let (funding, _, timeout, _) = moved_unclaimed(&net, &light, &alice);
+    while net.height() < timeout {
+        net.mine(1, Vec::new());
+    }
+    // Made, but its broadcasts fail for over two weeks.
+    light.failing.store(true, Ordering::SeqCst);
+    scan(&alice, &light);
+    assert!(spending(&net, funding).is_empty());
+    net.mine(2_016 + 144, Vec::new());
+    scan(&alice, &light);
+    // Working again: handed on a day after the last try.
+    light.failing.store(false, Ordering::SeqCst);
+    net.mine(143, Vec::new());
+    scan(&alice, &light);
+    assert!(spending(&net, funding).is_empty());
+    net.mine(1, Vec::new());
+    scan(&alice, &light);
+    let refunded = spending(&net, funding);
+    assert_eq!(refunded.len(), 1, "{refunded:?}");
+    net.confirm_sent();
+    scan(&alice, &light);
+    let value = refunded[0].output[0].value.to_sat();
+    assert_eq!(alice.balance().unwrap().onchain, value);
+}
+
+#[test]
+fn a_phone_takes_back_the_coins_of_a_move_whose_notes_it_never_claimed() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let code = alice.bitcoin_code(None).unwrap();
+    net.mine(2, Vec::new());
+    let payment = net.pay_silent(&code.qr, 3_000, 1);
+    net.mine(1, vec![payment]);
+    net.mine(2, Vec::new());
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+
+    // Moved, paid and confirmed at depth, the phone asleep: its provider
+    // is never told, and locks nothing. The deposit is canceled all the
+    // same, as the wallet does when it finds its notes can no more be
+    // claimed (their lock refunded, say), its payment named.
+    let moving = alice.move_to_licash(light.clone()).unwrap();
+    let sent = net.sent();
+    let funding = OutPoint::new(sent[0].compute_txid(), 0);
+    let pays = moving.amount_msat / 1_000 + 201;
+    assert_eq!(sent[0].output[0].value.to_sat(), pays);
+    let timeout = match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
+        Details::Moved { timeout, .. } => timeout.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    net.confirm_sent();
+    let paid_at = net.height();
+    net.mine(10, Vec::new());
+    follow();
+    let file = std::path::Path::new(&net.dir("alice")).join("wallet.sqlite");
+    let db = rusqlite::Connection::open(file).unwrap();
+    db.execute(
+        "INSERT INTO deposit_fundings (hash, txid, vout, height)
+         SELECT hash, ?1, ?2, ?3 FROM deposits",
+        rusqlite::params![funding.txid.to_byte_array(), funding.vout, paid_at],
+    )
+    .unwrap();
+    db.execute("UPDATE deposits SET canceled = 'its lock was refunded'", [])
+        .unwrap();
+    drop(db);
+    alice.resume().unwrap();
+    assert_eq!(alice.balance().unwrap().notes_msat, 0);
+    let line = alice
+        .history()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == moving.id);
+    let line = line.unwrap();
+    assert_eq!(line.state, State::Failed);
+    assert!(line.detail.starts_with("refund due: "), "{}", line.detail);
+    let refunds = |net: &Net| -> Vec<Transaction> {
+        let sent = net.sent().into_iter();
+        let spending = sent.filter(|t| t.input.iter().any(|i| i.previous_output == funding));
+        spending.collect()
+    };
+
+    // Not before its timeout.
+    while net.height() + 1 < timeout {
+        net.mine(1, Vec::new());
+    }
+    scan(&alice, &light);
+    assert!(refunds(&net).is_empty());
+
+    // From it on, taken back by itself, to an address of its own: found
+    // once confirmed, and shown with the move.
+    net.mine(1, Vec::new());
+    assert!(net.height() >= timeout);
+    scan(&alice, &light);
+    let refunded = refunds(&net);
+    assert_eq!(refunded.len(), 1, "{refunded:?}");
+    let refund = &refunded[0];
+    assert_eq!(refund.output.len(), 1);
+    let fee = pays - refund.output[0].value.to_sat();
+    assert!(fee > 0 && fee <= 2 * refund.vsize() as u64 + 2, "{fee}");
+    let txid = refund.compute_txid().to_string();
+    match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
+        Details::Moved { refund, .. } => assert_eq!(refund, Some(txid.clone())),
+        other => panic!("{other:?}"),
+    }
+    // Handed the network again until found in a block.
+    net.confirm_sent();
+    assert_eq!(scan(&alice, &light), (1, refund.output[0].value.to_sat()));
+    scan(&alice, &light);
+    assert!(refunds(&net).is_empty());
+}
+
+#[test]
+fn a_phone_takes_back_the_coins_of_a_move_its_provider_never_locked_to_it_as_far_as_it_knows() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let (funding, pays, timeout, id) = moved_unclaimed(&net, &light, &alice);
+    // Moving, paid in a block: no longer her coin, not yet her notes.
+    scan(&alice, &light);
+    let balance = alice.balance().unwrap();
+    assert_eq!((balance.onchain, balance.notes_msat), (0, 0));
+    assert_eq!(balance.moving, pays - 201);
+
+    // Still open as far as she knows, no lock to her ever seen: not
+    // before its timeout, then taken back all the same.
+    while net.height() + 1 < timeout {
+        net.mine(1, Vec::new());
+    }
+    scan(&alice, &light);
+    assert!(spending(&net, funding).is_empty());
+    net.mine(1, Vec::new());
+    scan(&alice, &light);
+    let refunded = spending(&net, funding);
+    assert_eq!(refunded.len(), 1, "{refunded:?}");
+    let txid = refunded[0].compute_txid().to_string();
+    let detail = |alice: &Wallet| {
+        let history = alice.history().unwrap();
+        let moved = history.into_iter().find(|a| a.id == id).unwrap();
+        (moved.state, moved.detail)
+    };
+    // On its way until found in a block.
+    let on_its_way = format!("refund {txid} on its way");
+    assert_eq!(detail(&alice), (State::Failed, on_its_way));
+    net.confirm_sent();
+    let value = refunded[0].output[0].value.to_sat();
+    assert_eq!(scan(&alice, &light), (1, value));
+    let refunded_in = format!("refunded in {txid}");
+    assert_eq!(detail(&alice), (State::Failed, refunded_in));
+    assert_eq!(alice.balance().unwrap().onchain, value);
+    // The move says what came back, and no longer waits for it.
+    match alice.details(Kind::Moved, id).unwrap() {
+        Details::Moved {
+            refund,
+            came_back,
+            refund_blocks,
+            ..
+        } => assert_eq!(
+            (refund, came_back, refund_blocks),
+            (Some(txid.clone()), Some(value), None)
+        ),
+        other => panic!("{other:?}"),
+    }
+    // The coin that came back says so.
+    let history = alice.history().unwrap();
+    let coin = history
+        .iter()
+        .find(|a| a.id == format!("{txid}:0"))
+        .unwrap();
+    assert_eq!(coin.memo.as_deref(), Some(licash_mobile::MOVE_REFUND_MEMO));
+}
+
+#[test]
+fn a_phone_takes_back_only_a_deposit_payment_its_hub_names_that_a_block_shows() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let (funding, _, timeout, _) = moved_unclaimed(&net, &light, &alice);
+    while net.height() < timeout {
+        net.mine(1, Vec::new());
+    }
+    // Its own payment forgotten, which its hub names, as it would after a
+    // restore: first another output of it.
+    let paid_at = (0..=net.height())
+        .find(|&h| {
+            let block = light.block(light.hash(h).unwrap()).unwrap();
+            let block: Block = deserialize(&block).unwrap();
+            block
+                .txdata
+                .iter()
+                .any(|t| t.compute_txid() == funding.txid)
+        })
+        .unwrap();
+    let db = rusqlite::Connection::open(format!("{}/wallet.sqlite", net.dir("alice"))).unwrap();
+    db.execute("DELETE FROM silent_spends", []).unwrap();
+    let named = |vout: u32| {
+        db.execute("DELETE FROM deposit_fundings", []).unwrap();
+        db.execute(
+            "INSERT INTO deposit_fundings (hash, txid, vout, height)
+             SELECT hash, ?1, ?2, ?3 FROM deposits",
+            rusqlite::params![funding.txid.to_byte_array(), vout, paid_at],
+        )
+        .unwrap();
+    };
+    named(funding.vout + 1);
+    scan(&alice, &light);
+    let wrong = OutPoint::new(funding.txid, funding.vout + 1);
+    assert!(spending(&net, wrong).is_empty());
+    assert!(spending(&net, funding).is_empty());
+    // Named right, at its next look.
+    named(funding.vout);
+    net.mine(6, Vec::new());
+    scan(&alice, &light);
+    assert_eq!(spending(&net, funding).len(), 1);
 }
 
 /// The output script an address on regtest pays.
