@@ -271,12 +271,12 @@ impl Hub {
             url,
             fee_base_msat: info.fees.spend.base.msat(),
             fee_output_msat: info.fees.output_msat.msat(),
-            deposits: info.deposits.as_ref().map(|d| Range { min: d.min, max: d.max }),
+            deposits: None,
             silent: info.tweaks.is_some(),
             mailbox: !info.mailbox_relays(network).is_empty(),
             lock_fee: info.fees.lock.into(),
             refund_fee: info.fees.refund.into(),
-            deposit_fee: info.deposits.as_ref().map(|d| d.fee.into()),
+            deposit_fee: None,
             contracts: info.contracts.map(|c| {
                 let r = c.range;
                 json!({

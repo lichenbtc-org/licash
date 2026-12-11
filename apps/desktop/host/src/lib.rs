@@ -1022,7 +1022,6 @@ impl Host {
             "unfreeze_hub" true (hub: String) => w.unfreeze_hub(hub);
             "export_hub" true (hub: String, code: String) => w.export_hub(hub, code);
             "exported_hubs" false () => w.exported_hubs();
-            "hub_keys" false () => w.hub_keys();
             "fees_raised" false () => w.fees_raised();
             "approve_fees" true (hub: String, charged: Fees) => w.approve_fees(hub, charged);
             "pay_fee" false (code: String, amount_msat: Option<u64>) =>
@@ -1137,8 +1136,6 @@ impl Host {
             );
             "recoveries" false () => w.recoveries();
             "give_up_recovery" true (id: String) => w.give_up_recovery(id);
-            "recover_closes" false (hub_address: String, close_root: String, from: u32) =>
-                chain().and_then(|c| w.recover_closes(c, hub_address, close_root, from));
 
             // Cold storage.
             "cold" false () => w.cold();

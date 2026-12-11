@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use bitcoin::{FeeRate, OutPoint, Txid};
 use licash_wallet::{
-    least_deposited, least_deposited_through, Blocks, Deposit, DepositState, Msat, ProviderKind,
-    ProviderOffer, Transport, Wallet,
+    least_deposited_through, Blocks, Deposit, DepositState, Msat, ProviderKind, ProviderOffer,
+    Transport, Wallet,
 };
 
 use licash_mobile::history::moved_activity;
@@ -477,29 +477,22 @@ pub async fn move_fee<W: Wire>(
                 .await?
         }
         None => {
-            let direct = hubs.iter().find(|(_, info)| info.deposits.is_some());
-            let (hub, _) = direct.ok_or_else(|| {
-                Failure::invalid(
-                    "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-                )
-            })?;
-            wallet
-                .silent_deposit_quote_at(hub, coin.outpoint, rate)
-                .await?
+            return Err(Failure::invalid(
+                "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+            ))
         }
     };
     Ok(coin.value.saturating_sub(notes))
 }
 
 /// Move a coin paid on Bitcoin, whole and alone, to notes: through the swap
-/// provider of `providers` that takes it for least, else at a hub trusted
-/// that takes deposits itself, broadcast through `chain`: the move, under
-/// way. The coin `coin` (`txid:vout`) the user named, even the one held back
+/// provider of `providers` that takes it for least, broadcast through
+/// `chain`: the move, under way. The coin `coin` (`txid:vout`) the user named, even the one held back
 /// for a forced close's fees; else the largest. Never a coin a vault being
 /// opened will deposit ([`opening_coins`] at `now`, in seconds). A coin
 /// named that is none of the wallet's free to move is refused as invalid, in
 /// a sentence for the user. With a `hub` (its URL), at that hub alone: its
-/// providers, else itself if it takes deposits, else refused as invalid.
+/// providers, else refused as invalid.
 pub async fn move_to_licash<W: Wire>(
     wallet: &Wallet<W>,
     chain: &Esplora<W>,
@@ -519,13 +512,9 @@ pub async fn move_to_licash<W: Wire>(
         hubs.retain(|(url, _)| url == only);
     }
     let offers = deposit_offers(wallet, providers, &hubs).await;
-    let direct = hubs
-        .iter()
-        .find_map(|(url, info)| Some((url.clone(), info.deposits?)));
-    let least = match (offers.first(), &direct) {
-        (Some((_, _, offer)), _) => least_deposited_through(&offer.terms, rate),
-        (None, Some((_, offer))) => least_deposited(offer, rate),
-        (None, None) => {
+    let least = match offers.first() {
+        Some((_, _, offer)) => least_deposited_through(&offer.terms, rate),
+        None => {
             return Err(Failure::invalid(match hub {
                 Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
                 None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
@@ -569,12 +558,11 @@ pub async fn move_to_licash<W: Wire>(
             Err(e) => moved = Some(Err(e)),
         }
     }
-    let (deposit, tx) = match (moved, direct) {
-        (Some(Ok(paying)), _) => paying,
-        // Why the last provider would not, not why a hub would not.
-        (Some(Err(e)), _) => return Err(e.into()),
-        (None, Some((hub, _))) => wallet.deposit_silent(&hub, coin.outpoint, rate).await?,
-        (None, None) => unreachable!("a provider or a hub, else returned above"),
+    let (deposit, tx) = match moved {
+        Some(Ok(paying)) => paying,
+        // Why the last provider would not.
+        Some(Err(e)) => return Err(e.into()),
+        None => unreachable!("a provider, else returned above"),
     };
     if let Err(e) = chain.broadcast(&tx).await {
         // Relay may have succeeded before the response failed. The wallet

@@ -481,12 +481,6 @@ export interface HubExport {
   locked_msat: number;
 }
 
-export interface HubKeys {
-  url: string;
-  address: string;
-  close_root: string | null;
-}
-
 // ---- Vaults (contracts) ----
 
 export type ContractState =
@@ -732,17 +726,6 @@ export interface DisputeTrial {
   dispute: boolean;
   overclaim: boolean;
   contest_anyway: boolean;
-}
-
-export interface RecoveredClose {
-  coin: string;
-  attempt: number;
-  outpoint: string;
-  value: number;
-  height: number;
-  refundable_after: number;
-  spent_by: string | null;
-  refund: string | null;
 }
 
 export interface ContractSafety {

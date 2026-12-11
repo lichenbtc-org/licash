@@ -38,7 +38,7 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 31] = [
+const ALL: [&str; 29] = [
     "force_close_fees",
     "contracts",
     "contract_quote",
@@ -66,8 +66,6 @@ const ALL: [&str; 31] = [
     "resume_contracts",
     "restart_preparing",
     "drive_exits",
-    "hub_keys",
-    "recover_closes",
     "paid_contract_quote",
     "open_paid_contract",
 ];
@@ -79,7 +77,6 @@ const ALL: [&str; 31] = [
 /// use meanwhile. What they do to the wallet's file is done after the wait,
 /// as one step, or by what holds the vaults' own guard, so that two drivers
 /// never run at once.
-/// `recover_closes` reads blocks for as long as the chain source takes.
 /// `contracts` is a read with no await point: the one thread answers it
 /// between the steps of whatever holds the lock, so that the view follows an
 /// opening while a round waits on the network.
@@ -97,7 +94,6 @@ pub fn runs_free(method: &str) -> bool {
             | "give_up_recovery"
             | "allow_publication_fee"
             | "drive_exits"
-            | "recover_closes"
     )
 }
 
@@ -301,17 +297,6 @@ where
                 .ok_or_else(|| Failure::failed("the browser's gates were not looked at"))?;
             check(&gates)?;
             answer(super::paid::open(wallet, &quote).await?, true)
-        }
-        "hub_keys" => answer(super::closes::hub_keys(wallet)?, false),
-        "recover_closes" => {
-            let (hub_address, close_root, from) =
-                args!(hub_address: String, close_root: String, from: u32);
-            let chain = (ctx.chain)()?;
-            answer(
-                super::closes::recover_closes(wallet, &chain, &hub_address, &close_root, from)
-                    .await?,
-                false,
-            )
         }
         // The preparation of a contract being opened, begun again: what a
         // reload does, for a garbling that does not advance.
@@ -609,7 +594,6 @@ mod tests {
             "close_contract",
             "give_up_recovery",
             "drive_exits",
-            "recover_closes",
             // A read with no await: answered between a round's steps.
             "contracts",
         ] {

@@ -37,7 +37,6 @@ import type {
   HostState,
   Hub,
   HubExport,
-  HubKeys,
   HubWays,
   ImportedNotes,
   ImportSource,
@@ -53,7 +52,6 @@ import type {
   PayQuote,
   PreparedBackup,
   Recovery,
-  RecoveredClose,
   Scanned,
   StateBundle,
   Stats,
@@ -569,13 +567,6 @@ export const hubExport: HubExport = {
   "locks": 0,
   "notes": 3
 };
-export const hubKeys: HubKeys[] = [
-  {
-    "address": "bcrt1q...",
-    "close_root": null,
-    "url": "https://hub.example"
-  }
-];
 export const contract: Contract = {
   "cap": 100000,
   "closes_at": 901000,
@@ -885,18 +876,6 @@ export const recovery: Recovery = {
   "sweep": null,
   "timeout": null
 };
-export const recoveredClose: RecoveredClose[] = [
-  {
-    "attempt": 0,
-    "coin": "c",
-    "height": 10,
-    "outpoint": "00:0",
-    "refund": null,
-    "refundable_after": 20,
-    "spent_by": null,
-    "value": 1000
-  }
-];
 export const safety: ContractSafety = {
   "assert_height": 90,
   "challenge_window": 144,

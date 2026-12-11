@@ -30,7 +30,6 @@ use serde::Deserialize;
 use crate::esplora::{Esplora, Wire};
 
 pub mod calls;
-pub mod closes;
 pub mod dispatch;
 pub mod paid;
 

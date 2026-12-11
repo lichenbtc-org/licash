@@ -177,10 +177,10 @@ fn the_view_reads_what_the_host_answers() {
          ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractFee,\n  ContractFit,\n  ContractInspection,\n  \
          ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
          ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  \
-         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  HubWays,\n  \
+         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubWays,\n  \
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
-         PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
+         PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  Scanned,\n  \
          StateBundle,\n  Stats,\n  Storage,\n  TorStatus,\n  UpgradeSummary,\n} from \"../src/types\";\n\n",
     );
     fixtures += &constant("state", "HostState", &state);
@@ -516,12 +516,6 @@ fn more() -> String {
         "hub": "https://hub.example", "export": "notes...", "notes": 3,
         "amount_msat": 3_000, "locks": 0, "locked_msat": 0}))),
     );
-    add(
-        "hubKeys",
-        "HubKeys[]",
-        json!([{"url": "https://hub.example",
-        "address": "bcrt1q...", "close_root": null}]),
-    );
     // Vaults.
     add(
         "contract",
@@ -636,13 +630,6 @@ fn more() -> String {
             "by": null, "amount": null},
             {"kind": "sweep", "mark": "next", "txid": null, "height": null,
             "by": null, "amount": null}]}),
-    );
-    add(
-        "recoveredClose",
-        "RecoveredClose[]",
-        json!([{"coin": "c", "attempt": 0,
-        "outpoint": "00:0", "value": 1_000, "height": 10, "refundable_after": 20,
-        "spent_by": null, "refund": null}]),
     );
     add(
         "safety",

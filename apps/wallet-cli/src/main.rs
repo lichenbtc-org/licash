@@ -806,46 +806,6 @@ enum ContractCommand {
     /// graph 18 on has no reserve: the coins its forced close set aside pay
     /// it at the chain's rate, and this lifts what they may pay.
     AllowFee { id: String, sats: u64 },
-    /// Recover contract reserves from the seed alone.
-    ///
-    /// Find on Bitcoin the payments of contracts' defaults to the deposits
-    /// that return their reserves, which this wallet's seed asked of a hub,
-    /// and take back those whose wait passed: with the seed, the wallet's
-    /// coins (found again by a scan, or named with --coin), the hub's
-    /// address and its deposit root alone, its file and the hub both gone.
-    /// A hub's address and root are in `hub list --json`: keep them with the
-    /// seed.
-    Recover {
-        /// The hub, by its URL as the wallet's file records it (its address and
-        /// deposit root as last heard) [or --hub-address and --claim-root].
-        #[arg(long, conflicts_with_all = ["hub_address", "claim_root"])]
-        hub: Option<String>,
-        /// The hub's address bytes, hex (`hub list --json`'s `address`).
-        #[arg(long, requires = "claim_root")]
-        hub_address: Option<String>,
-        /// The hub's deposit root, hex (`hub list --json`'s `deposits.close_root`).
-        #[arg(long, requires = "hub_address")]
-        claim_root: Option<String>,
-        /// The chain to read and broadcast to: Esplora as
-        /// `esplora+https://esplora.example/api`, or a Bitcoin Core node
-        /// as `http://user:password@127.0.0.1:8332`.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: String,
-        /// The block to look from [default: the first].
-        #[arg(long, default_value_t = 0)]
-        from: u32,
-        /// A coin that opened a contract, `txid:vout`, beside those the
-        /// wallet found: for a wallet that cannot find its coins again.
-        #[arg(long = "coin")]
-        coins: Vec<bitcoin::OutPoint>,
-        /// Take back what is due to this address [default: only look].
-        #[arg(long)]
-        to: Option<String>,
-        /// In sat/vB [default: the chain's estimate within 6 blocks, at
-        /// least 1].
-        #[arg(long)]
-        fee_rate: Option<u64>,
-    },
     /// Your own Groth16 setup for contracts.
     ///
     /// A Groth16 setup of your own, which contracts open under instead of
@@ -1144,22 +1104,16 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let rows = hubs.iter().map(|(url, info)| {
                 json!({
                     "url": url, "fees": info.fees, "locks": info.locks.is_some(),
-                    "deposits": info.deposits,
-                    // What `recover` needs of it, to be kept with the seed.
                     "address": hex::encode(info.address.to_bytes()),
                 })
             });
             let lines = hubs.iter().map(|(url, info)| {
-                let deposits = match &info.deposits {
-                    Some(d) => format!("  deposits {}", say::between(d.min, d.max)),
-                    None => String::new(),
-                };
                 let agreed = wallet.fee_ceilings(url).ok().flatten();
                 let raised = match agreed.is_some_and(|agreed| info.fees.above(&agreed)) {
                     true => "  more than agreed: hub fees",
                     false => "",
                 };
-                format!("{url}  {}{deposits}{raised}", say::payment_fee(&info.fees))
+                format!("{url}  {}{raised}", say::payment_fee(&info.fees))
             });
             show(json, rows.collect(), lines.collect::<Vec<_>>().join("\n"));
         }
@@ -1461,26 +1415,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 deposits.iter().map(deposit_json).collect(),
                 lines.join("\n"),
             );
-        }
-        Command::Contract {
-            command:
-                ContractCommand::Recover {
-                    hub,
-                    hub_address,
-                    claim_root,
-                    chain,
-                    from,
-                    coins,
-                    to,
-                    fee_rate,
-                },
-        } => {
-            let keys = match (hub, hub_address, claim_root) {
-                (Some(url), _, _) => HubKeys::Recorded(url),
-                (None, Some(address), Some(root)) => HubKeys::Named(address, root),
-                _ => bail!("--hub, or --hub-address with --claim-root"),
-            };
-            return recover(&wallet, keys, &chain, from, &coins, to, fee_rate, json).await;
         }
         Command::Swap {
             amount,
@@ -3086,114 +3020,6 @@ fn deposit_line(deposit: &Deposit) -> String {
 fn bip21(address: &str, sat: u64) -> String {
     let btc = bitcoin::Amount::from_sat(sat).to_string_in(bitcoin::Denomination::Bitcoin);
     format!("bitcoin:{address}?amount={btc}")
-}
-
-/// A hub's address and deposit root, as `recover` is given them.
-enum HubKeys {
-    /// By the hub's URL, from the wallet's record of its info.
-    Recorded(String),
-    /// Hex: its address bytes, and its deposit root.
-    Named(String, String),
-}
-
-/// Look for the payments of contracts' defaults to close deposits that the
-/// wallet's seed asked of a hub, on `chain` from block `from`, and take
-/// back to `to`, if given, those whose wait passed.
-#[allow(clippy::too_many_arguments)]
-async fn recover(
-    wallet: &Wallet<Http>,
-    hub: HubKeys,
-    chain: &str,
-    from: u32,
-    coins: &[bitcoin::OutPoint],
-    to: Option<String>,
-    fee_rate: Option<u64>,
-    json: bool,
-) -> anyhow::Result<()> {
-    let (address, root) = match hub {
-        HubKeys::Recorded(url) => {
-            let url = url.trim_end_matches('/');
-            let hubs = wallet.hubs()?;
-            let info = hubs
-                .iter()
-                .find(|(known, _)| known.trim_end_matches('/') == url)
-                .map(|(_, info)| info)
-                .with_context(|| format!("{url} is no hub the wallet's file records"))?;
-            let root = info
-                .deposits
-                .as_ref()
-                .and_then(|d| d.close_root)
-                .with_context(|| format!("{url} published no deposit root"))?;
-            (info.address.to_bytes().to_vec(), root.0)
-        }
-        HubKeys::Named(address, root) => {
-            let mut key = [0; 32];
-            hex::decode_to_slice(&root, &mut key).context("--claim-root: 32 bytes of hex")?;
-            (hex::decode(&address).context("--hub-address: hex")?, key)
-        }
-    };
-    let root = bitcoin::secp256k1::XOnlyPublicKey::from_slice(&root).context("the deposit root")?;
-    let source: licash_chain_client::Source = chain.parse().context("--chain")?;
-    let blocks = onchain::Blocks(source.clone());
-    let tip = source.tip().await?.height;
-    let payments = wallet
-        .find_close_payments(&address, &root, coins, &blocks, from)
-        .await?;
-    let network = licash_chain_client::network(wallet.network());
-    let to = match &to {
-        Some(to) => Some(
-            to.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
-                .context("--to")?
-                .require_network(network)
-                .with_context(|| format!("--to: not an address on {}", wallet.network()))?,
-        ),
-        None => None,
-    };
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
-    for payment in &payments {
-        let due = payment.refund_height();
-        let (status, refund) = match (payment.spent_by, &to) {
-            (Some(by), _) => (format!("spent by {by}"), None),
-            (None, _) if tip < due => (
-                format!("refundable after block {due}, the tip is {tip}"),
-                None,
-            ),
-            (None, None) => ("refundable now: --to takes it back".to_owned(), None),
-            (None, Some(to)) => {
-                let rate = onchain::rate(&source, fee_rate).await?;
-                let tx = wallet.refund_close_payment(
-                    &address,
-                    &root,
-                    payment,
-                    to.script_pubkey(),
-                    rate,
-                )?;
-                let txid = source.broadcast(&tx).await?;
-                (format!("refunded by {txid}"), Some(txid))
-            }
-        };
-        rows.push(json!({
-            "coin": payment.close.coin.to_string(), "attempt": payment.close.attempt,
-            "hash": hex::encode(payment.hash),
-            "outpoint": payment.outpoint.to_string(), "value": payment.value,
-            "height": payment.height, "refundable_after": due,
-            "spent_by": payment.spent_by.map(|t| t.to_string()),
-            "refund": refund.map(|t| t.to_string()), "status": status,
-        }));
-        lines.push(format!(
-            "{} #{}  {}  block {}  {status}",
-            payment.close.coin,
-            payment.close.attempt,
-            say::sat(payment.value),
-            payment.height
-        ));
-    }
-    if lines.is_empty() {
-        lines.push("no payment to the wallet's close deposits found".to_owned());
-    }
-    show(json, json!(rows), lines.join("\n"));
-    Ok(())
 }
 
 /// Refund deposit `hash` to `to` from what `chain` shows paid to it, once
