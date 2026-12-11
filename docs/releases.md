@@ -95,6 +95,15 @@ until it ends. The rules a change follows for that:
   it wrote.
 - **Contracts:** below.
 
+The steps so far add tables and nullable columns alone, and start no work:
+the hub's ledger 6 to 7 (early releases of locks) and 7 to 8 (point locks),
+the wallet 8 to 9 (early releases), 9 to 10 (transaction locks) and 10 to 11
+(point locks, the tweaks of swaps, the parts of a payment from several hubs),
+the provider 3 to 4 (point swaps and parts). A file of the build before
+reads, once stepped, as having released, pointed and split nothing. A hub
+reads the provider's file beside it (`--swaps`) at 3 or 4, so either may
+start first.
+
 A failing test of a contract above (a fixture, a stored layout, a quoted
 field) is a break of a build in use: change the code, not the test, unless
 the break is intended, said in the commit, and served both ways as above.
