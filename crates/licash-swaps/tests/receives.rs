@@ -868,6 +868,42 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
 }
 
 #[tokio::test]
+async fn an_invoice_this_wallet_received_is_not_paid_again() {
+    let eco = Eco::new().await;
+    let (wallet, _) = eco.client(0x66).await;
+    let invoice = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
+        .await
+        .unwrap();
+    let request = invoice.request.clone().unwrap();
+    // Its own, unpaid: read as any invoice, to pay from another hub.
+    assert!(wallet.read_invoice(&request).is_ok());
+    let hash: [u8; 32] = request
+        .parse::<Bolt11Invoice>()
+        .unwrap()
+        .payment_hash()
+        .to_byte_array();
+    eco.pay(hash, CLTV);
+    eco.follow().await;
+    let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
+    assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
+    // Received: refused before any provider is asked, nothing locked.
+    let read = wallet.read_invoice(&request);
+    assert!(
+        matches!(&read, Err(licash_wallet::Error::Invalid(why)) if why.contains("received")),
+        "{read:?}"
+    );
+    let paying = wallet
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
+        .await;
+    assert!(
+        matches!(paying, Err(licash_wallet::Error::Invalid(_))),
+        "{paying:?}"
+    );
+    assert!(wallet.locks().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn an_invoice_at_an_extra_code_shows_the_provider_that_codes_address_only() {
     let eco = Eco::new().await;
     let (wallet, _) = eco.client(0x63).await;

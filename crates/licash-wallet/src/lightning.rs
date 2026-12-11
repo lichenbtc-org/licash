@@ -221,7 +221,24 @@ impl<T: Transport> Wallet<T> {
         if invoice.expires_at().is_none_or(|at| at < now) {
             return Err(Error::Invalid("the invoice expired".into()));
         }
+        if self.received(invoice.payment_hash().as_ref())? {
+            return Err(Error::Invalid(
+                "the invoice is paid already: this wallet received it".into(),
+            ));
+        }
         Ok(msat)
+    }
+
+    /// Whether `hash` is of an invoice this wallet asked for and was paid:
+    /// paying it again pays no one, any provider declining it.
+    fn received(&self, hash: &[u8; 32]) -> Result<bool, Error> {
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM invoices WHERE hash = ?1 AND done_at IS NOT NULL)",
+                [hash],
+                |r| r.get(0),
+            )?)
+        })
     }
 }
 
