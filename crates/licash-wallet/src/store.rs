@@ -4,8 +4,8 @@
 //! same file as components of their own (`contracts`, `provider`).
 //!
 //! The file is of one layout: an older version is brought to [`VERSION`]
-//! at open by the [`STEPS`] from it, in one transaction, and there is no
-//! step yet; a version without one, or a newer one, is refused, untouched.
+//! at open by the [`STEPS`] from it, in one transaction; a version without
+//! one, or a newer one, is refused, untouched.
 //! The owner of a wallet of the schema before value notes gives its notes
 //! up, keeping its coins on Bitcoin, with [`crate::give_up_notes`].
 
@@ -25,13 +25,37 @@ pub(crate) use licash_store::now;
 /// The component the wallet's tables are, and its version. 8 holds value
 /// notes (`docs/value-notes.md`), each of any amount; a file of 7 or less
 /// holds notes of fixed denominations, which this version cannot spend and
-/// has no step from: it is refused, untouched ([`Store::open`]).
+/// has no step from: it is refused, untouched ([`Store::open`]). 9 adds
+/// the early releases the wallet gave of locks that pay it: a table, empty
+/// for every lock before.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 9;
+
+/// The table of the early releases of locks, which the fresh schema and
+/// the step from 8 both make.
+macro_rules! lock_releases_ddl {
+    () => {
+        "
+-- The early release the wallet gave of a lock paying it (a Release, as
+-- `licash::release::Release::to_bytes` writes it), recorded before it was
+-- handed out: the wallet never claims such a lock with a preimage, nor
+-- files it in a recovery. A lock has a row only if it was released: none
+-- proves nothing else. Never deleted.
+CREATE TABLE lock_releases (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    release BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+"
+    };
+}
 
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
-const STEPS: &[licash_store::Step] = &[];
+const STEPS: &[licash_store::Step] = &[licash_store::Step {
+    from: 8,
+    run: licash_store::Run::Sql(lock_releases_ddl!()),
+}];
 
 // Amounts of notes (notes, payments, locks, fees of a hub or a provider)
 // are millisatoshis; amounts on Bitcoin (a deposit, a payout's coin and
@@ -42,7 +66,8 @@ const STEPS: &[licash_store::Step] = &[];
 /// settlement): a row of it is the fact that the stage was reached, and
 /// none that it was not. One optional value written alone is a nullable
 /// column.
-pub(crate) const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = concat!(
+    "
 -- Amounts in millisatoshis unless said to be in satoshis.
 CREATE TABLE meta (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -446,7 +471,9 @@ CREATE TABLE cold_coins (
     spent_height INTEGER,
     PRIMARY KEY (txid, vout)
 ) STRICT;
-";
+",
+    lock_releases_ddl!()
+);
 
 /// What a wallet file holds of its owner.
 pub(crate) struct Owner {
