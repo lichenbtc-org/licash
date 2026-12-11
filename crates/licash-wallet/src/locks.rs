@@ -1167,7 +1167,7 @@ impl<T: Transport> Wallet<T> {
                 .optional()?)
             })
             .ok()?;
-        self.release_early(id, &provider?).await
+        self.release_parts(id, &provider?).await
     }
 
     /// Take the notes the lock `id` at the hub at `url` pays this wallet,

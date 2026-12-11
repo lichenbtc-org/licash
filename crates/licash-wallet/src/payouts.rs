@@ -185,7 +185,23 @@ pub struct PayoutQuote {
     /// The hub's fee on the wallet's lock, as it charges now: on what is
     /// locked, in as many notes as it may take.
     pub lock_fee: Msat,
+    /// The locks beside the first, at other hubs, of a payout paid from
+    /// several ([`Wallet::payout_quote_from_any`]): none if from `from`
+    /// alone. `lock_fee` is the hubs' fees on every lock together.
+    pub parts: Vec<PayoutPart>,
     preimage: Preimage,
+}
+
+/// A lock of a payout paid from several hubs, beside the first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayoutPart {
+    /// The URL of the hub it is made at, normalized.
+    pub from: String,
+    /// What the lock pays the provider: the first's pays the rest of what
+    /// the coin and the provider's fee come to.
+    pub amount: Msat,
+    /// The height it expires at, at the latest.
+    pub expiry: u32,
 }
 
 /// A payout's preimage, secret until its claim: never shown.
@@ -394,14 +410,7 @@ impl<T: Transport> Wallet<T> {
         let (script, address, _) = self.payout_payee(to)?;
         self.hub(&from)?;
         let (_, from_info) = self.refresh_info(&from).await?;
-        // The lock expires where her contracts there still protect its
-        // refund, if the app says where.
-        let protected = match from_info.locks.as_ref() {
-            Some(locks) => self
-                .lock_horizon(&from, locks.height)?
-                .map(|horizon| horizon.saturating_sub(locks.min_depth.max(1))),
-            None => None,
-        };
+        let protected = self.protected_at(&from, &from_info)?;
         let terms = Terms {
             provider: &provider,
             from: (&from, &from_info),
@@ -415,6 +424,93 @@ impl<T: Transport> Wallet<T> {
         };
         let judge = |info: &swaps::Info| terms.quote(info.clone(), Preimage::draw());
         Ok(self.quoted_terms(&provider, judge).await?.1)
+    }
+
+    /// The latest a lock at the hub at `from`, saying `info`, may expire
+    /// at for its refund to be protected by the wallet's contracts there:
+    /// where she says her contracts there end, if the app says where.
+    fn protected_at(&self, from: &str, info: &Info) -> Result<Option<u32>, Error> {
+        Ok(match info.locks.as_ref() {
+            Some(locks) => self
+                .lock_horizon(from, locks.height)?
+                .map(|horizon| horizon.saturating_sub(locks.min_depth.max(1))),
+            None => None,
+        })
+    }
+
+    /// [`Wallet::payout_quote`] for a payout from the hubs the wallet holds
+    /// notes at, as many as it takes: from one hub if one covers the coin
+    /// and the fees, else, if the provider names [`swaps::FEATURE_PARTS`],
+    /// from the fewest that do together, those holding most first, each
+    /// within what the provider takes in: the quote's `from` the first and
+    /// its [`PayoutQuote::parts`] the others, a lock at each, all under the
+    /// payout's hash (`crate::parts`). Its `max_fee` bounds the fees of
+    /// every hub's lock together. From a provider that names no parts, and
+    /// from hubs that together cannot pay, the quote is of the hub holding
+    /// most.
+    pub async fn payout_quote_from_any(
+        &self,
+        provider: &str,
+        to: &str,
+        amount: u64,
+        max_fee: Msat,
+        rate: FeeRate,
+    ) -> Result<PayoutQuote, Error> {
+        let provider = hub_url(provider)?;
+        let (script, address, _) = self.payout_payee(to)?;
+        let (info, ()) = self.quoted_terms(&provider, |_| Ok(())).await?;
+        let sources = self.source_hubs(&info, -1).await?;
+        let preimage = Preimage::draw();
+        let (mut quotes, mut refused) = (Vec::new(), None);
+        for (i, source) in sources.iter().enumerate() {
+            let terms = Terms {
+                provider: &provider,
+                from: (&source.url, &source.info),
+                script: &script,
+                address: &address,
+                amount,
+                max_fee,
+                rate,
+                expiry: None,
+                protected: self.protected_at(&source.url, &source.info)?,
+            };
+            match terms.quote(info.clone(), preimage.clone()) {
+                Ok(quote) => quotes.push((i, quote)),
+                Err(e) => refused = Some(e),
+            }
+        }
+        let Some((_, first)) = quotes.first() else {
+            return Err(refused.unwrap_or(Error::Insufficient {
+                needed: Msat::from_sat(amount).unwrap_or(Msat::MAX),
+                available: Msat::ZERO,
+            }));
+        };
+        let total = first.locks();
+        let rooms: Vec<Msat> = quotes.iter().map(|(i, _)| sources[*i].room).collect();
+        let parts = info.features.iter().any(|f| f == swaps::FEATURE_PARTS);
+        let chosen = crate::parts::plan(total, &rooms, parts);
+        let mut quote = quotes[chosen[0].0].1.clone();
+        for (k, amount) in &chosen[1..] {
+            let (i, beside) = &quotes[*k];
+            quote.parts.push(PayoutPart {
+                from: sources[*i].url.clone(),
+                amount: *amount,
+                expiry: beside.expiry,
+            });
+            quote.lock_fee = quote.lock_fee.saturating_add(beside.lock_fee);
+        }
+        if quote.costs() > max_fee {
+            return Err(Error::FeeRose {
+                who: provider.clone(),
+                agreed: max_fee,
+                asked: quote.costs(),
+                reason: format!(
+                    "provider {provider} and the hubs ask {} to pay out {amount} sat, more than {max_fee}",
+                    quote.costs()
+                ),
+            });
+        }
+        Ok(quote)
     }
 
     /// The most the provider saying `info` of itself pays out to `to`
@@ -515,10 +611,51 @@ impl<T: Transport> Wallet<T> {
             protected: None,
         };
         // Asked again, within the quote's bounds.
-        let quote = terms.quote(info, quote.preimage.clone())?;
+        let parts = quote.parts.clone();
+        let mut quote = terms.quote(info, quote.preimage.clone())?;
         let locks = from_info.locks.as_ref().ok_or_else(|| {
             Error::Invalid(format!("hub {from} follows no chain: it takes no locks"))
         })?;
+        // The locks beside the first, each at a hub of its own, asked again
+        // as the first: the first pays the rest of the coin and the fee.
+        let mut sources = Vec::new();
+        let mut beside = Msat::ZERO;
+        for part in &parts {
+            let (hub, info) = self.refresh_info(&part.from).await?;
+            let at = Terms {
+                provider,
+                from: (&part.from, &info),
+                script: &script,
+                address: &address,
+                amount: quote.amount,
+                max_fee: quote.max_fee,
+                rate: quote.rate,
+                expiry: Some(part.expiry),
+                protected: None,
+            };
+            at.quote(quote.info.clone(), quote.preimage.clone())?;
+            if hub == from_hub || sources.iter().any(|(_, h, _, _, _)| *h == hub) {
+                return Err(Error::Invalid(
+                    "each lock of a payout is at a hub of its own".into(),
+                ));
+            }
+            beside = beside.saturating_add(part.amount);
+            sources.push((part.from.clone(), hub, info, part.amount, part.expiry));
+        }
+        let first = quote.locks().checked_sub(beside).ok_or_else(|| {
+            Error::Invalid("the locks beside the first pay more than the payout".into())
+        })?;
+        sources.insert(
+            0,
+            (
+                from.clone(),
+                from_hub,
+                from_info.clone(),
+                first,
+                quote.expiry,
+            ),
+        );
+        quote.parts = parts;
         let amount = quote.amount;
         let claim_key = random_key().secret_bytes();
         let insert = |tx: &rusqlite::Transaction<'_>| -> Result<(), Error> {
@@ -543,26 +680,31 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         };
-        let total = quote.locks();
-        let at = (from.as_str(), from_hub, &from_info);
-        // Its lock prepared first, then the payout, its lock and its notes
-        // taken at once: no follower ever sees the payout without its lock.
-        let admitted = match self
-            .prepare_lock(
-                at,
-                &quote.info.address,
-                total,
-                hash,
-                Some(quote.expiry),
-                Pays::Nothing,
-                Some(quote.max_fee.saturating_sub(quote.signed_costs(Msat::ZERO))),
-            )
-            .await
-        {
-            // Its fee as the hub's lock signs it, not as estimated.
-            Ok(prepared) if quote.signed_costs(prepared.fee) > quote.max_fee => {
-                let asked = quote.signed_costs(prepared.fee);
-                Err(Error::FeeRose {
+        // Each lock prepared first, then the payout, its locks and their
+        // notes taken at once: no follower ever sees the payout without its
+        // locks, nor a lock sent that is not recorded.
+        let admitted = async {
+            let mut prepared = Vec::new();
+            for (url, hub, info, pay, expiry) in &sources {
+                let most = Some(quote.max_fee.saturating_sub(quote.signed_costs(Msat::ZERO)));
+                let lock = self
+                    .prepare_lock(
+                        (url.as_str(), *hub, info),
+                        &quote.info.address,
+                        *pay,
+                        hash,
+                        Some(*expiry),
+                        Pays::Nothing,
+                        most,
+                    )
+                    .await?;
+                prepared.push(lock);
+            }
+            // Their fees as the hubs' locks sign them, not as estimated.
+            let signed = prepared.iter().fold(Msat::ZERO, |sum, p| sum.saturating_add(p.fee));
+            let asked = quote.signed_costs(signed);
+            if asked > quote.max_fee {
+                return Err(Error::FeeRose {
                     who: provider.clone(),
                     agreed: quote.max_fee,
                     asked,
@@ -570,17 +712,19 @@ impl<T: Transport> Wallet<T> {
                         "provider {provider} and hub {from} ask {asked} to pay out {amount} sat, more than {}",
                         quote.max_fee
                     ),
-                })
+                });
             }
-            Ok(prepared) => self
-                .store
-                .write(|tx| {
-                    insert(tx)?;
-                    prepared.record(tx)
-                })
-                .map(|()| prepared),
-            Err(e) => Err(e),
-        };
+            self.store.write(|tx| {
+                insert(tx)?;
+                for lock in &prepared {
+                    lock.record(tx)?;
+                }
+                let beside: Vec<_> = prepared.iter().skip(1).map(|lock| (lock.id, None)).collect();
+                crate::parts::record(tx, &prepared[0].id, &beside)
+            })?;
+            Ok::<_, Error>(prepared)
+        }
+        .await;
         let prepared = match admitted {
             Ok(prepared) => prepared,
             // A line of the history all the same, failed, nothing locked.
@@ -594,10 +738,18 @@ impl<T: Transport> Wallet<T> {
             hash = %hex::encode(hash), %provider, %from, %address, %amount,
             budget = quote.budget, fee = %quote.fee, "paying out"
         );
-        match self.send_lock(from, &prepared).await {
+        // The locks beside the first first: a refusal of one is found when
+        // the payout is followed, which releases the others.
+        for (lock, (url, ..)) in prepared.iter().zip(&sources).skip(1) {
+            if let Err(e) = self.send_lock(url, lock).await {
+                tracing::debug!(hash = %hex::encode(hash), %url, error = %e, "a part's lock waits");
+            }
+        }
+        match self.send_lock(from, &prepared[0]).await {
             Ok(_) | Err(Error::Pending { .. }) => {}
             Err(e) => {
                 self.fail_payout(&hash, &format!("its lock was not made: {e}"))?;
+                self.release_declined_payout(&hash).await;
                 return Err(e);
             }
         }
@@ -716,7 +868,10 @@ impl<T: Transport> Wallet<T> {
     fn done_payouts_unsettled_locks(&self) -> Result<Vec<[u8; 32]>, Error> {
         self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT l.id FROM payouts p JOIN locks l ON l.hash = p.hash AND l.hub = p.from_hub
+                "SELECT l.id FROM payouts p
+                 JOIN locks f ON f.hash = p.hash AND f.hub = p.from_hub
+                 JOIN locks l ON l.id = f.id
+                    OR l.id IN (SELECT lock FROM lock_parts WHERE first = f.id)
                  WHERE p.done_at IS NOT NULL AND p.failed IS NULL AND l.abandoned IS NULL
                    AND l.id NOT IN (SELECT id FROM lock_settlements)
                  ORDER BY l.created_at, l.rowid",
@@ -889,7 +1044,9 @@ impl<T: Transport> Wallet<T> {
                  JOIN locks l ON l.hash = p.hash AND l.hub = p.from_hub
                  WHERE p.hash = ?1 AND p.done_at IS NULL
                    AND (p.failed LIKE 'the provider declined%'
-                        OR p.failed LIKE 'the provider gave the payout up%')
+                        OR p.failed LIKE 'the provider gave the payout up%'
+                        OR (p.failed IS NOT NULL
+                            AND EXISTS (SELECT 1 FROM lock_parts q WHERE q.first = l.id)))
                  ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1",
                 [hash],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -897,7 +1054,7 @@ impl<T: Transport> Wallet<T> {
             .optional()?)
         });
         if let Ok(Some((provider, lock))) = asked {
-            self.release_early(&ProposalId::from_bytes(lock), &provider)
+            self.release_parts(&ProposalId::from_bytes(lock), &provider)
                 .await;
         }
     }
@@ -962,11 +1119,31 @@ impl<T: Transport> Wallet<T> {
             }
             _ => {}
         }
+        // The provider is asked only once every lock is certified.
+        match self.advance_parts(&id).await {
+            Ok(()) => {}
+            Err(Error::Refused { problem, .. }) => {
+                self.fail_payout(hash, &format!("a part's hub refused its lock: {problem}"))?;
+                return Ok(None);
+            }
+            Err(Error::Abandoned { reason, .. }) => {
+                self.fail_payout(hash, &format!("a part's lock failed: {reason}"))?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        }
+        let mut soonest = ours.expiry;
+        for beside in self.lock_parts(&id)? {
+            soonest = soonest.min(self.lock_record(&beside.id)?.expiry);
+        }
         let provider = &record.provider;
         // Its identity, as kept: its height is asked once a coin is named.
         let (_, from_info) = self.hub(&record.from.1)?;
         let claim = x_only(&record.claim_key()?).serialize();
         let mut request = swaps::ChainRequest::new(&from_info.address, &id, claim, record.value());
+        for part in self.part_requests(&id)? {
+            request = request.with_part(part);
+        }
         if let Some((address, rho, _)) = &record.silent {
             let blinded = silent_claim::blind(&address.scan, rho).map_err(invalid)?;
             request = request.with_scan(blinded.serialize());
@@ -1043,10 +1220,10 @@ impl<T: Transport> Wallet<T> {
         };
         // A time, not a height, under OP_CHECKLOCKTIMEVERIFY: refundable at
         // once.
-        if answer.timeout >= LOCK_TIME_THRESHOLD || answer.timeout > ours.expiry {
+        if answer.timeout >= LOCK_TIME_THRESHOLD || answer.timeout > soonest {
             let reason = format!(
                 "the provider's coin times out at {}, not a block before its lock expires at {}",
-                answer.timeout, ours.expiry
+                answer.timeout, soonest
             );
             self.fail_payout(hash, &reason)?;
             return Ok(None);
@@ -1666,6 +1843,7 @@ impl Terms<'_> {
             budget,
             fee,
             lock_fee,
+            parts: Vec::new(),
             preimage,
         };
         if quote.costs() > self.max_fee {

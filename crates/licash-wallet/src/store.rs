@@ -33,7 +33,9 @@ pub(crate) use licash_store::now;
 /// of a point lock the wallet made: a column of `locks`, null for every
 /// lock before, which names a hash, and the tweak of a swap of point
 /// locks: a column of `swaps`, null for every swap before, which is of
-/// hashes.
+/// hashes. And the locks beside the first of a payment paid from several
+/// hubs (`crate::parts`): a table, empty for every wallet before, whose
+/// payments each had one lock.
 pub(crate) const COMPONENT: &str = "wallet";
 pub(crate) const VERSION: i64 = 11;
 
@@ -125,6 +127,20 @@ macro_rules! point_locks_ddl {
         "
 ALTER TABLE locks ADD COLUMN point BLOB CHECK (point IS NULL OR length(point) = 33);
 ALTER TABLE swaps ADD COLUMN tweak BLOB CHECK (tweak IS NULL OR length(tweak) = 32);
+-- The locks beside the first of a swap, a payout or an invoice paid by
+-- several, each at a hub of its own: `first` is the lock whose id names the
+-- payment to its provider, `lock` one beside it, by `idx` from 1. Recorded
+-- in the transaction that records the payment and its locks. Of a swap of
+-- point locks, `tweak` is the scalar its point exceeds the first's by.
+-- A lock has a row only if it was made beside another: none proves
+-- nothing else.
+CREATE TABLE lock_parts (
+    first BLOB NOT NULL REFERENCES locks (id),
+    idx INTEGER NOT NULL CHECK (idx >= 1),
+    lock BLOB NOT NULL UNIQUE REFERENCES locks (id),
+    tweak BLOB CHECK (tweak IS NULL OR length(tweak) = 32),
+    PRIMARY KEY (first, idx)
+) STRICT;
 "
     };
 }

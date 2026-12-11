@@ -56,6 +56,7 @@ mod lightning;
 mod lnurl;
 mod locks;
 mod market;
+mod parts;
 mod payment_note;
 mod payouts;
 mod receive_owners;
@@ -131,8 +132,8 @@ pub use locks::{Incoming, Lock, LockState, Via, CLAIM_MARGIN, PROTECTED_MARGIN};
 pub use market::{ProviderKind, ProviderOffer, FAILURE_COST_PPM, STRANGER_MOST};
 pub use payment_note::{note_text, PaymentNote, MAX_NOTE};
 pub use payouts::{
-    checked_block, first_spend, payout_depth, Payout, PayoutProgress, PayoutQuote, PayoutState,
-    CLAIM_ROOM, PAYOUT_WINDOW,
+    checked_block, first_spend, payout_depth, Payout, PayoutPart, PayoutProgress, PayoutQuote,
+    PayoutState, CLAIM_ROOM, PAYOUT_WINDOW,
 };
 pub use selection::MAX_INPUTS;
 pub use silent::{

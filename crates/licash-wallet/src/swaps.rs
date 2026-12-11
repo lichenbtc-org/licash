@@ -217,6 +217,17 @@ impl Secret {
     }
 }
 
+/// The point `t + e` of a lock beside the first of a swap of point locks,
+/// `t` the scalar of the first's point, and the scalar `e` drawn for it.
+fn beside_point(t: &[u8; 32]) -> Result<(Point, [u8; 32]), Error> {
+    let e = random_scalar();
+    let t = ScalarBytes(*t)
+        .to_scalar()
+        .map_err(|_| Error::Invalid("a swap's recorded scalar is not a scalar".into()))?;
+    let point = Point::from_projective(&generator_mul(&(t + e)));
+    Ok((point, ScalarBytes::from_scalar(&e).0))
+}
+
 /// What claims the provider's lock of a swap recorded so: the preimage, or
 /// `t + d` of a swap of point locks, and the point that lock is under.
 fn claimed_with(record: &Record) -> Result<([u8; 32], Option<Point>), Error> {
@@ -278,44 +289,93 @@ impl<T: Transport> Wallet<T> {
         costs: Option<Msat>,
     ) -> Result<Swap, Error> {
         // Boxed: a swap's future is deep, and nested in its callers'.
-        Box::pin(self.swapping(provider, from, to, amount, limits, costs)).await
+        Box::pin(self.swapping(provider, Some(from), to, amount, limits, costs)).await
     }
 
+    /// [`Wallet::swap`] from the hubs the wallet holds notes at, other than
+    /// `to`, as many as it takes: from one hub if one covers the amount and
+    /// the provider's fee, else, if the provider names
+    /// [`swaps::FEATURE_PARTS`], from the fewest that do together, those
+    /// holding most first, each within what the provider takes in
+    /// ([`licash_api::swaps::Hub::takes`]), one lock at each
+    /// (`crate::parts`). The provider claims every lock or none. From a
+    /// provider that names no parts, and from hubs that together cannot pay
+    /// it, the swap is of the hub holding most, and fails as a swap from it.
+    pub async fn swap_from_any(
+        &self,
+        provider: &str,
+        to: &str,
+        amount: Msat,
+        limits: SwapLimits,
+    ) -> Result<Swap, Error> {
+        Box::pin(self.swapping(provider, None, to, amount, limits, None)).await
+    }
+
+    /// Swap from the hub at `from`, or, if none, from any ([`Wallet::swap_from_any`]).
     async fn swapping(
         &self,
         provider: &str,
-        from: &str,
+        from: Option<&str>,
         to: &str,
         amount: Msat,
         limits: SwapLimits,
         costs: Option<Msat>,
     ) -> Result<Swap, Error> {
         let provider = hub_url(provider)?;
-        let (from, to) = (hub_url(from)?, hub_url(to)?);
+        let from = from.map(hub_url).transpose()?;
+        let to = hub_url(to)?;
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to swap".into()));
         }
-        let (from_hub, to_hub) = (self.hub(&from)?.0, self.hub(&to)?.0);
-        if from_hub == to_hub {
-            return Err(Error::Invalid("a swap is between two hubs".into()));
+        let to_hub = self.hub(&to)?.0;
+        if let Some(from) = &from {
+            if self.hub(from)?.0 == to_hub {
+                return Err(Error::Invalid("a swap is between two hubs".into()));
+            }
         }
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the first's failure first.
-        let hubs = both(self.refresh_info(&from), self.refresh_info(&to));
+        let first = async {
+            match &from {
+                Some(from) => Some(self.refresh_info(from).await),
+                None => None,
+            }
+        };
+        let hubs = both(first, self.refresh_info(&to));
         let ((from_said, to_said), offer) = both(hubs, self.fresh_terms(&provider)).await;
-        let ((_, from_info), (_, to_info)) = (from_said?, to_said?);
+        let from_said = from_said.transpose()?;
+        let (_, to_info) = to_said?;
         let offer: swaps::Info = offer?;
-        let points = self.swaps_points(&offer, &from_info, &to_info);
-        let Terms { fee, expiry, .. } = terms(
-            &provider,
-            &offer,
-            (&from, &from_info),
-            (&to, &to_info),
-            amount,
-            limits,
-            points,
-        )?;
-        // Recorded with the swap, with its lock, before the lock is sent.
+        // The hubs the locks are made at, with their amounts: the fee on
+        // the swap's amount, and the amount, are paid by all together.
+        let total = amount.saturating_add(offer.fee.due(amount));
+        let sources: Vec<(String, i64, Info, Msat)> = match from.zip(from_said) {
+            Some((from, (hub, info))) => vec![(from, hub, info, total)],
+            None => (self.plan_sources(&offer, to_hub, total).await?)
+                .into_iter()
+                .map(|s| (s.url, s.hub, s.info, s.room))
+                .collect(),
+        };
+        let points =
+            (sources.iter()).all(|(_, _, info, _)| self.swaps_points(&offer, info, &to_info));
+        let mut expiries = Vec::new();
+        let mut fee = Msat::ZERO;
+        for (url, _, info, _) in &sources {
+            let at = terms(
+                &provider,
+                &offer,
+                (url, info),
+                (&to, &to_info),
+                amount,
+                limits,
+                points,
+            )?;
+            fee = at.fee;
+            expiries.push(at.expiry);
+        }
+        let from = sources[0].0.clone();
+        let from_hub = sources[0].1;
+        // Recorded with the swap, with its locks, before any lock is sent.
         let Secret {
             id: hash,
             preimage,
@@ -348,43 +408,62 @@ impl<T: Transport> Wallet<T> {
             self.address_for_request(tx, &hash)?;
             Ok(())
         };
-        let total = amount.saturating_add(fee);
-        let at = (from.as_str(), from_hub, &from_info);
-        // Its lock prepared first, then the swap, its lock and its notes
-        // taken at once: no follower ever sees the swap without its lock.
-        let admitted = match self
-            .prepare_lock(
-                at,
-                &offer.address,
-                total,
-                condition,
-                Some(expiry),
-                Pays::Nothing,
-                costs.map(|most| most.saturating_sub(fee)),
-            )
-            .await
-        {
-            // Its fee as the hub's lock signs it, not as quoted.
-            Ok(prepared) if costs.is_some_and(|most| fee.saturating_add(prepared.fee) > most) => {
-                let (agreed, asked) = (costs.unwrap_or_default(), fee.saturating_add(prepared.fee));
-                Err(Error::FeeRose {
+        // Each lock prepared first, then the swap, its locks and their
+        // notes taken at once: no follower ever sees the swap without its
+        // locks, nor a lock sent that is not recorded.
+        let admitted = async {
+            let mut prepared = Vec::new();
+            let mut tweaks = Vec::new();
+            for (i, (url, hub, info, pay)) in sources.iter().enumerate() {
+                let (condition, tweak) = match (i, condition) {
+                    (0, condition) => (condition, None),
+                    (_, Condition::Hash(hash)) => (Condition::Hash(hash), None),
+                    (_, Condition::Point(_)) => {
+                        let (point, e) = beside_point(&preimage)?;
+                        (Condition::Point(point), Some(e))
+                    }
+                };
+                let at = (url.as_str(), *hub, info);
+                let most = costs.map(|most| most.saturating_sub(fee));
+                let lock = self
+                    .prepare_lock(
+                        at,
+                        &offer.address,
+                        *pay,
+                        condition,
+                        Some(expiries[i]),
+                        Pays::Nothing,
+                        most,
+                    )
+                    .await?;
+                tweaks.push(tweak);
+                prepared.push(lock);
+            }
+            // Their fees as the hubs' locks sign them, not as quoted.
+            let signed = prepared.iter().fold(fee, |sum, p| sum.saturating_add(p.fee));
+            if let Some(agreed) = costs.filter(|most| signed > *most) {
+                return Err(Error::FeeRose {
                     who: provider.clone(),
                     agreed,
-                    asked,
+                    asked: signed,
                     reason: format!(
-                        "provider {provider} and hub {from} ask {asked} sat to swap {amount}, more than {agreed}"
+                        "provider {provider} and hub {from} ask {signed} sat to swap {amount}, more than {agreed}"
                     ),
-                })
+                });
             }
-            Ok(prepared) => self
-                .store
-                .write(|tx| {
-                    insert(tx)?;
-                    prepared.record(tx)
-                })
-                .map(|()| prepared),
-            Err(e) => Err(e),
-        };
+            self.store.write(|tx| {
+                insert(tx)?;
+                for lock in &prepared {
+                    lock.record(tx)?;
+                }
+                let beside: Vec<_> = (prepared.iter().zip(&tweaks).skip(1))
+                    .map(|(lock, tweak)| (lock.id, *tweak))
+                    .collect();
+                crate::parts::record(tx, &prepared[0].id, &beside)
+            })?;
+            Ok(prepared)
+        }
+        .await;
         let prepared = match admitted {
             Ok(prepared) => prepared,
             Err(e) => {
@@ -393,11 +472,19 @@ impl<T: Transport> Wallet<T> {
                 return Err(e);
             }
         };
-        tracing::info!(hash = %hex::encode(hash), %provider, %from, %to, %amount, %fee, "swapping");
-        match self.send_lock(&from, &prepared).await {
+        tracing::info!(hash = %hex::encode(hash), %provider, %from, %to, %amount, %fee, locks = prepared.len(), "swapping");
+        // The locks beside the first first: a refusal of one is found when
+        // the swap is followed, which releases the others.
+        for (lock, (url, ..)) in prepared.iter().zip(&sources).skip(1) {
+            if let Err(e) = self.send_lock(url, lock).await {
+                tracing::debug!(hash = %hex::encode(hash), %url, error = %e, "a part's lock waits");
+            }
+        }
+        match self.send_lock(&from, &prepared[0]).await {
             Ok(_) | Err(Error::Pending { .. }) => {}
             Err(e) => {
                 self.fail_swap(&hash, &format!("its lock was not made: {e}"))?;
+                self.release_declined_swap(&hash).await;
                 return Err(e);
             }
         }
@@ -428,7 +515,10 @@ impl<T: Transport> Wallet<T> {
 
     /// Once the provider declined the swap of `hash` or gave it up, have its
     /// lock, if still waiting, refunded at once ([`Wallet::release_early`]),
-    /// each time the swap is advanced until it is.
+    /// each time the swap is advanced until it is. Of a swap paid by several
+    /// locks (`crate::parts`), any failure has every lock released: a
+    /// provider that locked its own leg refuses, and each waits for its
+    /// expiry.
     async fn release_declined_swap(&self, hash: &[u8; 32]) {
         let asked: Result<Option<(String, [u8; 32])>, Error> = self.store.read(|c| {
             Ok(c.query_row(
@@ -436,7 +526,9 @@ impl<T: Transport> Wallet<T> {
                  JOIN locks l ON l.hash = s.hash AND l.hub = s.from_hub
                  WHERE s.hash = ?1 AND s.done_at IS NULL
                    AND (s.failed LIKE 'the provider declined%'
-                        OR s.failed LIKE 'the provider gave the swap up%')
+                        OR s.failed LIKE 'the provider gave the swap up%'
+                        OR (s.failed IS NOT NULL
+                            AND EXISTS (SELECT 1 FROM lock_parts p WHERE p.first = l.id)))
                  ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1",
                 [hash],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -444,7 +536,7 @@ impl<T: Transport> Wallet<T> {
             .optional()?)
         });
         if let Ok(Some((provider, lock))) = asked {
-            self.release_early(&ProposalId::from_bytes(lock), &provider)
+            self.release_parts(&ProposalId::from_bytes(lock), &provider)
                 .await;
         }
     }
@@ -492,6 +584,18 @@ impl<T: Transport> Wallet<T> {
                 if ours.state == LockState::Refunded {
                     return self
                         .fail_swap(hash, "the provider never locked: its lock was refunded");
+                }
+                // The provider is asked only once every lock is certified.
+                match self.advance_parts(&id).await {
+                    Ok(()) => {}
+                    Err(Error::Refused { problem, .. }) => {
+                        return self
+                            .fail_swap(hash, &format!("a part's hub refused its lock: {problem}"));
+                    }
+                    Err(Error::Abandoned { reason, .. }) => {
+                        return self.fail_swap(hash, &format!("a part's lock failed: {reason}"));
+                    }
+                    Err(e) => return Err(e),
                 }
                 match self.ask_swap(hash, &record, &id).await? {
                     Some(theirs) => theirs,
@@ -551,6 +655,9 @@ impl<T: Transport> Wallet<T> {
         );
         if let Some(tweak) = record.tweak {
             request = request.tweaked(&ScalarBytes(tweak));
+        }
+        for part in self.part_requests(id)? {
+            request = request.with_part(part);
         }
         let swap: swaps::Swap = match self.post(provider, swaps::SWAPS, &request).await {
             Ok(swap) => swap,

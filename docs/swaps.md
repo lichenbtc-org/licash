@@ -171,6 +171,27 @@ leaves every part to expire back to its client. The table `provider_parts` of th
 parts of invoices and payouts too: nothing is added to a file of version 3
 beyond it.
 
+The wallet pays from several hubs only when no single hub it holds notes at
+covers the amount and the provider's fee, and only a provider naming `parts`
+(`Wallet::swap_from_any`, `Wallet::pay_invoice_via_any` and
+`Wallet::payout_quote_from_any` then `Wallet::payout`). It lists the hubs
+the provider swaps from (and, for a swap, not the hub swapped to), each with
+the notes it holds there less the hub's lock fee, within what the provider
+takes in there (`takes_msat`), and locks at the fewest hubs that pay the
+total together, those holding most first, each as much as it can until the
+last takes the rest; one hub that covers pays alone, as before, and without
+`parts` or the means the hub holding most is asked alone and fails as a
+payment from it does (insufficient funds). The wallet records the payment, its
+first lock and every other lock (`lock_parts`, of the wallet's file of
+version 11, which adds the table empty: a payment of one lock has no row)
+in one transaction before any is sent, sends the locks beside the first
+first, and asks the provider once, naming every lock, only when each is
+certified. A lock not sent when the wallet stops is sent when it resumes,
+and the provider is asked only then. A lock refused by its hub or given up
+fails the payment, and the wallet has every other lock released at once
+(`release`, with the hub's refund of it), those it could not release waiting
+for their expiry. So does the provider's declining or giving up the payment.
+
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
 out on Bitcoin: a client locks the coin's value and the fees to it at a hub,

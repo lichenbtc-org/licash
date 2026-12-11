@@ -662,6 +662,146 @@ impl<T: Transport> Wallet<T> {
         }
     }
 
+    /// [`Wallet::pay_invoice_via`] from the hubs the wallet holds notes at,
+    /// as many as it takes: from one hub if one covers the invoice and the
+    /// provider's fee, else, if the provider names
+    /// [`swaps::FEATURE_PARTS`], from the fewest that do together, one lock
+    /// at each, all under the invoice's hash (`crate::parts`): the provider
+    /// pays once and claims every lock or none. The first lock's: where
+    /// that stands; a provider naming no parts, and hubs that together
+    /// cannot pay, leave it as a payment from the hub holding most.
+    pub async fn pay_invoice_via_any(
+        &self,
+        provider: &str,
+        request: &str,
+        max_fee: Msat,
+    ) -> Result<Lock, Error> {
+        Box::pin(self.paying_via_any(provider, request, max_fee)).await
+    }
+
+    async fn paying_via_any(
+        &self,
+        provider: &str,
+        request: &str,
+        max_fee: Msat,
+    ) -> Result<Lock, Error> {
+        let provider = hub_url(provider)?;
+        let invoice = decode(request)?;
+        let msat = self.payable(&invoice)?;
+        let hash: [u8; 32] = *invoice.payment_hash().as_ref();
+        // Asked before: followed at the hub of its first lock, as it was.
+        if let Some(url) = self.routed_hub(&hash, &provider)? {
+            let first = (None, None);
+            return self
+                .paying_via(&provider, &url, request, max_fee, first, false)
+                .await;
+        }
+        let offer = self.fresh_terms(&provider).await?;
+        let Some(terms) = offer.lightning.as_ref() else {
+            return Err(Error::Invalid(format!(
+                "provider {provider} pays no Lightning invoices"
+            )));
+        };
+        let paid = Msat::from_msat(msat);
+        let asks = match paid_in_notes(terms, &invoice) {
+            Some(notes) => notes.pays(paid),
+            None => terms.pays(paid),
+        };
+        let sources = self.plan_sources(&offer, -1, asks).await?;
+        if let [only] = sources.as_slice() {
+            let first = (None, None);
+            return Box::pin(self.paying_via(&provider, &only.url, request, max_fee, first, false))
+                .await;
+        }
+        if let Some(lock) = self.live_lock(&hash, |l| l.invoice.is_some())? {
+            return Err(Error::Invalid(format!(
+                "the invoice is being paid through hub {}, by lock {}",
+                lock.hub, lock.id
+            )));
+        }
+        let request = invoice.to_string();
+        let mut expiries = Vec::new();
+        let mut fee = Msat::ZERO;
+        for source in &sources {
+            let at = (source.url.as_str(), &source.info);
+            let (_, fee_at, expiry) = via_terms(&provider, &offer, at, &invoice, msat, max_fee)?;
+            fee = fee_at;
+            expiries.push(expiry);
+        }
+        let first = &sources[0];
+        self.quote_provider(&provider, &offer, (&first.info, asks), &invoice, &request)
+            .await?;
+        tracing::info!(%provider, msat, %asks, %fee, locks = sources.len(), "paying an invoice through a provider from several hubs");
+        let mut prepared = Vec::new();
+        for (i, source) in sources.iter().enumerate() {
+            let pays = match i {
+                0 => Pays::Via {
+                    provider: &provider,
+                    invoice: &request,
+                },
+                _ => Pays::Nothing,
+            };
+            let at = (source.url.as_str(), source.hub, &source.info);
+            let lock = self
+                .prepare_lock(
+                    at,
+                    &offer.address,
+                    source.room,
+                    hash,
+                    Some(expiries[i]),
+                    pays,
+                    None,
+                )
+                .await?;
+            prepared.push(lock);
+        }
+        self.store.write(|tx| {
+            for lock in &prepared {
+                lock.record(tx)?;
+            }
+            let beside: Vec<_> = prepared
+                .iter()
+                .skip(1)
+                .map(|lock| (lock.id, None))
+                .collect();
+            crate::parts::record(tx, &prepared[0].id, &beside)
+        })?;
+        // The locks beside the first first: it asks the provider once each
+        // is certified.
+        for (lock, source) in prepared.iter().zip(&sources).skip(1) {
+            if let Err(e) = self.send_lock(&source.url, lock).await {
+                tracing::debug!(url = %source.url, error = %e, "a part's lock waits");
+            }
+        }
+        let lock = self.send_lock(&first.url, &prepared[0]).await?;
+        match lock.state {
+            LockState::Requested => Err(Error::Pending {
+                id: lock.id,
+                reason: "its lock is not certified yet".into(),
+            }),
+            _ => Ok(lock),
+        }
+    }
+
+    /// The URL of the hub of the first lock made to pay the invoice of
+    /// `hash` through the provider at `provider`, unless refunded or given
+    /// up.
+    fn routed_hub(&self, hash: &[u8; 32], provider: &str) -> Result<Option<String>, Error> {
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT r.url FROM lock_routes v
+                 JOIN locks l ON l.id = v.id JOIN reach r ON r.hub = l.hub
+                 LEFT JOIN lock_settlements s ON s.id = l.id
+                 WHERE l.hash = ?1 AND v.provider = ?2 AND l.abandoned IS NULL
+                   AND s.branch IS NOT 'refund'
+                 ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1",
+                params![hash, provider],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
     /// The latest lock at the hub at `url` to `payee` under `hash`, unless
     /// refunded or given up.
     fn lock_via(&self, url: &str, payee: &Address, hash: &[u8; 32]) -> Result<Option<Lock>, Error> {
@@ -747,24 +887,47 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<(), Error> {
         let key = hex::encode(id.as_bytes());
         let (_, info) = self.hub(url)?;
-        let asked = LightningRequest::new(&info.address, id, invoice);
-        let asked = self
-            .post::<LightningSwap>(provider, swaps::LIGHTNING_SWAPS, &asked)
-            .await;
-        let failure = match asked {
-            Ok(LightningSwap {
-                state: swaps::State::Failed,
-                reason,
-                ..
-            }) => reason.unwrap_or_else(|| "the payment failed".into()),
-            Ok(answer) => {
-                tracing::debug!(id = %key, %provider, state = ?answer.state, "the provider pays");
+        let mut asked = LightningRequest::new(&info.address, id, invoice);
+        // Paid by several locks (`crate::parts`): the provider is asked
+        // only once each is certified, and not at all if one failed.
+        let failure = match self.advance_parts(id).await {
+            Ok(()) => None,
+            Err(Error::Refused { problem, .. }) => {
+                Some(format!("a part's hub refused its lock: {problem}"))
+            }
+            Err(Error::Abandoned { reason, .. }) => Some(format!("a part's lock failed: {reason}")),
+            Err(e) => {
+                tracing::debug!(id = %key, %provider, error = %e, "a part's lock waits");
                 return Ok(());
             }
-            Err(Error::Refused { problem, .. }) => format!("the provider declined: {problem}"),
-            Err(e) => {
-                tracing::warn!(id = %key, %provider, error = %e, "cannot ask the provider to pay");
-                return Ok(());
+        };
+        for part in self.part_requests(id)? {
+            asked = asked.with_part(part);
+        }
+        let failure = match failure {
+            Some(failure) => failure,
+            None => {
+                let asked = self
+                    .post::<LightningSwap>(provider, swaps::LIGHTNING_SWAPS, &asked)
+                    .await;
+                match asked {
+                    Ok(LightningSwap {
+                        state: swaps::State::Failed,
+                        reason,
+                        ..
+                    }) => reason.unwrap_or_else(|| "the payment failed".into()),
+                    Ok(answer) => {
+                        tracing::debug!(id = %key, %provider, state = ?answer.state, "the provider pays");
+                        return Ok(());
+                    }
+                    Err(Error::Refused { problem, .. }) => {
+                        format!("the provider declined: {problem}")
+                    }
+                    Err(e) => {
+                        tracing::warn!(id = %key, %provider, error = %e, "cannot ask the provider to pay");
+                        return Ok(());
+                    }
+                }
             }
         };
         tracing::warn!(id = %key, %provider, failure, "invoice not paid");
@@ -773,7 +936,7 @@ impl<T: Transport> Wallet<T> {
                 "UPDATE locks SET failure = ?2 WHERE id = ?1 AND failure IS NULL",
                 params![id.as_bytes(), failure],
             )?;
-            if failed == 1 {
+            if failed == 1 && !failure.starts_with("a part's") {
                 let now = crate::now();
                 market::record(tx, ProviderKind::Invoice, provider, Outcome::Failed, now)?;
             }

@@ -132,6 +132,7 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
              DROP TABLE tx_evidence;
              ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
+             DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 8 WHERE component = 'wallet';",
@@ -194,6 +195,7 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
              DROP TABLE tx_evidence;
              ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
+             DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 9 WHERE component = 'wallet';",
@@ -260,7 +262,8 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
     {
         let db = Connection::open(path(&dir)).unwrap();
         db.execute_batch(
-            "ALTER TABLE locks DROP COLUMN point;
+            "DROP TABLE lock_parts;
+             ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 10 WHERE component = 'wallet';",
         )
@@ -305,6 +308,10 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
         .query_row("SELECT tweak FROM swaps", [], |r| r.get(0))
         .unwrap();
     assert_eq!(tweak, None);
+    let parts: i64 = db
+        .query_row("SELECT COUNT(*) FROM lock_parts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(parts, 0);
 }
 
 /// A wallet file of a later build is refused, and left byte for byte.
