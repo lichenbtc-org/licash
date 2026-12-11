@@ -1976,7 +1976,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             copy.prevouts = prevouts;
             copy.c = c.clone();
             ensure!(matches!(self.sign(&mut copy)?, Next::To(Stage::Published)));
-            published.extend(c);
+            published.extend(copy.c);
             published.extend(copy.p);
         }
         let mut equivocation = equivocation();
