@@ -45,7 +45,8 @@ use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
     Code, Decided, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock,
-    LockState, Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery,
+    LockState, Locked, Offer, Offered, Problem, Refund, RefundReleased, Released, Settle,
+    TweaksQuery,
 };
 use licash_hub::{Error, Hub, Settled};
 use licash_serve::Admission;
@@ -370,6 +371,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .route(licash_api::SETTLE, post(settle))
         .route(licash_api::REFUND, post(refund))
         .route(licash_api::LOCK_DECIDE, post(decide))
+        .route(licash_api::REFUND_RELEASED, post(refund_released))
         .route(HEALTH, get(health))
         .with_state(hub)
         .merge(info_of)
@@ -515,6 +517,8 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
         info.features.push(licash_api::inbox::FEATURE_NOTE.into());
         info.keeping = Some(inbox.terms());
     }
+    info.features
+        .push(licash_api::FEATURE_REFUND_RELEASED.into());
     if services.deposits.is_some() {
         info.features.push(licash_api::FEATURE_COSIGN.into());
     }
@@ -690,6 +694,18 @@ async fn decide(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answer<D
             },
             issuances: Issued::new(&decision.issued).issuances,
         })
+    })
+    .await
+}
+
+async fn refund_released(
+    State(hub): State<Arc<Hub>>,
+    body: Result<Json<RefundReleased>, JsonRejection>,
+) -> Answer<Issued> {
+    let Json(body) = body?;
+    blocking(hub, move |hub| {
+        let (id, releases) = body.decode()?;
+        Ok(Issued::new(&hub.refund_released(&id, &releases)?))
     })
     .await
 }

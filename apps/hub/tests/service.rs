@@ -19,11 +19,13 @@ use licash::{
     claim::Branch,
     crypto::tagged_hash,
     note::{Derivation, IssuerKeys, Keyset, Note},
-    spend::{lock_hash, ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms},
+    spend::{
+        lock_hash, ChainProfile, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
+    },
 };
 use licash_api::{
     Code, Evidenced, Hex, Info, Inquire, Issued, Lock, LockState, Locked, Locks, Offer, Offered,
-    Problem, Refund, Release, Released, Settle, Settled, SpendFee,
+    Problem, Refund, RefundReleased, Release, Released, Settle, Settled, SpendFee,
 };
 use licash_hub::{Hub, Policy};
 use licash_hub_service::notify::Notifier;
@@ -943,6 +945,121 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     assert_eq!(
         *titles.lock().unwrap(),
         ["north: Lock paid", "north: Lock refunded"]
+    );
+}
+
+#[tokio::test]
+async fn a_lock_released_by_its_pay_owner_is_refunded_before_it_expires_through_the_api() {
+    let service = service_with(Policy {
+        lock: SpendFee { base: sats(1) },
+        refund: SpendFee { base: sats(1) },
+        timing: licash_hub::Timing {
+            window: 20,
+            reaction: 2,
+            min_depth: 1,
+            ..licash_hub::Timing::default()
+        },
+        ..Policy::default()
+    });
+    let keyset = &service.keyset;
+    assert!(service
+        .info()
+        .await
+        .features
+        .iter()
+        .any(|f| f == licash_api::FEATURE_REFUND_RELEASED));
+    let mut chain = chain::Chain::new();
+    service.follow(&mut chain, 3);
+    let locks = service.info().await.locks.unwrap();
+    let (alice, bob) = (owner(1), owner(2));
+    let pay = [(bob.address(), 4), (bob.address(), 3)];
+    let refund = [(alice.address(), 7)];
+    let lock = |expiry| {
+        let coin = service.mint(&alice, 8);
+        locking(
+            keyset,
+            &coin,
+            (&pay, 1),
+            (&refund, 1),
+            terms(&locks, expiry, 1),
+        )
+    };
+    let (released, other) = (lock(15), lock(16));
+    for l in [&released, &other] {
+        let _: Locked = service
+            .post(licash_api::LOCK, &Lock::new(&l.signed, &l.witness))
+            .await;
+    }
+    let (id, other_id) = (
+        released.signed.proposal().id(),
+        other.signed.proposal().id(),
+    );
+    let release_of = |l: &Locking| {
+        let proposal = l.signed.proposal();
+        let received: Vec<_> = bob
+            .scan_key()
+            .receive(keyset, proposal)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.branch == Branch::Pay)
+            .collect();
+        licash::release::Release::sign(keyset, proposal, bob.spend_secret(), &received).unwrap()
+    };
+    let (release, elsewhere) = (release_of(&released), release_of(&other));
+
+    let early = json(&Refund::new(&id));
+    assert_eq!(
+        service.problem(licash_api::REFUND, early).await.code,
+        Code::Unexpired
+    );
+    let wrong = json(&RefundReleased::new(&id, &[elsewhere]));
+    assert_eq!(
+        service
+            .problem(licash_api::REFUND_RELEASED, wrong)
+            .await
+            .code,
+        Code::Invalid
+    );
+    let unknown = ProposalId::from_bytes([4; 32]);
+    let none = json(&RefundReleased::new(
+        &unknown,
+        std::slice::from_ref(&release),
+    ));
+    assert_eq!(
+        service
+            .problem(licash_api::REFUND_RELEASED, none)
+            .await
+            .code,
+        Code::UnknownLock
+    );
+
+    let body = RefundReleased::new(&id, &[release]);
+    let refunded: Issued = service.post(licash_api::REFUND_RELEASED, &body).await;
+    opened(keyset, &id, Branch::Refund, &refunded, &released.refund);
+    let again: Issued = service.post(licash_api::REFUND_RELEASED, &body).await;
+    assert_eq!(json(&again), json(&refunded));
+    let state: LockState = service.get(&licash_api::lock_state(&id)).await.unwrap();
+    assert_eq!(
+        (state.settled, state.preimage),
+        (Some(Settled::Refund), None)
+    );
+    let settle = json(&Settle::new(&id, &SECRET));
+    assert_eq!(
+        service.problem(licash_api::SETTLE, settle).await.code,
+        Code::Settled
+    );
+
+    // A lock paid is not refunded on a release.
+    let _: Issued = service
+        .post(licash_api::SETTLE, &Settle::new(&other_id, &SECRET))
+        .await;
+    let late = json(&RefundReleased::new(&other_id, &[release_of(&other)]));
+    assert_eq!(
+        service
+            .problem(licash_api::REFUND_RELEASED, late)
+            .await
+            .code,
+        Code::Settled
     );
 }
 

@@ -15,12 +15,14 @@
 //! | `POST /v1/settle`  | [`Settle`]  | [`Issued`]   |
 //! | `POST /v1/refund`  | [`Refund`]  | [`Issued`]   |
 //! | `POST /v1/lock/{id}/decide` |    | [`Decided`]  |
+//! | `POST /v1/refund/released` | [`RefundReleased`] | [`Issued`] |
 //! | `POST /v1/ln/pay`  | [`Pay`]     | [`Paying`]   |
 //! | `POST /v1/ln/receive` | [`Receive`] | [`Receiving`] |
 //! | `GET /v1/ln/receive/{hash}` |    | [`ReceiveStatus`] |
 //!
 //! The Lightning paths are served by hubs that advertise
-//! [`Info::lightning`].
+//! [`Info::lightning`], and the early refund of a released lock by those
+//! naming [`FEATURE_REFUND_RELEASED`].
 //!
 //! A note's amount is hidden from the hub (`docs/value-notes.md`): a spend
 //! or a lock goes to the hub as a proposal beside its
@@ -77,6 +79,12 @@ pub const SETTLE: &str = "/v1/settle";
 pub const REFUND: &str = "/v1/refund";
 /// Issue the branch a transaction lock's chain decided ([`Decided`]).
 pub const LOCK_DECIDE: &str = "/v1/lock/{id}/decide";
+/// The refund of a lock before it expires, on the release of its Pay
+/// outputs by their owners ([`RefundReleased`]), as a route: POST.
+pub const REFUND_RELEASED: &str = "/v1/refund/released";
+/// The [`Info::features`] of a hub that answers [`REFUND_RELEASED`]. Older
+/// hubs have no such path: a wallet asks only of a hub naming this.
+pub const FEATURE_REFUND_RELEASED: &str = "refund-released";
 pub const LN_PAY: &str = "/v1/ln/pay";
 pub const LN_RECEIVE: &str = "/v1/ln/receive";
 /// The path of [`ln_receive_state`], as a route.
@@ -950,6 +958,16 @@ pub struct Refund {
 pub struct Decided {
     pub branch: Settled,
     pub issuances: Vec<Hex>,
+}
+
+/// Issue the refund branch of `lock` before it expires: `releases`, each as
+/// [`licash::release::Release::to_bytes`] writes it, give up every one of
+/// its Pay outputs between them, for a hub naming
+/// [`FEATURE_REFUND_RELEASED`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RefundReleased {
+    pub lock: Hex,
+    pub releases: Vec<Hex>,
 }
 
 /// The issuances of a branch, in output order: each a plain
@@ -2205,6 +2223,30 @@ impl Refund {
 
     pub fn decode(&self) -> Result<ProposalId, Problem> {
         Ok(ProposalId::from_bytes(self.lock.array("lock")?))
+    }
+}
+
+impl RefundReleased {
+    pub fn new(lock: &ProposalId, releases: &[licash::release::Release]) -> Self {
+        Self {
+            lock: Hex(lock.as_bytes().to_vec()),
+            releases: releases.iter().map(|r| Hex(r.to_bytes())).collect(),
+        }
+    }
+
+    /// The lock and the releases, structure checked only: that they give up
+    /// its outputs is the hub's to verify.
+    pub fn decode(&self) -> Result<(ProposalId, Vec<licash::release::Release>), Problem> {
+        if self.releases.len() > licash::spend::MAX_OUTPUTS {
+            return Err(Problem::invalid("more releases than a lock has outputs"));
+        }
+        let lock = ProposalId::from_bytes(self.lock.array("lock")?);
+        let releases = self
+            .releases
+            .iter()
+            .map(|r| licash::release::Release::from_bytes(&r.0).map_err(Problem::from))
+            .collect::<Result<_, _>>()?;
+        Ok((lock, releases))
     }
 }
 

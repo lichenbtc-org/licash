@@ -14,8 +14,8 @@ use licash::{
 };
 use licash_api::{
     rate, Code, ContractRange, Contracts, Fee, Fees, Hex, Info, Inquire, Inquired, Issued, Lock,
-    LockState, Locked, Offer, Offered, Payment, Pinned, Problem, Refund, Release, Released, Settle,
-    Settled, SpendFee,
+    LockState, Locked, Offer, Offered, Payment, Pinned, Problem, Refund, RefundReleased, Release,
+    Released, Settle, Settled, SpendFee,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -2460,4 +2460,26 @@ fn a_transaction_lock_adds_only_optional_fields_to_the_lock_bodies() {
         serde_json::json!({"branch": "refund", "issuances": ["01"]})
     );
     assert_eq!(licash_api::LOCK_DECIDE, "/v1/lock/{id}/decide");
+}
+
+#[test]
+fn a_refund_on_releases_names_its_lock_and_reads_each_release_or_refuses() {
+    assert_eq!(licash_api::REFUND_RELEASED, "/v1/refund/released");
+    assert_eq!(licash_api::FEATURE_REFUND_RELEASED, "refund-released");
+    let id = ProposalId::from_bytes([3; 32]);
+    let (read, releases) = json(&RefundReleased::new(&id, &[])).decode().unwrap();
+    assert_eq!((read, releases.len()), (id, 0));
+    let refused = |lock: Vec<u8>, releases: Vec<Vec<u8>>| {
+        RefundReleased {
+            lock: Hex(lock),
+            releases: releases.into_iter().map(Hex).collect(),
+        }
+        .decode()
+        .unwrap_err()
+        .code
+    };
+    assert_eq!(refused(vec![3; 31], vec![]), Code::Invalid);
+    assert_eq!(refused(vec![3; 32], vec![vec![0; 40]]), Code::Invalid);
+    let many = vec![vec![0; 40]; licash::spend::MAX_OUTPUTS + 1];
+    assert_eq!(refused(vec![3; 32], many), Code::Invalid);
 }
