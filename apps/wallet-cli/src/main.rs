@@ -38,6 +38,7 @@ mod qr;
 mod receive;
 mod say;
 mod setup;
+mod upgrade;
 
 /// The exit status of a payment recorded but not finished: retry later.
 const PENDING: u8 = 75;
@@ -101,7 +102,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "Everyday",
         &["balance", "pay", "receive", "history", "resume", "watch"],
     ),
-    ("Setup", &["init", "hub", "discover"]),
+    ("Setup", &["init", "hub", "discover", "upgrade"]),
     (
         "More",
         &[
@@ -394,6 +395,26 @@ enum Command {
         chain: Option<String>,
         #[command(subcommand)]
         command: cold::ColdCommand,
+    },
+    /// Keep the coins of a wallet of a build before value notes, giving up its notes.
+    ///
+    /// A wallet of a build before value notes is refused, and left as it
+    /// is. This lists what it holds: what is kept (its coins on Bitcoin,
+    /// the transactions it made of them, its cold storage and its seed) and
+    /// what is given up (its notes, its contracts, and what is under way:
+    /// payouts, deposits, locks owed). With --give-up-notes the wallet is
+    /// made one of this build, the file as it was and the files beside it
+    /// set aside in a directory next to it, for a build before value notes
+    /// to read. Notes worth less than a sat, and anything not finished, are
+    /// given up: spend or pay out the notes and let the contracts close with
+    /// that build first to keep them. Nothing is reached on the network.
+    Upgrade {
+        /// Give the notes up and keep the coins.
+        #[arg(long)]
+        give_up_notes: bool,
+        /// Confirm giving up notes, contracts or what is under way.
+        #[arg(long, requires = "give_up_notes")]
+        yes: bool,
     },
 }
 
@@ -861,6 +882,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     if matches!(cli.command, Command::CollectBackground) {
         return background::Collection::new(path, &cli).work().await;
     }
+    if let Command::Upgrade { give_up_notes, yes } = cli.command {
+        return upgrade::run(&path, give_up_notes, yes, cli.json);
+    }
     let (transport, tor) = transport_at(&path, cli.tor, cli.proxy.as_deref())?;
     let json = cli.json;
     match cli.command {
@@ -922,7 +946,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     wallet.set_collect_minimum(cli.collect_min);
     contract::agree(&wallet, &path);
     match cli.command {
-        Command::Init { .. } | Command::Discover { .. } | Command::CollectBackground => {
+        Command::Init { .. }
+        | Command::Discover { .. }
+        | Command::CollectBackground
+        | Command::Upgrade { .. } => {
             unreachable!("handled above")
         }
         Command::Pay(args) => {
