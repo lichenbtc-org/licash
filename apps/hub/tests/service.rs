@@ -739,7 +739,7 @@ fn locking(
     coin: &Coin,
     pay: (&[(Address, u64)], u64),
     refund: (&[(Address, u64)], u64),
-    terms: TimedTerms,
+    terms: impl Into<licash::spend::LockTerms>,
 ) -> Locking {
     let e = Ephemeral::random();
     let derive = |outputs: &[(Address, u64)], branch| -> Vec<Derivation> {
@@ -945,6 +945,107 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     assert_eq!(
         *titles.lock().unwrap(),
         ["north: Lock paid", "north: Lock refunded"]
+    );
+}
+
+#[tokio::test]
+async fn a_point_lock_is_admitted_once_its_contracts_read_it_and_paid_by_its_scalar_through_the_api(
+) {
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    let service = service_with(Policy {
+        lock: SpendFee { base: sats(1) },
+        refund: SpendFee { base: sats(1) },
+        timing: licash_hub::Timing {
+            window: 20,
+            reaction: 2,
+            min_depth: 1,
+            ..licash_hub::Timing::default()
+        },
+        ..Policy::default()
+    });
+    let keyset = &service.keyset;
+    let mut chain = chain::Chain::new();
+    service.follow(&mut chain, 3);
+    let locks = service.info().await.locks.unwrap();
+    let scalar = [11; 32];
+    let point = |locks: &Locks| {
+        licash::spend::PointTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            locks.checkpoint().unwrap().commitment(),
+            6,
+            1,
+            Point::from_projective(&generator_mul(&ScalarBytes(scalar).to_nonzero().unwrap())),
+        )
+        .unwrap()
+    };
+    let (alice, bob) = (owner(1), owner(2));
+    let pay = [(bob.address(), 4), (bob.address(), 3)];
+    let refund = [(alice.address(), 7)];
+    let coin = service.mint(&alice, 8);
+    let l = locking(keyset, &coin, (&pay, 1), (&refund, 1), point(&locks));
+    let id = l.signed.proposal().id();
+
+    // No contract is known to read it: it is unavailable and not named.
+    assert!(!service
+        .info()
+        .await
+        .features
+        .contains(&"point-locks".to_owned()));
+    let closed = json(&Lock::new(&l.signed, &l.witness));
+    assert_eq!(
+        service.problem(licash_api::LOCK, closed).await.code,
+        Code::Unavailable
+    );
+    service.hub.read_with(Arc::new(|| {
+        licash_hub::Reads::wide(100_000).with_point_locks()
+    }));
+    assert!(service
+        .info()
+        .await
+        .features
+        .contains(&"point-locks".to_owned()));
+    let locked: Locked = service
+        .post(licash_api::LOCK, &Lock::new(&l.signed, &l.witness))
+        .await;
+    locked.decode(keyset, &l.signed).unwrap();
+
+    let path = licash_api::lock_state(&id);
+    let state: LockState = service.get(&path).await.unwrap();
+    assert_eq!(state.kind, Some(licash_api::LockKind::Point));
+    let view = state
+        .decode(|k| (k == keyset.id()).then_some(keyset))
+        .unwrap();
+    assert_eq!(
+        (view.proposal.id(), view.settled, view.preimage),
+        (id, None, None)
+    );
+    assert!(view.checkpoint.is_some() || state.checkpoint.is_none());
+
+    // A preimage of a hash does not pay it, the scalar of its point does.
+    for wrong in [SECRET, [8; 32], lock_hash(&scalar)] {
+        let body = json(&Settle::new(&id, &wrong));
+        assert_eq!(
+            service.problem(licash_api::SETTLE, body).await.code,
+            Code::Preimage
+        );
+    }
+    let paid: Issued = service
+        .post(licash_api::SETTLE, &Settle::new(&id, &scalar))
+        .await;
+    opened(keyset, &id, Branch::Pay, &paid, &l.pay);
+    let state: LockState = service.get(&path).await.unwrap();
+    assert_eq!(
+        (state.kind, state.settled, state.preimage.map(|p| p.0)),
+        (
+            Some(licash_api::LockKind::Point),
+            Some(Settled::Pay),
+            Some(scalar.to_vec())
+        )
+    );
+    let late = json(&Refund::new(&id));
+    assert_eq!(
+        service.problem(licash_api::REFUND, late).await.code,
+        Code::Settled
     );
 }
 

@@ -852,7 +852,7 @@ fn minted_notes_pay_their_address_once_within_the_bound() {
 
 /// A lock that pays the hub alone is paid by a payment outside the ledger:
 /// its amount is what the hub, and it alone, reads in its outputs.
-fn to_hub(files: &Files, hub: &Hub, terms: TimedTerms) -> Locking {
+fn to_hub(files: &Files, hub: &Hub, terms: impl Into<licash::spend::LockTerms>) -> Locking {
     let payer = owner(1).address();
     let (pay_fee, _) = due(1);
     let (_, refund_fee) = due(1);
@@ -2022,4 +2022,515 @@ fn a_claim_of_a_released_note_meets_the_release_even_after_an_activation() {
     assert_eq!(cited.len(), 1);
     assert!(voids_note(&keyset, bobs.message(), cited[0]).unwrap());
     assert!(!voids_note(&keyset, carols.message(), cited[0]).unwrap());
+}
+
+// Point locks: paid by a scalar of a point, which an activation reveals.
+
+/// The scalar the point locks below are paid by.
+const SCALAR: [u8; 32] = [11; 32];
+
+fn point_of(secret: &[u8; 32]) -> licash::crypto::Point {
+    let t = licash::crypto::ScalarBytes(*secret).to_nonzero().unwrap();
+    licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&t))
+}
+
+fn point_terms(hub: &Hub, expiry: u32, depth: u32) -> licash::spend::PointTerms {
+    point_terms_of(hub, &SCALAR, expiry, depth)
+}
+
+fn point_terms_of(
+    hub: &Hub,
+    scalar: &[u8; 32],
+    expiry: u32,
+    depth: u32,
+) -> licash::spend::PointTerms {
+    licash::spend::PointTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        hub.checkpoint().unwrap().commitment(),
+        expiry,
+        depth,
+        point_of(scalar),
+    )
+    .unwrap()
+}
+
+/// What a hub reads once every contract of it is of graph 21 or later.
+fn points(hub: &Hub) {
+    hub.read_with(std::sync::Arc::new(|| {
+        licash_hub::Reads::wide(100_000).with_point_locks()
+    }));
+}
+
+/// A hub scanned to height 10 that admits point locks.
+fn pointed() -> (Files, Hub, Chain) {
+    let (files, hub, chain) = setup(policy());
+    points(&hub);
+    (files, hub, chain)
+}
+
+fn features(hub: &Hub) -> Vec<String> {
+    hub.advertise().unwrap().features
+}
+
+#[test]
+fn a_point_lock_is_refused_until_every_contract_reads_it_and_retires_nothing() {
+    // No contract is known to read it, nor any that reads transaction
+    // locks: the hub names no such feature and retires nothing.
+    for reads in [None, Some(licash_hub::Reads::wide(100_000))] {
+        let (files, hub, chain) = setup(policy());
+        if let Some(reads) = reads {
+            hub.read_with(std::sync::Arc::new(move || reads));
+        }
+        let l = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+        assert!(!features(&hub).contains(&"point-locks".to_owned()));
+        assert_eq!(
+            refused(hub.lock(&l.signed, &l.witness)),
+            Refusal::PointLockClosed
+        );
+        assert_eq!(
+            hub.spent(&[l.input.note.message().clone()]).unwrap(),
+            [false]
+        );
+        assert!(hub.locked(&l.id()).is_err());
+        assert_eq!(rows(&files.db, "locks"), 0);
+    }
+
+    let (files, hub, chain) = pointed();
+    assert!(features(&hub).contains(&"point-locks".to_owned()));
+    assert!(features(&hub).contains(&"tx-locks".to_owned()));
+    let l = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(
+        hub.spent(&[l.input.note.message().clone()]).unwrap(),
+        [true]
+    );
+    assert_eq!(rows(&files.db, "locks"), 1);
+}
+
+#[test]
+fn a_point_lock_is_certified_once_and_paid_on_its_scalar_alone() {
+    let (files, hub, chain) = pointed();
+    let keyset = issuer(&files).keyset().clone();
+    let point = point_terms(&hub, chain.height() + 5, 1);
+    let l = standard(&files, point.clone());
+    let certificate = hub.lock(&l.signed, &l.witness).unwrap();
+    certificate.verify(&keyset).unwrap();
+    assert_eq!(certificate.metadata().source_id(), l.id());
+    assert_eq!(certificate.metadata().terms().point(), Some(&point));
+    assert!(certificate.to_bytes().starts_with(b"LICASH-SRC\x05"));
+    assert_eq!(
+        hub.lock(&l.signed, &l.witness).unwrap().to_bytes(),
+        certificate.to_bytes()
+    );
+    let lock = hub.locked(&l.id()).unwrap();
+    assert_eq!((lock.settled, lock.preimage, lock.own), (None, None, false));
+    assert_eq!(lock.lock_terms().point(), Some(&point));
+    assert_eq!(lock.checkpoint(), point.checkpoint());
+    assert_eq!(hub.lock_signatures(&l.id()).unwrap().len(), 1);
+
+    // A hash lock of the hub's is paid by a preimage, a point lock by a
+    // scalar, and neither by the other's secret.
+    let hashed = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.lock(&hashed.signed, &hashed.witness).unwrap();
+    assert_eq!(refused(hub.settle(&l.id(), &[8; 32])), Refusal::Preimage);
+    assert_eq!(refused(hub.settle(&l.id(), &[0; 32])), Refusal::Preimage);
+    assert_eq!(
+        refused(hub.settle(&l.id(), &lock_hash(&SCALAR))),
+        Refusal::Preimage
+    );
+    assert_eq!(
+        refused(hub.settle(&hashed.id(), &SCALAR)),
+        Refusal::Preimage
+    );
+    assert_eq!(
+        refused(hub.settle(&l.id(), &SECRET)),
+        Refusal::Preimage,
+        "the preimage of a hash lock's hash"
+    );
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, None);
+
+    let paid = hub.settle(&l.id(), &SCALAR).unwrap();
+    let notes = opened(&keyset, &l.id(), Branch::Pay, &paid, &l.pay);
+    assert_eq!(notes.iter().map(Note::amount).sum::<Msat>(), sats(3));
+    let replayed = hub.settle(&l.id(), &SCALAR).unwrap();
+    assert_eq!(bytes(&replayed), bytes(&paid));
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Settled);
+    let lock = hub.locked(&l.id()).unwrap();
+    assert_eq!(
+        (lock.settled, lock.preimage),
+        (Some(Settled::Pay), Some(SCALAR))
+    );
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!((stats.locks, stats.open_locks), (2, 1));
+    assert_eq!(stats.income, due(2).0);
+    assert_eq!(kinds(&hub), ["started", "locked", "locked", "settled"]);
+}
+
+#[test]
+fn a_point_lock_is_refunded_at_expiry_at_depth_and_not_once_activated() {
+    let (files, hub, mut chain) = pointed();
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 5;
+    let l = standard(&files, point_terms(&hub, expiry, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Unexpired);
+    chain.mine(&hub, 5);
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Unexpired);
+    chain.mine(&hub, 1);
+    let refunded = hub.refund(&l.id()).unwrap();
+    let notes = opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
+    assert_eq!(notes[0].amount(), l.refund[0].amount());
+    assert_eq!(bytes(&hub.refund(&l.id()).unwrap()), bytes(&refunded));
+    assert_eq!(refused(hub.settle(&l.id(), &SCALAR)), Refusal::Settled);
+    assert_eq!(
+        Ledger::open(&files.db).unwrap().stats().unwrap().income,
+        due(1).1
+    );
+
+    // One the scalar of which an activation revealed in time is not refunded.
+    let active = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+    hub.lock(&active.signed, &active.witness).unwrap();
+    chain.activate(&hub, SCALAR);
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    assert_eq!(refused(hub.refund(&active.id())), Refusal::Activated);
+    hub.settle(&active.id(), &SCALAR).unwrap();
+}
+
+#[test]
+fn a_point_lock_is_released_early_as_a_hash_lock_is() {
+    let (files, hub, chain) = pointed();
+    let keyset = issuer(&files).keyset().clone();
+    let l = shared_pay(&files, point_terms(&hub, chain.height() + 20, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Unexpired);
+    let one = [released_by(&keyset, &l, &owner(2))];
+    assert!(invalid(hub.refund_released(&l.id(), &one)));
+    let releases = [
+        released_by(&keyset, &l, &owner(2)),
+        released_by(&keyset, &l, &owner(3)),
+    ];
+    let refunded = hub.refund_released(&l.id(), &releases).unwrap();
+    opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+    assert_eq!(refused(hub.settle(&l.id(), &SCALAR)), Refusal::Settled);
+    let before = seq(&files);
+    assert_eq!(
+        bytes(&hub.refund_released(&l.id(), &releases).unwrap()),
+        bytes(&refunded)
+    );
+    assert_eq!(seq(&files), before);
+    assert_eq!(rows(&files.db, "releases"), 2);
+}
+
+fn shared_pay(files: &Files, terms: impl Into<licash::spend::LockTerms>) -> Locking {
+    let (bob, carol, payer) = (owner(2).address(), owner(3).address(), owner(1).address());
+    let (pay_fee, _) = due(2);
+    let (_, refund_fee) = due(1);
+    let value = sats(3) + pay_fee;
+    locking(
+        files,
+        &[(bob, sats(2)), (carol, sats(1))],
+        pay_fee,
+        &[(payer, value - refund_fee)],
+        refund_fee,
+        terms,
+    )
+}
+
+/// The proposals the notices alerted an activation of, with whether the hub
+/// had refunded them.
+fn activations(hub: &Hub) -> Vec<(String, bool)> {
+    notices(hub)
+        .into_iter()
+        .filter_map(|n| match n {
+            Notice::Activated {
+                proposal, refunded, ..
+            } => Some((proposal, refunded)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_activation_of_a_scalar_is_found_by_its_point_and_by_no_hash() {
+    let (files, hub, mut chain) = pointed();
+    let expiry = chain.height() + 20;
+    let point = standard(&files, point_terms(&hub, expiry, 1));
+    let hashed = standard(&files, terms(&hub, expiry, 1));
+    hub.lock(&point.signed, &point.witness).unwrap();
+    hub.lock(&hashed.signed, &hashed.witness).unwrap();
+    // A hash lock's secret reveals nothing of a point lock, nor does bytes
+    // that are no scalar.
+    chain.activate(&hub, [0xff; 32]);
+    chain.activate(&hub, [0; 32]);
+    chain.activate(&hub, SECRET);
+    assert_eq!(
+        activations(&hub),
+        [(hex::encode(hashed.id().as_bytes()), false)]
+    );
+    assert_eq!(hub.locked(&point.id()).unwrap().preimage, None);
+    // The scalar is the point lock's alone.
+    chain.activate(&hub, SCALAR);
+    assert_eq!(
+        activations(&hub),
+        [
+            (hex::encode(hashed.id().as_bytes()), false),
+            (hex::encode(point.id().as_bytes()), false)
+        ]
+    );
+    assert_eq!(hub.locked(&point.id()).unwrap().preimage, Some(SCALAR));
+    assert_eq!(hub.locked(&hashed.id()).unwrap().preimage, Some(SECRET));
+    // Paid in time even where the lock expired on a chain the hub has not
+    // scanned: the activation is its proof.
+    chain.mine(&hub, 30);
+    assert_eq!(
+        refused(hub.settle(&hashed.id(), &SCALAR)),
+        Refusal::Preimage
+    );
+    hub.settle(&point.id(), &SCALAR).unwrap();
+    hub.settle(&hashed.id(), &SECRET).unwrap();
+}
+
+#[test]
+fn a_point_lock_refunded_and_activated_in_time_after_a_reorganization_is_alerted() {
+    let (files, hub, mut chain) = pointed();
+    let h = chain.height();
+    let l = standard(&files, point_terms(&hub, h + 5, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    hub.refund(&l.id()).unwrap();
+    chain.reorg(&hub, h + 1);
+    chain.activate(&hub, SCALAR);
+    chain.sync(&hub);
+    assert_eq!(activations(&hub), [(hex::encode(l.id().as_bytes()), true)]);
+}
+
+#[test]
+fn a_point_lock_refunded_on_a_release_and_activated_in_time_raises_no_alert() {
+    let (files, hub, mut chain) = pointed();
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 20;
+    let released = standard(&files, point_terms(&hub, expiry, 1));
+    let plain = standard(&files, point_terms(&hub, expiry, 1));
+    hub.lock(&released.signed, &released.witness).unwrap();
+    hub.lock(&plain.signed, &plain.witness).unwrap();
+    hub.refund_released(
+        &released.id(),
+        &[released_by(&keyset, &released, &owner(2))],
+    )
+    .unwrap();
+    chain.activate(&hub, SCALAR);
+    assert_eq!(
+        activations(&hub),
+        [(hex::encode(plain.id().as_bytes()), false)]
+    );
+}
+
+#[test]
+fn an_activation_scanned_before_the_lock_or_before_point_locks_is_its_proof() {
+    let (files, hub, mut chain) = pointed();
+    chain.activate(&hub, SCALAR);
+    chain.mine(&hub, 1);
+    chain.sync(&hub);
+    let l = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+    // Scanned before the lock, the activation is its secret at once.
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(hub.locked(&l.id()).unwrap().preimage, Some(SCALAR));
+    drop(hub);
+
+    // A ledger from before point locks: no activation of it has its point
+    // read, and the first point lock admitted reads them all.
+    let (files, hub, mut chain) = pointed();
+    chain.activate(&hub, SCALAR);
+    chain.activate(&hub, [0xff; 32]);
+    chain.mine(&hub, 1);
+    chain.sync(&hub);
+    drop(hub);
+    sql(&files.db)
+        .execute("UPDATE activations SET point = NULL", [])
+        .unwrap();
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    points(&hub);
+    chain.sync(&hub);
+    let l = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(hub.locked(&l.id()).unwrap().preimage, Some(SCALAR));
+    let unread: i64 = sql(&files.db)
+        .query_row(
+            "SELECT count(*) FROM activations WHERE point IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(unread, 0);
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Activated);
+}
+
+#[test]
+fn a_point_lock_is_never_forwarded() {
+    let (files, hub, chain) = pointed();
+    let l = to_hub(&files, &hub, point_terms(&hub, chain.height() + 8, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert!(notices(&hub).iter().any(|n| matches!(
+        n,
+        Notice::Locked { amount: Some(a), own: false, .. } if *a == sats(3)
+    )));
+    assert!(matches!(
+        refused(hub.forward(&l.id(), &lock_hash(&SCALAR), "lnbc1", "node", Msat::ZERO)),
+        Refusal::Forward(_)
+    ));
+    assert!(matches!(
+        refused(hub.forward_refused(&l.id(), &lock_hash(&SCALAR), "lnbc1", "node", "no")),
+        Refusal::Forward(_)
+    ));
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, None);
+    assert!(hub.forward_of(&l.id()).unwrap().is_none());
+    // Nor is a point's lock one of the hub's own, which take a hash.
+    assert!(hub.own_lock_of(&lock_hash(&SCALAR)).unwrap().is_none());
+}
+
+#[test]
+fn point_locks_settle_and_refund_again_after_a_restart() {
+    let (files, hub, mut chain) = pointed();
+    let expiry = chain.height() + 5;
+    let paid = standard(&files, point_terms(&hub, expiry, 1));
+    let back = standard(&files, point_terms(&hub, expiry, 1));
+    let open = standard(&files, point_terms(&hub, expiry, 1));
+    for l in [&paid, &back, &open] {
+        hub.lock(&l.signed, &l.witness).unwrap();
+    }
+    let issued = hub.settle(&paid.id(), &SCALAR).unwrap();
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    let refunded = hub.refund(&back.id()).unwrap();
+    let certificate = hub.locked(&open.id()).unwrap().certificate;
+    drop(hub);
+
+    // Reopened where no contract is known to read point locks yet: what was
+    // admitted is still served.
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    assert!(!features(&hub).contains(&"point-locks".to_owned()));
+    assert_eq!(
+        bytes(&hub.settle(&paid.id(), &SCALAR).unwrap()),
+        bytes(&issued)
+    );
+    assert_eq!(bytes(&hub.refund(&back.id()).unwrap()), bytes(&refunded));
+    assert_eq!(
+        hub.lock(&open.signed, &open.witness).unwrap().to_bytes(),
+        certificate.to_bytes()
+    );
+    assert_eq!(hub.locked(&paid.id()).unwrap().preimage, Some(SCALAR));
+    assert_eq!(
+        hub.locked(&back.id()).unwrap().settled,
+        Some(Settled::Refund)
+    );
+    assert_eq!(refused(hub.refund(&paid.id())), Refusal::Settled);
+    // A scalar revealed after the restart is read for the lock still open.
+    chain.activate(&hub, SCALAR);
+    assert_eq!(hub.locked(&open.id()).unwrap().preimage, Some(SCALAR));
+}
+
+#[test]
+fn the_hub_cites_the_scalar_of_a_point_lock_against_the_refund_of_a_claim() {
+    use licash::claim::Source;
+    let (files, hub, mut chain) = pointed();
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 5;
+    let l = standard(&files, point_terms(&hub, expiry, 1));
+    let other = standard(&files, point_terms(&hub, expiry, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    hub.lock(&other.signed, &other.witness).unwrap();
+    let source = |l: &Locking| Source::Admitted(hub_certificate(&hub, l));
+    let claim = |l: &Locking, branch: Branch, scalar: [u8; 32]| -> UnsignedClaim {
+        let derivations = match branch {
+            Branch::Pay => &l.pay,
+            Branch::Refund => &l.refund,
+        };
+        let items: Vec<_> = derivations
+            .iter()
+            .enumerate()
+            .map(|(i, d)| Item::Pending {
+                message: d.message().clone(),
+                amount: d.amount(),
+                blinding: d.blinding(),
+                source: l.id(),
+                branch,
+                index: i as u32,
+                preimage: (branch == Branch::Pay).then_some(scalar),
+            })
+            .collect();
+        let mut authorizations: Vec<_> = items.iter().map(|i| i.message().clone()).collect();
+        authorizations.sort();
+        UnsignedClaim::new(
+            Context {
+                base: [3; 32],
+                deposit: [8; 36],
+                cap: 1_000,
+            },
+            &keyset,
+            1,
+            Parts {
+                items,
+                sources: vec![source(l)],
+                activations: vec![],
+                authorizations,
+            },
+            128,
+        )
+        .unwrap()
+    };
+    let cited = |claim: &UnsignedClaim| -> Vec<Evidence> {
+        hub.found(claim)
+            .unwrap()
+            .evidence
+            .into_iter()
+            .filter(|e| matches!(e, Evidence::PayPreimage { .. } | Evidence::Expired { .. }))
+            .collect()
+    };
+    let scalar = |e: &Evidence| match e {
+        Evidence::PayPreimage { source, preimage } => Some((*source, *preimage)),
+        _ => None,
+    };
+
+    // Unsettled and not yet refundable: nothing of its scalar is known, and
+    // its expiry is what the statement checks.
+    let found = cited(&claim(&l, Branch::Pay, SCALAR));
+    assert!(matches!(&found[..], [Evidence::Expired { source }] if *source == l.id()));
+
+    // Paid by the scalar the hub was shown: cited against its Refund.
+    hub.settle(&l.id(), &SCALAR).unwrap();
+    let found = cited(&claim(&l, Branch::Refund, SCALAR));
+    assert_eq!(
+        found.iter().filter_map(scalar).collect::<Vec<_>>(),
+        [(l.id(), SCALAR)]
+    );
+
+    // Activated on Bitcoin and unsettled, the scalar the activation showed.
+    chain.activate(&hub, SCALAR);
+    let found = cited(&claim(&other, Branch::Refund, SCALAR));
+    assert_eq!(
+        found.iter().filter_map(scalar).collect::<Vec<_>>(),
+        [(other.id(), SCALAR)]
+    );
+
+    // Refunded: its expiry voids the Pay a claim names, whatever was seen.
+    let refunded = standard(
+        &files,
+        point_terms_of(&hub, &[12; 32], chain.height() + 5, 1),
+    );
+    hub.lock(&refunded.signed, &refunded.witness).unwrap();
+    chain.mine(&hub, 7);
+    chain.sync(&hub);
+    hub.refund(&refunded.id()).unwrap();
+    let found = cited(&claim(&refunded, Branch::Pay, [12; 32]));
+    assert!(matches!(&found[..], [Evidence::Expired { source }] if *source == refunded.id()));
+}
+
+fn hub_certificate(hub: &Hub, l: &Locking) -> licash::source::Certificate {
+    hub.locked(&l.id()).unwrap().certificate
 }

@@ -24,7 +24,7 @@ use licash::{
 };
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::{Error, Hub};
+use crate::{locks::Timed, Error, Hub};
 
 /// What the ledger holds against a claim ([`Hub::found`]): its evidence, and
 /// why each record of it that the ledger could not read back was left out.
@@ -97,8 +97,10 @@ impl Hub {
                     evidence.extend(self.against_tx(c, &source.id(), terms, &mut unread)?);
                     continue;
                 }
-                let Some(terms) = source.terms() else {
-                    continue;
+                let timed = match (source.terms(), source.point_terms()) {
+                    (Some(terms), _) => Timed::from(terms),
+                    (None, Some(terms)) => Timed::from(terms),
+                    (None, None) => continue,
                 };
                 let id = source.id();
                 let admitted: Option<Option<String>> = c
@@ -116,11 +118,11 @@ impl Hub {
                 // now, its preimage is another lock's of its hash, or came
                 // after its expiry: as refunded.
                 let seen = if !is_admitted
-                    || (settled.is_none() && crate::locks::refundable(c, &id, terms)?)
+                    || (settled.is_none() && crate::locks::refundable(c, &id, timed)?)
                 {
                     None
                 } else {
-                    preimage(c, terms.hash())?
+                    preimage(c, timed)?
                 };
                 evidence.extend(against_timed(id, settled.as_deref(), seen));
             }
@@ -333,17 +335,27 @@ fn spenders(c: &Connection, ys: &[[u8; 64]]) -> Result<BTreeSet<ProposalId>, Err
     Ok(ids)
 }
 
-/// A preimage of `hash` the hub saw: an activation it scanned, or one a
-/// lock or a forward was settled with.
-fn preimage(c: &Connection, hash: &[u8; 32]) -> Result<Option<[u8; 32]>, Error> {
-    Ok(c.query_row(
-        "SELECT secret FROM activations WHERE hash = ?1
-         UNION ALL SELECT preimage FROM locks WHERE hash = ?1 AND preimage IS NOT NULL
-         UNION ALL SELECT preimage FROM forwards WHERE hash = ?1 AND preimage IS NOT NULL
-         LIMIT 1",
-        [hash],
-        |r| r.get(0),
-    )
+/// A secret of `terms` the hub saw: an activation it scanned, or one a
+/// lock or a forward was settled with. The preimage of a hash, or the
+/// scalar of a point (which no forward is settled with).
+fn preimage(c: &Connection, terms: Timed<'_>) -> Result<Option<[u8; 32]>, Error> {
+    Ok(match terms {
+        Timed::Hash(terms) => c.query_row(
+            "SELECT secret FROM activations WHERE hash = ?1
+             UNION ALL SELECT preimage FROM locks WHERE hash = ?1 AND preimage IS NOT NULL
+             UNION ALL SELECT preimage FROM forwards WHERE hash = ?1 AND preimage IS NOT NULL
+             LIMIT 1",
+            [terms.hash()],
+            |r| r.get(0),
+        ),
+        Timed::Point(terms) => c.query_row(
+            "SELECT secret FROM activations WHERE point = ?1
+             UNION ALL SELECT preimage FROM locks WHERE point = ?1 AND preimage IS NOT NULL
+             LIMIT 1",
+            [&terms.point().0[..]],
+            |r| r.get(0),
+        ),
+    }
     .optional()?)
 }
 

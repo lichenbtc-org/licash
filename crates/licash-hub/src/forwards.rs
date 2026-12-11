@@ -122,7 +122,9 @@ impl Hub {
             }
             .into());
         }
-        let terms = lock.terms().clone();
+        let Some(terms) = lock.proposal.lock().and_then(|l| l.terms().hash()) else {
+            return Err(Refusal::Forward("only a hash lock is forwarded").into());
+        };
         if terms.hash() != hash {
             return Err(Refusal::Forward("the payment is not of the lock's hash").into());
         }

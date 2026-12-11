@@ -100,6 +100,7 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
         licash_hub::Reads {
             outputs: read.outputs,
             tx_lock_bytes: read.tx_lock_bytes,
+            point_locks: false,
         }
     }));
     let issuer = hub.clone();
@@ -108,11 +109,10 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
     }));
     let ledger = hub.clone();
     openings.evidence_with(Arc::new(move |claim, published_at| {
-        let timed = claim
-            .parts()
-            .sources
-            .iter()
-            .any(|s| s.terms().is_some() || s.tx_terms().is_some());
+        let timed =
+            claim.parts().sources.iter().any(|s| {
+                s.terms().is_some() || s.tx_terms().is_some() || s.point_terms().is_some()
+            });
         let top = ledger.scanned()?.map(|(top, _)| top);
         scanned_for(timed, top, published_at)?;
         let found = ledger.found(claim)?;
@@ -650,9 +650,12 @@ async fn lock_state(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answ
             Settled::Pay => licash_api::Settled::Pay,
             Settled::Refund => licash_api::Settled::Refund,
         });
-        let checkpoint = hub.checkpoint_named(lock.terms().checkpoint())?;
-        let state = LockState::new(&lock.proposal, &lock.certificate, settled, lock.preimage)
+        let checkpoint = hub.checkpoint_named(lock.checkpoint())?;
+        let mut state = LockState::new(&lock.proposal, &lock.certificate, settled, lock.preimage)
             .with_signatures(&signatures);
+        if lock.lock_terms().point().is_some() {
+            state = state.of_point();
+        }
         Ok(match checkpoint {
             Some(checkpoint) => state.with_checkpoint(&checkpoint),
             None => state,

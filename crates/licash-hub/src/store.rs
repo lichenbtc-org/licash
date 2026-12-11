@@ -34,9 +34,11 @@ pub(crate) use licash_store::now;
 /// of their own. A ledger of 5 or before holds notes of fixed denominations
 /// and their unlinking: it is refused, untouched, and a hub of the build
 /// that wrote it finishes it. 7 adds the early releases of locks: two
-/// tables, empty for every lock settled before.
+/// tables, empty for every lock settled before. 8 adds point locks: a
+/// nullable `point` to `locks` (absent: a hash lock) and to `activations`
+/// (absent: not read yet), which no row written before holds.
 pub(crate) const COMPONENT: &str = "ledger";
-pub(crate) const VERSION: i64 = 7;
+pub(crate) const VERSION: i64 = 8;
 
 /// The tables of the early releases of locks, which the fresh schema and
 /// the step from 6 both make.
@@ -63,12 +65,27 @@ CREATE TABLE released (
     };
 }
 
+/// The step from 7: the columns of point locks, and the indexes that find
+/// a lock or an activation by its point. Nothing is read or rewritten.
+const POINT_LOCKS_DDL: &str = "
+ALTER TABLE locks ADD COLUMN point BLOB CHECK (point IS NULL OR length(point) = 33);
+ALTER TABLE activations ADD COLUMN point BLOB;
+CREATE INDEX locks_point ON locks (point) WHERE point IS NOT NULL;
+CREATE INDEX activations_point ON activations (point) WHERE point IS NOT NULL;
+";
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
-const STEPS: &[licash_store::Step] = &[licash_store::Step {
-    from: 6,
-    run: licash_store::Run::Sql(releases_ddl!()),
-}];
+const STEPS: &[licash_store::Step] = &[
+    licash_store::Step {
+        from: 6,
+        run: licash_store::Run::Sql(releases_ddl!()),
+    },
+    licash_store::Step {
+        from: 7,
+        run: licash_store::Run::Sql(POINT_LOCKS_DDL),
+    },
+];
 
 const SCHEMA: &str = concat!(
     "
@@ -118,6 +135,9 @@ CREATE TABLE blocks (
 -- Every activation ever scanned, in the best chain or not: a holder may
 -- prove one on any chain from a checkpoint. Never deleted. Its block has no
 -- row of `blocks` to refer to: one of a chain no longer the best has none.
+-- `point` is the point its secret is the scalar of: empty if it is no
+-- scalar, absent if not read yet (a row of before point locks, read when
+-- the first point lock is admitted).
 CREATE TABLE activations (
     block BLOB NOT NULL,
     txid BLOB NOT NULL,
@@ -125,9 +145,11 @@ CREATE TABLE activations (
     hash BLOB NOT NULL,
     secret BLOB NOT NULL,
     height INTEGER NOT NULL,
+    point BLOB,
     PRIMARY KEY (block, txid, output)
 ) STRICT;
 CREATE INDEX activations_hash ON activations (hash);
+CREATE INDEX activations_point ON activations (point) WHERE point IS NOT NULL;
 -- Timed locks: their pay branch is issued on the preimage, their refund
 -- branch once they expired unactivated. `own` locks spend notes the hub
 -- issued itself, backed by what the caller holds (an HTLC). Settled on one
@@ -151,10 +173,15 @@ CREATE TABLE locks (
     preimage BLOB,
     settled TEXT CHECK (settled IN ('pay', 'refund')),
     settled_at INTEGER,
+    -- Of a point lock, its point T, paid by a scalar t with t*G = T, which
+    -- is its `preimage` once known; its `hash` is then the key
+    -- `locks::point_key` makes of T, which no activation's hash is.
+    point BLOB CHECK (point IS NULL OR length(point) = 33),
     CHECK ((settled IS NULL) = (settled_at IS NULL)),
     CHECK (settled IS NOT 'pay' OR preimage IS NOT NULL)
 ) STRICT;
 CREATE INDEX locks_hash ON locks (hash);
+CREATE INDEX locks_point ON locks (point) WHERE point IS NOT NULL;
 CREATE UNIQUE INDEX own_locks ON locks (hash) WHERE own = 1;
 -- The own locks not settled yet, by expiry: those the hub may yet pay.
 CREATE INDEX live_own_locks ON locks (expiry_height, id) WHERE own = 1 AND settled IS NULL;
@@ -1131,10 +1158,10 @@ mod tests {
         );
     }
 
-    /// A ledger written at version 6 opens at 7 with its rows, and its new
+    /// A ledger written at version 6 opens at 8 with its rows, and its new
     /// tables are those a fresh ledger has.
     #[test]
-    fn a_ledger_of_version_6_steps_to_7_keeping_its_rows() {
+    fn a_ledger_of_version_6_steps_to_8_keeping_its_rows() {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
         crate::Hub::init(&seed, &db).unwrap();
@@ -1155,12 +1182,15 @@ mod tests {
                 .unwrap()
         };
         let fresh = Connection::open(&db).unwrap();
-        assert_eq!(version(&fresh), 7);
+        assert_eq!(version(&fresh), 8);
         let made = tables(&fresh);
         assert_eq!(made.len(), 3);
         fresh
             .execute_batch(
                 "DROP TABLE released; DROP TABLE releases;
+                 DROP INDEX locks_point; DROP INDEX activations_point;
+                 ALTER TABLE locks DROP COLUMN point;
+                 ALTER TABLE activations DROP COLUMN point;
                  UPDATE schema_versions SET version = 6 WHERE component = 'ledger';",
             )
             .unwrap();
@@ -1179,8 +1209,87 @@ mod tests {
         let store = Store::open(&db).unwrap();
         drop(store);
         let stepped = Connection::open(&db).unwrap();
-        assert_eq!(version(&stepped), 7);
+        assert_eq!(version(&stepped), 8);
         assert_eq!(rows(&stepped), before);
         assert_eq!(tables(&stepped), made);
+    }
+
+    /// A ledger written at version 7 opens at 8 with its rows, each
+    /// activation's point unread and each lock a hash lock, and the columns
+    /// and indexes a fresh ledger has.
+    #[test]
+    fn a_ledger_of_version_7_steps_to_8_keeping_its_rows_and_reading_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
+        crate::Hub::init(&seed, &db).unwrap();
+        let shape = |conn: &Connection| -> Vec<(String, String, String)> {
+            let mut shape = Vec::new();
+            for table in ["locks", "activations"] {
+                let mut stmt = conn
+                    .prepare(&format!(
+                        "SELECT name, type, \"notnull\" FROM pragma_table_info('{table}')"
+                    ))
+                    .unwrap();
+                let columns = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            table.to_owned(),
+                            r.get::<_, String>(0)?,
+                            format!("{} {}", r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
+                        ))
+                    })
+                    .unwrap();
+                shape.extend(columns.map(Result::unwrap));
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name, sql FROM sqlite_master
+                     WHERE name IN ('locks_point', 'activations_point') ORDER BY name",
+                )
+                .unwrap();
+            let indexes = stmt
+                .query_map([], |r| {
+                    Ok((
+                        "index".to_owned(),
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                    ))
+                })
+                .unwrap();
+            shape.extend(indexes.map(Result::unwrap));
+            shape
+        };
+        let fresh = Connection::open(&db).unwrap();
+        let made = shape(&fresh);
+        assert!(made.iter().any(|(t, c, _)| t == "locks" && c == "point"));
+        assert!(made
+            .iter()
+            .any(|(t, c, _)| t == "activations" && c == "point"));
+        fresh
+            .execute_batch(
+                "DROP INDEX locks_point; DROP INDEX activations_point;
+                 ALTER TABLE locks DROP COLUMN point;
+                 ALTER TABLE activations DROP COLUMN point;
+                 INSERT INTO activations (block, txid, output, hash, secret, height)
+                 VALUES (x'01', x'02', 0, x'03', x'04', 5);
+                 UPDATE schema_versions SET version = 7 WHERE component = 'ledger';",
+            )
+            .unwrap();
+        assert_ne!(shape(&fresh), made);
+        drop(fresh);
+
+        drop(Store::open(&db).unwrap());
+        let stepped = Connection::open(&db).unwrap();
+        assert_eq!(
+            licash_store::component_version(&stepped, COMPONENT).unwrap(),
+            Some(8)
+        );
+        assert_eq!(shape(&stepped), made);
+        let unread: (i64, i64) = stepped
+            .query_row("SELECT count(*), count(point) FROM activations", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(unread, (1, 0));
     }
 }

@@ -50,6 +50,24 @@ once neither is by expiry and depth (`licash::recovery::tx_lock_owes`); until
 then it is `unexpired`. The ledger keeps these in the `tx_locks` component,
 which a hub of before is given, empty, when it first opens its file.
 
+A lock may also be paid by a scalar `t` of a point `T` (`LockTerms::Point`,
+a certificate of its own, `LICASH-SRC` tag 5) instead of a preimage: its
+activation on Bitcoin is the same and reveals 32 bytes, which are `t`. The hub
+admits one only while every contract it has not ended is of graph 21 or later
+(`licash::recovery::POINT_LOCKS_FROM`) and it quotes one, and names
+`point-locks` among the `features` of its info only then; before, `POST
+/v1/lock` of one is `unavailable`, and a lock it admitted is served whatever
+is read later. Everything else of a lock is as a hash lock's: `settle` takes
+`t` in `preimage` (a hash's preimage, or any other scalar, is `preimage`
+refused), `refund` and early releases are unchanged, an activation of `t` is
+found by its point, alerted if the lock was refunded, and cited as the
+scalar against a claim of its Refund, and `GET /v1/lock/{id}` says `kind`
+`point` with `t` as `preimage` once known. The hub never forwards a point
+lock to Lightning, nor mints or locks its own notes under one. Its ledger
+(version 8) gives `locks` and `activations` a nullable `point`: a ledger of
+version 7 gets them empty at its first start, and reads the point of the
+activations it scanned before when it admits its first point lock.
+
 A note is of any amount from a millisatoshi, as one note; its amount is
 known to its owner and hidden from the hub, except where it is issued in
 public (a deposit, a swap provider's lock, a mint). Only on Bitcoin are

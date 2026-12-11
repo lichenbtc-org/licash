@@ -131,7 +131,7 @@ pub enum Refusal {
     Timed,
     #[error("not a plainly authorized timed lock")]
     NotALock,
-    #[error("a transaction lock is not served here: only a hash lock is")]
+    #[error("a transaction lock is not served here: only a hash or a point lock is")]
     TxLock,
     /// The hub's contracts do not all read transaction locks yet
     /// ([`Reads::tx_lock_bytes`]).
@@ -139,6 +139,10 @@ pub enum Refusal {
         "the hub's contracts read no transaction lock yet: not every one is of graph 20 or later"
     )]
     TxLockClosed,
+    /// The hub's contracts do not all read point locks yet
+    /// ([`Reads::point_locks`]).
+    #[error("the hub's contracts read no point lock yet: not every one is of graph 21 or later")]
+    PointLockClosed,
     #[error("transaction lock: {0}")]
     TxTransaction(&'static str),
     #[error("checkpoint: {0}")]
@@ -153,7 +157,7 @@ pub enum Refusal {
     Block(&'static str),
     #[error("unknown lock")]
     UnknownLock,
-    #[error("not the preimage of the lock's hash")]
+    #[error("not the preimage of the lock's hash, nor the scalar of its point")]
     Preimage,
     #[error("the lock was settled the other way")]
     Settled,
@@ -212,9 +216,11 @@ impl Refusal {
             Self::NotALock | Self::TxLock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
-            Self::Unsynced | Self::NoChain | Self::Forwarding | Self::TxLockClosed => {
-                Code::Unavailable
-            }
+            Self::Unsynced
+            | Self::NoChain
+            | Self::Forwarding
+            | Self::TxLockClosed
+            | Self::PointLockClosed => Code::Unavailable,
             Self::Forward(_) => Code::Forward,
             Self::UnknownLock => Code::UnknownLock,
             Self::Preimage => Code::Preimage,
@@ -503,15 +509,19 @@ pub struct Reads {
     /// The most bytes of a transaction a transaction lock may name, if every
     /// contract reads such a lock: none while any does not.
     pub tx_lock_bytes: Option<usize>,
+    /// Whether every contract reads point locks, from graph
+    /// [`licash::recovery::POINT_LOCKS_FROM`]: none while any does not.
+    pub point_locks: bool,
 }
 
 impl Reads {
     /// What a contract of a graph before wide reads: no more outputs than
-    /// `outputs`, and no transaction lock.
+    /// `outputs`, and no transaction lock nor point lock.
     pub fn outputs(outputs: usize) -> Self {
         Self {
             outputs,
             tx_lock_bytes: None,
+            point_locks: false,
         }
     }
 
@@ -521,7 +531,14 @@ impl Reads {
         Self {
             outputs: MAX_OUTPUTS,
             tx_lock_bytes: Some(tx_lock_bytes),
+            point_locks: false,
         }
+    }
+
+    /// These reads, of contracts that read point locks too.
+    pub fn with_point_locks(mut self) -> Self {
+        self.point_locks = true;
+        self
     }
 }
 
@@ -893,6 +910,11 @@ impl Hub {
             advertised
                 .features
                 .push(licash_api::FEATURE_TX_LOCKS.into());
+        }
+        if self.reads().point_locks {
+            advertised
+                .features
+                .push(licash_api::FEATURE_POINT_LOCKS.into());
         }
         advertised.max_outputs =
             Some(self.max_outputs() as u32).filter(|&n| n as usize > LEGACY_MAX_OUTPUTS);

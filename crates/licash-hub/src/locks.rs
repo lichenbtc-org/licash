@@ -1,10 +1,13 @@
 //! Timed locks and the view of Bitcoin that decides them.
 //!
-//! A lock's notes pay its outputs on the preimage of its hash, or refund
-//! the payer once it expired unactivated. The hub owes one branch only: it
-//! pays unless it refunded, and refunds only once its scan shows the lock
-//! expired at depth with no activation of the hash between the lock's
-//! checkpoint and its expiry, on any branch of the chain it ever scanned.
+//! A lock's notes pay its outputs on the preimage of its hash (a hash lock)
+//! or the scalar of its point (a point lock, admitted once every contract
+//! reads them: [`crate::Reads::point_locks`]), or refund the payer once it
+//! expired unactivated. The hub owes one branch only: it pays unless it
+//! refunded, and refunds only once its scan shows the lock expired at depth
+//! with no activation of its secret between the lock's checkpoint and its
+//! expiry, on any branch of the chain it ever scanned. An activation reveals
+//! 32 bytes: the preimage of a hash, or the scalar of a point.
 
 use std::time::{Duration, Instant};
 
@@ -15,13 +18,14 @@ use licash::{
     authorization::{Authorization, SignedProposal},
     chain::{activation_secret, Checkpoint},
     claim::Branch,
-    crypto::{Point, Signature},
+    crypto::{self, Point, Signature},
     recovery::{evidence_from_bytes, evidence_to_bytes, voids_note},
     release::{covers_pay, Release},
     route::Hop,
     source::Certificate,
     spend::{
-        lock_hash, FundedOutput, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
+        lock_hash, ChainProfile, FundedOutput, LockTerms, Output, PointTerms, Proposal, ProposalId,
+        SpendWitness, TimedLock, TimedTerms,
     },
     value::{own_lock_context, public_verify, Issued, PublicProof, RANGE_BITS},
 };
@@ -105,12 +109,150 @@ pub struct Lock {
 }
 
 impl Lock {
-    /// Its hash terms: the hub holds no other kind of lock.
+    /// Its hash terms, of a lock the hub forwards, mints or makes of its own
+    /// notes: those it holds only of a hash lock, so for a point lock
+    /// ([`Lock::lock_terms`]) it panics.
     pub fn terms(&self) -> &TimedTerms {
         (self.proposal.lock())
             .and_then(|lock| lock.terms().hash())
             .expect("a hash lock")
     }
+
+    /// Its terms, a hash lock's or a point lock's: the hub holds no other
+    /// kind in a lock ([`Hub::decide`] serves the transaction locks).
+    pub fn lock_terms(&self) -> &LockTerms {
+        (self.proposal.lock())
+            .map(|lock| lock.terms())
+            .expect("a lock")
+    }
+
+    /// The commitment of the checkpoint its terms name.
+    pub fn checkpoint(&self) -> &[u8; 32] {
+        self.timed().checkpoint()
+    }
+
+    pub(crate) fn timed(&self) -> Timed<'_> {
+        Timed::of(self.lock_terms()).expect("a hash or a point lock")
+    }
+}
+
+/// The terms of a lock paid by a secret an activation reveals: all the hub
+/// reads of when it expires and which activations are its.
+#[derive(Clone, Copy)]
+pub(crate) enum Timed<'a> {
+    Hash(&'a TimedTerms),
+    Point(&'a PointTerms),
+}
+
+impl<'a> From<&'a TimedTerms> for Timed<'a> {
+    fn from(terms: &'a TimedTerms) -> Self {
+        Self::Hash(terms)
+    }
+}
+
+impl<'a> From<&'a PointTerms> for Timed<'a> {
+    fn from(terms: &'a PointTerms) -> Self {
+        Self::Point(terms)
+    }
+}
+
+impl<'a> Timed<'a> {
+    /// The terms of a hash or a point lock, none of a transaction lock.
+    pub(crate) fn of(terms: &'a LockTerms) -> Option<Self> {
+        match terms {
+            LockTerms::Hash(terms) => Some(Self::Hash(terms)),
+            LockTerms::Point(terms) => Some(Self::Point(terms)),
+            LockTerms::Tx(_) => None,
+        }
+    }
+
+    pub(crate) fn checkpoint(&self) -> &'a [u8; 32] {
+        match self {
+            Self::Hash(terms) => terms.checkpoint(),
+            Self::Point(terms) => terms.checkpoint(),
+        }
+    }
+
+    fn profile(&self) -> ChainProfile {
+        match self {
+            Self::Hash(terms) => terms.profile(),
+            Self::Point(terms) => terms.profile(),
+        }
+    }
+
+    pub(crate) fn expiry(&self) -> u32 {
+        match self {
+            Self::Hash(terms) => terms.expiry(),
+            Self::Point(terms) => terms.expiry(),
+        }
+    }
+
+    fn depth(&self) -> u32 {
+        match self {
+            Self::Hash(terms) => terms.depth(),
+            Self::Point(terms) => terms.depth(),
+        }
+    }
+
+    /// The `locks` columns that key it: its hash, and its point if it has
+    /// one. A point lock's hash is [`point_key`], which no activation's hash
+    /// is, so that nothing finding locks by a hash finds it.
+    fn keys(&self) -> ([u8; 32], Option<[u8; 33]>) {
+        match self {
+            Self::Hash(terms) => (*terms.hash(), None),
+            Self::Point(terms) => (point_key(terms.point()), Some(terms.point().0)),
+        }
+    }
+
+    /// The secret an activation the hub scanned revealed for it, if any.
+    fn revealed(&self, c: &Connection) -> Result<Option<[u8; 32]>, Error> {
+        Ok(match self {
+            Self::Hash(terms) => c.query_row(
+                "SELECT secret FROM activations WHERE hash = ?1 LIMIT 1",
+                [terms.hash()],
+                |r| r.get(0),
+            ),
+            Self::Point(terms) => c.query_row(
+                "SELECT secret FROM activations WHERE point = ?1 LIMIT 1",
+                [&terms.point().0[..]],
+                |r| r.get(0),
+            ),
+        }
+        .optional()?)
+    }
+}
+
+/// What a point lock's `hash` column holds: a tagged hash of its point, of
+/// no preimage's hash.
+fn point_key(point: &Point) -> [u8; 32] {
+    crypto::tagged_hash("licash/hub/point-lock-key/v1", &[&point.0])
+}
+
+/// The point `t*G` of the 32 bytes `secret`, compressed, empty if they are
+/// no nonzero scalar.
+fn point_of(secret: &[u8; 32]) -> Vec<u8> {
+    match crypto::ScalarBytes(*secret).to_nonzero() {
+        Ok(t) => Point::from_projective(&crypto::generator_mul(&t))
+            .0
+            .to_vec(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Read the point of every activation that holds none, as those scanned
+/// before point locks do: once, when the first point lock is admitted.
+fn read_points(tx: &Savepoint<'_>) -> Result<(), Error> {
+    let unread: Vec<(i64, [u8; 32])> = tx
+        .prepare("SELECT rowid, secret FROM activations WHERE point IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (row, secret) in unread {
+        tx.execute(
+            "UPDATE activations SET point = ?2 WHERE rowid = ?1",
+            params![row, point_of(&secret)],
+        )?;
+    }
+    Ok(())
 }
 
 /// A lock with what deciding it needs.
@@ -198,8 +340,8 @@ impl Hub {
     }
 
     /// Scan `block`, which must extend the scanned tip at `height`. The
-    /// activations it carries are kept for good, and give the preimage of
-    /// the locks under their hash. A block scanned already is ignored.
+    /// activations it carries are kept for good, and give the secret of
+    /// the locks they pay: the preimage of a hash, the scalar of a point. A block scanned already is ignored.
     pub fn observe(&self, height: u32, block: &Block) -> Result<(), Error> {
         if !block.check_merkle_root() {
             return Err(Refusal::Block("merkle root").into());
@@ -233,14 +375,16 @@ impl Hub {
             let mut activated = Vec::new();
             for (txid, output, secret) in &found {
                 let lock = lock_hash(secret);
+                let point = point_of(secret);
                 let new = tx.execute(
-                    "INSERT INTO activations (block, txid, output, hash, secret, height)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
-                    params![hash, txid, output, lock, secret, height],
+                    "INSERT INTO activations (block, txid, output, hash, secret, height, point)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
+                    params![hash, txid, output, lock, secret, height, point],
                 )?;
                 tx.execute(
-                    "UPDATE locks SET preimage = ?2 WHERE hash = ?1 AND preimage IS NULL",
-                    params![lock, secret],
+                    "UPDATE locks SET preimage = ?2
+                     WHERE (hash = ?1 OR point = ?3) AND preimage IS NULL",
+                    params![lock, secret, point],
                 )?;
                 if new == 0 {
                     continue;
@@ -252,13 +396,14 @@ impl Hub {
                     .prepare(
                         "SELECT l.id, l.settled IS 'refund' FROM locks l
                          JOIN checkpoints c ON c.commitment = l.checkpoint
-                         WHERE l.hash = ?1 AND c.height < ?2 AND ?2 < l.expiry_height
+                         WHERE (l.hash = ?1 OR l.point = ?3) AND c.height < ?2
+                           AND ?2 < l.expiry_height
                            AND l.settled IS NOT 'pay'
                            AND NOT EXISTS (SELECT 1 FROM forwards f
                                            WHERE f.lock = l.id AND f.state = 'failed')
                            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.lock = l.id)",
                     )?
-                    .query_map(params![lock, height], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .query_map(params![lock, height, point], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<Result<_, _>>()?;
                 for (id, refunded) in hit {
                     let proposal = hex::encode(id);
@@ -361,7 +506,9 @@ impl SyncedTip {
 
 /// Timed locks.
 impl Hub {
-    /// The certificate of the timed lock `signed` makes of the notes its
+    /// The certificate of the timed lock `signed`, of a hash or (at a hub
+    /// whose contracts all read them, [`Refusal::PointLockClosed`]) a point,
+    /// makes of the notes its
     /// `witness` shows issued and balanced in both branches, plainly
     /// authorized: its inputs are retired and both branches' outputs
     /// reserved. Its pay branch owes the hub [`crate::Policy::lock`], its
@@ -375,7 +522,7 @@ impl Hub {
         let proposal = signed.proposal();
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
         let timed = proposal.lock().ok_or(Refusal::NotALock)?;
-        let terms = timed.terms().hash().ok_or(Refusal::TxLock)?;
+        let terms = Timed::of(timed.terms()).ok_or(Refusal::TxLock)?;
         if !matches!(signed.authorization(), Authorization::Plain) {
             return Err(Refusal::NotALock.into());
         }
@@ -383,6 +530,9 @@ impl Hub {
         // Admitted under whatever policy held then.
         if let Some(row) = self.store.read(|c| self.row(c, &id))? {
             return Ok(row.lock.certificate);
+        }
+        if matches!(terms, Timed::Point(_)) && !self.reads().point_locks {
+            return Err(Refusal::PointLockClosed.into());
         }
         // The count of its outputs and its fees, which need no witness.
         for outputs in [proposal.outputs().len(), timed.refund().len()] {
@@ -541,7 +691,7 @@ impl Hub {
                     Err(Refusal::Exists.into())
                 };
             }
-            let decide_by = self.admit(tx, &terms)?;
+            let decide_by = self.admit(tx, Timed::from(&terms))?;
             within(tx, &id, amount)?;
             self.record(tx, &signed, &certificate, Some(amount), decide_by, true)?;
             if retire(tx, &id, &citable)?.is_some() {
@@ -579,8 +729,7 @@ impl Hub {
             .store
             .read(|c| self.row(c, id))?
             .ok_or_else(|| self.not_a_hash_lock(id))?;
-        let terms = lock.terms().clone();
-        if lock_hash(preimage) != *terms.hash() {
+        if !lock.lock_terms().pays(preimage) {
             return Err(Refusal::Preimage.into());
         }
         let (keys, _) = self.keys(&keyset)?;
@@ -601,9 +750,9 @@ impl Hub {
                 Some(Settled::Refund) => return Err(Refusal::Settled.into()),
                 None => {}
             }
-            if !hub_payee && !activated(tx, &terms, anchor)? {
+            if !hub_payee && !activated(tx, lock.timed(), anchor)? {
                 let (top, _) = tip(tx)?.ok_or(Refusal::NoChain)?;
-                if top >= terms.expiry() {
+                if top >= lock.timed().expiry() {
                     return Err(Refusal::LockExpired.into());
                 }
                 // It may have expired on a chain the hub has not scanned.
@@ -723,7 +872,6 @@ impl Hub {
             .store
             .read(|c| self.row(c, id))?
             .ok_or_else(|| self.not_a_hash_lock(id))?;
-        let terms = lock.terms().clone();
         let (keys, _) = self.keys(&keyset)?;
         // As in `settle`; a failed forward still records itself below.
         if !matches!(why, Why::Failed(..)) {
@@ -754,7 +902,7 @@ impl Hub {
             match why {
                 // The hub gives up its claim, which it never paid for.
                 Why::Failed(reason, amount, _) => forwards::fail(tx, id, reason, amount)?,
-                Why::Expired => expired(tx, id, &terms, anchor)?,
+                Why::Expired => expired(tx, id, lock.timed(), anchor)?,
                 Why::Released(releases) => {
                     if forwards::pending(tx, id)? {
                         return Err(Refusal::Forwarding.into());
@@ -806,7 +954,7 @@ impl Hub {
                 else {
                     continue;
                 };
-                match expired_at_depth(c, lock.terms(), anchor) {
+                match expired_at_depth(c, lock.timed(), anchor) {
                     Ok(()) => {}
                     // Not known refundable, as with a gap in the scan: live.
                     Err(
@@ -884,7 +1032,7 @@ impl Hub {
 
     /// Check `terms` against the hub's chain and timing: the height by
     /// which it decides the lock, expired at depth, with its reaction.
-    fn admit(&self, tx: &Savepoint<'_>, terms: &TimedTerms) -> Result<u32, Error> {
+    fn admit(&self, tx: &Savepoint<'_>, terms: Timed<'_>) -> Result<u32, Error> {
         self.admit_window(
             tx,
             terms.checkpoint(),
@@ -953,27 +1101,25 @@ impl Hub {
     ) -> Result<(), Error> {
         let proposal = signed.proposal();
         let timed = proposal.lock().expect("a lock");
-        let terms = timed.terms().hash().ok_or(Refusal::TxLock)?;
+        let terms = Timed::of(timed.terms()).ok_or(Refusal::TxLock)?;
         let id = proposal.id();
         tx.execute(
             "INSERT INTO proposals (id, keyset, created_at) VALUES (?1, ?2, ?3)",
             params![id.as_bytes(), proposal.keyset_id(), now()],
         )?;
         self.reserve(tx, proposal, timed)?;
-        let preimage: Option<[u8; 32]> = tx
-            .query_row(
-                "SELECT secret FROM activations WHERE hash = ?1 LIMIT 1",
-                [terms.hash()],
-                |r| r.get(0),
-            )
-            .optional()?;
+        if matches!(terms, Timed::Point(_)) {
+            read_points(tx)?;
+        }
+        let preimage = terms.revealed(tx)?;
+        let (hash, point) = terms.keys();
         tx.execute(
             "INSERT INTO locks (id, hash, checkpoint, expiry_height, depth, decide_by_height, proposal, signed,
-                                certificate, amount, own, preimage)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                certificate, amount, own, preimage, point)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id.as_bytes(),
-                terms.hash(),
+                hash,
                 terms.checkpoint(),
                 terms.expiry(),
                 terms.depth(),
@@ -984,6 +1130,7 @@ impl Hub {
                 amount.map(|a| sql(a.msat())).transpose()?,
                 own,
                 preimage,
+                point,
             ],
         )?;
         Ok(())
@@ -1272,7 +1419,7 @@ pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settl
 /// Check that lock `id`, of `terms` from the checkpoint at `anchor`, is
 /// refunded: expired at depth unactivated on every block scanned, and
 /// no payment for it under way.
-fn expired(c: &Connection, id: &ProposalId, terms: &TimedTerms, anchor: u32) -> Result<(), Error> {
+fn expired(c: &Connection, id: &ProposalId, terms: Timed<'_>, anchor: u32) -> Result<(), Error> {
     if forwards::pending(c, id)? {
         return Err(Refusal::Forwarding.into());
     }
@@ -1284,11 +1431,7 @@ fn expired(c: &Connection, id: &ProposalId, terms: &TimedTerms, anchor: u32) -> 
 /// and the lock expired at depth unactivated on every block scanned, no
 /// payment for it under way. False whenever that is not known, as with a
 /// gap in the scan.
-pub(crate) fn refundable(
-    c: &Connection,
-    id: &ProposalId,
-    terms: &TimedTerms,
-) -> Result<bool, Error> {
+pub(crate) fn refundable(c: &Connection, id: &ProposalId, terms: Timed<'_>) -> Result<bool, Error> {
     let Some(checkpoint) = checkpoint_of(c, terms.checkpoint())? else {
         return Ok(false);
     };
@@ -1307,7 +1450,7 @@ pub(crate) fn refundable(
 
 /// Check that a lock of `terms` from the checkpoint at `anchor` expired at
 /// depth unactivated on every block scanned.
-fn expired_at_depth(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<(), Error> {
+fn expired_at_depth(c: &Connection, terms: Timed<'_>, anchor: u32) -> Result<(), Error> {
     let decided = terms.expiry().checked_add(terms.depth());
     let (top, _) = tip(c)?.ok_or(Error::Halted)?;
     if decided.is_none_or(|at| top < at) {
@@ -1328,12 +1471,19 @@ fn expired_at_depth(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<(
     Ok(())
 }
 
-/// Whether an activation of the lock's hash was ever scanned between its
-/// checkpoint and its expiry, on any branch.
-fn activated(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<bool, Error> {
+/// Whether an activation of the lock's secret (of its hash, or of its
+/// point) was ever scanned between its checkpoint and its expiry, on any
+/// branch.
+fn activated(c: &Connection, terms: Timed<'_>, anchor: u32) -> Result<bool, Error> {
+    let (by, key): (&str, Vec<u8>) = match terms {
+        Timed::Hash(terms) => ("hash", terms.hash().to_vec()),
+        Timed::Point(terms) => ("point", terms.point().0.to_vec()),
+    };
     Ok(c.query_row(
-        "SELECT 1 FROM activations WHERE hash = ?1 AND height > ?2 AND height < ?3 LIMIT 1",
-        params![terms.hash(), anchor, terms.expiry()],
+        &format!(
+            "SELECT 1 FROM activations WHERE {by} = ?1 AND height > ?2 AND height < ?3 LIMIT 1"
+        ),
+        params![key, anchor, terms.expiry()],
         |_| Ok(()),
     )
     .optional()?
