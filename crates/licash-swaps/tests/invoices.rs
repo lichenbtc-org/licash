@@ -6,7 +6,7 @@ use licash::amount::Msat;
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash_api::{
@@ -1345,4 +1345,269 @@ async fn a_provider_restarted_after_claiming_one_part_claims_the_other() {
     eco.follow().await;
     assert_eq!(eco.part_states(), ["claimed", "claimed"]);
     assert_eq!(eco.held_at(B), Msat::sats(824));
+}
+
+/// A client's way to the hubs and the provider, which gives up the locks
+/// it will not use ([`swaps::RELEASE`]), leaves out the features it is
+/// told to, and loses what is asked at the URLs it is told to.
+#[derive(Clone)]
+struct Reach {
+    via: Via,
+    without: Arc<Mutex<Vec<&'static str>>>,
+    cut: Arc<Mutex<Option<String>>>,
+}
+
+impl Transport for Reach {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let (me, url) = (self.clone(), url.to_owned());
+        async move {
+            let cut = me.cut.lock().unwrap().clone();
+            if cut.is_some_and(|cut| url.starts_with(&cut)) {
+                return Err("connection refused".into());
+            }
+            let provider = me.via.1.clone();
+            let answer = match (url.strip_prefix(PROVIDER), body.as_ref()) {
+                (Some(swaps::SWAPS_INFO), None) => {
+                    let mut info = provider.info().unwrap();
+                    let without = me.without.lock().unwrap().clone();
+                    info.features.retain(|f| !without.contains(&f.as_str()));
+                    Some(Ok(serde_json::to_vec(&info).unwrap()))
+                }
+                (Some(swaps::RELEASE), Some(body)) => {
+                    let request: swaps::ReleaseRequest = serde_json::from_slice(body).unwrap();
+                    let released = provider.release(&request).await;
+                    Some(released.map(|r| serde_json::to_vec(&r).unwrap()))
+                }
+                _ => None,
+            };
+            match answer {
+                Some(Ok(body)) => Ok(Response { status: 200, body }),
+                Some(Err(problem)) => Ok(Response {
+                    status: problem.code.status(),
+                    body: serde_json::to_vec(&problem).unwrap(),
+                }),
+                None => me.via.request(&url, body).await,
+            }
+        }
+    }
+}
+
+/// Hubs A and B, a provider paying invoices through its node, and a client
+/// holding 600 at each, reaching them all.
+async fn reach_two() -> (
+    Arc<Net>,
+    tempfile::TempDir,
+    Arc<Fake>,
+    Arc<Provider<Link>>,
+    Wallet<Reach>,
+    Reach,
+) {
+    let net = Net::new();
+    for hub in [A, B] {
+        net.start_timed(hub, FEE, TIMED);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("wallet.sqlite"),
+        &[0x50; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    for hub in [A, B] {
+        wallet.add_hub(hub).await.unwrap();
+    }
+    let node = Arc::new(Fake::new());
+    node.tip(net.view(A).height(), [0; 32]);
+    let provider = Provider::create(wallet, CONFIG)
+        .unwrap()
+        .pay_lightning(node.clone(), terms(&node))
+        .unwrap();
+    let provider = Arc::new(provider);
+    let reach = Reach {
+        via: Via(net.clone(), provider.clone()),
+        without: Arc::default(),
+        cut: Arc::default(),
+    };
+    let client = Wallet::create(
+        &dir.path().join("client.sqlite"),
+        &[0xc1; 32],
+        ChainProfile::Core30DefaultRegtest,
+        reach.clone(),
+    )
+    .unwrap();
+    for hub in [A, B] {
+        client.add_hub(hub).await.unwrap();
+        for _ in 0..20 {
+            client
+                .receive(&net.pay(hub, &client.address(), 30))
+                .unwrap();
+        }
+    }
+    (net, dir, node, provider, client, reach)
+}
+
+fn lock_parts(dir: &tempfile::TempDir) -> i64 {
+    let db = rusqlite::Connection::open(dir.path().join("client.sqlite")).unwrap();
+    db.query_row("SELECT COUNT(*) FROM lock_parts", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// The client's locks paying the provider, by hub.
+fn paying(client: &Wallet<Reach>, provider: &Provider<Link>) -> Vec<Lock> {
+    let to = provider.wallet().address();
+    let mut locks: Vec<_> = (client.locks().unwrap().into_iter())
+        .filter(|l| l.payee == to)
+        .collect();
+    locks.sort_by(|a, b| a.hub.cmp(&b.hub));
+    locks
+}
+
+#[tokio::test]
+async fn an_invoice_no_single_hub_covers_is_paid_from_two_hubs_with_one_payment() {
+    let (_net, dir, node, provider, client, _) = reach_two().await;
+    let preimage = [7; 32];
+    let request = node.invoice(
+        1_000_000,
+        lock_hash(&preimage),
+        DELTA,
+        Outcome::Pay(preimage),
+    );
+    let first = client
+        .pay_invoice_via_any(PROVIDER, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    assert_eq!(first.state, LockState::Locked);
+    let locks = paying(&client, &provider);
+    assert_eq!(
+        locks.iter().map(|l| l.hub.as_str()).collect::<Vec<_>>(),
+        [A, B]
+    );
+    let paid = locks.iter().fold(Msat::ZERO, |sum, l| sum + l.amount);
+    assert_eq!(paid, terms(&node).pays(Msat::sats(1_000)));
+    assert_eq!(lock_parts(&dir), 1);
+    // The provider was asked once, for both, and paid once.
+    assert_eq!(node.sent().len(), 1);
+    assert_eq!(provider.records(10).unwrap().len(), 1);
+
+    provider.follow_invoices().await.unwrap();
+    provider.step().await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
+    for lock in locks {
+        let lock = client.follow_lock(&lock.id).await.unwrap();
+        assert_eq!(lock.state, LockState::Paid(preimage));
+    }
+    // Asked again, nothing is locked or paid again.
+    let again = client
+        .pay_invoice_via_any(PROVIDER, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    assert_eq!(again.id, first.id);
+    assert_eq!(paying(&client, &provider).len(), 2);
+    assert_eq!(node.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_invoice_one_hub_covers_is_one_lock_and_a_provider_naming_no_parts_is_short() {
+    let (_net, dir, node, provider, client, reach) = reach_two().await;
+    let small = node.invoice(300_000, lock_hash(&[1; 32]), DELTA, Outcome::Hang);
+    client
+        .pay_invoice_via_any(PROVIDER, &small, Msat::sats(100))
+        .await
+        .unwrap();
+    assert_eq!(paying(&client, &provider).len(), 1);
+    assert_eq!(lock_parts(&dir), 0);
+
+    reach.without.lock().unwrap().push(swaps::FEATURE_PARTS);
+    let big = node.invoice(1_000_000, lock_hash(&[2; 32]), DELTA, Outcome::Hang);
+    let e = client
+        .pay_invoice_via_any(PROVIDER, &big, Msat::sats(100))
+        .await
+        .unwrap_err();
+    assert!(matches!(e, Error::Insufficient { .. }), "{e}");
+    assert_eq!(paying(&client, &provider).len(), 1);
+    assert_eq!(lock_parts(&dir), 0);
+}
+
+#[tokio::test]
+async fn a_failed_payment_from_two_hubs_has_both_locks_refunded_at_once() {
+    let (_net, _dir, node, provider, client, _) = reach_two().await;
+    let failed = Outcome::Fail("FAILURE_REASON_NO_ROUTE".into());
+    let request = node.invoice(1_000_000, lock_hash(&[3; 32]), DELTA, failed);
+    let first = client
+        .pay_invoice_via_any(PROVIDER, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    provider.follow_invoices().await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
+    let first = client.follow_lock(&first.id).await.unwrap();
+    assert!(first.failure.is_some());
+    for lock in paying(&client, &provider) {
+        assert_eq!(lock.state, LockState::Refunded, "{lock:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_invoice_with_one_lock_made_is_asked_of_the_provider_once_both_are() {
+    let (_net, dir, node, provider, client, reach) = reach_two().await;
+    let preimage = [7; 32];
+    let request = node.invoice(
+        1_000_000,
+        lock_hash(&preimage),
+        DELTA,
+        Outcome::Pay(preimage),
+    );
+    // The lock at B never reaches its hub: the process stops there.
+    *reach.cut.lock().unwrap() = Some(format!("{B}{}", licash_api::LOCK));
+    let first = client
+        .pay_invoice_via_any(PROVIDER, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    let states: Vec<_> = paying(&client, &provider)
+        .into_iter()
+        .map(|l| l.state)
+        .collect();
+    assert_eq!(states, [LockState::Locked, LockState::Requested]);
+    assert_eq!(lock_parts(&dir), 1);
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(node.sent().is_empty());
+
+    *reach.cut.lock().unwrap() = None;
+    let reopened = Wallet::open(&dir.path().join("client.sqlite"), reach.clone()).unwrap();
+    let resumed = reopened.resume().await.unwrap();
+    assert!(resumed.pending.is_empty(), "{resumed:?}");
+    assert_eq!(node.sent().len(), 1);
+    provider.follow_invoices().await.unwrap();
+    provider.step().await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
+    let first = reopened.follow_lock(&first.id).await.unwrap();
+    assert_eq!(first.state, LockState::Paid(preimage));
+}
+
+#[tokio::test]
+async fn an_invoice_whose_second_lock_its_hub_refuses_releases_the_first_and_is_never_asked() {
+    let (net, _dir, node, provider, client, _) = reach_two().await;
+    let request = node.invoice(1_000_000, lock_hash(&[4; 32]), DELTA, Outcome::Hang);
+    net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let first = client
+        .pay_invoice_via_any(PROVIDER, &request, Msat::sats(100))
+        .await
+        .unwrap();
+    assert_eq!(first.state, LockState::Refunded);
+    let states: Vec<_> = paying(&client, &provider)
+        .iter()
+        .map(|l| l.state.clone())
+        .collect();
+    assert!(matches!(
+        states.as_slice(),
+        [LockState::Refunded, LockState::Abandoned(_)]
+    ));
+    let first = client.follow_lock(&first.id).await.unwrap();
+    assert!(first.failure.is_some_and(|f| f.contains("a part's")));
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(node.sent().is_empty());
 }

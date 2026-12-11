@@ -9,7 +9,10 @@ mod net;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use bitcoin::{
@@ -172,6 +175,12 @@ struct Desk {
     cosign: Mutex<Cosigning>,
     /// The last claim asked to cosign.
     asked: Mutex<Option<swaps::PayoutCosign>>,
+    /// Whether it gives up the locks it will not use ([`swaps::RELEASE`]).
+    releases: AtomicBool,
+    /// Features it leaves out of what it says of itself.
+    without: Mutex<Vec<&'static str>>,
+    /// Requests to URLs that start so are lost.
+    cut: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,7 +203,16 @@ impl Desk {
     async fn serve(&self, path: &str, body: Option<Vec<u8>>) -> Result<Response, String> {
         let provider = self.provider();
         let answer = match (path, body) {
-            (swaps::SWAPS_INFO, None) => Ok(serde_json::to_vec(&provider.info().unwrap()).unwrap()),
+            (swaps::SWAPS_INFO, None) => {
+                let mut info = provider.info().unwrap();
+                let without = self.without.lock().unwrap().clone();
+                info.features.retain(|f| !without.contains(&f.as_str()));
+                Ok(serde_json::to_vec(&info).unwrap())
+            }
+            (swaps::RELEASE, Some(body)) if self.releases.load(Ordering::Relaxed) => {
+                let request: swaps::ReleaseRequest = serde_json::from_slice(&body).unwrap();
+                (provider.release(&request).await).map(|r| serde_json::to_vec(&r).unwrap())
+            }
             (swaps::CHAIN_SWAPS, Some(body)) => {
                 let request: ChainRequest = serde_json::from_slice(&body).unwrap();
                 provider
@@ -254,6 +272,10 @@ impl Transport for Client {
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
         let (net, desk, url) = (self.0.clone(), self.1.clone(), url.to_owned());
         async move {
+            let cut = desk.cut.lock().unwrap().clone();
+            if cut.is_some_and(|cut| url.starts_with(&cut)) {
+                return Err("connection refused".into());
+            }
             match url.strip_prefix(PROVIDER) {
                 Some(path) => desk.serve(path, body).await,
                 None => net.serve(&url, body),
@@ -321,6 +343,9 @@ impl Eco {
             pool: pool.clone(),
             cosign: Mutex::new(Cosigning::On),
             asked: Mutex::default(),
+            releases: AtomicBool::default(),
+            without: Mutex::default(),
+            cut: Mutex::default(),
         });
         let link = Client(net.clone(), desk.clone());
         let client = Wallet::create(
@@ -2137,4 +2162,188 @@ async fn a_provider_restarted_after_claiming_one_part_of_a_payout_claims_the_oth
     assert_eq!(eco.stage(), Stage::Done);
     assert_eq!(eco.held_at(A), Msat::sats(600));
     assert_eq!(eco.part_states(), ["claimed"]);
+}
+
+impl Eco {
+    /// The client's locks paying the provider, by the URL of their hubs.
+    fn paying_locks(&self) -> Vec<licash_wallet::Lock> {
+        let to = self.provider().wallet().address();
+        let mut locks: Vec<_> = (self.client.locks().unwrap().into_iter())
+            .filter(|l| l.payee == to)
+            .collect();
+        locks.sort_by(|a, b| a.hub.cmp(&b.hub));
+        locks
+    }
+
+    fn recorded_parts(&self) -> i64 {
+        let db = rusqlite::Connection::open(self.dir.path().join("client.sqlite")).unwrap();
+        db.query_row("SELECT COUNT(*) FROM lock_parts", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// A quote of a payout of 4,000, more than the client holds at A or at
+    /// B, from any hub.
+    async fn quote_any(&self, amount: u64) -> Result<licash_wallet::PayoutQuote, Error> {
+        let fee = Msat::sats(MAX_FEE);
+        (self.client)
+            .payout_quote_from_any(PROVIDER, PAYEE, amount, fee, ONE_SAT)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_payout_no_single_hub_covers_is_paid_from_two_hubs_and_claimed_at_both() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    let quote = eco.quote_any(4_000).await.unwrap();
+    assert_eq!(quote.parts.len(), 1);
+    assert_eq!((quote.from.as_str(), quote.parts[0].from.as_str()), (A, B));
+    let paid = quote.parts[0].amount;
+    let payout = eco.client.payout(&quote).await.unwrap();
+    assert!(payout.lock.is_some(), "{payout:?}");
+    assert_eq!(payout.state, PayoutState::Open);
+
+    let locks = eco.paying_locks();
+    assert_eq!(
+        locks.iter().map(|l| l.hub.as_str()).collect::<Vec<_>>(),
+        [A, B]
+    );
+    let total = locks.iter().fold(Msat::ZERO, |sum, l| sum + l.amount);
+    assert_eq!(total, TERMS.pays(payout.amount + payout.budget));
+    assert_eq!(locks[1].amount, paid);
+    assert_eq!(eco.recorded_parts(), 1);
+    assert_eq!(eco.stage(), Stage::Accepted);
+    assert_eq!(eco.part_states(), ["open"]);
+    assert_eq!(eco.pool.waiting().len(), 1);
+
+    // The claim of the coin shows the preimage both locks are claimed with.
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(
+        eco.client_follows(&payout).await.state,
+        PayoutState::Claimed
+    );
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(eco.held_at(A) + eco.held_at(B), total);
+    eco.client.follow_payouts(&eco.pool.view).await.unwrap();
+    for lock in eco.paying_locks() {
+        assert!(
+            matches!(lock.state, licash_wallet::LockState::Paid(_)),
+            "{lock:?}"
+        );
+    }
+    assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
+}
+
+#[tokio::test]
+async fn a_payout_one_hub_covers_is_one_lock_and_a_provider_naming_no_parts_is_short() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    let quote = eco.quote_any(1_000).await.unwrap();
+    assert!(quote.parts.is_empty());
+    eco.client.payout(&quote).await.unwrap();
+    assert_eq!(eco.paying_locks().len(), 1);
+    assert_eq!(eco.recorded_parts(), 0);
+    assert!(eco.part_states().is_empty());
+
+    // The provider's change is a coin it pays out of again once mined.
+    eco.pool.mine();
+    eco.follow().await;
+    eco.desk.without.lock().unwrap().push(swaps::FEATURE_PARTS);
+    let quote = eco.quote_any(4_000).await.unwrap();
+    assert!(quote.parts.is_empty());
+    let e = eco.client.payout(&quote).await.unwrap_err();
+    assert!(matches!(e, Error::Insufficient { .. }), "{e}");
+    assert_eq!(eco.paying_locks().len(), 1);
+}
+
+#[tokio::test]
+async fn a_split_payout_the_provider_declines_has_both_locks_refunded_at_once() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    eco.desk.releases.store(true, Ordering::Relaxed);
+    let quote = eco.quote_any(4_000).await.unwrap();
+    // It takes no more of B's notes by the time it is asked.
+    eco.provider()
+        .limit_intake(Some(HashMap::from([(B.to_owned(), 1)])));
+    let payout = eco.client.payout(&quote).await.unwrap();
+    match &payout.state {
+        PayoutState::Failed(why) => assert!(why.contains("the provider declined"), "{why}"),
+        state => panic!("{state:?}"),
+    }
+    let locks = eco.paying_locks();
+    assert_eq!(locks.len(), 2);
+    for lock in locks {
+        assert_eq!(lock.state, licash_wallet::LockState::Refunded, "{lock:?}");
+    }
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.pool.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_split_payout_with_one_lock_made_resumes_and_is_asked_once_both_are() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    let quote = eco.quote_any(4_000).await.unwrap();
+    *eco.desk.cut.lock().unwrap() = Some(format!("{B}{}", licash_api::LOCK));
+    let payout = eco.client.payout(&quote).await.unwrap();
+    assert_eq!(payout.state, PayoutState::Open);
+    let states: Vec<_> = eco.paying_locks().into_iter().map(|l| l.state).collect();
+    assert_eq!(
+        states,
+        [
+            licash_wallet::LockState::Locked,
+            licash_wallet::LockState::Requested
+        ]
+    );
+    assert!(eco.provider().records(10).unwrap().is_empty());
+
+    *eco.desk.cut.lock().unwrap() = None;
+    let link = Client(eco.net.clone(), eco.desk.clone());
+    let reopened = Wallet::open(&eco.dir.path().join("client.sqlite"), link).unwrap();
+    reopened.resume().await.unwrap();
+    // Asked now, the provider takes the payout and funds its coin.
+    let followed = reopened.follow_payout(&payout.hash, &eco.pool.view).await;
+    assert!(
+        matches!(followed, Err(Error::Pending { .. })),
+        "{followed:?}"
+    );
+    assert_eq!(reopened.payouts().unwrap()[0].state, PayoutState::Open);
+    assert_eq!(eco.stage(), Stage::Accepted);
+    assert_eq!(eco.part_states(), ["open"]);
+    assert_eq!(eco.pool.waiting().len(), 1);
+}
+
+#[tokio::test]
+async fn a_split_payout_whose_second_lock_its_hub_refuses_has_the_first_released() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    eco.desk.releases.store(true, Ordering::Relaxed);
+    let quote = eco.quote_any(4_000).await.unwrap();
+    eco.net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let payout = eco.client.payout(&quote).await.unwrap();
+    match &payout.state {
+        PayoutState::Failed(why) => assert!(why.contains("a part's"), "{why}"),
+        state => panic!("{state:?}"),
+    }
+    let states: Vec<_> = eco
+        .paying_locks()
+        .into_iter()
+        .map(|l| (l.hub, l.state))
+        .collect();
+    assert!(
+        matches!(
+            states.as_slice(),
+            [
+                (_, licash_wallet::LockState::Refunded),
+                (_, licash_wallet::LockState::Abandoned(_))
+            ]
+        ),
+        "{states:?}"
+    );
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.pool.waiting().is_empty());
 }
