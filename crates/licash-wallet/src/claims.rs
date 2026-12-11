@@ -614,6 +614,7 @@ impl<T: Transport> Wallet<T> {
             "SELECT id, request, certificate, expiry_height FROM locks
              WHERE (certificate IS NOT NULL OR ?2) AND id NOT IN (SELECT id FROM lock_settlements)
                 AND abandoned IS NULL AND claimed_by IS NULL AND expiry_height <= ?1
+                AND tx_bytes IS NULL
                 AND {thawed}"
         ))?;
         let rows = stmt

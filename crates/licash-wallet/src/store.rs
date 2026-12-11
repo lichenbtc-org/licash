@@ -27,9 +27,11 @@ pub(crate) use licash_store::now;
 /// holds notes of fixed denominations, which this version cannot spend and
 /// has no step from: it is refused, untouched ([`Store::open`]). 9 adds
 /// the early releases the wallet gave of locks that pay it: a table, empty
-/// for every lock before.
+/// for every lock before. 10 adds the locks of a transaction's terms, both
+/// roles: a column of `locks` (null for every lock before, which names a
+/// hash) and two tables, empty for every wallet before.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 9;
+pub(crate) const VERSION: i64 = 10;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -50,12 +52,65 @@ CREATE TABLE lock_releases (
     };
 }
 
+/// The locks of a transaction's terms (`crate::txlocks`): a lock that has
+/// `tx_bytes` waits for that transaction, and is no hash lock whatever its
+/// `hash` column says (the transaction's id); the payees a payer's lock
+/// pays, and the locks that pay this wallet as one of the payees.
+macro_rules! tx_locks_ddl {
+    () => {
+        "
+-- The unsigned bytes of the transaction a lock waits for: none of a hash
+-- lock, which every lock before this column is. Of such a lock, `hash` is
+-- the transaction's id.
+ALTER TABLE locks ADD COLUMN tx_bytes BLOB;
+-- Whom a lock of a transaction's terms the wallet made pays, each at its
+-- position of the pay branch.
+CREATE TABLE lock_payees (
+    id BLOB NOT NULL REFERENCES locks (id),
+    position INTEGER NOT NULL,
+    payee BLOB NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    PRIMARY KEY (id, position)
+) STRICT;
+-- The locks of a transaction's terms that pay the wallet, as their payer
+-- handed them over and the wallet accepted them: recorded before anything
+-- relies on them. settled is the branch the hub issued, once kept.
+-- claimed_by is the recovery claiming it on Bitcoin.
+CREATE TABLE owed_tx_locks (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    hub INTEGER NOT NULL REFERENCES hubs (id),
+    keyset BLOB NOT NULL,
+    proposal BLOB NOT NULL,
+    certificate BLOB NOT NULL,
+    -- Its payer's owner signatures, 64 bytes each.
+    signatures BLOB NOT NULL,
+    anchor BLOB NOT NULL,
+    tx_bytes BLOB NOT NULL,
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    start_height INTEGER NOT NULL,
+    expiry_height INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    settled TEXT CHECK (settled IN ('pay', 'refund')),
+    claimed_by BLOB,
+    created_at INTEGER NOT NULL
+) STRICT;
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
-const STEPS: &[licash_store::Step] = &[licash_store::Step {
-    from: 8,
-    run: licash_store::Run::Sql(lock_releases_ddl!()),
-}];
+const STEPS: &[licash_store::Step] = &[
+    licash_store::Step {
+        from: 8,
+        run: licash_store::Run::Sql(lock_releases_ddl!()),
+    },
+    licash_store::Step {
+        from: 9,
+        run: licash_store::Run::Sql(tx_locks_ddl!()),
+    },
+];
 
 // Amounts of notes (notes, payments, locks, fees of a hub or a provider)
 // are millisatoshis; amounts on Bitcoin (a deposit, a payout's coin and
@@ -472,7 +527,8 @@ CREATE TABLE cold_coins (
     PRIMARY KEY (txid, vout)
 ) STRICT;
 ",
-    lock_releases_ddl!()
+    lock_releases_ddl!(),
+    tx_locks_ddl!()
 );
 
 /// What a wallet file holds of its owner.

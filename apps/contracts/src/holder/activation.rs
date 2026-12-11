@@ -337,6 +337,7 @@ pub(super) fn claimant<T: Transport>(
         expiry: o.expiry,
         depth: o.depth,
         tip,
+        tx: None,
     };
     let seed = wallet.contract_secrets().seed;
     Ok(
@@ -357,6 +358,9 @@ struct Claimed<'a> {
     expiry: u32,
     depth: u32,
     tip: u32,
+    /// What a lock of a transaction's terms pays her: only a contract of a
+    /// graph that reads such locks, with a cap that covers it, claims it.
+    tx: Option<Msat>,
 }
 
 /// What claims a lock paying her once activated ([`claimant_of`]).
@@ -421,6 +425,25 @@ fn claimant_of(
             ));
             continue;
         }
+        if let Some(amount) = lock.tx {
+            let graph = parts.graph.id;
+            if !licash::recovery::tx_locks(graph) {
+                why.push(format!(
+                    "contract {id} reads graph {graph}, before {} which reads transaction locks",
+                    licash::recovery::TX_LOCK_FROM
+                ));
+                continue;
+            }
+            if Msat::from_sat(u64::from(parts.cap)).is_none_or(|cap| cap < amount) {
+                why.push(format!("contract {id}'s cap does not cover {amount}"));
+                continue;
+            }
+            why.push(format!(
+                "contract {id}'s recovery files no transaction lock yet: its notes there are \
+                 trusted to the hub"
+            ));
+            continue;
+        }
         let force_at = exit::planned_force_at(seed, network, wallet_file, &c.id, lock.tip)?;
         if force_at < after {
             why.push(format!(
@@ -480,6 +503,7 @@ fn protection_of(
         expiry: r.expiry,
         depth: r.depth,
         tip: r.tip,
+        tx: r.tx,
     };
     Ok(
         match claimant_of(seed, network, wallet_file, &store, &lock)? {
@@ -689,6 +713,7 @@ mod tests {
                 expiry,
                 depth: 1,
                 tip,
+                tx: None,
             };
             protection_of(&saved.seed, regtest, &file, &r).unwrap()
         };
@@ -778,6 +803,7 @@ mod tests {
             expiry: last,
             depth: 1,
             tip,
+            tx: None,
         };
         assert!(protection_of(&saved.seed, regtest, &file, &r).is_err());
     }

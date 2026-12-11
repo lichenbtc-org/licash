@@ -246,6 +246,13 @@ impl Net {
         hub.rewind(height + 1).unwrap();
     }
 
+    /// Every contract of the hub at `url` reads transaction locks and
+    /// branches of 64 outputs: the hub takes them and says so.
+    pub fn open_gate(&self, url: &str) {
+        let hub = self.hub(url);
+        hub.read_with(Arc::new(|| licash_hub::Reads::wide(100_000)));
+    }
+
     /// The chain of the hub at `url`, as a wallet reads it.
     #[allow(dead_code)]
     pub fn view(&self, url: &str) -> View {
@@ -463,8 +470,25 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
         licash_api::LOCK => {
             let lock: Lock = serde_json::from_slice(body).map_err(json)?;
             let (signed, witness) = lock.decode(lookup)?;
-            let certificate = hub.lock(&signed, &witness).map_err(problem)?;
+            let certificate = match lock.transaction() {
+                Some(transaction) => hub.lock_tx(&signed, &witness, transaction),
+                None => hub.lock(&signed, &witness),
+            }
+            .map_err(problem)?;
             serde_json::to_vec(&Locked::new(&certificate))
+        }
+        decide if decide.starts_with("/v1/lock/") && decide.ends_with("/decide") => {
+            let id =
+                licash_api::lock_id(&decide["/v1/lock/".len()..decide.len() - "/decide".len()])?;
+            let decision = hub.decide(&id).map_err(problem)?;
+            let settled = match decision.branch {
+                Settled::Pay => licash_api::Settled::Pay,
+                Settled::Refund => licash_api::Settled::Refund,
+            };
+            serde_json::to_vec(&licash_api::Decided {
+                branch: settled,
+                issuances: Issued::new(&decision.issued).issuances,
+            })
         }
         licash_api::SETTLE => {
             let settle: Settle = serde_json::from_slice(body).map_err(json)?;
@@ -521,6 +545,27 @@ fn release(hub: &Hub, kept: &Mutex<inbox::Inbox>, body: &[u8]) -> Result<Vec<u8>
 
 fn lock_state(hub: &Hub, id: &str, lies: &[LockLie]) -> Result<Vec<u8>, Problem> {
     let id = licash_api::lock_id(id)?;
+    if let Some(lock) = hub.tx_locked(&id).map_err(problem)? {
+        let branch = |settled: Settled| match settled {
+            Settled::Pay => licash_api::Settled::Pay,
+            Settled::Refund => licash_api::Settled::Refund,
+        };
+        let mut state = LockState::new(
+            &lock.proposal,
+            &lock.certificate,
+            lock.settled.map(branch),
+            None,
+        )
+        .with_signatures(&hub.lock_signatures(&id).map_err(problem)?)
+        .of_transaction(lock.decision.map(branch));
+        if let Some(checkpoint) = hub
+            .checkpoint_named(lock.terms.checkpoint())
+            .map_err(problem)?
+        {
+            state = state.with_checkpoint(&checkpoint);
+        }
+        return Ok(serde_json::to_vec(&state).unwrap());
+    }
     let lock = hub.locked(&id).map_err(problem)?;
     let signatures = hub.lock_signatures(&id).map_err(problem)?;
     let mut settled = lock.settled.map(|branch| match branch {
@@ -744,6 +789,11 @@ pub struct View(Arc<Mutex<chain::Chain>>);
 
 #[allow(dead_code)]
 impl View {
+    /// The checkpoint at `height` of the chain.
+    pub fn checkpoint(&self, height: u32) -> licash::chain::Checkpoint {
+        self.0.lock().unwrap().checkpoint(height)
+    }
+
     pub fn height(&self) -> u32 {
         self.0.lock().unwrap().height()
     }

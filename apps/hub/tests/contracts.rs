@@ -4206,6 +4206,7 @@ async fn a_force_close_claims_a_lock_paying_her_once_activated_at_depth() -> Res
                 expiry,
                 depth,
                 tip,
+                tx: None,
             };
             activation::protection(&bob, &mine.join("wallet.sqlite"), &lock)
         };

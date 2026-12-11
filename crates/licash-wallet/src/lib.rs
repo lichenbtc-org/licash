@@ -66,6 +66,7 @@ mod store;
 mod swaps;
 mod target;
 pub mod timer;
+mod txlocks;
 mod upgrade;
 
 use std::{
@@ -143,6 +144,7 @@ pub use swaps::{
     TERMS_FRESH,
 };
 pub use target::Target;
+pub use txlocks::{TxExpected, TxHandover, TxLockTerms, TxOwed};
 pub use upgrade::{
     give_up_notes, give_up_notes_in_place, stamp as upgrade_stamp, upgrade_summary, Counted,
     HubNotes, UpgradeSummary,
@@ -745,6 +747,11 @@ pub struct Revealing<'a> {
     pub depth: u32,
     /// The chain's height, the highest the wallet knows.
     pub tip: u32,
+    /// Of a lock of a transaction's terms ([`Wallet::accept_tx_lock`]),
+    /// what it pays the wallet: only a contract of a graph that reads such
+    /// locks (20 or later), able to claim that much, protects it. `expiry`
+    /// and `depth` are its terms'.
+    pub tx: Option<Msat>,
 }
 
 /// Whether a contract of the wallet's claims a lock paying it on Bitcoin,
@@ -2526,6 +2533,19 @@ impl<T: Transport> Wallet<T> {
                 Err(e) => resumed.pending.push((key, e.to_string())),
             }
         }
+        let owed: Vec<[u8; 32]> = self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT id FROM owed_tx_locks WHERE settled IS NULL ORDER BY created_at",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?;
+        for id in owed {
+            let key = hex::encode(id);
+            if let Err(e) = self.follow_owed_tx_lock(&key).await {
+                resumed.pending.push((key, e.to_string()));
+            }
+        }
         for hash in self.open_invoices()? {
             match self.advance_invoice(&hash).await {
                 Ok(invoice) => resumed.invoices.push(invoice),
@@ -3201,6 +3221,8 @@ fn keeping_of(info: &Info, skipped: bool) -> Msat {
 struct Made {
     outputs: Vec<Output>,
     openings: Vec<Opening>,
+    /// The index among `parts` of the one each output pays.
+    order: Vec<usize>,
 }
 
 /// The outputs of `branch` paying each of `parts` its amount, under
@@ -3212,17 +3234,22 @@ fn outputs(
     branch: Branch,
     parts: &[(Address, Msat)],
 ) -> Result<Made, Error> {
-    let mut order: Vec<&(Address, Msat)> = parts.iter().collect();
+    let mut order: Vec<usize> = (0..parts.len()).collect();
     for last in (1..order.len()).rev() {
         order.swap(last, (OsRng.next_u64() % (last as u64 + 1)) as usize);
     }
     let (mut outputs, mut openings) = (Vec::new(), Vec::new());
-    for (position, (to, amount)) in order.into_iter().enumerate() {
+    for (position, &part) in order.iter().enumerate() {
+        let (to, amount) = &parts[part];
         let derivation = ephemeral.derive(to, *amount, branch, position)?;
         outputs.push(Output::from_derivation(keyset, &derivation)?);
         openings.push(derivation.opening().clone());
     }
-    Ok(Made { outputs, openings })
+    Ok(Made {
+        outputs,
+        openings,
+        order,
+    })
 }
 
 /// The witness of `proposal`, which spends `inputs`, paying the outputs

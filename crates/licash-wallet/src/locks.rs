@@ -84,7 +84,12 @@ pub struct Lock {
     pub id: String,
     pub hub: String,
     pub payee: Address,
+    /// Of a transaction lock ([`Lock::tx`]), the transaction's id.
     pub hash: [u8; 32],
+    /// Whether it waits for a transaction ([`Wallet::lock_tx`]), not for
+    /// the preimage of `hash`; its [`LockState::Paid`] names the
+    /// transaction's id.
+    pub tx: bool,
     /// Paid to the payee.
     pub amount: Msat,
     /// Paid to the hub on top, in the pay branch.
@@ -323,40 +328,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         let checkpoint = locks.checkpoint().map_err(|p| unavailable(url, p))?;
         let depth = locks.min_depth.max(1);
-        let latest = locks
-            .latest_expiry(depth)
-            .map_err(|p| unavailable(url, p))?;
-        // Its refund claimable on Bitcoin by her contracts there, if any:
-        // owed from its expiry at depth, by the time they are closed.
-        let expiry = match (self.lock_horizon(url, locks.height)?, expiry) {
-            (None, expiry) => expiry.unwrap_or(latest),
-            (Some(horizon), None) => {
-                let fits = latest.min(horizon.saturating_sub(depth));
-                if fits <= locks.height {
-                    return Err(Error::Invalid(format!(
-                        "no lock at {url} can expire, at depth {depth}, by block {horizon}, \
-                         when her contracts there are closed: its refund would be unprotected"
-                    )));
-                }
-                fits
-            }
-            (Some(horizon), Some(expiry)) => {
-                if expiry.saturating_add(depth) > horizon {
-                    return Err(Error::Invalid(format!(
-                        "a lock at {url} expiring at {expiry} is owed its refund at depth \
-                         {depth} only after block {horizon}, when her contracts there are \
-                         closed: it would be unprotected"
-                    )));
-                }
-                expiry
-            }
-        };
-        if expiry <= locks.height || expiry > latest {
-            return Err(Error::Invalid(format!(
-                "expiry {expiry} outside what hub {url} admits, {} to {latest}",
-                locks.height + 1
-            )));
-        }
+        let expiry = self.lock_expiry(url, locks, depth, expiry)?;
         // A lock freezes all the notes it spends until it settles, change
         // included: the pay branch has no output outside the lock. So it
         // spends one note of the amount and its fee exactly, which the
@@ -528,6 +500,9 @@ impl<T: Transport> Wallet<T> {
     }
 
     async fn advance_lock_from(&self, id: &ProposalId, height: Option<u32>) -> Result<(), Error> {
+        if self.is_tx_lock(id)? {
+            return self.advance_tx_lock(id).await;
+        }
         type Row = (
             i64,
             String,
@@ -647,7 +622,7 @@ impl<T: Transport> Wallet<T> {
 
     /// Keep the wallet's notes of the branch its hub `settlement` issued
     /// for lock `proposal`, and record the lock settled.
-    fn keep_settlement(
+    pub(crate) fn keep_settlement(
         &self,
         url: &str,
         keyset: &Keyset,
@@ -728,7 +703,7 @@ impl<T: Transport> Wallet<T> {
 
     /// The wallet's notes of `branch` of `proposal`, opened from the hub's
     /// `issued` for that branch, each verified in the lock's context.
-    fn opened_branch(
+    pub(crate) fn opened_branch(
         &self,
         url: &str,
         keyset: &Keyset,
@@ -812,7 +787,7 @@ impl<T: Transport> Wallet<T> {
 
     /// The lock `id` as the hub at `url` holds it, decoded and checked, with
     /// its keyset and the hub's id and what it says of itself.
-    async fn lock_view(
+    pub(crate) async fn lock_view(
         &self,
         url: &str,
         id: &ProposalId,
@@ -1287,6 +1262,7 @@ impl<T: Transport> Wallet<T> {
             expiry: terms.expiry(),
             depth: terms.depth(),
             tip,
+            tx: None,
         };
         let unrevealed =
             |why: String| unavailable(url, format!("its preimage not revealed: {why}"));
@@ -1311,6 +1287,19 @@ impl<T: Transport> Wallet<T> {
                 Ok(true)
             }
         }
+    }
+
+    /// Whether the lock `id` waits for a transaction ([`Wallet::lock_tx`]).
+    fn is_tx_lock(&self, id: &ProposalId) -> Result<bool, Error> {
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT tx_bytes IS NOT NULL FROM locks WHERE id = ?1",
+                [id.as_bytes()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+        })
     }
 
     /// Whether the lock `id` is owed to the wallet, its preimage revealed.
@@ -1421,7 +1410,8 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     l.certificate IS NOT NULL, s.branch, s.preimage, s.id IS NOT NULL, l.abandoned,
     l.created_at, l.invoice, l.failure, v.provider, v.invoice,
     (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
-    (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id)
+    (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id),
+    l.tx_bytes IS NOT NULL
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
@@ -1477,6 +1467,7 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         hub: r.get(1)?,
         payee,
         hash: r.get(3)?,
+        tx: r.get(19)?,
         amount: crate::store::msat(amount),
         fee: crate::store::msat(fee),
         expiry: r.get(6)?,
