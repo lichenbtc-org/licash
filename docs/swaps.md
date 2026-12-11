@@ -2,11 +2,13 @@
 
 `licash-swaps` serves a swap provider (`crates/licash-swaps`) over the HTTP
 API of `licash_api::swaps`: clients swap notes at one hub for notes at
-another, with a timed lock at each under the client's hash. The provider
+another, with a timed lock at each, a point lock ([hub.md](hub.md)): a swap
+of notes is of point locks only, while what touches Bitcoin or Lightning
+(payouts, invoices, deposits, receipts) stays on hash locks. The provider
 is asked to lock to a one-time address of the client's, one for each
 swap, invoice or deposit, never the address the client reuses, so it sees
-the hash, amount and timing of its lock and cannot link requests to one
-wallet by address.
+the point or hash, amount and timing of its lock and cannot link requests
+to one wallet by address.
 `licash-swaps --help` lists the commands, flags and environment variables.
 
 ```sh
@@ -88,29 +90,32 @@ any change, to the hub, which refunds the lock at once
 provider that names it, of a hub that names `refund-released`, and does so
 by itself once the provider declined or gave up its swap.
 
-A swap of notes may be of point locks ([hub.md](hub.md)) instead of
-hash locks, so that the two hubs see unrelated points, not one hash. The
-client locks to the provider at hub `from` under a point `T` (paid by a
-scalar `t`), and asks for the swap with a `tweak` `d`, a nonzero scalar,
-in its request (`POST /v1/swaps`). The provider locks to the client at hub
-`to` under `T + d·G`, expiring as for a hash. The client claims that lock
-with `t + d`, which the provider reads at hub `to` (the lock's `preimage`)
-and, less `d`, claims the client's lock with: `t`. The provider takes one
-only if both hubs name `point-locks`, as the lock's kind and the tweak
-agree (a point lock without a tweak, or a hash lock with one, is declined),
-and the tweak leaves a point; otherwise it declines, and the client's
-lock is given up as for any declined swap. It never takes one into its own
-hub's notes. It names `point-locks` in `/v1/swaps/info` features; a client
-asks only a provider that does, between hubs that do, and only if it
-guards point locks (it records `t` and `d` with the swap before it locks,
-and makes a hash swap otherwise). The swap's `hash` in
-its record is a hash of the point locked to at `to`, so that one swap is
-taken to a point. Its provider's file is of version 4, which adds the table
-`provider_points` (a swap with no row is a swap of a hash); a file of
-version 3 gets it empty at its first open, and its swaps are read as before.
-The provider's wallet claims the client's lock with a scalar its hub `to`
-already shows, as it claims with a published preimage, so it needs no
-contract of graph 21 for that: the client's claim at `to` does.
+A swap of notes is of point locks only, so that the two hubs see unrelated
+points, not one hash. The client locks to the provider at hub `from` under a
+point `T` (paid by a scalar `t`), and asks for the swap with a `tweak` `d`, a
+nonzero scalar, in its request (`POST /v1/swaps`). The provider locks to the
+client at hub `to` under `T + d·G`, expiring as the client's lock allows. The
+client claims that lock with `t + d`, which the provider reads at hub `to`
+(the lock's `preimage`) and, less `d`, claims the client's lock with: `t`.
+The provider takes one only if both hubs name `point-locks`, as the lock's
+kind and the tweak agree, and the tweak leaves a point. A swap of notes
+under a hash, a point lock without a tweak or a hash lock with one is
+declined, and the client's lock is given up as for any declined swap. It
+names `point-locks` in `/v1/swaps/info` features; a client asks only a
+provider that does, between hubs that do, and refuses the swap before it
+locks anything otherwise: there is no hash fallback. A client records `t`
+and `d` with the swap before it locks. The swap's `hash` in its record is a
+hash of the point locked to at `to`, so that one swap is taken to a point.
+Its provider's file is of version 4, which adds the table `provider_points`;
+a file of version 3 gets it empty at its first open, and a swap with no row
+is read as before. The provider's wallet claims the client's lock with a
+scalar its hub `to` already shows, as it claims with a published preimage,
+so it needs no contract of graph 21 for that. The client's wallet claims the
+provider's lock at `to` where a contract of its at that hub (graph 21 or
+later) claims it, with the protection a contract gives; where it has none
+there, or installs no guard, on trust in the hub, as it claims a hash lock.
+A provider whose own hub issues the notes (`Issuer`) still takes hash swaps
+into them, which a wallet no longer makes.
 
 A client whose balance is split between hubs pays one swap of notes from
 several (`POST /v1/swaps`, an optional `parts` list of `{from, lock, tweak?}`
@@ -120,9 +125,8 @@ beside the request's own `from` and `lock`, which is the first part; at most
 lock at `to` and claims every part or none: nothing is claimed before the
 client claims that lock, which shows the secret all the parts are claimed
 with. A provider that names `parts` in its features takes them; a client
-asks no other, as one that does not would take the first part alone. Hash
-locks all lie under the one hash, and a part names no tweak. Point locks
-lie under `T` (the first part) and `T + e·G` (each other part, `e` its
+asks no other, as one that does not would take the first part alone. The
+locks lie under `T` (the first part) and `T + e·G` (each other part, `e` its
 `tweak`, nonzero and unlike any other's), the provider's lock at `to`
 under `T + d·G`: no two hubs see one point. The provider claims the first
 part with `t` (the client's claim less `d`) and each other part with
@@ -130,8 +134,7 @@ part with `t` (the client's claim less `d`) and each other part with
 
 The provider takes the swap only if every part is a distinct lock, at a
 distinct hub it swaps from (not `to`), certified by its hub, unsettled,
-paying the provider, of the first part's kind (the same hash, or the point
-the tweak says), and together they pay the amount and the fee on the total
+paying the provider, under the point the tweak says, and together they pay the amount and the fee on the total
 amount, as for a swap of one lock. Each part counts against its own hub's
 intake limit. The provider's lock expires as for one part, from the soonest
 expiry of the parts: it is declined if that is too soon. All the parts are

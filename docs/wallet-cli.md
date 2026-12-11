@@ -395,8 +395,11 @@ Existing pending spends need no conversion; transactions abandoned by an
 older version cannot be reconstructed automatically.
 
 `swap <amount> --to <hub> --provider <url>` swaps notes at another hub for
-`amount` at `<hub>` through a swap provider, with a lock at each hub:
-nothing is revealed until the provider's lock pays the wallet, and a swap
+`amount` at `<hub>` through a swap provider, with a point lock at each hub
+(a swap of notes is of point locks only, so it is refused before anything is
+locked unless the provider and both hubs name `point-locks`; Lightning and
+on-chain routes stay on hashes): nothing is revealed until the provider's
+lock pays the wallet, and a swap
 that fails leaves the wallet's lock to return once expired. `resume` takes
 a pending swap on. Without `--provider`, the wallet takes one announced on
 Nostr (on `--relay`, else the relays its hubs name) that swaps the amount
@@ -416,7 +419,9 @@ both hubs say and the wallet's own: with `--chain` (or
 `LICASH_WALLET_CHAIN`), its tip, else the last block it scanned. So a
 provider and its hub saying the chain is behind cannot have an expired
 lock's preimage revealed unless the source hub says so too, or the wallet
-knows the tip itself.
+knows the tip itself. The provider's point lock is claimed as a contract of the wallet's at
+that hub protects it (graph 21 or later), and on trust in the hub where it
+has none, as a hash lock is.
 
 Without `--from`, a swap, a Lightning invoice paid with `--via` and a payout
 (`pay` to an address on Bitcoin) no single hub covers is paid from several:
