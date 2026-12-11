@@ -60,6 +60,7 @@ mod refunds;
 mod safety;
 pub mod samples;
 pub mod stats;
+mod upgrade;
 mod vias;
 
 pub use autobackup::{backup_file_most, find_backup};
@@ -73,6 +74,7 @@ pub use devices::{FrozenHub, HubExport};
 pub use recoveries::DisputeTrial;
 pub use samples::BalanceSample;
 pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Way};
+pub use upgrade::{give_up_notes, upgrade_summary, UpgradeCount, UpgradeHub, UpgradeSummary};
 
 /// The tweaks of the next blocks to look in for payments on Bitcoin,
 /// fetched ahead of a scan ([`Wallet::tweaks`]).

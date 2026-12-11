@@ -66,10 +66,11 @@ pub use log::{set_logger, Logger};
 pub use tor::TorClient;
 #[cfg(feature = "native")]
 pub use wallet::{
-    backup_file_most, find_backup, state_bundle_most, wallet_exists, AppTerms, BalancePoint,
-    BalanceSample, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
-    ConnectedApp, Contact, DisputeTrial, ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount,
-    HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Wallet, Way,
+    backup_file_most, find_backup, give_up_notes, state_bundle_most, upgrade_summary,
+    wallet_exists, AppTerms, BalancePoint, BalanceSample, Bridge, BridgeAccount, BridgeApp,
+    BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, DisputeTrial, ExportedNotes,
+    Flow, FoundBridge, FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes, StatEvent,
+    Stats, TopUpRules, UpgradeCount, UpgradeHub, UpgradeSummary, Wallet, Way,
 };
 
 pub use bearers::{BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
