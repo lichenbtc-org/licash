@@ -14,7 +14,9 @@
 //! funded and no lock to a peer for an invoice. Every other row, accepted,
 //! locked, paid, done, lost or refunded, or failed after an outgoing leg,
 //! refuses. A payment of an invoice failed at the node ended: it is never
-//! started again.
+//! started again. The locks of a swap paid by several ([`crate::parts`]) are
+//! each released or refused as that swap's row says: all of them once it
+//! failed with no lock at `to`.
 //!
 //! The release and every take of the lock hold the lock's [`Hold`], so a
 //! release under way refuses a take with `unavailable` and the other way
@@ -44,7 +46,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the swap is under way"));
         };
-        if let Some(row) = self.row(&key).map_err(unavailable)? {
+        if let Some(row) = self.swap_of_lock(&key).map_err(unavailable)? {
             if !self.unusable(&row).map_err(unavailable)? {
                 return Err(declined(
                     "the provider took this lock: it waits for its expiry",

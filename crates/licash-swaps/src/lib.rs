@@ -62,6 +62,7 @@ mod invoices;
 mod issue;
 mod names;
 mod own;
+mod parts;
 mod payouts;
 mod receives;
 mod release;
@@ -554,7 +555,9 @@ impl Row {
 
 const LAST_EVENT: &str = "SELECT coalesce(max(seq), 0) FROM provider_events";
 
-const ROWS: &str = "SELECT id, hash, from_url, to_url, address, amount, fee, paid, expiry_height,
+const ROWS: &str = "SELECT id, hash, from_url, to_url, address, amount, fee,
+    paid + coalesce((SELECT sum(paid) FROM provider_parts WHERE id = provider_swaps.id), 0),
+    expiry_height,
     lock, preimage, state, reason, created_at, updated_at, kind = 'chain', expiry_from_height,
     kind = 'own', kind = 'lightning',
     (SELECT point FROM provider_points WHERE id = provider_swaps.id),
@@ -1009,6 +1012,7 @@ impl<T: Transport> Provider<T> {
         // Not into a hub's own notes, which its issuer locks under hashes.
         if self.issuer.is_none() {
             features.push(swaps::FEATURE_POINT_SWAPS.to_owned());
+            features.push(swaps::FEATURE_PARTS.to_owned());
         }
         Ok(swaps::Info {
             address: self.wallet.address(),
@@ -1295,13 +1299,14 @@ impl<T: Transport> Provider<T> {
         // Owed first: a swap claimed between the reads is counted twice,
         // never not at all.
         let owed = self.store.read(|c| {
-            Ok(c.query_row(
+            let first = c.query_row(
                 "SELECT coalesce(sum(paid), 0) FROM provider_swaps
                  WHERE state IN ('accepted', 'locked', 'paid')
                     AND from_url IN (SELECT value FROM json_each(?1))",
-                [listed],
+                [&listed],
                 |r| r.get(0).map(store::msat),
-            )?)
+            )?;
+            Ok(first.saturating_add(parts::owed(c, &listed)?))
         })?;
         let holds = self
             .wallet
@@ -1487,17 +1492,23 @@ impl<T: Transport> Provider<T> {
                 return Err(declined(format!("no swaps from hub {from}")));
             }
         }
-        let Some(_hold) = Hold::take(&self.busy, key) else {
-            return Err(unavailable("the swap is under way"));
-        };
+        let keys = parts::keys(request)?;
+        let beside_hubs = parts::beside_hubs(request, at, from, to, own.is_some())?;
+        let _holds = self.hold_all(&keys)?;
+        let taken = self.store.read(|c| parts::taken(c, &key, &keys[1..]));
+        if let Some(why) = taken.map_err(unavailable)? {
+            return Err(declined(why));
+        }
         let incoming = self.incoming(from, &key).await?;
+        let beside = self.check_beside(request, &beside_hubs, &incoming).await?;
         let fee = config.fee.due(request.amount);
         let due = request.amount.saturating_add(fee);
-        if incoming.amount < due {
-            return Err(declined(format!(
-                "the lock pays {}, the swap {due}",
-                incoming.amount
-            )));
+        let pays = (beside.iter()).fold(incoming.amount, |sum, part| sum.saturating_add(part.paid));
+        if pays < due {
+            return Err(declined(match beside.is_empty() {
+                true => format!("the lock pays {pays}, the swap {due}"),
+                false => format!("the locks pay {pays}, the swap {due}"),
+            }));
         }
         if incoming.settled.is_some() || incoming.preimage.is_some() {
             return Err(declined("the lock is settled"));
@@ -1544,12 +1555,19 @@ impl<T: Transport> Provider<T> {
         let latest = locks
             .latest_expiry(locks.min_depth.max(1))
             .map_err(unavailable)?;
-        let expiry = incoming.expiry.saturating_sub(lead).min(latest);
-        let room = locks.height.max(incoming.height).saturating_add(MIN_ROOM);
+        // Each part's own lead is the one at `to`: the provider's lock
+        // expires before the soonest of the parts, which it claims last.
+        let soonest = (beside.iter())
+            .map(|part| part.expiry)
+            .fold(incoming.expiry, u32::min);
+        let height = (beside.iter())
+            .map(|part| part.height)
+            .fold(incoming.height, u32::max);
+        let expiry = soonest.saturating_sub(lead).min(latest);
+        let room = locks.height.max(height).saturating_add(MIN_ROOM);
         if expiry < room {
             return Err(declined(format!(
-                "the lock expires at {}: too soon to lock at hub {to} {lead} blocks earlier",
-                incoming.expiry
+                "the lock expires at {soonest}: too soon to lock at hub {to} {lead} blocks earlier"
             )));
         }
         let terms = Terms {
@@ -1561,6 +1579,7 @@ impl<T: Transport> Provider<T> {
             paid: incoming.amount,
             expiry_from: incoming.expiry,
             expiry,
+            beside,
         };
         self.record(request, &key, &terms, &to_info, own_address.is_some())
             .await?;
@@ -1585,7 +1604,8 @@ impl<T: Transport> Provider<T> {
             && to == Some(request.to)
             && row.address == request.address.to_bytes()
             && row.amount == request.amount
-            && row.point.map(|p| p.tweak) == request.tweak()?;
+            && row.point.map(|p| p.tweak) == request.tweak()?
+            && self.same_parts(&row.id, request, address)?;
         if !same {
             return Err(declined("another swap of this lock"));
         }
@@ -1605,6 +1625,8 @@ struct Terms<'a> {
     paid: Msat,
     expiry_from: u32,
     expiry: u32,
+    /// The locks beside the first, each at a hub of its own.
+    beside: Vec<parts::Beside>,
 }
 
 /// Recording and locking.
@@ -1623,6 +1645,9 @@ impl<T: Transport> Provider<T> {
     ) -> Result<(), Problem> {
         let _taking = self.taking.lock().await;
         self.admit(terms.from, terms.paid)?;
+        for part in &terms.beside {
+            self.admit(&part.hub, part.paid)?;
+        }
         // A hub issues its own lock: it pays from no stock of its notes.
         if !(own && self.issuer.is_some()) {
             let balance = self.wallet.balance().map_err(unavailable)?;
@@ -1648,9 +1673,14 @@ impl<T: Transport> Provider<T> {
             from: terms.from.to_owned(),
             to: terms.to.to_owned(),
         };
+        let besides: Vec<[u8; 32]> = terms.beside.iter().map(|part| part.key).collect();
+        const HASH_TAKEN: &str = "a swap under this hash was taken before";
         let recorded = self.store.write(|tx| {
             if held_beyond_swaps(tx, &terms.hash)? {
-                return Ok(false);
+                return Ok(Some(HASH_TAKEN));
+            }
+            if let Some(why) = parts::taken(tx, id, &besides)? {
+                return Ok(Some(why));
             }
             let at = now();
             let inserted = tx.execute(
@@ -1686,13 +1716,14 @@ impl<T: Transport> Provider<T> {
                         params![id, Issue::new_ephemeral()],
                     )?;
                 }
+                parts::record(tx, id, &terms.beside)?;
                 emit(tx, &notice)?;
             }
-            Ok(inserted == 1)
+            Ok((inserted == 0).then_some(HASH_TAKEN))
         });
         match recorded {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(declined("a swap under this hash was taken before")),
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(declined(why)),
             Err(e) => Err(unavailable(e)),
         }
     }
@@ -2183,49 +2214,135 @@ impl<T: Transport> Provider<T> {
         Ok(())
     }
 
-    /// Claim the client's lock of the swap `row` with the preimage it
+    /// Claim the client's locks of the swap `row` with the preimage it
     /// revealed, late as hub `from` takes it: the provider paid the client
-    /// already, so the preimage is out and buys nothing more. Lost once
-    /// the hub refuses for good, the lock expired or refunded.
+    /// already, so the preimage is out and buys nothing more. Each lock,
+    /// the soonest to expire first, is claimed on its own: one refused for
+    /// good is lost, one not answered is tried again by the next step,
+    /// with the others claimed meanwhile. The swap is done once every lock
+    /// is claimed, and lost once none is open and one was lost.
     async fn claim(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
         let revealed = row.preimage.expect("paid on it");
-        let preimage = match &row.point {
+        let first = match &row.point {
             Some(point) => point.claimed(&revealed)?,
             None => revealed,
         };
         let key = hex::encode(id);
-        match self.wallet.claim_revealed(&row.from, &key, &preimage).await {
-            Ok(_) | Err(licash_wallet::Error::AlreadyReceived) => {
-                tracing::info!(id = %key, amount = %row.amount, fee = %row.fee, "swap done");
-                let notice = Notice::Done {
-                    id: key,
-                    amount: row.amount,
-                    fee: row.fee,
-                };
-                self.advance(id, Stage::Paid, Stage::Done, None, Some((&notice, "")))?;
+        let parts = self.stored_parts(id)?;
+        let mut open = vec![ToClaim {
+            part: None,
+            hub: &row.from,
+            lock: *id,
+            expiry: row.expiry_from,
+            secret: first,
+        }];
+        for part in parts.iter().filter(|p| p.state == parts::Claim::Open) {
+            open.push(ToClaim {
+                part: Some(part.idx),
+                hub: &part.hub,
+                lock: part.lock,
+                expiry: part.expiry,
+                secret: part.secret(&first)?,
+            });
+        }
+        open.sort_by_key(|claim| claim.expiry);
+        let mut lost = Vec::new();
+        let mut stuck = None;
+        for claim in open {
+            let ToClaim {
+                part: idx,
+                hub,
+                lock,
+                expiry,
+                secret,
+            } = claim;
+            match self.claim_lock(id, row, hub, &lock, expiry, &secret).await {
+                Ok(None) => {
+                    if let Some(idx) = idx {
+                        self.end_part(id, idx, parts::Claim::Claimed)?;
+                    }
+                }
+                Ok(Some(reason)) => {
+                    if let Some(idx) = idx {
+                        self.end_part(id, idx, parts::Claim::Lost)?;
+                    }
+                    lost.push(reason);
+                }
+                Err(e) => {
+                    stuck.get_or_insert(e);
+                }
             }
-            Err(e) if refused_for_good(&e) => {
-                let reason = format!("the client's lock was not claimed: {e}");
-                tracing::error!(id = %key, amount = %row.amount, reason, "swap lost");
-                let notice = Notice::Lost {
-                    id: key,
-                    amount: row.amount,
-                    reason: reason.clone(),
-                };
-                self.advance(id, Stage::Paid, Stage::Lost, None, Some((&notice, &reason)))?;
-            }
-            Err(e) => {
-                self.check_late(id, row).await?;
-                return Err(e.into());
-            }
+        }
+        if let Some(e) = stuck {
+            return Err(e);
+        }
+        for part in parts.iter().filter(|p| p.state == parts::Claim::Lost) {
+            lost.push(format!(
+                "the client's lock {} at {} was not claimed",
+                hex::encode(part.lock),
+                part.hub
+            ));
+        }
+        if lost.is_empty() {
+            tracing::info!(id = %key, amount = %row.amount, fee = %row.fee, "swap done");
+            let notice = Notice::Done {
+                id: key,
+                amount: row.amount,
+                fee: row.fee,
+            };
+            self.advance(id, Stage::Paid, Stage::Done, None, Some((&notice, "")))?;
+        } else {
+            let reason = lost.join("; ");
+            tracing::error!(id = %key, amount = %row.amount, reason, "swap lost");
+            let notice = Notice::Lost {
+                id: key,
+                amount: row.amount,
+                reason: reason.clone(),
+            };
+            self.advance(id, Stage::Paid, Stage::Lost, None, Some((&notice, &reason)))?;
         }
         Ok(())
     }
 
+    /// Claim the client's lock `lock` at hub `hub` of the swap `row` with
+    /// `secret`: none if claimed, why not if refused for good.
+    async fn claim_lock(
+        &self,
+        id: &[u8; 32],
+        row: &Row,
+        hub: &str,
+        lock: &[u8; 32],
+        expiry_from: u32,
+        secret: &[u8; 32],
+    ) -> Result<Option<String>, Error> {
+        match self
+            .wallet
+            .claim_revealed(hub, &hex::encode(lock), secret)
+            .await
+        {
+            Ok(_) | Err(licash_wallet::Error::AlreadyReceived) => Ok(None),
+            Err(e) if refused_for_good(&e) => {
+                Ok(Some(format!("the client's lock was not claimed: {e}")))
+            }
+            Err(e) => {
+                self.check_late(id, row, hub, lock, expiry_from).await?;
+                Err(e.into())
+            }
+        }
+    }
+
     /// Alert the operator, once, if the provider paid the swap `row` but
-    /// has yet to claim the client's lock within its margin, and the time
-    /// to confirm on Bitcoin, of that lock's expiry: lost once it expires.
-    async fn check_late(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
+    /// has yet to claim the client's lock `lock` at hub `from` within its
+    /// margin, and the time to confirm on Bitcoin, of that lock's expiry,
+    /// `expiry_from`: lost once it expires.
+    async fn check_late(
+        &self,
+        id: &[u8; 32],
+        row: &Row,
+        from: &str,
+        lock: &[u8; 32],
+        expiry_from: u32,
+    ) -> Result<(), Error> {
         // Not hub `from`'s height alone, which may stop answering, or lag:
         // the highest of either hub, or of the provider's own.
         let hubs = self.wallet.hubs()?;
@@ -2239,31 +2356,44 @@ impl<T: Transport> Provider<T> {
             Some(issuer) => issuer.blocking(|issuer| Ok(issuer.height())).await,
             None => Ok(None),
         };
-        let height = [at(&row.from), at(&row.to), own.ok().flatten()]
+        let height = [at(from), at(&row.to), own.ok().flatten()]
             .into_iter()
             .flatten()
             .max();
         let late = self.config.margin.saturating_add(self.config.confirm);
         // A hub that follows no chain now says nothing of its height: the
         // operator is told early rather than late.
-        if height.is_some_and(|h| h < row.expiry_from.saturating_sub(late)) {
+        if height.is_some_and(|h| h < expiry_from.saturating_sub(late)) {
             return Ok(());
         }
         let mut alerted = self.late.lock().unwrap_or_else(PoisonError::into_inner);
-        if !alerted.insert(*id) {
+        if !alerted.insert(*lock) {
             return Ok(());
         }
+        let which = if lock == id {
+            String::new()
+        } else {
+            format!(" {}", hex::encode(lock))
+        };
         let message = format!(
-            "The provider paid swap {} at {} but has not claimed the client's lock at {} yet, \
-             which expires at {}: unclaimed by then, the swap is lost. Check that hub.",
+            "The provider paid swap {} at {} but has not claimed the client's lock{which} at {from} yet, \
+             which expires at {expiry_from}: unclaimed by then, the swap is lost. Check that hub.",
             hex::encode(id),
             row.to,
-            row.from,
-            row.expiry_from
         );
         tracing::error!(id = %hex::encode(id), "{message}");
         self.alert(&message)
     }
+}
+
+/// A client's lock of a swap paid, to claim: the swap's first (no `part`)
+/// or the part at that position.
+struct ToClaim<'a> {
+    part: Option<u32>,
+    hub: &'a str,
+    lock: [u8; 32],
+    expiry: u32,
+    secret: [u8; 32],
 }
 
 /// What the provider recorded.

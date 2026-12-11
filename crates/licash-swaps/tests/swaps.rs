@@ -20,7 +20,7 @@ use licash::crypto::{generator_mul, Point, ScalarBytes};
 use licash::spend::{lock_hash, ChainProfile, FundedOutput, ProposalId};
 use licash::value::{own_lock_context, public_prove};
 use licash_api::{
-    swaps::{self, Request},
+    swaps::{self, Part, Request},
     Code, Fee, Hex, Problem, SpendFee,
 };
 use licash_swaps::{Config, Issuer, Notice, Provider, Stage};
@@ -29,6 +29,7 @@ use net::{one_time_address, Fault, Link, Net};
 
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
+const C: &str = "http://c.test";
 const PROVIDER: &str = "http://swaps.test";
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
@@ -3243,15 +3244,16 @@ async fn a_point_lock_its_client_never_claims_returns_to_the_provider() {
 }
 
 #[test]
-fn a_provider_file_of_version_3_gains_the_table_of_point_swaps_and_keeps_its_swaps() {
+fn a_provider_file_of_version_3_gains_the_tables_of_point_and_part_swaps_and_keeps_its_swaps() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wallet.sqlite");
     drop(bare_provider(&path));
     let db = rusqlite::Connection::open(&path).unwrap();
-    // As the build before wrote it: no table of point swaps, a swap of a
-    // hash in it.
+    // As the build before wrote it: no table of point swaps or of parts, a
+    // swap of a hash in it.
     db.execute_batch(
-        "DROP TABLE provider_points;
+        "DROP TABLE provider_parts;
+         DROP TABLE provider_points;
          UPDATE schema_versions SET version = 3 WHERE component = 'provider';",
     )
     .unwrap();
@@ -3283,6 +3285,10 @@ fn a_provider_file_of_version_3_gains_the_table_of_point_swaps_and_keeps_its_swa
         .query_row("SELECT count(*) FROM provider_points", [], |r| r.get(0))
         .unwrap();
     assert_eq!(points, 0);
+    let parts: i64 = db
+        .query_row("SELECT count(*) FROM provider_parts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(parts, 0);
 
     // A file of a later version is refused, and left as it is.
     db.execute(
@@ -3293,4 +3299,538 @@ fn a_provider_file_of_version_3_gains_the_table_of_point_swaps_and_keeps_its_swa
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let refused = Provider::open(wallet, Config::default()).err().unwrap();
     assert!(refused.to_string().contains("swaps schema 5"), "{refused}");
+}
+
+impl Eco {
+    /// Hub C, timed as A is by `window`, known to the provider and to the
+    /// client, which holds 100 there.
+    async fn third_hub(&self, window: u32) {
+        let timing = licash_hub::Timing {
+            window,
+            ..net::TIMING
+        };
+        self.net.start_timed(C, FEE, timing);
+        self.provider().wallet().add_hub(C).await.unwrap();
+        self.client.add_hub(C).await.unwrap();
+        for _ in 0..20 {
+            let note = self.net.pay(C, &self.client.address(), 5);
+            self.client.receive(&note).unwrap();
+        }
+    }
+
+    /// The client's lock of `amount` to the provider at `url` under
+    /// `hash`, expiring at `expiry` if given.
+    async fn pay_hash(
+        &self,
+        url: &str,
+        amount: Msat,
+        hash: [u8; 32],
+        expiry: Option<u32>,
+    ) -> String {
+        let to = self.provider().wallet().address();
+        let lock = self.client.lock(url, &to, amount, hash, expiry);
+        lock.await.unwrap().id
+    }
+
+    /// As [`Eco::pay_hash`], paid by the scalar of `point`.
+    async fn pay_point(
+        &self,
+        url: &str,
+        amount: Msat,
+        point: &Point,
+        expiry: Option<u32>,
+    ) -> String {
+        let to = self.provider().wallet().address();
+        let lock = self.client.lock_point(url, &to, amount, point, expiry);
+        lock.await.unwrap().id
+    }
+
+    /// The request of 20 to the client's address at B, paid at A by `first`
+    /// and at C by `second`.
+    fn two_parts(&self, first: &str, second: &str) -> Request {
+        let request = Request::new(
+            &self.address(A),
+            &lock_id(first),
+            &self.address(B),
+            &self.client.address(),
+            Msat::sats(20),
+        );
+        request.with_part(Part::new(&self.address(C), &lock_id(second)))
+    }
+
+    /// The states of the parts beside the first, by position.
+    fn part_states(&self) -> Vec<String> {
+        let db = rusqlite::Connection::open(self.dir.path().join("provider.sqlite")).unwrap();
+        let mut stmt = db
+            .prepare("SELECT state FROM provider_parts ORDER BY rowid")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+}
+
+/// A lock of 12 at A and one of the rest at C, under one hash.
+async fn hash_parts(eco: &Eco, hash: [u8; 32]) -> (String, String) {
+    let rest = Msat::sats(8) + costs(20).0;
+    let first = eco.pay_hash(A, Msat::sats(12), hash, None).await;
+    let second = eco.pay_hash(C, rest, hash, None).await;
+    (first, second)
+}
+
+#[tokio::test]
+async fn a_swap_paid_by_locks_at_two_hubs_under_one_hash_is_claimed_at_both() {
+    let eco = Eco::new(200).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let (fee, lock_fee) = costs(20);
+    let features = provider.info().unwrap().features;
+    assert!(features.iter().any(|f| f == swaps::FEATURE_PARTS));
+    let (first, second) = hash_parts(&eco, lock_hash(&[7; 32])).await;
+    let request = eco.two_parts(&first, &second);
+    let json = serde_json::to_string(&request).unwrap();
+    assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Locked);
+    let theirs = hex::encode(&swap.lock.as_ref().unwrap().0);
+    let record = &provider.records(1).unwrap()[0];
+    assert_eq!(
+        (record.stage, record.amount, record.paid),
+        (Stage::Locked, Msat::sats(20), Msat::sats(20) + fee)
+    );
+    assert_eq!(eco.part_states(), ["open"]);
+    // Asked again, the same swap; with another part, another swap.
+    assert_eq!(provider.take(&request).await.unwrap(), swap);
+    let bare = Request {
+        parts: Vec::new(),
+        ..request.clone()
+    };
+    let declined = provider.take(&bare).await.unwrap_err();
+    assert!(declined.message.contains("another swap"), "{declined:?}");
+    let swapped = Request {
+        parts: vec![Part::new(&eco.address(C), &lock_id(&first))],
+        ..request.clone()
+    };
+    let declined = provider.take(&swapped).await.unwrap_err();
+    assert!(declined.message.contains("another swap"), "{declined:?}");
+
+    // Both parts are owed until claimed, and the provider's one lock pays
+    // the client once it reveals the preimage.
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Locked);
+    assert_eq!(held(provider.wallet(), A), Msat::ZERO);
+    eco.client.claim(B, &theirs, &[7; 32]).await.unwrap();
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
+    assert!(provider.step().await.unwrap().is_empty());
+    let record = &provider.records(1).unwrap()[0];
+    assert_eq!(record.stage, Stage::Done);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(12));
+    assert_eq!(held(provider.wallet(), C), Msat::sats(8) + fee);
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - Msat::sats(20) - lock_fee - FEE.base
+    );
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(eco.kinds(), ["accepted", "done"]);
+    assert_eq!(provider.stats().unwrap().earned, fee);
+    assert_eq!(provider.exposure(C).unwrap(), Msat::sats(8) + fee);
+    assert_eq!(
+        provider.swap(&lock_id(&first)).unwrap().unwrap().state,
+        swaps::State::Done
+    );
+}
+
+#[tokio::test]
+async fn a_swap_paid_by_point_locks_at_three_hubs_sees_three_unrelated_points() {
+    let eco = points_eco().await;
+    eco.third_hub(100).await;
+    open_points(&eco, &[A, B, C]).await;
+    let provider = eco.provider();
+    let fee = costs(20).0;
+    let rest = Msat::sats(8) + fee;
+    // The first under t = 1, the other under t + e, and the provider's
+    // lock under t + d.
+    let first = eco.pay_point(A, Msat::sats(12), &point_of(1), None).await;
+    let second = eco.pay_point(C, rest, &point_of(1 + 5), None).await;
+    let request = eco.two_parts(&first, &second);
+    let part = Part::new(&eco.address(C), &lock_id(&second)).tweaked(&scalar(5));
+    let request = Request {
+        parts: vec![part],
+        ..request.tweaked(&scalar(2))
+    };
+
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Locked);
+    let theirs = hex::encode(&swap.lock.as_ref().unwrap().0);
+    let at_b = provider
+        .wallet()
+        .locks()
+        .unwrap()
+        .into_iter()
+        .find(|l| l.id == theirs)
+        .unwrap();
+    let client = |id: &str| eco.client.lock_record(&lock_id(id)).unwrap().point;
+    let seen = [client(&first), client(&second), at_b.point];
+    assert_eq!(
+        seen,
+        [
+            Some(point_of(1).0),
+            Some(point_of(6).0),
+            Some(point_of(3).0)
+        ]
+    );
+    assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2]);
+    assert_eq!(provider.take(&request).await.unwrap(), swap);
+
+    // The client claims with t + d, which shows the provider t, and t + e.
+    protect_claims_at_b(&eco);
+    eco.client.claim(B, &theirs, &sum(1, 2)).await.unwrap();
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(12));
+    assert_eq!(held(provider.wallet(), C), rest);
+    assert_eq!(eco.part_states(), ["claimed"]);
+}
+
+#[tokio::test]
+async fn the_provider_declines_parts_that_do_not_pay_it_the_swap() {
+    let eco = Eco::new(200).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let fee = costs(20).0;
+    let hash = lock_hash(&[7; 32]);
+    let rest = Msat::sats(8) + fee;
+    let first = eco.pay_hash(A, Msat::sats(12), hash, None).await;
+
+    // Parts paying less than the amount and its fee together.
+    let short = eco.pay_hash(C, rest - Msat::sats(1), hash, None).await;
+    let declined = provider
+        .take(&eco.two_parts(&first, &short))
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("locks pay"), "{declined:?}");
+
+    // A part that pays another: not the provider.
+    let me = eco.client.address();
+    let lock = eco.client.lock(C, &me, rest, hash, None).await.unwrap();
+    let declined = provider
+        .take(&eco.two_parts(&first, &lock.id))
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(
+        declined.message.contains("pays the provider nothing"),
+        "{declined:?}"
+    );
+
+    // A part its hub never certified.
+    eco.desk_lost_lock();
+    let to = provider.wallet().address();
+    let lost = eco.client.lock(C, &to, rest, hash, None).await.unwrap_err();
+    let Error::Pending { id: lost, .. } = lost else {
+        panic!("{lost:?}");
+    };
+    let problem = provider
+        .take(&eco.two_parts(&first, &lost))
+        .await
+        .unwrap_err();
+    assert_ne!(problem.code, Code::Invalid);
+
+    // A part under another hash.
+    let other = eco.pay_hash(C, rest, lock_hash(&[8; 32]), None).await;
+    let declined = provider
+        .take(&eco.two_parts(&first, &other))
+        .await
+        .unwrap_err();
+    assert!(declined.message.contains("one hash"), "{declined:?}");
+
+    // A hash lock's part names no tweak.
+    let good = eco.pay_hash(C, rest, hash, None).await;
+    let mut request = eco.two_parts(&first, &good);
+    request.parts[0] = request.parts[0].clone().tweaked(&scalar(5));
+    let declined = provider.take(&request).await.unwrap_err();
+    assert!(declined.message.contains("no tweak"), "{declined:?}");
+
+    // One lock twice, one hub twice, the first's hub again, the lock's
+    // own hub as the provider's.
+    let declined = provider
+        .take(&eco.two_parts(&first, &first))
+        .await
+        .unwrap_err();
+    assert!(declined.message.contains("once"), "{declined:?}");
+    let mut request = eco.two_parts(&first, &good);
+    request.parts[0].from = eco.address(A);
+    let declined = provider.take(&request).await.unwrap_err();
+    assert!(declined.message.contains("hub of its own"), "{declined:?}");
+    let mut request = eco.two_parts(&first, &good);
+    request.parts[0].from = eco.address(B);
+    let declined = provider.take(&request).await.unwrap_err();
+    assert!(declined.message.contains("hub of its own"), "{declined:?}");
+    let twice = Part::new(&eco.address(C), &lock_id(&other));
+    let mut request = eco.two_parts(&first, &good);
+    request.parts.push(twice);
+    let declined = provider.take(&request).await.unwrap_err();
+    assert!(declined.message.contains("hub of its own"), "{declined:?}");
+    // A hub the provider does not swap from.
+    let mut request = eco.two_parts(&first, &good);
+    request.parts[0].from = one_time(2);
+    let declined = provider.take(&request).await.unwrap_err();
+    assert!(declined.message.contains("no swaps from"), "{declined:?}");
+    // Too many parts, or a lock of the wrong length.
+    let mut request = eco.two_parts(&first, &good);
+    request.parts = vec![request.parts[0].clone(); swaps::MAX_PARTS];
+    let problem = provider.take(&request).await.unwrap_err();
+    assert_eq!(problem.code, Code::Invalid);
+    let mut request = eco.two_parts(&first, &good);
+    request.parts[0].lock = Hex(vec![1; 31]);
+    assert_eq!(
+        provider.take(&request).await.unwrap_err().code,
+        Code::Invalid
+    );
+
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(eco.kinds().is_empty());
+    // And the right parts are taken.
+    let taken = provider.take(&eco.two_parts(&first, &good)).await.unwrap();
+    assert_eq!(taken.state, swaps::State::Locked);
+}
+
+impl Eco {
+    /// The next lock the client makes never reaches its hub.
+    fn desk_lost_lock(&self) {
+        self.net.fail(licash_api::LOCK, Fault::Lost);
+    }
+}
+
+#[tokio::test]
+async fn each_part_counts_against_the_intake_limit_of_its_own_hub() {
+    let eco = Eco::new(200).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let fee = costs(20).0;
+    let (first, second) = hash_parts(&eco, lock_hash(&[7; 32])).await;
+    let request = eco.two_parts(&first, &second);
+
+    // A takes 12 and C 8 and the fee: C's limit refuses the part.
+    provider.limit_intake(limits(&[(A, 12), (C, 8)]));
+    let declined = provider.take(&request).await.unwrap_err();
+    assert_eq!(
+        declined.message,
+        "the provider takes no more of hub http://c.test's notes now"
+    );
+    provider.limit_intake(limits(&[(A, 11), (C, 100)]));
+    let declined = provider.take(&request).await.unwrap_err();
+    assert_eq!(
+        declined.message,
+        "the provider takes no more of hub http://a.test's notes now"
+    );
+    assert!(provider.records(10).unwrap().is_empty());
+    // Each within its own: taken, and counted at both hubs, not the sum at
+    // one.
+    provider.limit_intake(limits(&[(A, 12), (C, 8 + fee.sat_ceil())]));
+    provider.take(&request).await.unwrap();
+    assert_eq!(provider.exposure(A).unwrap(), Msat::sats(12));
+    assert_eq!(provider.exposure(C).unwrap(), Msat::sats(8) + fee);
+}
+
+#[tokio::test]
+async fn the_providers_lock_expires_before_the_soonest_of_the_parts() {
+    let eco = points_eco().await;
+    eco.third_hub(100).await;
+    let provider = eco.provider();
+    let rest = Msat::sats(8) + costs(20).0;
+    let hash = lock_hash(&[7; 32]);
+
+    // Too soon at C alone: the whole is declined.
+    let first = eco
+        .pay_hash(A, Msat::sats(12), hash, Some(LEAD_B + 30))
+        .await;
+    let soon = eco.pay_hash(C, rest, hash, Some(LEAD_B + 6)).await;
+    let declined = provider
+        .take(&eco.two_parts(&first, &soon))
+        .await
+        .unwrap_err();
+    assert!(declined.message.contains("too soon"), "{declined:?}");
+    assert!(provider.records(10).unwrap().is_empty());
+
+    // Soonest at C, 12: the first alone would leave B's latest, 20.
+    let second = eco.pay_hash(C, rest, hash, Some(LEAD_B + 12)).await;
+    provider
+        .take(&eco.two_parts(&first, &second))
+        .await
+        .unwrap();
+    let record = &provider.records(1).unwrap()[0];
+    assert_eq!(record.expiry, 12);
+    let at_a = eco.expiry(A, &first);
+    assert_eq!(at_a, LEAD_B + 30);
+    assert_eq!(eco.expiry(C, &second), LEAD_B + 12);
+
+    // And the first alone, longer, leaves B's latest.
+    let other = lock_hash(&[9; 32]);
+    let alone = eco
+        .pay_hash(A, Msat::sats(20) + costs(20).0, other, Some(LEAD_B + 30))
+        .await;
+    let request = Request::new(
+        &eco.address(A),
+        &lock_id(&alone),
+        &eco.address(B),
+        &eco.client.address(),
+        Msat::sats(20),
+    );
+    provider.take(&request).await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].expiry, 20);
+}
+
+#[tokio::test]
+async fn a_swap_paid_in_parts_that_failed_before_its_lock_has_every_part_released() {
+    let eco = Eco::new(200).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let (before_a, before_c) = (held(&eco.client, A), held(&eco.client, C));
+    let (first, second) = hash_parts(&eco, lock_hash(&[7; 32])).await;
+    let request = eco.two_parts(&first, &second);
+    eco.net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Failed);
+    assert_eq!(eco.kinds(), ["accepted", "failed"]);
+    assert_eq!(provider.records(1).unwrap()[0].lock, None);
+
+    // Each part, asked as the first lock or as a part, is given up, and
+    // its client refunded at once.
+    for (url, id) in [(A, &first), (C, &second)] {
+        let release = swaps::ReleaseRequest::new(&eco.address(url), &lock_id(id));
+        let released = provider.release(&release).await.unwrap();
+        assert_eq!(provider.release(&release).await.unwrap(), released);
+        eco.client
+            .refund_released(id, vec![released.decode().unwrap()])
+            .await
+            .unwrap();
+        assert_eq!(lock_state(&eco, id), licash_wallet::LockState::Refunded);
+    }
+    assert_eq!(held(&eco.client, A), before_a - FEE.base - FEE.base);
+    assert_eq!(held(&eco.client, C), before_c - FEE.base - FEE.base);
+
+    // A released part is taken by no swap afterward.
+    let declined = provider.take(&request).await.unwrap();
+    assert_eq!(declined.state, swaps::State::Failed);
+    let again = eco
+        .pay_hash(A, Msat::sats(12), lock_hash(&[7; 32]), None)
+        .await;
+    let fresh = Request::new(
+        &eco.address(A),
+        &lock_id(&again),
+        &eco.address(B),
+        &eco.client.address(),
+        Msat::sats(20),
+    )
+    .with_part(Part::new(&eco.address(C), &lock_id(&second)));
+    let declined = provider.take(&fresh).await.unwrap_err();
+    assert!(declined.message.contains("another swap"), "{declined:?}");
+}
+
+#[tokio::test]
+async fn a_part_of_a_swap_the_provider_locked_is_not_released_and_no_other_swap_takes_it() {
+    let eco = Eco::new(200).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let hash = lock_hash(&[7; 32]);
+    let (first, second) = hash_parts(&eco, hash).await;
+    provider
+        .take(&eco.two_parts(&first, &second))
+        .await
+        .unwrap();
+    let release = swaps::ReleaseRequest::new(&eco.address(C), &lock_id(&second));
+    let declined = provider.release(&release).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(!provider.wallet().gave_up(&second).unwrap());
+
+    // The part's lock as the first of another swap, or a part of another:
+    // the lock is in a swap already.
+    let me = eco.client.address();
+    let (a, b, c) = (eco.address(A), eco.address(B), eco.address(C));
+    let first_of_other = Request::new(&c, &lock_id(&second), &b, &me, Msat::sats(20));
+    let declined = provider.take(&first_of_other).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(
+        declined.message.contains("part of another swap"),
+        "{declined:?}"
+    );
+    let other = lock_hash(&[8; 32]);
+    let fresh = eco.pay_hash(A, Msat::sats(12), other, None).await;
+    let part_of_other = Request::new(&a, &lock_id(&fresh), &b, &me, Msat::sats(20))
+        .with_part(Part::new(&c, &lock_id(&second)));
+    let declined = provider.take(&part_of_other).await.unwrap_err();
+    assert!(declined.message.contains("in another swap"), "{declined:?}");
+    // Nor is the first lock a part of another.
+    let rest = eco.pay_hash(C, Msat::sats(30), other, None).await;
+    let first_as_part = Request::new(&c, &lock_id(&rest), &b, &me, Msat::sats(20))
+        .with_part(Part::new(&a, &lock_id(&first)));
+    let declined = provider.take(&first_as_part).await.unwrap_err();
+    assert!(declined.message.contains("in another swap"), "{declined:?}");
+    assert_eq!(provider.records(10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_provider_restarted_after_claiming_one_part_claims_the_other() {
+    let eco = points_eco().await;
+    eco.third_hub(100).await;
+    let fee = costs(20).0;
+    let hash = lock_hash(&[7; 32]);
+    let rest = Msat::sats(8) + fee;
+    // The first expires before the other, so is claimed first.
+    let first = eco
+        .pay_hash(A, Msat::sats(12), hash, Some(LEAD_B + 25))
+        .await;
+    let second = eco.pay_hash(C, rest, hash, Some(LEAD_B + 30)).await;
+    let swap = eco
+        .provider()
+        .take(&eco.two_parts(&first, &second))
+        .await
+        .unwrap();
+    let theirs = hex::encode(&swap.lock.unwrap().0);
+    eco.client.claim(B, &theirs, &[7; 32]).await.unwrap();
+
+    // Its claim of the first is lost on the way: the other is claimed.
+    eco.provider().wallet().resume().await.unwrap();
+    eco.net.fail(licash_api::SETTLE, Fault::Lost);
+    let pending = eco.provider().step().await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Paid);
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(held(eco.provider().wallet(), A), Msat::ZERO);
+    assert_eq!(held(eco.provider().wallet(), C), rest);
+
+    eco.restart();
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Paid);
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    assert_eq!(held(eco.provider().wallet(), A), Msat::sats(12));
+    assert_eq!(held(eco.provider().wallet(), C), rest);
+    assert_eq!(eco.kinds(), ["accepted", "done"]);
+
+    // And the other way round: the part lost on the way, the first
+    // claimed, stays open to be claimed once started again.
+    let other = lock_hash(&[8; 32]);
+    let first = eco
+        .pay_hash(A, Msat::sats(12), other, Some(LEAD_B + 30))
+        .await;
+    let second = eco.pay_hash(C, rest, other, Some(LEAD_B + 25)).await;
+    let swap = eco
+        .provider()
+        .take(&eco.two_parts(&first, &second))
+        .await
+        .unwrap();
+    let theirs = hex::encode(&swap.lock.unwrap().0);
+    eco.client.claim(B, &theirs, &[8; 32]).await.unwrap();
+    eco.provider().wallet().resume().await.unwrap();
+    eco.net.fail(licash_api::SETTLE, Fault::Lost);
+    assert_eq!(eco.provider().step().await.unwrap().len(), 1);
+    assert_eq!(eco.part_states(), ["claimed", "open"]);
+    eco.restart();
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    assert_eq!(eco.part_states(), ["claimed", "claimed"]);
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
 }

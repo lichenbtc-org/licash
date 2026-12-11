@@ -38,7 +38,8 @@ pub(crate) fn msat(value: i64) -> Msat {
 
 /// The component the provider's tables are, and its version. 4 adds the
 /// points of the swaps of point locks, which a swap of a hash has none
-/// of; 3 counts every amount in millisatoshis; 2 counted whole satoshis,
+/// of, and the other parts of the swaps paid by several locks, which a
+/// swap of one lock has none of; 3 counts every amount in millisatoshis; 2 counted whole satoshis,
 /// in a wallet of schema 6 or before, which this version refuses.
 pub(crate) const COMPONENT: &str = "provider";
 pub(crate) const VERSION: i64 = 4;
@@ -62,11 +63,39 @@ CREATE TABLE provider_points (
     };
 }
 
+/// The table of the parts beside the first of a swap, which the fresh
+/// schema and the step from 3 both make.
+macro_rules! parts_ddl {
+    () => {
+        "
+-- The locks beside the first that pay a swap, by the swap's id and their
+-- position after the first (1 up): the first lock is the swap's own row's.
+-- `hub` is the URL of the hub holding the lock, `lock` its id, which no
+-- other swap or part has, `paid` what it pays the provider and
+-- `expiry_from_height` its expiry. `tweak` is of a swap of point locks
+-- only, the scalar its point exceeds the first's by. `state` is open, then
+-- claimed with the swap's secret, or lost (refused for good).
+-- A swap with no row here is paid by its first lock alone.
+CREATE TABLE provider_parts (
+    id BLOB NOT NULL REFERENCES provider_swaps (id),
+    idx INTEGER NOT NULL CHECK (idx >= 1),
+    hub TEXT NOT NULL,
+    lock BLOB NOT NULL UNIQUE CHECK (length(lock) = 32),
+    paid INTEGER NOT NULL CHECK (paid >= 0),
+    expiry_from_height INTEGER NOT NULL,
+    tweak BLOB CHECK (tweak IS NULL OR length(tweak) = 32),
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'claimed', 'lost')),
+    PRIMARY KEY (id, idx)
+) STRICT;
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[licash_store::Step {
     from: 3,
-    run: licash_store::Run::Sql(points_ddl!()),
+    run: licash_store::Run::Sql(concat!(points_ddl!(), parts_ddl!())),
 }];
 
 const SCHEMA: &str = concat!(
@@ -197,7 +226,8 @@ CREATE TABLE provider_donations (
 ) STRICT;
 CREATE INDEX provider_donations_state ON provider_donations (state);
 ",
-    points_ddl!()
+    points_ddl!(),
+    parts_ddl!()
 );
 
 pub(crate) struct Store {

@@ -111,6 +111,41 @@ The provider's wallet claims the client's lock with a scalar its hub `to`
 already shows, as it claims with a published preimage, so it needs no
 contract of graph 21 for that: the client's claim at `to` does.
 
+A client whose balance is split between hubs pays one swap of notes from
+several (`POST /v1/swaps`, an optional `parts` list of `{from, lock, tweak?}`
+beside the request's own `from` and `lock`, which is the first part; at most
+8 parts in all). Each part is a client's lock at a hub of its own, and
+`amount` is the total the client receives at `to`. The provider makes one
+lock at `to` and claims every part or none: nothing is claimed before the
+client claims that lock, which shows the secret all the parts are claimed
+with. A provider that names `parts` in its features takes them; a client
+asks no other, as one that does not would take the first part alone. Hash
+locks all lie under the one hash, and a part names no tweak. Point locks
+lie under `T` (the first part) and `T + e·G` (each other part, `e` its
+`tweak`, nonzero and unlike any other's), the provider's lock at `to`
+under `T + d·G`: no two hubs see one point. The provider claims the first
+part with `t` (the client's claim less `d`) and each other part with
+`t + e`.
+
+The provider takes the swap only if every part is a distinct lock, at a
+distinct hub it swaps from (not `to`), certified by its hub, unsettled,
+paying the provider, of the first part's kind (the same hash, or the point
+the tweak says), and together they pay the amount and the fee on the total
+amount, as for a swap of one lock. Each part counts against its own hub's
+intake limit. The provider's lock expires as for one part, from the soonest
+expiry of the parts: it is declined if that is too soon. All the parts are
+recorded with the swap in one transaction, and a lock that is in a swap
+already, as its first lock or a part, is declined in another. A swap
+that failed before the provider's lock leaves every part to be released
+as for one lock (`release`, one request for each part). Once the client has
+claimed, the provider claims each part on its own, the soonest to expire
+first, and records each as it ends: a restarted provider claims those not
+yet claimed, a part refused for good is lost (the swap is, once none is
+open), and one not answered is tried again, with an alert as for one lock.
+The file's version 4 adds the table `provider_parts` too (a swap with no
+row has only its first part), made empty at the first open of a file of
+version 3.
+
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
 out on Bitcoin: a client locks the coin's value and the fees to it at a hub,
