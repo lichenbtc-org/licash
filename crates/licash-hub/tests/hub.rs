@@ -299,7 +299,9 @@ fn a_branch_of_more_than_16_outputs_is_refused_until_the_contracts_allow_it() {
     // The contracts say no more than 16, or something below, or more than
     // the protocol: read as 16 at least, 64 at most.
     for told in [16, 1, 0] {
-        hub.limit_outputs_with(std::sync::Arc::new(move || told));
+        hub.read_with(std::sync::Arc::new(move || {
+            licash_hub::Reads::outputs(told)
+        }));
         assert_eq!(hub.max_outputs(), 16);
     }
     assert_eq!(
@@ -312,7 +314,7 @@ fn a_branch_of_more_than_16_outputs_is_refused_until_the_contracts_allow_it() {
 fn a_branch_of_up_to_64_outputs_is_served_once_the_contracts_allow_it() {
     let files = files();
     let hub = open(&files, flat(1));
-    hub.limit_outputs_with(std::sync::Arc::new(|| 1_000));
+    hub.read_with(std::sync::Arc::new(|| licash_hub::Reads::outputs(1_000)));
     assert_eq!(hub.max_outputs(), 64);
     assert_eq!(hub.advertise().unwrap().max_outputs, Some(64));
 

@@ -449,7 +449,9 @@ fn the_largest_spend_is_released_and_cited_by_its_signatures() {
     use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
     let files = files();
     let hub = hub_of(&files, Policy::default());
-    hub.limit_outputs_with(std::sync::Arc::new(|| MAX_OUTPUTS));
+    hub.read_with(std::sync::Arc::new(|| {
+        licash_hub::Reads::outputs(MAX_OUTPUTS)
+    }));
     let keys = issuer(&files);
     let keyset = keys.keyset().clone();
     let (alice, bob) = (owner(1), owner(2));

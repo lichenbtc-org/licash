@@ -289,6 +289,62 @@ CREATE TABLE minted (
 ) STRICT;
 ";
 
+/// The locks of the terms of a Bitcoin transaction, a component of their
+/// own beside the ledger's: a file of before has none, made empty when it is
+/// opened, for no release before admitted one. A hash lock stays in `locks`,
+/// untouched, which no query of it reads a transaction lock's row from.
+pub(crate) const TX_LOCKS: &str = "tx_locks";
+pub(crate) const TX_LOCKS_VERSION: i64 = 1;
+
+const TX_LOCKS_SCHEMA: &str = "
+-- A lock that pays on the transaction `txid` (`transaction`, its bytes
+-- without witnesses) and refunds on a conflict of it, as the hub holds it,
+-- settled on one branch with the time: both or neither.
+CREATE TABLE tx_locks (
+    id BLOB PRIMARY KEY REFERENCES proposals (id),
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    checkpoint BLOB NOT NULL REFERENCES checkpoints (commitment),
+    start_height INTEGER NOT NULL,
+    expiry_height INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    -- Height by which the hub decides it: expiry, depth and its reaction.
+    decide_by_height INTEGER NOT NULL,
+    -- The most bytes of a transaction its contracts read when it was admitted:
+    -- what a conflict may take to be cited.
+    max_bytes INTEGER NOT NULL,
+    transaction_bytes BLOB NOT NULL,
+    proposal BLOB NOT NULL,
+    signed BLOB NOT NULL,
+    certificate BLOB NOT NULL,
+    amount INTEGER CHECK (amount IS NULL OR amount >= 0),
+    settled TEXT CHECK (settled IN ('pay', 'refund')),
+    settled_at INTEGER,
+    CHECK ((settled IS NULL) = (settled_at IS NULL))
+) STRICT;
+CREATE INDEX tx_locks_expiry ON tx_locks (expiry_height);
+-- The outpoints the transaction spends, to find a conflict of it in a block.
+CREATE TABLE tx_lock_inputs (
+    lock BLOB NOT NULL REFERENCES tx_locks (id),
+    prev_txid BLOB NOT NULL,
+    prev_vout INTEGER NOT NULL,
+    PRIMARY KEY (lock, prev_txid, prev_vout)
+) STRICT, WITHOUT ROWID;
+-- What the scan saw of a lock's window: the transaction itself
+-- (`included`) or another that spends one of its inputs (`conflict`), in a
+-- block of the best chain, with the evidence of it the hub cites. Chain
+-- facts, unlike activations: deleted when a rewind takes their block.
+CREATE TABLE tx_sightings (
+    lock BLOB NOT NULL REFERENCES tx_locks (id),
+    kind TEXT NOT NULL CHECK (kind IN ('included', 'conflict')),
+    height INTEGER NOT NULL,
+    block BLOB NOT NULL,
+    txid BLOB NOT NULL,
+    evidence BLOB NOT NULL,
+    PRIMARY KEY (lock, kind, block, txid)
+) STRICT;
+CREATE INDEX tx_sightings_height ON tx_sightings (height);
+";
+
 /// Make the unlocks' tables in `tx` unless the file has them: whether it
 /// made them, for the hub to fill them in `tx` with the unlock of each
 /// grant it released before. Another version of them is refused.
@@ -387,6 +443,8 @@ impl Store {
             licash_store::component_in(tx, UNRELEASED, UNRELEASED_VERSION, UNRELEASED_SCHEMA)
                 .map_err(setup)?;
             licash_store::component_in(tx, MINTED, MINTED_VERSION, MINTED_SCHEMA).map_err(setup)?;
+            licash_store::component_in(tx, TX_LOCKS, TX_LOCKS_VERSION, TX_LOCKS_SCHEMA)
+                .map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -426,6 +484,9 @@ impl Store {
             .map_err(setup)?;
         // A file of before minted nothing: the table, empty.
         licash_store::component(&mut conn, MINTED, MINTED_VERSION, MINTED_SCHEMA).map_err(setup)?;
+        // A file of before admitted no transaction lock: the tables, empty.
+        licash_store::component(&mut conn, TX_LOCKS, TX_LOCKS_VERSION, TX_LOCKS_SCHEMA)
+            .map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
             inner: Mutex::new(Inner {

@@ -42,6 +42,7 @@ const TIMING: Timing = Timing {
     window: 40,
     reaction: 2,
     min_depth: 1,
+    tx_min_depth: 1,
     max_headers: 4032,
     bury: 6,
     max_lag: 120,

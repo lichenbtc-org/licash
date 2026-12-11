@@ -7,7 +7,8 @@
 //! These are candidates only: [`licash::recovery::owed`] decides which void
 //! anything. The hub cites against a timed source only the branch it did
 //! not pay: a lock it refunded is not voided by its preimage, one it paid
-//! not by its expiry.
+//! not by its expiry. Against a transaction lock's source, the conflict it
+//! saw buried in the lock's window, which voids the Pay it owes by default.
 
 use std::collections::BTreeSet;
 
@@ -88,6 +89,10 @@ impl Hub {
             }
             evidence.extend(self.shown(c, &ys, &served, &mut unread)?);
             for source in &parts.sources {
+                if let Some(terms) = source.tx_terms() {
+                    evidence.extend(self.against_tx(c, &source.id(), terms, &mut unread)?);
+                    continue;
+                }
                 let Some(terms) = source.terms() else {
                     continue;
                 };
@@ -217,6 +222,8 @@ impl Hub {
         let signed: Option<Vec<u8>> = c
             .query_row(
                 "SELECT signed FROM locks WHERE id = ?1
+                 UNION ALL
+                 SELECT signed FROM tx_locks WHERE id = ?1
                  UNION ALL
                  SELECT signed FROM grants WHERE id = ?1 AND released_at IS NOT NULL",
                 [id.as_bytes()],

@@ -44,6 +44,7 @@ fn policy() -> Policy {
             window: 50,
             reaction: 2,
             min_depth: 1,
+            tx_min_depth: 1,
             max_headers: 1000,
             bury: 3,
             max_lag: 3600,
@@ -72,6 +73,11 @@ impl Chain {
     }
 
     fn block(&mut self, activation: Option<[u8; 32]>) -> Block {
+        self.block_with(activation, vec![])
+    }
+
+    /// A block after the last, with `txs` after its coinbase.
+    fn block_with(&mut self, activation: Option<[u8; 32]>, txs: Vec<Transaction>) -> Block {
         self.mined += 1;
         let previous = self.blocks.last().unwrap().header;
         let mut output = vec![TxOut {
@@ -104,7 +110,7 @@ impl Chain {
                 bits: CompactTarget::from_consensus(0x207f_ffff),
                 nonce: 0,
             },
-            txdata: vec![coinbase],
+            txdata: std::iter::once(coinbase).chain(txs).collect(),
         };
         block.header.merkle_root = block.compute_merkle_root().unwrap();
         while block.header.validate_pow(block.header.target()).is_err() {
@@ -120,6 +126,14 @@ impl Chain {
             hub.observe(self.height() + 1, &block).unwrap();
             self.blocks.push(block);
         }
+    }
+
+    /// Mine a block of `txs`, scanned by the hub: its height.
+    fn include(&mut self, hub: &Hub, txs: Vec<Transaction>) -> u32 {
+        let block = self.block_with(None, txs);
+        hub.observe(self.height() + 1, &block).unwrap();
+        self.blocks.push(block);
+        self.height()
     }
 
     /// Mine a block that activates `secret`: its height.
@@ -266,7 +280,7 @@ fn due(outputs: usize) -> (Msat, Msat) {
 
 /// Bob 2 and 1 if it pays; the payer the rest if it refunds, each branch
 /// at the fee it owes.
-fn standard(files: &Files, terms: TimedTerms) -> Locking {
+fn standard(files: &Files, terms: impl Into<licash::spend::LockTerms>) -> Locking {
     let (bob, payer) = (owner(2).address(), owner(1).address());
     let pay = [(bob, sats(2)), (bob, sats(1))];
     let (pay_fee, _) = due(2);
@@ -466,7 +480,7 @@ fn a_lock_of_more_than_16_outputs_waits_for_the_contracts_and_is_refused_before_
         Refusal::Outputs { most: 16 }
     );
 
-    hub.limit_outputs_with(std::sync::Arc::new(|| 64));
+    hub.read_with(std::sync::Arc::new(|| licash_hub::Reads::outputs(64)));
     let certificate = hub.lock(&seventeen.signed, &seventeen.witness).unwrap();
     certificate.verify(&keyset).unwrap();
 }
@@ -1001,4 +1015,502 @@ fn a_settle_or_refund_asked_again_commits_nothing() {
     assert_eq!(refused(hub.settle(&back.id(), &SECRET)), Refusal::Settled);
     assert_eq!(refused(hub.settle(&paid.id(), &[9; 32])), Refusal::Preimage);
     assert_eq!(seq(), before);
+}
+
+// Transaction locks: what the scan sees of a transaction decides them.
+
+fn spending(prevs: &[(u8, u32)], tag: u8, pad: usize) -> Transaction {
+    Transaction {
+        version: transaction::Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: prevs
+            .iter()
+            .map(|(p, v)| TxIn {
+                previous_output: OutPoint {
+                    txid: bitcoin::Txid::from_byte_array([*p; 32]),
+                    vout: *v,
+                },
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness: Witness::new(),
+            })
+            .collect(),
+        output: vec![TxOut {
+            value: Amount::from_sat(1000 + u64::from(tag)),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51; 1 + pad]),
+        }],
+    }
+}
+
+/// The transaction a lock waits for.
+fn x_tx() -> Transaction {
+    spending(&[(1, 0), (2, 0)], 1, 0)
+}
+
+/// A transaction that spends one of `x_tx`'s inputs, `pad` bytes larger.
+fn y_tx(pad: usize) -> Transaction {
+    spending(&[(2, 0), (3, 0)], 2, pad)
+}
+
+fn unsigned(tx: &Transaction) -> Vec<u8> {
+    bitcoin::consensus::serialize(tx)
+}
+
+fn tx_terms(
+    hub: &Hub,
+    start: u32,
+    expiry: u32,
+    depth: u32,
+    x: &Transaction,
+) -> licash::spend::TxTerms {
+    licash::spend::TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        hub.checkpoint().unwrap().commitment(),
+        start,
+        expiry,
+        depth,
+        x.compute_txid().to_byte_array(),
+    )
+    .unwrap()
+}
+
+fn wide(hub: &Hub, bytes: usize) {
+    hub.read_with(std::sync::Arc::new(move || licash_hub::Reads::wide(bytes)));
+}
+
+/// A hub scanned to height 10 that reads transaction locks, and one such
+/// lock on `x_tx` from 10 to 20, of `depth`, admitted.
+fn tx_locked(depth: u32) -> (Files, Hub, Chain, Locking) {
+    let (files, hub, chain) = setup(policy());
+    wide(&hub, 100_000);
+    let l = standard(&files, tx_terms(&hub, chain.height(), 20, depth, &x_tx()));
+    hub.lock_tx(&l.signed, &l.witness, &unsigned(&x_tx()))
+        .unwrap();
+    (files, hub, chain, l)
+}
+
+fn decided(hub: &Hub, l: &Locking) -> Result<Settled, Refusal> {
+    match hub.decide(&l.id()) {
+        Ok(d) => Ok(d.branch),
+        Err(e) => Err(refused::<()>(Err(e))),
+    }
+}
+
+fn sightings(files: &Files) -> String {
+    sql(&files.db)
+        .query_row(
+            "SELECT coalesce(group_concat(kind || height), '') FROM tx_sightings",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_transaction_lock_is_admitted_only_with_its_transaction_and_a_hub_that_reads_it() {
+    let (files, hub, chain) = setup(Policy {
+        timing: Timing {
+            tx_min_depth: 3,
+            ..policy().timing
+        },
+        ..policy()
+    });
+    let x = x_tx();
+    let l = |terms| standard(&files, terms);
+    let spent = |l: &Locking| hub.spent(&[l.input.note.message().clone()]).unwrap();
+    let start = chain.height();
+    let good = l(tx_terms(&hub, start, 20, 3, &x));
+
+    // No contract reads it yet.
+    assert_eq!(
+        refused(hub.lock_tx(&good.signed, &good.witness, &unsigned(&x))),
+        Refusal::TxLockClosed
+    );
+    hub.read_with(std::sync::Arc::new(|| licash_hub::Reads::outputs(16)));
+    assert_eq!(
+        refused(hub.lock_tx(&good.signed, &good.witness, &unsigned(&x))),
+        Refusal::TxLockClosed
+    );
+    assert_eq!(spent(&good), [false]);
+}
+
+#[test]
+fn a_transaction_lock_the_hub_cannot_watch_is_refused_and_retires_nothing() {
+    let (files, hub, chain) = setup(Policy {
+        timing: Timing {
+            tx_min_depth: 3,
+            ..policy().timing
+        },
+        ..policy()
+    });
+    wide(&hub, 300);
+    let x = x_tx();
+    let start = chain.height();
+    let spent = |l: &Locking| hub.spent(&[l.input.note.message().clone()]).unwrap();
+    let refuse = |l: &Locking, bytes: &[u8]| refused(hub.lock_tx(&l.signed, &l.witness, bytes));
+    let mut witnessed = x.clone();
+    witnessed.input[0].witness = Witness::from_slice(&[vec![1u8]]);
+    let coinbase = Transaction {
+        input: vec![TxIn {
+            previous_output: OutPoint::null(),
+            script_sig: ScriptBuf::from_bytes(vec![1, 1]),
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        ..x.clone()
+    };
+    let large = spending(&[(1, 0)], 5, 400);
+
+    for (what, terms, bytes, expected) in [
+        (
+            "another transaction",
+            tx_terms(&hub, start, 20, 3, &x),
+            unsigned(&y_tx(0)),
+            Refusal::TxTransaction("not the transaction of the terms' txid"),
+        ),
+        (
+            "with witnesses",
+            tx_terms(&hub, start, 20, 3, &x),
+            bitcoin::consensus::serialize(&witnessed),
+            Refusal::TxTransaction("not a transaction in its canonical form without witnesses"),
+        ),
+        (
+            "a coinbase",
+            tx_terms(&hub, start, 20, 3, &coinbase),
+            unsigned(&coinbase),
+            Refusal::TxTransaction("a coinbase"),
+        ),
+        (
+            "larger than the contracts read",
+            tx_terms(&hub, start, 20, 3, &large),
+            unsigned(&large),
+            Refusal::TxTransaction("larger than the contracts read"),
+        ),
+        (
+            "start below the scanned tip",
+            tx_terms(&hub, start - 1, 20, 3, &x),
+            unsigned(&x),
+            Refusal::Timing("start below the block the hub scanned"),
+        ),
+        (
+            "depth below the least",
+            tx_terms(&hub, start, 20, 2, &x),
+            unsigned(&x),
+            Refusal::Timing("depth below the hub's least"),
+        ),
+        (
+            "expiry past the window",
+            tx_terms(&hub, start, start + 60, 3, &x),
+            unsigned(&x),
+            Refusal::Timing("expiry outside the hub's response window"),
+        ),
+    ] {
+        let l = standard(&files, terms);
+        assert_eq!(refuse(&l, &bytes), expected, "{what}");
+        assert_eq!(spent(&l), [false], "{what}");
+        assert!(hub.tx_locked(&l.id()).unwrap().is_none(), "{what}");
+    }
+
+    // A hash lock names no transaction, and a transaction lock no hash path.
+    let hash = standard(&files, terms(&hub, start + 5, 3));
+    assert_eq!(
+        refuse(&hash, &unsigned(&x)),
+        Refusal::TxTransaction("a hash lock names no transaction")
+    );
+    let good = standard(&files, tx_terms(&hub, start, 20, 3, &x));
+    assert_eq!(
+        refused(hub.lock(&good.signed, &good.witness)),
+        Refusal::TxLock
+    );
+    let first = hub
+        .lock_tx(&good.signed, &good.witness, &unsigned(&x))
+        .unwrap();
+    let again = hub
+        .lock_tx(&good.signed, &good.witness, &unsigned(&x))
+        .unwrap();
+    assert_eq!(first.to_bytes(), again.to_bytes());
+    assert_eq!(spent(&good), [true]);
+    let id = good.id();
+    assert_eq!(refused(hub.settle(&id, &SECRET)), Refusal::TxLock);
+    assert_eq!(refused(hub.refund(&id)), Refusal::TxLock);
+    assert_eq!(refused(hub.locked(&id)), Refusal::UnknownLock);
+    assert_eq!(refused(hub.decide(&hash.id())), Refusal::UnknownLock);
+    hub.lock(&hash.signed, &hash.witness).unwrap();
+    assert_eq!(refused(hub.decide(&hash.id())), Refusal::TxLock);
+    let state = hub.tx_locked(&id).unwrap().unwrap();
+    assert_eq!((state.settled, state.decision), (None, None));
+}
+
+#[test]
+fn a_transaction_in_the_window_pays_once_buried_at_depth() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    let before = kinds(&hub);
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.include(&hub, vec![x_tx()]);
+    assert_eq!(sightings(&files), "included11");
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.mine(&hub, 1);
+    assert_eq!(
+        hub.tx_locked(&l.id()).unwrap().unwrap().decision,
+        Some(Settled::Pay)
+    );
+    let paid = hub.decide(&l.id()).unwrap();
+    assert_eq!(paid.branch, Settled::Pay);
+    assert_eq!(paid.issued.len(), 2);
+    let keyset = issuer(&files).keyset().clone();
+    assert_eq!(
+        opened(&keyset, &l.id(), Branch::Pay, &paid.issued, &l.pay).len(),
+        2
+    );
+
+    let after = kinds(&hub);
+    assert_eq!(after[before.len()..], ["settled"]);
+    // Asked again, and after a restart, it commits nothing.
+    let seq = || -> i64 {
+        sql(&files.db)
+            .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+            .unwrap()
+    };
+    let at = seq();
+    let again = hub.decide(&l.id()).unwrap();
+    assert_eq!(again.branch, Settled::Pay);
+    assert_eq!(
+        again
+            .issued
+            .iter()
+            .map(Issued::to_bytes)
+            .collect::<Vec<_>>(),
+        paid.issued.iter().map(Issued::to_bytes).collect::<Vec<_>>()
+    );
+    assert_eq!(seq(), at);
+    assert_eq!(kinds(&hub), after);
+    drop(hub);
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    let at = seq();
+    assert_eq!(hub.decide(&l.id()).unwrap().branch, Settled::Pay);
+    assert_eq!(seq(), at);
+}
+
+#[test]
+fn a_conflict_in_the_window_refunds_once_buried_at_depth() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    chain.include(&hub, vec![y_tx(0)]);
+    assert_eq!(sightings(&files), "conflict11");
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.mine(&hub, 1);
+    let refunded = hub.decide(&l.id()).unwrap();
+    assert_eq!(refunded.branch, Settled::Refund);
+    assert_eq!(refunded.issued.len(), 1);
+    // The lock stays refunded, and its conflict cited whatever comes after.
+    chain.mine(&hub, 15);
+    assert_eq!(decided(&hub, &l), Ok(Settled::Refund));
+}
+
+#[test]
+fn what_the_hub_cannot_cite_or_is_not_a_conflict_decides_nothing() {
+    // The transaction alone is no conflict of itself.
+    let (files, hub, mut chain, l) = tx_locked(1);
+    chain.include(&hub, vec![x_tx()]);
+    assert_eq!(sightings(&files), "included11");
+    chain.mine(&hub, 1);
+    assert_eq!(decided(&hub, &l), Ok(Settled::Pay));
+
+    // A conflict too large for the contracts to read is ignored.
+    let (files, hub, mut chain) = {
+        let (files, hub, chain) = setup(policy());
+        wide(&hub, 200);
+        (files, hub, chain)
+    };
+    let l = standard(&files, tx_terms(&hub, chain.height(), 20, 1, &x_tx()));
+    hub.lock_tx(&l.signed, &l.witness, &unsigned(&x_tx()))
+        .unwrap();
+    chain.include(&hub, vec![y_tx(300)]);
+    assert_eq!(sightings(&files), "");
+    chain.mine(&hub, 11);
+    assert_eq!(chain.height(), 22);
+    assert_eq!(decided(&hub, &l), Ok(Settled::Pay));
+}
+
+#[test]
+fn a_transaction_or_conflict_outside_the_window_is_ignored() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    // Blocks 11 to 19 are in the window: 20, its expiry, is not.
+    chain.mine(&hub, 9);
+    assert_eq!(chain.height(), 19);
+    chain.include(&hub, vec![y_tx(0)]);
+    assert_eq!(chain.height(), 20);
+    assert_eq!(sightings(&files), "");
+    chain.mine(&hub, 1);
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.mine(&hub, 1);
+    assert_eq!(chain.height(), 22);
+    assert_eq!(decided(&hub, &l), Ok(Settled::Pay));
+}
+
+#[test]
+fn with_neither_by_expiry_and_depth_the_lock_pays_but_not_a_block_earlier_nor_with_a_gap() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    chain.mine(&hub, 11);
+    assert_eq!(chain.height(), 21);
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.mine(&hub, 1);
+    // A block of the scan the hub no longer holds: nothing is judged.
+    sql(&files.db)
+        .execute("DELETE FROM blocks WHERE height = 15", [])
+        .unwrap();
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    sql(&files.db)
+        .execute(
+            "INSERT INTO blocks (height, hash, prev) VALUES (15, ?1, ?2)",
+            rusqlite::params![
+                chain.blocks[15].block_hash().to_byte_array().to_vec(),
+                chain.blocks[14].block_hash().to_byte_array().to_vec()
+            ],
+        )
+        .unwrap();
+    assert_eq!(decided(&hub, &l), Ok(Settled::Pay));
+}
+
+#[test]
+fn a_reorganization_takes_the_sightings_of_its_blocks_and_the_decision_follows_the_chain() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    chain.include(&hub, vec![x_tx()]);
+    chain.mine(&hub, 1);
+    assert_eq!(sightings(&files), "included11");
+    chain.reorg(&hub, 11);
+    assert_eq!(sightings(&files), "");
+    assert_eq!(decided(&hub, &l), Err(Refusal::Unexpired));
+    chain.include(&hub, vec![y_tx(0)]);
+    chain.mine(&hub, 1);
+    assert_eq!(sightings(&files), "conflict11");
+    assert_eq!(decided(&hub, &l), Ok(Settled::Refund));
+}
+
+#[test]
+fn a_sighting_survives_a_restart_and_decides_after_it() {
+    let (files, hub, mut chain, l) = tx_locked(2);
+    chain.include(&hub, vec![x_tx()]);
+    chain.mine(&hub, 1);
+    drop(hub);
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    // Blocks scanned already are ignored, and the sighting stays.
+    for h in 1..=chain.height() {
+        hub.observe(h, &chain.blocks[h as usize]).unwrap();
+    }
+    assert_eq!(sightings(&files), "included11");
+    assert_eq!(decided(&hub, &l), Ok(Settled::Pay));
+}
+
+#[test]
+fn a_ledger_before_transaction_locks_is_given_their_tables_when_opened() {
+    let (files, hub, chain) = setup(policy());
+    let hash = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.lock(&hash.signed, &hash.witness).unwrap();
+    drop(hub);
+    sql(&files.db)
+        .execute_batch(
+            "DROP TABLE tx_sightings; DROP TABLE tx_lock_inputs; DROP TABLE tx_locks;
+             DELETE FROM schema_versions WHERE component = 'tx_locks';",
+        )
+        .unwrap();
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    let version: i64 = sql(&files.db)
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'tx_locks'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 1);
+    assert_eq!(rows(&files.db, "tx_locks"), 0);
+    assert_eq!(hub.settle(&hash.id(), &SECRET).unwrap().len(), 2);
+    wide(&hub, 100_000);
+    let l = standard(&files, tx_terms(&hub, chain.height(), 20, 1, &x_tx()));
+    hub.lock_tx(&l.signed, &l.witness, &unsigned(&x_tx()))
+        .unwrap();
+    assert_eq!(rows(&files.db, "tx_locks"), 1);
+}
+
+#[test]
+fn the_hub_cites_the_conflict_it_saw_against_the_default_pay_of_a_claim() {
+    use licash::{
+        chain::{Chain as Headers, Conflict},
+        claim::{Context, Item, Parts, Source, UnsignedClaim},
+        recovery::Evidence,
+    };
+    let (files, hub, mut chain, l) = tx_locked(2);
+    let keyset = issuer(&files).keyset().clone();
+    let source = Source::Admitted(hub.tx_locked(&l.id()).unwrap().unwrap().certificate);
+    let items: Vec<_> = l
+        .pay
+        .iter()
+        .enumerate()
+        .map(|(i, d)| Item::Pending {
+            message: d.message().clone(),
+            amount: d.amount(),
+            blinding: d.blinding(),
+            source: l.id(),
+            branch: Branch::Pay,
+            index: i as u32,
+            preimage: None,
+        })
+        .collect();
+    let mut authorizations: Vec<_> = items.iter().map(|i| i.message().clone()).collect();
+    authorizations.sort();
+    let claim = UnsignedClaim::new(
+        Context {
+            base: [3; 32],
+            deposit: [8; 36],
+            cap: 1_000,
+        },
+        &keyset,
+        1,
+        Parts {
+            items,
+            sources: vec![source],
+            activations: vec![],
+            authorizations,
+        },
+        128,
+    )
+    .unwrap();
+
+    let conflicts = |hub: &Hub| -> Vec<Evidence> {
+        let found = hub.found(&claim).unwrap().evidence;
+        found
+            .into_iter()
+            .filter(|e| matches!(e, Evidence::Conflict { .. }))
+            .collect()
+    };
+    chain.include(&hub, vec![y_tx(0)]);
+    assert!(conflicts(&hub).is_empty());
+    chain.mine(&hub, 1);
+    let found = conflicts(&hub);
+    let [Evidence::Conflict {
+        source,
+        conflict,
+        anchor,
+    }] = &found[..]
+    else {
+        panic!("one conflict, not {} items", found.len());
+    };
+    assert_eq!(*source, l.id());
+    let headers = chain.blocks[1..]
+        .iter()
+        .map(|b| bitcoin::consensus::serialize(&b.header).try_into().unwrap())
+        .collect();
+    let checkpoint = chain.checkpoint(0);
+    let headers =
+        Headers::verify(checkpoint.clone(), &checkpoint.commitment(), headers, 100).unwrap();
+    let terms = tx_terms(&hub, 10, 20, 2, &x_tx());
+    Conflict::verify(conflict, &headers, anchor, &terms, 100_000).unwrap();
+    assert_eq!(anchor.commitment(), checkpoint.commitment());
+
+    // Once the hub paid it nothing is cited against its pay.
+    let (_, hub, mut chain, l) = tx_locked(2);
+    chain.include(&hub, vec![x_tx()]);
+    chain.mine(&hub, 1);
+    hub.decide(&l.id()).unwrap();
+    assert!(conflicts(&hub).is_empty());
 }

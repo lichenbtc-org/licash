@@ -27,6 +27,7 @@ use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
+use crate::txlocks;
 use crate::{count_fee, forwards, notify, now, retire, sql, Error, Hub, Notice, Refusal};
 
 /// The timing of the locks a hub admits, in blocks unless named.
@@ -43,6 +44,10 @@ pub struct Timing {
     /// Least activation depth of a lock. Above 1 on mainnet: forks the
     /// hub never saw are covered by depth only.
     pub min_depth: u32,
+    /// Least depth of a transaction lock, which no preimage can show
+    /// early: above `min_depth` on mainnet, where a transaction's burial
+    /// is all the hub reads of it.
+    pub tx_min_depth: u32,
     /// Header budget of the hub's contracts from their checkpoint, within
     /// which every lock is decided.
     pub max_headers: u32,
@@ -59,6 +64,7 @@ impl Default for Timing {
             window: 144,
             reaction: 6,
             min_depth: 3,
+            tx_min_depth: 6,
             max_headers: 4032,
             bury: 6,
             max_lag: 120,
@@ -221,6 +227,7 @@ impl Hub {
                 "INSERT INTO blocks (height, hash, prev) VALUES (?1, ?2, ?3)",
                 params![height, hash, prev],
             )?;
+            txlocks::observe(tx, height, &hash, block)?;
             let mut activated = Vec::new();
             for (txid, output, secret) in &found {
                 let lock = lock_hash(secret);
@@ -292,6 +299,7 @@ impl Hub {
                 return Ok(true);
             }
             tx.execute("DELETE FROM blocks WHERE height >= ?1", [height])?;
+            txlocks::rewind(tx, height)?;
             Ok(false)
         })?;
         if deep {
@@ -376,15 +384,7 @@ impl Hub {
         for outputs in [proposal.outputs().len(), timed.refund().len()] {
             self.check_outputs(outputs)?;
         }
-        let fees = self.policy.fees();
-        for (paid, due) in [
-            (proposal.fee(), fees.locking().due(proposal.outputs().len())),
-            (timed.fee(), fees.refunding().due(timed.refund().len())),
-        ] {
-            if paid < due {
-                return Err(Refusal::Fee { due, paid }.into());
-            }
-        }
+        self.check_fees(proposal, timed)?;
         // Its inputs issued, its outputs in range, each branch balanced.
         witness.verify(keys.value(), proposal)?;
         // Verified as it would be cited, by its owners' signatures.
@@ -574,7 +574,7 @@ impl Hub {
         } = self
             .store
             .read(|c| self.row(c, id))?
-            .ok_or(Refusal::UnknownLock)?;
+            .ok_or_else(|| self.not_a_hash_lock(id))?;
         let terms = lock.terms().clone();
         if lock_hash(preimage) != *terms.hash() {
             return Err(Refusal::Preimage.into());
@@ -676,7 +676,7 @@ impl Hub {
         } = self
             .store
             .read(|c| self.row(c, id))?
-            .ok_or(Refusal::UnknownLock)?;
+            .ok_or_else(|| self.not_a_hash_lock(id))?;
         let terms = lock.terms().clone();
         let (keys, _) = self.keys(&keyset)?;
         // As in `settle`; a failed forward still records itself below.
@@ -773,6 +773,16 @@ impl Hub {
         Ok(row.ok_or(Refusal::UnknownLock)?.lock)
     }
 
+    /// What a hash-lock path says of `id`, which it holds none of: a
+    /// transaction lock, which only [`Hub::decide`] serves, or unknown.
+    fn not_a_hash_lock(&self, id: &ProposalId) -> Error {
+        match self.store.read(|c| txlocks::is_tx_lock(c, id)) {
+            Ok(true) => Refusal::TxLock.into(),
+            Ok(false) => Refusal::UnknownLock.into(),
+            Err(e) => e,
+        }
+    }
+
     /// The owner signatures the lock `id` was made with, for its payee to
     /// prove it on Bitcoin with its certificate: the hub's own too (a
     /// deposit's or a Lightning receipt's, [`Hub::lock_own`]), Plain as
@@ -780,7 +790,8 @@ impl Hub {
     pub fn lock_signatures(&self, id: &ProposalId) -> Result<Vec<Signature>, Error> {
         let signed: Option<Vec<u8>> = self.store.read(|c| {
             Ok(c.query_row(
-                "SELECT signed FROM locks WHERE id = ?1",
+                "SELECT signed FROM locks WHERE id = ?1
+                 UNION ALL SELECT signed FROM tx_locks WHERE id = ?1",
                 [id.as_bytes()],
                 |r| r.get(0),
             )
@@ -797,35 +808,80 @@ impl Hub {
 }
 
 impl Hub {
+    /// Refuse a lock whose branches pay the hub less than its fees, or take
+    /// more outputs than its contracts read: both need no witness.
+    pub(crate) fn check_cost(&self, proposal: &Proposal, timed: &TimedLock) -> Result<(), Error> {
+        for outputs in [proposal.outputs().len(), timed.refund().len()] {
+            self.check_outputs(outputs)?;
+        }
+        self.check_fees(proposal, timed)
+    }
+
+    fn check_fees(&self, proposal: &Proposal, timed: &TimedLock) -> Result<(), Error> {
+        let fees = self.policy.fees();
+        for (paid, due) in [
+            (proposal.fee(), fees.locking().due(proposal.outputs().len())),
+            (timed.fee(), fees.refunding().due(timed.refund().len())),
+        ] {
+            if paid < due {
+                return Err(Refusal::Fee { due, paid }.into());
+            }
+        }
+        Ok(())
+    }
+
     /// Check `terms` against the hub's chain and timing: the height by
     /// which it decides the lock, expired at depth, with its reaction.
     fn admit(&self, tx: &Savepoint<'_>, terms: &TimedTerms) -> Result<u32, Error> {
+        self.admit_window(
+            tx,
+            terms.checkpoint(),
+            terms.profile(),
+            (terms.expiry(), terms.depth()),
+            (self.policy.timing.min_depth, None),
+        )
+    }
+
+    /// [`Hub::admit`] of a lock on `checkpoint`, of `profile`, living to
+    /// `expiry` and buried `depth` deep, of at least `least` depth, and, of
+    /// a transaction lock, starting at the height given, not below the
+    /// scanned tip.
+    pub(crate) fn admit_window(
+        &self,
+        tx: &Savepoint<'_>,
+        checkpoint: &[u8; 32],
+        profile: licash::spend::ChainProfile,
+        (expiry, depth): (u32, u32),
+        (least, start): (u32, Option<u32>),
+    ) -> Result<u32, Error> {
         let t = self.policy.timing;
-        let checkpoint =
-            checkpoint_of(tx, terms.checkpoint())?.ok_or(Refusal::Checkpoint("unknown"))?;
-        if checkpoint.profile() != terms.profile() {
+        let checkpoint = checkpoint_of(tx, checkpoint)?.ok_or(Refusal::Checkpoint("unknown"))?;
+        if checkpoint.profile() != profile {
             return Err(Refusal::Checkpoint("another chain").into());
         }
-        if terms.depth() < t.min_depth {
+        if depth < least {
             return Err(Refusal::Timing("depth below the hub's least").into());
         }
         if !SyncedTip::holds(self.synced_tip(), tx)? {
             return Err(Refusal::Unsynced.into());
         }
         let (now, _) = tip(tx)?.ok_or(Refusal::NoChain)?;
+        if start.is_some_and(|start| start < now) {
+            return Err(Refusal::Timing("start below the block the hub scanned").into());
+        }
         let hop = Hop {
             window: t.window,
             confirm: 0,
             detect: 0,
             margin: 0,
-            depth: terms.depth(),
+            depth,
             reaction: t.reaction,
         };
-        if !hop.admits(now, terms.expiry()) {
+        if !hop.admits(now, expiry) {
             return Err(Refusal::Timing("expiry outside the hub's response window").into());
         }
         // Admitted, so this sum fits.
-        let decide_by = terms.expiry() + terms.depth() + t.reaction;
+        let decide_by = expiry + depth + t.reaction;
         if u64::from(decide_by) > u64::from(checkpoint.height()) + u64::from(t.max_headers) {
             return Err(Refusal::Timing("beyond the checkpoint's header budget").into());
         }
@@ -851,26 +907,7 @@ impl Hub {
             "INSERT INTO proposals (id, keyset, created_at) VALUES (?1, ?2, ?3)",
             params![id.as_bytes(), proposal.keyset_id(), now()],
         )?;
-        for (branch, outputs) in [
-            (Branch::Pay, proposal.outputs()),
-            (Branch::Refund, timed.refund()),
-        ] {
-            for (i, output) in outputs.iter().enumerate() {
-                let inserted = tx.execute(
-                    "INSERT INTO issued (commitment, keyset, proposal, position)
-                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                    params![
-                        &output.commitment().0,
-                        proposal.keyset_id(),
-                        id.as_bytes(),
-                        address::index(branch, i)?,
-                    ],
-                )?;
-                if inserted == 0 {
-                    return Err(Refusal::Reissued.into());
-                }
-            }
-        }
+        self.reserve(tx, proposal, timed)?;
         let preimage: Option<[u8; 32]> = tx
             .query_row(
                 "SELECT secret FROM activations WHERE hash = ?1 LIMIT 1",
@@ -897,6 +934,37 @@ impl Hub {
                 preimage,
             ],
         )?;
+        Ok(())
+    }
+
+    /// Reserve the outputs of both branches of lock `proposal`, once each.
+    pub(crate) fn reserve(
+        &self,
+        tx: &Savepoint<'_>,
+        proposal: &Proposal,
+        timed: &TimedLock,
+    ) -> Result<(), Error> {
+        let id = proposal.id();
+        for (branch, outputs) in [
+            (Branch::Pay, proposal.outputs()),
+            (Branch::Refund, timed.refund()),
+        ] {
+            for (i, output) in outputs.iter().enumerate() {
+                let inserted = tx.execute(
+                    "INSERT INTO issued (commitment, keyset, proposal, position)
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                    params![
+                        &output.commitment().0,
+                        proposal.keyset_id(),
+                        id.as_bytes(),
+                        address::index(branch, i)?,
+                    ],
+                )?;
+                if inserted == 0 {
+                    return Err(Refusal::Reissued.into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -985,7 +1053,7 @@ impl Hub {
 /// The issuances of `outputs`, the `branch` of lock `id`'s, each at the
 /// lock's id and its position: the same whenever the hub makes them, so
 /// that a hub that stopped before storing them issues the same.
-fn issue_all(
+pub(crate) fn issue_all(
     keys: &licash::note::IssuerKeys,
     id: &ProposalId,
     branch: Branch,
@@ -1005,7 +1073,7 @@ fn issue_all(
 }
 
 /// Fill the reserved `outputs` of lock `id` with their `issuances`.
-fn issue(
+pub(crate) fn issue(
     tx: &Savepoint<'_>,
     id: &ProposalId,
     outputs: &[Output],
@@ -1030,7 +1098,11 @@ fn issue(
 }
 
 /// The stored issuances of `branch` of lock `id`, in output order.
-fn issued_branch(c: &Connection, id: &ProposalId, branch: Branch) -> Result<Vec<Issued>, Error> {
+pub(crate) fn issued_branch(
+    c: &Connection,
+    id: &ProposalId,
+    branch: Branch,
+) -> Result<Vec<Issued>, Error> {
     let range = match branch {
         Branch::Pay => (0, i64::from(REFUND_INDEX)),
         Branch::Refund => (i64::from(REFUND_INDEX), i64::MAX),
@@ -1064,7 +1136,10 @@ fn block_at(c: &Connection, height: u32) -> Result<Option<[u8; 32]>, Error> {
     )
 }
 
-fn checkpoint_of(c: &Connection, commitment: &[u8; 32]) -> Result<Option<Checkpoint>, Error> {
+pub(crate) fn checkpoint_of(
+    c: &Connection,
+    commitment: &[u8; 32],
+) -> Result<Option<Checkpoint>, Error> {
     let bytes: Option<Vec<u8>> = c
         .query_row(
             "SELECT bytes FROM checkpoints WHERE commitment = ?1",
@@ -1084,6 +1159,17 @@ pub(crate) fn newest_checkpoint(c: &Connection) -> Result<Option<Checkpoint>, Er
         )
         .optional()?;
     bytes.map(|b| Ok(Checkpoint::from_bytes(&b)?)).transpose()
+}
+
+/// Whether `id` is a hash lock of the hub's.
+pub(crate) fn is_hash_lock(c: &Connection, id: &ProposalId) -> Result<bool, Error> {
+    Ok(
+        c.query_row("SELECT 1 FROM locks WHERE id = ?1", [id.as_bytes()], |_| {
+            Ok(())
+        })
+        .optional()?
+        .is_some(),
+    )
 }
 
 pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settled>, Error> {

@@ -190,7 +190,8 @@ async fn a_reshape_makes_as_many_notes_as_its_hub_tells_it_accepts() {
 
     let wide = Net::new();
     wide.start(HUB, FEE);
-    wide.hub(HUB).limit_outputs_with(Arc::new(|| 64));
+    wide.hub(HUB)
+        .read_with(Arc::new(|| licash_hub::Reads::outputs(64)));
     let p = party(&wide, &[100]).await;
     assert_eq!(p.wallet.hubs().unwrap()[0].1.max_outputs, Some(64));
     let w = &p.wallet;

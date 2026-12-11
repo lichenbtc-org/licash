@@ -34,6 +34,7 @@ mod locks;
 mod minted;
 mod records;
 mod store;
+mod txlocks;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -66,6 +67,7 @@ pub use licash::value::{own_lock_context, OWN_LOCK_PURPOSE};
 pub use locks::{Lock, Settled, Timing};
 pub use minted::Minted;
 pub use records::{ForwardRecord, LockRecord, Movement, MovementKind, Totals};
+pub use txlocks::Decision;
 
 /// The most grants a hub process makes for one note: a payer abandoning a
 /// spend and trying again needs a few; anyone holding a note could
@@ -129,8 +131,16 @@ pub enum Refusal {
     Timed,
     #[error("not a plainly authorized timed lock")]
     NotALock,
-    #[error("a transaction lock is not served: only a hash lock is")]
+    #[error("a transaction lock is not served here: only a hash lock is")]
     TxLock,
+    /// The hub's contracts do not all read transaction locks yet
+    /// ([`Reads::tx_lock_bytes`]).
+    #[error(
+        "the hub's contracts read no transaction lock yet: not every one is of graph 20 or later"
+    )]
+    TxLockClosed,
+    #[error("transaction lock: {0}")]
+    TxTransaction(&'static str),
     #[error("checkpoint: {0}")]
     Checkpoint(&'static str),
     #[error("lock timing: {0}")]
@@ -200,7 +210,9 @@ impl Refusal {
             Self::NotALock | Self::TxLock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
-            Self::Unsynced | Self::NoChain | Self::Forwarding => Code::Unavailable,
+            Self::Unsynced | Self::NoChain | Self::Forwarding | Self::TxLockClosed => {
+                Code::Unavailable
+            }
             Self::Forward(_) => Code::Forward,
             Self::UnknownLock => Code::UnknownLock,
             Self::Preimage => Code::Preimage,
@@ -213,6 +225,7 @@ impl Refusal {
             | Self::Offered
             | Self::TooLarge
             | Self::Outputs { .. }
+            | Self::TxTransaction(_)
             | Self::Allowance { .. } => Code::Invalid,
         }
     }
@@ -470,17 +483,47 @@ pub struct Hub {
     reorg_alerted: AtomicBool,
     /// The identity it last proved, and the proof: the same while it is.
     proved: Mutex<Option<([u8; 32], Signature)>>,
-    /// How many outputs of a branch the contracts it opened allow it to
-    /// accept now ([`Hub::limit_outputs_with`]).
-    outputs: OnceLock<Arc<OutputLimit>>,
+    /// What the contracts it opened read, as told now ([`Hub::read_with`]).
+    reads: OnceLock<Arc<ReadLimit>>,
 }
 
-/// What the contracts of a hub allow of a branch's outputs, most first: at
-/// most [`licash::spend::MAX_OUTPUTS`], and
-/// [`licash::spend::LEGACY_MAX_OUTPUTS`] if any contract not ended is of a
-/// graph before [`licash::recovery::WIDE_FROM`], or its graph cannot be
-/// read.
-pub type OutputLimit = dyn Fn() -> usize + Send + Sync;
+/// What the contracts of a hub read, as it takes requests: the graphs from
+/// [`licash::recovery::WIDE_FROM`] (the same as [`licash::recovery::TX_LOCK_FROM`])
+/// read a branch of up to [`licash::spend::MAX_OUTPUTS`] outputs and a
+/// transaction lock. One a graph before reads neither, and so does one whose
+/// graph cannot be read: the hub takes what every contract not ended reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reads {
+    /// The most outputs of a branch, [`licash::spend::LEGACY_MAX_OUTPUTS`]
+    /// at least.
+    pub outputs: usize,
+    /// The most bytes of a transaction a transaction lock may name, if every
+    /// contract reads such a lock: none while any does not.
+    pub tx_lock_bytes: Option<usize>,
+}
+
+impl Reads {
+    /// What a contract of a graph before wide reads: no more outputs than
+    /// `outputs`, and no transaction lock.
+    pub fn outputs(outputs: usize) -> Self {
+        Self {
+            outputs,
+            tx_lock_bytes: None,
+        }
+    }
+
+    /// What every contract of a wide graph reads, of transactions of at
+    /// most `tx_lock_bytes`.
+    pub fn wide(tx_lock_bytes: usize) -> Self {
+        Self {
+            outputs: MAX_OUTPUTS,
+            tx_lock_bytes: Some(tx_lock_bytes),
+        }
+    }
+}
+
+/// What the hub's contracts read now ([`Reads`]).
+pub type ReadLimit = dyn Fn() -> Reads + Send + Sync;
 
 /// What a hub derives from its seed and a standby does without: the keys it
 /// issues notes with, those of its own notes and identity, and the secrets
@@ -684,7 +727,7 @@ impl Hub {
             synced_at: Mutex::default(),
             reorg_alerted: AtomicBool::default(),
             proved: Mutex::default(),
-            outputs: OnceLock::new(),
+            reads: OnceLock::new(),
         })
     }
 
@@ -785,18 +828,28 @@ impl Hub {
         }
     }
 
-    /// Take the most outputs of a branch from `limit`, as it answers now: a
-    /// hub accepts no more than [`licash::spend::LEGACY_MAX_OUTPUTS`] until
-    /// told, since its contracts may be of a graph that reads no more.
-    pub fn limit_outputs_with(&self, limit: Arc<OutputLimit>) {
-        let _ = self.outputs.set(limit);
+    /// Take what its contracts read from `reads`, as it answers now: a hub
+    /// accepts no more than [`licash::spend::LEGACY_MAX_OUTPUTS`] outputs of
+    /// a branch and no transaction lock until told, since its contracts may
+    /// be of a graph that reads no more.
+    pub fn read_with(&self, reads: Arc<ReadLimit>) {
+        let _ = self.reads.set(reads);
+    }
+
+    /// What the contracts read now.
+    pub(crate) fn reads(&self) -> Reads {
+        let mut reads = self
+            .reads
+            .get()
+            .map_or(Reads::outputs(LEGACY_MAX_OUTPUTS), |f| f());
+        reads.outputs = reads.outputs.clamp(LEGACY_MAX_OUTPUTS, MAX_OUTPUTS);
+        reads
     }
 
     /// The most outputs of a branch of a spend, offer or lock the hub
     /// accepts now, which it advertises ([`licash_api::Info::max_outputs`]).
     pub fn max_outputs(&self) -> usize {
-        let allowed = self.outputs.get().map_or(LEGACY_MAX_OUTPUTS, |f| f());
-        allowed.clamp(LEGACY_MAX_OUTPUTS, MAX_OUTPUTS)
+        self.reads().outputs
     }
 
     /// Refuse a branch of `outputs` of more than [`Hub::max_outputs`].

@@ -44,8 +44,8 @@ use axum::{
 use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
-    Code, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock, LockState,
-    Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery,
+    Code, Decided, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock,
+    LockState, Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery,
 };
 use licash_hub::{Error, Hub, Settled};
 use licash_serve::Admission;
@@ -93,14 +93,25 @@ const TWEAK_SEND: std::time::Duration = std::time::Duration::from_secs(120);
 /// ledger takes no more outputs of a branch than the contracts' graphs read
 /// ([`Hub::max_outputs`]).
 pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
-    hub.limit_outputs_with(openings.output_limit());
+    let reads = openings.read_limit();
+    hub.read_with(Arc::new(move || {
+        let read = reads();
+        licash_hub::Reads {
+            outputs: read.outputs,
+            tx_lock_bytes: read.tx_lock_bytes,
+        }
+    }));
     let issuer = hub.clone();
     openings.issue_with(Arc::new(move |issue, new| {
         issue_funded(&issuer, issue, new)
     }));
     let ledger = hub.clone();
     openings.evidence_with(Arc::new(move |claim, published_at| {
-        let timed = claim.parts().sources.iter().any(|s| s.terms().is_some());
+        let timed = claim
+            .parts()
+            .sources
+            .iter()
+            .any(|s| s.terms().is_some() || s.tx_terms().is_some());
         let top = ledger.scanned()?.map(|(top, _)| top);
         scanned_for(timed, top, published_at)?;
         let found = ledger.found(claim)?;
@@ -358,6 +369,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .route(licash_api::LOCK_STATE, get(lock_state))
         .route(licash_api::SETTLE, post(settle))
         .route(licash_api::REFUND, post(refund))
+        .route(licash_api::LOCK_DECIDE, post(decide))
         .route(HEALTH, get(health))
         .with_state(hub)
         .merge(info_of)
@@ -599,7 +611,10 @@ async fn lock(
     let Json(body) = body?;
     blocking(hub, move |hub| {
         let (signed, notes) = body.decode(|id| hub.keyset(id))?;
-        Ok(Locked::new(&hub.lock(&signed, &notes)?))
+        Ok(Locked::new(&match body.transaction() {
+            Some(transaction) => hub.lock_tx(&signed, &notes, transaction)?,
+            None => hub.lock(&signed, &notes)?,
+        }))
     })
     .await
 }
@@ -607,6 +622,24 @@ async fn lock(
 async fn lock_state(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answer<LockState> {
     blocking(hub, move |hub| {
         let id = licash_api::lock_id(&id)?;
+        if let Some(lock) = hub.tx_locked(&id)? {
+            let branch = |settled: Settled| match settled {
+                Settled::Pay => licash_api::Settled::Pay,
+                Settled::Refund => licash_api::Settled::Refund,
+            };
+            let state = LockState::new(
+                &lock.proposal,
+                &lock.certificate,
+                lock.settled.map(branch),
+                None,
+            )
+            .with_signatures(&hub.lock_signatures(&id)?)
+            .of_transaction(lock.decision.map(branch));
+            return Ok(match hub.checkpoint_named(lock.terms.checkpoint())? {
+                Some(checkpoint) => state.with_checkpoint(&checkpoint),
+                None => state,
+            });
+        }
         let lock = hub.locked(&id)?;
         let signatures = hub.lock_signatures(&id)?;
         let settled = lock.settled.map(|branch| match branch {
@@ -643,6 +676,20 @@ async fn refund(
     let Json(body) = body?;
     blocking(hub, move |hub| {
         Ok(Issued::new(&hub.refund(&body.decode()?)?))
+    })
+    .await
+}
+
+async fn decide(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answer<Decided> {
+    blocking(hub, move |hub| {
+        let decision = hub.decide(&licash_api::lock_id(&id)?)?;
+        Ok(Decided {
+            branch: match decision.branch {
+                Settled::Pay => licash_api::Settled::Pay,
+                Settled::Refund => licash_api::Settled::Refund,
+            },
+            issuances: Issued::new(&decision.issued).issuances,
+        })
     })
     .await
 }

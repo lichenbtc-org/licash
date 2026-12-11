@@ -37,6 +37,19 @@ one against a claim of its notes. Before then it refuses a branch of more
 is 16). A spend or lock short of its fee, or of more notes than that, is
 refused before its witness is verified.
 
+A lock may wait for a Bitcoin transaction `X` instead of a preimage, under
+the same gate: `POST /v1/lock` with `transaction`, `X` without witnesses,
+which must hash to the terms' txid, fit the contracts' transaction limit and
+not be a coinbase; the terms' `start` is at or past the block the hub has
+scanned, and their depth at least `--tx-lock-min-depth` (6). The hub records
+`X` and any other transaction that spends one of its inputs, in blocks
+strictly between `start` and `expiry`, deleting them if a reorganization
+takes their block. `POST /v1/lock/{id}/decide` issues the Pay once `X` is
+buried at the lock's depth, the Refund once such a conflict is, and the Pay
+once neither is by expiry and depth (`licash::recovery::tx_lock_owes`); until
+then it is `unexpired`. The ledger keeps these in the `tx_locks` component,
+which a hub of before is given, empty, when it first opens its file.
+
 A note is of any amount from a millisatoshi, as one note; its amount is
 known to its owner and hidden from the hub, except where it is issued in
 public (a deposit, a swap provider's lock, a mint). Only on Bitcoin are

@@ -858,7 +858,7 @@ impl Timing {
                 work_depth: self.work_depth,
                 max_headers: blocks.saturating_add(HEADER_SLACK),
             },
-            limits: limits(),
+            limits: quoted_limits(),
             fees: Fees {
                 max_rate_sat_per_kvb: MAX_RATE_SAT_PER_KVB,
                 opening_fee_quote: self.fee(cap, blocks, funded),
@@ -870,7 +870,7 @@ impl Timing {
 /// The limits the hub quotes: its statement reads any spend a proposal may
 /// be ([`licash::base::MIN_AUTHORIZATIONS`]), so that whatever its ledger
 /// retired notes for, it can cite against a claim of one.
-fn limits() -> Limits {
+pub(super) fn quoted_limits() -> Limits {
     Limits {
         max_transaction_bytes: 100_000,
         max_publication_bytes: 64_000,
@@ -888,7 +888,7 @@ mod tests {
 
     #[test]
     fn the_quoted_limits_read_every_spend_the_hub_retires_notes_for() {
-        let quoted = limits();
+        let quoted = quoted_limits();
         assert!(quoted.max_authorizations >= licash::base::MIN_AUTHORIZATIONS);
         assert!(quoted.max_authorizations as usize >= licash::spend::MAX_INPUTS);
     }

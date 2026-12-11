@@ -871,6 +871,9 @@ struct PolicyArgs {
     /// Least activation depth of a lock. Keep it above 1 on mainnet.
     #[arg(long, env = "LICASH_HUB_LOCK_MIN_DEPTH", default_value_t = Timing::default().min_depth)]
     lock_min_depth: u32,
+    /// Least depth of a lock of a Bitcoin transaction's terms.
+    #[arg(long, env = "LICASH_HUB_TX_LOCK_MIN_DEPTH", default_value_t = Timing::default().tx_min_depth)]
+    tx_lock_min_depth: u32,
     /// Blocks from its checkpoint within which a lock is decided.
     #[arg(long, env = "LICASH_HUB_LOCK_MAX_HEADERS", default_value_t = Timing::default().max_headers)]
     lock_max_headers: u32,
@@ -993,6 +996,7 @@ impl PolicyArgs {
                 window: self.lock_window,
                 reaction: self.lock_reaction,
                 min_depth: self.lock_min_depth,
+                tx_min_depth: self.tx_lock_min_depth,
                 max_headers: self.lock_max_headers,
                 bury: self.checkpoint_bury,
                 max_lag: self.max_lag,
