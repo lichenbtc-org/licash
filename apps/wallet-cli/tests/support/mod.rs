@@ -77,8 +77,9 @@ const TIMING: Timing = Timing {
 
 /// The response window of a hub swapped from: a provider's lock at a hub of
 /// [`TIMING`]'s window of 20 expires 32 blocks before the client's with
-/// [`swaps::CONFIG`], and leaves room to claim it.
-pub const SOURCE_WINDOW: u32 = 46;
+/// [`swaps::CONFIG`], and leaves room to claim a point lock's scalar with
+/// protection's margin left.
+pub const SOURCE_WINDOW: u32 = 100;
 
 pub struct Server {
     pub hub: Arc<Hub>,
@@ -183,6 +184,10 @@ impl Server {
             timing,
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
+        // Swaps of notes are of point locks only.
+        hub.read_with(Arc::new(|| {
+            licash_hub::Reads::wide(100_000).with_point_locks()
+        }));
         let chain = chain::Chain::new();
         hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
         let backend = esplora::backend(chain);
