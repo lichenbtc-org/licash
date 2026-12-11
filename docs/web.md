@@ -157,6 +157,20 @@ saved". Closing the tab loses what only it held.
 One tab at a time: a second tab of the same origin is refused (a Web
 Lock), as two live copies of a wallet can lose money.
 
+A wallet of a build before value notes (schema 7) does not open. Unlocking
+it with the right password then leaves the wallet closed and the state
+carries `upgrade` (what `licash_wallet::upgrade_summary` read of the file:
+its coins on Bitcoin and cold storage kept, its notes, contracts not known
+to be ended and what is under way given up), as the desktop's does. Only
+the view's "Keep the coins, give up the notes" (the `give_up_notes` call,
+confirmed a second time when more than notes is given up), never an unlock,
+gives the notes up. It first keeps the old wallet in the origin's files as
+`licash/wallet.sqlite.before-value-notes/<UTC time>/wallet.sqlite` (the
+wallets of its extra codes beside it, moved there), for a build before to
+read, and refuses before changing anything if the files cannot take it. The
+page also saves the old file as a download. Then the wallet is rewritten in
+place and opened.
+
 ## Storage the browser may delete
 
 Safari may delete a site's script-writable storage, the origin private file system the wallet is kept in included, after 7 days of Safari use without a visit to the site (webkit.org/tracking-prevention). A site installed as a web app (Add to Dock on macOS, Add to Home Screen on iOS) is exempt, and `navigator.storage.persist()` is granted mainly to those. The page ships a web app manifest (`manifest.webmanifest`, `display: standalone`, icons) so it can be installed.
