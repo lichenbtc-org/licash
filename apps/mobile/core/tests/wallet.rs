@@ -556,7 +556,10 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
 
     // No hub: nothing to scan with or move to.
     assert!(invalid(alice.scan(light.clone())).contains("no hub trusted serves"));
-    assert!(invalid(alice.move_to_licash(light.clone())).contains("no hub trusted takes"));
+    assert!(
+        invalid(alice.move_to_licash(light.clone())).contains("Coins can't be moved to Licash now")
+    );
+    assert_eq!(alice.move_coin_fee("x:0".into(), None).unwrap(), None);
     assert!(alice.collect().unwrap().is_empty());
 
     // Onion hubs need Tor; hubs down are unavailable.
@@ -2949,6 +2952,18 @@ fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is
         "That coin is set aside for a contract being opened."
     );
     assert!(net.sent().is_empty(), "{:?}", net.sent());
+
+    // What it would cost is told where a provider takes it, none where none does.
+    let fee = alice.move_coin_fee(small.to_string(), Some(net.url.clone()));
+    assert!(fee.unwrap().is_some());
+    let elsewhere = alice.move_coin_fee(small.to_string(), Some("http://other.test".into()));
+    assert_eq!(elsewhere.unwrap(), None);
+    let refused = invalid(alice.move_coin_to_licash(
+        light.clone(),
+        small.to_string(),
+        Some("http://other.test".into()),
+    ));
+    assert_eq!(refused, "Coins can't be moved to that hub now.");
 
     // The smallest, not the largest, is the one deposited, whole and alone.
     let moving = one(&small.to_string()).unwrap();

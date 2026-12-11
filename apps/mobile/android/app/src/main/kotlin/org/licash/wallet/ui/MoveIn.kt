@@ -55,6 +55,8 @@ internal const val MOVE_COIN_SAYS = "Move it to Licash to use it there."
 internal const val MOVE_COIN_NO_HUB = "No hub to move it to."
 internal const val MOVE_COIN_CHOOSE = "Coin"
 internal const val MOVE_HUB_CHOOSE = "Hub"
+internal const val MOVE_COIN_TOO_SMALL = "This coin is too small to bring in here."
+internal const val MOVE_HUB_TAKES_NONE = "This hub takes no coins now."
 
 /** The two ways a coin moves: into the balance at a hub, or paying for a contract there. */
 internal enum class MoveWay(val title: String, val says: String) {
@@ -100,6 +102,22 @@ internal fun moveAdvice(roomy: Boolean, canOpen: Boolean, live: Boolean, costly:
     else -> MoveAdvice(MoveWay.ADD, null)
 }
 
+/** What a coin at a hub can be offered: both ways, either one, none, or not known yet ([moveOffer]). */
+internal enum class MoveOffer { BOTH, ADD, OPEN, NONE, READING }
+
+/**
+ * What to offer: adding it (`addable`, as the quote of its cost says before the tap) and
+ * opening a contract (`canOpen`). With neither, none once the contract's quote is read
+ * (`settled`), else not known yet.
+ */
+internal fun moveOffer(addable: Boolean, canOpen: Boolean, settled: Boolean): MoveOffer = when {
+    addable && canOpen -> MoveOffer.BOTH
+    addable -> MoveOffer.ADD
+    canOpen -> MoveOffer.OPEN
+    settled -> MoveOffer.NONE
+    else -> MoveOffer.READING
+}
+
 /**
  * Whether a contract at `hub` can be opened with `coin`: the hub opens
  * them and has room (its `room`, [noRoom]), and its quote takes this coin
@@ -141,10 +159,11 @@ internal fun MoveCoinSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var unprotected by remember { mutableStateOf(false) }
     var fee by remember { mutableStateOf<ULong?>(null) }
+    var addable by remember { mutableStateOf(true) }
     var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
     var quote by remember { mutableStateOf<ContractQuote?>(null) }
     var opening by remember { mutableStateOf(false) }
-    val wait = rememberWait(moving)
+    val wait = rememberWait(moving, failed = error != null)
     // A coin spent meanwhile is no longer there to be chosen: the largest left.
     // The coin is spent by its move: it stays shown, so the sheet is there to tell the move made.
     val current = coins.find { it.coin == chosen } ?: largestCoin(coins)
@@ -164,7 +183,8 @@ internal fun MoveCoinSheet(
     // What moving it costs, read for the coin and hub shown, before the tap.
     LaunchedEffect(coin.coin, hub?.url) {
         fee = null
-        if (hub != null) engine.moveCoinFee(coin.coin, hub.url).onSuccess { fee = it }
+        addable = true
+        if (hub != null) engine.moveCoinFee(coin.coin, hub.url).onSuccess { fee = it; addable = it != null }
     }
     val asked = quote
     if (opening && asked != null) {
@@ -176,7 +196,13 @@ internal fun MoveCoinSheet(
     val canOpen = hub != null && canOpenWith(hub, hub.contracts?.let(::contractRoom), quote, coin)
     val live = hub != null && ui.contracts.any { sameHub(it.hub, hub.url) && it.state == ContractState.Protecting }
     val advice = moveAdvice(roomy, canOpen, live, costly = quote?.costly?.contains(coin.coin) == true)
-    val way = (picked?.takeIf { it == MoveWay.ADD || canOpen }) ?: advice.way
+    val settled = hub == null || hub.contracts == null || quote != null
+    val offer = moveOffer(addable, canOpen, settled)
+    val way = when (offer) {
+        MoveOffer.OPEN -> MoveWay.OPEN
+        MoveOffer.BOTH -> picked ?: advice.way
+        else -> MoveWay.ADD
+    }
     Sheet(MOVE_COIN_TITLE, dismiss = dismiss) {
         Column(Modifier.testTag("move-coin")) {
             if (coins.size > 1) {
@@ -210,8 +236,8 @@ internal fun MoveCoinSheet(
             } else if (hub != null) {
                 Say("At ${engine.called(hub.url)}")
             }
-            // Two to choose from once a contract can be opened with it: else adding is all there is.
-            if (canOpen) {
+            // Two to choose from once a contract can be opened with it and adding is possible: else the one there is.
+            if (offer == MoveOffer.BOTH) {
                 for (option in MoveWay.entries) {
                     val recommended = option == advice.way && advice.why != null
                     WayRow(
@@ -224,15 +250,16 @@ internal fun MoveCoinSheet(
                 }
             }
             fee?.takeIf { way == MoveWay.ADD }?.let { Column(Modifier.testTag("move-coin-fee")) { Say("Fee ${sat(it)}") } }
+            if (offer == MoveOffer.NONE) Say(if (hub?.contracts != null) MOVE_COIN_TOO_SMALL else MOVE_HUB_TAKES_NONE)
             error?.let { Problem(it) }
             if (unprotected && canOpen) {
                 TextButton(onClick = { opening = true }, modifier = Modifier.testTag("move-open-instead")) { Text("Open a contract with it") }
             }
             Spacer(Modifier.height(12.dp))
-            BigButton(
+            if (offer != MoveOffer.NONE) BigButton(
                 if (way == MoveWay.OPEN) "Continue" else moveCoinLabel(coin),
                 Modifier.fillMaxWidth().testTag("move-in-anyway"),
-                enabled = hub != null,
+                enabled = hub != null && offer != MoveOffer.READING,
                 busy = moving,
             ) {
                 if (way == MoveWay.OPEN) {

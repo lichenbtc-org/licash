@@ -207,9 +207,22 @@ class CoinSendTest {
     }
 
     @Test
+    fun a_coin_is_offered_only_the_ways_that_can_be_done() {
+        assertEquals(MoveOffer.BOTH, moveOffer(addable = true, canOpen = true, settled = true))
+        assertEquals(MoveOffer.ADD, moveOffer(addable = true, canOpen = false, settled = false))
+        // Nothing takes it there: the contract alone, with no choice to make.
+        assertEquals(MoveOffer.OPEN, moveOffer(addable = false, canOpen = true, settled = true))
+        // Neither, said once the contract's quote is read, not before.
+        assertEquals(MoveOffer.NONE, moveOffer(addable = false, canOpen = false, settled = true))
+        assertEquals(MoveOffer.READING, moveOffer(addable = false, canOpen = false, settled = false))
+    }
+
+    @Test
     fun the_move_words_are_the_views() {
         assertEquals("Move to Licash", MOVE_COIN_TITLE)
         assertEquals("Coin", MOVE_COIN_CHOOSE)
         assertEquals("Move it to Licash to use it there.", MOVE_COIN_SAYS)
+        assertEquals("This coin is too small to bring in here.", MOVE_COIN_TOO_SMALL)
+        assertEquals("This hub takes no coins now.", MOVE_HUB_TAKES_NONE)
     }
 }

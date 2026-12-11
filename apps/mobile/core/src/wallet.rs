@@ -1690,23 +1690,31 @@ impl Wallet {
     /// the market ranks first asks now, else the hub itself
     /// ([`Wallet::move_coin_to_licash`], of the same arguments): the sat
     /// that do not come to the notes, those paying the Bitcoin transaction
-    /// among them. Nothing is asked of it to be kept, nor paid.
-    pub fn move_coin_fee(&self, coin: String, hub: Option<String>) -> Result<u64, LicashError> {
+    /// among them. Nothing is asked of it to be kept, nor paid. None if
+    /// no provider takes it there: a move would be refused, so it is not
+    /// to be offered.
+    pub fn move_coin_fee(
+        &self,
+        coin: String,
+        hub: Option<String>,
+    ) -> Result<Option<u64>, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
         let opening = self.opening_coins()?;
-        let (providers, _) = self.move_ways(hub.as_deref(), rate)?;
+        let Some((providers, _)) = self.move_ways(hub.as_deref(), rate)? else {
+            return Ok(None);
+        };
         let coin = sending::free_coin(&self.wallet, &opening, &coin)?;
         let providers = self.ranked_deposits(providers, coin.value)?;
-        let (at, provider) = providers
-            .first()
-            .expect("a provider, else move_ways returned an error");
+        let Some((at, provider)) = providers.first() else {
+            return Ok(None);
+        };
         let notes = self.operation(self.wallet.silent_deposit_quote(
             &provider.url,
             at,
             coin.outpoint,
             rate,
         ))?;
-        Ok(coin.value.saturating_sub(notes))
+        Ok(Some(coin.value.saturating_sub(notes)))
     }
 
     /// The coins paid on Bitcoin that can be sent whole to an address, the
@@ -1926,25 +1934,24 @@ impl Wallet {
 
     /// Where a move may go at `rate`, at the hub `at` alone if given:
     /// through the providers announced, as the market ranks them. And the
-    /// least a coin deposited by the first of them holds.
+    /// least a coin deposited by the first of them holds. None if no
+    /// provider takes coins there.
     #[allow(clippy::type_complexity)]
     fn move_ways(
         &self,
         at: Option<&str>,
         rate: FeeRate,
-    ) -> Result<(Vec<(String, licash_nostr::wallet::DepositProvider)>, u64), LicashError> {
+    ) -> Result<Option<(Vec<(String, licash_nostr::wallet::DepositProvider)>, u64)>, LicashError>
+    {
         let mut providers = self.deposit_offers()?;
         if let Some(at) = at {
             providers.retain(|(hub, _)| hub == at);
         }
         let Some((_, first)) = providers.first() else {
-            return Err(LicashError::invalid(match at {
-                Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
-                None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-            }));
+            return Ok(None);
         };
         let least = licash_wallet::least_deposited_through(&first.offer.terms, rate);
-        Ok((providers, least))
+        Ok(Some((providers, least)))
     }
 
     /// Move the coin `choose` picks, given the least a deposit takes, whole
@@ -1957,7 +1964,12 @@ impl Wallet {
         choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
     ) -> Result<Activity, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-        let (providers, least) = self.move_ways(at, rate)?;
+        let Some((providers, least)) = self.move_ways(at, rate)? else {
+            return Err(LicashError::invalid(match at {
+                Some(_) => "Coins can't be moved to that hub now.",
+                None => "Coins can't be moved to Licash now.",
+            }));
+        };
         let coin = choose(least)?;
         // Each hub's providers in the order the market ranks them for it.
         let providers = self.ranked_deposits(providers, coin.value)?;
