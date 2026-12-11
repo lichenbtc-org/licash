@@ -1511,34 +1511,8 @@ fn an_exact_receipt_asks_its_total_and_commits_to_a_description_hash() {
 }
 
 #[test]
-fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
-    use licash_api::{
-        Deposit, DepositStatus, Depositing, Deposits, Funding, Receive, ReceiveState, ReceiveStatus,
-    };
-    let f = fixture();
-    let outputs = funded(&f);
-    let ephemeral = Ephemeral::random().public();
-    let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
-    let deposit = Deposit {
-        receive: receive.clone(),
-        refund: Hex(vec![2; 32]),
-        close: None,
-    };
-    // The receipt's fields, and the refund key beside them.
-    let wire = serde_json::to_value(&deposit).unwrap();
-    let mut fields: Vec<&str> = wire
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(|k| k.as_str())
-        .collect();
-    fields.sort();
-    assert_eq!(fields, ["ephemeral", "hash", "keyset", "outputs", "refund"]);
-    let back = json(&deposit);
-    assert_eq!(back.receive.terms().unwrap(), receive.terms().unwrap());
-    assert_eq!(back.receive.outputs().unwrap(), outputs);
-    assert_eq!(back.refund, deposit.refund);
-
+fn a_deposits_terms_and_payment_are_read_back_and_older_hubs_deposit_limits_are_ignored() {
+    use licash_api::{Depositing, Funding};
     let depositing = Depositing {
         address: "bcrt1p".into(),
         amount: 1_000,
@@ -1547,78 +1521,27 @@ fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
         fund_by: 150,
     };
     assert_eq!(json(&depositing), depositing);
-    // Open and unpaid: no lock, no payment, on the wire too.
-    let open = DepositStatus {
-        status: ReceiveStatus {
-            state: ReceiveState::Open,
-            lock: None,
-        },
-        funding: None,
-        request: None,
-        terms: None,
+    let funding = Funding {
+        txid: "ab".repeat(32),
+        vout: 1,
+        height: 120,
     };
-    assert_eq!(serde_json::to_string(&open).unwrap(), r#"{"state":"open"}"#);
-    let locked = DepositStatus {
-        status: ReceiveStatus {
-            state: ReceiveState::Locked,
-            lock: Some(Hex(vec![4; 32])),
-        },
-        funding: Some(Funding {
-            txid: "ab".repeat(32),
-            vout: 1,
-            height: 120,
-        }),
-        request: None,
-        terms: None,
-    };
-    assert_eq!(json(&locked), locked);
-    // What was asked and answered, for a wallet finding it again.
-    let found = DepositStatus {
-        terms: Some(depositing.clone()),
-        ..open.clone()
-    };
-    assert_eq!(json(&found), found);
-    let deposits = Deposits {
-        fee: Fee {
-            base: Msat::sats(500),
-            ppm: 1_000,
-        },
-        min: 10_000,
-        max: 1_000_000,
-        depth: 3,
-        window: 144,
-        timeout: 288,
-        close_root: None,
-    };
-    assert_eq!(deposits.pays(100_000), Some(100_600));
-    assert_eq!(deposits.pays(u64::MAX), None);
-    // A hub's deposit root is hex in its info, and none is left out.
-    assert!(serde_json::to_value(deposits)
-        .unwrap()
-        .get("close_root")
-        .is_none());
-    let rooted = Deposits {
-        close_root: Some(licash_api::XOnly([7; 32])),
-        ..deposits
-    };
-    assert_eq!(
-        serde_json::to_value(rooted).unwrap()["close_root"],
-        serde_json::json!("07".repeat(32))
-    );
-    assert_eq!(json(&rooted), rooted);
-    let short: Result<Deposits, _> = serde_json::from_value(
-        serde_json::json!({"fee": {"base_msat": 0, "ppm": 0}, "min": 1, "max": 2, "depth": 1,
-                           "window": 1, "timeout": 1, "close_root": "0707"}),
-    );
-    assert!(short.is_err());
-    let mut info = Info::new(
+    assert_eq!(json(&funding), funding);
+    // An older hub's info that told the deposits it took reads as any.
+    let f = fixture();
+    let info = Info::new(
         std::slice::from_ref(&f.keyset),
         f.owner.address(),
         Fees::default(),
         None,
     );
-    info.deposits = Some(deposits);
-    assert_eq!(json(&info).deposits, Some(deposits));
+    let mut wire = serde_json::to_value(&info).unwrap();
+    wire["deposits"] = serde_json::json!({
+        "fee": {"base_msat": 0, "ppm": 0}, "min": 1, "max": 2, "depth": 1,
+        "window": 1, "timeout": 1, "close_root": "07".repeat(32)
+    });
+    let read: Info = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.keysets, info.keysets);
 }
 
 /// A hub's info as one following signet would advertise it: two keysets,
@@ -1941,113 +1864,6 @@ fn a_hubs_contract_range_is_required_and_prices_the_hubs_part_by_the_year() {
     assert_eq!(range.max_cap_for(65_600), Some(131_071));
     assert_eq!(range.max_cap_for(65_535), None);
     assert_eq!(range.max_cap_for(u64::MAX), Some(134_217_727));
-}
-
-#[test]
-fn a_deposit_paying_an_amount_exactly_locks_what_its_fee_leaves() {
-    use licash_api::Deposits;
-    let deposits = |base, ppm| Deposits {
-        fee: Fee { base, ppm },
-        min: 10_000,
-        max: 1_000_000,
-        depth: 3,
-        window: 144,
-        timeout: 288,
-        close_root: None,
-    };
-    let flat = deposits(Msat::sats(1_000), 0);
-    assert_eq!(flat.paid_by(9_981_000), Some(9_980_000));
-    assert_eq!(flat.paid_by(1_000), Some(0));
-    assert_eq!(flat.paid_by(999), None);
-    let both = deposits(Msat::sats(500), 1_000);
-    assert_eq!(both.paid_by(100_600), Some(100_000));
-    // Its fee rounded up: no amount comes to some, each gap a sat wide.
-    let rate = deposits(Msat::ZERO, 10);
-    assert_eq!(rate.paid_by(100_001), Some(100_000));
-    assert_eq!(rate.paid_by(100_002), None);
-    assert_eq!(rate.paid_by(100_003), Some(100_001));
-    for pays in [0, 1, 499, 500, 501, 10_510, 1_000_000, 21_000_000_000_000] {
-        match both.paid_by(pays) {
-            Some(amount) => assert_eq!(both.pays(amount), Some(pays)),
-            None => assert!(pays > 2_000_000 || (0..=pays).all(|a| both.pays(a) != Some(pays))),
-        }
-    }
-    // Fees count millisatoshis: no more satoshis than a u64 of them holds.
-    let most = u64::MAX / 1_000;
-    assert_eq!(deposits(Msat::ZERO, 0).paid_by(most), Some(most));
-    assert_eq!(deposits(Msat::ZERO, 0).paid_by(most + 1), None);
-}
-
-/// A payment fixed beforehand, a contract's reserve, locks the most notes
-/// it covers; the gap to it is the hub's.
-#[test]
-fn a_fixed_payment_locks_the_most_notes_it_covers() {
-    use licash_api::Deposits;
-    let deposits = |base, ppm| Deposits {
-        fee: Fee { base, ppm },
-        min: 10_000,
-        max: 1_000_000,
-        depth: 3,
-        window: 144,
-        timeout: 288,
-        close_root: None,
-    };
-    let flat = deposits(Msat::sats(1_000), 0);
-    assert_eq!(flat.most_for(20_000), Some(19_000));
-    assert_eq!(flat.most_for(1_000), Some(0));
-    assert_eq!(flat.most_for(999), None);
-    // Its fee rounded up leaves gaps that `paid_by` refuses, never this.
-    let rate = deposits(Msat::ZERO, 10);
-    assert_eq!(rate.paid_by(100_002), None);
-    assert_eq!(rate.most_for(100_002), Some(100_000));
-    let both = deposits(Msat::sats(500), 1_000);
-    for pays in [500, 501, 10_510, 20_000, 1_000_000] {
-        let notes = both.most_for(pays).unwrap();
-        assert!(both.pays(notes).unwrap() <= pays, "{pays}");
-        assert!(both.pays(notes + 1).unwrap() > pays, "{pays}");
-        if let Some(exact) = both.paid_by(pays) {
-            assert_eq!(exact, notes, "{pays}");
-        }
-    }
-    assert_eq!(both.most_for(499), None);
-    assert_eq!(
-        deposits(Msat::ZERO, 0).most_for(u64::MAX),
-        Some(u64::MAX / 1_000)
-    );
-}
-
-/// A deposit that returns a contract's reserve says so, and the hub reads
-/// the terms back; an ordinary one's wire has no trace of it.
-#[test]
-fn a_close_deposit_names_its_payment_and_the_block_it_is_watched_until() {
-    use licash_api::{CloseTerms, Deposit, Receive};
-    let f = fixture();
-    let outputs = funded(&f);
-    let ephemeral = Ephemeral::random().public();
-    let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
-    let close = Deposit {
-        receive,
-        refund: Hex(vec![2; 32]),
-        close: Some(CloseTerms {
-            pays: 20_000,
-            until: 5_000,
-        }),
-    };
-    let wire = serde_json::to_value(&close).unwrap();
-    assert_eq!(
-        wire["close"],
-        serde_json::json!({"pays": 20_000, "until": 5_000})
-    );
-    assert_eq!(json(&close), close);
-    let ordinary = Deposit {
-        close: None,
-        ..close
-    };
-    assert!(serde_json::to_value(&ordinary)
-        .unwrap()
-        .get("close")
-        .is_none());
-    assert_eq!(json(&ordinary), ordinary);
 }
 
 #[test]
@@ -2463,13 +2279,10 @@ fn a_cap_is_any_size_its_payout_pays_exactly() {
 
 /// What signs a coin's claim by its key path with its other key's holder:
 /// nonces, partial signatures and transactions as hex, at paths of the
-/// payout and of the deposit, at a hub or a provider naming the feature.
+/// payout and of the deposit, at a provider naming the feature.
 #[test]
 fn claims_by_the_key_path_are_cosigned_in_nonces_and_partial_signatures() {
-    use licash_api::{
-        deposit_cosign, deposit_sweep, swaps, CosignOffer, CosignPart, CosignStart, Cosigned,
-        DEPOSIT_COSIGN, DEPOSIT_SWEEP, FEATURE_COSIGN,
-    };
+    use licash_api::{swaps, CosignOffer, CosignPart, CosignStart, Cosigned, FEATURE_COSIGN};
     assert_eq!(FEATURE_COSIGN, "cosign");
     assert_eq!(swaps::FEATURE_COSIGN, "cosign");
     let start = CosignStart::new([2; 66]);
@@ -2527,13 +2340,6 @@ fn claims_by_the_key_path_are_cosigned_in_nonces_and_partial_signatures() {
     );
     assert_eq!(swaps::DEPOSIT_COSIGN, "/v1/swaps/deposit/{hash}/cosign");
     assert_eq!(swaps::DEPOSIT_SWEEP, "/v1/swaps/deposit/{hash}/sweep");
-    assert_eq!(
-        deposit_cosign(&[1; 32]),
-        format!("/v1/deposit/{ones}/cosign")
-    );
-    assert_eq!(deposit_sweep(&[1; 32]), format!("/v1/deposit/{ones}/sweep"));
-    assert_eq!(DEPOSIT_COSIGN, "/v1/deposit/{refund}/cosign");
-    assert_eq!(DEPOSIT_SWEEP, "/v1/deposit/{refund}/sweep");
 }
 
 #[test]

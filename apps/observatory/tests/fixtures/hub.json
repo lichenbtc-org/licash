@@ -31,11 +31,6 @@
   "min_depth": 3,
   "max_headers": 4032
  },
- "deposits": {
-  "fee": {
-   "base_msat": 300000,
-   "ppm": 0
-  },
   "min": 10000,
   "max": 33554431,
   "depth": 3,

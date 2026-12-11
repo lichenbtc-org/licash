@@ -97,53 +97,13 @@ pub const LN_PAY: &str = "/v1/ln/pay";
 pub const LN_RECEIVE: &str = "/v1/ln/receive";
 /// The path of [`ln_receive_state`], as a route.
 pub const LN_RECEIVE_STATE: &str = "/v1/ln/receive/{hash}";
-pub const DEPOSIT: &str = "/v1/deposit";
-/// The path of [`deposit_state`], as a route.
-pub const DEPOSIT_STATE: &str = "/v1/deposit/{refund}";
-/// Ask the hub to lock its notes to the deposit of the refund key `refund`
-/// that returns a contract's reserve ([`CloseTerms`]), as a route: POST,
-/// answered with its [`DepositStatus`].
-pub const DEPOSIT_LOCK: &str = "/v1/deposit/{refund}/lock";
 /// The [`BlockTweaks`] of the blocks a [`TweaksQuery`] names, as a list,
 /// up to the newest the hub indexed.
 pub const TWEAKS: &str = "/v1/chain/tweaks";
 /// Most blocks a [`TweaksQuery`] names.
 pub const MAX_TWEAK_BLOCKS: u32 = 144;
 
-/// Where the deposit whose refund key, x-only, is `refund` stands: a hub
-/// takes one deposit under a refund key, which a wallet derives from its
-/// seed before it knows the deposit's hash.
-pub fn deposit_state(refund: &[u8; 32]) -> String {
-    format!("{DEPOSIT}/{}", hex::encode(refund))
-}
-
-/// Where to ask for the lock of the deposit of the refund key `refund`
-/// that returns a contract's reserve.
-pub fn deposit_lock(refund: &[u8; 32]) -> String {
-    format!("{DEPOSIT}/{}/lock", hex::encode(refund))
-}
-
-/// Where a wallet paid its deposit's notes, at a hub naming
-/// [`FEATURE_COSIGN`], starts the hub's claim of the deposit's coin by its
-/// key path ([`CosignStart`]): answered the claim and the hub's part of
-/// its signature ([`CosignOffer`]).
-pub fn deposit_cosign(refund: &[u8; 32]) -> String {
-    format!("{DEPOSIT}/{}/cosign", hex::encode(refund))
-}
-
-/// The path of [`deposit_cosign`], as a route: POST.
-pub const DEPOSIT_COSIGN: &str = "/v1/deposit/{refund}/cosign";
-
-/// Where a wallet hands the hub its claim of the deposit's coin by its key
-/// path, signed whole ([`Cosigned`]): answered `{}` once kept.
-pub fn deposit_sweep(refund: &[u8; 32]) -> String {
-    format!("{DEPOSIT}/{}/sweep", hex::encode(refund))
-}
-
-/// The path of [`deposit_sweep`], as a route: POST.
-pub const DEPOSIT_SWEEP: &str = "/v1/deposit/{refund}/sweep";
-
-/// The [`Info::features`] of a hub, or of a swap provider, that claims a
+/// The [`Info::features`] of a swap provider that claims a
 /// hash-locked coin on Bitcoin by its key path, signed with the coin's
 /// other key's holder (MuSig2): a signature alone on Bitcoin, none of the
 /// coin's script, hash or preimage. A wallet asks so only of one naming
@@ -559,9 +519,6 @@ pub struct Info {
     /// None unless the hub runs a Lightning gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightning: Option<Lightning>,
-    /// None unless the hub takes deposits on Bitcoin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deposits: Option<Deposits>,
     /// The key the hub announces itself under on Nostr, x-only in hex: an
     /// announcement of its URL by another key is not the hub's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -637,7 +594,6 @@ impl Info {
             fees,
             locks,
             lightning: None,
-            deposits: None,
             nostr: None,
             tweaks: None,
             relays: Vec::new(),
@@ -1705,115 +1661,6 @@ pub fn rate(ppm: u32, cap: u32, blocks: u32, year_blocks: u32) -> u64 {
     u64::try_from(n / year).unwrap_or(u64::MAX)
 }
 
-/// What a hub takes on Bitcoin, in its info: deposits whose payment, once
-/// confirmed, locks the hub's own notes to their payer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Deposits {
-    /// On top of the notes a deposit locks, rounded up to the satoshi.
-    pub fee: Fee,
-    /// The notes a deposit locks, in whole satoshis: at least and at most.
-    pub min: u64,
-    pub max: u64,
-    /// Confirmations its payment needs.
-    pub depth: u32,
-    /// Blocks from the request within which its payment must confirm.
-    pub window: u32,
-    /// Blocks from the request to its timeout, after which its payer may
-    /// take the coins back.
-    pub timeout: u32,
-    /// Its deposit root, an x-only key, from which anyone derives the key it
-    /// claims a deposit that returns a contract's reserve with
-    /// (`licash_onchain::deposit::close_claim_key`): a hub with none opens
-    /// no contract, and a wallet restored from its seed rebuilds every
-    /// address of such a deposit from the root alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub close_root: Option<XOnly>,
-}
-
-/// An x-only public key, as hex in JSON.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct XOnly(pub [u8; 32]);
-
-impl std::fmt::Debug for XOnly {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "XOnly({})", hex::encode(self.0))
-    }
-}
-
-impl Serialize for XOnly {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&hex::encode(self.0))
-    }
-}
-
-impl<'de> Deserialize<'de> for XOnly {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        let mut key = [0; 32];
-        hex::decode_to_slice(&text, &mut key)
-            .map_err(|_| serde::de::Error::custom("an x-only key is 32 bytes of hex"))?;
-        Ok(Self(key))
-    }
-}
-
-impl Deposits {
-    /// What a deposit of notes worth `amount` sat pays on Bitcoin, its fee
-    /// rounded up to the satoshi.
-    pub fn pays(&self, amount: u64) -> Option<u64> {
-        amount.checked_add(self.fee.due_sat(amount)?)
-    }
-
-    /// The notes a deposit paying exactly `pays` on Bitcoin locks, its fee
-    /// in it: none if none does, rounding the fee up leaving a gap there,
-    /// whatever the limits.
-    pub fn paid_by(&self, pays: u64) -> Option<u64> {
-        self.most_for(pays)
-            .filter(|amount| self.pays(*amount) == Some(pays))
-    }
-
-    /// The most notes a deposit locks that a payment of `pays` on Bitcoin
-    /// covers, its fee in it: what a payment fixed beforehand, a contract's
-    /// reserve, locks, the rest of it the hub's. None if not even none are
-    /// covered.
-    pub fn most_for(&self, pays: u64) -> Option<u64> {
-        self.fee.most_sat_within(pays)
-    }
-}
-
-/// Ask for a deposit: an address on Bitcoin whose payment locks the hub's
-/// own notes to the outputs of `receive`, as over Lightning, on the
-/// preimage of its hash. `refund`, an x-only key, takes the coins back
-/// after the deposit's timeout, and names the deposit at its hub
-/// ([`deposit_state`]): one a hub took a deposit under is refused for
-/// another.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Deposit {
-    #[serde(flatten)]
-    pub receive: Receive,
-    pub refund: Hex,
-    /// Set for the deposit a contract's default pays her reserve to
-    /// ([`CloseTerms`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub close: Option<CloseTerms>,
-}
-
-/// What a deposit asks besides when a contract's default close returns the
-/// holder's reserve to it. Its payment is that reserve exactly, the notes
-/// it locks the most that covers (`Deposits::most_for`), and she takes the
-/// coins back `licash_onchain::deposit::CLOSE_WAIT` blocks after it confirms,
-/// whenever the default is posted. Its notes are locked once she asks, when
-/// she comes back after the close, not when the payment confirms. Until the
-/// hub's contracts bind it to the contract that names it, the hub keeps it
-/// for the deposit window only, and then until `until`, the block the
-/// contract's Base gives, for the default's payment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CloseTerms {
-    /// What its payment is.
-    pub pays: u64,
-    /// The block the hub gives up watching for its payment at.
-    pub until: u32,
-}
-
 /// A deposit's terms: pay exactly `amount` to `address`, in a block up to
 /// `fund_by`. The address is that of the taproot output a hub claims with
 /// the preimage of the hash and its key `claim`, x-only, and its payer
@@ -1825,23 +1672,6 @@ pub struct Depositing {
     pub claim: Hex,
     pub timeout: u32,
     pub fund_by: u32,
-}
-
-/// Where a deposit stands: as a receipt over Lightning, with its payment
-/// once confirmed. With what was asked, `request`, and the terms answered,
-/// `terms`: a wallet that lost its record of the deposit finds it again by
-/// its refund key, derived from its seed, and takes it on if what is
-/// answered is under the hash its seed gives for just that.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DepositStatus {
-    #[serde(flatten)]
-    pub status: ReceiveStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub funding: Option<Funding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request: Option<Deposit>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terms: Option<Depositing>,
 }
 
 /// A deposit's payment: output `vout` of transaction `txid`, confirmed in

@@ -258,7 +258,6 @@ async fn the_notes_of_a_lock_asked_in_public_are_known_to_the_hub_until_refreshe
         spend::{lock_hash, FundedOutput, TimedTerms},
         value::public_prove,
     };
-    use licash_api::{Deposit, Hex, Receive};
 
     let net = network();
     let alice = party(&net, &[]).await;
@@ -297,27 +296,17 @@ async fn the_notes_of_a_lock_asked_in_public_are_known_to_the_hub_until_refreshe
         })
         .collect();
     let lock = hub
-        .lock_own(keyset.id(), ephemeral.public(), outputs.clone(), terms)
+        .lock_own(keyset.id(), ephemeral.public(), outputs, terms)
         .unwrap();
     let id = lock.proposal.id();
     // The wallet recorded the deposit that asked it, as it does.
-    let body = Deposit {
-        receive: Receive::new(keyset.id(), &ephemeral.public(), &outputs, &hash),
-        refund: Hex(vec![0; 32]),
-        close: None,
-    };
     rusqlite::Connection::open(alice.dir.path().join("w.sqlite"))
         .unwrap()
         .execute(
             "INSERT INTO deposits (hash, hub, preimage, refund_key, amount, pays, body, lock,
                 created_at)
              VALUES (?1, (SELECT id FROM hubs), ?2, x'00', 35, 35, ?3, ?4, 0)",
-            rusqlite::params![
-                hash,
-                preimage,
-                serde_json::to_string(&body).unwrap(),
-                id.as_bytes()
-            ],
+            rusqlite::params![hash, preimage, "{}", id.as_bytes()],
         )
         .unwrap();
 
