@@ -255,15 +255,6 @@ impl Net {
         }
     }
 
-    /// Mine `blocks`, which the hub and the nodes follow.
-    fn mine(&mut self, blocks: u32) {
-        for _ in 0..blocks {
-            let block = self.chain.mine(None).clone();
-            self.hub.observe(self.chain.height(), &block).unwrap();
-        }
-        self.node.tip(self.chain.height(), self.chain.tip());
-    }
-
     /// Another node pays the bridge's invoice of `hash`, which it claims.
     async fn pay_in(&self, hash: &str) {
         let mut bytes = [0; 32];
@@ -1115,7 +1106,7 @@ async fn a_round_forgets_invoices_expired_unpaid_long_ago() {
 
 #[tokio::test]
 async fn a_failed_payment_gives_its_hold_back() {
-    let mut net = Net::new(false).await;
+    let net = Net::new(false).await;
     let owner = net.owner(30_000).await;
     let failing = net
         .node
@@ -1124,18 +1115,9 @@ async fn a_failed_payment_gives_its_hold_back() {
         invoice: failing,
         max_fee: None,
     };
-    // Through a provider, its lock refunded once expired.
+    // Through a provider, its lock is released and refunded at once.
     let failing = net.bridge.withdraw(&owner, &withdraw).await.unwrap();
-    assert_eq!(failing.state, State::Pending);
-    net.mine(TIMING.window);
-    for _ in 0..50 {
-        net.bridge.round().await.unwrap();
-        let account = net.bridge.account(&owner).unwrap();
-        if account.activity[0].state != State::Pending {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    assert_eq!(failing.state, State::Failed, "{failing:?}");
     let account = net.bridge.account(&owner).unwrap();
     assert_eq!(account.activity[0].state, State::Failed);
     assert_eq!(balance(&net, &owner), 29_000);
@@ -1162,7 +1144,7 @@ async fn a_failed_payment_gives_its_hold_back() {
 /// at once, while one under way or paid stays with its account.
 #[tokio::test]
 async fn a_failed_payment_leaves_its_invoice_to_any_account() {
-    let mut net = Net::with(Config {
+    let net = Net::with(Config {
         open: true,
         ..Config::default()
     })
@@ -1183,15 +1165,7 @@ async fn a_failed_payment_leaves_its_invoice_to_any_account() {
         max_fee: None,
     };
     let failing = net.bridge.withdraw(&alice, &withdraw).await.unwrap();
-    assert_eq!(failing.state, State::Pending);
-    net.mine(TIMING.window);
-    for _ in 0..50 {
-        net.bridge.round().await.unwrap();
-        if net.bridge.account(&alice).unwrap().activity[0].state != State::Pending {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    assert_eq!(failing.state, State::Failed, "{failing:?}");
     assert_eq!(
         net.bridge.account(&alice).unwrap().activity[0].state,
         State::Failed
