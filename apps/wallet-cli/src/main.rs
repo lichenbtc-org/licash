@@ -529,9 +529,10 @@ enum TxLockCommand {
         /// admits].
         #[arg(long)]
         expiry: Option<u32>,
-        /// Blocks it must be buried at, the hub's least at least.
-        #[arg(long, default_value_t = 6)]
-        depth: u32,
+        /// Blocks it must be buried at, the hub's least at least [default:
+        /// the hub's least].
+        #[arg(long)]
+        depth: Option<u32>,
         /// Write each handover to DIR/handover-N.hex instead of printing it.
         #[arg(long, value_name = "DIR")]
         out: Option<std::path::PathBuf>,
@@ -2830,7 +2831,7 @@ async fn tx_lock(wallet: &Wallet<Http>, command: TxLockCommand, json: bool) -> a
             let terms = licash_wallet::TxLockTerms {
                 start,
                 expiry,
-                depth: Some(depth),
+                depth,
             };
             let (lock, handovers) = wallet.lock_tx(&hub, &payees, &tx, terms).await?;
             let handovers: Vec<String> = handovers

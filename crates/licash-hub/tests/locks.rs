@@ -1137,6 +1137,21 @@ fn a_transaction_lock_is_admitted_only_with_its_transaction_and_a_hub_that_reads
 }
 
 #[test]
+fn a_hub_advertises_the_least_depth_of_its_transaction_locks() {
+    let (_files, hub, _chain) = setup(Policy {
+        timing: Timing {
+            min_depth: 2,
+            tx_min_depth: 5,
+            ..policy().timing
+        },
+        ..policy()
+    });
+    let locks = hub.advertise().unwrap().locks.unwrap();
+    assert_eq!((locks.min_depth, locks.tx_min_depth), (2, Some(5)));
+    assert_eq!(locks.tx_depth(), 5);
+}
+
+#[test]
 fn a_transaction_lock_the_hub_cannot_watch_is_refused_and_retires_nothing() {
     let (files, hub, chain) = setup(Policy {
         timing: Timing {

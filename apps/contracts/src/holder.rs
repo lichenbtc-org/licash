@@ -2390,6 +2390,7 @@ mod tests {
                     reaction,
                     min_depth: 1,
                     max_headers: 0,
+                    tx_min_depth: None,
                 };
                 let lock = exit::full_lock(&locks);
                 for margin in [0, 6, 2_016] {
@@ -2424,6 +2425,7 @@ mod tests {
                 reaction: 6,
                 min_depth: 1,
                 max_headers: 0,
+                tx_min_depth: None,
             };
             assert_eq!(useful_blocks(&offer, 100, 0, exit::full_lock(&locks)), 0);
         }

@@ -14,8 +14,8 @@ use licash::{
 };
 use licash_api::{
     rate, Code, ContractRange, Contracts, Fee, Fees, Hex, Info, Inquire, Inquired, Issued, Lock,
-    LockState, Locked, Offer, Offered, Payment, Pinned, Problem, Refund, RefundReleased, Release,
-    Released, Settle, Settled, SpendFee,
+    LockState, Locked, Locks, Offer, Offered, Payment, Pinned, Problem, Refund, RefundReleased,
+    Release, Released, Settle, Settled, SpendFee,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -449,6 +449,32 @@ fn a_fee_on_an_amount_its_charger_sees_is_a_base_and_parts_per_million() {
         serde_json::to_value(fee).unwrap(),
         serde_json::json!({"base_msat": 100, "ppm": 100})
     );
+}
+
+#[test]
+fn a_hubs_locks_tell_the_least_depth_of_a_transaction_lock_only_if_it_has_one() {
+    let old = r#"{"checkpoint":"00","height":10,"window":50,"reaction":2,"min_depth":3,"max_headers":1000}"#;
+    let locks: Locks = serde_json::from_str(old).unwrap();
+    assert_eq!(locks.tx_min_depth, None);
+    assert_eq!(locks.tx_depth(), 3);
+    assert_eq!(json(&locks), locks);
+    assert!(!serde_json::to_string(&locks)
+        .unwrap()
+        .contains("tx_min_depth"));
+    let told = Locks {
+        tx_min_depth: Some(6),
+        ..locks.clone()
+    };
+    assert_eq!(json(&told), told);
+    assert!(serde_json::to_string(&told)
+        .unwrap()
+        .contains(r#""tx_min_depth":6"#));
+    assert_eq!(told.tx_depth(), 6);
+    let none = Locks {
+        min_depth: 0,
+        ..locks
+    };
+    assert_eq!(none.tx_depth(), 1);
 }
 
 #[test]

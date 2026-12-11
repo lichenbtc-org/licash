@@ -901,6 +901,7 @@ impl Hub {
                 reaction: timing.reaction,
                 min_depth: timing.min_depth,
                 max_headers: timing.max_headers,
+                tx_min_depth: Some(timing.tx_min_depth),
             }),
             _ => None,
         };

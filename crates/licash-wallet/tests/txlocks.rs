@@ -10,10 +10,11 @@ use bitcoin::{
 use licash::claim::Branch;
 use licash::spend::ChainProfile;
 use licash_api::{Settled, SpendFee};
+use licash_hub::Timing;
 use licash_wallet::{
     ClaimSlot, Error, LockState, Msat, Protection, TxExpected, TxHandover, TxLockTerms, Wallet,
 };
-use net::{Link, Net, HUB};
+use net::{Link, Net, HUB, TIMING};
 
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(2),
@@ -202,6 +203,59 @@ async fn a_taker_locks_three_makers_and_each_accepts_its_handover() {
         .await
         .unwrap();
     assert_eq!(makers[0].owed_tx_locks().unwrap(), vec![again]);
+}
+
+#[tokio::test]
+async fn a_default_transaction_lock_is_buried_as_deep_as_the_hub_asks_of_one() {
+    let net = Net::new();
+    net.start_timed(
+        HUB,
+        FEE,
+        Timing {
+            tx_min_depth: 4,
+            ..TIMING
+        },
+    );
+    net.open_gate(HUB);
+    let alice = party(&net, 1).await;
+    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
+    let maker = party(&net, 2).await;
+    protect(&maker, &net, Protection::Claimable);
+    let x = x_tx();
+    let (_, handovers) = alice
+        .lock_tx(
+            HUB,
+            &[(maker.address(), Msat::sats(AMOUNTS[0]))],
+            &bytes(&x),
+            TxLockTerms::default(),
+        )
+        .await
+        .unwrap();
+    let owed = maker
+        .accept_tx_lock(&handovers[0].to_bytes(), &expected(AMOUNTS[0], &x))
+        .await
+        .unwrap();
+    assert_eq!(owed.depth, 4);
+    // A depth given above the hub's least stands.
+    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
+    let y = y_tx();
+    let (_, handovers) = alice
+        .lock_tx(
+            HUB,
+            &[(maker.address(), Msat::sats(AMOUNTS[1]))],
+            &bytes(&y),
+            TxLockTerms {
+                depth: Some(6),
+                ..TxLockTerms::default()
+            },
+        )
+        .await
+        .unwrap();
+    let owed = maker
+        .accept_tx_lock(&handovers[0].to_bytes(), &expected(AMOUNTS[1], &y))
+        .await
+        .unwrap();
+    assert_eq!(owed.depth, 6);
 }
 
 #[tokio::test]

@@ -476,9 +476,21 @@ pub struct Locks {
     pub min_depth: u32,
     /// A lock is decided within this many blocks of its checkpoint.
     pub max_headers: u32,
+    /// Least activation depth of a transaction lock, where the hub's own
+    /// differs from `min_depth`; absent when a hub from before does not
+    /// tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_min_depth: Option<u32>,
 }
 
 impl Locks {
+    /// The depth a transaction lock is buried at, at least: the hub's
+    /// `tx_min_depth` if it tells it, else its `min_depth`. One block
+    /// at least.
+    pub fn tx_depth(&self) -> u32 {
+        self.tx_min_depth.unwrap_or(self.min_depth).max(1)
+    }
+
     pub fn checkpoint(&self) -> Result<Checkpoint, Problem> {
         Ok(Checkpoint::from_bytes(&self.checkpoint.0)?)
     }

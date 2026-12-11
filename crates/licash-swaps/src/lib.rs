@@ -2577,6 +2577,7 @@ mod tests {
             reaction,
             min_depth,
             max_headers: 0,
+            tx_min_depth: None,
         }
     }
 

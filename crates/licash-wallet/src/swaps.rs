@@ -1110,6 +1110,7 @@ mod tests {
             reaction,
             min_depth,
             max_headers: 4_032,
+            tx_min_depth: None,
         }
     }
 

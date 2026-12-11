@@ -280,7 +280,8 @@ retried, and learns nothing.
 
 A transaction lock pays several payees (a CoinJoin's makers) atomically with
 the transaction. The payer runs `tx-lock new <tx-hex> <address>=<amount>...`
-(`--start`, `--expiry`, `--depth`, default 6 blocks) at a hub naming
+(`--start`, `--expiry`, `--depth`, by default the least the hub asks of a
+transaction lock) at a hub naming
 `tx-locks`, and gets one handover per payee in the order given (hex, or
 files with `--out DIR`). A payee runs `tx-lock accept <handover|@file> --txid
 --amount --depth --expiry`: refused unless it pays exactly that, for that

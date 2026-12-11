@@ -19,10 +19,6 @@ use licash_e2e::{until, Eco, Wallet};
 use licash_wallet::{LockState, TxExpected, TxLockTerms, TxOwed};
 use serde_json::json;
 
-/// The depth `X` must be buried at: the hub's `--tx-lock-min-depth`, which
-/// it does not advertise, so a wallet's default depth falls short of it.
-const TX_DEPTH: u32 = 6;
-
 /// What each maker is paid, in sat.
 const PAID: [u64; 3] = [5_000, 4_000, 3_000];
 
@@ -229,7 +225,6 @@ async fn locked(
     let locks = eco.info(hub).await?.locks.context("no locks")?;
     let terms = TxLockTerms {
         expiry: Some(locks.height + soon),
-        depth: Some(TX_DEPTH),
         ..TxLockTerms::default()
     };
     Ok(taker.lock_tx(hub, payees, &join.unsigned, terms).await?)

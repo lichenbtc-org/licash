@@ -231,7 +231,7 @@ impl<T: Transport> Wallet<T> {
             Error::Invalid(format!("hub {url} follows no chain: it takes no locks"))
         })?;
         let checkpoint = locks.checkpoint().map_err(|p| unavailable(&url, p))?;
-        let depth = terms.depth.unwrap_or(0).max(locks.min_depth).max(1);
+        let depth = terms.depth.unwrap_or(0).max(locks.tx_depth());
         let start = terms.start.unwrap_or(locks.height);
         let expiry = self.lock_expiry(&url, locks, depth, terms.expiry)?;
         if expiry <= start
