@@ -24,7 +24,7 @@ use licash::chain::{activation_script, Activation, ActivationRef, Chain as Heade
 use licash::recovery::SourceWitness;
 use licash::spend::ProposalId;
 use licash_contract::opening::{Context, Holder};
-use licash_wallet::{LockClaim, OwedLock, Protection, Revealing, Transport, Wallet};
+use licash_wallet::{LockClaim, OwedLock, Protection, Revealing, Transport, TxWatch, Wallet};
 
 use super::exit;
 use super::store::Store;
@@ -348,6 +348,39 @@ pub(super) fn claimant<T: Transport>(
     )
 }
 
+/// The contract of hers in `wallet_file` that claims the lock of a
+/// transaction's terms `w`, of either role, on Bitcoin at `tip`
+/// ([`claimant_of`]): one of graph 20 or later, its forced close planned
+/// after the lock expires at depth, by which a conflict or the transaction
+/// in its window is buried. None if none, or its anchor is unknown.
+pub(super) fn claimant_tx<T: Transport>(
+    wallet: &Wallet<T>,
+    store: &Store,
+    wallet_file: &Path,
+    w: &TxWatch,
+    tip: u32,
+) -> Result<Option<[u8; 32]>> {
+    let Some(anchor) = w.anchor.as_ref() else {
+        return Ok(None);
+    };
+    let lock = Claimed {
+        urls: &wallet.hub_urls(&w.hub)?,
+        keyset: w.keyset,
+        anchor: anchor.height(),
+        expiry: w.terms.expiry(),
+        depth: w.terms.depth(),
+        tip,
+        tx: Some(w.value),
+    };
+    let seed = wallet.contract_secrets().seed;
+    Ok(
+        match claimant_of(&seed, wallet.network(), wallet_file, store, &lock)? {
+            Claimant::By(id) => Some(id),
+            Claimant::NoContract | Claimant::Nobody(_) => None,
+        },
+    )
+}
+
 /// A lock paying her, as [`claimant_of`] reads it: of `keyset` at the hub
 /// of `urls`, its checkpoint at block `anchor`, expiring at `expiry` at
 /// `depth`, at `tip`.
@@ -543,6 +576,18 @@ pub(super) fn at_stake<T: Transport>(
         };
         let at = stake.entry(id).or_insert(Msat::ZERO);
         *at = at.saturating_add(claim.value);
+    }
+    // The locks of a transaction's terms, either role, unsettled and
+    // unclaimed: none is lost by expiring, as its Pay is owed by default.
+    for w in wallet.tx_watches()? {
+        if w.claimed {
+            continue;
+        }
+        let Some(id) = claimant_tx(wallet, store, wallet_file, &w, tip)? else {
+            continue;
+        };
+        let at = stake.entry(id).or_insert(Msat::ZERO);
+        *at = at.saturating_add(w.value);
     }
     // In the whole satoshis a claim of them is owed.
     Ok(stake
@@ -814,5 +859,143 @@ mod tests {
             tx: None,
         };
         assert!(protection_of(&saved.seed, regtest, &file, &r).is_err());
+    }
+
+    /// A lock of a transaction's terms paying her is a stake of the contract
+    /// that claims it, as one of a hash is, while unsettled and unclaimed: so
+    /// that it is forced closed, not folded, in time, and only one the
+    /// contract's forced close is planned after the lock is owed at depth.
+    #[test]
+    fn a_lock_of_a_transaction_paying_her_is_a_stake_of_the_contract_claiming_it() {
+        use licash::address::Ephemeral;
+        use licash::claim::Branch;
+        use licash::spend::ChainProfile;
+        use licash::spend::{Output, Proposal, TimedLock, TxTerms};
+
+        use super::super::store::New;
+
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("wallet.sqlite");
+        let wallet = Wallet::create(&file, &[7; 32], regtest, crate::testing::Offline).unwrap();
+        let saved = crate::testing::opened_wide();
+        assert_eq!(wallet.contract_secrets().seed, saved.seed);
+        let ctx = Context {
+            tip: 0,
+            trust: crate::trust(regtest).unwrap(),
+        };
+        let o = Holder::load(&saved.holder, &saved.seed, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap();
+        let parts = o.base.parts();
+        let (keyset, anchor) = (parts.keyset.clone(), parts.chain.checkpoint.clone());
+        let tip = anchor.height();
+        let store = Store::open(&file).unwrap();
+        let id = parts.nonce;
+        let deposit = o.base.deposit_outpoint();
+        store
+            .insert(&New {
+                id,
+                hub: "http://hub.example",
+                mock: true,
+                deposit: bitcoin::OutPoint {
+                    txid: bitcoin::Txid::from_byte_array(deposit.txid),
+                    vout: deposit.index,
+                },
+                value: 60_000,
+                price: 23_000,
+                cap: parts.cap,
+                assert_height: parts.graph.request_height,
+                close_height: parts.graph.close_height,
+                since: 0,
+                state: &saved.holder,
+            })
+            .unwrap();
+        store.set_fate(&id, super::super::Fate::Live).unwrap();
+        let force_at = exit::planned_force_at(&saved.seed, regtest, &file, &id, tip).unwrap();
+        assert!(force_at > tip + 4, "forced closed from {force_at}");
+
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute(
+            "INSERT INTO hubs (id, info, updated_at) VALUES (1, '{}', 0)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO hub_urls (url, hub) VALUES ('http://hub.example', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO keysets (id, hub, bytes) VALUES (?1, 1, ?2)",
+            rusqlite::params![keyset.id(), keyset.to_bytes()],
+        )
+        .unwrap();
+        // A lock of 5 sat to her, expiring at `expiry`, at depth 1.
+        let lock = |expiry: u32, tag: u8| {
+            let e = Ephemeral::random();
+            let me = wallet.address();
+            let payer = licash::address::OwnerKeys::from_seed(&[9; 32]).unwrap();
+            let out = |d: &licash::note::Derivation| Output::from_derivation(&keyset, d).unwrap();
+            let pay = e.derive(&me, Msat::sats(5), Branch::Pay, 0).unwrap();
+            let refund = e
+                .derive(&payer.address(), Msat::sats(5), Branch::Refund, 0)
+                .unwrap();
+            let input = e
+                .derive(&payer.address(), Msat::sats(5), Branch::Pay, 1)
+                .unwrap();
+            let terms =
+                TxTerms::new(regtest, anchor.commitment(), 0, expiry, 1, [tag; 32]).unwrap();
+            let timed = TimedLock::new(terms, vec![out(&refund)], Msat::ZERO).unwrap();
+            let proposal = Proposal::new(
+                &keyset,
+                vec![input.message().clone()],
+                e.public(),
+                vec![out(&pay)],
+                Msat::ZERO,
+                Some(timed),
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO owed_tx_locks (id, hub, keyset, proposal, certificate, signatures,
+                    anchor, tx_bytes, txid, amount, start_height, expiry_height, depth, created_at)
+                 VALUES (?1, 1, ?2, ?3, x'00', x'', ?4, x'00', ?5, 5000, 0, ?6, 1, 0)",
+                rusqlite::params![
+                    proposal.id().as_bytes(),
+                    keyset.id(),
+                    proposal.commitment_bytes(),
+                    anchor.to_bytes(),
+                    [tag; 32],
+                    expiry
+                ],
+            )
+            .unwrap();
+            proposal.id()
+        };
+        let stake = |wallet: &Wallet<crate::testing::Offline>| {
+            at_stake(wallet, &store, &file, tip).unwrap()
+        };
+        assert!(stake(&wallet).is_empty());
+        // Owed at depth before the contract's forced close is planned: its
+        // stake.
+        let timely = lock(force_at - 3, 1);
+        assert_eq!(stake(&wallet).get(&id), Some(&5));
+        // One owed only after it is no stake: not claimed by this contract.
+        lock(force_at, 2);
+        assert_eq!(stake(&wallet).get(&id), Some(&5));
+        // Claimed by a recovery, or settled by its hub: no longer one.
+        db.execute(
+            "UPDATE owed_tx_locks SET claimed_by = ?2 WHERE id = ?1",
+            rusqlite::params![timely.as_bytes(), [1u8; 32]],
+        )
+        .unwrap();
+        assert!(stake(&wallet).is_empty());
+        db.execute(
+            "UPDATE owed_tx_locks SET claimed_by = NULL, settled = 'pay' WHERE id = ?1",
+            rusqlite::params![timely.as_bytes()],
+        )
+        .unwrap();
+        assert!(stake(&wallet).is_empty());
     }
 }

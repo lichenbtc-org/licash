@@ -916,6 +916,11 @@ pub fn coverage<T: Transport>(
             claimants.insert(o.id, id);
         }
     }
+    for w in wallet.tx_watches()? {
+        if let Some(id) = activation::claimant_tx(wallet, &store, wallet_file, &w, tip)? {
+            claimants.insert(w.id, id);
+        }
+    }
     let pays =
         |slot: &[u8; 32], pay: &licash_wallet::LockClaim| claimants.get(&pay.id) == Some(slot);
     let mut amounts = claims::shared_out(&live, &terms, &hubs, |slots| {

@@ -539,6 +539,8 @@ mod tests {
     fn watch(lock: &Lock, x: &Transaction) -> TxWatch {
         TxWatch {
             id: lock.id(),
+            hub: "http://hub.example".to_owned(),
+            value: Msat::sats(5),
             payer: false,
             keyset: *issuer().keyset().id(),
             terms: lock
