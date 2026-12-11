@@ -59,7 +59,7 @@
 //! [`Problem`]; [`crate::Code::Declined`] when the provider takes no such
 //! swap.
 
-use licash::{address::Address, amount::Msat, spend::ProposalId};
+use licash::{address::Address, amount::Msat, crypto::ScalarBytes, spend::ProposalId};
 use serde::{Deserialize, Serialize};
 
 use crate::{Fee, Funding, Hex, Pinned, Problem};
@@ -420,6 +420,10 @@ pub const FEATURE_LIGHTNING_QUOTE: &str = "lightning-quote";
 /// The [`Info::features`] of a provider answering [`RELEASE`].
 pub const FEATURE_RELEASE: &str = "release";
 
+/// The [`Info::features`] of a provider taking swaps of point locks
+/// ([`Request::tweak`]): [`crate::FEATURE_POINT_LOCKS`], of a hub.
+pub const FEATURE_POINT_SWAPS: &str = crate::FEATURE_POINT_LOCKS;
+
 /// Ask a provider to give up the client's `lock` at hub `from`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseRequest {
@@ -679,6 +683,15 @@ pub struct LightningQuoted {
 /// Swap the client's `lock` at hub `from`, which pays the provider, for a
 /// lock of `amount` to `address` at hub `to` under the same hash. The same
 /// request again answers where the swap stands.
+///
+/// A swap of a point lock ([`crate::LockKind::Point`]) names a `tweak`
+/// `d`, a nonzero scalar: the provider's lock at `to` is paid by the scalar
+/// of `T + d·G`, for `T` the point of the client's lock, so that the hubs
+/// see unrelated points. The client claims it with `t + d`, which shows the
+/// provider `t` for the client's lock. Only a provider naming
+/// [`FEATURE_POINT_SWAPS`] takes it, between hubs naming
+/// [`crate::FEATURE_POINT_LOCKS`]: a point lock goes with a tweak, a hash
+/// lock without.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub from: Address,
@@ -687,6 +700,8 @@ pub struct Request {
     pub address: Address,
     #[serde(rename = "amount_msat")]
     pub amount: Msat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweak: Option<Hex>,
 }
 
 impl Request {
@@ -703,11 +718,30 @@ impl Request {
             to: *to,
             address: *address,
             amount,
+            tweak: None,
         }
+    }
+
+    /// This request for a point lock, tweaked by `tweak`.
+    pub fn tweaked(mut self, tweak: &ScalarBytes) -> Self {
+        self.tweak = Some(Hex(tweak.0.to_vec()));
+        self
     }
 
     pub fn lock(&self) -> Result<ProposalId, Problem> {
         Ok(ProposalId::from_bytes(self.lock.array("lock")?))
+    }
+
+    /// The tweak of a point lock's swap, if it names one: a nonzero scalar.
+    pub fn tweak(&self) -> Result<Option<ScalarBytes>, Problem> {
+        let Some(tweak) = &self.tweak else {
+            return Ok(None);
+        };
+        let tweak = ScalarBytes(tweak.array("tweak")?);
+        tweak
+            .to_nonzero()
+            .map_err(|_| Problem::invalid("tweak must be a nonzero scalar"))?;
+        Ok(Some(tweak))
     }
 }
 

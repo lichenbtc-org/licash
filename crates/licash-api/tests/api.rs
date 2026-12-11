@@ -681,6 +681,32 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
     };
     assert_eq!(short.lock().unwrap_err().code, Code::Invalid);
 
+    // A hash swap names no tweak, as a request of a build before them; a
+    // point swap names a nonzero scalar.
+    let plain = Request::new(
+        &hub_a.address(),
+        &id,
+        &hub_b.address(),
+        &client.address(),
+        Msat::sats(5000),
+    );
+    assert_eq!(plain.tweak().unwrap(), None);
+    assert!(!serde_json::to_string(&plain).unwrap().contains("tweak"));
+    let old: Request = serde_json::from_str(&serde_json::to_string(&plain).unwrap()).unwrap();
+    assert_eq!(old, plain);
+    let scalar = licash::crypto::ScalarBytes([7; 32]);
+    let tweaked = plain.clone().tweaked(&scalar);
+    assert_eq!(json(&tweaked), tweaked);
+    assert_eq!(tweaked.tweak().unwrap(), Some(scalar));
+    for bad in [vec![0; 32], vec![0xff; 32], vec![7; 31]] {
+        let bad = Request {
+            tweak: Some(Hex(bad)),
+            ..plain.clone()
+        };
+        assert_eq!(bad.tweak().unwrap_err().code, Code::Invalid);
+    }
+    assert_eq!(swaps::FEATURE_POINT_SWAPS, licash_api::FEATURE_POINT_LOCKS);
+
     let swap = Swap {
         id: Hex(id.as_bytes().to_vec()),
         state: State::Locked,
