@@ -16,7 +16,9 @@ import { coinWarning } from "./coin-send-logic";
 import {
   MOVE_COIN_CHOOSE,
   MOVE_COIN_TITLE,
+  MOVE_COIN_TOO_SMALL,
   MOVE_HUB_CHOOSE,
+  MOVE_HUB_TAKES_NONE,
   MOVE_SETTING_UP,
   MOVE_WAYS,
   type MoveWay,
@@ -26,6 +28,7 @@ import {
   moveAdvice,
   moveCoinLabel,
   moveHubs,
+  moveOffer,
 } from "./move-in-logic";
 import { Actions, Button, Problem, Say, Sheet, Waited } from "./parts";
 import { explain } from "./send-logic";
@@ -46,6 +49,7 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   const [failure, setFailure] = useState<string | null>(null);
   const [unprotected, setUnprotected] = useState(false);
   const [fee, setFee] = useState<number | null>(null);
+  const [addable, setAddable] = useState(true);
   const [quote, setQuote] = useState<ContractQuote | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   // Said only until she leaves it: a move that ends after that is not followed.
@@ -73,9 +77,12 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   // What moving it costs, read for the coin and hub shown, before the tap.
   useEffect(() => {
     setFee(null);
+    setAddable(true);
     if (!coin || !hub) return;
     let live = true;
-    core.call<number>("move_coin_fee", { coin: coin.coin, hub: hub.url }).then((f) => live && setFee(f), () => {});
+    core
+      .call<number | null>("move_coin_fee", { coin: coin.coin, hub: hub.url })
+      .then((f) => live && (setFee(f), setAddable(f !== null)), () => {});
     return () => {
       live = false;
     };
@@ -90,7 +97,9 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   const canOpen = !!hub && canOpenWith(hub, room, quote, fits, coin);
   const live = !!hub && contracts.some((c) => sameHub(c.hub, hub.url) && c.state.type === "protecting");
   const advice = moveAdvice(roomy, canOpen, live, !!quote?.costly.includes(coin.coin));
-  const way: MoveWay = picked && (picked === "add" || canOpen) ? picked : advice.way;
+  const settled = !hub?.contracts || !core.caps.vaults || (quote !== null && room !== null);
+  const offer = moveOffer(addable, canOpen, settled);
+  const way: MoveWay = offer === "open" ? "open" : offer === "both" ? (picked ?? advice.way) : "add";
   const warning = coinWarning(coin, anyNoReserve(contracts));
   const move = async () => {
     if (way === "open") return setOpening(true);
@@ -164,8 +173,8 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
         ) : hub ? (
           <Say text={`At ${shortHost(hub.url)}`} />
         ) : null}
-        {/* Two to choose from once a contract can be opened with it: else adding is all there is. */}
-        {canOpen ? (
+        {/* Two to choose from once a contract can be opened with it and adding is possible: else the one there is. */}
+        {offer === "both" ? (
           <div class="ways" role="radiogroup" aria-label="How">
             {MOVE_WAYS.map((o) => {
               const recommended = o.way === advice.way && advice.why !== null;
@@ -189,12 +198,15 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
             <Say text={`Fee ${sat(fee)}`} />
           </div>
         ) : null}
+        {offer === "none" ? <Say text={hub?.contracts ? MOVE_COIN_TOO_SMALL : MOVE_HUB_TAKES_NONE} /> : null}
         {failure ? <Problem title="Couldn't move it" failure={failure} /> : null}
         {unprotected && canOpen ? <Button label="Open a contract with it" kind="quiet" onClick={() => setOpening(true)} testid="move-open-instead" /> : null}
         {moving ? <Waited stage={MOVE_SETTING_UP} leave /> : null}
-        <Actions>
-          <Button label={way === "open" ? "Continue" : moveCoinLabel(coin)} onClick={move} disabled={!hub || moving} testid="move-in-anyway" />
-        </Actions>
+        {offer === "none" ? null : (
+          <Actions>
+            <Button label={way === "open" ? "Continue" : moveCoinLabel(coin)} onClick={move} disabled={!hub || offer === "reading" || moving} testid="move-in-anyway" />
+          </Actions>
+        )}
       </div>
     </Sheet>
   );

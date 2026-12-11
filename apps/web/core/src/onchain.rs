@@ -445,14 +445,15 @@ async fn deposit_offers<W: Wire>(
 /// What moving the coin `coin` (`txid:vout`) whole to notes costs, as
 /// [`move_to_licash`] of the same arguments would: the sat that do not
 /// come to the notes, those paying the Bitcoin transaction among them.
-/// Nothing is asked of a provider to be kept, nor paid.
+/// Nothing is asked of a provider to be kept, nor paid. None if no provider
+/// takes the coin there: a move would be refused, so it is not to be offered.
 pub async fn move_fee<W: Wire>(
     wallet: &Wallet<W>,
     providers: &[String],
     now: i64,
     coin: &str,
     hub: Option<&str>,
-) -> Result<u64, Failure> {
+) -> Result<Option<u64>, Failure> {
     let opening = opening_coins(wallet, now)?;
     let coin = licash_mobile::sending::free_coin(wallet, &opening, coin)?;
     let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
@@ -476,13 +477,9 @@ pub async fn move_fee<W: Wire>(
                 .silent_deposit_quote(provider, hub, coin.outpoint, rate)
                 .await?
         }
-        None => {
-            return Err(Failure::invalid(
-                "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-            ))
-        }
+        None => return Ok(None),
     };
-    Ok(coin.value.saturating_sub(notes))
+    Ok(Some(coin.value.saturating_sub(notes)))
 }
 
 /// Move a coin paid on Bitcoin, whole and alone, to notes: through the swap
@@ -516,8 +513,8 @@ pub async fn move_to_licash<W: Wire>(
         Some((_, _, offer)) => least_deposited_through(&offer.terms, rate),
         None => {
             return Err(Failure::invalid(match hub {
-                Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
-                None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+                Some(_) => "Coins can't be moved to that hub now.",
+                None => "Coins can't be moved to Licash now.",
             }))
         }
     };

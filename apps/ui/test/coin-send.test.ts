@@ -30,6 +30,7 @@ import {
   moveAdvice,
   moveCoinLabel,
   moveHubs,
+  moveOffer,
 } from "../src/move-in-logic";
 import { noNotesHeld } from "../src/send-logic";
 import { notOffered } from "../src/vault-logic";
@@ -82,6 +83,13 @@ describe("a contract opens with a coin", () => {
     expect(canOpenWith(hub("https://a.example"), "open", quote, fits, coin)).toBe(false);
     expect(canOpenWith(opens, "full", quote, fits, coin)).toBe(false);
     expect(canOpenWith(opens, "unfunded", quote, fits, coin)).toBe(false);
+  });
+  test("a coin is offered only the ways that can be done", () => {
+    expect(moveOffer(true, true, true)).toBe("both");
+    expect(moveOffer(true, false, false)).toBe("add");
+    expect(moveOffer(false, true, true)).toBe("open");
+    expect(moveOffer(false, false, true)).toBe("none");
+    expect(moveOffer(false, false, false)).toBe("reading");
   });
   test("a coin moves to hubs that open contracts", () => {
     const a = hub("https://a.example", { contracts: { cap: 1 } as never });
@@ -273,6 +281,10 @@ describe("a coin's sheet says the same on both", () => {
     for (const id of ["move-coin", "move-coin-choice", "move-coin-fee-coin", "move-hub-choice", "move-in-anyway"]) {
       expect(kotlin).toContain(`testTag("${id}")`);
       expect(view.includes(`data-testid="${id}"`) || view.includes(`testid="${id}"`)).toBe(true);
+    }
+    for (const said of ["This coin is too small to bring in here.", "This hub takes no coins now."]) {
+      expect(kotlin).toContain(`"${said}"`);
+      expect(logic).toContain(`"${said}"`);
     }
     for (const reason of ["Your contract covers it", "Your contracts would not cover it", "No contract covers it yet"]) {
       expect(kotlin).toContain(`"${reason}"`);

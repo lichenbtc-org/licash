@@ -313,14 +313,14 @@ mod tests {
         assert_eq!(refused(unheld), "That coin is not in this wallet.");
         // A coin of the wallet's goes on to the hubs: none trusted here.
         let free = move_coin(held.to_string()).await.unwrap_err();
-        assert!(refused(free).contains("no hub trusted takes"));
+        assert!(refused(free).contains("Coins can't be moved to Licash now"));
         // At a hub named that is none of its hubs: refused in its own words.
         let at = |hub: &'static str| {
             let (wallet, chain, coin) = (&wallet, &chain, held.to_string());
             async move { move_to_licash(wallet, chain, &[], NOW, Some(&coin), Some(hub)).await }
         };
         let elsewhere = at("https://other.test").await.unwrap_err();
-        assert!(refused(elsewhere).contains("that hub takes no coins"));
+        assert!(refused(elsewhere).contains("Coins can't be moved to that hub now"));
         // What it would cost is asked of the same coins, refused as it is.
         let fee = |coin: String| {
             let wallet = &wallet;
@@ -328,8 +328,7 @@ mod tests {
         };
         let unread = fee("x".into()).await.unwrap_err();
         assert_eq!(refused(unread), "That is not a coin of this wallet.");
-        let free = fee(held.to_string()).await.unwrap_err();
-        assert!(refused(free).contains("no hub trusted takes"));
+        assert_eq!(fee(held.to_string()).await.unwrap(), None);
     }
 
     /// Nor is one a contract being opened will deposit.
