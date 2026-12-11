@@ -12,8 +12,8 @@ use licash_dashboard::{
 use licash_hub::{Notice, Settled};
 
 use super::{
-    flows, levels, lock_kinds, msat, of_sat, reason, Records, CONTRACT, COUNTED, DEPOSIT, ISSUED,
-    LOCK, PAID_OUT, PAY, RECEIVE, RECENT, TRANSFER,
+    flows, levels, msat, of_sat, Records, CONTRACT, COUNTED, ISSUED, LOCK, PAID_OUT, RECENT,
+    TRANSFER,
 };
 
 const DAY: i64 = 86_400;
@@ -186,7 +186,6 @@ fn fees() -> Page {
             vec![Panel::Cards(vec![
                 total("Fees", Ref::sum("fees"), Better::Up),
                 total("Transfers", Ref::sum("fees").of(TRANSFER), Better::Up),
-                total("Lightning, gross", Ref::sum("fees").of(PAY), Better::Up),
                 total("Contracts", Ref::sum("fees").of(CONTRACT), Better::Up),
             ])],
             vec![
@@ -261,11 +260,7 @@ fn payments(r: &Records, state: &Now, failures: Table) -> Page {
             vec![Panel::Cards(vec![
                 count("Transfers", TRANSFER),
                 count("Locks", LOCK),
-                count("Lightning out", PAY),
-                count("Lightning in", RECEIVE),
-                count("Deposits", DEPOSIT),
                 total("Failed", Ref::count("failures"), Better::Down),
-                total("Never paid", Ref::count("unpaid"), Better::Down),
             ])],
             vec![
                 Panel::chart("Payments", "volume", Measure::Count),
@@ -298,27 +293,11 @@ fn payments(r: &Records, state: &Now, failures: Table) -> Page {
     )
 }
 
-/// The payments under way: open locks, invoices and deposit addresses,
-/// the soonest to expire first.
+/// The locks under way, the soonest to expire first.
 fn under_way(r: &Records, state: &Now) -> Table {
-    let kinds = lock_kinds(r);
-    let paying: HashSet<[u8; 32]> = r
-        .forwards
-        .iter()
-        .filter(|f| f.state == "pending")
-        .map(|f| f.lock)
-        .collect();
     let mut rows: Vec<(i64, Row)> = Vec::new();
     for lock in r.locks.iter().filter(|l| l.settled_at.is_none()) {
         let left = state.tip.map(|tip| i64::from(lock.expiry) - tip);
-        let kind = kinds.get(&lock.id).copied().unwrap_or(LOCK);
-        let what = match kind {
-            PAY if paying.contains(&lock.id) => "paying out",
-            PAY => "to pay out",
-            RECEIVE => "paid in, settling",
-            DEPOSIT => "deposited, settling",
-            _ => "awaiting its preimage",
-        };
         let tone = match left {
             Some(left) if left <= SOON => Tone::Warn,
             _ => Tone::Normal,
@@ -330,46 +309,13 @@ fn under_way(r: &Records, state: &Now) -> Table {
                 tone,
                 vec![
                     Cell::Time(lock.created_at as i64),
-                    Cell::Text(kind.into()),
+                    Cell::Text(LOCK.into()),
                     lock.amount.map_or(Cell::Empty, |a| Cell::Msat(msat(a))),
                     left.map_or(Cell::Empty, Cell::Blocks),
-                    Cell::Text(what.into()),
+                    Cell::Text("awaiting its preimage".into()),
                 ],
             ),
         ));
-    }
-    // In millisatoshis.
-    let asked = |at: i64, kind: &str, amount: i64, what: &str| {
-        Row::new(
-            None,
-            Tone::Muted,
-            vec![
-                Cell::Time(at),
-                Cell::Text(kind.into()),
-                Cell::Msat(amount),
-                Cell::Empty,
-                Cell::Text(what.into()),
-            ],
-        )
-    };
-    for x in r.receipts.iter().flatten().filter(|x| x.state == "open") {
-        rows.push((
-            i64::MAX,
-            asked(
-                x.created_at,
-                RECEIVE,
-                msat(Msat::from_msat(x.msat)),
-                "invoice open",
-            ),
-        ));
-    }
-    let deposits = r.deposits.iter().flatten();
-    for x in deposits.filter(|x| x.state == "open" && x.lock.is_none()) {
-        let what = match x.confirmed {
-            true => "confirmed, to lock",
-            false => "awaiting payment",
-        };
-        rows.push((i64::MAX, asked(x.created_at, DEPOSIT, of_sat(x.pays), what)));
     }
     rows.sort_by_key(|(left, row)| (*left, std::cmp::Reverse(time(row))));
     Table::now(
@@ -512,23 +458,8 @@ fn openings(r: &Records, state: &Now) -> Table {
 }
 
 /// What the hub did, newest first, the latest [`RECENT`]: its ledger's
-/// events, a lock's by what it paid for, beside the invoices, deposit
-/// addresses and contracts asked for, which the ledger does not see.
+/// events, beside the contracts asked for, which the ledger does not see.
 fn recent(r: &Records) -> Table {
-    let kinds = lock_kinds(r);
-    // A payment out ends as its forward did: the lock settling with it
-    // says no more.
-    let forwarded: HashSet<[u8; 32]> = r
-        .forwards
-        .iter()
-        .filter(|f| f.resolved_at.is_some())
-        .map(|f| f.lock)
-        .collect();
-    let lock = |proposal: &str| -> Option<[u8; 32]> { hex::decode(proposal).ok()?.try_into().ok() };
-    let kind = |proposal: &str| {
-        let kind = lock(proposal).and_then(|id| kinds.get(&id).copied());
-        kind.unwrap_or(LOCK)
-    };
     let mut rows: Vec<Row> = Vec::new();
     // In millisatoshis.
     let mut push = |at: i64, tone, kind, event: &str, amount: Option<i64>, detail: String| {
@@ -560,31 +491,16 @@ fn recent(r: &Records) -> Table {
                     fees_of(fee, None),
                 );
             }
-            Some(Notice::Locked {
-                proposal,
-                amount,
-                expiry,
-                ..
-            }) => {
-                let kind = kind(&proposal);
-                let what = match kind {
-                    PAY => "to pay out",
-                    RECEIVE => "paid in",
-                    DEPOSIT => "confirmed",
-                    _ => "awaiting its preimage",
-                };
-                let detail = format!("{what}, expires at block {expiry}");
-                push(at, Tone::Normal, kind, "locked", amount.map(msat), detail);
+            Some(Notice::Locked { amount, expiry, .. }) => {
+                let detail = format!("awaiting its preimage, expires at block {expiry}");
+                push(at, Tone::Normal, LOCK, "locked", amount.map(msat), detail);
             }
             Some(Notice::Settled {
-                proposal,
                 amount,
                 fee,
                 branch,
+                ..
             }) => {
-                if lock(&proposal).is_some_and(|id| forwarded.contains(&id)) {
-                    continue;
-                }
                 let (tone, event) = match branch {
                     Settled::Pay => (Tone::Good, "settled"),
                     Settled::Refund => (Tone::Warn, "refunded"),
@@ -592,27 +508,14 @@ fn recent(r: &Records) -> Table {
                 push(
                     at,
                     tone,
-                    kind(&proposal),
+                    LOCK,
                     event,
                     amount.map(msat),
                     fees_of(fee, amount),
                 );
             }
-            Some(Notice::Forwarded {
-                proposal,
-                amount,
-                failed,
-            }) => {
-                let (tone, event, why) = match failed {
-                    None => (Tone::Good, "paid", String::new()),
-                    Some(why) => (Tone::Bad, "failed", reason(&why)),
-                };
-                push(at, tone, kind(&proposal), event, Some(msat(amount)), why);
-            }
             Some(Notice::Activated {
-                proposal,
-                height,
-                refunded,
+                height, refunded, ..
             }) => {
                 let (tone, detail) = match refunded {
                     false => (
@@ -624,7 +527,7 @@ fn recent(r: &Records) -> Table {
                         format!("after its refund, at block {height}: both branches owed"),
                     ),
                 };
-                push(at, tone, kind(&proposal), "activated", None, detail);
+                push(at, tone, LOCK, "activated", None, detail);
             }
             Some(Notice::Reorg { height }) => {
                 let detail = format!("at block {height}: the scan stopped");
@@ -639,60 +542,6 @@ fn recent(r: &Records) -> Table {
             _ => {
                 let event = e.kind.replace('_', " ");
                 push(at, Tone::Muted, "hub", &event, None, String::new());
-            }
-        }
-    }
-    for x in r.receipts.iter().flatten() {
-        let amount = Some(msat(Msat::from_msat(x.msat)));
-        push(
-            x.created_at,
-            Tone::Normal,
-            RECEIVE,
-            "asked",
-            amount,
-            "invoice".into(),
-        );
-        if x.state == "canceled" && x.lock.is_none() {
-            let at = x.done_at.unwrap_or(x.created_at);
-            push(
-                at,
-                Tone::Muted,
-                RECEIVE,
-                "unpaid",
-                amount,
-                "invoice canceled".into(),
-            );
-        }
-    }
-    for x in r.deposits.iter().flatten() {
-        let kind = DEPOSIT;
-        push(
-            x.created_at,
-            Tone::Normal,
-            kind,
-            "asked",
-            Some(of_sat(x.pays)),
-            "address".into(),
-        );
-        if x.state == "canceled" && x.lock.is_none() {
-            let at = x.done_at.unwrap_or(x.created_at);
-            match x.confirmed {
-                false => push(
-                    at,
-                    Tone::Muted,
-                    kind,
-                    "unpaid",
-                    Some(of_sat(x.pays)),
-                    "address expired".into(),
-                ),
-                true => push(
-                    at,
-                    Tone::Bad,
-                    kind,
-                    "canceled",
-                    Some(of_sat(x.pays)),
-                    "paid, never locked".into(),
-                ),
             }
         }
     }
@@ -740,7 +589,6 @@ fn noun(kind: &str) -> &str {
     match kind {
         TRANSFER => "transfer",
         LOCK => "lock",
-        DEPOSIT => "deposit",
         CONTRACT => "contract",
         kind => kind,
     }
@@ -861,30 +709,6 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
             Tone::Warn,
             format!("{n} of {} open expire within {SOON} blocks", open.len()),
         ),
-    });
-    let stuck = r
-        .forwards
-        .iter()
-        .filter(|f| f.state == "pending" && now - (f.created_at as i64) > 3_600)
-        .count();
-    checks.push(match (&r.receipts, r.forwards.is_empty(), stuck) {
-        (None, true, _) => Check::new("Lightning", Tone::Muted, "no gateway ran"),
-        (_, _, 0) => {
-            let paying = r.forwards.iter().filter(|f| f.state == "pending").count();
-            Check::new("Lightning", Tone::Good, format!("{paying} paying out"))
-        }
-        (_, _, n) => Check::new(
-            "Lightning",
-            Tone::Warn,
-            format!("{n} paying for over an hour"),
-        ),
-    });
-    checks.push(match &r.deposits {
-        None => Check::new("Deposits", Tone::Muted, "none taken"),
-        Some(all) => {
-            let live = all.iter().filter(|d| d.done_at.is_none()).count();
-            Check::new("Deposits", Tone::Good, format!("{live} under way"))
-        }
     });
     let closing = state
         .live

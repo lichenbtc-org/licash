@@ -3886,7 +3886,6 @@ dependencies = [
  "licash-wallet",
  "licash-witness",
  "lichen-btc",
- "lightning-invoice",
  "nostr-sdk",
  "rand_core 0.6.4",
  "rusqlite",

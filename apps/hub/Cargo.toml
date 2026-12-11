@@ -21,7 +21,6 @@ licash-nostr = { workspace = true, features = ["tor"] }
 licash-notify.workspace = true
 licash-onchain.workspace = true
 licash-store.workspace = true
-licash-swaps.workspace = true
 licash-serve.workspace = true
 licash-tor.workspace = true
 anyhow.workspace = true
@@ -31,7 +30,6 @@ bitcoin = { version = "=0.32.102", default-features = false, features = ["std", 
 clap.workspace = true
 hex = "0.4"
 ipnet = "2"
-lightning-invoice = { version = "0.34", features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde.workspace = true
@@ -45,6 +43,7 @@ tracing-subscriber.workspace = true
 bitcoincore-rpc = "0.19"
 licash-dashboard = { workspace = true, features = ["test-support"] }
 licash-bridge = { path = "../bridge" }
+licash-swaps.workspace = true
 licash-swaps-service = { path = "../swaps" }
 licash-transport.workspace = true
 licash-wallet.workspace = true

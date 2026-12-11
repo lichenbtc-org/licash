@@ -15,14 +15,13 @@ use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 use licash_contracts::hub::Openings;
-use licash_hub::{generation::Serving, Fee, Hub, Ledger, Policy, SpendFee, Timing};
+use licash_hub::{generation::Serving, Hub, Ledger, Policy, SpendFee, Timing};
 use licash_hub_service::{
     announce::announce,
-    dashboard, deposit,
+    dashboard,
     inbox::Inbox,
-    lightning,
     notify::{self, Notifier},
-    payouts, peer,
+    payouts,
     tweaks::{self, Tweaks},
     watch::watch,
     Services,
@@ -199,7 +198,7 @@ struct Chain {
     /// The network the chain must be: bitcoin, regtest, signet or mutinynet.
     #[arg(long, env = "LICASH_HUB_NETWORK", default_value_t = ChainProfile::Core30Mainnet)]
     network: ChainProfile,
-    /// Seconds between rounds of the scan and of deposits, below `--max-lag`.
+    /// Seconds between rounds of the scan, below `--max-lag`.
     #[arg(long, env = "LICASH_HUB_CHAIN_POLL", default_value_t = 10,
           value_parser = clap::value_parser!(u64).range(1..))]
     chain_poll: u64,
@@ -888,102 +887,6 @@ struct PolicyArgs {
     max_lag: u64,
 }
 
-/// The hub's deposits on Bitcoin.
-#[derive(Args)]
-struct DepositArgs {
-    /// Take deposits on Bitcoin, claiming their coins to this address:
-    /// a payment confirmed locks the hub's own notes to its payer.
-    #[arg(long, value_name = "ADDRESS", env = "LICASH_HUB_DEPOSIT_SWEEP_ADDRESS")]
-    deposit_sweep_address: Option<String>,
-    /// The fee on each deposit, in satoshis, paid on top of its notes.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_FEE_BASE",
-          default_value_t = deposits().fee.base.sat_ceil())]
-    deposit_fee_base: u64,
-    /// The fee on each deposit, in parts per million of its notes.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_FEE_PPM", default_value_t = deposits().fee.ppm,
-          value_parser = ppm())]
-    deposit_fee_ppm: u64,
-    /// The least notes a deposit locks, in satoshis.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_MIN", default_value_t = deposits().min)]
-    deposit_min: u64,
-    /// The most notes a deposit locks, in satoshis.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_MAX", default_value_t = deposits().max)]
-    deposit_max: u64,
-    /// Confirmations a deposit's payment needs.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_DEPTH", default_value_t = deposits().depth)]
-    deposit_depth: u32,
-    /// Blocks from a request within which its payment must confirm.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_WINDOW", default_value_t = deposits().window)]
-    deposit_window: u32,
-    /// Blocks a deposit's notes stay locked to its payer.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_LOCK_BLOCKS", default_value_t = deposits().lock_blocks)]
-    deposit_lock_blocks: u32,
-    /// Blocks the hub may be down while a deposit is locked.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_DOWNTIME", default_value_t = deposits().downtime)]
-    deposit_downtime: u32,
-    /// Blocks the hub's claim of a deposit has to confirm in before its
-    /// payer may take the coins back.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_SWEEP_BLOCKS", default_value_t = deposits().sweep_blocks)]
-    deposit_sweep_blocks: u32,
-    /// The least fee rate of claims, in sat/vB, also used while the chain
-    /// estimates none.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_MIN_FEE_RATE",
-          default_value_t = deposits().min_fee_rate.to_sat_per_vb_ceil(),
-          value_parser = clap::value_parser!(u64).range(1..=10_000))]
-    deposit_min_fee_rate: u64,
-    /// The most deposits asked and not yet paid at once: new ones are
-    /// refused past it, never retries or those under way.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_MAX_OPEN", default_value_t = deposits().max_open)]
-    deposit_max_open: u32,
-}
-
-/// How long a deposit settled waits for its wallet to sign the claim of its
-/// coin by the key path, which it asks for once it received its notes,
-/// over Tor maybe, before the hub claims it by the script.
-const COSIGN_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The defaults of deposits.
-fn deposits() -> deposit::Config {
-    deposit::Config::new(bitcoin::ScriptBuf::new())
-}
-
-impl DepositArgs {
-    /// The gateway's configuration, if the hub takes deposits on `profile`.
-    fn config(&self, profile: ChainProfile) -> anyhow::Result<Option<deposit::Config>> {
-        let Some(address) = &self.deposit_sweep_address else {
-            return Ok(None);
-        };
-        let network = licash_chain_client::network(profile);
-        let address = address
-            .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
-            .context("--deposit-sweep-address")?
-            .require_network(network)
-            .with_context(|| format!("--deposit-sweep-address: not an address on {profile}"))?;
-        let min_fee_rate = bitcoin::FeeRate::from_sat_per_vb(self.deposit_min_fee_rate)
-            .context("--deposit-min-fee-rate: too high")?;
-        Ok(Some(deposit::Config {
-            fee: Fee {
-                base: Msat::sats(self.deposit_fee_base),
-                ppm: self.deposit_fee_ppm,
-            },
-            min: self.deposit_min,
-            max: self.deposit_max,
-            depth: self.deposit_depth,
-            window: self.deposit_window,
-            lock_blocks: self.deposit_lock_blocks,
-            downtime: self.deposit_downtime,
-            sweep_blocks: self.deposit_sweep_blocks,
-            min_fee_rate,
-            max_open: self.deposit_max_open,
-            ..deposit::Config::new(address.script_pubkey())
-        }))
-    }
-}
-
-fn ppm() -> clap::builder::RangedU64ValueParser<u64> {
-    clap::value_parser!(u64).range(0..=1_000_000)
-}
-
 impl PolicyArgs {
     fn policy(&self) -> Policy {
         let fee = |base: Sat| SpendFee { base: base.0 };
@@ -1011,13 +914,13 @@ enum Log {
     Json,
 }
 
-/// Who the hub admits deposits and receipts by, behind a proxy.
+/// Who the hub admits contract requests by, behind a proxy.
 #[derive(Args)]
 struct IngressArgs {
     /// A reverse proxy in front of `--listen` whose `X-Forwarded-For`
     /// the hub believes, as an address or a CIDR block; repeat (or
-    /// separate by commas) for more. Deposits and receipts asked and
-    /// not paid are bounded by client address: without it, every
+    /// separate by commas) for more. Contract requests in flight are
+    /// bounded by client address: without it, every
     /// client behind the proxy is the proxy's one address. The proxy
     /// must replace the header its clients send, and nothing else may
     /// reach `--listen`.
@@ -1045,8 +948,6 @@ enum Command {
         #[command(flatten)]
         notify: Notify,
         #[command(flatten)]
-        deposits: Box<DepositArgs>,
-        #[command(flatten)]
         announce: Box<AnnounceArgs>,
         /// Also serve the API as an onion service of a Tor client of the
         /// hub's own, at the same address on every start (its key in
@@ -1060,14 +961,6 @@ enum Command {
               action = clap::ArgAction::Set,
               value_parser = clap::builder::BoolishValueParser::new())]
         onion_pow: bool,
-        /// Run even though own locks of the hub, which it may yet pay, are
-        /// backed by no deposit, swap, or Lightning receipt of an earlier
-        /// release, it keeps, as
-        /// once such a file was restored older than `hub.sqlite`: alerting
-        /// the operator, rather than refusing to start.
-        #[arg(long, env = "LICASH_HUB_ALLOW_UNBACKED_LOCKS",
-              value_parser = clap::builder::BoolishValueParser::new())]
-        allow_unbacked_locks: bool,
         /// Tell in `/v1/info` the revision the hub was built of
         /// (`LICASH_REVISION` at build time), beside its name and major
         /// version: off by default, as a revision tells anyone which hubs
@@ -1081,7 +974,7 @@ enum Command {
         notify_kinds: Vec<String>,
         /// Only answer the disputes of the contracts open, as a standby
         /// copy of the hub: no API but `/health`, no new contract, fold,
-        /// deposit, swap, announcement nor onion service. As a
+        /// announcement nor onion service. As a
         /// copy runs once another took its contracts over
         /// (`contracts-takeover`). Needs `--contracts` and witnesses.
         #[arg(long, env = "LICASH_HUB_RESPOND_ONLY",
@@ -1283,11 +1176,9 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             policy,
             chain,
             notify,
-            deposits,
             announce,
             onion,
             onion_pow,
-            allow_unbacked_locks,
             tell_revision,
             notify_kinds,
             respond_only,
@@ -1352,24 +1243,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 !contracting || chain.is_some(),
                 "opening contracts (--contracts) needs --chain"
             );
-            let depositing = match &chain {
-                Some(_) if respond_only => None,
-                // Polling the chain as often as the hub follows it.
-                Some((source, profile, every)) => deposits.config(*profile)?.map(|config| {
-                    let config = deposit::Config {
-                        poll: *every,
-                        ..config
-                    };
-                    (source.clone(), *profile, config)
-                }),
-                None => {
-                    anyhow::ensure!(
-                        deposits.deposit_sweep_address.is_none(),
-                        "taking deposits (--deposit-sweep-address) needs --chain"
-                    );
-                    None
-                }
-            };
             let relays = announce.mailboxes();
             let onion = onion && !respond_only;
             let mut announcing = match respond_only {
@@ -1380,10 +1253,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 announcing.is_none() || chain.is_some(),
                 "announcing on Nostr (--nostr-relay) needs --chain"
             );
-            let swaps_dir = cli.data.join("swaps");
-            if !respond_only {
-                check_swaps_idle(&swaps_dir)?;
-            }
             let targets = notify.targets()?;
             // Before the hub opens, so that new targets hear of its start.
             let notifier = if targets.is_empty() {
@@ -1410,43 +1279,8 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     }
                 }
             }
-            if respond_only {
-                // What its gateways and swaps owe is collected by the copy
-                // that leads, if one does: told, as no one here does.
-                let owed = [
-                    check_swaps_idle(&swaps_dir),
-                    check_gateway_idle(&hub, &db, false),
-                    check_gateway_idle(&hub, &db, true),
-                ];
-                for e in owed.into_iter().filter_map(Result::err) {
-                    let message = format!(
-                        "responding only, this copy collects nothing it is owed: {e:#}. The copy \
-                         that leads must have them done before their locks expire"
-                    );
-                    tracing::error!("{message}");
-                    if let Err(e) = hub.alert(&message) {
-                        tracing::error!("notifying an alert: {e:#}");
-                    }
-                }
-            } else {
-                check_gateway_idle(&hub, &db, false)?;
-                if depositing.is_none() {
-                    check_gateway_idle(&hub, &db, true)?;
-                }
-            }
             // Paused as it was when the hub stopped, before anything is paid.
             let guard = payouts::Guard::open(&cli.data);
-            let deposits = match depositing {
-                Some((source, profile, config)) => {
-                    let deposits =
-                        deposit::Gateway::open(hub.clone(), source, profile, config, &db)
-                            .context("open the deposits")?
-                            .wait_for_cosigned_sweeps(COSIGN_GRACE);
-                    Some(Arc::new(deposits))
-                }
-                None => None,
-            };
-            peer::coordinate(deposits.as_ref(), &cli.data);
             let tweaks = match indexing {
                 true => {
                     let path = cli.data.join("tweaks.sqlite");
@@ -1541,19 +1375,14 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     // Contracts open on its lock checkpoints, so that every
                     // later lock is judged on their chain.
                     licash_hub_service::open_on_lock_checkpoints(&openings, hub.clone());
-                    // The deposits her reserve returns to, bound to her
-                    // contract, where the hub takes deposits (none from
-                    // the slim graph, which holds no reserve of hers).
-                    match &deposits {
-                        Some(deposits) => {
-                            licash_hub_service::close_with_deposits(&openings, deposits.clone())
-                        }
-                        None if respond_only || !openings.quotes_holder_reserve() => {}
-                        None => tracing::warn!(
-                            "contracts are on and deposits are not (--deposit-sweep-address): no \
-                             contract of the graph quoted opens, for none has a deposit to return \
-                             its holder's reserve to"
-                        ),
+                    // Her reserve returns to a deposit the hub takes, bound to
+                    // her contract: it takes none, so no contract of the graph
+                    // quoted opens where the graph holds one of hers.
+                    if !respond_only && openings.quotes_holder_reserve() {
+                        tracing::warn!(
+                            "the hub takes no deposits: no contract of the graph quoted opens, \
+                             for none has a deposit to return its holder's reserve to"
+                        );
                     }
                     // Its prover not ready, failing or short of time, a
                     // notification.
@@ -1601,9 +1430,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 true => Some(Tor::new(&cli.data.join("tor")).context("a Tor client")?),
                 false => None,
             };
-            // Once the files of what backs them are open, and up to date.
-            // Responding only, it pays no lock: it says so, and answers.
-            check_backed(&hub, &cli.data, allow_unbacked_locks || respond_only)?;
             // Minting is the hub's with its seed, and leading.
             let minter = match (&keys, respond_only) {
                 (Keys::Seed(seed), false) => Some(licash_hub_service::minting::Minter::new(
@@ -1619,7 +1445,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             // Sweeping idle openings and playing exits as they come.
             let responding = contracts.clone().map(|c| (c, response_poll));
             let services = Services {
-                deposits: deposits.clone(),
+                deposits: None,
                 tweaks: tweaks.clone(),
                 inbox,
                 relays,
@@ -1654,7 +1480,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 chain,
                 notifier,
                 guard,
-                deposits,
                 announcing,
                 tweaks: tweaks.map(|index| (index, tweaks_from)),
                 minter,
@@ -1768,199 +1593,6 @@ fn init(data: &Path, seed: &Path, db: &Path, log: Log) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Refuse to run while the swap provider an earlier release ran in `dir`,
-/// if any, has swaps into the hub under way: the notes the hub locked for
-/// them are backed once the provider claims the clients' locks, which this
-/// release, running none, would not. Read only: an idle one is left as it
-/// is, its notes for the operator to take on.
-fn check_swaps_idle(dir: &Path) -> anyhow::Result<()> {
-    licash_store::refuse_legacy(dir, &["swaps.sqlite", "contracts.sqlite"], "wallet.sqlite")?;
-    let wallet = dir.join("wallet.sqlite");
-    if !wallet.exists() {
-        return Ok(());
-    }
-    let open = licash_swaps::own_under_way(&wallet).with_context(|| {
-        format!(
-            "cannot establish that the swaps of {} are done",
-            wallet.display()
-        )
-    })?;
-    anyhow::ensure!(
-        open == 0,
-        "{open} swaps into the hub are under way in {}, and hubs of this release provide no \
-         swaps: run the release before it, with --swaps, until they are done",
-        wallet.display()
-    );
-    tracing::warn!(
-        file = %wallet.display(),
-        "the hub provides no swaps: the notes of the wallet its provider left are taken on \
-         by running a swap provider (licash-swaps) on it"
-    );
-    Ok(())
-}
-
-/// Backing on disk is not enough: a disabled gateway cannot collect it.
-/// Read without creating or upgrading anything: a gateway that never ran in
-/// the hub's database `db` has nothing to collect. Open records alone cost no
-/// notes, except when a crash left their own lock recorded only in the hub.
-/// The Lightning gateway is never on: hubs of this release run none, and
-/// what one of an earlier release owes is followed by that release.
-fn check_gateway_idle(hub: &Hub, db: &Path, deposits: bool) -> anyhow::Result<()> {
-    let (component, table, flag, remedy) = if deposits {
-        (
-            "deposits",
-            "deposits",
-            "--deposit-sweep-address",
-            "enable --deposit-sweep-address to follow them",
-        )
-    } else {
-        (
-            "lightning",
-            "lightning_receipts",
-            "the Lightning gateway (--lnd)",
-            "this release runs none: run the release before it, with --lnd, until they are done",
-        )
-    };
-    let check = || -> anyhow::Result<(usize, usize)> {
-        // A payment out still pending keeps its lock from a refund until
-        // the gateway learns how it ended. In the hub's own schema, so
-        // whether or not the gateway's tables were made.
-        let forwarding = match deposits {
-            true => 0,
-            false => hub.forwards()?.len(),
-        };
-        let Some(conn) = peer::reader(db, component)? else {
-            return Ok((forwarding, 0));
-        };
-        // A deposit bound to a contract is a promise of months: owed, though
-        // nothing is paid to it yet. None where the table was never made.
-        let bound: std::collections::HashSet<[u8; 32]> = match deposits {
-            true => conn
-                .prepare("SELECT hash FROM deposit_closes WHERE contract IS NOT NULL")
-                .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
-                .unwrap_or_default(),
-            false => Default::default(),
-        };
-        let mut stmt = conn.prepare(&format!("SELECT hash, lock, state, done_at FROM {table}"))?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, [u8; 32]>(0)?,
-                r.get::<_, Option<Vec<u8>>>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        })?;
-        let (mut required, mut open) = (forwarding, 0);
-        for row in rows {
-            let (hash, lock, state, done) = row?;
-            let owes = match state.as_str() {
-                "locked" => true,
-                "settled" => deposits && done.is_none(),
-                "canceled" => false,
-                "open" => {
-                    open += 1;
-                    lock.is_some()
-                        || bound.contains(&hash)
-                        || hub
-                            .own_lock_of(&hash)?
-                            .is_some_and(|l| l.settled != Some(licash_hub::Settled::Refund))
-                }
-                other => anyhow::bail!("unknown {table} state {other}"),
-            };
-            required += usize::from(owes);
-        }
-        Ok((required, open))
-    };
-    let (required, open) = check().with_context(|| {
-        format!(
-            "{flag} is off: cannot establish that the {component} are idle in {}",
-            db.display()
-        )
-    })?;
-    anyhow::ensure!(
-        required == 0,
-        "{flag} is off but {required} obligations in {} still need it; {remedy}",
-        db.display()
-    );
-    if open > 0 {
-        tracing::warn!(file = %db.display(), open, "{flag} is off: open payments wait for its gateway");
-    }
-    Ok(())
-}
-
-/// Refuse to run, unless `allow`ed, while own locks of `hub` it may yet pay
-/// are backed by no deposit, Lightning receipt or swap under way in `data`:
-/// each was recorded before its lock, so such a record was lost, or the
-/// swap provider's file restored older than `hub.sqlite` (the deposits and
-/// receipts are in it, restored as one), and the hub would pay the notes it
-/// locked without collecting what was paid for them. Allowed, the operator
-/// is alerted. Opens no file while no own lock is live.
-fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
-    let live = hub.live_own_locks().context("read the hub's own locks")?;
-    if live.is_empty() {
-        return Ok(());
-    }
-    let hashes: Vec<[u8; 32]> = live.iter().map(|lock| *lock.terms().hash()).collect();
-    let db = data.join("hub.sqlite");
-    let swaps = data.join("swaps").join("wallet.sqlite");
-    let mut backed = std::collections::HashSet::new();
-    let mut unreadable = Vec::new();
-    let mut read = |path: &Path, found: Result<_, String>| match found {
-        Ok(found) => backed.extend(found),
-        Err(e) => unreadable.push(format!("{} ({e})", path.display())),
-    };
-    let held = deposit::Gateway::holding(&db, &hashes).map_err(|e| e.to_string());
-    read(&db, held);
-    let held = lightning::holding(&db, &hashes).map_err(|e| e.to_string());
-    read(&db, held);
-    let held = licash_swaps::backing_own(&swaps, &hashes).map_err(|e| e.to_string());
-    read(&swaps, held);
-    // Minted on the operator's word, which the ledger keeps.
-    let minted: Result<std::collections::HashSet<_>, _> = hashes
-        .iter()
-        .filter_map(|hash| match hub.minted(hash) {
-            Ok(minted) => minted.map(|_| Ok(*hash)),
-            Err(e) => Some(Err(e.to_string())),
-        })
-        .collect();
-    read(&db, minted);
-    let unbacked: Vec<String> = live
-        .iter()
-        .filter_map(|lock| {
-            let terms = lock.terms();
-            if backed.contains(terms.hash()) {
-                return None;
-            }
-            Some(format!(
-                "lock {} under hash {}, expiring at {}",
-                hex::encode(lock.proposal.id().as_bytes()),
-                hex::encode(terms.hash()),
-                terms.expiry()
-            ))
-        })
-        .collect();
-    if unbacked.is_empty() {
-        return Ok(());
-    }
-    let mut message = format!(
-        "{} own locks of the hub, which it may yet pay, are backed by no deposit, Lightning \
-         receipt or swap under way in {}: {}. Restore hub.sqlite and \
-         swaps/wallet.sqlite as recent as each other.",
-        unbacked.len(),
-        data.display(),
-        unbacked.join("; ")
-    );
-    if !unreadable.is_empty() {
-        message.push_str(&format!(" Unreadable: {}.", unreadable.join(", ")));
-    }
-    anyhow::ensure!(
-        allow,
-        "{message} Or run with --allow-unbacked-locks, to pay them unbacked."
-    );
-    hub.alert(&message).context("alert the operator")?;
-    Ok(())
-}
-
 /// What runs beside the API, if configured.
 struct Tasks {
     /// The contracts, their exits played every so often.
@@ -1972,7 +1604,6 @@ struct Tasks {
     notifier: Option<Notifier>,
     /// The watch over the hub's payments out.
     guard: Arc<payouts::Guard>,
-    deposits: Option<Arc<deposit::Gateway>>,
     announcing: Option<Announcing>,
     /// With the first block to index if the index is new.
     tweaks: Option<(Arc<Tweaks>, Option<u32>)>,
@@ -1993,7 +1624,6 @@ async fn serve(
         chain,
         notifier,
         guard,
-        deposits,
         announcing,
         tweaks,
         minter,
@@ -2071,10 +1701,6 @@ async fn serve(
     critical.spawn("the watch over payments out", guard.run(hub.clone()));
     // Not critical: an ask it fails is answered so, and asked again.
     let _minting = minter.map(|minter| tokio::spawn(minter.run()));
-    if let Some(deposits) = deposits {
-        tracing::info!("taking deposits on Bitcoin");
-        critical.spawn("the deposits", deposits.run());
-    }
     let announcing = announcing.map(|a| {
         let (relays, urls) = (a.relays.join(", "), a.urls.join(", "));
         tracing::debug!(%relays, %urls, "announcement configuration");
@@ -2094,8 +1720,8 @@ async fn serve(
             }
         }
     };
-    // Each request knows its peer: deposits and receipts are capped by its
-    // address, or its client's behind a trusted proxy
+    // Each request knows its peer: contract requests in flight are capped by
+    // its address, or its client's behind a trusted proxy
     // (licash_hub_service::AdmissionSource).
     licash_serve::listen(listener, router, stop).await;
     if let Some(task) = announcing {

@@ -1,5 +1,5 @@
 //! How many requests for what the hub holds a place for until paid one
-//! source may have: unpaid deposits and Lightning receipts
+//! source may have: unpaid deposits
 //! ([`PER_SOURCE`]), contract requests in flight
 //! ([`CONTRACTS_PER_SOURCE`]). The source is [`licash_serve`]'s, resolved
 //! once per request in the router.
@@ -16,8 +16,7 @@ use axum::{
 };
 use licash_serve::{Admission, AdmissionSource};
 
-/// The deposits, and the Lightning receipts, one source may have asked
-/// and not paid.
+/// The deposits one source may have asked and not paid.
 pub const PER_SOURCE: u32 = 8;
 
 /// The contract requests one source has in flight at most: a holder

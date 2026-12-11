@@ -4,7 +4,6 @@
 
 mod chain;
 mod esplora;
-mod receipts;
 
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -30,7 +29,7 @@ use licash::spend::ChainProfile;
 use licash_api::{Code, DepositStatus, Fee, Hex, Info, Problem, ReceiveState};
 use licash_chain_client::Source;
 use licash_hub::{Hub, Policy, Timing};
-use licash_hub_service::{deposit, peer, AdmissionSource, Services, PER_SOURCE};
+use licash_hub_service::{deposit, AdmissionSource, Services, PER_SOURCE};
 use licash_wallet::{DepositState, Error, Protection, Revealing, Transport, Wallet};
 use serde_json::json;
 use tower::ServiceExt;
@@ -308,31 +307,6 @@ impl Transport for Local {
     }
 }
 
-fn swap_record(net: &Net, hash: [u8; 32], state: &str, lock: Option<licash::spend::ProposalId>) {
-    let dir = net.dir.path().join("swaps");
-    std::fs::create_dir(&dir).unwrap();
-    // As the swap provider keeps its swaps, in its wallet's file: but for
-    // the columns these gateways read.
-    let mut db =
-        licash_store::create(&dir.join("wallet.sqlite"), licash_store::Kind::Wallet).unwrap();
-    licash_store::component(
-        &mut db,
-        "provider",
-        3,
-        "CREATE TABLE provider_swaps (hash BLOB PRIMARY KEY, state TEXT, lock BLOB) STRICT;
-         CREATE TABLE provider_donations (hash BLOB PRIMARY KEY) STRICT;",
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO provider_swaps (hash, state, lock) VALUES (?1, ?2, ?3)",
-        rusqlite::params![hash, state, lock.map(|id| *id.as_bytes())],
-    )
-    .unwrap();
-}
-
-/// One snapshot of the hub's database holds its ledger and its deposits
-/// alike, as of one moment: a hub restored from it, with its seed, answers
-/// a deposit asked before as it did, and records no other.
 #[tokio::test]
 async fn one_snapshot_of_the_hubs_database_restores_its_deposits_with_its_ledger() {
     let net = Net::new().await;
@@ -363,60 +337,9 @@ async fn one_snapshot_of_the_hubs_database_restores_its_deposits_with_its_ledger
     assert_eq!(held, 1);
 }
 
-#[tokio::test]
-async fn gateways_refuse_every_hash_reserved_by_a_swap_even_when_swaps_are_off() {
-    for state in ["accepted", "locked", "failed", "done"] {
-        let net = Net::new().await;
-        let alice = net.wallet("alice");
-        let deposit = alice.deposit(HUB, 3_000).await.unwrap();
-        let (_, body) = net.asked("alice", &deposit.hash);
-        let hash = bytes(&deposit.hash);
-        // Reuse the request, but no gateway has reserved it yet.
-        let db = rusqlite::Connection::open(net.dir.path().join("hub.sqlite")).unwrap();
-        db.execute("DELETE FROM deposits WHERE hash = ?1", [hash])
-            .unwrap();
-        swap_record(&net, hash, state, None);
-        peer::coordinate(Some(&net.deposits), net.dir.path());
-        assert!(net
-            .deposits
-            .deposit(&body, None)
-            .await
-            .unwrap_err()
-            .0
-            .message
-            .contains("another payment"));
-    }
-}
-
-#[tokio::test]
-async fn an_earlier_gateways_receipts_still_reserve_their_hashes() {
-    let net = Net::new().await;
-    let alice = net.wallet("alice");
-    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
-    let (_, body) = net.asked("alice", &deposit.hash);
-    let hash = bytes(&deposit.hash);
-    let db = rusqlite::Connection::open(net.dir.path().join("hub.sqlite")).unwrap();
-    db.execute("DELETE FROM deposits WHERE hash = ?1", [hash])
-        .unwrap();
-    // Asked over Lightning of the gateway of an earlier release, never paid.
-    let receipts = receipts::made(&net.dir.path().join("hub.sqlite"));
-    receipts::record(&receipts, hash, "open", None);
-    peer::coordinate(Some(&net.deposits), net.dir.path());
-    assert!(net
-        .deposits
-        .deposit(&body, None)
-        .await
-        .unwrap_err()
-        .0
-        .message
-        .contains("another payment"));
-    assert!(!net.dir.path().join("swaps").exists());
-}
-
-/// The chain's tip is asked outside the turn every deposit waits on: a
-/// chain source that never answers holds up the deposit that asks it
-/// alone, not the others waiting on that turn. A deposit asked again asks
-/// it nothing, and is answered at once.
+/// A chain source that never answers holds up the deposit that asks the
+/// chain's tip alone, not the others. A deposit asked again asks it
+/// nothing, and is answered at once.
 #[tokio::test]
 async fn a_stalled_chain_tip_holds_up_no_other_payment() {
     let net = Net::new().await;
@@ -439,81 +362,23 @@ async fn a_stalled_chain_tip_holds_up_no_other_payment() {
         &source,
         &net.dir.path().join("hub.sqlite"),
     ));
-    peer::coordinate(Some(&gateway), net.dir.path());
     let asking = tokio::spawn({
         let gateway = gateway.clone();
         async move { gateway.deposit(&body, None).await }
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(!asking.is_finished());
-    // Through the turn while the other asks the tip.
+    // While the other asks the tip.
     let again = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         gateway.deposit(&recorded, None),
     )
     .await
-    .expect("a deposit asked again waits on no chain source, nor on the turn")
+    .expect("a deposit asked again waits on no chain source")
     .unwrap();
     assert_eq!(again, net.deposits.deposit(&recorded, None).await.unwrap());
     assert!(!asking.is_finished());
     asking.abort();
-}
-
-/// An own lock of the deposit asked by `body`, as another payment under its
-/// hash made it.
-fn own_lock(net: &Net, body: &licash_api::Deposit) -> licash::spend::ProposalId {
-    let ((keyset, ephemeral, hash), outputs) = (
-        body.receive.terms().unwrap(),
-        body.receive.outputs().unwrap(),
-    );
-    let terms = licash::spend::TimedTerms::new(
-        ChainProfile::Core30DefaultRegtest,
-        net.hub.checkpoint().unwrap().commitment(),
-        net.height() + 6,
-        1,
-        hash,
-    )
-    .unwrap();
-    let lock = net
-        .hub
-        .lock_own(&keyset, ephemeral, outputs, terms)
-        .unwrap();
-    lock.proposal.id()
-}
-
-async fn adoption_with_a_swap_row(state: &str, recorded: bool) {
-    let net = Net::new().await;
-    let alice = net.wallet("alice");
-    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
-    let (_, body) = net.asked("alice", &deposit.hash);
-    let hash = bytes(&deposit.hash);
-    let id = own_lock(&net, &body);
-    swap_record(&net, hash, state, recorded.then_some(id));
-    peer::coordinate(Some(&net.deposits), net.dir.path());
-    net.mine(2, vec![payment(&deposit.terms.unwrap().address, 3_100, 1)]);
-    net.deposits.round().await;
-    let status = net.deposits.deposit_status(&hash).unwrap().status;
-    if recorded {
-        assert_eq!(status.state, ReceiveState::Canceled);
-        assert!(status.lock.is_none());
-        assert!(alerts(&net.hub)
-            .iter()
-            .any(|a| a.contains("locked for a swap")));
-    } else {
-        assert_eq!(status.state, ReceiveState::Locked);
-        assert_eq!(status.lock().unwrap(), Some(id));
-    }
-}
-
-#[tokio::test]
-async fn a_gateway_never_adopts_a_lock_the_swap_store_recorded() {
-    adoption_with_a_swap_row("locked", true).await;
-}
-
-#[tokio::test]
-async fn a_gateway_recovers_its_own_unrecorded_lock_beside_an_accepted_or_failed_swap() {
-    adoption_with_a_swap_row("accepted", false).await;
-    adoption_with_a_swap_row("failed", false).await;
 }
 
 /// A dishonest status is not proof that the preimage is already public.
@@ -619,33 +484,6 @@ async fn a_short_deposit_lock_does_not_receive_the_full_deposits_preimage() {
 #[tokio::test]
 async fn a_hubs_paid_status_does_not_bypass_the_deposit_value_check() {
     short_deposit_lock(true).await;
-}
-
-#[tokio::test]
-async fn a_duplicate_deposit_is_canceled_when_its_receipt_locked_first() {
-    let net = Net::new().await;
-    let alice = net.wallet("alice");
-    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
-    let (_, body) = net.asked("alice", &deposit.hash);
-    let hash = bytes(&deposit.hash);
-    // Paid over Lightning of the gateway of an earlier release, which
-    // locked the notes for it.
-    let lock = own_lock(&net, &body);
-    let receipts = receipts::made(&net.dir.path().join("hub.sqlite"));
-    receipts::record(&receipts, hash, "locked", Some(lock.as_bytes()));
-    peer::coordinate(Some(&net.deposits), net.dir.path());
-    net.mine(2, vec![payment(&deposit.terms.unwrap().address, 3_100, 1)]);
-    net.deposits.round().await;
-    let status = net.deposits.deposit_status(&hash).unwrap().status;
-    assert_eq!(status.state, ReceiveState::Canceled);
-    assert_eq!(status.lock, None);
-    assert_eq!(
-        net.hub.own_lock_of(&hash).unwrap().unwrap().proposal.id(),
-        lock
-    );
-    assert!(alerts(&net.hub)
-        .iter()
-        .any(|a| a.contains("locked for a Lightning receipt")));
 }
 
 /// A deposit asked while the hub's scan is behind its node gets its whole

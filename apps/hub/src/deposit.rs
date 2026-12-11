@@ -42,10 +42,7 @@ use licash_onchain::{
 use licash_store::Kind;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::{
-    peer::{self, Peer, Recorded},
-    Failure,
-};
+use crate::Failure;
 
 /// What deposits cost, the amounts taken and their timing, in satoshis
 /// and blocks.
@@ -944,8 +941,6 @@ pub struct Gateway {
     store: Store,
     /// What the operator was alerted of, once each.
     alerted: Mutex<HashSet<String>>,
-    /// The Lightning gateway, if the hub runs one.
-    pub(crate) peer: Peer,
     /// How long a deposit settled waits for its wallet to sign the claim
     /// of its coin by the key path before the hub claims it by the script
     /// ([`Gateway::wait_for_cosigned_sweeps`]).
@@ -980,7 +975,6 @@ impl Gateway {
             profile,
             config,
             alerted: Mutex::default(),
-            peer: Peer::default(),
             cosign_grace: Duration::ZERO,
             unclaimed_since: Mutex::default(),
             sweeping: tokio::sync::Mutex::new(()),
@@ -1072,16 +1066,12 @@ impl Gateway {
             None if body.close.is_none() && !c.plain => return Err(refused(NO_PLAIN)),
             None => self.source.tip().await.ok().map(|tip| tip.height),
         };
-        let turn = self.peer.turn().await;
         // Everything a new deposit is refused for, checked again in the
         // turn: what another payment recorded while this one waited.
         if self.store.get(&hash).map_err(store_down)?.is_none() {
             // Refused before any work, if it would be at the end.
             if let Some(kept) = self.store.full(c.max_open, source).map_err(store_down)? {
                 return Err(unkept(kept));
-            }
-            if self.peer.recorded(&hash)?.is_some() || self.peer.holds_swap(&hash)? {
-                return Err(refused("the hub holds this hash for another payment"));
             }
             if self
                 .on_hub(move |hub| hub.own_lock_of(&hash))
@@ -1165,7 +1155,6 @@ impl Gateway {
                 kept @ (Kept::Full | Kept::SourceFull) => return Err(unkept(kept)),
             }
         }
-        drop(turn);
         let record = self
             .store
             .get(&hash)
@@ -1355,29 +1344,6 @@ impl Gateway {
 }
 
 impl Gateway {
-    /// Whether a deposit is under `hash`, which no other lock of the hub's
-    /// own notes may take.
-    pub fn holds(&self, hash: &[u8; 32]) -> Result<bool, String> {
-        Ok(self.recorded(hash)?.is_some())
-    }
-
-    /// Which of `hashes` the deposits file at `path` holds, if there is one.
-    pub fn holding(db: &Path, hashes: &[[u8; 32]]) -> anyhow::Result<HashSet<[u8; 32]>> {
-        peer::recorded_in(
-            db,
-            COMPONENT,
-            "SELECT 1 FROM deposits WHERE hash = ?1",
-            hashes,
-        )
-    }
-
-    /// The deposit under `hash`, if any, and the lock it backs once
-    /// locked.
-    pub fn recorded(&self, hash: &[u8; 32]) -> Result<Recorded, String> {
-        let record = self.store.get(hash).map_err(|e| e.to_string())?;
-        Ok(record.map(|record| record.lock))
-    }
-
     /// Follow the chain and the deposits until the task is dropped, once
     /// the chain is of the hub's network.
     pub async fn run(self: Arc<Self>) {
@@ -1517,26 +1483,8 @@ impl Gateway {
             self.lock_depth(),
             record.refund_height().ok_or_else(store_gone)?,
         );
-        // Until the lock under the hash is recorded.
-        let _turn = self.peer.turn().await;
-        // A lock made before the gateway stopped, or for a receipt under
-        // the same hash, which backs it once the Lightning gateway recorded
-        // it: one payment per lock.
+        // A lock made before the gateway stopped: one payment per lock.
         if let Some(lock) = self.on_hub(move |hub| hub.own_lock_of(&hash)).await? {
-            let receipt = self.peer.recorded(&hash)? == Some(Some(lock.proposal.id()));
-            if receipt || self.peer.swap_owns(&hash, &lock.proposal.id())? {
-                let owner = if receipt {
-                    "a Lightning receipt"
-                } else {
-                    "a swap"
-                };
-                let message = format!(
-                    "The hash of deposit {name} is locked for {owner}: its payer \
-                     takes its coins back."
-                );
-                self.alert(format!("taken {name}"), message).await;
-                return self.finish(record, "canceled");
-            }
             let expiry = lock.terms().expiry();
             let wanted: Result<Vec<licash::spend::Output>, _> = outputs
                 .iter()

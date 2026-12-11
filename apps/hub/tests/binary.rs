@@ -1,7 +1,6 @@
 //! The `licash-hub` binary end to end: create, run, watch and stop a hub.
 
 mod chain;
-mod receipts;
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -12,12 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use licash::{
-    address::{Ephemeral, OwnerKeys},
-    amount::Msat,
-    claim::Branch,
-    spend::{self, ChainProfile, TimedTerms},
-};
+use licash::amount::Msat;
 use licash_hub::{Hub, Policy};
 
 fn hub(data: &Path, args: &[&str]) -> Command {
@@ -34,7 +28,6 @@ fn hub(data: &Path, args: &[&str]) -> Command {
         .env_remove("LICASH_HUB_NOSTR_RELAYS")
         .env_remove("LICASH_HUB_ANNOUNCE_URLS")
         .env_remove("LICASH_HUB_ONION")
-        .env_remove("LICASH_HUB_ALLOW_UNBACKED_LOCKS")
         .env("RUST_LOG", "info");
     command
 }
@@ -309,8 +302,6 @@ fn failures_exit_nonzero_and_log_as_asked() {
     assert!(error.starts_with("error: "), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
     assert!(!missing.exists());
-    let out = output(&missing, &["run", "--deposit-fee-ppm", "1000001"]);
-    assert!(!out.status.success());
     let out = output(
         &missing,
         &["run", "--mailbox-relay", "https://relay.example"],
@@ -337,29 +328,6 @@ fn failures_exit_nonzero_and_log_as_asked() {
     let out = output(&missing, &["run", "--tweaks"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("--tweaks) needs --chain"));
     let out = output(&missing, &["run", "--tweaks-from", "1"]);
-    assert_eq!(out.status.code(), Some(2));
-    // Deposits are of the chain it follows, claimed to an address on it.
-    let sweep = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
-    let out = output(&missing, &["run", "--deposit-sweep-address", sweep]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--deposit-sweep-address) needs --chain"),
-        "{stderr}"
-    );
-    let chain = ["run", "--chain", "http://node:8332", "--network", "regtest"];
-    let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
-    let out = output(
-        &missing,
-        &[&chain[..], &["--deposit-sweep-address", mainnet]].concat(),
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("not an address on"), "{stderr}");
-    let out = output(
-        &missing,
-        &[&chain[..], &["--deposit-sweep-address", "bcrt1nope"]].concat(),
-    );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--deposit-sweep-address"));
-    let out = output(&missing, &["run", "--deposit-min-fee-rate", "0"]);
     assert_eq!(out.status.code(), Some(2));
     // An announcement needs relays, URLs wallets can use, and the chain
     // that names its network.
@@ -577,39 +545,6 @@ fn a_standby_runs_on_keys_its_hub_wrote_and_is_refused_what_its_seed_alone_does(
     assert!(failed(&copy, &both).contains("cannot be used with"));
 }
 
-/// Give the hub at `data` an own lock under `hash`, which it may yet pay,
-/// as for a deposit, a Lightning receipt or a swap: the lock's id.
-fn own_lock(data: &Path, hash: [u8; 32]) -> String {
-    let (seed, db) = (data.join("seed"), data.join("hub.sqlite"));
-    let hub = Hub::open(&seed, &db, Policy::default()).unwrap();
-    let mut chain = chain::Chain::new();
-    hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
-    for _ in 0..3 {
-        let block = chain.mine(None).clone();
-        hub.observe(chain.height(), &block).unwrap();
-    }
-    assert!(hub.synced(chain.height(), &chain.tip()).unwrap());
-    let checkpoint = hub.checkpoint().unwrap().commitment();
-    let profile = ChainProfile::Core30DefaultRegtest;
-    let terms = TimedTerms::new(profile, checkpoint, chain.height() + 20, 3, hash).unwrap();
-    let e = Ephemeral::random();
-    let payee = OwnerKeys::from_seed(&[3; 32]).unwrap().address();
-    let keyset = hub.info().keysets[0].clone();
-    let derived = e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap();
-    let pay = vec![(
-        spend::FundedOutput::from_opening(&keyset, derived.opening()).unwrap(),
-        derived.masked_amount(),
-        licash::value::public_prove(
-            keyset.value(),
-            &licash::value::own_lock_context(&hash),
-            0,
-            derived.opening(),
-        ),
-    )];
-    let lock = hub.lock_own(keyset.id(), e.public(), pay, terms).unwrap();
-    hex::encode(lock.proposal.id().as_bytes())
-}
-
 /// What the hub run with `args` logs, once it exited unsuccessfully.
 fn refused(data: &Path, args: &[&str]) -> String {
     let mut running = Running(
@@ -642,151 +577,6 @@ fn serving(data: &Path, port: u16, args: &[&str]) -> Running {
     running
 }
 
-fn gateway_file(data: &Path, deposits: bool, hash: [u8; 32]) -> rusqlite::Connection {
-    // Each of the version of its tables this hub reads.
-    let (component, table, version) = if deposits {
-        ("deposits", "deposits", 3)
-    } else {
-        ("lightning", "lightning_receipts", 2)
-    };
-    let conn = rusqlite::Connection::open(data.join("hub.sqlite")).unwrap();
-    conn.execute_batch(&format!(
-        "CREATE TABLE {table} (hash BLOB PRIMARY KEY, lock BLOB, state TEXT, done_at INTEGER);
-         INSERT INTO schema_versions (component, version, created_at) VALUES ('{component}', {version}, 0);"
-    ))
-    .unwrap();
-    conn.execute(
-        &format!("INSERT INTO {table} (hash, state) VALUES (?1, 'locked')"),
-        [hash],
-    )
-    .unwrap();
-    conn
-}
-
-#[test]
-fn disabled_gateways_refuse_outstanding_obligations_but_allow_idle_files() {
-    for deposits in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("hub");
-        stdout(&data, &["init"]);
-        let (file, table, flag) = if deposits {
-            ("hub.sqlite", "deposits", "--deposit-sweep-address")
-        } else {
-            ("hub.sqlite", "lightning_receipts", "--lnd")
-        };
-        let conn = gateway_file(&data, deposits, [6; 32]);
-        let stderr = refused(
-            &data,
-            &["run", "--listen", &format!("127.0.0.1:{}", free_port())],
-        );
-        assert!(
-            stderr.contains(file) && stderr.contains(flag) && stderr.contains("1 obligations"),
-            "{stderr}"
-        );
-        conn.execute(&format!("UPDATE {table} SET state = 'open'"), [])
-            .unwrap();
-        drop(serving(&data, free_port(), &[]));
-        conn.execute(&format!("UPDATE {table} SET state = 'settled'"), [])
-            .unwrap();
-        if deposits {
-            let stderr = refused(
-                &data,
-                &["run", "--listen", &format!("127.0.0.1:{}", free_port())],
-            );
-            assert!(
-                stderr.contains(file) && stderr.contains("1 obligations"),
-                "{stderr}"
-            );
-        } else {
-            drop(serving(&data, free_port(), &[]));
-        }
-        conn.execute(&format!("UPDATE {table} SET done_at = 1"), [])
-            .unwrap();
-        drop(serving(&data, free_port(), &[]));
-        conn.execute(&format!("UPDATE {table} SET state = 'canceled'"), [])
-            .unwrap();
-        drop(serving(&data, free_port(), &[]));
-    }
-}
-
-#[test]
-fn disabled_gateways_detect_a_lock_made_before_the_gateway_recorded_it() {
-    for deposits in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("hub");
-        stdout(&data, &["init"]);
-        let hash = [7; 32];
-        own_lock(&data, hash);
-        let conn = gateway_file(&data, deposits, hash);
-        let table = if deposits {
-            "deposits"
-        } else {
-            "lightning_receipts"
-        };
-        conn.execute(&format!("UPDATE {table} SET state = 'open'"), [])
-            .unwrap();
-        let stderr = refused(
-            &data,
-            &["run", "--listen", &format!("127.0.0.1:{}", free_port())],
-        );
-        assert!(stderr.contains("1 obligations"), "{stderr}");
-    }
-}
-
-#[test]
-fn a_disabled_lightning_gateway_refuses_a_payment_out_still_pending() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("hub");
-    stdout(&data, &["init"]);
-    let hash = [8; 32];
-    let lock = hex::decode(own_lock(&data, hash)).unwrap();
-    // No receipt table: the gateway only paid out.
-    let conn = rusqlite::Connection::open(data.join("hub.sqlite")).unwrap();
-    conn.execute(
-        "INSERT INTO forwards (lock, hash, request, node, amount, state, created_at)
-         VALUES (?1, ?2, 'lnbcrt1', 'node', 0, 'pending', 0)",
-        rusqlite::params![lock, hash],
-    )
-    .unwrap();
-    let listen = format!("127.0.0.1:{}", free_port());
-    let stderr = refused(&data, &["run", "--listen", &listen]);
-    assert!(
-        stderr.contains("--lnd") && stderr.contains("1 obligations"),
-        "{stderr}"
-    );
-    // Ended: nothing left for the gateway, the lock its own matter.
-    conn.execute(
-        "UPDATE forwards SET state = 'failed', reason = 'no route', resolved_at = 1",
-        [],
-    )
-    .unwrap();
-    drop(serving(&data, free_port(), &["--allow-unbacked-locks"]));
-}
-
-#[test]
-fn unreadable_gateway_state_is_not_assumed_idle() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("hub");
-    stdout(&data, &["init"]);
-    // Tables of a version this hub does not read.
-    let db = rusqlite::Connection::open(data.join("hub.sqlite")).unwrap();
-    db.execute(
-        "INSERT INTO schema_versions (component, version, created_at) VALUES ('deposits', 9, 0)",
-        [],
-    )
-    .unwrap();
-    drop(db);
-    let stderr = refused(
-        &data,
-        &["run", "--listen", &format!("127.0.0.1:{}", free_port())],
-    );
-    assert!(
-        stderr.contains("cannot establish") && stderr.contains("hub.sqlite"),
-        "{stderr}"
-    );
-    assert!(!data.join("lightning.sqlite").exists());
-}
-
 #[test]
 fn a_data_directory_of_an_earlier_layout_is_refused_by_name_and_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
@@ -813,156 +603,6 @@ fn a_data_directory_of_an_earlier_layout_is_refused_by_name_and_left_as_it_is() 
         std::fs::remove_file(path).unwrap();
     }
     drop(serving(&data, free_port(), &[]));
-}
-
-#[test]
-fn an_earlier_gateways_receipts_are_read_in_wal_without_mutating_them() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("hub");
-    stdout(&data, &["init"]);
-    // Made as an earlier release's gateway made them, its connection kept
-    // open: the receipt only in the WAL.
-    let writer = receipts::made(&data.join("hub.sqlite"));
-    receipts::record(&writer, [8; 32], "locked", None);
-    let stderr = refused(
-        &data,
-        &["run", "--listen", &format!("127.0.0.1:{}", free_port())],
-    );
-    assert!(
-        stderr.contains("hub.sqlite") && stderr.contains("1 obligations"),
-        "{stderr}"
-    );
-    assert_eq!(
-        writer
-            .query_row("SELECT state FROM lightning_receipts", [], |r| {
-                r.get::<_, String>(0)
-            })
-            .unwrap(),
-        "locked"
-    );
-}
-
-#[test]
-fn a_hub_refuses_to_run_with_own_locks_nothing_backs() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("hub");
-    stdout(&data, &["init"]);
-    let hash = [5; 32];
-    let lock = own_lock(&data, hash);
-    // Its deposit, receipt or swap is recorded nowhere, as once the provider's
-    // file was restored older than hub.sqlite: the hub would pay notes
-    // nothing backs.
-    let listen = format!("127.0.0.1:{}", free_port());
-    let stderr = refused(&data, &["run", "--listen", &listen]);
-    assert!(
-        stderr.contains(&lock) && stderr.contains("--allow-unbacked-locks"),
-        "{stderr}"
-    );
-    for file in ["deposits.sqlite", "lightning.sqlite", "swaps"] {
-        assert!(!data.join(file).exists(), "{file}");
-    }
-
-    // Allowed, it runs, and alerts the operator.
-    let running = serving(&data, free_port(), &["--allow-unbacked-locks"]);
-    let events = stdout(&data, &["events"]);
-    let alert = events.lines().find(|l| l.contains("\"alert\"")).unwrap();
-    assert!(alert.contains(&lock), "{alert}");
-    drop(running);
-
-    // Presence of a backing record and whether its gateway still has
-    // work are separate checks. An idle record needs no running gateway.
-    let deposits = rusqlite::Connection::open(data.join("hub.sqlite")).unwrap();
-    deposits.execute_batch("CREATE TABLE deposits (hash BLOB PRIMARY KEY, lock BLOB, state TEXT, done_at INTEGER); INSERT INTO schema_versions (component, version, created_at) VALUES ('deposits', 3, 0)").unwrap();
-    let row = "INSERT INTO deposits (hash, state, done_at) VALUES (?1, 'settled', 1)";
-    deposits.execute(row, [hash]).unwrap();
-    drop(deposits);
-    drop(serving(&data, free_port(), &[]));
-}
-
-/// A hub of this release provides no swaps. The provider an earlier one
-/// ran, its wallet left in `<data>/swaps`, is read and never opened: the
-/// hub runs beside it once its swaps into the hub are done, and refuses to
-/// while they are not, or it cannot tell.
-#[test]
-fn a_hub_runs_beside_the_swap_provider_of_an_earlier_release_once_its_swaps_are_done() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("hub");
-    stdout(&data, &["init"]);
-    let run = |port: u16, args: &[&str]| {
-        let listen = format!("127.0.0.1:{port}");
-        hub(&data, &[&["run", "--listen", &listen][..], args].concat())
-    };
-    let stderr = refused(&data, &["run", "--swaps"]);
-    assert!(stderr.contains("--swaps"), "{stderr}");
-
-    // As the provider an earlier release made left it.
-    let swaps = data.join("swaps");
-    std::fs::create_dir(&swaps).unwrap();
-    let file = swaps.join("wallet.sqlite");
-    let transport = licash_transport::Http::new(None).unwrap();
-    let network = ChainProfile::Core30DefaultRegtest;
-    let wallet = licash_wallet::Wallet::create(&file, &[7; 32], network, transport).unwrap();
-    drop(licash_swaps::Provider::create(wallet, licash_swaps::Config::default()).unwrap());
-    let left = std::fs::read(&file).unwrap();
-
-    // Idle: the operator is told what to do with its notes, and the file
-    // is left as it was.
-    let port = free_port();
-    let mut idle = Running(
-        run(port, &[])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    until("health", || get(port, "/health"));
-    idle.0.kill().unwrap();
-    let mut logs = String::new();
-    let mut stderr = idle.0.stderr.take().unwrap();
-    stderr.read_to_string(&mut logs).unwrap();
-    assert!(logs.contains("the hub provides no swaps"), "{logs}");
-    drop(idle);
-    assert_eq!(std::fs::read(&file).unwrap(), left);
-
-    // A swap into the hub under way: its notes are backed once the
-    // provider claims the client's lock, which only an earlier release does.
-    let db = rusqlite::Connection::open(&file).unwrap();
-    db.execute(
-        "INSERT INTO provider_swaps (id, hash, from_url, to_url, address, amount, fee, paid,
-            expiry_from_height, expiry_height, state, created_at, updated_at, kind)
-         VALUES (x'01', zeroblob(32), 'http://a.example', 'http://hub', x'03', 10, 1, 11,
-            50, 40, 'locked', 0, 0, 'own')",
-        [],
-    )
-    .unwrap();
-    let port = free_port().to_string();
-    let stderr = refused(&data, &["run", "--listen", &format!("127.0.0.1:{port}")]);
-    assert!(
-        stderr.contains("1 swaps") && stderr.contains("release before it"),
-        "{stderr}"
-    );
-    // Done, it runs again.
-    db.execute("UPDATE provider_swaps SET state = 'done'", [])
-        .unwrap();
-    drop(serving(&data, free_port(), &[]));
-
-    // Of a layout it does not read: refused, as it cannot tell.
-    db.execute(
-        "UPDATE schema_versions SET version = version + 1 WHERE component = 'provider'",
-        [],
-    )
-    .unwrap();
-    drop(db);
-    let stderr = refused(&data, &["run", "--listen", &format!("127.0.0.1:{port}")]);
-    assert!(stderr.contains("cannot establish"), "{stderr}");
-
-    // A file of an earlier layout beside its wallet is refused by name.
-    std::fs::write(swaps.join("swaps.sqlite"), b"an earlier provider's").unwrap();
-    let stderr = refused(&data, &["run", "--listen", &format!("127.0.0.1:{port}")]);
-    assert!(
-        stderr.contains("earlier layout") && stderr.contains("swaps.sqlite"),
-        "{stderr}"
-    );
 }
 
 #[test]

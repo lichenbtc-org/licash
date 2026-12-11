@@ -6,11 +6,9 @@ pub mod announce;
 pub mod dashboard;
 pub mod deposit;
 pub mod inbox;
-pub mod lightning;
 pub mod minting;
 pub mod notify;
 pub mod payouts;
-pub mod peer;
 pub mod tweaks;
 pub mod watch;
 
