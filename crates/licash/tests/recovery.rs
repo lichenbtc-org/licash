@@ -1294,7 +1294,7 @@ fn evidence_codec_is_strict() {
         Evidence::Expired { source: id },
     ];
     let bytes = evidence_to_bytes(&evidence);
-    let decoded = evidence_from_bytes(&keyset, &bytes).unwrap();
+    let decoded = evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes).unwrap();
     assert_eq!(evidence_to_bytes(&decoded), bytes);
     let c = decide(
         &w.o,
@@ -1307,14 +1307,19 @@ fn evidence_codec_is_strict() {
     .unwrap();
     assert_eq!((c.mask, c.owed), (1, 78));
     for n in (0..bytes.len()).step_by(7) {
-        assert!(evidence_from_bytes(&keyset, &bytes[..n]).is_err());
+        assert!(evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes[..n]).is_err());
     }
     let mut trailing = bytes.clone();
     trailing.push(0);
-    assert!(evidence_from_bytes(&keyset, &trailing).is_err());
+    assert!(evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &trailing).is_err());
     let other = IssuerKeys::random().keyset().clone();
-    assert!(evidence_from_bytes(&other, &bytes).is_err());
-    assert_eq!(evidence_from_bytes(&keyset, &[0; 4]).unwrap().len(), 0);
+    assert!(evidence_from_bytes(&other, licash::recovery::WIDE_FROM, &bytes).is_err());
+    assert_eq!(
+        evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &[0; 4])
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 /// A claim of the refund of an unsubmitted lock carries Q's authorization for
@@ -3607,8 +3612,12 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
         activations: vec![],
         funded: vec![],
     };
-    let cited = recovery::evidence_from_bytes(&keyset, &recovery::evidence_to_bytes(named.locks()))
-        .unwrap();
+    let cited = recovery::evidence_from_bytes(
+        &keyset,
+        licash::recovery::WIDE_FROM,
+        &recovery::evidence_to_bytes(named.locks()),
+    )
+    .unwrap();
     let whole = decide(&other, &again_request, &again, &again_witness, &[], None).unwrap();
     assert_eq!(whole.owed, 8);
     let less = decide(&other, &again_request, &again, &again_witness, &cited, None).unwrap();
@@ -3682,24 +3691,36 @@ fn the_largest_spend_a_proposal_may_be_is_evidence_under_every_base() {
         .map(|i| owner(SPEND, 23, i))
         .collect();
     let to = |n: usize| (0..n as u32).map(|i| bob(1, i)).collect::<Vec<_>>();
-    let body = proposal(&keyset, &notes, point(43), to(MAX_OUTPUTS), None).unwrap();
-    let prepared = PreparedGrant::new(&o.issuer, &body).unwrap();
-    let signed = sign_with(
-        &keyset,
-        body,
-        &notes,
-        Authorization::Granted(Box::new(prepared.offer())),
-        &owners,
-    )
-    .unwrap();
-    assert!(signed.to_bytes().len() <= recovery::MAX_PUBLICATION_BYTES);
-    let unlock = prepared.release(&keyset, &signed).unwrap();
-    let evidence = [Evidence::Spend {
-        signed,
-        unlock: Some(unlock),
-    }];
-    let read = evidence_from_bytes(&keyset, &evidence_to_bytes(&evidence)).unwrap();
+    let spend = |outputs: usize| {
+        let body = proposal(&keyset, &notes, point(43), to(outputs), None).unwrap();
+        let prepared = PreparedGrant::new(&o.issuer, &body).unwrap();
+        let signed = sign_with(
+            &keyset,
+            body,
+            &notes,
+            Authorization::Granted(Box::new(prepared.offer())),
+            &owners,
+        )
+        .unwrap();
+        assert!(signed.to_bytes().len() <= recovery::MAX_PUBLICATION_BYTES);
+        let unlock = prepared.release(&keyset, &signed).unwrap();
+        [Evidence::Spend {
+            signed,
+            unlock: Some(unlock),
+        }]
+    };
+    let (wide, graph) = (spend(MAX_OUTPUTS), licash::recovery::WIDE_FROM);
+    let read = evidence_from_bytes(&keyset, graph, &evidence_to_bytes(&wide)).unwrap();
     assert_eq!(read.len(), 1);
+
+    // A contract of a graph before it reads no more than 16 outputs.
+    let legacy = licash::spend::LEGACY_MAX_OUTPUTS;
+    assert!(evidence_from_bytes(&keyset, graph - 1, &evidence_to_bytes(&wide)).is_err());
+    let one_more = spend(legacy + 1);
+    assert!(evidence_from_bytes(&keyset, graph - 1, &evidence_to_bytes(&one_more)).is_err());
+    assert!(evidence_from_bytes(&keyset, graph, &evidence_to_bytes(&one_more)).is_ok());
+    let most = spend(legacy);
+    assert!(evidence_from_bytes(&keyset, graph - 1, &evidence_to_bytes(&most)).is_ok());
 
     // One more output, or one more input, is no proposal.
     assert!(proposal(&keyset, &notes, point(43), to(MAX_OUTPUTS + 1), None).is_err());
@@ -3807,7 +3828,7 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
     let bytes = evidence_to_bytes(std::slice::from_ref(&cited));
     // Its other inputs' signatures are not carried.
     assert!(bytes.len() < evidence_to_bytes(std::slice::from_ref(&spent)).len());
-    let read = evidence_from_bytes(&keyset, &bytes).unwrap();
+    let read = evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes).unwrap();
     assert_eq!(evidence_to_bytes(&read), bytes);
     assert_eq!(owed(&read).unwrap().mask, 0b0100);
 
@@ -3906,7 +3927,9 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
     assert_eq!(c.disclosures, posted);
     let bytes = evidence_to_bytes(std::slice::from_ref(&cited));
     assert_eq!(
-        evidence_to_bytes(&evidence_from_bytes(&keyset, &bytes).unwrap()),
+        evidence_to_bytes(
+            &evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes).unwrap()
+        ),
         bytes
     );
     // Without its unlock it is no evidence, nor with another, nor as plain.
@@ -3964,7 +3987,7 @@ fn a_spend_read_as_evidence_and_a_note_filed_are_verified_and_still_verified() {
         unlock: Some(w.unlock),
     };
     let bytes = evidence_to_bytes(std::slice::from_ref(&spend));
-    evidence_from_bytes(&keyset, &bytes).unwrap();
+    evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes).unwrap();
     // Any byte of the signed spend changed makes the evidence none: its
     // owners' signatures are checked as it is read.
     let signed = w.signed.to_bytes();
@@ -3974,12 +3997,15 @@ fn a_spend_read_as_evidence_and_a_note_filed_are_verified_and_still_verified() {
     for i in (0..signed.len()).step_by(7) {
         let mut changed = bytes.clone();
         changed[at + i] ^= 1;
-        assert!(evidence_from_bytes(&keyset, &changed).is_err(), "byte {i}");
+        assert!(
+            evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &changed).is_err(),
+            "byte {i}"
+        );
     }
     // Relied on, a spend is of its keyset, and names the inputs it spent.
     assert_eq!(w.signed.proposal().inputs(), [w.note.message().clone()]);
     let other = IssuerKeys::random().keyset().clone();
-    assert!(evidence_from_bytes(&other, &bytes).is_err());
+    assert!(evidence_from_bytes(&other, licash::recovery::WIDE_FROM, &bytes).is_err());
     assert!(recovery::voids_note(&keyset, w.note.message(), &spend).unwrap());
     let stranger = derive(SPEND, &hold(), 128, 23, 1);
     assert!(!recovery::voids_note(&keyset, stranger.message(), &spend).unwrap());

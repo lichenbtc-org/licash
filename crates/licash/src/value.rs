@@ -37,8 +37,12 @@ use crate::Error;
 pub const RANGE_BITS: usize = 48;
 /// Notes a spend's branch may spend.
 pub const MAX_INPUTS: usize = 64;
-/// Notes a spend's branch may create.
-pub const MAX_OUTPUTS: usize = 16;
+/// Notes a spend's branch may create. Each costs its own range proof, and
+/// a hub charges for each, so that what bounds a spend is its fee.
+pub const MAX_OUTPUTS: usize = 64;
+/// The most outputs of a branch that contracts of a graph before
+/// [`crate::recovery::WIDE_FROM`] read: their programs are frozen with it.
+pub const LEGACY_MAX_OUTPUTS: usize = 16;
 
 /// The version byte of the keyset id and of a [`RangeProof`]'s bytes.
 const VERSION: u8 = 1;

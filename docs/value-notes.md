@@ -120,7 +120,9 @@ its issuance index is `address::index(branch, j)` (refund outputs from
 `2^31`), so the order of outputs is part of `S`. A branch is numbered 0
 (payment) or 1 (the lock's refund) in its balance proof, and input `i` is
 shown at index `i`. Locks are not granted, as today.
-`MAX_INPUTS = 64`, `MAX_OUTPUTS = 16`; a note holds at most `2^48 − 1`
+`MAX_INPUTS = 64`, `MAX_OUTPUTS = 64` (16 before graph 20: a hub takes
+more than 16 only while no contract of an earlier graph lives, and says so in
+`Info::max_outputs`); a note holds at most `2^48 − 1`
 msat (about 2,814 BTC, far above a contract's cap).
 
 The hub checks the witness before it grants or records a spend, and need

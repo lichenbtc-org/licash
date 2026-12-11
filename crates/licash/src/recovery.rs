@@ -26,8 +26,8 @@ use crate::{
     request::Request,
     source::Certificate,
     spend::{
-        body_id, body_input, Proposal, ProposalId, TimedTerms, MAX_BODY_BYTES, MAX_INPUTS,
-        TIMED_TERMS_BYTES,
+        body_id, body_input, Proposal, ProposalId, TimedTerms, LEGACY_MAX_BODY_BYTES,
+        LEGACY_MAX_OUTPUTS, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS, TIMED_TERMS_BYTES,
     },
     Error,
 };
@@ -113,6 +113,14 @@ pub const DISCLOSE_BY_FROM: u32 = 17;
 /// default close ([`crate::base::Base`]).
 pub const SLIM_FROM: u32 = 18;
 
+/// The first graph id whose contracts read spends of up to
+/// [`MAX_OUTPUTS`] outputs a branch ([`wide`]); before it, up to
+/// [`LEGACY_MAX_OUTPUTS`], their programs frozen with the bodies that
+/// many make ([`max_body_bytes`]). Otherwise judged as [`SLIM_FROM`]'s. A
+/// hub accepts a spend of more than [`LEGACY_MAX_OUTPUTS`] only while
+/// none of its live contracts is of a graph before it.
+pub const WIDE_FROM: u32 = 20;
+
 /// Whether, in a contract of graph `id`, another claim of the same
 /// contract voids the notes it holds ([`OWN_CLAIMS_FROM`]).
 pub fn own_claims_void(id: u32) -> bool {
@@ -164,6 +172,37 @@ pub fn no_equiv(id: u32) -> bool {
 /// ([`SLIM_FROM`]): none locked to her, no purse and no default close.
 pub fn reserve_free(id: u32) -> bool {
     id >= SLIM_FROM
+}
+
+/// Whether a contract of graph `id` reads spends of up to [`MAX_OUTPUTS`]
+/// outputs a branch ([`WIDE_FROM`]), not [`LEGACY_MAX_OUTPUTS`].
+pub fn wide(id: u32) -> bool {
+    id >= WIDE_FROM
+}
+
+/// The most outputs of a branch a contract of graph `id` reads of a spend.
+pub fn max_outputs(id: u32) -> usize {
+    match wide(id) {
+        true => MAX_OUTPUTS,
+        false => LEGACY_MAX_OUTPUTS,
+    }
+}
+
+/// The most bytes a contract of graph `id` reads of a spend's body.
+pub fn max_body_bytes(id: u32) -> usize {
+    match wide(id) {
+        true => MAX_BODY_BYTES,
+        false => LEGACY_MAX_BODY_BYTES,
+    }
+}
+
+/// `proposal` as a contract of graph `id` reads it: no branch of it has
+/// more outputs than [`max_outputs`].
+fn within_outputs(id: u32, proposal: &Proposal) -> Result<(), Error> {
+    match (proposal.branches().iter()).all(|(_, outputs, _)| outputs.len() <= max_outputs(id)) {
+        true => Ok(()),
+        false => Err(bad("a spend of more outputs than the contract reads")),
+    }
 }
 
 /// Whether, in a contract of graph `id`, the Hub's disclosure counts only
@@ -797,6 +836,7 @@ pub enum Evidence {
 /// or with the grant of head `grant`, whose unlock is then its key's.
 fn signed_by(
     keyset: &Keyset,
+    graph: u32,
     body: &[u8],
     signers: &[(u32, Signature)],
     grant: Option<&(GrantHead, Unlock)>,
@@ -817,7 +857,7 @@ fn signed_by(
     }
     let mut spent = BTreeSet::new();
     for (index, sig) in signers {
-        let input = body_input(keyset.id(), body, *index)?;
+        let input = body_input(keyset.id(), body, *index, max_body_bytes(graph))?;
         crypto::schnorr_verify(input.owner(), &digest, sig)?;
         spent.insert(input);
     }
@@ -957,14 +997,21 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
 /// Strict canonical decoding of [`evidence_to_bytes`]: every signed spend
 /// verified under `keyset` (its owners' signatures); of a spend cited
 /// by its signatures ([`Evidence::Signed`]) nothing is, here. Whether the
-/// evidence verifies and voids anything is [`owed`]'s to decide.
-pub fn evidence_from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Vec<Evidence>, Error> {
+/// evidence verifies and voids anything is [`owed`]'s to decide. A spend
+/// is one a contract of graph `graph` reads ([`max_outputs`],
+/// [`max_body_bytes`]); `WIDE_FROM` for evidence of no contract.
+pub fn evidence_from_bytes(
+    keyset: &Keyset,
+    graph: u32,
+    bytes: &[u8],
+) -> Result<Vec<Evidence>, Error> {
     let mut r = Reader(bytes);
     let mut evidence = Vec::new();
     for _ in 0..r.count(MAX_EVIDENCE)? {
         evidence.push(match r.byte()? {
             0 => {
                 let signed = SignedProposal::from_bytes(keyset, r.blob()?)?;
+                within_outputs(graph, signed.proposal())?;
                 let unlock = match r.byte()? {
                     0 => None,
                     1 => Some(r.array()?),
@@ -988,7 +1035,7 @@ pub fn evidence_from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Vec<Evidence
             },
             4 => {
                 let body = r.blob()?;
-                if body.len() > MAX_BODY_BYTES {
+                if body.len() > max_body_bytes(graph) {
                     return Err(bad("evidence spend body too long"));
                 }
                 let signers = (0..r.count(MAX_INPUTS)?)
@@ -1095,6 +1142,9 @@ fn verify_second_claim(context: &hold::Context, record: &Record) -> Result<(), E
 /// error if the evidence does not verify. Only these two kinds speak of a
 /// single note; the others are false.
 ///
+/// It reads a spend cited by its signatures of any body a spend may have,
+/// as no contract's graph limits it ([`max_body_bytes`]).
+///
 /// This is [`owed`]'s own test of an item, so that a wallet that closes
 /// without the Hub's proof drops exactly the notes the statement would void,
 /// and only on evidence it checked itself.
@@ -1107,7 +1157,7 @@ pub fn voids_note(keyset: &Keyset, note: &Message, evidence: &Evidence) -> Resul
             body,
             signers,
             grant,
-        } => Ok(signed_by(keyset, body, signers, grant.as_ref())?
+        } => Ok(signed_by(keyset, WIDE_FROM, body, signers, grant.as_ref())?
             .1
             .contains(note)),
         Evidence::SecondClaim { context, record } => {
@@ -1152,7 +1202,7 @@ fn void(
                         body,
                         signers,
                         grant,
-                    } => signed_by(keyset, body, signers, grant.as_ref())?,
+                    } => signed_by(keyset, graph, body, signers, grant.as_ref())?,
                     _ => unreachable!("a spend, matched above"),
                 };
                 if let Some(source @ Source::Plain { .. }) = sources.get(&id) {

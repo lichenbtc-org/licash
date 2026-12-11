@@ -5,8 +5,8 @@ use licash::{
     crypto::{self, Point},
     note::{Derivation, HoldRoot, IssuerKeys, MESSAGE_BYTES},
     spend::{
-        ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms, MAX_INPUTS,
-        MAX_OUTPUTS,
+        body_input, ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms,
+        MAX_INPUTS, MAX_OUTPUTS,
     },
     value::{self, Opening},
     Msat,
@@ -439,7 +439,7 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
     let build = |i: u32, o: usize| {
         Proposal::new(keyset, inputs(i), point(19), outputs(o), Msat::ZERO, None)
     };
-    assert_eq!(MAX_OUTPUTS, 16);
+    assert_eq!(MAX_OUTPUTS, 64);
     assert_eq!(MAX_INPUTS, 64);
     let max = build(MAX_INPUTS as u32, MAX_OUTPUTS).unwrap();
     assert_eq!(
@@ -448,7 +448,7 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
     );
     assert!(build(MAX_INPUTS as u32 + 1, 1).is_err());
     assert!(build(1, MAX_OUTPUTS + 1).is_err());
-    // The most a body is: 64 inputs and 16 outputs on each of two branches.
+    // The most a body is: 64 inputs and 64 outputs on each of two branches.
     let lock = TimedLock::new(
         terms(None),
         (0..MAX_OUTPUTS as u64)
@@ -467,6 +467,101 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
     )
     .unwrap();
     assert_eq!(full.commitment_bytes().len(), licash::spend::MAX_BODY_BYTES);
+}
+
+#[test]
+fn a_witness_of_the_most_outputs_proves_and_verifies_and_one_more_is_none() {
+    let keys = IssuerKeys::random();
+    let input = derive(MAX_OUTPUTS as u64 * 10, 0);
+    let made =
+        |n: usize| -> Vec<Derivation> { (0..n as u32).map(|i| derive(10, 100 + i)).collect() };
+    let outputs = made(MAX_OUTPUTS);
+    let proposal = Proposal::new(
+        keys.keyset(),
+        vec![input.message().clone()],
+        point(19),
+        outputs.iter().map(|d| out(&keys, d)).collect(),
+        Msat::ZERO,
+        None,
+    )
+    .unwrap();
+    let openings: Vec<_> = outputs.iter().map(|d| d.opening().clone()).collect();
+    let witness = SpendWitness::prove(
+        keys.keyset(),
+        &proposal,
+        &[credential(&keys, &input)],
+        &openings,
+    )
+    .unwrap();
+    witness.verify(keys.value(), &proposal).unwrap();
+    let read = SpendWitness::from_bytes(&proposal, &witness.to_bytes()).unwrap();
+    read.verify(keys.value(), &proposal).unwrap();
+
+    let more = made(MAX_OUTPUTS + 1);
+    let refused = Proposal::new(
+        keys.keyset(),
+        vec![input.message().clone()],
+        point(19),
+        more.iter().map(|d| out(&keys, d)).collect(),
+        Msat::ZERO,
+        None,
+    );
+    assert!(refused.is_err());
+}
+
+/// What a contract of a graph before `WIDE_FROM` reads of a body is
+/// frozen with its program: 16 outputs a branch, 5 585 bytes.
+#[test]
+fn the_legacy_body_a_frozen_contract_reads_is_pinned() {
+    use licash::spend::{LEGACY_MAX_BODY_BYTES, LEGACY_MAX_OUTPUTS};
+    assert_eq!(LEGACY_MAX_OUTPUTS, 16);
+    assert_eq!(LEGACY_MAX_BODY_BYTES, 5_585);
+
+    let f = fixture(false);
+    let keyset = f.keys.keyset();
+    let outputs = |from: u64, n: usize| -> Vec<Output> {
+        (0..n as u64)
+            .map(|i| Output::new(point(from + i), 0).unwrap())
+            .collect()
+    };
+    let inputs: Vec<_> = (0..MAX_INPUTS as u32)
+        .map(|i| derive(1, i).message().clone())
+        .collect();
+    let lock = TimedLock::new(terms(None), outputs(300, LEGACY_MAX_OUTPUTS), Msat::ZERO).unwrap();
+    let legacy = Proposal::new(
+        keyset,
+        inputs.clone(),
+        point(19),
+        outputs(100, LEGACY_MAX_OUTPUTS),
+        Msat::ZERO,
+        Some(lock),
+    )
+    .unwrap();
+    assert_eq!(legacy.commitment_bytes().len(), LEGACY_MAX_BODY_BYTES);
+
+    let before = licash::recovery::WIDE_FROM - 1;
+    let from = licash::recovery::WIDE_FROM;
+    let read = |body: &[u8], graph: u32| {
+        let max = licash::recovery::max_body_bytes(graph);
+        body_input(keyset.id(), body, 0, max)
+    };
+    assert!(!licash::recovery::wide(before) && licash::recovery::wide(from));
+    assert_eq!(read(&legacy.commitment_bytes(), before).unwrap(), inputs[0]);
+
+    let lock = TimedLock::new(terms(None), outputs(300, LEGACY_MAX_OUTPUTS), Msat::ZERO).unwrap();
+    let wider = Proposal::new(
+        keyset,
+        inputs.clone(),
+        point(19),
+        outputs(100, LEGACY_MAX_OUTPUTS + 1),
+        Msat::ZERO,
+        Some(lock),
+    )
+    .unwrap();
+    let body = wider.commitment_bytes();
+    assert!(body.len() > LEGACY_MAX_BODY_BYTES);
+    assert!(read(&body, before).is_err());
+    assert_eq!(read(&body, from).unwrap(), inputs[0]);
 }
 
 // ---------------------------------------------------------------------------

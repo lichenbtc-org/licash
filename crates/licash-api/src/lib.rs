@@ -1975,7 +1975,13 @@ impl Evidenced {
         }
         self.evidence
             .iter()
-            .map(|e| Ok(licash::recovery::evidence_from_bytes(keyset, &e.0)?))
+            .map(|e| {
+                Ok(licash::recovery::evidence_from_bytes(
+                    keyset,
+                    licash::recovery::WIDE_FROM,
+                    &e.0,
+                )?)
+            })
             .collect()
     }
 }

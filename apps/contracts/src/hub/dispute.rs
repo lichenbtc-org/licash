@@ -4319,7 +4319,8 @@ fn pinned_evidence(o: &HubOpening, bytes: &[u8]) -> Result<Vec<Evidence>> {
         return Ok(Vec::new());
     }
     let p = o.base.parts();
-    recovery::evidence_from_bytes(&p.keyset, bytes).map_err(|e| anyhow!("the pinned evidence: {e}"))
+    recovery::evidence_from_bytes(&p.keyset, p.graph.id, bytes)
+        .map_err(|e| anyhow!("the pinned evidence: {e}"))
 }
 
 pub(super) fn tagged(id: &[u8; 32], tag: &[u8]) -> [u8; 32] {

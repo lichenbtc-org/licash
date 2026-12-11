@@ -150,6 +150,13 @@ quotes a new generation only once the apps it serves read it.
   decides): a `*_FROM` gate in `licash::recovery`, set in `Trust` for the
   program, its fixture. Contracts of earlier ids keep their rules by their
   id.
+- **A limit a program reads** (a body's length, outputs of a branch):
+  a `*_FROM` gate, as above, with the limit of the ids before kept as a
+  named constant (`WIDE_FROM`: 64 outputs a branch, 16 before,
+  `LEGACY_MAX_OUTPUTS`). A hub takes more than the old limit only while no
+  contract of an earlier id lives and its quote is of the new
+  (`Hub::max_outputs`, advertised in `Info::max_outputs`, absent meaning
+  16): a spend of more could not be cited against a claim of its notes.
 - **A statement program:** built and kept as `sp1/programs/<id>.elf`, named
   `SIGNET` in `apps/contracts`, the one before moved to `SIGNET_BEFORE`,
   its fixture ([sp1.md](sp1.md#programs-kept)). Every hub installs every

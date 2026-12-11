@@ -689,7 +689,7 @@ fn most_evidence(dir: &str) {
 /// [`export_worst_inputs`] of a claim of `n` settled notes, its inputs
 /// named `<name><suffix>`.
 fn worst_inputs(dir: &str, n: u32, suffix: &str) {
-    use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
+    use licash::spend::{LEGACY_MAX_OUTPUTS, MAX_INPUTS};
     let issuer = IssuerKeys::random();
     let keyset = issuer.keyset().clone();
     let base = {
@@ -742,7 +742,7 @@ fn worst_inputs(dir: &str, n: u32, suffix: &str) {
     let x = exit(&f.base, f.b, &f.e, &f.bytes, 0);
     // 64 notes of 4 to 16 outputs of 16; and one of 4 to one.
     let (most, alone) = (
-        spends(MAX_INPUTS as u32 - 1, MAX_OUTPUTS as u32),
+        spends(MAX_INPUTS as u32 - 1, LEGACY_MAX_OUTPUTS as u32),
         spends(0, 1),
     );
     let bodies = |evidence: &[Evidence]| -> usize {
@@ -2111,7 +2111,7 @@ mod chained {
 /// statement could read it).
 #[test]
 fn the_largest_spend_a_proposal_may_be_is_proven_against_a_claim() {
-    use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
+    use licash::spend::{LEGACY_MAX_OUTPUTS, MAX_INPUTS};
     let issuer = IssuerKeys::random();
     let keyset = issuer.keyset().clone();
     let base = base_on(keyset.clone(), 53, graph());
@@ -2127,7 +2127,7 @@ fn the_largest_spend_a_proposal_may_be_is_proven_against_a_claim() {
     owners.extend((0..extra).map(|i| owner(SPEND, 24, i)));
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     // 64 * 4 = 256 = 128 * 2.
-    let to: Vec<_> = (0..MAX_OUTPUTS as u32)
+    let to: Vec<_> = (0..LEGACY_MAX_OUTPUTS as u32)
         .map(|i| Output::from_derivation(&keyset, &derive(41, &bob, 2, 29, i)).unwrap())
         .collect();
     let proposal = proposal(&keyset, &inputs, to);

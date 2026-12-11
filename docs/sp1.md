@@ -328,9 +328,11 @@ its size costs the graph nothing: the lean format writes only the slots used
 witness, so 64 secrets weigh 512 vB (256 for 32 before) besides the
 transaction's own; the padded legacy formats write all 128 (4 096 bytes).
 
-The "worst" inputs change shape from before value notes: `MAX_OUTPUTS` is 16
-now (it was 128), so the largest spend a proposal may hold is 64 inputs and 16
-outputs (`worst`: 182 533 input bytes). The statement no longer hashes a note
+The "worst" inputs change shape from before value notes: `MAX_OUTPUTS` was 16
+then (128 before), so the largest spend a proposal could hold was 64 inputs and
+16 outputs (`worst`: 182 533 input bytes). It is 64 now, read by graph 20 on
+(`LEGACY_MAX_OUTPUTS`, 16, before: the programs of graph 19 and before are
+frozen with it), and the figures below are of 16 outputs, not run again. The statement no longer hashes a note
 to the curve, which was most of the cost before (SP1 does not accelerate that
 field arithmetic): `hp-exec` of the answered input of funded notes (26.0 M)
 is under the answered one's (40.9 M) by its spends, and the worst inputs

@@ -3246,7 +3246,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         let bytes = super::fold::post(self.wallet, hub, &url, body).await?;
         let evidence = match bytes.is_empty() {
             true => Vec::new(),
-            false => licash::recovery::evidence_from_bytes(&parts.keyset, &bytes)?,
+            false => licash::recovery::evidence_from_bytes(&parts.keyset, parts.graph.id, &bytes)?,
         };
 
         // The headers through her publication's block, from Base's checkpoint.

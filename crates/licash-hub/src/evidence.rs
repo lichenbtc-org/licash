@@ -17,7 +17,7 @@ use licash::{
     crypto::Signature,
     inquiry,
     note::Message,
-    recovery::{evidence_from_bytes, Evidence},
+    recovery::{evidence_from_bytes, Evidence, WIDE_FROM},
     spend::ProposalId,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -189,7 +189,7 @@ impl Hub {
                 continue;
             }
             let read = self.keyset_of(&lock.keyset).and_then(|keyset| {
-                let read = evidence_from_bytes(keyset, &lock.evidence)?;
+                let read = evidence_from_bytes(keyset, WIDE_FROM, &lock.evidence)?;
                 match <[Evidence; 1]>::try_from(read) {
                     Ok([spend @ Evidence::Spend { unlock: None, .. }]) => Ok(spend),
                     _ => Err(Error::Invalid(licash::Error::Protocol(

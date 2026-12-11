@@ -301,7 +301,7 @@ impl FundedAsk {
         let mut r = Reader(bytes);
         let preimage = r.array()?;
         let count = r.count(1)?;
-        if count > licash::spend::MAX_OUTPUTS {
+        if count > licash::spend::LEGACY_MAX_OUTPUTS {
             bail!("proofs for {count} funded notes");
         }
         let outputs = (0..count)

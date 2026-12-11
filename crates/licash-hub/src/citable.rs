@@ -15,6 +15,7 @@ use licash::{
     note::Keyset,
     recovery::{
         by_signature, evidence_from_bytes, evidence_to_bytes, voids_note, MAX_PUBLICATION_BYTES,
+        WIDE_FROM,
     },
     spend::MAX_INPUTS,
 };
@@ -50,7 +51,7 @@ impl Citable {
         if bytes.len() > MAX_EVIDENCE_BYTES {
             return Err(Refusal::TooLarge.into());
         }
-        let [read] = <[_; 1]>::try_from(evidence_from_bytes(keyset, &bytes)?)
+        let [read] = <[_; 1]>::try_from(evidence_from_bytes(keyset, WIDE_FROM, &bytes)?)
             .map_err(|_| Error::Invalid(licash::Error::Protocol("one spend cited".into())))?;
         // As a statement would: every signature, and the unlock of a grant.
         if !voids_note(keyset, &inputs[0], &read)? {

@@ -37,26 +37,41 @@ pub const OUTPUT_BYTES: usize = 33 + 8;
 pub const MAX_INPUTS: usize = value::MAX_INPUTS;
 
 /// The most outputs of one branch of a proposal: a payment, its change and
-/// a few splits. Each output carries a range proof of about 6.2 kB in the
+/// splits. Each output carries a range proof of about 6.2 kB in the
 /// spend's witness, which the hub reads and never publishes; the proposal
 /// itself, with [`MAX_INPUTS`], is the bytes a statement reads of one
-/// ([`crate::recovery::MAX_PUBLICATION_BYTES`]), granted or a lock.
+/// ([`crate::recovery::MAX_PUBLICATION_BYTES`]), granted or a lock. A
+/// contract of a graph before [`crate::recovery::WIDE_FROM`] reads
+/// [`LEGACY_MAX_OUTPUTS`] ([`crate::recovery::max_body_bytes`]).
 pub const MAX_OUTPUTS: usize = value::MAX_OUTPUTS;
+/// The most outputs of a branch that a contract of a graph before
+/// [`crate::recovery::WIDE_FROM`] reads.
+pub const LEGACY_MAX_OUTPUTS: usize = value::LEGACY_MAX_OUTPUTS;
 pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
 
 /// A proposal's commitment bytes before its inputs' count: its tag, keyset
 /// and ephemeral key.
 const BODY_HEAD_BYTES: usize = TAG.len() + 32 + 33;
 
-/// The most bytes a proposal commits to ([`Proposal::commitment_bytes`]): a
-/// lock of [`MAX_INPUTS`] notes with [`MAX_OUTPUTS`] outputs and a fee on
-/// each branch.
-pub const MAX_BODY_BYTES: usize = BODY_HEAD_BYTES
-    + 4
-    + MAX_INPUTS * MESSAGE_BYTES
-    + 2 * (4 + MAX_OUTPUTS * OUTPUT_BYTES + 8)
-    + 1
-    + TIMED_TERMS_BYTES;
+/// The most bytes a proposal of at most `outputs` outputs a branch commits
+/// to ([`Proposal::commitment_bytes`]): a lock of [`MAX_INPUTS`] notes with
+/// a fee on each branch.
+const fn body_bytes(outputs: usize) -> usize {
+    BODY_HEAD_BYTES
+        + 4
+        + MAX_INPUTS * MESSAGE_BYTES
+        + 2 * (4 + outputs * OUTPUT_BYTES + 8)
+        + 1
+        + TIMED_TERMS_BYTES
+}
+
+/// The most bytes a proposal commits to: [`MAX_OUTPUTS`] outputs a branch.
+pub const MAX_BODY_BYTES: usize = body_bytes(MAX_OUTPUTS);
+
+/// The most bytes a proposal of [`LEGACY_MAX_OUTPUTS`] outputs a branch
+/// commits to: what a contract of a graph before
+/// [`crate::recovery::WIDE_FROM`] reads of one.
+pub const LEGACY_MAX_BODY_BYTES: usize = body_bytes(LEGACY_MAX_OUTPUTS);
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -902,10 +917,16 @@ pub fn body_id(body: &[u8]) -> ProposalId {
 /// where it lies: nothing else of the body is decoded, so reading it costs
 /// the same whatever the proposal spends and makes. The body is one a
 /// proposal may have as far as it is read: its tag, its keyset, from one
-/// to [`MAX_INPUTS`] inputs, no more than [`MAX_BODY_BYTES`]. Whether the
-/// rest of it is a proposal is for whoever signed its id to have known.
-pub fn body_input(keyset: &[u8; 32], body: &[u8], index: u32) -> Result<Message, Error> {
-    if body.len() > MAX_BODY_BYTES {
+/// to [`MAX_INPUTS`] inputs, no more than `max_bytes`
+/// ([`crate::recovery::max_body_bytes`] of its contract's graph). Whether
+/// the rest of it is a proposal is for whoever signed its id to have known.
+pub fn body_input(
+    keyset: &[u8; 32],
+    body: &[u8],
+    index: u32,
+    max_bytes: usize,
+) -> Result<Message, Error> {
+    if body.len() > max_bytes {
         return Err(bad("proposal body too long"));
     }
     let head = body
