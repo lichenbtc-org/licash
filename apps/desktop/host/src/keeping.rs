@@ -421,6 +421,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         wallet_dir(dir.path());
         fs::write(dir.path().join("tor/state/a"), "12345").unwrap();
+        fs::write(dir.path().join("exports/old.bundle"), "12345").unwrap();
         let host = Host::new(dir.path(), |_: &State| {}).unwrap();
         let storage = host.storage();
         assert_eq!(storage.tor, 5 + 1);
