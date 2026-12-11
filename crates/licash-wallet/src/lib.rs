@@ -678,6 +678,9 @@ pub struct Wallet<T> {
     /// What tells whether a contract claims a lock paying it before its
     /// preimage is revealed ([`Wallet::guard_reveals`]).
     reveals: Mutex<Option<RevealGuard>>,
+    /// What tells whether a contract of graph 21 or later claims a point
+    /// lock paying the wallet ([`Wallet::guard_point_locks`]).
+    point_guard: Mutex<Option<RevealGuard>>,
     /// The chain's checkpoints as its application sees them
     /// ([`Wallet::see_checkpoints`]).
     checkpoints: Mutex<Option<ChainCheckpoints>>,
@@ -848,6 +851,7 @@ impl<T: Transport> Wallet<T> {
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
             reveals: Mutex::default(),
+            point_guard: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             waiting: Mutex::default(),
@@ -901,6 +905,7 @@ impl<T: Transport> Wallet<T> {
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
             reveals: Mutex::default(),
+            point_guard: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             waiting: Mutex::default(),
@@ -1029,6 +1034,19 @@ impl<T: Transport> Wallet<T> {
         *self.reveals.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     }
 
+    /// Rely on a point lock paying the wallet only as `guard` judges it,
+    /// asked as [`Wallet::guard_reveals`]' guard is, but of contracts of
+    /// graph [`licash::recovery::POINT_LOCKS_FROM`] or later alone, the
+    /// only ones that claim such a lock on Bitcoin: the wallet reveals the
+    /// scalar of a point lock only where it says [`Protection::Claimable`],
+    /// once the lock's checkpoint is found of the chain
+    /// ([`Wallet::see_checkpoints`]) and with [`PROTECTED_MARGIN`] blocks
+    /// left. None set, or where it says otherwise, the lock is not claimed.
+    /// Kept while the wallet is open only: whoever opens it sets it.
+    pub fn guard_point_locks(&self, guard: RevealGuard) {
+        *self.point_guard.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    }
+
     /// Check the checkpoints of locks against `checkpoints`, the chain as
     /// the application sees it, by a source of its own
     /// ([`Wallet::guard_reveals`]). Kept while the wallet is open only.
@@ -1066,6 +1084,11 @@ impl<T: Transport> Wallet<T> {
     /// [`Wallet::guard_reveals`]' guard, if set.
     pub(crate) fn reveal_guard(&self) -> Option<RevealGuard> {
         (self.reveals.lock().unwrap_or_else(|e| e.into_inner())).clone()
+    }
+
+    /// [`Wallet::guard_point_locks`]' guard, if set.
+    pub(crate) fn point_lock_guard(&self) -> Option<RevealGuard> {
+        (self.point_guard.lock().unwrap_or_else(|e| e.into_inner())).clone()
     }
 
     /// [`Wallet::see_checkpoints`]' source, if set.

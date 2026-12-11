@@ -16,15 +16,16 @@ use licash::{
     amount::Msat,
     authorization::Authorization,
     claim::Branch,
+    crypto::Point,
     note::{Keyset, Note},
     release::{covers_pay, Release},
-    spend::{lock_hash, Proposal, ProposalId, TimedLock, TimedTerms},
+    spend::{LockTerms, PointTerms, Proposal, ProposalId, TimedLock, TimedTerms},
     value::Issued as Issuance,
 };
 use licash_api::{
     swaps::{self, ReleaseRequest, Released, FEATURE_RELEASE, RELEASE},
-    Code, Info, Issued, Locked, Refund, RefundReleased, Settle, Settled, FEATURE_REFUND_RELEASED,
-    REFUND_RELEASED,
+    Code, Info, Issued, Locked, Refund, RefundReleased, Settle, Settled, FEATURE_POINT_LOCKS,
+    FEATURE_REFUND_RELEASED, REFUND_RELEASED,
 };
 use rusqlite::{params, OptionalExtension, Row};
 
@@ -33,13 +34,68 @@ use crate::{
     Error, Received, Step, Transport, Wallet,
 };
 
-/// The hash terms of `proposal`'s lock: the wallet serves no other kind yet.
-pub(crate) fn hash_terms(proposal: &Proposal) -> Result<&TimedTerms, Error> {
-    (proposal.lock())
+/// The terms of `proposal`'s lock that a secret pays: a hash lock's or a
+/// point lock's.
+pub(crate) fn secret_terms(proposal: &Proposal) -> Result<&LockTerms, Error> {
+    let terms = (proposal.lock())
         .ok_or_else(|| Error::Invalid("a lock of no terms".into()))?
-        .terms()
-        .hash()
-        .ok_or_else(|| Error::Invalid("a transaction lock is not a hash lock".into()))
+        .terms();
+    match terms {
+        LockTerms::Tx(_) => Err(Error::Invalid(
+            "a transaction lock is not a hash lock".into(),
+        )),
+        terms => Ok(terms),
+    }
+}
+
+/// What a lock of `terms` (of [`secret_terms`]) is paid by, as its `hash`
+/// column keeps it: the hash, or the x coordinate of the point.
+pub(crate) fn digest(terms: &LockTerms) -> [u8; 32] {
+    match terms {
+        LockTerms::Point(terms) => terms.point().x_only(),
+        LockTerms::Hash(terms) => *terms.hash(),
+        LockTerms::Tx(terms) => *terms.txid(),
+    }
+}
+
+/// The point of a lock of `terms`, if it is a point lock.
+pub(crate) fn point_of(terms: &LockTerms) -> Option<[u8; 33]> {
+    terms.point().map(|terms| terms.point().0)
+}
+
+/// The expiry and depth of a lock of `terms` (of [`secret_terms`]).
+pub(crate) fn horizon(terms: &LockTerms) -> (u32, u32) {
+    match terms {
+        LockTerms::Hash(terms) => (terms.expiry(), terms.depth()),
+        LockTerms::Point(terms) => (terms.expiry(), terms.depth()),
+        LockTerms::Tx(terms) => (terms.expiry(), terms.depth()),
+    }
+}
+
+/// The checkpoint's commitment a lock of `terms` (of [`secret_terms`])
+/// names.
+pub(crate) fn checkpoint_of(terms: &LockTerms) -> [u8; 32] {
+    match terms {
+        LockTerms::Hash(terms) => *terms.checkpoint(),
+        LockTerms::Point(terms) => *terms.checkpoint(),
+        LockTerms::Tx(terms) => *terms.checkpoint(),
+    }
+}
+
+/// What a lock is paid by, as its payer names it.
+#[derive(Clone, Copy)]
+pub(crate) enum Condition {
+    /// The preimage of a hash.
+    Hash([u8; 32]),
+    /// The scalar of a point (graph 21 or later), at a hub naming
+    /// [`FEATURE_POINT_LOCKS`].
+    Point(Point),
+}
+
+impl From<[u8; 32]> for Condition {
+    fn from(hash: [u8; 32]) -> Self {
+        Self::Hash(hash)
+    }
 }
 
 /// Blocks before its expiry after which the wallet no longer claims a
@@ -84,8 +140,12 @@ pub struct Lock {
     pub id: String,
     pub hub: String,
     pub payee: Address,
-    /// Of a transaction lock ([`Lock::tx`]), the transaction's id.
+    /// Of a transaction lock ([`Lock::tx`]), the transaction's id; of a
+    /// point lock ([`Lock::point`]), its point's x coordinate.
     pub hash: [u8; 32],
+    /// Of a point lock ([`Wallet::lock_point`]), the compressed point whose
+    /// scalar pays it: none of a hash lock.
+    pub point: Option<[u8; 33]>,
     /// Whether it waits for a transaction ([`Wallet::lock_tx`]), not for
     /// the preimage of `hash`; its [`LockState::Paid`] names the
     /// transaction's id.
@@ -141,13 +201,18 @@ pub struct Incoming {
     pub hub: String,
     /// What its pay branch pays this wallet.
     pub amount: Msat,
+    /// Of a point lock ([`Incoming::point`]), its point's x coordinate.
     pub hash: [u8; 32],
+    /// Of a point lock, the compressed point whose scalar pays it, which
+    /// [`Wallet::claim`] takes as its secret: none of a hash lock.
+    pub point: Option<[u8; 33]>,
     pub expiry: u32,
     /// The height its hub scanned to.
     pub height: u32,
     /// The branch its hub issued, if any.
     pub settled: Option<Settled>,
-    /// Known once it was paid or activated on Bitcoin.
+    /// Known once it was paid or activated on Bitcoin; of a point lock,
+    /// its point's scalar.
     pub preimage: Option<[u8; 32]>,
 }
 
@@ -178,6 +243,7 @@ pub(crate) struct PreparedLock {
     hub: i64,
     payee: Vec<u8>,
     hash: [u8; 32],
+    point: Option<[u8; 33]>,
     expiry: u32,
     amount: Msat,
     pub(crate) fee: Msat,
@@ -215,8 +281,8 @@ impl PreparedLock {
         }
         tx.execute(
             "INSERT INTO locks
-                (id, hub, payee, hash, expiry_height, amount, fee, request, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (id, hub, payee, hash, expiry_height, amount, fee, request, created_at, point)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 self.id.as_bytes(),
                 self.hub,
@@ -226,7 +292,8 @@ impl PreparedLock {
                 sql(self.amount)?,
                 sql(self.fee)?,
                 self.request,
-                now()
+                now(),
+                self.point
             ],
         )?;
         if let Some(via) = &self.via {
@@ -255,6 +322,36 @@ impl<T: Transport> Wallet<T> {
         hash: [u8; 32],
         expiry: Option<u32>,
     ) -> Result<Lock, Error> {
+        self.lock_on(url, payee, amount, Condition::Hash(hash), expiry)
+            .await
+    }
+
+    /// [`Wallet::lock`] paid by the scalar of `point` instead of the
+    /// preimage of a hash: refused unless the hub names
+    /// [`FEATURE_POINT_LOCKS`], as its contracts all read such a lock. Paid
+    /// by [`Wallet::claim`] of the payee with the scalar, refunded once
+    /// expired at depth, or at once on its payee's release
+    /// ([`Wallet::refund_released`]), as a hash lock is.
+    pub async fn lock_point(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        point: &Point,
+        expiry: Option<u32>,
+    ) -> Result<Lock, Error> {
+        self.lock_on(url, payee, amount, Condition::Point(*point), expiry)
+            .await
+    }
+
+    async fn lock_on(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        condition: Condition,
+        expiry: Option<u32>,
+    ) -> Result<Lock, Error> {
         let url = hub_url(url)?;
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
@@ -264,7 +361,7 @@ impl<T: Transport> Wallet<T> {
             (&url, hub, &info),
             payee,
             amount,
-            hash,
+            condition,
             expiry,
             Pays::Nothing,
         )
@@ -279,12 +376,20 @@ impl<T: Transport> Wallet<T> {
         (url, hub, info): (&str, i64, &Info),
         payee: &Address,
         amount: Msat,
-        hash: [u8; 32],
+        condition: impl Into<Condition>,
         expiry: Option<u32>,
         pays: Pays<'_>,
     ) -> Result<Lock, Error> {
         let prepared = self
-            .prepare_lock((url, hub, info), payee, amount, hash, expiry, pays, None)
+            .prepare_lock(
+                (url, hub, info),
+                payee,
+                amount,
+                condition,
+                expiry,
+                pays,
+                None,
+            )
             .await?;
         self.store.write(|tx| prepared.record(tx))?;
         self.send_lock(url, &prepared).await
@@ -314,13 +419,21 @@ impl<T: Transport> Wallet<T> {
         (url, hub, info): (&str, i64, &Info),
         payee: &Address,
         amount: Msat,
-        hash: [u8; 32],
+        condition: impl Into<Condition>,
         expiry: Option<u32>,
         pays: Pays<'_>,
         most: Option<Msat>,
     ) -> Result<PreparedLock, Error> {
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
+        }
+        let condition = condition.into();
+        if matches!(condition, Condition::Point(_))
+            && !info.features.iter().any(|f| f == FEATURE_POINT_LOCKS)
+        {
+            return Err(Error::Invalid(format!(
+                "hub {url} takes no point locks ({FEATURE_POINT_LOCKS})"
+            )));
         }
         let fees = self.agreed_fees(hub, url, info)?;
         let locks = info.locks.as_ref().ok_or_else(|| {
@@ -393,13 +506,25 @@ impl<T: Transport> Wallet<T> {
         if !selection.change().is_zero() {
             pay.push((me, selection.change()));
         }
-        let terms = TimedTerms::new(
-            checkpoint.profile(),
-            checkpoint.commitment(),
-            expiry,
-            depth,
-            hash,
-        )?;
+        let terms: LockTerms = match condition {
+            Condition::Hash(hash) => TimedTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                hash,
+            )?
+            .into(),
+            Condition::Point(point) => PointTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                point,
+            )?
+            .into(),
+        };
+        let (hash, point) = (digest(&terms), point_of(&terms));
         let refund = outputs(&keyset, &ephemeral, Branch::Refund, &[(me, returned)])?;
         let pay = outputs(&keyset, &ephemeral, Branch::Pay, &pay)?;
         let timed = TimedLock::new(terms, refund.outputs, refund_fee)?;
@@ -422,6 +547,7 @@ impl<T: Transport> Wallet<T> {
             hub,
             payee: payee.to_bytes().to_vec(),
             hash,
+            point,
             expiry,
             amount,
             fee,
@@ -580,7 +706,7 @@ impl<T: Transport> Wallet<T> {
         if let Some((provider, invoice)) = via {
             self.ask_provider(&url, &provider, id, &invoice).await?;
         }
-        let terms = hash_terms(signed.proposal())?.clone();
+        let horizon = horizon(secret_terms(signed.proposal())?);
         let state: licash_api::LockState = self.get(&url, &licash_api::lock_state(id)).await?;
         let view = state.decode(lookup).map_err(|p| unavailable(&url, p))?;
         if view.proposal.id() != *id {
@@ -597,7 +723,7 @@ impl<T: Transport> Wallet<T> {
                     Err(Error::Refused { problem, .. })
                         if settled.is_none() && problem.code == Code::LockExpired =>
                     {
-                        self.refund_deep(&url, id, &terms, height).await?
+                        self.refund_deep(&url, id, horizon, height).await?
                     }
                     Err(Error::Refused { problem, .. }) => return Err(unavailable(&url, problem)),
                     Err(e) => return Err(e),
@@ -606,7 +732,7 @@ impl<T: Transport> Wallet<T> {
             (Some(Settled::Pay), None) => {
                 return Err(unavailable(&url, "a lock paid without its preimage"));
             }
-            (None, None) => match self.refund_deep(&url, id, &terms, height).await? {
+            (None, None) => match self.refund_deep(&url, id, horizon, height).await? {
                 Some(settlement) => Some(settlement),
                 None => {
                     self.release_failed_route(id).await;
@@ -657,13 +783,13 @@ impl<T: Transport> Wallet<T> {
         Ok(())
     }
 
-    /// The refund of lock `id`, of `terms`, once its hub scanned past its
+    /// The refund of lock `id`, of the expiry and depth given, once its hub scanned past its
     /// expiry at depth: at `height`, if just learned, else as it says now.
     async fn refund_deep(
         &self,
         url: &str,
         id: &ProposalId,
-        terms: &TimedTerms,
+        (expiry, depth): (u32, u32),
         height: Option<u32>,
     ) -> Result<Option<Settlement>, Error> {
         let height = match height {
@@ -675,7 +801,7 @@ impl<T: Transport> Wallet<T> {
                 .locks
                 .map_or(0, |l| l.height),
         };
-        if height >= terms.expiry().saturating_add(terms.depth()) {
+        if height >= expiry.saturating_add(depth) {
             self.refund_lock(url, id).await
         } else {
             Ok(None)
@@ -772,13 +898,14 @@ impl<T: Transport> Wallet<T> {
         if amount.is_zero() {
             return Err(Error::PaysNothing);
         }
-        let terms = hash_terms(proposal)?;
+        let terms = secret_terms(proposal)?;
         Ok(Incoming {
             id: hex::encode(id.as_bytes()),
             hub: url,
             amount,
-            hash: *terms.hash(),
-            expiry: terms.expiry(),
+            hash: digest(terms),
+            point: point_of(terms),
+            expiry: horizon(terms).0,
             height: info.locks.map_or(0, |l| l.height),
             settled: view.settled,
             preimage: view.preimage,
@@ -1044,9 +1171,12 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Take the notes the lock `id` at the hub at `url` pays this wallet,
-    /// revealing `preimage`, the preimage of its hash. Refused without
-    /// revealing it within [`CLAIM_MARGIN`] blocks of the lock's expiry, as
-    /// the hub could then refund the lock and keep what the preimage buys.
+    /// revealing `preimage`, the preimage of its hash, or the scalar of its
+    /// point if it is a point lock. Refused without revealing it within
+    /// [`CLAIM_MARGIN`] blocks of the lock's expiry, as the hub could then
+    /// refund the lock and keep what the secret buys; a point lock's
+    /// scalar, besides, unless a contract of graph 21 or later claims the
+    /// lock ([`Wallet::guard_point_locks`]).
     pub async fn claim(&self, url: &str, id: &str, preimage: &[u8; 32]) -> Result<Received, Error> {
         self.claim_with(url, id, preimage, Reveal::Margin, None, 0, None)
             .await
@@ -1149,10 +1279,14 @@ impl<T: Transport> Wallet<T> {
         let (hub, info, keyset, view) = self.lock_view(&url, &id).await?;
         let keyset = &keyset;
         let proposal = &view.proposal;
-        let terms = hash_terms(proposal)?;
-        if lock_hash(preimage) != *terms.hash() {
-            return Err(Error::Invalid("not the preimage of the lock's hash".into()));
+        let terms = secret_terms(proposal)?;
+        if !terms.pays(preimage) {
+            return Err(Error::Invalid(match terms {
+                LockTerms::Point(_) => "not the scalar of the lock's point".into(),
+                _ => "not the preimage of the lock's hash".into(),
+            }));
         }
+        let (expiry, depth) = horizon(terms);
         let ours = self.received(keyset, proposal, owner)?;
         if !ours.iter().any(|r| r.branch == Branch::Pay) {
             return Err(Error::PaysNothing);
@@ -1192,9 +1326,13 @@ impl<T: Transport> Wallet<T> {
                 // or as another hub says it is, is not believed.
                 let own = self.tip()?;
                 let height = hub.max(own.unwrap_or(0)).max(seen);
+                // A point lock is relied on only as a contract protects it:
+                // always as a protected lock is.
+                let point = terms.point().is_some();
+                let guarded = reveal == Reveal::Protected || point;
                 // Protected by what the wallet does on Bitcoin in the
                 // blocks left, which only a height of its own counts.
-                if reveal == Reveal::Protected && own.is_none() {
+                if guarded && own.is_none() {
                     return Err(Error::Chain(
                         "the chain's height is not known to the wallet itself, to reveal \
                          a protected lock's preimage against: tell it, or scan"
@@ -1202,19 +1340,32 @@ impl<T: Transport> Wallet<T> {
                     ));
                 }
                 let too_late = |margin: u32| {
-                    (height.saturating_add(margin) >= terms.expiry()).then(|| {
+                    (height.saturating_add(margin) >= expiry).then(|| {
                         Error::Invalid(format!(
-                            "too late to claim: the lock expires at {}, the chain is at {height}",
-                            terms.expiry()
+                            "too late to claim: the lock expires at {expiry}, the chain is at {height}"
                         ))
                     })
                 };
                 if let Some(late) = too_late(CLAIM_MARGIN) {
                     return Err(late);
                 }
-                if reveal == Reveal::Protected {
+                if guarded {
                     let anchor = anchor.as_ref().expect("checked above");
-                    if self.protects(&url, keyset, anchor, terms, height).await? {
+                    let guard = match point {
+                        true => self.point_lock_guard(),
+                        false => self.reveal_guard(),
+                    };
+                    let protected = self
+                        .protects(&url, keyset, anchor, (expiry, depth), height, guard)
+                        .await?;
+                    if point && !protected {
+                        return Err(Error::Invalid(format!(
+                            "no contract of graph {} or later at hub {url} is known to \
+                             claim a point lock: its scalar is not revealed",
+                            licash::recovery::POINT_LOCKS_FROM
+                        )));
+                    }
+                    if protected {
                         if let Some(late) = too_late(PROTECTED_MARGIN.saturating_sub(1)) {
                             return Err(late);
                         }
@@ -1236,8 +1387,9 @@ impl<T: Transport> Wallet<T> {
         self.keep(keyset, url, proposal, &ours, None, owner, public)
     }
 
-    /// Whether a contract of the wallet's claims the lock of `terms` at the
-    /// hub at `url`, anchored at `anchor`, at `tip`, should its hub keep
+    /// Whether a contract of the wallet's (of `guard`) claims the lock of
+    /// the expiry and depth given at the hub at `url`, anchored at `anchor`,
+    /// at `tip`, should its hub keep
     /// its notes once its preimage is revealed ([`Wallet::guard_reveals`]):
     /// false where none protects notes there, the hub trusted with them.
     /// Refused, retried later, where contracts protect notes there and
@@ -1248,10 +1400,11 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         keyset: &Keyset,
         anchor: &licash::chain::Checkpoint,
-        terms: &TimedTerms,
+        (expiry, depth): (u32, u32),
         tip: u32,
+        guard: Option<crate::RevealGuard>,
     ) -> Result<bool, Error> {
-        let Some(guard) = self.reveal_guard() else {
+        let Some(guard) = guard else {
             return Ok(false);
         };
         let urls = self.hub_urls(url)?;
@@ -1259,8 +1412,8 @@ impl<T: Transport> Wallet<T> {
             urls: &urls,
             keyset: *keyset.id(),
             anchor,
-            expiry: terms.expiry(),
-            depth: terms.depth(),
+            expiry,
+            depth,
             tip,
             tx: None,
         };
@@ -1330,7 +1483,7 @@ impl<T: Transport> Wallet<T> {
         owner: Option<u32>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
-        let terms = hash_terms(proposal)?;
+        let (expiry, depth) = horizon(secret_terms(proposal)?);
         let signatures: Vec<u8> = signatures.iter().flat_map(|s| s.0).collect();
         self.store.write(|t| {
             let released = t
@@ -1358,8 +1511,8 @@ impl<T: Transport> Wallet<T> {
                     view.certificate.to_bytes(),
                     signatures,
                     preimage,
-                    terms.expiry(),
-                    terms.depth(),
+                    expiry,
+                    depth,
                     anchor.map(|a| a.to_bytes()),
                     crate::now(),
                 ],
@@ -1411,7 +1564,7 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     l.created_at, l.invoice, l.failure, v.provider, v.invoice,
     (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
     (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id),
-    l.tx_bytes IS NOT NULL
+    l.tx_bytes IS NOT NULL, l.point
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
@@ -1467,6 +1620,7 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         hub: r.get(1)?,
         payee,
         hash: r.get(3)?,
+        point: r.get(20)?,
         tx: r.get(19)?,
         amount: crate::store::msat(amount),
         fee: crate::store::msat(fee),

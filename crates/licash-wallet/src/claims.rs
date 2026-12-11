@@ -137,13 +137,19 @@ impl Refund {
             return Ok(None);
         }
         let proposal = self.signed.proposal();
-        let terms = crate::locks::hash_terms(proposal)?;
-        let owed = (terms.expiry())
-            .checked_add(terms.depth())
+        let terms = crate::locks::secret_terms(proposal)?;
+        let (expiry, depth) = crate::locks::horizon(terms);
+        let owed = expiry
+            .checked_add(depth)
             .ok_or_else(|| Error::Invalid("a lock's expiry at depth overflows".into()))?;
         let source = match self.certificate {
             Some(certificate) => Source::Admitted(certificate),
             None => {
+                // A point lock its hub never certified has no source of
+                // its own inputs to name: its refund is the hub's to give.
+                let Some(terms) = terms.hash() else {
+                    return Ok(None);
+                };
                 self.signed.verify(keyset)?;
                 let mut inputs = proposal.inputs().to_vec();
                 inputs.sort_unstable();
@@ -266,7 +272,11 @@ pub struct OwedLock {
     /// Its hub's URL.
     pub hub: String,
     pub keyset: [u8; 32],
+    /// Of a point lock, its point's x coordinate.
     pub hash: [u8; 32],
+    /// Of a point lock, the compressed point whose scalar `preimage` is.
+    pub point: Option<[u8; 33]>,
+    /// What revealed it: of a point lock, the scalar.
     pub preimage: [u8; 32],
     pub expiry: u32,
     pub depth: u32,
@@ -766,16 +776,17 @@ impl<T: Transport> Wallet<T> {
                     claimed,
                 ) = row?;
                 let proposal = Proposal::from_commitment_bytes(&proposal)?;
-                let terms = crate::locks::hash_terms(&proposal)?;
+                let terms = crate::locks::secret_terms(&proposal)?;
                 owed.push(OwedLock {
                     id: ProposalId::from_bytes(id),
                     hub,
                     keyset,
-                    hash: *terms.hash(),
+                    hash: crate::locks::digest(terms),
+                    point: crate::locks::point_of(terms),
                     preimage,
                     expiry,
                     depth,
-                    checkpoint: *terms.checkpoint(),
+                    checkpoint: crate::locks::checkpoint_of(terms),
                     anchor: anchor.map(|a| Checkpoint::from_bytes(&a)).transpose()?,
                     activated_at,
                     claimed,

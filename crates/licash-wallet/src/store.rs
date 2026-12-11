@@ -29,9 +29,11 @@ pub(crate) use licash_store::now;
 /// the early releases the wallet gave of locks that pay it: a table, empty
 /// for every lock before. 10 adds the locks of a transaction's terms, both
 /// roles: a column of `locks` (null for every lock before, which names a
-/// hash) and two tables, empty for every wallet before.
+/// hash) and two tables, empty for every wallet before. 11 adds the point
+/// of a point lock the wallet made: a column of `locks`, null for every
+/// lock before, which names a hash.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 10;
+pub(crate) const VERSION: i64 = 11;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -110,6 +112,17 @@ CREATE TABLE owed_tx_locks (
     };
 }
 
+/// The point a lock the wallet made is paid by the scalar of
+/// (`crate::locks`): none of a hash lock, which every lock before this
+/// column is. Of such a lock, `hash` is the point's x coordinate.
+macro_rules! point_locks_ddl {
+    () => {
+        "
+ALTER TABLE locks ADD COLUMN point BLOB CHECK (point IS NULL OR length(point) = 33);
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[
@@ -120,6 +133,10 @@ const STEPS: &[licash_store::Step] = &[
     licash_store::Step {
         from: 9,
         run: licash_store::Run::Sql(tx_locks_ddl!()),
+    },
+    licash_store::Step {
+        from: 10,
+        run: licash_store::Run::Sql(point_locks_ddl!()),
     },
 ];
 
@@ -539,7 +556,8 @@ CREATE TABLE cold_coins (
 ) STRICT;
 ",
     lock_releases_ddl!(),
-    tx_locks_ddl!()
+    tx_locks_ddl!(),
+    point_locks_ddl!()
 );
 
 /// What a wallet file holds of its owner.

@@ -254,6 +254,16 @@ impl Net {
         hub.read_with(Arc::new(|| licash_hub::Reads::wide(100_000)));
     }
 
+    /// [`Net::open_gate`], and every contract of the hub at `url` reads
+    /// point locks too: the hub takes them and names `point-locks`.
+    #[allow(dead_code)]
+    pub fn open_point_locks(&self, url: &str) {
+        let hub = self.hub(url);
+        hub.read_with(Arc::new(|| {
+            licash_hub::Reads::wide(100_000).with_point_locks()
+        }));
+    }
+
     /// The chain of the hub at `url`, as a wallet reads it.
     #[allow(dead_code)]
     pub fn view(&self, url: &str) -> View {
@@ -578,14 +588,14 @@ fn lock_state(hub: &Hub, id: &str, lies: &[LockLie]) -> Result<Vec<u8>, Problem>
     }
     let mut state = LockState::new(&lock.proposal, &lock.certificate, settled, lock.preimage)
         .with_signatures(&signatures);
-    let named = *lock
-        .proposal
-        .lock()
-        .unwrap()
-        .terms()
-        .hash()
-        .unwrap()
-        .checkpoint();
+    let terms = lock.proposal.lock().unwrap().terms();
+    let named = match terms {
+        licash::spend::LockTerms::Point(terms) => {
+            state = state.of_point();
+            *terms.checkpoint()
+        }
+        terms => *terms.hash().unwrap().checkpoint(),
+    };
     if let Some(checkpoint) = hub.checkpoint_named(&named).map_err(problem)? {
         state = state.with_checkpoint(&checkpoint);
     }
