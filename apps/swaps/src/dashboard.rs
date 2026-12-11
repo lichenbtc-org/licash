@@ -20,7 +20,7 @@ use rusqlite::Connection;
 /// The versions of the components read: the wallet's and the provider's,
 /// those of value notes. Those before are of notes in denominations: read
 /// by the release that wrote them, not misread here.
-const WALLET_VERSION: i64 = 8;
+const WALLET_VERSION: i64 = 10;
 const PROVIDER_VERSION: i64 = 3;
 
 /// Why a swap ended without paying, beside a reason recorded.
