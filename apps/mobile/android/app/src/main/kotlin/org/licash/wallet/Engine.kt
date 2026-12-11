@@ -103,6 +103,7 @@ import org.licash.core.Stats
 import org.licash.core.TopUpRules
 import org.licash.core.TorClient
 import org.licash.core.TorStatus
+import org.licash.core.UpgradeSummary
 import org.licash.core.Wallet
 import org.licash.core.backupFileMost
 import org.licash.core.backupFolderName
@@ -110,8 +111,10 @@ import org.licash.core.chainName
 import org.licash.core.defaultRelays
 import org.licash.core.explorer
 import org.licash.core.findBackup
+import org.licash.core.giveUpNotes
 import org.licash.core.setLogger
 import org.licash.core.stateBundleMost
+import org.licash.core.upgradeSummary
 import org.licash.core.walletExists
 import org.licash.wallet.ui.fitting
 import org.licash.wallet.ui.shownName
@@ -143,6 +146,8 @@ data class Ui(
     val problem: String? = null,
     /** Why the wallet on this device could not be opened, if it could not: none made over it. */
     val unopened: String? = null,
+    /** What keeping the coins of an unopened wallet from before value notes would give up, if it is one. */
+    val upgrade: UpgradeSummary? = null,
     /** Whether each hub answered when last asked, by URL: none before it is asked. In memory only. */
     val hubsReached: Map<String, Boolean> = emptyMap(),
     /** How fast each hub reached answers, in milliseconds, by URL: its fastest answer of the last minutes. */
@@ -519,10 +524,16 @@ class Engine(context: Context) {
                         if (prefs.torChosen) ", as chosen" else ", by default",
                 )
                 runCatching { configured(Wallet.open(walletDir, tor())) }
-                    .onSuccess { wallet = it }
+                    .onSuccess { opened ->
+                        wallet = opened
+                        state.update { it.copy(unopened = null, upgrade = null) }
+                    }
                     .onFailure { e ->
                         AppLog.warn("opening the wallet", e)
-                        state.update { it.copy(problem = explain(e), unopened = explain(e)) }
+                        val offer = runCatching { upgradeSummary(walletDir) }
+                            .onFailure { AppLog.warn("reading what an upgrade would give up", it) }
+                            .getOrNull()
+                        state.update { it.copy(problem = explain(e), unopened = explain(e), upgrade = offer) }
                     }
             }
         }
@@ -530,6 +541,19 @@ class Engine(context: Context) {
         state.update { it.copy(loaded = true) }
         lightLock.withLock { startLight() }
         started.value = true
+    }
+
+    /**
+     * Give up the notes of the wallet that could not be opened for being
+     * from before value notes, keeping its coins on Bitcoin, and open it:
+     * only as its owner asks, with what is given up shown first.
+     */
+    suspend fun keepCoins(): Result<Unit> = withContext(NonCancellable) {
+        io {
+            mutex.withLock { giveUpNotes(walletDir) }
+            AppLog.info("gave up the notes of the wallet, its coins kept")
+            load()
+        }
     }
 
     /**

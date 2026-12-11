@@ -45,7 +45,8 @@ import org.licash.wallet.explain
 fun Onboarding(engine: Engine, ui: Ui) {
     val unopened = ui.unopened
     if (unopened != null) {
-        Unopened(unopened)
+        val upgrade = ui.upgrade
+        if (upgrade != null) UpgradeOffer(engine, upgrade) else Unopened(unopened)
         return
     }
     val scope = rememberCoroutineScope()
