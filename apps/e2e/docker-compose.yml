@@ -120,8 +120,6 @@ services:
         --contracts-lend 2097152 --contracts-lend-total 100000000
         --announce-url http://127.0.0.1:${LICASH_E2E_HUB1:-38338} --announce-name hub1
         --name hub1 --notify gotify://gotify/$$(cat /notify/token)
-        --deposit-sweep-address bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080
-        --deposit-depth 1 --deposit-window 6 --deposit-downtime 2 --deposit-sweep-blocks 6
     ports:
       - "127.0.0.1:${LICASH_E2E_HUB1:-38338}:8338"
     volumes:
@@ -137,8 +135,7 @@ services:
 
   # It opens contracts as hub1 does, its reserve in F funded by a Core
   # wallet of its own, which the harness makes, lending none of a cap: the
-  # swap provider stocks here with a contract it funds. It takes deposits
-  # only to return contracts' reserves, as hubs do.
+  # swap provider stocks here with a contract it funds.
   hub2:
     <<: *hub
     command:
@@ -149,8 +146,6 @@ services:
         --contracts-lend 0
         --announce-url http://127.0.0.1:${LICASH_E2E_HUB2:-38339} --announce-name hub2
         --name hub2 --notify gotify://gotify/$$(cat /notify/token)
-        --deposit-sweep-address bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080
-        --deposit-depth 1 --deposit-window 6 --deposit-downtime 2 --deposit-sweep-blocks 6
     ports:
       - "127.0.0.1:${LICASH_E2E_HUB2:-38339}:8338"
     volumes:

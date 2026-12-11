@@ -24,8 +24,8 @@ default it is 0.1 sat and 0.1 sat a note, to the millisatoshi.
 `--refund-fee-base` in a lock's pay and refund branches, `--output-fee-msat`
 the fee on a note, in thousandths of a sat, for all three. A base is in
 sat, of up to three decimals (`--spend-fee-base 0.25`); 0 on each keeps the
-hub free (`run` logs what it charges as it starts). The fees of deposits
-and of the swap providers keep their base and parts per million.
+hub free (`run` logs what it charges as it starts). The fees of the swap
+providers keep their base and parts per million.
 
 A branch makes at most 64 notes, and it is the fee on each that prices them,
 flat: each costs its own range proof, so work grows with their number alone.
@@ -70,8 +70,8 @@ activations it scanned before when it admits its first point lock.
 
 A note is of any amount from a millisatoshi, as one note; its amount is
 known to its owner and hidden from the hub, except where it is issued in
-public (a deposit, a swap provider's lock, a mint). Only on Bitcoin are
-amounts whole sats: a contract's cap and price, deposits, payouts, and a
+public (a swap provider's lock, a mint). Only on Bitcoin are
+amounts whole sats: a contract's cap and price, payouts, and a
 claim, which pays the notes it names to the sat below. A wallet pays the
 notes the hub knows the amount of to itself (`refresh`) to hide them.
 
@@ -126,14 +126,13 @@ commit (`waited_us`, `ran_us`, `committed_us`, `settled_us`), and the
 writes of the batch it committed, if it did (`batch`).
 
 `dashboard` draws the hub's dashboard in the terminal: payments by kind
-(transfers, locks, deposits, and Lightning out and in recorded by earlier
-releases), their failures by
+(transfers and locks), their failures by
 reason and those under way, the fees earned, the notes outstanding and the
 collateral of the contracts that protect them, the value issued in public,
 the fees counted and paid out, and the excess if any,
 health checks, among them whether the hub at `--url` answers `/health`,
 and below the overview its recent events, newest first: each transfer,
-lock, payment, invoice, deposit and contract as it moved, and the hub's
+lock, payment and contract as it moved, and the hub's
 alerts. It reads the files in `<data>` only, beside the running hub or
 without it, and never writes or migrates them. History comes from the
 records themselves, over a range of 24 hours to all of it (30 days at
@@ -159,12 +158,12 @@ The hub takes the chain `--chain` serves as the best chain, and checks only
 that each block extends the last one it scanned (a reorganization is
 rewound). It does not check that the source is up to date: a node that is
 stalled, or on a minority chain, shows the hub a stale tip, and the hub
-times its locks, refunds and deposits by it. Keeping the node synced to
+times its locks and refunds by it. Keeping the node synced to
 the network, and well connected, is the operator's job: name a node you
 run, and watch its tip against others.
 
 `<data>/seed` makes every key of the hub: those its notes are issued
-under, its own address, its Nostr key and its deposits' keys. Keep a copy
+under, its own address and its Nostr key. Keep a copy
 offline. Whoever else reads it makes notes the hub takes for its own, and
 spends them at the hub, or at swap providers that pay them out, and claims
 its contracts' collateral. It is not all there is to guard. Worth funds to
@@ -181,7 +180,7 @@ an encrypted disk, and keep on this host only what the hub needs there:
 - A Core login that does only what the hub does (below).
 
 Back up `<data>` continuously, to another host. `hub.sqlite` holds the
-ledger, the deposits, the Lightning receipts of earlier releases, the inbox, the openings of
+ledger, the inbox, the openings of
 contracts and the responses pinned, in one SQLite database, so that one
 consistent copy of it (`sqlite3 hub.sqlite ".backup FILE"` or
 `VACUUM INTO 'FILE'` while the hub runs, or its files copied with the hub
@@ -273,9 +272,7 @@ Restoring on another host, while contracts may be in dispute:
    witness flags of `run`, then start the hub with `--respond-only`. It
    plays the disputes that began while it was down, however long ago, as
    far as their windows allow, and serves nothing but `/health`. Read its
-   alerts: missing instances, its header chain, its prover, and what its
-   deposits (and an earlier release's Lightning receipts and swaps) are
-   owed, which no one collects while it responds only. Go on to step 5 before the earliest of their
+   alerts: missing instances, its header chain and its prover. Go on to step 5 before the earliest of their
    locks expires.
 5. Only once the copy is known to be the newest (an older ledger takes
    spent notes again) and no other copy serves wallets, stop it, promote
@@ -342,42 +339,16 @@ owners' signatures: `Spent` if one is spent by another proposal. A grant of
 it left unreleased is deleted after a day. Only a held offer, verified
 first, is refused `Spent` at its offer.
 
-Notes the hub locks for a deposit are backed by its payment, recorded in
-`hub.sqlite`; so were those an earlier release locked for a Lightning
-receipt, in `hub.sqlite` too, or for a swap into it, in its provider's
-`swaps/wallet.sqlite`. The hub refuses to start while it may yet pay such
-a lock that none of these records, as when the provider's file was
-restored older than `hub.sqlite`, and names the locks: restore
-`swaps/wallet.sqlite` as recent as `hub.sqlite`. `--allow-unbacked-locks`
-runs it anyway, alerting the operator: it would pay those notes unbacked.
-
-It also refuses to run with `--deposit-sweep-address` disabled while
-deposits still have obligations to collect, including deposits settled
-but not swept and locks left between writes by an interruption
-(`--deposit-sweep-address is off but N obligations in FILE still need
-it`): enable it to follow them. This release runs no Lightning gateway and
-provides no swaps, so it refuses to start while an earlier release's
-gateway or swaps still have obligations (`... this release runs none: run
-the release before it, with --lnd, until they are done`, and `N swaps
-into the hub are under way in FILE, and hubs of this release provide no
-swaps: run the release before it, with --swaps, until they are done`):
-finish them under the release before it (`sha-4dc35057` is the last with
-the Lightning gateway), then upgrade. Idle files are inspected read-only,
-never created or upgraded; open unpaid requests only warn. No records are
-discarded or migrated. Notes an earlier release's swaps left in
-`swaps/wallet.sqlite` are taken on by running a swap provider
-(`licash-swaps`, see [swaps](swaps.md)) on that file. The `--lnd`,
-`--ln-*` and `--swaps*` flags are gone: remove them from the hub's command.
-
-Lightning, and moving coins on Bitcoin into notes, are the swap providers'
-([swaps](swaps.md)): they pay and make invoices, and take deposits on
-Bitcoin, for locks of their own notes at the hub. The hub charges for
-payments and locks, and for its contracts.
+The hub reads no file but its own: it keeps no record of a provider's
+swaps, and runs beside a swap provider (`licash-swaps`, see
+[swaps](swaps.md)) on its own data, which it never opens. The `--lnd`,
+`--ln-*`, `--swaps*` and `--deposit-*` flags and `--allow-unbacked-locks` are
+gone: remove them from the hub's command.
 
 The hub watches for value made with its seed outside its ledger. It cannot
 tell a note from its own, nor read its amount, but it counts what it knows
-in public: the value it issued (its own locks paid: deposits, swaps,
-mints), the fees it counted, what its locks paying it alone moved to a
+in public: the value it issued (its own locks paid: mints and contracts'
+funded notes), the fees it counted, what its locks paying it alone moved to a
 payment outside the ledger, and what it paid out on Bitcoin, which the
 hub's claims and cooperative closes tell it (`Hub::record_payout`). Spends
 move value between hidden amounts and keep it, so once more left the ledger
@@ -435,94 +406,13 @@ A payment kept may carry a note its payer sealed for its payee: always
 of it; the hub names the `note` feature in `/v1/info` and refuses a note
 of any other size. Payers ask a hub not naming it to keep none.
 
-With `--deposit-sweep-address ADDRESS` (and `--chain`), the hub takes
-deposits on Bitcoin: a payment to a deposit's address, once confirmed,
-locks the hub's own notes to its payer. It takes new ones only to return the
-reserve of a contract of graph 17 or before on its default close (below): notes enter a hub through
-its contracts, and coins become notes through swap providers taking
-deposits ([swaps](swaps.md)). A plain deposit, which returns no reserve,
-asked of an earlier release is still answered and followed to the end, but a
-new one is refused (`forward`), even at a hub opening no contracts. The
-preimage a deposit's payer claims its notes with lets the hub claim the
-coins to the sweep address. Its info names the `cosign` feature: a wallet
-that received its notes asks for the hub's claim of the coin by its taproot
-key path (`POST /v1/deposit/{refund}/cosign`, MuSig2 of the hub's claim key
-and the wallet's refund key), signs it and hands it back
-(`POST /v1/deposit/{refund}/sweep`), and the hub broadcasts it: one
-signature on Bitcoin, none of the deposit's script, hash or preimage. The
-hub settles the deposit from its lock as it signs, and keeps the claim only
-signed over the one it offered, paying the sweep address, and taking the
-place of any claim made before. It waits 30 seconds after a deposit settles
-before claiming it by the script, none once its timeout is within
-`--deposit-sweep-blocks`; a claim by the script out first is left to
-confirm, and one made again at a higher rate is by the script. A hub
-downgraded to a release before alerts a key-path claim of its own as the
-coins lost, though they reached the sweep address. Unclaimed
-deposits return to their payer after a timeout. `--deposit-*` flags set
-the fee, amounts and timing (a deposit's lock lasts 36 blocks by
-default, room for the payer to activate it on Bitcoin should the hub keep
-its notes: a wallet whose contract at the hub claims the lock reveals its
-preimage only with 15 blocks left at least, and one whose contracts there
-cannot claim it reveals none). `--deposit-max-open` bounds deposits asked and
-not yet paid (1024 by default): past it, new ones are refused as
-unavailable, never retries or deposits under way. A deposit's payment must
-confirm within 72 blocks (`--deposit-window`, half a day) of the request,
-after which an unpaid one frees its place. A deposit is named at
-its hub by its payer's refund key, x-only, under which the hub takes one
-deposit and refuses another: its status (`/v1/deposit/{refund}`) also
-answers what was asked and the terms answered, so that a wallet restored
-from its seed, which derives its deposits' refund keys from it, finds them
-again by those keys, and takes on only what is under the hash its seed
-gives for the notes and the payment answered. Deposits are kept in
-`hub.sqlite`.
-
-From graph 18 (the slim graph) a contract has no reserve of hers, so it asks
-for none of this: no `close` terms, no deposit for a default, which pays the
-hub alone (the rest of this section is of contracts of graph 17 and before).
-
-A contract's default close pays the holder's reserve to a deposit asked with
-`close` terms (`CloseTerms`: the reserve as the payment, and `until`, the
-block the hub watches for the close's payment until, `CLOSE_BLOCKS` after the
-contract's close): its notes are the most the payment covers beside the
-deposit fee. The hub keeps it for a deposit window only until an opening
-names its script and binds it to the contract (`bind_close`, with the fee the
-deposit asked, else the opening is refused); one whose opening is given up is
-given up too, unless a payment was seen. The hub locks the notes only when
-the wallet asks (`POST /v1/deposit/{refund}/lock`, once the payment is seen),
-when it comes back after the close and only while a contract of hers protects
-notes at the hub, to claim the lock on Bitcoin should the hub keep them; a
-deposit nobody asked for is given up once its payer may take the coins back. One given up that no contract
-bound and nothing paid, locked or claimed, which anyone may ask, is let go
-of: what was asked (its status then answers its terms only) a week after,
-and the deposit itself `CLOSE_WAIT` (2016) blocks past its `until`, once
-its contract would have ended.
-
-Its address is of the payer's seed, the coin that opens the contract (with a
-small attempt number, for an opening asked again) and the hub's published
-root alone. A coin is spent whole in the contract's funding, so it funds at
-most one contract: two contracts' defaults never pay one deposit, even when
-a hub hides a restored wallet's earlier deposits from it. The
-hub's info names a deposit root (`deposits.close_root`, an x-only key; none,
-and no contract opens), the hub claims such a deposit under that root tweaked
-by the deposit's hash and its payer's refund key (`close_claim_key`), and the
-refund leaf waits `CLOSE_WAIT` (2016) blocks after the payment confirms, a
-relative lock (`OP_CHECKSEQUENCEVERIFY`) naming no height, which holds
-however late the default is posted. So a wallet restored from its seed, with
-the hub's address and root (`licash-wallet hub list --json`), finds its payments
-on Bitcoin and takes them back with no word from the hub
-(`licash-wallet contract recover`). The hub's claims and deadlines count from the
-payment's block. The deposit's rows are in `deposit_closes` in `hub.sqlite`,
-a table of its own that a file made before it creates on first use: the
-deposits before are ordinary ones, claimed under the keys they were.
-A claim left unmined is made again at a
-higher fee rate as the timeout nears (twice the estimate once fewer than 12 blocks
-are left, doubling every 3 blocks, all of the coin but dust at most), and
-whichever of them is mined is the hub's. Alerts say when a claim is late or lost. One
-payment backs each lock of the hub's notes: new deposits refuse hashes an
-earlier release's Lightning receipts or swaps reserved, and a payment made
-under a hash already locked for returns to its payer (an alert says so).
-A swap's hash reservation is not by itself proof that it owns a deposit's
-existing lock: the recorded lock id decides ownership during recovery.
+The hub takes no deposits on Bitcoin and runs no Lightning gateway: it
+converts nothing. Coins become notes, and notes pay and receive over
+Lightning, through swap providers ([swaps](swaps.md)), which ask the hub
+for locks of their own notes. A contract of graph 17 or before, whose default
+returns the holder's reserve to a deposit of the hub's, cannot open at it: the
+hub says so at startup, and the slim graph (18 and later) has no such
+reserve.
 
 On the clear web the hub (like the bridge, a swap provider and the
 observatory) speaks HTTP/1.1 to at most 1,024 connections at once,
@@ -689,10 +579,9 @@ enough. The app and `licash-wallet` open by default a contract of the
 deposit alone, less its price; a wallet asks for more room to receive, the
 hub lending it at its interest if it lends that much; a wallet opens
 unasked no contract whose fee and interest are more than half the coin
-paying it. At a hub that takes no deposits (`--deposit-sweep-address`) a
-wallet opens no contract of graph 17 or before, whose default returns the
-holder's reserve to a deposit of the hub's (below); a hub quoting one
-without deposits says so at startup.
+paying it. A wallet opens no contract of graph 17 or before at the hub,
+whose default returns the holder's reserve to a deposit of the hub's (it
+takes none); a hub quoting one says so at startup.
 
 What the hub lent, its operator may have it mint: `licash-hub mint --to
 ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
@@ -1731,38 +1620,26 @@ started. The hub takes back only the files the job makes, as regular files
 of 64 MB at most.
 
 The hub stops, with an error, when one of its loops stops: the chain's
-watch, the tweaks' index, the deposits' gateway, the watch over payments
+watch, the tweaks' index, the watch over payments
 out, the contracts' responder and sweeper. Run it under a supervisor that
 starts it again (as Docker's `restart: unless-stopped`).
-
-The hub provides no swaps: a swap provider (`licash-swaps`, see
-[swaps](swaps.md)) run beside it, or by anyone, swaps between hubs, pays
-and makes Lightning invoices and takes deposits on Bitcoin, with notes of
-its own at each hub, which it gets by opening contracts there funded by
-its own coins. It pays the hub's fees like any wallet. An earlier
-release's `--swaps` kept its provider's wallet in
-`<data>/swaps/wallet.sqlite`: once its swaps are done (above), back it up
-and run `licash-swaps` on it to take its notes on.
 
 With `--onion`, the hub also serves its API as an onion service of a Tor
 client of its own (Arti), and announces its URL, reaching the relays
 through Tor too. The service's key is in `<data>/tor/state`: back it up to
 keep the address. Under load, the service asks its clients for a proof of
 work (Tor's onion service defense), unless `--onion-pow false`: each new
-circuit to it then costs work, and the hub caps the deposits asked and
-unpaid over one circuit (see below). Licash's own clients solve
+circuit to it then costs work, and the hub caps the contract requests in
+flight over one circuit (see below). Licash's own clients solve
 it, as do Tor clients from 0.4.8 on.
 
-From one source, the hub takes at most 8 deposits asked and not paid (those
-returning a contract's reserve aside): past them it refuses as
-unavailable, until one is paid or its window ends. A source is an onion service's circuit (every
+From one source, the hub serves at most 8 contract requests at once: past
+them it refuses as unavailable until one is answered. A source is an onion service's circuit (every
 stream of one rendezvous shares it, another circuit is another source), or
 else a client's IP address, whatever its ports: an IPv4 address over IPv6
 is that IPv4 address, an IPv6 address is taken exactly. Clients behind one
 NAT share a source. Asking for many thus costs many circuits (over Tor,
 many proofs of work while the service is under load) or many addresses.
-Since addresses are cheap to a botnet or an IPv6 block, the global cap
-(`--deposit-max-open`) remains the bound on everything asked and not paid.
 
 Behind a reverse proxy, the hub's TCP peer is the proxy: every client
 would share its one address. Name the proxy with `--trusted-proxy`
@@ -1772,7 +1649,7 @@ comma separated. From a trusted peer only, the hub reads
 first that is not is the client (the leftmost if all are). It ignores the
 header from any other peer. A trusted proxy's header that does not parse
 (an entry that is not a bare IP address, such as one with a port, or more
-than 16 entries) has deposits refused as invalid, so a
+than 16 entries) has requests refused as invalid, so a
 misconfigured proxy shows at once. For Traefik:
 
 - set the entry point's `forwardedHeaders.trustedIPs` to nothing (the
@@ -1783,15 +1660,11 @@ misconfigured proxy shows at once. For Traefik:
 - firewall `--listen` so only Traefik reaches it: a client reaching the
   hub directly from within a trusted block could name any source.
 
-The hub bounds what is asked and not paid, and what runs at once, but not
+The hub bounds what runs at once, but not
 how often one client asks. On the clear web, also limit each client's
 request rate at the proxy (Traefik's `rateLimit` middleware, with
 `sourceCriterion.ipStrategy`), keyed by its address, at well above what a
 wallet asks (a few requests a second, in bursts of some tens).
-
-Deposits recorded by an older release keep the source it stored, its
-peer's address and port: they count against that address until paid or
-ended.
 
 Notification targets are Apprise URLs (`gotify[s]://`, `tgram://`,
 `ntfy[s]://`, `json[s]://`, `apprise[s]://`); `test-notify` checks them.
@@ -1947,19 +1820,14 @@ Before starting it:
   the hub had already signed finishes the old way. Once a hub has stored an
   opening of version 3, do not downgrade it: an earlier release cannot read
   that opening.
-- The hub converts nothing: no Lightning gateway, no swaps, and no new
-  plain deposit, those returning no contract's reserve (refused with
-  `forward`, naming swap providers). Remove `--lnd`, `--ln-*` and
-  `--swaps*` from its command, which it no longer knows. Finish an earlier
-  release's Lightning receipts and payments and swaps under it first (it
-  refuses to start while they have obligations; `sha-4dc35057` is the last
-  release with the Lightning gateway). Plain deposits already asked are
-  answered and followed to the end, with `--deposit-sweep-address` kept on.
-  Wallets of earlier releases ask such hubs in vain, their deposits
-  canceled unpaid; updated ones deposit, and pay and receive over
-  Lightning, through swap providers. Run a provider (`licash-swaps`, with
-  `--deposits` and `--lnd --receive`) at hubs whose users had these from
-  the hub, restocked by contracts it funds.
+- The hub converts nothing: no deposits on Bitcoin, no Lightning gateway
+  and no swaps, and it reads no swap provider's file. Remove `--lnd`,
+  `--ln-*`, `--swaps*`, `--deposit-*` and `--allow-unbacked-locks` from its
+  command, which it no longer knows. It no longer opens the `deposits` and
+  `lightning` tables of `hub.sqlite`, nor checks that an earlier release's
+  gateway or swaps are done: finish them under the release before it first
+  (`sha-4dc35057` is the last with the Lightning gateway). Run a swap
+  provider (`licash-swaps`) for what users had from the hub.
 
 ### From a ledger of schema 5 or earlier
 
