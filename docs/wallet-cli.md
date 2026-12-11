@@ -127,8 +127,8 @@ worth more than a payment to itself costs, the wallet first splits off what
 the lock spends, if both fees fit the command's fee ceiling, and its quote
 counts that split.
 
-A hub knows the amount of a note issued in public (a deposit, a payment
-received over Lightning) or named in a close that did not complete. The
+A hub knows the amount of a note issued in public (a provider's lock, a mint,
+a funded note) or named in a close that did not complete. The
 wallet pays such notes to itself, in one spend a hub, so that it holds
 notes the hub knows nothing of: after it receives or claims one, on
 `resume`, and when `notes refresh` asks, for the hub's flat fee. Notes
@@ -328,8 +328,8 @@ service showed. The wallet follows at most 5 redirects, of this and any
 request, each over HTTPS or to an onion service, and never to this
 machine or a private network.
 A wallet that asked a hub's Lightning gateway for an invoice or a payment
-before hubs dropped the gateway follows it no more: a payment's lock is
-refunded once expired if it was never paid.
+before hubs dropped the gateway follows it no more (hubs run none): a
+payment's lock is refunded once expired if it was never paid.
 
 `receive <amount> --deposit` gets notes at a hub for coins paid on
 Bitcoin, through a swap provider taking deposits (hubs take none of their
@@ -348,13 +348,6 @@ provider (or hub) names the `cosign` feature signs the provider's claim of
 the coin by its taproot key path with it, so the claim shows on Bitcoin as
 a single signature, none of the deposit's script or hash; should that
 fail, the provider claims by the script, as before.
-
-Deposits asked of a hub itself under earlier releases are still listed,
-taken on by `resume` and refunded as above. Their refund keys derive from
-the seed, the hub and their number there: a wallet restored from its seed
-finds them at a hub by their refund keys as it adds it (until 20 numbers in
-a row are unknown there), keeps those the hub answers as they were asked,
-then takes them on or refunds them as any.
 
 `receive` prints `licash:<code>`, naming the wallet's mailbox and at most three
 of its hubs: by default those whose contracts have the most room to protect
@@ -510,12 +503,12 @@ address of `receive --onchain` from the cold wallet: the coin is found by
 `onchain scan` and moved to notes or a contract from there.
 
 `contract open <hub> --chain <url>` opens a recovery contract at a hub the
-wallet trusts that opens them and takes deposits: its collateral protects
+wallet trusts that opens them: its collateral protects
 the wallet's notes there, up to its cap, until the contract's deadline. The
 wallet spends one coin on Bitcoin whole, the smallest that a contract of the
 hub takes (`--coin TXID:VOUT` names another): the coin pays the hub's price
-(the reserve and the hub's fee; from graph 18 a hub quotes no reserve, so
-the fee alone) and all the rest of it funds your part of the
+(the hub's fee: hubs quote graph 18 or later, which has no reserve of
+yours) and all the rest of it funds your part of the
 contract, issued back to the wallet as notes at the hub once the contract's
 funding is 3 blocks deep (`contract list --chain` collects them), the hub's
 interest charged on its own part only (and its rate for yours, often none).
@@ -539,8 +532,7 @@ the least the contract protects, any number of sat within the hub's range
 is priced as the range gives.
 `contract terms <hub> [--cap <sat>] [--blocks <n>] [--funded <sat>]` shows
 what a contract costs before opening it (by default of the least cap over half a year, within the hub's range), itemized: the hub's opening fee, its
-yearly interest on its part and on yours, your reserve (returned as it
-closes, as notes; none from graph 18, shown as 0 sat) and your part for the `--funded` you name, with the caps
+yearly interest on its part and on yours, your reserve (always 0 sat, as hubs quote graph 18 or later) and your part for the `--funded` you name, with the caps
 (`min_cap` and `max_cap` with `--json`) and durations the hub allows; `contract open` prints the same, of the
 contract that opened. While it opens, on an interactive terminal and
 without `--json`, a line on stderr says how it goes each second: the
@@ -550,7 +542,7 @@ Several contracts, at one hub or several, each take
 their own coin. No contract opens at a hub charging more than is sane (over
 10 sat or 1% on a payment, lock or refund, or over 1 sat for each note made),
 nor, without `--max-price`, one whose fee and interest are more than half
-the coin paying it (its reserve, which comes back, not counted), unless
+the coin paying it, unless
 `--any-fees` asks all the same.
 
 With no coin on Bitcoin, `contract open <hub> --with-notes --chain <url>` pays
@@ -574,20 +566,10 @@ stays yours to open with or spend. Notes on Lightning pay for it once received
 at a hub (`receive`). A wallet file without paid openings is unchanged by
 them: their table is made with the first one.
 
-A contract of graph 18 has no reserve of yours, so its default pays the hub
-alone and names no deposit: the rest of this paragraph is of earlier contracts.
-
-A contract that runs out with no claim ends by default, and your reserve goes
-to a deposit of the hub's that the contract names, not to a coin of yours:
-the contract's end then pays your wallet nothing that links it to your other
-coins. The wallet finds the deposit paid when it next resumes after the
-close and, while another contract of yours protects notes at that hub, asks
-the hub for notes worth the reserve less the fee the contract agreed to, and
-claims them. With no contract left there it does not ask: the notes would be
-the hub's word alone, and the coin is yours on Bitcoin. A close deposit
-nobody asked for is taken back 2016 blocks after the close paid it, like any
-deposit, with `onchain refund <hash> --to <address> --chain <url>`, and the
-hub is paid nothing.
+A contract of graph 18 or later has no reserve of yours, so its default pays
+the hub alone and names no deposit. A wallet no longer follows a hub's
+deposits, nor recovers a reserve close: hubs take none, and contracts before
+graph 18 are refused.
 
 Knowing the chain's height of itself (`resume --chain`, or a scan), the
 wallet reveals the preimage of a deposit's lock, or of a protected invoice's,
@@ -596,18 +578,6 @@ should the hub keep the notes, with 15 blocks left at least, its checkpoint
 checked against `--chain`; where contracts of yours there could not, the
 deposit waits and its coin returns to you. Where no contract of yours
 protects notes at the hub, the notes are trusted to it like any there.
-
-Its address is of the wallet's seed, the coin that opened the contract and the
-hub's published root alone. With the wallet's file and the hub both gone,
-keep the seed, each hub's `address` and `deposits.close_root` from `hubs
---json`, find your coins again (`onchain scan`, which needs a hub serving
-silent payment tweaks, any hub), and run `recover --hub-address <hex>
---claim-root <hex> --chain <url>` (or `--hub <url>` where a file records the
-hub): it finds on Bitcoin the payments of contracts' defaults to the close
-deposits of the wallet's coins (`--from` a block, `--coin <txid:vout>` for a
-coin the scan cannot find, repeated) and, with `--to <address>`, takes back
-those 2016 blocks old. A
-payment the hub already claimed, with the notes it locked, shows as spent.
 
 The fees a hub charges as a contract opens there are the most the wallet
 agreed to pay it, kept with the contract in the wallet file. A hub may

@@ -75,7 +75,6 @@ lost (`status` counts it, and a high-priority notification says so):
 to itself the notes it was paid that their hub knows the amount of (issued
 in public, as a deposit's or a receipt's are), so that the notes made are
 not known to it; a failed refresh is only logged and never holds a swap up.
-The same applies to the provider a hub embeds (`licash-hub run --swaps`).
 
 A client's lock the provider will not use need not wait for its expiry.
 Asked (`POST /v1/swaps/release` with `{"from": HUB, "lock": ID}`), the
@@ -366,8 +365,8 @@ instead. The reverse proxy in front of it must route `/.well-known/lnurlp/`
 to it; the provider logs at start which domain it serves, or why none.
 
 With `--lnd` and `--receive`, it also takes payments over Lightning for
-wallets, as a hub's gateway does, so that a wallet can be paid over
-Lightning at a hub without one. Its info names the terms under `receive`.
+wallets, so that a wallet can be paid over Lightning at a hub, which runs no
+gateway. Its info names the terms under `receive`.
 A wallet asks (`POST /v1/swaps/receive`) for an invoice of `amount_msat` under
 a hash of its own, to an address at a hub the provider swaps at (a
 one-time address of the wallet's, one for each request, never the one it
@@ -494,8 +493,8 @@ does not follow them either. Before running one, drop `--chain-via` and set
 `in notes` (`in_notes` in `status --json`).
 
 With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
-wallets, paid on in notes: hubs take new deposits only to return an
-older contract's reserve, so coins become notes through providers. Its info names
+wallets, paid on in notes: hubs take no deposits, so coins become notes
+through providers. Its info names
 the terms under `deposits`. A wallet asks (`POST /v1/swaps/deposit`) for a
 deposit locking `amount` to a one-time address of the wallet's at a hub the
 provider swaps at,
