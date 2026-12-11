@@ -51,7 +51,7 @@ use licash::{
     amount::Msat,
     authorization::SignedProposal,
     chain::{Activation, Checkpoint},
-    claim::{ActivationRecord, Branch, Item, Source},
+    claim::{ActivationRecord, Branch, Item, OwnTerms, Source},
     crypto::{Point, ScalarBytes, Signature},
     note::{Derivation, Keyset, Message, Note, Ownership},
     recovery::{ActivationWitness, SourceWitness},
@@ -145,18 +145,14 @@ impl Refund {
         let source = match self.certificate {
             Some(certificate) => Source::Admitted(certificate),
             None => {
-                // A point lock its hub never certified has no source of
-                // its own inputs to name: its refund is the hub's to give.
-                let Some(terms) = terms.hash() else {
-                    return Ok(None);
-                };
+                let terms = OwnTerms::try_from(terms)?;
                 self.signed.verify(keyset)?;
                 let mut inputs = proposal.inputs().to_vec();
                 inputs.sort_unstable();
                 Source::OwnInputs {
                     id: proposal.id(),
                     inputs,
-                    terms: terms.clone().into(),
+                    terms,
                 }
             }
         };

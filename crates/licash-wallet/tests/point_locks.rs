@@ -9,12 +9,12 @@ use licash_wallet::Msat;
 use std::sync::Arc;
 
 use licash::{
-    claim::Item,
+    claim::{Item, OwnTerms, Source},
     crypto::{generator_mul, Point, ScalarBytes},
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{Code, SpendFee};
-use licash_wallet::{Error, LockState, Protection, Wallet};
+use licash_wallet::{ClaimSlot, Error, LockState, Protection, Wallet};
 use net::{Fault, Link, Net, HUB};
 
 const FEE: SpendFee = SpendFee {
@@ -373,4 +373,50 @@ async fn a_point_lock_its_hub_refused_is_given_up() {
     ));
     // Its notes freed, less the split's fee of 2.
     assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
+}
+
+/// A point lock its hub never answered for: once expired at depth, a recovery
+/// claims its refund on its own inputs, of its point terms, as it does a hash
+/// lock's.
+#[tokio::test]
+async fn a_recovery_claims_the_refund_of_a_point_lock_its_hub_never_certified() {
+    let (net, alice, bob) = parties().await;
+    net.fail(licash_api::LOCK, Fault::Lost);
+    let t = point(&SCALAR);
+    let Err(Error::Pending { id, .. }) = alice
+        .lock_point(HUB, &bob.address(), Msat::sats(10), &t, Some(8))
+        .await
+    else {
+        panic!("not pending");
+    };
+    let keyset = *net.hub(HUB).info().keysets[0].id();
+    let slot = ClaimSlot {
+        id: [7; 32],
+        keyset,
+        cap: 1_000,
+        max: 32,
+    };
+    let (_, refunds) = alice
+        .claim_with_locks(&[7; 32], &[slot], 100, None, true)
+        .unwrap();
+    assert_eq!(refunds.len(), 1);
+    let refund = &refunds[0];
+    assert_eq!(hex::encode(refund.id.as_bytes()), id);
+    assert!(matches!(
+        &refund.source,
+        Source::OwnInputs { inputs, terms: OwnTerms::Point(terms), .. }
+            if inputs.len() == 1 && *terms.point() == t && terms.expiry() == 8
+    ));
+    assert!(refund.source.terms().is_none() && refund.source.point_terms().is_some());
+    assert_eq!(refund.value, Msat::sats(10));
+    assert_eq!(refund.keys.len(), refund.items.len() + 1);
+    let input = &refund.source.inputs()[0];
+    assert!(refund.keys.iter().any(|(m, _)| m == input));
+    assert!(refund
+        .items
+        .iter()
+        .all(|item| matches!(item, Item::Pending { .. })));
+    assert_eq!(alice.claimed_locks(&[7; 32], &keyset).unwrap().len(), 1);
+    alice.unclaim_notes(&[7; 32]).unwrap();
+    assert_eq!(alice.locks().unwrap()[0].state, LockState::Requested);
 }
