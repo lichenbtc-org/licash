@@ -277,8 +277,6 @@ pub struct Hub {
     /// And, on a payment or a lock, for each note it makes for others
     /// than the hub, in thousandths of a sat.
     pub fee_output_msat: u64,
-    /// The least and most it turns into notes from Bitcoin, if it does.
-    pub deposits: Option<Range>,
     /// Whether it serves what finds silent payments.
     pub silent: bool,
     /// Whether it names relays for mailboxes.
@@ -287,8 +285,6 @@ pub struct Hub {
     /// paying a Lightning invoice does), and on refunding one.
     pub lock_fee: Rate,
     pub refund_fee: Rate,
-    /// On top of the notes moving Bitcoin into them makes, if it does.
-    pub deposit_fee: Option<Rate>,
     /// The recovery contracts it opens now, if it does.
     pub contracts: Option<ContractTerms>,
 }
@@ -586,13 +582,6 @@ pub struct FeesRaised {
     /// The most the wallet agreed to: its fees as the wallet's contracts
     /// there opened, or approved since.
     pub agreed: Fees,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "native", derive(uniffi::Record))]
-pub struct Range {
-    pub min: u64,
-    pub max: u64,
 }
 
 /// A hub announced on Nostr, not used yet.
@@ -1648,7 +1637,7 @@ pub enum Details {
         invoice: String,
         preimage: Option<String>,
         failure: Option<String>,
-        provider: Option<String>,
+        provider: String,
         expiry: Option<u32>,
         refund_blocks: Option<u32>,
     },

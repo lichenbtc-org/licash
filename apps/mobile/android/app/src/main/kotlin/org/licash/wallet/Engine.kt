@@ -2002,10 +2002,10 @@ class Engine(context: Context) {
     }
 
     /**
-     * Ask the hub taking it for least for a Lightning invoice asking the
-     * payer `amount`, its fee in it: the notes it pays the wallet, less.
-     * Where no hub takes Lightning, a swap provider that does. Saying
-     * `memo` to the payer, if given, which the hub or provider reads too.
+     * Ask a swap provider taking Lightning at a hub the wallet trusts for an
+     * invoice asking the payer `amount`, its fee in it: the notes it pays
+     * the wallet, less. Saying `memo` to the payer, if given, which the
+     * provider reads too.
      */
     suspend fun askInvoiceFor(amountMsat: ULong, memo: String? = null): Result<LightningInvoice> = io {
         // Not behind a round: each invoice is advanced by one caller at a

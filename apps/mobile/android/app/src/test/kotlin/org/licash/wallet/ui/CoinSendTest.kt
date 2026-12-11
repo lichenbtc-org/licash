@@ -13,7 +13,6 @@ import org.licash.core.DepositCoin
 import org.licash.core.Hub
 import org.licash.core.HubRoom
 import org.licash.core.NoOffer
-import org.licash.core.Range
 import org.licash.core.Rate
 import org.licash.core.LicashException
 import org.licash.core.SendableCoin
@@ -153,15 +152,15 @@ class CoinSendTest {
         assertEquals("Move 9,000 sat", moveCoinLabel(b))
     }
 
-    private fun hub(url: String = "https://hub.example", deposits: Boolean = false, contracts: Boolean = false) = Hub(
-        url = url, feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = if (deposits) Range(1uL, 4_000uL) else null,
-        silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+    private fun hub(url: String = "https://hub.example", contracts: Boolean = false) = Hub(
+        url = url, feeBaseMsat = 0uL, feeOutputMsat = 0uL,
+        silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
         contracts = if (contracts) ContractTerms(4_096uL, 23_000uL, 1_005u, false, null) else null,
     )
 
     @Test
-    fun a_coin_moves_to_hubs_that_take_deposits_or_open_contracts() {
-        val a = hub("https://a.example", deposits = true)
+    fun a_coin_moves_to_hubs_that_open_contracts() {
+        val a = hub("https://a.example", contracts = true)
         val b = hub("https://b.example", contracts = true)
         val none = hub("https://c.example")
         assertEquals(listOf(a, b), moveHubs(listOf(a, none, b)))
@@ -170,15 +169,15 @@ class CoinSendTest {
     }
 
     @Test
-    fun the_hub_to_start_at_is_one_with_room_else_the_one_that_takes_deposits_else_the_first() {
+    fun the_hub_to_start_at_is_one_with_room_else_the_first() {
         val a = hub("https://a.example", contracts = true)
-        val b = hub("https://b.example", deposits = true, contracts = true)
-        val c = hub("https://c.example", deposits = true)
+        val b = hub("https://b.example", contracts = true)
+        val c = hub("https://c.example")
         // A contract with room for the coin: its hub, whichever comes first.
         assertEquals(c, defaultMoveHub(listOf(a, b, c), mapOf(c.url to 5_000uL), 5_000uL))
         assertEquals(a, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 9_000uL, c.url to 9_000uL), 5_000uL))
-        // None: the first taking deposits, as the wallet picks alone, else the first.
-        assertEquals(b, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 4_999uL), 5_000uL))
+        // None: the first.
+        assertEquals(a, defaultMoveHub(listOf(a, b, c), mapOf(a.url to 4_999uL), 5_000uL))
         assertEquals(a, defaultMoveHub(listOf(a), emptyMap(), 5_000uL))
         assertNull(defaultMoveHub(emptyList(), emptyMap(), 5_000uL))
     }

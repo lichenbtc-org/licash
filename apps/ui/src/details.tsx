@@ -64,7 +64,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
     if (d?.type === "moved") return failedMove(d, secs);
     return a.detail;
   }
-  if (a.state === "pending" && d?.type === "lightning" && d.provider !== null && d.failure !== null) return notPaid(d.refund_blocks, secs);
+  if (a.state === "pending" && d?.type === "lightning" && d.failure !== null) return notPaid(d.refund_blocks, secs);
   const done = a.state === "done";
   switch (d?.type) {
     case "payout":
@@ -362,7 +362,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
           <>
             {failed ? <Fee label="Refund fee" fee={a.fee_msat} of={a.amount_msat} testid="refund-fee" /> : costs()}
             {hub("From", d.hub)}
-            {d.provider ? <Line label="Through" value={<Host url={d.provider} />} testid="through" /> : null}
+            <Line label="Through" value={<Host url={d.provider} />} testid="through" />
           </>
         );
         break;

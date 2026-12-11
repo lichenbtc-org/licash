@@ -2164,12 +2164,10 @@ fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile)
         url: url.to_owned(),
         fee_base_msat: info.fees.spend.base.msat(),
         fee_output_msat: info.fees.output_msat.msat(),
-        deposits: None,
         silent: info.tweaks.is_some(),
         mailbox: !info.mailbox_relays(network).is_empty(),
         lock_fee: flat(info.fees.lock),
         refund_fee: flat(info.fees.refund),
-        deposit_fee: None,
         contracts: info.contracts.map(contract_terms),
     }
 }

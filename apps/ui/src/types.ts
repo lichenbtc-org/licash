@@ -139,12 +139,10 @@ export interface Hub {
   url: string;
   fee_base_msat: number;
   fee_output_msat: number;
-  deposits: { min: number; max: number } | null;
   silent: boolean;
   mailbox: boolean;
   lock_fee: Rate;
   refund_fee: Rate;
-  deposit_fee: Rate | null;
   /** The vaults the hub opens, as it offers them now; null if it opens none (crates/licash-api `Info::contracts`). */
   contracts: Contracts | null;
 }
@@ -991,7 +989,7 @@ export type Details =
       invoice: string;
       preimage: string | null;
       failure: string | null;
-      provider: string | null;
+      provider: string;
       expiry: number | null;
       refund_blocks: number | null;
     }

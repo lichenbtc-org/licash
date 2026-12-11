@@ -288,8 +288,7 @@ internal fun status(
     activity.state == State.FAILED && details is Details.Moved -> failedMove(details, blockSecs)
     activity.state == State.FAILED -> activity.detail
     // A swap provider declined or failed it: its lock returns the sats once expired.
-    activity.state == State.PENDING && details is Details.Lightning && details.provider != null &&
-        details.failure != null -> notPaid(details.refundBlocks, blockSecs)
+    activity.state == State.PENDING && details is Details.Lightning && details.failure != null -> notPaid(details.refundBlocks, blockSecs)
     else -> when (details) {
         is Details.Payout -> when {
             activity.state == State.DONE -> "Arrived"
@@ -611,7 +610,7 @@ private fun Summary(
                     costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 }
                 Line("From", name(details.hub))
-                details.provider?.let { Line("Through", host(it), tag = "through") }
+                Line("Through", host(details.provider), tag = "through")
             }
             is Details.Payout -> {
                 costs(payoutFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat, satToMsat(details.claimFee), quoted = false))
@@ -733,7 +732,7 @@ private fun Technical(activity: Activity, details: Details?, tip: Int, copy: (St
                 Fact("Invoice", details.invoice, copy)
                 details.preimage?.let { Fact("Preimage", it, copy) }
                 details.failure?.let { Fact("Failure", it, copy) }
-                details.provider?.let { Fact("Provider", it, copy) }
+                Fact("Provider", details.provider, copy)
                 details.expiry?.let { lock("Lock expires, your notes back if unpaid", it) }
             }
             is Details.SentOnchain -> {

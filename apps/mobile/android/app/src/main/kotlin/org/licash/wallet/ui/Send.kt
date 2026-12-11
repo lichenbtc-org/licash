@@ -138,7 +138,7 @@ private sealed interface Step {
     /** A payment handed over that the wallet holds already: said plainly, not as a failure. */
     data object AlreadyHeld : Step
     data class Trust(val payment: String, val hub: String) : Step
-    /** A provider's or gateway's fee risen since its quote: `requote` to see the new price. */
+    /** A provider's fee risen since its quote: `requote` to see the new price. */
     class FeeRose(val agreed: ULong, val asked: ULong, val requote: () -> Unit) : Step
     /** A hub charging more than agreed, in the way of a payment: made `again` once approved. */
     class Approve(val raised: FeesRaised, val again: () -> Unit) : Step

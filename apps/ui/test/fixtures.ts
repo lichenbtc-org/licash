@@ -188,10 +188,6 @@ export const found: FoundHub[] = [
       "url": "https://hub.example",
       "fee_base_msat": 1000,
       "fee_output_msat": 0,
-      "deposits": {
-        "min": 1000,
-        "max": 4000
-      },
       "silent": true,
       "mailbox": true,
       "lock_fee": {
@@ -199,10 +195,6 @@ export const found: FoundHub[] = [
         "ppm": 100
       },
       "refund_fee": {
-        "base_msat": 1000,
-        "ppm": 100
-      },
-      "deposit_fee": {
         "base_msat": 1000,
         "ppm": 100
       },
@@ -656,14 +648,6 @@ export const hubWithVaults: Hub = {
       "year_blocks": 52560
     }
   },
-  "deposit_fee": {
-    "base_msat": 1000,
-    "ppm": 100
-  },
-  "deposits": {
-    "max": 4000,
-    "min": 1000
-  },
   "fee_base_msat": 1000,
   "fee_output_msat": 0,
   "lock_fee": {
@@ -688,14 +672,6 @@ export const hubWithFixedVault: Hub = {
     "mock": false,
     "price": 1500,
     "range": null
-  },
-  "deposit_fee": {
-    "base_msat": 1000,
-    "ppm": 100
-  },
-  "deposits": {
-    "max": 4000,
-    "min": 1000
   },
   "fee_base_msat": 1000,
   "fee_output_msat": 0,

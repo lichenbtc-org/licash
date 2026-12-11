@@ -44,8 +44,8 @@ class HubsTest {
         assertEquals("None", charge(Rate(0uL, 0uL)))
         assertEquals("1 sat + 1 ppm", charge(Rate(1_000uL, 1uL)))
         val hub = Hub(
-            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 100uL, deposits = null, silent = false,
-            mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null, contracts = null,
+            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 100uL, silent = false,
+            mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), contracts = null,
         )
         assertEquals("0.1 sat a note", paying(hub))
         assertEquals("1 sat + 0.1 sat a note", paying(hub.copy(feeBaseMsat = 1_000uL)))
@@ -77,9 +77,9 @@ class HubsTest {
         contracts: Boolean = false,
         note: ULong = 0uL,
     ) = Hub(
-        url = "https://hub.example", feeBaseMsat = base, feeOutputMsat = note, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = base, feeOutputMsat = note, silent = false,
         mailbox = true,
-        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
         contracts = if (contracts) ContractTerms(4_096uL, 23_000uL, 1_005u, true, null) else null,
     )
 

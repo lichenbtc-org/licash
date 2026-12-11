@@ -30,22 +30,20 @@ export const MOVE_WAYS: { way: MoveWay; title: string; says: string }[] = [
 export const largestCoin = (coins: SendableCoin[]): SendableCoin | null => coins.reduce<SendableCoin | null>((best, c) => (!best || c.value > best.value ? c : best), null);
 
 /**
- * The hubs a coin can move to: those that take deposits or open contracts, as they were added.
- * Of none that say so, all: a swap provider may take the deposit for a hub that does not, and the
- * core says if none does.
+ * The hubs a coin can move to: those that open contracts, as they were added. Of none that do,
+ * all: a swap provider may take the deposit for a hub that does not, and the core says if none does.
  */
 export const moveHubs = (hubs: Hub[]): Hub[] => {
-  const says = hubs.filter((h) => h.deposits !== null || h.contracts !== null);
+  const says = hubs.filter((h) => h.contracts !== null);
   return says.length ? says : hubs;
 };
 
 /**
  * The hub a move is to start at, of `hubs` ({@link moveHubs}): the first whose live
- * contracts have room for the coin (`rooms`, by URL, of `HubCover.room`), else the first that
- * takes deposits itself, as the wallet picks without a choice, else the first.
+ * contracts have room for the coin (`rooms`, by URL, of `HubCover.room`), else the first.
  */
 export const defaultMoveHub = (hubs: Hub[], rooms: Record<string, number>, coin: number): Hub | null =>
-  hubs.find((h) => (rooms[h.url] ?? 0) >= coin) ?? hubs.find((h) => h.deposits !== null) ?? hubs[0] ?? null;
+  hubs.find((h) => (rooms[h.url] ?? 0) >= coin) ?? hubs[0] ?? null;
 
 /** The way recommended, and why in a line, if there are two to choose from. */
 export interface MoveAdvice {

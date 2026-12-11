@@ -205,9 +205,9 @@ class DetailsTest {
         assertTrue(paid(line(Kind.CONTRACT)))
     }
 
-    private fun lightning(provider: String?, failure: String?, refundBlocks: UInt? = null) = Details.Lightning(
+    private fun lightning(provider: String, failure: String?, refundBlocks: UInt? = null) = Details.Lightning(
         hub = "https://hub.example", invoice = "lnbc", preimage = null, failure = failure, provider = provider,
-        expiry = provider?.let { 1_200u }, refundBlocks = refundBlocks,
+        expiry = 1_200u, refundBlocks = refundBlocks,
     )
 
     @Test
@@ -222,8 +222,6 @@ class DetailsTest {
             "Not paid. Your money comes back by itself.",
             status(under, false, lightning("https://swaps.example", "declined")),
         )
-        // A hub's gateway refunds a failed payment at once: never this.
-        assertEquals("Under way", status(under, false, lightning(null, "no route")))
     }
 
     @Test

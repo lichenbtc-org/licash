@@ -1096,7 +1096,7 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
         } => {
             assert_eq!((hub, invoice), (hubs.url(0), request.clone()));
             assert_eq!(got, Some(hex::encode(preimage)));
-            assert_eq!((failure, through), (None, Some(swaps.url())));
+            assert_eq!((failure, through), (None, swaps.url()));
             assert!(expiry.is_some());
             // Paid: nothing waits to come back.
             assert_eq!(refund_blocks, None);
@@ -1242,7 +1242,7 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
     );
     let paying = paying.unwrap();
     match phone.details(Kind::Lightning, paying.id.clone()).unwrap() {
-        Details::Lightning { provider, .. } => assert_eq!(provider, Some(next.url())),
+        Details::Lightning { provider, .. } => assert_eq!(provider, next.url()),
         other => panic!("{other:?}"),
     }
     let locks = phone.history().unwrap();

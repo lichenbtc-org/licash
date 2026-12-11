@@ -3122,7 +3122,6 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     let hubs = alice.hubs().unwrap();
     assert_eq!(hubs.len(), 1);
     assert_eq!(hubs[0].fee_base_msat, 1_000);
-    assert_eq!(hubs[0].deposits, None);
     assert!(hubs[0].silent && hubs[0].mailbox);
 
     // Paid at the silent payment address in her code on Bitcoin: found in

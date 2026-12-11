@@ -395,7 +395,7 @@ pub fn details<T: Transport>(
                 invoice: via.invoice,
                 preimage,
                 failure,
-                provider: Some(via.provider),
+                provider: via.provider,
                 expiry: Some(lock.expiry),
                 refund_blocks,
             })

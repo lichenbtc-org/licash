@@ -69,20 +69,19 @@ internal fun largestCoin(coins: List<SendableCoin>): SendableCoin? =
     coins.fold(null as SendableCoin?) { best, c -> if (best == null || c.value > best.value) c else best }
 
 /**
- * The hubs a coin can move to: those that take deposits or open contracts, as they were
- * added. Of none that say so, all: a swap provider may take the deposit for a hub that
- * does not, and the core says if none does.
+ * The hubs a coin can move to: those that open contracts, as they were added. Of none
+ * that do, all: a swap provider may take the deposit for a hub that does not, and the
+ * core says if none does.
  */
-internal fun moveHubs(hubs: List<Hub>): List<Hub> = hubs.filter { it.deposits != null || it.contracts != null }.ifEmpty { hubs }
+internal fun moveHubs(hubs: List<Hub>): List<Hub> = hubs.filter { it.contracts != null }.ifEmpty { hubs }
 
 /**
  * The hub a move is to start at, of `hubs` ([moveHubs]): the first whose live
  * contracts have room for the coin (`rooms`, by URL, of [HubCover.room]), else
- * the first that takes deposits itself, as the wallet picks without a choice,
- * else the first. Null with none.
+ * the first. Null with none.
  */
 internal fun defaultMoveHub(hubs: List<Hub>, rooms: Map<String, ULong>, coin: ULong): Hub? =
-    hubs.firstOrNull { (rooms[it.url] ?: 0uL) >= coin } ?: hubs.firstOrNull { it.deposits != null } ?: hubs.firstOrNull()
+    hubs.firstOrNull { (rooms[it.url] ?: 0uL) >= coin } ?: hubs.firstOrNull()
 
 /** The way recommended, and why in a line, if there are two to choose from. */
 internal data class MoveAdvice(val way: MoveWay, val why: String?)

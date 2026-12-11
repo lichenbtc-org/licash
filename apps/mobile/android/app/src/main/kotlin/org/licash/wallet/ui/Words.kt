@@ -680,7 +680,7 @@ fun shown(contract: Contract, now: Long): Boolean = when (contract.state) {
 }
 
 /**
- * What a swap provider's or a gateway's fee rising since its quote means:
+ * What a swap provider's fee rising since its quote means:
  * nothing was paid, and it is the owner's to accept at the new price.
  */
 fun feeRose(agreed: ULong, asked: ULong): String =

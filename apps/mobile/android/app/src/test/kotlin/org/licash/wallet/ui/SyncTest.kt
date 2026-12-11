@@ -15,9 +15,9 @@ import org.licash.wallet.behind
 
 class SyncTest {
     private fun hub() = Hub(
-        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, silent = false,
         mailbox = false,
-        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
         contracts = null,
     )
 

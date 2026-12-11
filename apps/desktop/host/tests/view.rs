@@ -7,8 +7,8 @@ use licash_desktop::{failure, Connection, ConnectionKind, Reach, State};
 use licash_mobile::{
     Activity, Balance, Code, ContractRange, ContractTerms, FoundHub, Hub, HubRails, HubWay,
     HubWays, InvoiceQuote, Kind, LicashError, LightningInvoice, LnurlPay, Network, Paid, PayQuote,
-    PayoutQuote, Range, Rate, Scan, Scanned, State as Stage, UpgradeCount, UpgradeHub,
-    UpgradeSummary, ViaProvider,
+    PayoutQuote, Rate, Scan, Scanned, State as Stage, UpgradeCount, UpgradeHub, UpgradeSummary,
+    ViaProvider,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -37,15 +37,10 @@ fn hub() -> Hub {
         url: "https://hub.example".into(),
         fee_base_msat: 1_000,
         fee_output_msat: 0,
-        deposits: Some(Range {
-            min: 1_000,
-            max: 4_000,
-        }),
         silent: true,
         mailbox: true,
         lock_fee: rate,
         refund_fee: rate,
-        deposit_fee: Some(rate),
         contracts: None,
     }
 }

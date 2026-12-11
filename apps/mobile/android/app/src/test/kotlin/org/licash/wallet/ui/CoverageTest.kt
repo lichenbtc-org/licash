@@ -27,8 +27,8 @@ class CoverageTest {
         )
 
     private fun hub(terms: ContractTerms?) = Hub(
-        url = one, feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
-        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+        url = one, feeBaseMsat = 0uL, feeOutputMsat = 0uL, silent = false, mailbox = false,
+        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
         contracts = terms,
     )
 

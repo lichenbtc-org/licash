@@ -225,19 +225,11 @@ pub struct Hub {
     url: String,
     fee_base_msat: u64,
     fee_output_msat: u64,
-    deposits: Option<Range>,
     silent: bool,
     mailbox: bool,
     lock_fee: Rate,
     refund_fee: Rate,
-    deposit_fee: Option<Rate>,
     contracts: Option<Value>,
-}
-
-#[derive(Serialize)]
-struct Range {
-    min: u64,
-    max: u64,
 }
 
 #[derive(Serialize)]
@@ -271,12 +263,10 @@ impl Hub {
             url,
             fee_base_msat: info.fees.spend.base.msat(),
             fee_output_msat: info.fees.output_msat.msat(),
-            deposits: None,
             silent: info.tweaks.is_some(),
             mailbox: !info.mailbox_relays(network).is_empty(),
             lock_fee: info.fees.lock.into(),
             refund_fee: info.fees.refund.into(),
-            deposit_fee: None,
             contracts: info.contracts.map(|c| {
                 let r = c.range;
                 json!({
@@ -640,12 +630,10 @@ mod tests {
             url: "hub".into(),
             fee_base_msat: 0,
             fee_output_msat: 0,
-            deposits: None,
             silent: false,
             mailbox: false,
             lock_fee: rate(),
             refund_fee: rate(),
-            deposit_fee: None,
             contracts: None,
         };
         keys(
@@ -654,12 +642,10 @@ mod tests {
                 "url",
                 "fee_base_msat",
                 "fee_output_msat",
-                "deposits",
                 "silent",
                 "mailbox",
                 "lock_fee",
                 "refund_fee",
-                "deposit_fee",
                 "contracts",
             ],
         );

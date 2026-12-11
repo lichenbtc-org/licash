@@ -64,7 +64,7 @@ describe("the coin held back for a forced close's fees", () => {
 
 describe("a contract opens with a coin", () => {
   const hub = (url: string, over: Partial<Hub> = {}): Hub =>
-    ({ url, deposits: null, contracts: null, fee_base_msat: 0, fee_ppm: 0, fee_output_msat: 0, silent: false, mailbox: false, lock_fee: { base_msat: 0, ppm: 0 }, refund_fee: { base_msat: 0, ppm: 0 }, deposit_fee: null, ...over }) as Hub;
+    ({ url, contracts: null, fee_base_msat: 0, fee_ppm: 0, fee_output_msat: 0, silent: false, mailbox: false, lock_fee: { base_msat: 0, ppm: 0 }, refund_fee: { base_msat: 0, ppm: 0 }, ...over }) as Hub;
   const opens = hub("https://hub.example", { contracts: { cap: 4096 } as never });
   const quote = { hub: "https://hub.example" } as ContractQuote;
   const fits = [{ outpoint: coin.coin, value: coin.value }];
@@ -83,19 +83,19 @@ describe("a contract opens with a coin", () => {
     expect(canOpenWith(opens, "full", quote, fits, coin)).toBe(false);
     expect(canOpenWith(opens, "unfunded", quote, fits, coin)).toBe(false);
   });
-  test("a coin moves to hubs that take deposits or open contracts", () => {
-    const a = hub("https://a.example", { deposits: { min: 1, max: 4000 } });
+  test("a coin moves to hubs that open contracts", () => {
+    const a = hub("https://a.example", { contracts: { cap: 1 } as never });
     expect(moveHubs([a, hub("https://c.example"), opens])).toEqual([a, opens]);
     // None says so: all, a swap provider may take it for one that does not.
     expect(moveHubs([hub("https://c.example")])).toEqual([hub("https://c.example")]);
   });
-  test("the hub to start at is one with room, else the one taking deposits, else the first", () => {
+  test("the hub to start at is one with room, else the first", () => {
     const a = hub("https://a.example", { contracts: { cap: 1 } as never });
-    const b = hub("https://b.example", { deposits: { min: 1, max: 4000 }, contracts: { cap: 1 } as never });
-    const c = hub("https://c.example", { deposits: { min: 1, max: 4000 } });
+    const b = hub("https://b.example", { contracts: { cap: 1 } as never });
+    const c = hub("https://c.example");
     expect(defaultMoveHub([a, b, c], { [c.url]: 5000 }, 5000)).toBe(c);
     expect(defaultMoveHub([a, b, c], { [a.url]: 9000, [c.url]: 9000 }, 5000)).toBe(a);
-    expect(defaultMoveHub([a, b, c], { [a.url]: 4999 }, 5000)).toBe(b);
+    expect(defaultMoveHub([a, b, c], { [a.url]: 4999 }, 5000)).toBe(a);
     expect(defaultMoveHub([a], {}, 5000)).toBe(a);
     expect(defaultMoveHub([], {}, 5000)).toBeNull();
   });

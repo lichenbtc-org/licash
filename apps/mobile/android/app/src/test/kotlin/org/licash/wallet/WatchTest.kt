@@ -50,8 +50,8 @@ class WatchTest {
     fun catching_up_far_behind_keeps_at_work_out_of_sight_at_once_a_short_one_after_a_while() {
         val synced = ChainStatus(height = 1_000, synced = true, peerHeight = 1_000)
         val hub = Hub(
-            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null,
-            silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+            url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL,
+            silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
             contracts = null,
         )
         fun scan(next: UInt) = Scan(from = 0u, next = next, height = 1_000u, tweaks = true, found = 0u, foundValue = 0uL)

@@ -25,9 +25,9 @@ class GlanceTest {
         Activity(id = id, kind = kind, state = state, amountMsat = 10_000_000uL, feeMsat = 0uL, detail = "", at = at)
 
     private fun hub() = Hub(
-        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feeOutputMsat = 0uL, silent = false,
         mailbox = false,
-        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL),
         contracts = null,
     )
 
