@@ -377,7 +377,6 @@ mod tests {
                 paid_out: Msat::sats(120),
                 notes_issued: 3,
                 notes_retired: 1,
-                ..Totals::default()
             },
             locks: vec![],
             events: vec![],
