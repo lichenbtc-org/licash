@@ -6,8 +6,8 @@
 //! their own.
 //!
 //! The file is of one layout: an older version is brought to [`VERSION`]
-//! at open by the [`STEPS`] from it, in one transaction, and there is no
-//! step yet; a version without one, or a newer one, is refused, untouched.
+//! at open by the [`STEPS`] from it, in one transaction; a version without
+//! one, or a newer one, is refused, untouched.
 
 use std::{
     any::Any,
@@ -33,15 +33,45 @@ pub(crate) use licash_store::now;
 /// commitment, spent by their identity `P ‖ Q`, flat fees counted in a table
 /// of their own. A ledger of 5 or before holds notes of fixed denominations
 /// and their unlinking: it is refused, untouched, and a hub of the build
-/// that wrote it finishes it.
+/// that wrote it finishes it. 7 adds the early releases of locks: two
+/// tables, empty for every lock settled before.
 pub(crate) const COMPONENT: &str = "ledger";
-pub(crate) const VERSION: i64 = 6;
+pub(crate) const VERSION: i64 = 7;
+
+/// The tables of the early releases of locks, which the fresh schema and
+/// the step from 6 both make.
+macro_rules! releases_ddl {
+    () => {
+        "
+-- Each early release a lock was refunded on: the owners' signatures of her
+-- Pay outputs given up, as `licash::release::Release::to_bytes` writes it.
+-- Never deleted: it is evidence against any claim of what it gave up.
+CREATE TABLE releases (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    lock BLOB NOT NULL REFERENCES locks (id),
+    bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX releases_lock ON releases (lock);
+-- Each note a release gave up, by its identity `P ‖ Q`, with that release.
+CREATE TABLE released (
+    y BLOB NOT NULL CHECK (length(y) = 64),
+    release BLOB NOT NULL REFERENCES releases (id),
+    PRIMARY KEY (y, release)
+) STRICT;
+"
+    };
+}
 
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
-const STEPS: &[licash_store::Step] = &[];
+const STEPS: &[licash_store::Step] = &[licash_store::Step {
+    from: 6,
+    run: licash_store::Run::Sql(releases_ddl!()),
+}];
 
-const SCHEMA: &str = "
+const SCHEMA: &str = concat!(
+    "
 CREATE TABLE meta (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     -- Bumped by every write, and checked against the running hub's count.
@@ -207,7 +237,9 @@ CREATE TABLE claimed (
     PRIMARY KEY (contract, y)
 ) STRICT;
 CREATE INDEX claimed_y ON claimed (y);
-";
+",
+    releases_ddl!()
+);
 
 /// The locks holders' claims showed the hub, a component of their own
 /// beside the ledger's: a hub's file of before it has none, which says
@@ -1097,5 +1129,58 @@ mod tests {
             plan.iter().any(|step| step.contains("unreleased_grants")),
             "{plan:?}"
         );
+    }
+
+    /// A ledger written at version 6 opens at 7 with its rows, and its new
+    /// tables are those a fresh ledger has.
+    #[test]
+    fn a_ledger_of_version_6_steps_to_7_keeping_its_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
+        crate::Hub::init(&seed, &db).unwrap();
+        let tables = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT name, sql FROM sqlite_master
+                 WHERE name IN ('releases', 'released', 'releases_lock') ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let version = |conn: &Connection| -> i64 {
+            licash_store::component_version(conn, COMPONENT)
+                .unwrap()
+                .unwrap()
+        };
+        let fresh = Connection::open(&db).unwrap();
+        assert_eq!(version(&fresh), 7);
+        let made = tables(&fresh);
+        assert_eq!(made.len(), 3);
+        fresh
+            .execute_batch(
+                "DROP TABLE released; DROP TABLE releases;
+                 UPDATE schema_versions SET version = 6 WHERE component = 'ledger';",
+            )
+            .unwrap();
+        let rows = |conn: &Connection| -> (i64, i64) {
+            let count = |table: &str| {
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            };
+            (count("keysets"), count("meta"))
+        };
+        let before = rows(&fresh);
+        assert!(before.0 > 0);
+        assert!(tables(&fresh).is_empty());
+        drop(fresh);
+
+        let store = Store::open(&db).unwrap();
+        drop(store);
+        let stepped = Connection::open(&db).unwrap();
+        assert_eq!(version(&stepped), 7);
+        assert_eq!(rows(&stepped), before);
+        assert_eq!(tables(&stepped), made);
     }
 }
