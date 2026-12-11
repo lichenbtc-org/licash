@@ -1,9 +1,8 @@
 //! Lightning, through swap providers: hubs pay and make no invoices.
 //!
-//! A wallet of an older version paid and was paid through a hub's gateway
-//! ([`licash_api::Lightning`]): such a lock records its invoice, and once
-//! certified the wallet asked the hub to pay it; such a receipt has no
-//! provider beside it. Both are still followed to their end, as they were.
+//! A wallet of an older version paid and was paid through a hub's gateway,
+//! which no hub serves now: such a lock or receipt, with no provider beside
+//! it, is left as it is, and followed no more.
 //!
 //! Paying ([`Wallet::pay_invoice_via`]): the wallet locks the invoice's
 //! amount and the provider's fee to the provider, under the invoice's
@@ -25,8 +24,7 @@
 //! no funds at risk. A wallet of a code (a Lightning Address, a donation
 //! link) keeps that code's address: it is tied to the code by design.
 //! The provider is recorded beside the invoice, in a table made when first
-//! used: a wallet's file of an older version holds hub invoices alone,
-//! followed as they were.
+//! used.
 
 use licash::{
     amount::Msat,
@@ -34,7 +32,7 @@ use licash::{
 };
 use licash_api::{
     swaps::{self, LightningRequest, LightningSwap, ReceiveRequest},
-    Pay, PayState, Paying, Receive, ReceiveState, ReceiveStatus, Receiving,
+    ReceiveState, ReceiveStatus, Receiving,
 };
 use lightning_invoice::Bolt11Invoice;
 use rand_core::{OsRng, RngCore};
@@ -62,20 +60,17 @@ pub struct Invoice {
     /// Its payment hash, in hex.
     pub hash: String,
     pub hub: String,
-    /// What it pays the wallet; the invoice asks the hub's fee on top.
+    /// What it pays the wallet; the invoice asks the provider's fee on top.
     pub amount: Msat,
-    /// The BOLT11 invoice to hand the payer, once the hub made it.
+    /// The BOLT11 invoice to hand the payer, once the provider made it.
     pub request: Option<String>,
     pub state: InvoiceState,
     pub created_at: i64,
-    /// The lock of the hub's notes paying it, in hex, once it was paid:
-    /// the notes are received under it.
+    /// The lock of the provider's notes paying it, in hex, once it was
+    /// paid: the notes are received under it.
     pub lock: Option<String>,
     /// When its notes were taken, if they were.
     pub received_at: Option<i64>,
-    /// Its lock's preimage revealed only as the wallet's contracts allow
-    /// ([`Wallet::guard_reveals`]), as a hub's gateway made them before.
-    pub protected: bool,
     /// What it says to its payer, if asked ([`Wallet::invoice_through`]).
     pub memo: Option<String>,
 }
@@ -84,7 +79,7 @@ pub struct Invoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvoiceState {
-    /// Waiting for its hub's invoice, its payer or the wallet's claim.
+    /// Waiting for its provider's invoice, its payer or the wallet's claim.
     Open,
     /// Paid, and its notes kept.
     Received,
@@ -230,44 +225,6 @@ fn hash_id(hash: &str) -> Result<[u8; 32], Error> {
     hex::decode_to_slice(hash, &mut bytes)
         .map_err(|_| Error::Invalid(format!("not a payment hash: {hash}")))?;
     Ok(bytes)
-}
-
-/// Paying invoices.
-impl<T: Transport> Wallet<T> {
-    /// Ask the hub at `url` to pay `invoice` for lock `id`, certified: a
-    /// failure or a refusal is recorded, and the lock followed to its
-    /// refund. No answer is retried when the lock is followed again.
-    pub(crate) async fn ask_payment(
-        &self,
-        url: &str,
-        id: &ProposalId,
-        invoice: &str,
-    ) -> Result<(), Error> {
-        let asked = self
-            .post::<Paying>(url, licash_api::LN_PAY, &Pay::new(id, invoice))
-            .await;
-        let failure = match asked {
-            Ok(Paying {
-                state: PayState::Failed,
-                reason,
-                ..
-            }) => reason.unwrap_or_else(|| "the payment failed".into()),
-            Ok(_) => return Ok(()),
-            Err(Error::Refused { problem, .. }) => format!("refused: {problem}"),
-            Err(e) => {
-                tracing::warn!(id = %hex::encode(id.as_bytes()), error = %e, "cannot ask for a payment");
-                return Ok(());
-            }
-        };
-        tracing::warn!(id = %hex::encode(id.as_bytes()), %url, failure, "invoice not paid");
-        self.store.write(|tx| {
-            tx.execute(
-                "UPDATE locks SET failure = ?2 WHERE id = ?1 AND failure IS NULL",
-                params![id.as_bytes(), failure],
-            )?;
-            Ok(())
-        })
-    }
 }
 
 /// The expiry of a lock at the hub at `url` saying `info`, paying `invoice`
@@ -604,12 +561,6 @@ impl<T: Transport> Wallet<T> {
         let lock = match self.lock_via(&url, &offer.address, &hash)? {
             Some(lock) => self.follow_lock(&lock.id).await?,
             None => {
-                if let Some(lock) = self.live_lock(&hash, |l| l.invoice.is_some())? {
-                    return Err(Error::Invalid(format!(
-                        "the invoice is being paid through hub {}, by lock {}",
-                        lock.hub, lock.id
-                    )));
-                }
                 let at = (url.as_str(), &info);
                 // Of a total agreed, the provider's part alone may be more
                 // than quoted if the hub's is less: the total is checked.
@@ -713,12 +664,6 @@ impl<T: Transport> Wallet<T> {
             return Box::pin(self.paying_via(&provider, &only.url, request, max_fee, first, false))
                 .await;
         }
-        if let Some(lock) = self.live_lock(&hash, |l| l.invoice.is_some())? {
-            return Err(Error::Invalid(format!(
-                "the invoice is being paid through hub {}, by lock {}",
-                lock.hub, lock.id
-            )));
-        }
         let request = invoice.to_string();
         let mut expiries = Vec::new();
         let mut fee = Msat::ZERO;
@@ -810,22 +755,6 @@ impl<T: Transport> Wallet<T> {
             l.hub == url
                 && l.payee == *payee
                 && l.hash == *hash
-                && l.invoice.is_none()
-                && !matches!(l.state, LockState::Refunded | LockState::Abandoned(_))
-        }))
-    }
-
-    /// The latest lock under `hash`, unless refunded or given up, that
-    /// `paying` says pays its invoice.
-    fn live_lock(
-        &self,
-        hash: &[u8; 32],
-        paying: impl Fn(&Lock) -> bool,
-    ) -> Result<Option<Lock>, Error> {
-        let locks = self.locks()?;
-        Ok(locks.into_iter().find(|l| {
-            l.hash == *hash
-                && paying(l)
                 && !matches!(l.state, LockState::Refunded | LockState::Abandoned(_))
         }))
     }
@@ -1138,8 +1067,8 @@ impl<T: Transport> Wallet<T> {
             };
             let body = serde_json::to_string(&body).map_err(invalid)?;
             tx.execute(
-                "INSERT INTO invoices (hash, hub, preimage, amount, body, created_at, protected)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+                "INSERT INTO invoices (hash, hub, preimage, amount, body, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![hash, hub, preimage, sql(amount)?, body, now()],
             )?;
             tx.execute(
@@ -1232,11 +1161,11 @@ impl<T: Transport> Wallet<T> {
     }
 
     async fn advance_invoice_from(&self, hash: &[u8; 32]) -> Result<(), Error> {
-        type Row = (String, [u8; 32], i64, String, Option<String>, bool, bool);
+        type Row = (String, [u8; 32], i64, String, Option<String>, bool);
         let row: Option<Row> = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT r.url, i.preimage, i.amount, i.body, i.request,
-                    i.done_at IS NULL AND i.canceled IS NULL, i.protected
+                    i.done_at IS NULL AND i.canceled IS NULL
                  FROM invoices i JOIN reach r ON r.hub = i.hub WHERE i.hash = ?1",
                 [hash],
                 |r| {
@@ -1247,123 +1176,30 @@ impl<T: Transport> Wallet<T> {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
-                        r.get(6)?,
                     ))
                 },
             )
             .optional()?)
         })?;
-        let (url, preimage, amount, body, request, open, protected) =
+        let (url, preimage, amount, body, request, open) =
             row.ok_or_else(|| Error::UnknownPayment(hex::encode(hash)))?;
         if !open {
             return Ok(());
         }
-        let via = self.store.read(|c| via(c, hash))?;
-        if let Some((provider, asks)) = via {
-            return self
-                .advance_invoice_via(
-                    hash,
-                    (&url, &provider),
-                    (preimage, crate::store::msat(amount), asks),
-                    &body,
-                    request,
-                )
-                .await;
-        }
-        if request.is_none() {
-            let body: Receive = serde_json::from_str(&body).map_err(invalid)?;
-            let asked = self
-                .post::<Receiving>(&url, licash_api::LN_RECEIVE, &body)
-                .await;
-            let receiving = match asked {
-                Ok(receiving) => receiving,
-                // Refused before the hub made an invoice.
-                Err(Error::Refused { problem, .. }) => {
-                    return self.cancel_invoice(hash, &format!("refused: {problem}"));
-                }
-                Err(e) => return Err(e),
-            };
-            let invoice = decode(&receiving.request).map_err(|e| unavailable(&url, e))?;
-            let of: [u8; 32] = *invoice.payment_hash().as_ref();
-            let least = crate::store::msat(amount).msat();
-            if of != *hash
-                || invoice
-                    .amount_milli_satoshis()
-                    .is_none_or(|msat| msat < least)
-            {
-                return Err(unavailable(
-                    &url,
-                    "it answered an invoice of another payment",
-                ));
-            }
-            if let Some(memo) = &body.memo {
-                // Never handed out: the payer would not read what it was asked to.
-                if described(&invoice).as_ref() != Some(memo) {
-                    return self.cancel_invoice(hash, "its hub left the memo out of the invoice");
-                }
-            }
-            // Never handed out: its payer, an LNURL service, would refuse it.
-            if body
-                .msat
-                .is_some_and(|msat| invoice.amount_milli_satoshis() != Some(msat.msat()))
-            {
-                return self.cancel_invoice(hash, "its hub's invoice asks another amount");
-            }
-            if body
-                .description_hash
-                .as_ref()
-                .is_some_and(|asked| committed(&invoice).map(Vec::from) != Some(asked.0.clone()))
-            {
-                return self
-                    .cancel_invoice(hash, "its hub's invoice commits to another description");
-            }
-            self.store.write(|tx| {
-                tx.execute(
-                    "UPDATE invoices SET request = ?2 WHERE hash = ?1",
-                    params![hash, invoice.to_string()],
-                )?;
-                Ok(())
-            })?;
-            tracing::info!(hash = %hex::encode(hash), %url, "invoice made");
-        }
-        let status: ReceiveStatus = self.get(&url, &licash_api::ln_receive_state(hash)).await?;
-        let lock = status.lock().map_err(|p| unavailable(&url, p))?;
-        let lock = match (status.state, lock) {
-            (ReceiveState::Open, _) => return Ok(()),
-            (ReceiveState::Canceled, _) => return self.cancel_invoice(hash, "canceled by its hub"),
-            (_, None) => return Err(unavailable(&url, "a payment locked to no lock")),
-            (_, Some(lock)) => lock,
+        // One of an older wallet's, asked of a hub's gateway: no provider
+        // answers for it, and no hub serves it now.
+        let Some((provider, asks)) = self.store.read(|c| via(c, hash))? else {
+            tracing::debug!(hash = %hex::encode(hash), "an invoice of a hub's gateway is not followed");
+            return Ok(());
         };
-        self.store.write(|tx| {
-            tx.execute(
-                "UPDATE invoices SET lock = ?2 WHERE hash = ?1",
-                params![hash, lock.as_bytes()],
-            )?;
-            Ok(())
-        })?;
-        let (lock, least) = (hex::encode(lock.as_bytes()), crate::store::msat(amount));
-        let claimed = match protected {
-            true => (self.claim_protected(&url, &lock, &preimage, least, None)).await,
-            false => self.claim_paying(&url, &lock, &preimage, least, None).await,
-        };
-        match claimed {
-            Ok(_) | Err(Error::AlreadyReceived) => {}
-            // Refunded, too late to claim, or not a lock to this wallet.
-            Err(Error::Invalid(reason)) => return self.cancel_invoice(hash, &reason),
-            Err(Error::PaysNothing) => {
-                return self.cancel_invoice(hash, "its lock pays this wallet nothing");
-            }
-            Err(e) => return Err(e),
-        }
-        self.store.write(|tx| {
-            tx.execute(
-                "UPDATE invoices SET done_at = ?2 WHERE hash = ?1 AND done_at IS NULL",
-                params![hash, now()],
-            )?;
-            Ok(())
-        })?;
-        tracing::info!(hash = %hex::encode(hash), %url, %least, "invoice paid");
-        Ok(())
+        self.advance_invoice_via(
+            hash,
+            (&url, &provider),
+            (preimage, crate::store::msat(amount), asks),
+            &body,
+            request,
+        )
+        .await
     }
 
     /// [`Wallet::advance_invoice_from`], of an invoice asked of `provider`
@@ -1519,13 +1355,9 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    fn cancel_invoice(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
-        self.cancel_invoice_via(hash, reason, None)
-    }
-
-    /// [`Wallet::cancel_invoice`], recording `outcome` for the provider the
-    /// invoice was asked of, if one was, as the cancelation is: none for
-    /// what is not its doing.
+    /// Cancel the invoice of `hash`, recording `outcome` for the provider
+    /// it was asked of, as the cancelation is: none for what is not its
+    /// doing.
     fn cancel_invoice_via(
         &self,
         hash: &[u8; 32],
@@ -1579,7 +1411,7 @@ impl<T: Transport> Wallet<T> {
 }
 
 const INVOICES: &str = "SELECT i.hash, r.url, i.amount, i.request, i.done_at IS NOT NULL,
-    i.canceled, i.created_at, i.lock, i.done_at, i.protected, i.body
+    i.canceled, i.created_at, i.lock, i.done_at, i.body
     FROM invoices i JOIN reach r ON r.hub = i.hub";
 
 fn invoice_of(r: &Row<'_>) -> rusqlite::Result<Invoice> {
@@ -1597,16 +1429,8 @@ fn invoice_of(r: &Row<'_>) -> rusqlite::Result<Invoice> {
         created_at: r.get(6)?,
         lock: r.get::<_, Option<[u8; 32]>>(7)?.map(hex::encode),
         received_at: r.get(8)?,
-        protected: r.get(9)?,
-        // As asked of a hub or a provider: an older wallet's asked none.
-        memo: {
-            let body = r.get::<_, String>(10)?;
-            match serde_json::from_str::<Receive>(&body) {
-                Ok(asked) => asked.memo,
-                Err(_) => serde_json::from_str::<ReceiveRequest>(&body)
-                    .ok()
-                    .and_then(|asked| asked.memo),
-            }
-        },
+        memo: serde_json::from_str::<ReceiveRequest>(&r.get::<_, String>(9)?)
+            .ok()
+            .and_then(|asked| asked.memo),
     })
 }

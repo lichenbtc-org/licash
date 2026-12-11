@@ -1841,8 +1841,7 @@ impl Wallet {
                 l.state,
                 licash_wallet::LockState::Requested | licash_wallet::LockState::Locked
             );
-            let invoice = l.invoice.is_some() || l.via.is_some();
-            under_way && invoice && l.failure.is_none()
+            under_way && l.via.is_some() && l.failure.is_none()
         });
         let locked: Msat = locks.map(|l| l.amount.saturating_add(l.fee)).sum();
         Ok(sent.saturating_add(locked))

@@ -233,7 +233,7 @@ pub enum Error {
     /// ([`Wallet::set_fee_ceilings`]): its owner's to approve.
     #[error("hub {hub} charges more than agreed: approve its fees to pay there")]
     FeesRaised { hub: String },
-    /// A swap provider, or a hub's gateway, `who`, asks `asked` in
+    /// A swap provider `who` asks `asked` in
     /// fees where the quote agreed to at most `agreed`: nothing was
     /// locked. Its owner's to accept, asking for a quote again.
     #[error("{reason}")]
@@ -768,8 +768,8 @@ pub enum Protection {
     Unclaimable(String),
 }
 
-/// Judges a lock paying the wallet before its preimage of a deposit or a
-/// protected invoice is revealed ([`Wallet::guard_reveals`]). An error
+/// Judges a lock paying the wallet before its preimage of a deposit is
+/// revealed ([`Wallet::guard_reveals`]). An error
 /// reveals nothing.
 pub type RevealGuard =
     std::sync::Arc<dyn Fn(&Revealing<'_>) -> Result<Protection, String> + Send + Sync>;
@@ -1016,8 +1016,8 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// Reveal the preimage of a lock paying the wallet for a deposit or a
-    /// protected invoice, the wallet knowing the chain's height of itself,
+    /// Reveal the preimage of a lock paying the wallet for a deposit, the
+    /// wallet knowing the chain's height of itself,
     /// only as `guard` judges it: where it says a contract claims the lock
     /// should the hub keep its notes, once its checkpoint is found of the
     /// chain ([`Wallet::see_checkpoints`]) and with [`PROTECTED_MARGIN`]

@@ -51,7 +51,7 @@ pub struct StatsParts<'a> {
 pub enum Way {
     /// In notes.
     Licash,
-    /// Over Lightning, through a hub or a swap provider.
+    /// Over Lightning, through a swap provider.
     Lightning,
     /// On Bitcoin.
     Bitcoin,
@@ -499,7 +499,7 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
                     event.hub_fee_msat = Some(hub);
                     event.provider_fee_msat = Some(settled - hub);
                 }
-                // Through the hub's gateway, all of it is the hub's.
+                // Its provider unknown: all of it is counted as the hub's.
                 None => event.hub_fee_msat = Some(settled),
             }
             if matches!(lock.map(|l| &l.state), Some(LockState::Refunded)) {

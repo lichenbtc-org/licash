@@ -168,7 +168,7 @@ pub enum LicashError {
     /// [`Wallet::approve_fees`]).
     #[error("hub {hub} charges more than agreed: approve its fees to pay there")]
     FeesRaised { hub: String },
-    /// A swap provider, or a hub's gateway, at `who`, asks `asked_msat`
+    /// A swap provider at `who` asks `asked_msat`
     /// in fees where the quote said `agreed_msat`: nothing was paid. Quote
     /// again, and pay at the new fee only once the user accepts it.
     #[error("{reason}")]
@@ -1295,7 +1295,7 @@ pub enum Scanned {
     },
     /// A payment handed over, to [`Wallet::receive`].
     Payment,
-    /// A Lightning invoice, to pay through a hub: what it asks.
+    /// A Lightning invoice, to pay through a swap provider: what it asks.
     Invoice {
         amount_msat: u64,
         description: Option<String>,
@@ -1372,7 +1372,7 @@ impl LnurlPay {
     }
 }
 
-/// A Lightning invoice the wallet asked a hub for, to be paid with
+/// A Lightning invoice the wallet asked a swap provider for, to be paid with
 /// ([`Wallet::ask_invoice`]), and where it stands.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
@@ -1382,8 +1382,8 @@ pub struct LightningInvoice {
     pub hub: String,
     /// What it pays the wallet, in notes.
     pub amount_msat: u64,
-    /// The BOLT11 invoice to hand the payer, once its hub made it, and
-    /// what it asks of them: `amount_msat` and the hub's fee.
+    /// The BOLT11 invoice to hand the payer, once its provider made it,
+    /// and what it asks of them: `amount_msat` and the provider's fee.
     pub request: Option<String>,
     pub asks_msat: Option<u64>,
     /// Done once its notes are taken.
@@ -1527,9 +1527,9 @@ pub enum Kind {
     Moved,
     /// A coin paid on Bitcoin, not moved yet.
     Onchain,
-    /// A Lightning invoice paid through a hub.
+    /// A Lightning invoice paid through a swap provider.
     Lightning,
-    /// Paid over Lightning: an invoice the wallet asked a hub for.
+    /// Paid over Lightning: an invoice the wallet asked a swap provider for.
     Invoice,
     /// Notes paid out to an address on Bitcoin, through a swap provider.
     Payout,
@@ -1639,8 +1639,8 @@ pub enum Details {
         waiting: bool,
     },
     /// A Lightning invoice paid through `hub`: the `preimage` its payment
-    /// bought once paid, or why it was not. Paid by `hub`'s gateway, or by
-    /// the swap `provider`, at its URL, for a lock of notes at `hub` that
+    /// bought once paid, or why it was not. Paid by the swap
+    /// `provider`, at its URL, for a lock of notes at `hub` that
     /// expires at block `expiry`: a payment it failed returns its notes
     /// only then, `refund_blocks` from the hub's tip while under way.
     Lightning {

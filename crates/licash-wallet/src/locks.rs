@@ -105,8 +105,7 @@ impl From<[u8; 32]> for Condition {
 pub const CLAIM_MARGIN: u32 = 3;
 
 /// Blocks before its expiry within which the wallet reveals no preimage of
-/// a protected lock (a deposit's, or a protected invoice's, as a hub's
-/// gateway made them before) that a contract of its claims
+/// a protected lock (a deposit's) that a contract of its claims
 /// ([`Wallet::guard_reveals`]), at the higher of its hub's height and the
 /// chain's as the wallet knows it of itself ([`Wallet::tip`]): should the
 /// hub not issue its notes, the wallet still activates the lock on Bitcoin
@@ -157,11 +156,9 @@ pub struct Lock {
     /// The height from which, at its depth, the lock is refunded unpaid.
     pub expiry: u32,
     pub state: LockState,
-    /// The Lightning invoice the lock pays through its hub, if any.
-    pub invoice: Option<String>,
     /// The Lightning invoice a swap provider pays for the lock, if any.
     pub via: Option<Via>,
-    /// Why its hub, or the provider, failed or refused to pay the invoice:
+    /// Why the provider failed or refused to pay the invoice:
     /// the lock is refunded, once expired if paying a provider.
     pub failure: Option<String>,
     /// What it cost this wallet once settled: the notes it spent less those
@@ -256,16 +253,14 @@ pub(crate) struct PreparedLock {
 impl PreparedLock {
     pub(crate) fn record(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
         // One lock pays an invoice, however often or concurrently asked: a
-        // second under its hash would pay it twice on its one preimage. A
-        // lock of an older version paying it through its hub's gateway
-        // (`invoice` set) counts as well.
+        // second under its hash would pay it twice on its one preimage.
         if self.via.is_some() {
             let paying: Option<[u8; 32]> = tx
                 .query_row(
                     "SELECT l.id FROM locks l
                      LEFT JOIN lock_settlements s ON s.id = l.id
                      LEFT JOIN lock_routes v ON v.id = l.id
-                     WHERE l.hash = ?1 AND (l.invoice IS NOT NULL OR v.id IS NOT NULL)
+                     WHERE l.hash = ?1 AND v.id IS NOT NULL
                         AND l.abandoned IS NULL AND s.branch IS NOT 'refund'
                      LIMIT 1",
                     [self.hash],
@@ -636,14 +631,12 @@ impl<T: Transport> Wallet<T> {
             bool,
             bool,
             Option<String>,
-            Option<String>,
             Option<(String, String)>,
         );
         let row: Row = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT l.hub, r.url, l.request, l.certificate IS NOT NULL,
                     s.id IS NOT NULL, l.abandoned,
-                    CASE WHEN l.failure IS NULL THEN l.invoice END,
                     CASE WHEN l.failure IS NULL THEN v.provider END, v.invoice
                  FROM locks l JOIN reach r ON r.hub = l.hub
                  LEFT JOIN lock_settlements s ON s.id = l.id
@@ -658,13 +651,12 @@ impl<T: Transport> Wallet<T> {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
-                        r.get(6)?,
-                        r.get::<_, Option<String>>(7)?.zip(r.get(8)?),
+                        r.get::<_, Option<String>>(6)?.zip(r.get(7)?),
                     ))
                 },
             )?)
         })?;
-        let (hub, url, request, certified, done, abandoned, invoice, via) = row;
+        let (hub, url, request, certified, done, abandoned, via) = row;
         if let Some(reason) = abandoned {
             let id = hex::encode(id.as_bytes());
             return Err(Error::Abandoned { id, reason });
@@ -697,9 +689,6 @@ impl<T: Transport> Wallet<T> {
                 Ok(())
             })?;
             tracing::info!(id = %hex::encode(id.as_bytes()), %url, "locked");
-        }
-        if let Some(invoice) = invoice {
-            self.ask_payment(&url, id, &invoice).await?;
         }
         // Each step until it settles: the provider answers where its
         // payment stands, and learns of it if it never heard.
@@ -1563,7 +1552,7 @@ impl<T: Transport> Wallet<T> {
 
 const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.expiry_height,
     l.certificate IS NOT NULL, s.branch, s.preimage, s.id IS NOT NULL, l.abandoned,
-    l.created_at, l.invoice, l.failure, v.provider, v.invoice,
+    l.created_at, l.failure, v.provider, v.invoice,
     (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
     (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id),
     l.tx_bytes IS NOT NULL, l.point
@@ -1603,10 +1592,10 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         _ if certified => LockState::Locked,
         _ => LockState::Requested,
     };
-    let (spent, kept): (Option<i64>, i64) = (r.get(17)?, r.get(18)?);
-    let via: Option<String> = r.get(15)?;
+    let (spent, kept): (Option<i64>, i64) = (r.get(16)?, r.get(17)?);
+    let via: Option<String> = r.get(14)?;
     let via = via
-        .zip(r.get(16)?)
+        .zip(r.get(15)?)
         .map(|(provider, invoice)| Via { provider, invoice });
     let cost = match state {
         LockState::Paid(_) | LockState::Refunded => {
@@ -1622,15 +1611,14 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         hub: r.get(1)?,
         payee,
         hash: r.get(3)?,
-        point: r.get(20)?,
-        tx: r.get(19)?,
+        point: r.get(19)?,
+        tx: r.get(18)?,
         amount: crate::store::msat(amount),
         fee: crate::store::msat(fee),
         expiry: r.get(6)?,
         state,
-        invoice: r.get(13)?,
         via,
-        failure: r.get(14)?,
+        failure: r.get(13)?,
         cost,
         created_at: r.get(12)?,
     }))

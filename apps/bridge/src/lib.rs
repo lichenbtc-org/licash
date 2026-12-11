@@ -1183,10 +1183,8 @@ impl<T: Transport> Bridge<T> {
     fn lock_for(&self, payment: &Payment) -> Result<Option<Lock>, Error> {
         let locks = self.wallet.locks().map_err(wallet_error)?;
         Ok(locks.into_iter().find(|lock| {
-            // Paying its invoice through the hub, or through a provider.
-            lock.hash == payment.hash
-                && (lock.invoice.is_some() || lock.via.is_some())
-                && lock.created_at >= payment.started_at
+            // Paying its invoice through a provider.
+            lock.hash == payment.hash && lock.via.is_some() && lock.created_at >= payment.started_at
         }))
     }
 

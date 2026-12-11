@@ -148,9 +148,8 @@ pub fn history<T: Transport>(
         activity
     }));
     for lock in wallet.locks()? {
-        let via = lock.via.as_ref().map(|v| &v.invoice);
-        if let Some(invoice) = lock.invoice.as_ref().or(via) {
-            history.push(lightning_activity(&lock, invoice));
+        if let Some(via) = &lock.via {
+            history.push(lightning_activity(&lock, &via.invoice));
         }
     }
     history.extend(payout_activities(wallet)?);
@@ -373,37 +372,31 @@ pub fn details<T: Transport>(
         }
         Kind::Lightning => {
             let lock = wallet.locks()?.into_iter().find(|l| l.id == id);
-            let lock = lock
-                .filter(|l| l.invoice.is_some() || l.via.is_some())
-                .ok_or_else(unknown)?;
+            let lock = lock.ok_or_else(unknown)?;
+            let via = lock.via.clone().ok_or_else(unknown)?;
             let (preimage, failure) = match &lock.state {
                 licash_wallet::LockState::Paid(p) => (Some(hex::encode(p)), None),
                 licash_wallet::LockState::Abandoned(why) => (None, Some(why.clone())),
                 _ => (None, lock.failure.clone()),
             };
-            let (provider, invoice) = match lock.via {
-                Some(via) => (Some(via.provider), via.invoice),
-                None => (None, lock.invoice.unwrap_or_default()),
-            };
-            let expiry = provider.is_some().then_some(lock.expiry);
             // Only a provider's payment waits for its lock to expire.
             let under_way = matches!(
                 lock.state,
                 licash_wallet::LockState::Requested | licash_wallet::LockState::Locked
             );
-            let refund_blocks = match (&provider, under_way) {
-                (Some(_), true) => (wallet.hubs()?.into_iter())
+            let refund_blocks = match under_way {
+                true => (wallet.hubs()?.into_iter())
                     .find(|(url, _)| *url == lock.hub)
                     .map(|(_, info)| licash_wallet::refund_blocks(&info, lock.expiry)),
-                _ => None,
+                false => None,
             };
             Ok(Details::Lightning {
                 hub: lock.hub,
-                invoice,
+                invoice: via.invoice,
                 preimage,
                 failure,
-                provider,
-                expiry,
+                provider: Some(via.provider),
+                expiry: Some(lock.expiry),
                 refund_blocks,
             })
         }
@@ -831,7 +824,7 @@ pub fn received_activity(
 }
 
 /// The line of the history of `lock`, paying `invoice`: what the invoice
-/// asks, and the fee: the gateway's, or the provider's and the hub's, on
+/// asks, and the fee: the provider's and the hub's, on
 /// top once paid, or while under way; the hub's refund fee once refunded;
 /// none if given up. A provider's payment that failed is under way until
 /// its lock expires, and says so.

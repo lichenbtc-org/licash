@@ -2908,7 +2908,7 @@ fn lock_json(lock: &Lock) -> serde_json::Value {
     json!({
         "id": lock.id, "hub": lock.hub, "payee": encode(&lock.payee),
         "amount": say::json_sat(lock.amount), "fee": say::json_sat(lock.fee), "hash": hex::encode(lock.hash), "expiry": lock.expiry,
-        "state": lock_state(&lock.state), "preimage": preimage, "invoice": lock.invoice,
+        "state": lock_state(&lock.state), "preimage": preimage,
         "via": lock.via.as_ref().map(|v| json!({"provider": v.provider, "invoice": v.invoice})),
         "failure": lock.failure, "created_at": lock.created_at,
     })
@@ -2943,23 +2943,17 @@ fn invoice_json(invoice: &Invoice) -> serde_json::Value {
     json!({
         "hash": invoice.hash, "hub": invoice.hub, "amount": say::json_sat(invoice.amount),
         "request": invoice.request, "state": invoice_state(&invoice.state),
-        "created_at": invoice.created_at, "protected": invoice.protected,
-        "memo": invoice.memo,
+        "created_at": invoice.created_at, "memo": invoice.memo,
     })
 }
 
 fn invoice_line(invoice: &Invoice) -> String {
     format!(
-        "{}  invoice {}  {}  via {}{}  {}{}",
+        "{}  invoice {}  {}  via {}  {}{}",
         say::when(invoice.created_at),
         invoice_state(&invoice.state),
         say::sat(invoice.amount),
         invoice.hub,
-        if invoice.protected {
-            " (protected)"
-        } else {
-            ""
-        },
         invoice.hash,
         invoice
             .memo
