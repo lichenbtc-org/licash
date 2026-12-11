@@ -3,9 +3,9 @@
 //! the wallet holds notes at covers it alone.
 //!
 //! The wallet locks to the provider at each hub chosen ([`plan`]), all
-//! under the one hash of the payment, or of a swap of point locks each under
-//! a point of its own: the first lock's point `T` and `T + e·G` for each lock
-//! beside it, `e` its recorded tweak. It asks the provider once, naming
+//! under the one hash of the payment (an invoice's or a payout's), or, of a
+//! swap of notes, each under a point of its own: the first lock's point `T`
+//! and `T + e·G` for each lock beside it, `e` its recorded tweak. It asks the provider once, naming
 //! every lock ([`licash_api::swaps::Request::parts`]), and the provider
 //! claims all of them or none. The first lock is the payment's own: its id
 //! names the payment to the provider, and the wallet records the locks beside

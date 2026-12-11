@@ -1,5 +1,6 @@
 //! The swap provider API, version 1: a provider swaps notes at one hub for
-//! notes at another, atomically, with a timed lock at each under one hash.
+//! notes at another, atomically, with a timed lock at each: point locks, and
+//! hash locks for what touches Bitcoin or Lightning.
 //!
 //! | Path | Body | Answer |
 //! |------|------|--------|
@@ -17,25 +18,26 @@
 //! | `GET /v1/swaps/deposit/{hash}` |  | [`crate::ReceiveStatus`] |
 //! | `POST /v1/swaps/deposit/{hash}` | [`crate::Funding`] | [`crate::ReceiveStatus`] |
 //!
-//! The client draws a preimage and locks, at hub `from`, the amount and the
-//! provider's fee to [`Info::address`] under its hash, then asks for the
-//! swap. Once the provider checked that lock, it locks the amount at hub
-//! `to` to the client under the same hash, expiring [`Info::margin`]
-//! blocks earlier at least. The client claims that lock with the preimage,
-//! which its hub then shows the provider, who claims the client's lock with
-//! it. A lock unclaimed is refunded once expired: if the provider never
-//! locks, or the client never claims, each gets its own notes back.
+//! A swap of notes is of point locks only. The client draws a scalar `t` and
+//! a tweak `d`, locks, at hub `from`, the amount and the provider's fee to
+//! [`Info::address`] under the point of `t`, then asks for the swap with
+//! `d`. Once the provider checked that lock, it locks the amount at hub
+//! `to` to the client under the point of `t + d`, expiring [`Info::margin`]
+//! blocks earlier at least. The client claims that lock with `t + d`, which
+//! its hub then shows the provider, who learns `t` and claims the client's
+//! lock with it. A lock unclaimed is refunded once expired: if the provider
+//! never locks, or the client never claims, each gets its own notes back.
 //!
-//! A provider with [`Info::chain`] pays notes out on Bitcoin the same way:
+//! A provider with [`Info::chain`] pays notes out on Bitcoin under hashes:
 //! the client locks a coin's value and the provider's fee to it at hub
-//! `from`, and the provider locks a coin on chain under the same hash
+//! `from` under a hash, and the provider locks a coin on chain under it
 //! (licash_onchain's `Htlc`: the client's key and the preimage claim it,
 //! the provider's key takes it back after its timeout). The client's claim
 //! pays its payee, and shows the provider the preimage it claims the
 //! client's lock with.
 //!
 //! A provider with [`Info::lightning`] pays Lightning invoices from its own
-//! node the same way: the client locks the invoice's amount and the
+//! node under hashes: the client locks the invoice's amount and the
 //! provider's fee to it at hub `from`, under the invoice's hash, and the
 //! provider pays the invoice along routes whose timelock ends
 //! [`Lightning::slack`] blocks before that lock expires. The preimage the
@@ -689,17 +691,18 @@ pub struct LightningQuoted {
 }
 
 /// Swap the client's `lock` at hub `from`, which pays the provider, for a
-/// lock of `amount` to `address` at hub `to` under the same hash. The same
-/// request again answers where the swap stands.
+/// lock of `amount` to `address` at hub `to`. The same request again answers
+/// where the swap stands.
 ///
-/// A swap of a point lock ([`crate::LockKind::Point`]) names a `tweak`
-/// `d`, a nonzero scalar: the provider's lock at `to` is paid by the scalar
-/// of `T + d·G`, for `T` the point of the client's lock, so that the hubs
-/// see unrelated points. The client claims it with `t + d`, which shows the
-/// provider `t` for the client's lock. Only a provider naming
-/// [`FEATURE_POINT_SWAPS`] takes it, between hubs naming
-/// [`crate::FEATURE_POINT_LOCKS`]: a point lock goes with a tweak, a hash
-/// lock without.
+/// The client's lock is a point lock ([`crate::LockKind::Point`]) and the
+/// request names a `tweak` `d`, a nonzero scalar: the provider's lock at `to`
+/// is paid by the scalar of `T + d·G`, for `T` the point of the client's
+/// lock, so that the hubs see unrelated points. The client claims it with
+/// `t + d`, which shows the provider `t` for the client's lock. Only a
+/// provider naming [`FEATURE_POINT_SWAPS`] takes it, between hubs naming
+/// [`crate::FEATURE_POINT_LOCKS`]. A request without a `tweak`, or for a
+/// hash lock, is declined (the field stays optional on the wire, the
+/// provider decides).
 ///
 /// A client whose balance is split between hubs pays one swap from
 /// several, each lock a part of its payment: the request's own `from`,
@@ -708,10 +711,9 @@ pub struct LightningQuoted {
 /// one lock at `to` and, once the client claims it, claims every part with
 /// the secret that claim shows. Together the parts pay `amount` and the
 /// provider's fee on it, `amount` being what the client receives at `to`.
-/// Hash locks all lie under the one hash, and a part has no tweak. Point
-/// locks lie under `T` (the first part) and `T + e·G` (the others, `e` the
-/// part's `tweak`, nonzero and unlike any other's), so that no two hubs see
-/// one point. A provider takes parts only if it names [`FEATURE_PARTS`],
+/// The locks lie under `T` (the first part) and `T + e·G` (the others, `e`
+/// the part's `tweak`, nonzero and unlike any other's), so that no two hubs
+/// see one point. A provider takes parts only if it names [`FEATURE_PARTS`],
 /// and one that does not would take the first alone: a client asks no
 /// other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

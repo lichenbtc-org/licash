@@ -1,41 +1,39 @@
 //! Swaps of notes at one hub for notes at another, through a swap provider
 //! ([`licash_api::swaps`]).
 //!
-//! The wallet draws a preimage and records the swap with it before it
-//! locks the amount and the provider's fee to the provider at hub `from`,
-//! under its hash. It then asks the provider for the swap and, once the
-//! provider locked the amount to it at hub `to` under the same hash, checks
-//! that lock and claims it, revealing the preimage that pays the provider
-//! its own lock in turn. If the provider never locks, the wallet's lock is
-//! refunded once expired, as [`Wallet::resume`] follows it.
+//! A swap of notes is of point locks only: the provider and both hubs name
+//! `point-locks`, or the swap is refused before anything is locked. The
+//! wallet draws a scalar `t` and a tweak `d`, records both with the swap
+//! before it locks the amount and the provider's fee to the provider at hub
+//! `from` under the point of `t`, and asks the provider with `d` to lock the
+//! amount at hub `to` under the point of `t + d`. Once the provider did, the
+//! wallet checks that lock and claims it with `t + d`, which shows the
+//! provider `t` to claim its own lock in turn: the two hubs see unrelated
+//! points, and the swap's id here is the x coordinate of the first. If the
+//! provider never locks, the wallet's lock is refunded once expired, as
+//! [`Wallet::resume`] follows it.
 //!
 //! The provider is asked to lock to a one-time address of the wallet's, one
-//! for each swap, never the address it reuses: it sees the hash, the
+//! for each swap, never the address it reuses: it sees the point, the
 //! amount and the timing of its lock, and nothing that links two swaps to
 //! one wallet. The address is derived from the seed and a number stored
 //! with the swap (`receive_owners`), so a retry asks the same one and a
 //! restored wallet derives it again.
 //!
-//! A swap is of point locks instead when the provider and both hubs name
-//! `point-locks` and the wallet has a guard for such locks
-//! ([`Wallet::guard_point_locks`]): the wallet draws a scalar `t` and a
-//! tweak `d`, records both with the swap before it locks to the provider
-//! at `from` under the point of `t`, and asks the provider with `d` to lock
-//! at `to` under the point of `t + d`. It claims that lock with `t + d`,
-//! which shows the provider `t`: the two hubs see unrelated points, and the
-//! swap's id here is the x coordinate of the first. A hash swap is made
-//! otherwise.
+//! The wallet claims the provider's lock as a point lock is claimed
+//! ([`Wallet::claim_seen`]): where a contract of its is at the hub, as that
+//! contract protects it ([`Wallet::guard_point_locks`]); where none is, on
+//! trust in the hub, as a hash lock is.
 
 use licash::{
     amount::Msat,
     crypto::{generator_mul, random_scalar, Point, ScalarBytes},
-    spend::{lock_hash, ProposalId},
+    spend::ProposalId,
 };
 use licash_api::{
     swaps::{self, State as Theirs},
     Code, Info, FEATURE_POINT_LOCKS,
 };
-use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
 use std::{sync::PoisonError, time::Duration};
 
@@ -193,18 +191,6 @@ struct Secret {
 }
 
 impl Secret {
-    fn hash() -> Self {
-        let mut preimage = [0; 32];
-        OsRng.fill_bytes(&mut preimage);
-        let hash = lock_hash(&preimage);
-        Self {
-            id: hash,
-            preimage,
-            tweak: None,
-            condition: Condition::Hash(hash),
-        }
-    }
-
     fn point() -> Self {
         let (t, d) = (random_scalar(), random_scalar());
         let point = Point::from_projective(&generator_mul(&t));
@@ -248,17 +234,6 @@ fn claimed_with(record: &Record) -> Result<([u8; 32], Option<Point>), Error> {
 
 /// Swaps.
 impl<T: Transport> Wallet<T> {
-    /// Whether a swap through `offer` between hubs of `from` and `to` is
-    /// of point locks: the provider and both hubs name them, and the wallet
-    /// has a guard for claiming them ([`Wallet::guard_point_locks`]).
-    fn swaps_points(&self, offer: &swaps::Info, from: &Info, to: &Info) -> bool {
-        let names = |features: &[String], feature: &str| features.iter().any(|f| f == feature);
-        names(&offer.features, swaps::FEATURE_POINT_SWAPS)
-            && names(&from.features, FEATURE_POINT_LOCKS)
-            && names(&to.features, FEATURE_POINT_LOCKS)
-            && self.point_lock_guard().is_some()
-    }
-
     /// Swap notes at the hub at `from` for `amount` at the hub at `to`,
     /// both added, through the provider at `provider`: lock the amount and
     /// its fee to the provider at `from`, then claim the provider's lock at
@@ -356,11 +331,10 @@ impl<T: Transport> Wallet<T> {
                 .map(|s| (s.url, s.hub, s.info, s.room))
                 .collect(),
         };
-        let points =
-            (sources.iter()).all(|(_, _, info, _)| self.swaps_points(&offer, info, &to_info));
         let mut expiries = Vec::new();
         let mut fee = Msat::ZERO;
         for (url, _, info, _) in &sources {
+            require_points(&provider, &offer, (url, info), (&to, &to_info))?;
             let at = terms(
                 &provider,
                 &offer,
@@ -368,7 +342,6 @@ impl<T: Transport> Wallet<T> {
                 (&to, &to_info),
                 amount,
                 limits,
-                points,
             )?;
             fee = at.fee;
             expiries.push(at.expiry);
@@ -381,11 +354,7 @@ impl<T: Transport> Wallet<T> {
             preimage,
             tweak,
             condition,
-        } = if points {
-            Secret::point()
-        } else {
-            Secret::hash()
-        };
+        } = Secret::point();
         let insert = |tx: &rusqlite::Transaction<'_>| -> Result<(), Error> {
             tx.execute(
                 "INSERT INTO swaps
@@ -415,10 +384,9 @@ impl<T: Transport> Wallet<T> {
             let mut prepared = Vec::new();
             let mut tweaks = Vec::new();
             for (i, (url, hub, info, pay)) in sources.iter().enumerate() {
-                let (condition, tweak) = match (i, condition) {
-                    (0, condition) => (condition, None),
-                    (_, Condition::Hash(hash)) => (Condition::Hash(hash), None),
-                    (_, Condition::Point(_)) => {
+                let (condition, tweak) = match i {
+                    0 => (condition, None),
+                    _ => {
                         let (point, e) = beside_point(&preimage)?;
                         (Condition::Point(point), Some(e))
                     }
@@ -829,16 +797,9 @@ impl<T: Transport> Wallet<T> {
                 }
                 self.witnessed(&to, &to_info, info, &provider)?;
                 let amount = amount.max(info.min);
-                let points = self.swaps_points(info, &from_info, &to_info);
-                let Terms { fee, margin, .. } = terms(
-                    &provider,
-                    info,
-                    from_at,
-                    (&to, &to_info),
-                    amount,
-                    limits,
-                    points,
-                )?;
+                require_points(&provider, info, from_at, (&to, &to_info))?;
+                let Terms { fee, margin, .. } =
+                    terms(&provider, info, from_at, (&to, &to_info), amount, limits)?;
                 Ok((amount, fee, margin))
             })
             .await?;
@@ -970,6 +931,29 @@ impl<T: Transport> Wallet<T> {
     }
 }
 
+/// Refused unless the provider saying `offer` and the hubs of `from` and
+/// `to` all name `point-locks`: a swap of notes is of point locks only.
+fn require_points(
+    provider: &str,
+    offer: &swaps::Info,
+    (from, from_info): (&str, &Info),
+    (to, to_info): (&str, &Info),
+) -> Result<(), Error> {
+    let names = |features: &[String], feature: &str| features.iter().any(|f| f == feature);
+    let missing = if !names(&offer.features, swaps::FEATURE_POINT_SWAPS) {
+        provider
+    } else if !names(&from_info.features, FEATURE_POINT_LOCKS) {
+        from
+    } else if !names(&to_info.features, FEATURE_POINT_LOCKS) {
+        to
+    } else {
+        return Ok(());
+    };
+    Err(Error::Invalid(format!(
+        "{missing} does not name {FEATURE_POINT_LOCKS}: a swap of notes is of point locks only"
+    )))
+}
+
 /// What a swap costs on the terms its provider offers.
 struct Terms {
     /// The provider's fee.
@@ -983,9 +967,8 @@ struct Terms {
 /// The terms of a swap of `amount` from hub `from` to hub `to` on what the
 /// provider offers, unless it swaps not between them, not that amount now,
 /// or more than `limits` allow, or hub `from` admits no lock that expires
-/// late enough for the provider to lock its margin earlier, or, of a swap
-/// of point locks, early enough for the wallet to claim its lock with
-/// [`PROTECTED_MARGIN`] blocks left.
+/// late enough for the provider to lock its margin earlier, or early enough
+/// for the wallet to claim its lock with [`PROTECTED_MARGIN`] blocks left.
 fn terms(
     provider: &str,
     offer: &swaps::Info,
@@ -993,7 +976,6 @@ fn terms(
     (to, to_info): (&str, &Info),
     amount: Msat,
     limits: SwapLimits,
-    points: bool,
 ) -> Result<Terms, Error> {
     if amount.is_zero() {
         return Err(Error::Invalid("nothing to swap".into()));
@@ -1054,11 +1036,7 @@ fn terms(
     // The provider's lock would expire too soon to claim, or before it is
     // made: it declines once the wallet's lock is made, which then stays
     // locked until it expires.
-    let least = match points {
-        true => SWAP_ROOM.max(PROTECTED_MARGIN),
-        false => SWAP_ROOM,
-    };
-    let room = height.max(at_from.height).saturating_add(least);
+    let room = (height.max(at_from.height)).saturating_add(SWAP_ROOM.max(PROTECTED_MARGIN));
     if expiry.saturating_sub(margin) < room {
         return Err(Error::Invalid(format!(
             "provider {provider} locks at {to} {margin} blocks before the wallet's lock \

@@ -1,7 +1,7 @@
 //! Swaps of notes between two hubs through a provider played here, which
 //! follows the point protocol of `licash_api::swaps::Request::tweak`: the
-//! wallet swaps point locks where the provider and both hubs name them and
-//! it guards them, and hash locks else.
+//! wallet swaps point locks where the provider and both hubs name them, and
+//! refuses the swap else.
 
 #[allow(dead_code)]
 mod net;
@@ -107,7 +107,7 @@ impl Desk {
     }
 
     /// The swap of `request`: the provider's lock at B of what the client's
-    /// lock at A pays, under the point the tweak names or the hash.
+    /// lock at A pays, under the point the tweak names.
     async fn swap(&self, request: Request) -> Result<swaps::Swap, Problem> {
         let id = request.lock.0.clone();
         self.requests.lock().unwrap().push(request.clone());
@@ -132,17 +132,6 @@ impl Desk {
                         let to = Point::from_projective(&to);
                         (self.wallet)
                             .lock_point(B, &request.address, request.amount, &to, Some(expiry))
-                            .await
-                    }
-                    (None, None) => {
-                        (self.wallet)
-                            .lock(
-                                B,
-                                &request.address,
-                                request.amount,
-                                incoming.hash,
-                                Some(expiry),
-                            )
                             .await
                     }
                     _ => return Err(Problem::new(Code::Declined, "a point lock and its tweak")),
@@ -194,18 +183,14 @@ impl Desk {
     }
 
     /// The provider claims the client's lock at A with what the client's
-    /// claim at B shows, less the tweak of a swap of points.
+    /// claim at B shows, less the tweak.
     async fn follow(&self, id: &[u8]) {
         let request = self.requests.lock().unwrap()[0].clone();
         let lock = self.locked.lock().unwrap()[id].clone();
         let shown = revealed(&self.net, B, &lock).expect("claimed at B");
-        let secret = match request.tweak().unwrap() {
-            Some(tweak) => {
-                let paid = ScalarBytes(shown).to_scalar().unwrap() - tweak.to_scalar().unwrap();
-                ScalarBytes::from_scalar(&paid).0
-            }
-            None => shown,
-        };
+        let tweak = request.tweak().unwrap().expect("a point swap is tweaked");
+        let paid = ScalarBytes(shown).to_scalar().unwrap() - tweak.to_scalar().unwrap();
+        let secret = ScalarBytes::from_scalar(&paid).0;
         self.wallet
             .claim_revealed(A, &hex::encode(id), &secret)
             .await
@@ -394,7 +379,7 @@ async fn a_point_swap_locks_unrelated_points_at_the_two_hubs() {
 }
 
 #[tokio::test]
-async fn a_swap_is_of_hashes_unless_the_provider_both_hubs_and_the_wallet_take_points() {
+async fn a_swap_is_refused_before_locking_where_the_provider_or_a_hub_names_no_point_locks() {
     let cases = [
         (
             "provider",
@@ -417,34 +402,56 @@ async fn a_swap_is_of_hashes_unless_the_provider_both_hubs_and_the_wallet_take_p
                 ..POINTS
             },
         ),
-        (
-            "guard",
-            Setup {
-                guard: false,
-                ..POINTS
-            },
-        ),
     ];
     for (missing, setup) in cases {
         let eco = Eco::new(setup).await;
         let client = eco.open();
-        let swap = eco.swap(&client).await.unwrap();
-        assert_eq!(swap.state, SwapState::Done, "{missing}");
-        assert_eq!(eco.held(&client, B), Msat::sats(1000), "{missing}");
-        let ours = client
-            .locks()
-            .unwrap()
-            .into_iter()
-            .find(|l| l.hub == A)
-            .unwrap();
-        let theirs = lock_at(&eco.desk.wallet, B);
-        assert_eq!((ours.point, theirs.point), (None, None), "{missing}");
-        assert_eq!(ours.hash, theirs.hash, "{missing}");
-        let requests = eco.desk.requests.lock().unwrap().clone();
-        assert_eq!(requests[0].tweak, None, "{missing}");
-        let shown = revealed(&eco.net, B, &theirs.id).unwrap();
-        assert_eq!(licash::spend::lock_hash(&shown), ours.hash, "{missing}");
+        let refused = eco.swap(&client).await;
+        assert!(
+            matches!(&refused, Err(licash_wallet::Error::Invalid(why))
+                if why.contains("point-locks") && why.contains("point locks only")),
+            "{missing}: {refused:?}"
+        );
+        assert!(client.locks().unwrap().is_empty(), "{missing}");
+        assert!(client.swaps().unwrap().is_empty(), "{missing}");
+        assert!(eco.desk.requests.lock().unwrap().is_empty(), "{missing}");
+        assert_eq!(eco.held(&client, A), Msat::sats(3000), "{missing}");
+        let quote = client
+            .swap_quote(
+                PROVIDER,
+                A,
+                B,
+                Msat::sats(1000),
+                SwapLimits::usual(Msat::sats(1000)),
+            )
+            .await;
+        assert!(
+            matches!(&quote, Err(licash_wallet::Error::Invalid(why)) if why.contains("point-locks")),
+            "{missing}: {quote:?}"
+        );
     }
+}
+
+#[tokio::test]
+async fn a_wallet_without_a_guard_swaps_points_and_claims_on_trust() {
+    let eco = Eco::new(Setup {
+        guard: false,
+        ..POINTS
+    })
+    .await;
+    let client = eco.open();
+    let swap = eco.swap(&client).await.unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    assert_eq!(eco.held(&client, B), Msat::sats(1000));
+    let ours = client
+        .locks()
+        .unwrap()
+        .into_iter()
+        .find(|l| l.hub == A)
+        .unwrap();
+    assert!(ours.point.is_some());
+    let requests = eco.desk.requests.lock().unwrap().clone();
+    assert!(requests[0].tweak.is_some());
 }
 
 #[tokio::test]
