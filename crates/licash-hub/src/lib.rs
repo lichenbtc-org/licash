@@ -889,6 +889,11 @@ impl Hub {
         };
         let mut advertised = licash_api::Info::new(&info.keysets, info.address, fees, locks);
         advertised.nostr = Some(secrets.nostr.1.clone());
+        if self.reads().tx_lock_bytes.is_some() {
+            advertised
+                .features
+                .push(licash_api::FEATURE_TX_LOCKS.into());
+        }
         advertised.max_outputs =
             Some(self.max_outputs() as u32).filter(|&n| n as usize > LEGACY_MAX_OUTPUTS);
         if let Some(checkpoint) = self.checkpoint() {

@@ -85,6 +85,10 @@ pub const REFUND_RELEASED: &str = "/v1/refund/released";
 /// The [`Info::features`] of a hub that answers [`REFUND_RELEASED`]. Older
 /// hubs have no such path: a wallet asks only of a hub naming this.
 pub const FEATURE_REFUND_RELEASED: &str = "refund-released";
+/// Named by a hub that admits locks of a transaction's terms
+/// ([`Lock::transaction`], decided at [`LOCK_DECIDE`]): every one of its
+/// contracts reads them. A wallet makes such a lock only at a hub naming it.
+pub const FEATURE_TX_LOCKS: &str = "tx-locks";
 pub const LN_PAY: &str = "/v1/ln/pay";
 pub const LN_RECEIVE: &str = "/v1/ln/receive";
 /// The path of [`ln_receive_state`], as a route.
@@ -225,6 +229,11 @@ pub fn hash_of(text: &str) -> Result<[u8; 32], Problem> {
 /// The path of lock `id`'s state.
 pub fn lock_state(id: &ProposalId) -> String {
     format!("{LOCK}/{}", hex::encode(id.as_bytes()))
+}
+
+/// The path of lock `id`'s decision ([`LOCK_DECIDE`]).
+pub fn lock_decide(id: &ProposalId) -> String {
+    format!("{LOCK}/{}/decide", hex::encode(id.as_bytes()))
 }
 
 /// The identifier of a lock as [`lock_state`] writes it.
