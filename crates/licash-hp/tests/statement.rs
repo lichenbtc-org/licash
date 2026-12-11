@@ -1630,6 +1630,82 @@ mod chained {
         assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
     }
 
+    /// An early release of a lock's Pay outputs ([`licash::release`]) is,
+    /// to the statement of graph 19, an owner-signed spend of the notes it
+    /// releases: a claim of those notes is owed what it is of their spend,
+    /// and the hub proves it on its chain.
+    #[test]
+    fn a_release_of_a_locks_pay_outputs_is_decided_as_an_owner_signed_spend_of_them() {
+        use licash::{
+            address::Received,
+            release::Release,
+            spend::{TimedLock, TimedTerms},
+        };
+
+        const GRAPH_19: u32 = 19;
+        let (f, _) = stale_on(GRAPH_19);
+        assert!(chained(GRAPH_19));
+        let keyset = f.base.parts().keyset.clone();
+        let hold = hold();
+        let ds: Vec<_> = (0..16).map(|i| derive(SPEND, &hold, 4, 23, i)).collect();
+        let outputs = ds
+            .iter()
+            .map(|d| Output::from_derivation(&keyset, d).unwrap())
+            .collect();
+        let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+        let refund = derive(41, &bob, 8, 29, 1);
+        let checkpoint = f.base.parts().chain.checkpoint.clone();
+        let terms =
+            TimedTerms::new(checkpoint.profile(), checkpoint.commitment(), 4, 3, [5; 32]).unwrap();
+        let lock = Proposal::new(
+            &keyset,
+            vec![derive(41, &bob, 8, 29, 0).message().clone()],
+            point(43),
+            outputs,
+            licash::amount::Msat::ZERO,
+            Some(
+                TimedLock::new(
+                    terms,
+                    vec![Output::from_derivation(&keyset, &refund).unwrap()],
+                    licash::amount::Msat::ZERO,
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+        let received: Vec<_> = ds
+            .iter()
+            .enumerate()
+            .map(|(i, d)| Received {
+                branch: Branch::Pay,
+                position: i as u32,
+                derivation: d.clone(),
+            })
+            .collect();
+        let release = Release::sign(&keyset, &lock, &Scalar::from(SPEND), &received).unwrap();
+        release.verify(&keyset, &lock).unwrap();
+        let evidence = vec![release.to_evidence()];
+
+        let witness = signed_request(3, &f.e, f.b).1;
+        let leaf = |b2| {
+            let publish = licash_statement::testing::leaf_published;
+            carried_exit(&f.base, &witness, &f.bytes, b2, publish)
+        };
+        let x = leaf(64);
+        let want = dense(&f.base, &x, &evidence);
+        assert_eq!((want.0.owed, want.0.mask), (64, 0xffff));
+        let (input, _) = on(&f.base, &x, &evidence, 9);
+        assert_eq!(decided(&input).unwrap(), want);
+        let journal = contract(&f.base).journal();
+        let bytes = input.to_bytes();
+        let back = HubInput::from_bytes(&bytes).unwrap();
+        assert_eq!(licash_hp::check_on(&back, &program()), Ok(journal));
+        let (input, _) = on(&f.base, &leaf(63), &evidence, 9);
+        assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
+        let (input, _) = on(&f.base, &x, &[], 9);
+        assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
+    }
+
     /// Writes the statement input and journal of contract generation
     /// `LICASH_FIXTURE_GRAPH`, frozen in
     /// `crates/licash-contract/tests/generations/` (their test reads
