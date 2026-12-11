@@ -75,6 +75,18 @@ in public, as a deposit's or a receipt's are), so that the notes made are
 not known to it; a failed refresh is only logged and never holds a swap up.
 The same applies to the provider a hub embeds (`licash-hub run --swaps`).
 
+A client's lock the provider will not use need not wait for its expiry.
+Asked (`POST /v1/swaps/release` with `{"from": HUB, "lock": ID}`), the
+provider gives it up if it never took it, or if its swap failed before any
+lock, coin or payment of its own was made for it: its wallet signs away the
+notes the lock pays it and records that before answering, after which no
+swap of that lock is taken. The client hands that release, with its own of
+any change, to the hub, which refunds the lock at once
+([hub.md](hub.md)). Every other swap is declined, its lock left to expire.
+`/v1/swaps/info` names `release` in its features; a client asks only a
+provider that names it, of a hub that names `refund-released`, and does so
+by itself once the provider declined or gave up its swap.
+
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
 out on Bitcoin: a client locks the coin's value and the fees to it at a hub,
