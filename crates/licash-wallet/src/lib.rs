@@ -66,6 +66,7 @@ mod store;
 mod swaps;
 mod target;
 pub mod timer;
+mod upgrade;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -142,6 +143,7 @@ pub use swaps::{
     TERMS_FRESH,
 };
 pub use target::Target;
+pub use upgrade::{give_up_notes, upgrade_summary, Counted, HubNotes, UpgradeSummary};
 
 /// A hub's answer: its HTTP status and body.
 #[derive(Clone, Debug)]

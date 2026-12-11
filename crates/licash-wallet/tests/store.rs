@@ -61,8 +61,8 @@ fn a_file_of_an_earlier_layout_is_refused_and_left_as_it_is() {
 
 /// A wallet of a build before value notes (schema 7) holds notes of
 /// denominations; the ones before that (schema 6, 5) notes of earlier
-/// formats still. This version reads none: each is refused, named as the
-/// build before value notes' to spend it with, and left byte for byte.
+/// formats still. This version reads none: each is refused and left byte
+/// for byte, one of schema 7 naming the command that keeps its coins.
 #[test]
 fn a_wallet_of_the_builds_before_is_refused_and_left_as_it_is() {
     for schema in [5, 6, 7] {
@@ -78,9 +78,13 @@ fn a_wallet_of_the_builds_before_is_refused_and_left_as_it_is() {
         let before = std::fs::read(path(&dir)).unwrap();
         let refused = Wallet::open(&path(&dir), Link(Net::new())).err().unwrap();
         let why = refused.to_string();
+        let says = match schema {
+            7 => "licash-wallet upgrade",
+            _ => "earlier version",
+        };
         assert!(
-            why.contains("before value notes")
-                && why.contains("beta-1")
+            why.contains(says)
+                && !why.contains("beta-1")
                 && why.contains(&format!("schema {schema}")),
             "{why}"
         );

@@ -4,7 +4,9 @@
 //! same file as components of their own (`contracts`, `provider`).
 //!
 //! The file is of one layout: a version other than [`VERSION`] is refused,
-//! and nothing is migrated.
+//! and nothing is migrated. The owner of a wallet of the schema before
+//! gives its notes up, keeping its coins on Bitcoin, with
+//! [`crate::give_up_notes`].
 
 use std::{
     path::Path,
@@ -23,8 +25,8 @@ pub(crate) use licash_store::now;
 /// notes (`docs/value-notes.md`), each of any amount; a file of 7 or less
 /// holds notes of fixed denominations, which this version cannot spend and
 /// never migrates: it is refused, untouched ([`Store::open`]).
-const COMPONENT: &str = "wallet";
-const VERSION: i64 = 8;
+pub(crate) const COMPONENT: &str = "wallet";
+pub(crate) const VERSION: i64 = 8;
 
 // Amounts of notes (notes, payments, locks, fees of a hub or a provider)
 // are millisatoshis; amounts on Bitcoin (a deposit, a payout's coin and
@@ -35,7 +37,7 @@ const VERSION: i64 = 8;
 /// settlement): a row of it is the fact that the stage was reached, and
 /// none that it was not. One optional value written alone is a nullable
 /// column.
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 -- Amounts in millisatoshis unless said to be in satoshis.
 CREATE TABLE meta (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -494,12 +496,17 @@ impl Store {
         let conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
         match licash_store::component_version(&conn, COMPONENT).map_err(setup)? {
             Some(VERSION) => {}
+            Some(7) => {
+                return Err(Error::Setup(format!(
+                    "a wallet of a build before value notes (schema 7, this build reads \
+                     {VERSION}), left as it is: `licash-wallet upgrade` keeps its coins on \
+                     Bitcoin and gives up its notes and contracts (docs/wallet-cli.md)"
+                )))
+            }
             Some(v) if v < VERSION => {
                 return Err(Error::Setup(format!(
-                    "a wallet of a build before value notes (schema {v}, this build reads \
-                     {VERSION}), left as it is: spend or pay out its notes with that build, \
-                     the beta-1 release or a main image from before value notes \
-                     (docs/value-notes.md)"
+                    "a wallet of an earlier version (schema {v}, this build reads {VERSION}), \
+                     refused and left as it is"
                 )))
             }
             Some(v) => {
