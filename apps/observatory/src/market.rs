@@ -301,23 +301,6 @@ pub fn of_hub(id: &str, terms: &HubTerms) -> Vec<Offer> {
             None,
         ));
     }
-    if let Some(l) = &terms.lightning {
-        let max = Some(l.max_pay);
-        out.push(offer(
-            Way::LightningOut,
-            fee(l.pay, Msat::ZERO),
-            Msat::ZERO,
-            max,
-            max,
-        ));
-        out.push(offer(
-            Way::LightningIn,
-            fee(l.receive, Msat::ZERO),
-            l.min_receive,
-            Some(l.max_receive),
-            None,
-        ));
-    }
     if let Some(p) = terms.protection.as_ref().filter(|p| !p.mock) {
         if let Some(price) = contract_price(p) {
             let most = p.max_cap.or(p.cap).map(sats);

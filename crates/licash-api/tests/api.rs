@@ -7,10 +7,8 @@ use licash::{
     note::{Derivation, IssuerKeys, Keyset, Note},
     source::Certificate,
     spend::{
-        lock_hash, ChainProfile, FundedOutput, Output, Proposal, ProposalId, SpendWitness,
-        TimedLock, TimedTerms,
+        lock_hash, ChainProfile, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
     },
-    value::{public_prove, public_verify, PublicProof},
 };
 use licash_api::{
     rate, Code, ContractRange, Contracts, Fee, Fees, Hex, Info, Inquire, Inquired, Issued, Lock,
@@ -280,7 +278,6 @@ fn problems_and_their_statuses_are_the_wire_contract() {
         (Code::Unexpired, "unexpired", 409),
         (Code::Activated, "activated", 409),
         (Code::Unavailable, "unavailable", 503),
-        (Code::Forward, "forward", 409),
         (Code::Declined, "declined", 409),
     ] {
         assert_eq!(serde_json::to_string(&code).unwrap(), format!("\"{name}\""));
@@ -1355,161 +1352,6 @@ fn a_memo_is_its_words_one_space_apart_short_and_printable() {
     }
 }
 
-/// The fixture's outputs as a receipt asks for them: each with its public
-/// amount and the proof that its commitment opens to it, under `FUNDED_CTX`.
-const FUNDED_CTX: [u8; 32] = [5; 32];
-
-fn funded(f: &Fixture) -> Vec<(FundedOutput, u64, PublicProof)> {
-    (f.outputs.iter().enumerate())
-        .map(|(i, d)| {
-            let output = FundedOutput::from_opening(&f.keyset, d.opening()).unwrap();
-            let proof = public_prove(f.keyset.value(), &FUNDED_CTX, i as u32, d.opening());
-            (output, d.masked_amount(), proof)
-        })
-        .collect()
-}
-
-#[test]
-fn a_receipts_outputs_name_their_amounts_with_the_proof_they_open_to_them() {
-    use licash_api::{LockOutput, Receive};
-    let f = fixture();
-    let outputs = funded(&f);
-    let receive = json(&Receive::new(
-        f.keyset.id(),
-        &Ephemeral::random().public(),
-        &outputs,
-        &[5; 32],
-    ));
-    let wire = serde_json::to_value(&receive).unwrap();
-    let first = &wire["outputs"][0];
-    assert_eq!(first["amount_msat"], 3_900);
-    let mut fields: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
-    fields.sort();
-    assert_eq!(fields, ["amount_msat", "commitment", "masked", "proof"]);
-    assert!(!wire.to_string().contains("denomination"));
-    let decoded = receive.outputs().unwrap();
-    assert_eq!(decoded.len(), 2);
-    for (i, ((output, masked, proof), (made, mask, _))) in decoded.iter().zip(&outputs).enumerate()
-    {
-        assert_eq!((output, masked), (made, mask));
-        // What the hub checks before it issues the output in public.
-        public_verify(
-            f.keyset.value(),
-            &FUNDED_CTX,
-            i as u32,
-            output.amount().msat(),
-            &output.commitment(),
-            proof,
-        )
-        .unwrap();
-        // Not at another amount.
-        assert!(public_verify(
-            f.keyset.value(),
-            &FUNDED_CTX,
-            i as u32,
-            output.amount().msat() + 1,
-            &output.commitment(),
-            proof,
-        )
-        .is_err());
-    }
-    // An amount past a note's range, a short proof or a bad point are
-    // problems.
-    let mut huge = receive.clone();
-    huge.outputs[0].amount = Msat::MAX;
-    assert_eq!(huge.outputs().unwrap_err().code, Code::Invalid);
-    let mut short = receive.clone();
-    short.outputs[1].proof.0.pop();
-    assert_eq!(short.outputs().unwrap_err().code, Code::Invalid);
-    let mut bad: LockOutput = receive.outputs[0].clone();
-    bad.commitment = Hex(vec![0; 33]);
-    assert_eq!(bad.decode().unwrap_err().code, Code::Invalid);
-    // As many as a lock has inputs, at most.
-    let mut many = receive.clone();
-    many.outputs = vec![receive.outputs[0].clone(); licash::spend::MAX_INPUTS + 1];
-    assert_eq!(many.outputs().unwrap_err().code, Code::Invalid);
-}
-
-#[test]
-fn a_receipt_says_a_memo_only_if_asked_and_only_as_a_memo_is_made() {
-    use licash_api::Receive;
-    let f = fixture();
-    let outputs = funded(&f);
-    let ephemeral = Ephemeral::random().public();
-    let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
-    // Without, the same bytes as before memos: a hub's stored receipts stay its own.
-    let wire = serde_json::to_value(&receive).unwrap();
-    assert!(wire.get("memo").is_none());
-    let older: Receive = serde_json::from_value(wire).unwrap();
-    assert_eq!(
-        (older.memo.clone(), older.checked_memo().unwrap()),
-        (None, None)
-    );
-    let said = receive.clone().with_memo(Some("Rent".into()));
-    assert_eq!(json(&said).memo.as_deref(), Some("Rent"));
-    assert_eq!(said.checked_memo().unwrap().as_deref(), Some("Rent"));
-    for unmade in ["", " Rent", "Rent  due", "a\u{7}b"] {
-        let unmade = receive.clone().with_memo(Some(unmade.into()));
-        assert_eq!(unmade.checked_memo().unwrap_err().code, Code::Invalid);
-    }
-}
-
-#[test]
-fn an_exact_receipt_asks_its_total_and_commits_to_a_description_hash() {
-    use licash_api::{receivable, Fee, Receive, MAX_RECEIVE_SURPLUS};
-    let f = fixture();
-    let outputs = funded(&f);
-    let ephemeral = Ephemeral::random().public();
-    let receive = Receive::new(f.keyset.id(), &ephemeral, &outputs, &[5; 32]);
-    // Without, the same bytes as before: a hub's stored receipts stay its own.
-    let wire = serde_json::to_value(&receive).unwrap();
-    assert!(wire.get("msat").is_none() && wire.get("description_hash").is_none());
-    let m = Msat::from_msat;
-    let fee = Fee {
-        base: Msat::sats(1),
-        ppm: 100,
-    };
-    assert_eq!(receive.asks(Msat::sats(1_000), &fee).unwrap(), m(1_001_100));
-    assert_eq!(receive.checked_description_hash().unwrap(), None);
-
-    let exact = receive
-        .clone()
-        .with_lnurl(Some(m(1_002_999)), Some([9; 32]));
-    assert_eq!(json(&exact), exact);
-    assert_eq!(exact.asks(Msat::sats(1_000), &fee).unwrap(), m(1_002_999));
-    assert_eq!(exact.checked_description_hash().unwrap(), Some([9; 32]));
-    // Less than the notes and the fee, or more than a surplus beyond.
-    for msat in [m(1_001_099), m(1_001_100) + MAX_RECEIVE_SURPLUS + m(1)] {
-        let asked = receive.clone().with_lnurl(Some(msat), None);
-        assert_eq!(
-            asked.asks(Msat::sats(1_000), &fee).unwrap_err().code,
-            Code::Invalid
-        );
-    }
-    // A memo or a description hash, never both.
-    let both = exact.with_memo(Some("Rent".into()));
-    assert_eq!(
-        both.checked_description_hash().unwrap_err().code,
-        Code::Invalid
-    );
-
-    // The most notes a total pays: what is left is within a millisatoshi
-    // or so, the fee rounding up.
-    for msat in [3_000, 21_000, 21_999, 1_002_000, 1_002_999, 100_000_000_123] {
-        let total = m(msat);
-        let notes = receivable(total, &fee).unwrap();
-        let least = notes + fee.due(notes);
-        assert!(least <= total && total - least <= m(1), "{msat}");
-        let more = notes + m(1);
-        assert!(more + fee.due(more) > total, "{msat}");
-    }
-    // The fee takes it all.
-    assert_eq!(receivable(Msat::sats(1), &fee), None);
-    assert_eq!(receivable(m(999), &fee), None);
-    assert_eq!(receivable(Msat::ZERO, &fee), None);
-    assert_eq!(receivable(m(1_002), &fee), Some(m(1)));
-}
-
 #[test]
 fn a_deposits_terms_and_payment_are_read_back_and_older_hubs_deposit_limits_are_ignored() {
     use licash_api::{Depositing, Funding};
@@ -1542,6 +1384,32 @@ fn a_deposits_terms_and_payment_are_read_back_and_older_hubs_deposit_limits_are_
     });
     let read: Info = serde_json::from_value(wire).unwrap();
     assert_eq!(read.keysets, info.keysets);
+}
+
+#[test]
+fn an_older_hubs_lightning_gateway_in_its_info_is_ignored() {
+    let f = fixture();
+    let info = Info::new(
+        std::slice::from_ref(&f.keyset),
+        f.owner.address(),
+        Fees::default(),
+        None,
+    );
+    let plain = serde_json::to_value(&info).unwrap();
+    let mut wire = plain.clone();
+    wire["lightning"] = serde_json::json!({
+        "node": "02aa", "pay": {"base_msat": 2000, "ppm": 1000},
+        "receive": {"base_msat": 1000, "ppm": 100}, "pay_slack": 40,
+        "max_pay_msat": 1_000_000_000, "min_receive_msat": 100_000,
+        "max_receive_msat": 500_000_000
+    });
+    let read: Info = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.address, info.address);
+    assert_eq!(serde_json::to_value(&read).unwrap(), plain);
+    // Its refusal to forward a payment, as an older hub said it.
+    let refusal: Problem =
+        serde_json::from_str(r#"{"code":"forward","message":"not by this hub"}"#).unwrap();
+    assert_eq!(refusal.code, Code::Unknown);
 }
 
 /// A hub's info as one following signet would advertise it: two keysets,

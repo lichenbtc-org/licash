@@ -1324,18 +1324,6 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
         }
         None => terms.push(("Fees", unknown())),
     }
-    match &t.lightning {
-        Some(l) => {
-            terms.push(("Pay over Lightning", format::terms(&l.pay)));
-            terms.push(("Largest Lightning payment", format::msat(l.max_pay)));
-            terms.push(("Receive over Lightning", format::terms(&l.receive)));
-            terms.push((
-                "Lightning received",
-                span_msat(l.min_receive, l.max_receive),
-            ));
-        }
-        None => terms.push(("Lightning", "Not offered".into())),
-    }
     match &t.protection {
         Some(p) if p.mock => terms.push(("Protection", "Test only: protects nothing".into())),
         Some(p) => {

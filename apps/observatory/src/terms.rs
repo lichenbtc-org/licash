@@ -3,7 +3,7 @@
 //! this version cannot read is shown as unknown rather than failing the
 //! rest, or the service's health.
 
-use licash_api::{swaps, Fee, Fees, Lightning};
+use licash_api::{swaps, Fee, Fees};
 use licash_wallet::Msat;
 
 use crate::format::{json_sat, json_sat_pairs};
@@ -16,7 +16,6 @@ pub struct HubTerms {
     /// Its address, as its info writes it: how providers name it.
     pub address: Option<Value>,
     pub fees: Option<Fees>,
-    pub lightning: Option<Lightning>,
     pub protection: Option<Protection>,
     /// The height its chain is scanned to.
     pub height: Option<u32>,
@@ -144,7 +143,6 @@ pub fn hub(json: &str) -> Option<HubTerms> {
     Some(HubTerms {
         address: info.get("address").cloned(),
         fees: part(&info, "fees"),
-        lightning: part(&info, "lightning"),
         protection: info
             .get("contracts")
             .filter(|c| c.is_object())
@@ -241,7 +239,6 @@ mod tests {
         // Its fees in whole sat, before millisatoshis: not read.
         assert!(terms.fees.is_none());
         assert_eq!(terms.height, Some(331_826));
-        assert!(terms.lightning.is_none(), "a part not read is unknown");
     }
 
     #[test]

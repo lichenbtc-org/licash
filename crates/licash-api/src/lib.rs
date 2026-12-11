@@ -16,13 +16,10 @@
 //! | `POST /v1/refund`  | [`Refund`]  | [`Issued`]   |
 //! | `POST /v1/lock/{id}/decide` |    | [`Decided`]  |
 //! | `POST /v1/refund/released` | [`RefundReleased`] | [`Issued`] |
-//! | `POST /v1/ln/pay`  | [`Pay`]     | [`Paying`]   |
-//! | `POST /v1/ln/receive` | [`Receive`] | [`Receiving`] |
-//! | `GET /v1/ln/receive/{hash}` |    | [`ReceiveStatus`] |
 //!
-//! The Lightning paths are served by hubs that advertise
-//! [`Info::lightning`], and the early refund of a released lock by those
-//! naming [`FEATURE_REFUND_RELEASED`].
+//! The early refund of a released lock is served by hubs naming
+//! [`FEATURE_REFUND_RELEASED`]. A hub serves no Lightning: swap providers
+//! do ([`swaps`]).
 //!
 //! A note's amount is hidden from the hub (`docs/value-notes.md`): a spend
 //! or a lock goes to the hub as a proposal beside its
@@ -48,12 +45,12 @@ use licash::{
     amount::Msat,
     authorization::{Authorization, Grant, SignedProposal, Unlock},
     chain::Checkpoint,
-    crypto::{schnorr_verify, tagged_hash, Point, Signature},
+    crypto::{schnorr_verify, tagged_hash, Signature},
     note::{Keyset, Message},
     recovery::Evidence,
     source::Certificate,
-    spend::{ChainProfile, FundedOutput, Proposal, ProposalId, SpendWitness},
-    value::{Issued as Issuance, PublicProof},
+    spend::{ChainProfile, Proposal, ProposalId, SpendWitness},
+    value::Issued as Issuance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -93,10 +90,6 @@ pub const FEATURE_TX_LOCKS: &str = "tx-locks";
 /// paid by a scalar of a point, not a preimage of a hash, which every one of
 /// its contracts reads. A wallet makes such a lock only at a hub naming it.
 pub const FEATURE_POINT_LOCKS: &str = "point-locks";
-pub const LN_PAY: &str = "/v1/ln/pay";
-pub const LN_RECEIVE: &str = "/v1/ln/receive";
-/// The path of [`ln_receive_state`], as a route.
-pub const LN_RECEIVE_STATE: &str = "/v1/ln/receive/{hash}";
 /// The [`BlockTweaks`] of the blocks a [`TweaksQuery`] names, as a list,
 /// up to the newest the hub indexed.
 pub const TWEAKS: &str = "/v1/chain/tweaks";
@@ -179,12 +172,7 @@ pub struct Cosigned {
     pub tx: Hex,
 }
 
-/// Where a receipt over Lightning of `hash` stands.
-pub fn ln_receive_state(hash: &[u8; 32]) -> String {
-    format!("{LN_RECEIVE}/{}", hex::encode(hash))
-}
-
-/// A hash as [`ln_receive_state`] writes it.
+/// A hash as a path writes it, in hex.
 pub fn hash_of(text: &str) -> Result<[u8; 32], Problem> {
     let bytes = hex::decode(text).map_err(|e| Problem::invalid(format!("hash: {e}")))?;
     Hex(bytes).array("hash")
@@ -516,9 +504,6 @@ pub struct Info {
     /// None while the hub follows no chain.
     #[serde(default)]
     pub locks: Option<Locks>,
-    /// None unless the hub runs a Lightning gateway.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lightning: Option<Lightning>,
     /// The key the hub announces itself under on Nostr, x-only in hex: an
     /// announcement of its URL by another key is not the hub's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,7 +578,6 @@ impl Info {
             address,
             fees,
             locks,
-            lightning: None,
             nostr: None,
             tweaks: None,
             relays: Vec::new(),
@@ -997,8 +981,6 @@ pub enum Code {
     Activated,
     /// The hub cannot serve now, or is behind the chain; retry later.
     Unavailable,
-    /// The hub does not make this payment outside its ledger for the lock.
-    Forward,
     /// A swap provider takes no such swap: outside its limits, its hubs or
     /// what it holds.
     Declined,
@@ -1046,124 +1028,8 @@ impl From<licash::Error> for Problem {
     }
 }
 
-/// A hub's Lightning gateway: what it charges, in millisatoshis, and the
-/// amounts it takes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Lightning {
-    /// Its node's public key, in hex.
-    pub node: String,
-    /// On top of an invoice's amount, in a lock that pays the hub only:
-    /// routing fees included.
-    pub pay: Fee,
-    /// On top of the notes a receipt pays, in the invoice's amount.
-    pub receive: Fee,
-    /// A lock paying an invoice expires at least this many blocks plus
-    /// the invoice's final CLTV delta, and 3, above the tip.
-    pub pay_slack: u32,
-    /// The most an invoice paid for a lock may ask.
-    #[serde(rename = "max_pay_msat")]
-    pub max_pay: Msat,
-    /// The notes a receipt pays: at least and at most.
-    #[serde(rename = "min_receive_msat")]
-    pub min_receive: Msat,
-    #[serde(rename = "max_receive_msat")]
-    pub max_receive: Msat,
-}
-
-impl Lightning {
-    /// What a lock paying an invoice of `amount` must pay the hub.
-    pub fn pay_lock(&self, amount: Msat) -> Msat {
-        amount.saturating_add(self.pay.due(amount))
-    }
-}
-
-/// Pay `request`, a BOLT11 invoice, for `lock`, which pays the hub only
-/// on the preimage of the invoice's hash. The same request again answers
-/// where the payment stands.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Pay {
-    pub lock: Hex,
-    pub request: String,
-}
-
-impl Pay {
-    pub fn new(lock: &ProposalId, request: &str) -> Self {
-        Self {
-            lock: Hex(lock.as_bytes().to_vec()),
-            request: request.to_owned(),
-        }
-    }
-
-    pub fn lock(&self) -> Result<ProposalId, Problem> {
-        Ok(ProposalId::from_bytes(self.lock.array("lock")?))
-    }
-}
-
-/// Where a payment for a lock stands. Its lock settles with it: it pays
-/// the hub once paid, and is refunded once failed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Paying {
-    pub state: PayState,
-    /// Once paid: the proof of payment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preimage: Option<Hex>,
-    /// Once failed: why.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PayState {
-    Pending,
-    Paid,
-    Failed,
-}
-
-/// An output of a lock the hub makes of its own notes, as its payee
-/// derived it: its commitment and its public amount, with the proof that
-/// the commitment opens to that amount ([`licash::value::public_prove`]),
-/// as the hub issues it ([`licash::value::public_verify`]), and the amount
-/// masked for the payee as any output of a proposal carries it
-/// ([`licash::note::mask_amount`]), so that the payee finds the note as it
-/// finds any other. The hub does not check the mask: a wrong one only
-/// keeps the payee from finding its note.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockOutput {
-    #[serde(rename = "amount_msat")]
-    pub amount: Msat,
-    pub commitment: Hex,
-    pub proof: Hex,
-    pub masked: u64,
-}
-
-impl LockOutput {
-    pub fn new(output: &FundedOutput, masked: u64, proof: &PublicProof) -> Self {
-        Self {
-            amount: output.amount(),
-            commitment: Hex(output.commitment().0.to_vec()),
-            proof: Hex(proof.to_bytes()),
-            masked,
-        }
-    }
-
-    /// The funded output, its masked amount and its proof, unverified.
-    pub fn decode(&self) -> Result<(FundedOutput, u64, PublicProof), Problem> {
-        let commitment = Point(self.commitment.array("commitment")?);
-        Ok((
-            FundedOutput::new(commitment, self.amount)?,
-            self.masked,
-            PublicProof::from_bytes(&self.proof.0)?,
-        ))
-    }
-}
-
-/// The [`Info::features`] of a hub whose invoices say a [`Receive::memo`].
-/// Older hubs ignore one: a wallet asks for it only of a hub naming this.
-pub const FEATURE_MEMO: &str = "memo";
-
-/// The most characters of a [`Receive::memo`]: well within the 639 bytes
-/// of an invoice's description.
+/// The most characters of a memo: well within the 639 bytes of an
+/// invoice's description.
 pub const MAX_MEMO: usize = 100;
 
 /// `text` as a memo: its words, one space apart, of 1 to [`MAX_MEMO`]
@@ -1179,154 +1045,6 @@ pub fn memo(text: &str) -> Result<String, Problem> {
         return Err(Problem::invalid("a memo of no control characters"));
     }
     Ok(memo)
-}
-
-/// The [`Info::features`] of a hub whose invoices ask a
-/// [`Receive::msat`] and commit to a [`Receive::description_hash`], as
-/// LNURL-pay and Nostr zaps want them. Older hubs ignore both: a wallet
-/// asks for them only of a hub naming this.
-pub const FEATURE_LNURL: &str = "lnurl";
-
-/// The most a [`Receive::msat`] may ask beyond what a receipt's outputs
-/// and the hub's fee on them come to: under 2 sat, more than a payee
-/// choosing notes for a total needs, since its fee rounds up to the
-/// millisatoshi.
-pub const MAX_RECEIVE_SURPLUS: Msat = Msat::from_msat(1_999);
-
-/// The most notes an invoice asking exactly `amount` pays at a hub
-/// charging `fee` on what it receives ([`Receive::msat`]): none if the
-/// fee takes it all.
-pub fn receivable(amount: Msat, fee: &Fee) -> Option<Msat> {
-    let notes = fee.most_within(amount).filter(|notes| !notes.is_zero())?;
-    let least = notes + fee.due(notes);
-    (amount - least <= MAX_RECEIVE_SURPLUS).then_some(notes)
-}
-
-/// Ask for an invoice whose payment locks the hub's own notes to
-/// `outputs`, under `keyset`, derived with `ephemeral`, on the preimage of
-/// `hash`. The invoice asks for their amounts, public to the hub, and its
-/// receive fee, and says `memo`, if given, to its payer: seen by the hub
-/// and its node too.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Receive {
-    pub keyset: Hex,
-    pub ephemeral: Hex,
-    pub outputs: Vec<LockOutput>,
-    pub hash: Hex,
-    /// As [`memo`] makes it, at a hub naming [`FEATURE_MEMO`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memo: Option<String>,
-    /// What the invoice asks, in millisatoshis, at a hub naming
-    /// [`FEATURE_LNURL`]: at least the outputs' value and the hub's fee on
-    /// them, at most [`MAX_RECEIVE_SURPLUS`] more, which is the hub's.
-    /// Without, the invoice asks exactly those.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub msat: Option<Msat>,
-    /// The SHA-256 hash of a description given elsewhere (LNURL-pay's
-    /// metadata, a Nostr zap request), which the invoice commits to
-    /// instead of saying a memo, at a hub naming [`FEATURE_LNURL`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description_hash: Option<Hex>,
-}
-
-impl Receive {
-    pub fn new(
-        keyset: &[u8; 32],
-        ephemeral: &Point,
-        outputs: &[(FundedOutput, u64, PublicProof)],
-        hash: &[u8; 32],
-    ) -> Self {
-        let outputs = outputs
-            .iter()
-            .map(|(output, masked, proof)| LockOutput::new(output, *masked, proof))
-            .collect();
-        Self {
-            keyset: Hex(keyset.to_vec()),
-            ephemeral: Hex(ephemeral.0.to_vec()),
-            outputs,
-            hash: Hex(hash.to_vec()),
-            memo: None,
-            msat: None,
-            description_hash: None,
-        }
-    }
-
-    /// The same, saying `memo` to its payer.
-    pub fn with_memo(self, memo: Option<String>) -> Self {
-        Self { memo, ..self }
-    }
-
-    /// The same, its invoice asking `msat` and committing to
-    /// `description_hash`, if given ([`FEATURE_LNURL`]).
-    pub fn with_lnurl(self, msat: Option<Msat>, description_hash: Option<[u8; 32]>) -> Self {
-        Self {
-            msat,
-            description_hash: description_hash.map(|h| Hex(h.to_vec())),
-            ..self
-        }
-    }
-
-    /// What its invoice asks for outputs worth `amount` at a hub charging
-    /// `fee` on them: its [`Receive::msat`], refused unless it is within
-    /// [`MAX_RECEIVE_SURPLUS`] above those, or exactly those without one.
-    pub fn asks(&self, amount: Msat, fee: &Fee) -> Result<Msat, Problem> {
-        let least = amount
-            .checked_add(fee.due(amount))
-            .ok_or_else(|| Problem::invalid("the amount overflows"))?;
-        match self.msat {
-            None => Ok(least),
-            Some(msat) if msat >= least && msat - least <= MAX_RECEIVE_SURPLUS => Ok(msat),
-            Some(_) => Err(Problem::invalid(format!(
-                "an invoice of {} to {} msat for these notes",
-                least.msat(),
-                least.saturating_add(MAX_RECEIVE_SURPLUS).msat()
-            ))),
-        }
-    }
-
-    /// Its description hash, if it commits to one: never with a memo.
-    pub fn checked_description_hash(&self) -> Result<Option<[u8; 32]>, Problem> {
-        match &self.description_hash {
-            None => Ok(None),
-            Some(_) if self.memo.is_some() => {
-                Err(Problem::invalid("a memo or a description hash, not both"))
-            }
-            Some(hash) => Ok(Some(hash.array("description hash")?)),
-        }
-    }
-
-    /// Its memo, if it says one, checked as [`memo`] makes it.
-    pub fn checked_memo(&self) -> Result<Option<String>, Problem> {
-        match &self.memo {
-            None => Ok(None),
-            Some(text) => match memo(text)? {
-                normal if normal == *text => Ok(Some(normal)),
-                _ => Err(Problem::invalid("a memo not as `memo` makes it")),
-            },
-        }
-    }
-
-    /// The outputs to lock with their masked amounts and proofs, decoded and
-    /// unverified: at most [`licash::spend::MAX_INPUTS`], since the hub locks a note of its
-    /// own to each, all of them inputs of one lock.
-    pub fn outputs(&self) -> Result<Vec<(FundedOutput, u64, PublicProof)>, Problem> {
-        if self.outputs.len() > licash::spend::MAX_INPUTS {
-            return Err(Problem::invalid(format!(
-                "more than {} outputs to lock",
-                licash::spend::MAX_INPUTS
-            )));
-        }
-        self.outputs.iter().map(LockOutput::decode).collect()
-    }
-
-    /// The keyset, ephemeral key and hash, decoded.
-    pub fn terms(&self) -> Result<([u8; 32], Point, [u8; 32]), Problem> {
-        Ok((
-            self.keyset.array("keyset")?,
-            Point(self.ephemeral.array("ephemeral")?),
-            self.hash.array("hash")?,
-        ))
-    }
 }
 
 /// The invoice to hand the payer.
