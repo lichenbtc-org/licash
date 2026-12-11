@@ -806,6 +806,7 @@ impl Prover {
     /// missing on every machine of it) rather than the machine.
     pub fn fits_machine(&self, probe: &serde_json::Value) -> Result<(), (String, bool)> {
         let mut programs = vec![self.0.program];
+        programs.extend(&self.0.before);
         programs.extend(self.0.chain_program);
         machine_fits(probe, &programs)
     }

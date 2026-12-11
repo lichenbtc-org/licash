@@ -64,15 +64,29 @@ hub's prover lacking one responds to no contested claim of its contracts
 | Network | Program | Id |
 |---|---|---|
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d` |
-| signet | `hp` (the Hub's statement), value notes (graph id 19 and on, Base `\x08`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
+| signet | `hp` (the Hub's statement), value notes (graph id 19, Base `\x08`), in `SIGNET_BEFORE` (`SIGNET_GRAPH_19`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
+| signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20 and on), `SIGNET` | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
 
 Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
 was: no contract opened before is read or proven by this release, so
-`SIGNET_BEFORE` is empty and the programs of the contracts before (`hp`
+the programs of the contracts before them (`hp`
 `002cc80c…` and `006df8db…`, `chain` `5003bc6e…`) are no longer kept here.
 They are played by the release before, whose hub image holds them, until
 those contracts end ([Upgrading](hub.md#upgrading)); a hub of this release
 refuses to start on a store holding one.
+
+Graph 20 is the first change of the statement program since: `00bfbfef…`
+moved to `SIGNET_BEFORE`, and `SIGNET` is `00856902…`. A contract is proven
+with the program its Base names, so a hub with live contracts of graph 19
+keeps proving them with `00bfbfef…`, and a holder's opening names the program
+of its quote's graph (`Trust::program_for`). Both read the same chain
+program, `51c88711…`: the sources of `chain-guest` did not change since it
+was built, and a build of it from this commit gives another id
+(`1bb02c0a…`, as `crates/licash` changed), which is why the statement keeps
+the id in `sp1/hp-guest/chain.id` and `build-guest.sh chain` is not run to
+update it. `00856902…` was built by `sp1/build-guest.sh hp` from commit `a6b5b99e`
+(the guest's sources are those of every commit since it, which the
+commit that names the program leaves as they are), twice, to the same ELF.
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a
@@ -263,7 +277,7 @@ advance: the fee, not a coin held, bounds it.
 
 Gas is SP1's model of what proving a run costs (`hp-exec` prints it as
 "cycles"), which the hub plans with as cycles. Measured by executing program
-`00bfbfef…` (and `51c88711…` for the chain) on this checkout's exports
+`00bfbfef…` (graph 19; `00856902…` of graph 20 below; and `51c88711…` for the chain) on this checkout's exports
 (`export_`), December 2026. A claim names 64 items at most
 (`licash::claim::MAX_ITEMS`, 32 before): the 64-item inputs (`-64`) are the
 most a statement is run on, and the 32-item ones are those of the table
@@ -343,6 +357,22 @@ note). A flagged settled item (the lean filing's issuance check,
 spent, one forged; it varies with the note's bytes, `flagged.bin` and
 `unflagged.bin` of the export). The chain's batches are of the chain
 program, which no note enters.
+
+Program `00856902…` (graph 20) decides the chained answered input of graph 19
+as `00bfbfef…` does, journal for journal (`LICASH_HP_GRAPH=19 cargo test
+--release --manifest-path regtest/Cargo.toml -p licash-hp --test statement --
+export_chained_inputs`, then `hp-exec` of `answered-chained.bin` under
+each): 17 437 091 cycles against 17 436 262, and on the same input of graph
+20, 17 907 854 against 17 907 009 (`00bfbfef…` reads it too, as it holds no
+wide spend). It decides every input of `export_` as the library does and
+as `00bfbfef…` does, at most 1.3% more cycles: `answered-64` 75.95 M against
+75.83 M, `worst-64` 92.58 M against 92.44 M, `worst-alone-64` 84.21 M against
+84.07 M, `worst-128` 111.07 M against 109.71 M (the most a statement reads).
+Those are inputs of graph 7 and 16 outputs a spend at most: the worst input at
+64 outputs a branch, and a claim naming a transaction lock, have no exporter
+yet (`export_worst_inputs` is of an unchained graph, and no input of the
+statement's tests holds a transaction lock), so neither was measured on the
+program.
 
 The times below were measured before value notes, on the gas of the "before" column; they
 are not measured again, and a CPU proof of

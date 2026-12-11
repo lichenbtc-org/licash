@@ -2295,6 +2295,9 @@ fn rent_test(data: &Path, rent: &Rent, machine: bool) -> anyhow::Result<()> {
         .context("no market to test: give --rent-key <market>=<file>")?;
     let trust = licash_contracts::trust(ChainProfile::Core30Signet)?;
     let mut programs = vec![trust.program];
+    programs.extend(licash_contracts::programs_before(
+        ChainProfile::Core30Signet,
+    ));
     programs.extend(trust.chained);
     tokio::runtime::Runtime::new()?.block_on(licash_contracts::hub::rent_test(
         data,

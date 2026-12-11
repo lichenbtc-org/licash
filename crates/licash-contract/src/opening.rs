@@ -111,6 +111,18 @@ pub struct Trust {
     /// leaf there too, which the program does not see. A program that does
     /// decides what [`Self::disclose_by`] says too.
     pub slim: bool,
+    /// Whether its program reads spends of up to 64 outputs a branch and
+    /// the transaction locks ([`licash::recovery::tx_locks`]) of a contract
+    /// of graph id [`licash::recovery::TX_LOCK_FROM`] on: one that doesn't
+    /// would refuse their Base's claims, or owe a conflicting claim of a
+    /// lock all it asks. A program that does decides what [`Self::slim`]
+    /// says too.
+    pub tx_locks: bool,
+    /// The program of the graphs before [`licash::recovery::TX_LOCK_FROM`],
+    /// where it is not [`Self::program`]: contracts open under the program
+    /// they opened under, so a party that opens contracts of both holds
+    /// both ([`Trust::program_for`]).
+    pub before: Option<[u8; 32]>,
 }
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
@@ -135,6 +147,18 @@ impl Trust {
             two_claims: true,
             disclose_by: true,
             slim: true,
+            tx_locks: true,
+            before: None,
+        }
+    }
+
+    /// The program a contract of graph id `graph` opens under and is
+    /// proven with: [`Self::before`] below [`licash::recovery::TX_LOCK_FROM`]
+    /// where there is one, else [`Self::program`].
+    pub fn program_for(&self, graph: u32) -> [u8; 32] {
+        match self.before {
+            Some(before) if !licash::recovery::tx_locks(graph) => before,
+            _ => self.program,
         }
     }
 }
@@ -142,6 +166,15 @@ impl Trust {
 pub struct Context {
     pub tip: u32,
     pub trust: Trust,
+}
+
+impl Context {
+    /// That `base` names the program this party trusts for its graph and
+    /// the setup its `open` chose ([`Base::check`]).
+    fn check_base(&self, base: &Base, open: &wire::Open) -> Result<()> {
+        let program = self.trust.program_for(base.parts().graph.id);
+        Ok(base.check(&program, &setup_of(open, &self.trust), self.tip)?)
+    }
 }
 
 pub enum Input {
@@ -407,7 +440,7 @@ fn offer(
     graph.close_height = open.wanted.close_height;
     graph.response_window = open.wanted.response_window;
     let mut recipe = quote.recipe.clone();
-    recipe.program = trust.program;
+    recipe.program = trust.program_for(graph.id);
     recipe.setup = setup_of(open, trust);
     let mut chain = quote.chain.clone();
     chain.checkpoint = checkpoint.clone();
@@ -922,6 +955,12 @@ impl Holder {
             "a graph of id {} has no reserve of hers, which the program trusted doesn't read",
             s.quote.graph.id
         );
+        ensure!(
+            !licash::recovery::tx_locks(s.quote.graph.id) || ctx.trust.tx_locks,
+            "a graph of id {} reads spends of 64 outputs and locks of a transaction, which the \
+             program trusted doesn't",
+            s.quote.graph.id
+        );
         let g = &s.quote.graph;
         let purse = graph::purse(
             lichen_btc::bitcoin::Amount::from_sat(g.reserve_alice),
@@ -1337,11 +1376,7 @@ impl Holder {
                         }
                         ensure!(self.phase() == Phase::Chosen, "offer out of order");
                         let (babe, set) = self.graph(&o.funding)?;
-                        self.base().unwrap().check(
-                            &ctx.trust.program,
-                            &setup_of(&self.open, &ctx.trust),
-                            ctx.tip,
-                        )?;
+                        ctx.check_base(self.base().unwrap(), &self.open)?;
                         check_funds(
                             self.base().unwrap(),
                             &self.open,
@@ -1416,11 +1451,7 @@ impl Holder {
                     "deposit signature out of order"
                 );
                 let o = self.offer.as_ref().unwrap();
-                self.base().unwrap().check(
-                    &ctx.trust.program,
-                    &setup_of(&self.open, &ctx.trust),
-                    ctx.tip,
-                )?;
+                ctx.check_base(self.base().unwrap(), &self.open)?;
                 let mine = at(&o.funding, self.deposit());
                 ensure!(tx.compute_txid() == o.funding.compute_txid(), "another F");
                 // Funded once her deposit is signed: the hub may complete
@@ -1456,11 +1487,7 @@ impl Holder {
             expected.to_bytes() == t.base.to_bytes(),
             "terms differ from quote"
         );
-        t.base.check(
-            &ctx.trust.program,
-            &setup_of(&self.open, &ctx.trust),
-            ctx.tip,
-        )?;
+        ctx.check_base(&t.base, &self.open)?;
         // Reject insufficient graph collateral before spending time garbling.
         graph::build(
             &t.base,
@@ -1762,7 +1789,7 @@ impl Hub {
                             &self.quote.chain.checkpoint,
                             self.party()?,
                         )?;
-                        b.check(&ctx.trust.program, &setup_of(&o, &ctx.trust), ctx.tip)?;
+                        ctx.check_base(&b, &o)?;
                         self.id = Some(m.id);
                         self.open = Some(o);
                         self.base = Some(b);
@@ -1875,11 +1902,7 @@ impl Hub {
                         ensure!(self.phase() == HubPhase::Offered, "consent out of order");
                         let (_, set) = self.graph(&o.funding)?;
                         let b = self.base.as_ref().unwrap();
-                        b.check(
-                            &ctx.trust.program,
-                            &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
-                            ctx.tip,
-                        )?;
+                        ctx.check_base(b, self.open.as_ref().unwrap())?;
                         check_sigs(
                             &set,
                             &graph::party_pub(&b.parts().parties[0])?.payment,
@@ -1913,11 +1936,7 @@ impl Hub {
                     "funding out of order"
                 );
                 let b = self.base.as_ref().unwrap();
-                b.check(
-                    &ctx.trust.program,
-                    &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
-                    ctx.tip,
-                )?;
+                ctx.check_base(b, self.open.as_ref().unwrap())?;
                 check_funds(
                     b,
                     self.open.as_ref().unwrap(),
@@ -1936,11 +1955,7 @@ impl Hub {
                 let mine = at(&o.funding, self.open.as_ref().unwrap().deposit);
                 let deposit = &self.consent.as_ref().unwrap().deposit;
                 hub_signed(&o.funding, &tx, mine)?;
-                self.base.as_ref().unwrap().check(
-                    &ctx.trust.program,
-                    &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
-                    ctx.tip,
-                )?;
+                ctx.check_base(self.base.as_ref().unwrap(), self.open.as_ref().unwrap())?;
                 // F whole at once, of her deposit's signature it holds:
                 // its own never leave but in it.
                 let funded = with_deposit(&tx, deposit, mine, &o.prevouts)?;
@@ -2294,6 +2309,8 @@ mod tests {
                 two_claims: false,
                 disclose_by: false,
                 slim: false,
+                tx_locks: false,
+                before: None,
             },
         };
         // A graph before the first Licash builds, whose `assert` carries π2
@@ -2327,6 +2344,8 @@ mod tests {
                     two_claims,
                     disclose_by: false,
                     slim: false,
+                    tx_locks: false,
+                    before: None,
                     ..own(Some([7; 32]), true).trust
                 },
                 ..own(Some([7; 32]), true)
@@ -2363,6 +2382,45 @@ mod tests {
         assert!(late(by, false).is_some());
         assert_eq!(late(by, true), None);
         assert_eq!(late(by - 1, false), None);
+        // A graph that reads transaction locks and spends of 64 outputs is
+        // opened only under a program that does.
+        let reads_all = Trust {
+            leaf: true,
+            two_claims: true,
+            disclose_by: true,
+            slim: true,
+            tx_locks: true,
+            ..own(Some([7; 32]), true).trust
+        };
+        let from = licash::recovery::TX_LOCK_FROM;
+        q.graph.reserve_alice = 0;
+        let mut locks = |graph, tx_locks| {
+            q.graph.id = graph;
+            let ctx = Context {
+                trust: Trust {
+                    tx_locks,
+                    ..reads_all
+                },
+                ..own(Some([7; 32]), true)
+            };
+            Holder::start(start(&q), &ctx)
+                .err()
+                .map(|e| e.to_string())
+                .filter(|e| e.contains("locks of a transaction"))
+        };
+        assert!(locks(from, false).is_some());
+        assert_eq!(locks(from, true), None);
+        assert_eq!(locks(from - 1, false), None);
+        // Each graph is read by the program of its own.
+        let both = Trust {
+            program: [20; 32],
+            before: Some([19; 32]),
+            ..reads_all
+        };
+        assert_eq!(both.program_for(from - 1), [19; 32]);
+        assert_eq!(both.program_for(from), [20; 32]);
+        assert_eq!(both.program_for(from + 1), [20; 32]);
+        assert_eq!(Trust::mock().program_for(0), Trust::mock().program);
     }
 
     /// Her own key rides on her Open and is the setup Base names, on both
@@ -3860,6 +3918,8 @@ mod tests {
                 two_claims: false,
                 disclose_by: false,
                 slim: false,
+                tx_locks: false,
+                before: None,
             },
         };
         assert!(Holder::load(&a.to_bytes(), &[1; 32], &rotated).is_ok());
@@ -3886,6 +3946,8 @@ mod tests {
                     two_claims: false,
                     disclose_by: false,
                     slim: false,
+                    tx_locks: false,
+                    before: None,
                 }
             }
         )

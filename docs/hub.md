@@ -1856,11 +1856,14 @@ Before starting it:
   version, as after a downgrade, is refused and left as it is. A database or
   file of a layout before value notes is refused by name, never read nor
   replaced.
-- On signet and Mutinynet this release quotes the slim generation, under a
-  new program ([releases.md](releases.md#contract-generations)): install it
-  first. Contracts opened before keep their generation until they end. A
-  wallet of a release before refuses the quote, so upgrade the apps your
-  users run with it.
+- On signet and Mutinynet this release quotes graph 20 (spends of 64 outputs
+  and transaction locks), under a new program `00856902…`
+  ([releases.md](releases.md#contract-generations)): install it first (the
+  image holds it, beside `00bfbfef…`). Contracts opened before (graph 19)
+  keep their generation and are proven with `00bfbfef…` until they end; while
+  one lives, the hub takes spends of 16 outputs at most and no transaction
+  lock, and opens the wider limit once none does. A wallet of a release
+  before refuses the quote, so upgrade the apps your users run with it.
 - This release proves with SP1, not RISC Zero (docs/sp1.md): its contracts
   open under Base v7, and it reads no contract opened under RISC Zero. It
   refuses to start on a contracts store (format 4 or earlier) holding a

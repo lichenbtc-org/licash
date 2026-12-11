@@ -107,8 +107,8 @@ its Base's form (`LICASH-BASE\x08`) and graph version (3), its graph id
 the chain program that one verifies, the setup its proofs verify under, and
 the transactions Lichen's graph builds for it at the pinned revision. Those
 together are its generation, named as
-`base8-graph19-00bfbfef` (its Base's form, graph and program). Graph 19, which hubs
-quote, is program `00bfbfef` with chain program `51c88711`: the slim graph
+`base8-graph19-00bfbfef` (its Base's form, graph and program). Graph 19 is
+program `00bfbfef` with chain program `51c88711`: the slim graph
 (no reserve of the holder's, no default close deposit, π1 signed with
 Winternitz, so a forced close is paid from her own coins on Bitcoin and
 weighs less, [sp1.md](sp1.md#measured)) over value notes
@@ -116,10 +116,34 @@ weighs less, [sp1.md](sp1.md#measured)) over value notes
 (`licash::claim::MAX_ITEMS`; the statement's masks of the items it voids or
 flags are 64 bits, and a response's disclosure has 128 slots).
 
+Graph 20, which hubs quote, is `base8-graph20-00856902`: program `00856902`
+with the same chain program `51c88711`, the slim graph over value notes as
+graph 19, and in addition spends of 64 outputs a branch
+(`licash::recovery::WIDE_FROM`; 16 before) and locks of the terms of a
+transaction (`licash::recovery::TX_LOCK_FROM`, [`Format::Tx`]). The program
+`00bfbfef` is kept as `SIGNET_BEFORE`: a contract is proven with the program
+its Base names, and a holder's opening of a quote of graph 19 names it. A hub
+with live contracts of graph 19 keeps proving them with `00bfbfef`, and keeps
+the gate closed (spends of 16 outputs at most, no transaction lock; the hub
+opens more only while its quote and every live contract are of graph 20 or
+later, `Hub::max_outputs`) until they end. Wallets open quotes of graph 19
+and 20 alike. The chain program did not change: a build of its sources from
+this commit gives another id, so the statement keeps the id of
+`sp1/hp-guest/chain.id` and the chain program kept
+([sp1.md](sp1.md#programs-kept)).
+
+Rollout of graph 20, in the order of "Changing a generation": hubs and
+providers of this build first (they read both, and prove graph 19 with
+`00bfbfef`), install the new program (the hub's image holds every program
+kept) before starting the hub; then the apps; a hub of this build quotes
+graph 20, which an app of a build before refuses ("a quote it does not know"),
+so a hub runs this build only once the apps it serves read graph 20.
+
 Value notes are a reset: graphs 16 to 18 (programs `006df8db` and
 `002cc80c`) are played by the build before, and their fixtures are retired
 here. Graph 19, the first generation of value notes, is frozen in
-`crates/licash-contract/tests/generations/base8-graph19-00bfbfef`;
+`crates/licash-contract/tests/generations/base8-graph19-00bfbfef`, and graph
+20 in `base8-graph20-00856902`;
 `crates/licash-contract/tests/generations.rs` says how to write the next.
 
 Every build plays (pays, closes, recovers from, disputes and proves) every
@@ -160,7 +184,9 @@ quotes a new generation only once the apps it serves read it.
 - **A statement program:** built and kept as `sp1/programs/<id>.elf`, named
   `SIGNET` in `apps/contracts`, the one before moved to `SIGNET_BEFORE`,
   its fixture ([sp1.md](sp1.md#programs-kept)). Every hub installs every
-  program kept before it starts: the hub's image holds them.
+  program kept before it starts: the hub's image holds them. `Trust`
+  names both while two programs live (`Trust::program_for`: the program of
+  the graph a Base names), and the hub's prover chooses by the contract.
 - **Anything single-valued today:** the Base's form, `GRAPH_VERSION`, the
   opening's wire version, the hub's contract row format, the holder's
   component version, the chain program (a hub keeps one chain), a Lichen
