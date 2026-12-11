@@ -2420,3 +2420,44 @@ fn claims_by_the_key_path_are_cosigned_in_nonces_and_partial_signatures() {
     assert_eq!(DEPOSIT_COSIGN, "/v1/deposit/{refund}/cosign");
     assert_eq!(DEPOSIT_SWEEP, "/v1/deposit/{refund}/sweep");
 }
+
+#[test]
+fn a_transaction_lock_adds_only_optional_fields_to_the_lock_bodies() {
+    use licash_api::{Decided, Hex, Lock, LockKind, LockState, Settled};
+
+    // A body of before names none of them, and they are left out when none.
+    let old = serde_json::json!({"keyset": "01", "signed": "02", "witness": "03"});
+    let lock: Lock = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(lock.transaction(), None);
+    assert_eq!(serde_json::to_value(&lock).unwrap(), old);
+    let with = lock.with_transaction(&[4, 5]);
+    assert_eq!(with.transaction(), Some(&[4u8, 5][..]));
+    assert_eq!(json(&with).transaction(), Some(&[4u8, 5][..]));
+    assert_eq!(serde_json::to_value(&with).unwrap()["transaction"], "0405");
+
+    let state: LockState = serde_json::from_value(serde_json::json!({
+        "proposal": "01", "certificate": "02", "settled": null, "preimage": null
+    }))
+    .unwrap();
+    assert_eq!((state.kind, state.decision), (None, None));
+    let value = serde_json::to_value(&state).unwrap();
+    assert!(value.get("kind").is_none() && value.get("decision").is_none());
+    let mut tx = state.clone();
+    tx.kind = Some(LockKind::Tx);
+    tx.decision = Some(Settled::Pay);
+    let value = serde_json::to_value(&tx).unwrap();
+    assert_eq!(
+        (&value["kind"], &value["decision"]),
+        (&"tx".into(), &"pay".into())
+    );
+
+    let decided = Decided {
+        branch: Settled::Refund,
+        issuances: vec![Hex(vec![1])],
+    };
+    assert_eq!(
+        serde_json::to_value(&decided).unwrap(),
+        serde_json::json!({"branch": "refund", "issuances": ["01"]})
+    );
+    assert_eq!(licash_api::LOCK_DECIDE, "/v1/lock/{id}/decide");
+}

@@ -14,6 +14,7 @@
 //! | `GET /v1/lock/{id}` |            | [`LockState`] |
 //! | `POST /v1/settle`  | [`Settle`]  | [`Issued`]   |
 //! | `POST /v1/refund`  | [`Refund`]  | [`Issued`]   |
+//! | `POST /v1/lock/{id}/decide` |    | [`Decided`]  |
 //! | `POST /v1/ln/pay`  | [`Pay`]     | [`Paying`]   |
 //! | `POST /v1/ln/receive` | [`Receive`] | [`Receiving`] |
 //! | `GET /v1/ln/receive/{hash}` |    | [`ReceiveStatus`] |
@@ -74,6 +75,8 @@ pub const LOCK: &str = "/v1/lock";
 pub const LOCK_STATE: &str = "/v1/lock/{id}";
 pub const SETTLE: &str = "/v1/settle";
 pub const REFUND: &str = "/v1/refund";
+/// Issue the branch a transaction lock's chain decided ([`Decided`]).
+pub const LOCK_DECIDE: &str = "/v1/lock/{id}/decide";
 pub const LN_PAY: &str = "/v1/ln/pay";
 pub const LN_RECEIVE: &str = "/v1/ln/receive";
 /// The path of [`ln_receive_state`], as a route.
@@ -850,12 +853,17 @@ pub struct Evidenced {
 
 /// Lock the inputs of `signed`, a plainly authorized timed spend, as it
 /// makes them. `keyset` is the one its proposal names, `witness` the
-/// proposal's [`SpendWitness`], which covers both branches.
+/// proposal's [`SpendWitness`], which covers both branches. A lock of a
+/// transaction's terms carries `transaction`, the transaction's bytes
+/// without witnesses, which the hub watches the chain for; a hash lock
+/// carries none.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lock {
     pub keyset: Hex,
     pub signed: Hex,
     pub witness: Hex,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction: Option<Hex>,
 }
 
 /// The hub's certificate of a lock: its acknowledgment of the debt.
@@ -880,6 +888,24 @@ pub struct LockState {
     /// The checkpoint its terms name, which anchors its proof on Bitcoin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<Hex>,
+    /// What its Pay waits for, left out of a hash lock's (and of a hub's
+    /// before transaction locks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<LockKind>,
+    /// Of a transaction lock, the branch its hub's chain decided: the one
+    /// issued if it was, else the one it would issue now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Settled>,
+}
+
+/// What a lock's Pay waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockKind {
+    /// The preimage of a hash.
+    Hash,
+    /// A Bitcoin transaction, or a conflict of it.
+    Tx,
 }
 
 /// The branch of a lock its hub issued.
@@ -916,6 +942,14 @@ pub struct Settle {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Refund {
     pub lock: Hex,
+}
+
+/// A transaction lock decided: its `branch` and that branch's issuances, as
+/// [`Issued`] has them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Decided {
+    pub branch: Settled,
+    pub issuances: Vec<Hex>,
 }
 
 /// The issuances of a branch, in output order: each a plain
@@ -2009,7 +2043,20 @@ impl Lock {
             keyset: Hex(signed.proposal().keyset_id().to_vec()),
             signed: Hex(signed.to_bytes()),
             witness: Hex(witness.to_bytes()),
+            transaction: None,
         }
+    }
+
+    /// With `transaction`, the bytes without witnesses of the one a
+    /// transaction lock's terms name.
+    pub fn with_transaction(mut self, transaction: &[u8]) -> Self {
+        self.transaction = Some(Hex(transaction.to_vec()));
+        self
+    }
+
+    /// The transaction a transaction lock names, as sent.
+    pub fn transaction(&self) -> Option<&[u8]> {
+        self.transaction.as_ref().map(|t| t.0.as_slice())
     }
 
     /// The signed lock and its witness, under `keyset` among `keysets`.
@@ -2050,7 +2097,16 @@ impl LockState {
             preimage: preimage.map(|p| Hex(p.to_vec())),
             signatures: vec![],
             checkpoint: None,
+            kind: None,
+            decision: None,
         }
+    }
+
+    /// Of a transaction lock, with its `decision` ([`LockState::decision`]).
+    pub fn of_transaction(mut self, decision: Option<Settled>) -> Self {
+        self.kind = Some(LockKind::Tx);
+        self.decision = decision;
+        self
     }
 
     /// With `checkpoint`, the one its terms name ([`LockState::checkpoint`]).
@@ -2076,14 +2132,15 @@ impl LockState {
         let terms = proposal
             .lock()
             .ok_or_else(|| Problem::invalid("not a lock"))?
-            .terms()
-            .hash()
-            .ok_or_else(|| Problem::invalid("not a hash lock"))?;
-        let hash = *terms.hash();
+            .terms();
+        let (anchor, hash) = match terms {
+            licash::spend::LockTerms::Hash(terms) => (*terms.checkpoint(), Some(*terms.hash())),
+            licash::spend::LockTerms::Tx(terms) => (*terms.checkpoint(), None),
+        };
         let checkpoint = match &self.checkpoint {
             Some(bytes) => {
                 let checkpoint = Checkpoint::from_bytes(&bytes.0)?;
-                if checkpoint.commitment() != *terms.checkpoint() {
+                if checkpoint.commitment() != anchor {
                     return Err(Problem::invalid("not the checkpoint the lock names"));
                 }
                 Some(checkpoint)
@@ -2101,7 +2158,7 @@ impl LockState {
             Some(p) => Some(p.array("preimage")?),
             None => None,
         };
-        if preimage.is_some_and(|p| lock_hash(&p) != hash) {
+        if preimage.is_some_and(|p| hash != Some(lock_hash(&p))) {
             return Err(Problem::invalid("not the preimage of the lock's hash"));
         }
         let signatures = match self.signatures.is_empty() {
