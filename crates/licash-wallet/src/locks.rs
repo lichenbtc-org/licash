@@ -17,10 +17,14 @@ use licash::{
     authorization::Authorization,
     claim::Branch,
     note::{Keyset, Note},
+    release::{covers_pay, Release},
     spend::{lock_hash, Proposal, ProposalId, TimedLock, TimedTerms},
     value::Issued as Issuance,
 };
-use licash_api::{Code, Info, Issued, Locked, Refund, Settle, Settled};
+use licash_api::{
+    Code, Info, Issued, Locked, Refund, RefundReleased, Settle, Settled, FEATURE_REFUND_RELEASED,
+    REFUND_RELEASED,
+};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
@@ -628,12 +632,24 @@ impl<T: Transport> Wallet<T> {
             }
             (None, None) => self.refund_deep(&url, id, &terms, height).await?,
         };
-        let Some((branch, issued, preimage)) = settled else {
+        let Some(settlement) = settled else {
             return Ok(());
         };
-        let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
-        let proposal = signed.proposal();
-        let ours = self.opened_branch(&url, keyset, proposal, branch, &issued, None)?;
+        self.keep_settlement(&url, keyset, signed.proposal(), settlement)
+    }
+
+    /// Keep the wallet's notes of the branch its hub `settlement` issued
+    /// for lock `proposal`, and record the lock settled.
+    fn keep_settlement(
+        &self,
+        url: &str,
+        keyset: &Keyset,
+        proposal: &Proposal,
+        (branch, issued, preimage): Settlement,
+    ) -> Result<(), Error> {
+        let id = &proposal.id();
+        let issued = issued.decode().map_err(|p| unavailable(url, p))?;
+        let ours = self.opened_branch(url, keyset, proposal, branch, &issued, None)?;
         let ephemeral = proposal.ephemeral();
         let settled = match branch {
             Branch::Pay => "pay",
@@ -806,6 +822,173 @@ impl<T: Transport> Wallet<T> {
         Ok((hub, info, keyset.clone(), view))
     }
 
+    /// Give up, for its payer's refund before the lock expires, the notes
+    /// the lock `id` at the hub at `url` pays this wallet: its
+    /// [`Release`], to hand to the payer. Recorded before it is returned,
+    /// and then the wallet never claims the lock, nor files it in a
+    /// recovery: it gave it up. Asked again, it returns the same release.
+    /// Refused once the lock is settled, or was claimed by the wallet, and
+    /// with [`Error::Reused`] where an output of the lock has the identity
+    /// of a note the wallet ever held, which the release would void.
+    pub async fn release_incoming(&self, url: &str, id: &str) -> Result<Release, Error> {
+        let url = hub_url(url)?;
+        let id = payment_id(id)?;
+        if let Some(bytes) = self.released(&id)? {
+            return Ok(Release::from_bytes(&bytes)?);
+        }
+        let (_, _, keyset, view) = self.lock_view(&url, &id).await?;
+        if view.settled.is_some() {
+            return Err(Error::Invalid("the lock is settled already".into()));
+        }
+        let proposal = &view.proposal;
+        let mut pay = self.received(&keyset, proposal, None)?;
+        pay.retain(|r| r.branch == Branch::Pay);
+        if pay.is_empty() {
+            return Err(Error::PaysNothing);
+        }
+        let spend = *self.owner_keys(None)?.spend_secret();
+        let release = Release::sign(&keyset, proposal, &spend, &pay)?;
+        let bytes = self.store.write(|tx| {
+            let claimed: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM owed_locks WHERE id = ?1)
+                     OR EXISTS (SELECT 1 FROM notes WHERE proposal = ?1)",
+                [id.as_bytes()],
+                |r| r.get(0),
+            )?;
+            if claimed {
+                return Err(Error::Invalid("the wallet claimed the lock already".into()));
+            }
+            for r in &pay {
+                let held = tx
+                    .query_row(
+                        "SELECT 1 FROM notes WHERE id = ?1",
+                        [r.derivation.message().to_bytes()],
+                        |_| Ok(()),
+                    )
+                    .optional()?;
+                if held.is_some() {
+                    return Err(Error::Reused);
+                }
+            }
+            tx.execute(
+                "INSERT INTO lock_releases (id, release, created_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT DO NOTHING",
+                params![id.as_bytes(), release.to_bytes(), now()],
+            )?;
+            Ok(tx.query_row(
+                "SELECT release FROM lock_releases WHERE id = ?1",
+                [id.as_bytes()],
+                |r| r.get::<_, Vec<u8>>(0),
+            )?)
+        })?;
+        tracing::info!(id = %hex::encode(id.as_bytes()), %url, "lock released early");
+        Ok(Release::from_bytes(&bytes)?)
+    }
+
+    /// The early release the wallet gave of the lock `id`, as
+    /// [`Release::to_bytes`] writes it, if it gave one.
+    fn released(&self, id: &ProposalId) -> Result<Option<Vec<u8>>, Error> {
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT release FROM lock_releases WHERE id = ?1",
+                [id.as_bytes()],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// Have the hub refund lock `id`, which this wallet made, at once, before
+    /// it expires: `releases` are the other owners' releases of its Pay
+    /// outputs ([`Wallet::release_incoming`]), to which the wallet adds its
+    /// own of the change it has in that branch. Refused unless the hub
+    /// names [`FEATURE_REFUND_RELEASED`], and unless the releases give up
+    /// every Pay output of the lock. The refund is kept as any refund of the
+    /// lock is. Asked again, or after a stop between the hub's answer and
+    /// its record, it finishes the same.
+    pub async fn refund_released(&self, id: &str, releases: Vec<Release>) -> Result<Lock, Error> {
+        let id = payment_id(id)?;
+        type Row = (
+            i64,
+            String,
+            String,
+            bool,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
+        let (hub, url, request, certified, branch, abandoned, claimed): Row = self
+            .store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT l.hub, r.url, l.request, l.certificate IS NOT NULL, s.branch,
+                        l.abandoned, l.claimed_by IS NOT NULL
+                     FROM locks l JOIN reach r ON r.hub = l.hub
+                     LEFT JOIN lock_settlements s ON s.id = l.id
+                     WHERE l.id = ?1",
+                    [id.as_bytes()],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    },
+                )
+                .optional()?)
+            })?
+            .ok_or_else(|| Error::UnknownPayment(hex::encode(id.as_bytes())))?;
+        if let Some(reason) = abandoned {
+            let id = hex::encode(id.as_bytes());
+            return Err(Error::Abandoned { id, reason });
+        }
+        match branch.as_deref() {
+            Some("refund") => return self.lock_record(&id),
+            Some(_) => return Err(Error::Invalid("the lock was paid".into())),
+            None => {}
+        }
+        if !certified {
+            return Err(Error::Invalid(
+                "the lock is not certified yet: follow it first".into(),
+            ));
+        }
+        if claimed {
+            return Err(Error::Invalid(
+                "the lock's refund is claimed on Bitcoin".into(),
+            ));
+        }
+        let (_, info) = self.refresh_info(&url).await?;
+        if !info.features.iter().any(|f| f == FEATURE_REFUND_RELEASED) {
+            return Err(Error::Invalid(format!(
+                "hub {url} does not refund locks on their release ({FEATURE_REFUND_RELEASED})"
+            )));
+        }
+        let keysets = self.keysets(hub)?;
+        let lookup = |id: &[u8; 32]| keysets.iter().find(|k| k.id() == id);
+        let request: licash_api::Lock = serde_json::from_str(&request).map_err(invalid)?;
+        let (signed, _) = request.decode(lookup).map_err(invalid)?;
+        let keyset = lookup(signed.proposal().keyset_id())
+            .ok_or_else(|| Error::Invalid("a lock under a keyset its hub no longer has".into()))?;
+        let proposal = signed.proposal();
+        let mut own = self.received(keyset, proposal, None)?;
+        own.retain(|r| r.branch == Branch::Pay);
+        let mut releases = releases;
+        if !own.is_empty() {
+            let spend = *self.owner_keys(None)?.spend_secret();
+            releases.push(Release::sign(keyset, proposal, &spend, &own)?);
+        }
+        covers_pay(keyset, proposal, &releases)?;
+        let issued: Issued = self
+            .post(&url, REFUND_RELEASED, &RefundReleased::new(&id, &releases))
+            .await?;
+        self.keep_settlement(&url, keyset, proposal, (Branch::Refund, issued, None))?;
+        self.lock_record(&id)
+    }
+
     /// Take the notes the lock `id` at the hub at `url` pays this wallet,
     /// revealing `preimage`, the preimage of its hash. Refused without
     /// revealing it within [`CLAIM_MARGIN`] blocks of the lock's expiry, as
@@ -904,6 +1087,11 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Received, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
+        if self.released(&id)?.is_some() {
+            return Err(Error::Invalid(
+                "the wallet released the lock early: it does not claim it".into(),
+            ));
+        }
         let (hub, info, keyset, view) = self.lock_view(&url, &id).await?;
         let keyset = &keyset;
         let proposal = &view.proposal;
@@ -1077,6 +1265,18 @@ impl<T: Transport> Wallet<T> {
         let terms = hash_terms(proposal)?;
         let signatures: Vec<u8> = signatures.iter().flat_map(|s| s.0).collect();
         self.store.write(|t| {
+            let released = t
+                .query_row(
+                    "SELECT 1 FROM lock_releases WHERE id = ?1",
+                    [proposal.id().as_bytes()],
+                    |_| Ok(()),
+                )
+                .optional()?;
+            if released.is_some() {
+                return Err(Error::Invalid(
+                    "the wallet released the lock early: it does not claim it".into(),
+                ));
+            }
             t.execute(
                 "INSERT INTO owed_locks (id, hub, keyset, proposal, certificate, signatures,
                     preimage, expiry_height, depth, anchor, created_at)

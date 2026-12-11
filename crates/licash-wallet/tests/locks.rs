@@ -1209,3 +1209,229 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     alice.unclaim_notes(&first).unwrap();
     assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }
+
+fn at_height(net: &Net) -> u32 {
+    net.hub(HUB).advertise().unwrap().locks.unwrap().height
+}
+
+/// Its payee gives up what a lock pays it, and its payer is refunded at
+/// once, less the refund fee, long before the lock expires.
+#[tokio::test]
+async fn a_payee_releases_a_lock_and_its_payer_is_refunded_at_once() {
+    let (net, alice, bob) = parties().await;
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let release = bob.release_incoming(HUB, &lock.id).await.unwrap();
+    assert_eq!(
+        release.lock_id().as_bytes(),
+        &hex::decode(&lock.id).unwrap()[..]
+    );
+    assert_eq!(
+        bob.release_incoming(HUB, &lock.id).await.unwrap(),
+        release,
+        "asked again, the same release"
+    );
+
+    let refunded = alice
+        .refund_released(&lock.id, vec![release.clone()])
+        .await
+        .unwrap();
+    assert!(at_height(&net) < lock.expiry);
+    assert_eq!(refunded.state, LockState::Refunded);
+    assert_eq!(refunded.cost, Some(Msat::sats(2)));
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
+    assert_eq!(alice.locks().unwrap()[0].state, LockState::Refunded);
+
+    // Asked again, it is the same refund, kept once.
+    let again = alice
+        .refund_released(&lock.id, vec![release])
+        .await
+        .unwrap();
+    assert_eq!(again.state, LockState::Refunded);
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
+    assert_eq!(
+        alice.follow_lock(&lock.id).await.unwrap().state,
+        LockState::Refunded
+    );
+
+    // What it gave up it never claims, with the preimage or as owed.
+    for claim in [
+        bob.claim(HUB, &lock.id, &PREIMAGE).await,
+        bob.claim_revealed(HUB, &lock.id, &PREIMAGE).await,
+    ] {
+        assert!(
+            matches!(&claim, Err(Error::Invalid(why)) if why.contains("released")),
+            "{claim:?}"
+        );
+    }
+    assert!(bob.owed_locks().unwrap().is_empty());
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+}
+
+/// A release of a lock holds before its refund: the payee that released
+/// never claims it, whatever the preimage.
+#[tokio::test]
+async fn a_lock_released_is_not_claimed_even_before_its_refund() {
+    let (_net, alice, bob) = parties().await;
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    bob.release_incoming(HUB, &lock.id).await.unwrap();
+    let claim = bob.claim(HUB, &lock.id, &PREIMAGE).await;
+    assert!(matches!(&claim, Err(Error::Invalid(why)) if why.contains("released")));
+    assert_eq!(
+        alice.follow_lock(&lock.id).await.unwrap().state,
+        LockState::Locked
+    );
+}
+
+/// The change a lock keeps in its pay branch is its payer's output too: her
+/// own release goes with the payee's, which alone do not cover the branch.
+#[tokio::test]
+async fn a_payers_change_in_a_lock_is_released_by_the_payer_itself() {
+    let net = Net::new();
+    net.start_per_note(HUB, FEE, 1_000);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    alice.receive(&net.pay(HUB, &alice.address(), 17)).unwrap();
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
+        .await
+        .unwrap();
+    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(17)));
+
+    let release = bob.release_incoming(HUB, &lock.id).await.unwrap();
+    assert_eq!(release.positions().count(), 1);
+    // None of the payee's: the branch is not covered, nothing is posted.
+    let none = alice.refund_released(&lock.id, vec![]).await;
+    assert!(matches!(none, Err(Error::Protocol(_))), "{none:?}");
+    assert_eq!(
+        alice.follow_lock(&lock.id).await.unwrap().state,
+        LockState::Locked
+    );
+
+    let refunded = alice
+        .refund_released(&lock.id, vec![release])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, LockState::Refunded);
+    // 17 back less the refund fee of 2 and a sat for its one note.
+    assert_eq!(available(&alice), (Msat::sats(14), Msat::sats(0)));
+}
+
+/// An output of the lock with the identity of a note the payee held is
+/// one a release would void: refused, nothing recorded, the lock claimed
+/// as before.
+#[tokio::test]
+async fn a_lock_whose_output_reuses_a_held_identity_is_not_released() {
+    let (net, alice, bob) = parties().await;
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    // The same owner on another file shows the identity of the output.
+    let twin = party(&net, 2).await;
+    let release = twin.release_incoming(HUB, &lock.id).await.unwrap();
+    let identity = release.identities().next().unwrap().to_bytes();
+    let db = rusqlite::Connection::open(bob._dir.path().join("w.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO notes (id, keyset, amount, blinding, issuance, proposal, ephemeral,
+            branch, position, added_at)
+         SELECT ?1, id, 5, zeroblob(32), x'00', x'aa', zeroblob(33), 0, 0, 0 FROM keysets",
+        [identity],
+    )
+    .unwrap();
+    let refused = bob.release_incoming(HUB, &lock.id).await;
+    assert!(matches!(refused, Err(Error::Reused)), "{refused:?}");
+    let recorded: i64 = db
+        .query_row("SELECT COUNT(*) FROM lock_releases", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(recorded, 0);
+}
+
+/// A lock its payee claimed is no longer released, nor refunded on a
+/// release; one that pays the wallet nothing is not its to release.
+#[tokio::test]
+async fn a_lock_paid_or_paying_nothing_is_not_released() {
+    let (net, alice, bob) = parties().await;
+    let open = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    let paid = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    let carol = party(&net, 3).await;
+    assert!(matches!(
+        carol.release_incoming(HUB, &open.id).await,
+        Err(Error::PaysNothing)
+    ));
+    let release = bob.release_incoming(HUB, &open.id).await.unwrap();
+
+    bob.claim(HUB, &paid.id, &PREIMAGE).await.unwrap();
+    let late = bob.release_incoming(HUB, &paid.id).await;
+    assert!(
+        matches!(&late, Err(Error::Invalid(why)) if why.contains("settled")),
+        "{late:?}"
+    );
+    assert_eq!(
+        alice.follow_lock(&paid.id).await.unwrap().state,
+        LockState::Paid(PREIMAGE)
+    );
+    let refund = alice.refund_released(&paid.id, vec![release]).await;
+    assert!(
+        matches!(&refund, Err(Error::Invalid(why)) if why.contains("paid")),
+        "{refund:?}"
+    );
+}
+
+/// The hub that answered and was not heard: the payer asks again with the
+/// releases, and the hub replays its refund, kept once.
+#[tokio::test]
+async fn a_refund_on_release_whose_answer_was_lost_is_finished_by_asking_again() {
+    let (net, alice, bob) = parties().await;
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    let release = bob.release_incoming(HUB, &lock.id).await.unwrap();
+    net.fail(licash_api::REFUND_RELEASED, Fault::Dropped);
+    let lost = alice.refund_released(&lock.id, vec![release.clone()]).await;
+    assert!(lost.is_err());
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let refunded = alice
+        .refund_released(&lock.id, vec![release])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, LockState::Refunded);
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
+}
+
+/// A hub that does not name the feature is not asked, and the error says
+/// so: its lock waits for the preimage or its expiry as before.
+#[tokio::test]
+async fn a_hub_without_the_early_refund_is_not_asked_for_it() {
+    let (net, alice, bob) = parties().await;
+    let lock = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    let release = bob.release_incoming(HUB, &lock.id).await.unwrap();
+    net.without_early_refund
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = alice.refund_released(&lock.id, vec![release]).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("refund-released")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        alice.follow_lock(&lock.id).await.unwrap().state,
+        LockState::Locked
+    );
+}

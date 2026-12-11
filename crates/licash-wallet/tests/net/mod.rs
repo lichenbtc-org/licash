@@ -24,7 +24,7 @@ use licash::{
 };
 use licash_api::{
     Code, Evidenced, Hex, Inquire, Issued, Lock, LockState, Locked, Offer, Offered, Payment,
-    Problem, Refund, Released, Settle, SpendFee,
+    Problem, Refund, RefundReleased, Released, Settle, SpendFee,
 };
 use licash_hub::{Error, Hub, Policy, Settled, Timing};
 use licash_wallet::{Response, Transport};
@@ -141,6 +141,9 @@ pub struct Net {
     pub proof: Mutex<Option<Option<Hex>>>,
     /// What the hubs leave out of the locks' states they serve.
     pub lock_lies: Mutex<Vec<LockLie>>,
+    /// Whether the hubs leave the early refund of released locks out of
+    /// their features, as a hub of before it.
+    pub without_early_refund: std::sync::atomic::AtomicBool,
     /// The URLs asked, each with the lane it was asked in
     /// ([`licash_wallet::current_lane`]).
     pub asked: Mutex<Vec<(String, Option<u64>)>>,
@@ -424,6 +427,13 @@ impl Net {
         if let Some(stale) = *self.stale.lock().unwrap() {
             info.fees.spend = stale;
         }
+        if !self
+            .without_early_refund
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            info.features
+                .push(licash_api::FEATURE_REFUND_RELEASED.into());
+        }
         info.keeping = *self.keeping.lock().unwrap();
         info.relays = self.relays.lock().unwrap().clone();
         if let Some(proof) = self.proof.lock().unwrap().clone() {
@@ -465,6 +475,12 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
         licash_api::REFUND => {
             let refund: Refund = serde_json::from_slice(body).map_err(json)?;
             let issued = hub.refund(&refund.decode()?).map_err(problem)?;
+            serde_json::to_vec(&Issued::new(&issued))
+        }
+        licash_api::REFUND_RELEASED => {
+            let refund: RefundReleased = serde_json::from_slice(body).map_err(json)?;
+            let (id, releases) = refund.decode()?;
+            let issued = hub.refund_released(&id, &releases).map_err(problem)?;
             serde_json::to_vec(&Issued::new(&issued))
         }
         _ => return Err(Problem::invalid("no such route")),

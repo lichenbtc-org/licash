@@ -71,6 +71,16 @@ gets them empty at its first start) and cites them against any claim of the
 notes they gave up, as it cites an owner-signed spend. A lock refunded so
 and activated in time raises no alert, as its pay is given up.
 
+The wallet gives up what a lock pays it with `Wallet::release_incoming`,
+which records the release (table `lock_releases` of the wallet, version 9: a
+wallet of version 8 gets it empty at its first open) before returning it, and
+then never claims that lock with a preimage nor files it in a recovery. It
+refuses a lock settled or claimed already, and one with an output of the
+identity of a note it ever held, which the release would void. The payer
+asks `Wallet::refund_released` with the releases of the others, adds its
+own for the change it keeps in the pay branch, and keeps the refund as any
+refund of the lock is; it asks only a hub naming `refund-released`.
+
 Fees may change at any restart, but a wallet holding a recovery contract
 agreed to those charged as it opened, and no more: it stops paying a hub
 that charges more, in any fee, until its owner approves the new fees by
