@@ -318,9 +318,12 @@ service announcing a clear URL too is asked there), relays that are onion
 services are left out, and a hub added at an onion address shows "Needs
 Tor" under Network, never asked until Tor is on. With Tor on, the app runs
 one Tor client and starts the light client
-through it at launch, wallet or not: catching up starts before a wallet is
-made. A wallet made before it caught up is born at the block the release
-pins for its network (regtest: the first), never scanned from the start.
+through it at launch once a wallet is here or its network is chosen (a test
+network tapped, a wallet made or restored): a first launch follows no chain.
+When a wallet is open, the chain directories of other networks are deleted,
+as it never reads them. A wallet made before its client caught up is born at
+the block the release pins for its network (regtest: the first), never
+scanned from the start.
 Its state lives in `files/tor`; an earlier version's, in the wallet's
 directory, moves there once (left where it is if it cannot).
 
