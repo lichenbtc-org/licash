@@ -41,7 +41,7 @@ fn spoiled(answer: &[u8], deposit: bitcoin::OutPoint) -> Result<Vec<u8>, String>
             }
         }
         envelope.body = funded.encode();
-        Frame::Message(envelope.to_bytes())
+        Frame::Message(envelope.to_bytes_for(licash::recovery::SLIM_FROM))
     });
     Ok(Frame::encode_all(&frames.collect::<Vec<_>>()))
 }

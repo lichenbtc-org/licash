@@ -676,7 +676,7 @@ async fn a_wallet_opens_contracts_at_a_hub_and_sees_them_confirm() -> Result<()>
 
     // Asked to pay more than she would: refused, nothing kept.
     let cheap = Ask {
-        max_price: PRICE - 5_001,
+        max_price: PRICE - 1,
         ..ask()
     };
     let refused = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, cheap).await;
@@ -1008,7 +1008,7 @@ async fn a_holder_claims_the_notes_she_funded_that_a_silent_hub_never_issued() -
     let listed = holder::list(&mine.join("wallet.sqlite"))?;
     ensure!(!listed[0].funded_received, "{listed:?}");
     ensure!(available(&wallet)? == 1_000);
-    empty(&rt, &wallet, &chain).await?;
+    spare(&rt, &wallet, &chain).await?;
 
     // Her funded notes claimed first, with those she holds.
     let forced = recovery::force_close(
@@ -1124,7 +1124,7 @@ async fn a_holder_claims_the_notes_her_phone_exported_her_on_a_silent_hub() -> R
     let closes = (holder::list(&file)?.iter().map(|c| c.assert_height).min()).context("none")?;
     ensure!(buried < closes, "{closes}");
     holder::resume(&wallet, &chain, &file).await?;
-    empty(&rt, &wallet, &chain).await?;
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(&wallet, &chain, &file, &opened.id, rate).await?;
     ensure!(
         forced.stage == Stage::Published && forced.error.is_none(),
@@ -1145,15 +1145,18 @@ async fn a_holder_claims_the_notes_her_phone_exported_her_on_a_silent_hub() -> R
     Ok(())
 }
 
-async fn empty(rt: &Regtest, wallet: &Wallet<Http>, chain: &Node) -> Result<()> {
-    if scan(wallet, chain).await? > 0 {
-        let away =
-            bitcoin::ScriptBuf::new_p2wsh(&bitcoin::ScriptBuf::from(vec![0x51]).wscript_hash());
-        let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
-        let tx = wallet.spend_silent(away, None, rate)?;
-        rt.send_and_confirm(&tx)?;
+/// `wallet` given the coins of the slim graph's forced close ([`SLIM_SPARE`]).
+async fn spare<T: licash_wallet::Transport>(
+    rt: &Regtest,
+    wallet: &Wallet<T>,
+    chain: &Node,
+) -> Result<()> {
+    for sats in SLIM_SPARE {
+        let to = wallet.fallback_address()?.script_pubkey();
+        rt.fund(&to, Amount::from_sat(sats))?;
     }
-    ensure!(scan(wallet, chain).await? == 0, "coins left");
+    rt.mine(1)?;
+    scan(wallet, chain).await?;
     Ok(())
 }
 
@@ -1196,18 +1199,19 @@ async fn a_holder_bumps_her_leaf_publication_over_the_one_commitment() -> Result
     wallet.receive(&payment)?;
     rt.mine(2)?;
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
-    empty(&rt, &wallet, &chain).await?;
-    // Coins of hers, one to be set aside for a challenge: none to be
-    // spent on her publication's fee until she allows it.
+    // Coins of hers, one to be set aside for a challenge: the other pays her
+    // commitment (about 400 000 sat at 20 sat/vB), and the challenge's coin
+    // is to be spent on her publication's fee only once she allows it.
     let mut funded = Vec::new();
-    for _ in 0..2 {
+    for sats in [500_000, 300_000] {
         let (coin, _) = rt.fund(
             &wallet.fallback_address()?.script_pubkey(),
-            Amount::from_sat(100_000),
+            Amount::from_sat(sats),
         )?;
         funded.push(coin);
     }
-    ensure!(scan(&wallet, &chain).await? == 200_000);
+    rt.mine(1)?;
+    ensure!(scan(&wallet, &chain).await? >= 800_000);
 
     // 20 sat/vB: R's package alone is past her purse.
     let rate = FeeRate::from_sat_per_vb(20).context("a rate")?;
@@ -1365,6 +1369,7 @@ async fn a_hub_lets_an_honest_claim_time_out_to_its_holder() -> Result<()> {
     wallet.receive(&payment)?;
     rt.mine(1)?;
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
+    spare(&rt, &wallet, &chain).await?;
     recovery::force_close(
         &wallet,
         &chain,
@@ -1497,7 +1502,7 @@ async fn with_notes<T: licash_wallet::Transport>(seed: [u8; 32], transport: T) -
         &dir.path().join("wallet"),
         &url,
         seed,
-        &[COIN, COIN],
+        &SLIM_COINS,
         transport,
     )
     .await?;
@@ -2195,6 +2200,7 @@ async fn a_holder_recovers_her_cap_of_notes_beyond_it_from_a_hub_that_answered()
     ensure!(each.get(&opened.id) == Some(&131_071), "{each:?}");
 
     // Forced closed: the notes claimed for her cap, their excess lost.
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -2264,22 +2270,14 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
     stale_claim_after(seed, scanned, |_| ()).await
 }
 
-/// The seeds of the stale holders whose hub quotes the slim graph (17 is the
-/// graph of the others, her reserve 34 700 sat and its default close, which
-/// most of these tests are of): a mock program's hub quotes the slim one by
-/// default ([`Openings::quote_before_slim`]).
-static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-
-/// The coins a stale holder of the slim graph keeps on Bitcoin, beside the
-/// one that opens her contract: one to pay her forced close's fees at the
-/// most notes a claim files (some 40 700 sat at 2 sat/vB), and one set aside
-/// for a challenge (64 000 sat).
+/// The coins a holder of the slim graph keeps on Bitcoin, beside the one
+/// that opens her contract: one to pay her forced close's fees at the most
+/// notes a claim files (some 40 700 sat at 2 sat/vB), and one set aside for
+/// a challenge (64 000 sat).
 const SLIM_SPARE: [u64; 2] = [50_000, 70_000];
 
-/// Of `seed`, a stale holder of a hub that quotes the slim graph.
-fn slim_seed(seed: [u8; 32]) {
-    SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-}
+/// [`COIN`] to open a contract on, then [`SLIM_SPARE`].
+const SLIM_COINS: [u64; 3] = [COIN, SLIM_SPARE[0], SLIM_SPARE[1]];
 
 /// A dishonest holder's filings for as long as it lives
 /// ([`licash_contracts::holder::recovery::forge_filings`]): honest again
@@ -2398,22 +2396,8 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
-    let slim = SLIM
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&seed);
-    if slim {
-        openings.quote_slim();
-    }
     let chain = Node(source.clone());
-    // Of the slim graph her own coin pays the forced close: its fees at the
-    // widest filing and a coin set aside for a challenge, beside the coin
-    // that opens the contract.
-    let coins = match slim {
-        true => vec![COIN, SLIM_SPARE[0], SLIM_SPARE[1]],
-        false => vec![COIN, COIN],
-    };
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &coins).await?;
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &SLIM_COINS).await?;
     let chosen = Ask {
         cap: Some(131_071),
         inbound: 0,
@@ -2790,6 +2774,7 @@ async fn a_force_close_claims_an_unsettled_locks_refund_once_expired_at_depth() 
     while !watch::step(&hub, &source).await? {}
 
     let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -2932,6 +2917,7 @@ async fn uncertified_refund(
 
     before();
     let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -3129,6 +3115,7 @@ async fn a_force_close_claims_the_notes_of_a_payment_its_hub_never_released() ->
     // reserve's 17,658 sat, some shapes outgrew it and asked her to allow
     // more).
     let rate = bitcoin::FeeRate::from_sat_per_vb(1).context("a rate")?;
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -3341,6 +3328,7 @@ async fn a_force_close_claims_a_lock_paying_her_once_activated_at_depth() -> Res
 
     rt.mine_to_height(expiry.max(activated + depth) + 1)?;
     while !watch::step(&hub, &source).await? {}
+    spare(&rt, &bob, &chain).await?;
     let forced =
         recovery::force_close(&bob, &chain, &mine.join("wallet.sqlite"), &opened.id, rate).await?;
     // His note, and the lock's pay branch.
@@ -3482,6 +3470,7 @@ async fn an_activation_whose_block_leaves_the_chain_is_found_again_and_claimed()
 
     rt.mine_to_height(expiry.max(again + depth) + 1)?;
     while !watch::step(&hub, &source).await? {}
+    spare(&rt, &bob, &chain).await?;
     let forced =
         recovery::force_close(&bob, &chain, &mine.join("wallet.sqlite"), &opened.id, rate).await?;
     // And her part of the contract, not issued her yet.
@@ -5423,47 +5412,22 @@ fn asserted(witness: &bitcoin::Witness) -> Option<Asserted> {
     (witness.len() > 2 * 131 && pairs && signature(2 * 131)).then_some(Asserted::Wots)
 }
 
-/// The hub asserts π1 alone (graph [`licash::recovery::PI1_ALONE_FROM`], of
-/// Lamport preimages, of the graph before the slim one), and
-/// shows her no π2 and π3 (offline, say): with no proof to check, she
-/// challenges it; the hub answers from the proof it made and pinned, and
-/// pays her what is left.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of(
-) -> Result<()> {
-    answered_unproved([29; 32], Asserted::Pi1Alone, false).await
-}
-
-/// As [`a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of`],
-/// of the slim graph the hub quotes ([`licash::recovery::SLIM_FROM`]): its
-/// holder has no reserve, no close deposit is bound, and its assertion
-/// signs π1 with a Winternitz key, which her challenge reveals. The hub
-/// answers it, and collects what is its own of the payout.
+/// Her stale claim, the hub showing her no proof of its assertion of the
+/// slim graph the hub quotes ([`licash::recovery::SLIM_FROM`]): its holder
+/// has no reserve, no close deposit is bound, and its assertion signs π1
+/// with a Winternitz key, which her challenge reveals. She challenges it,
+/// the hub answers it from the proof it made and pinned, collects what is
+/// its own of the payout, and she is paid what is left.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_answers_the_challenge_of_its_slim_assertion_it_showed_no_proof_of() -> Result<()> {
-    slim_seed([44; 32]);
-    answered_unproved([44; 32], Asserted::Wots, true).await
-}
-
-/// Her stale claim, the hub showing her no proof of its assertion, which
-/// carries what `shape` says: she challenges it, the hub answers and she is
-/// paid what is left. Of the slim graph if `slim`, her contract's reserve
-/// none and the hub's outputs of its payout swept to its wallet.
-async fn answered_unproved(seed: [u8; 32], shape: Asserted, slim: bool) -> Result<()> {
-    let s = stale_claim(seed).await?;
+    let s = stale_claim([44; 32]).await?;
     let graph = (|| {
         let hub = licash_contracts::hub::openings(&s._dir.path().join("hub"))?;
         Ok::<_, anyhow::Error>(hub.into_iter().next().and_then(|o| o.terms))
     })()?
     .context("no opening of the hub's")?;
-    ensure!(
-        (graph.reserve == 0) == slim,
-        "a reserve of {} in a {} contract",
-        graph.reserve,
-        if slim { "slim" } else { "earlier" }
-    );
+    ensure!(graph.reserve == 0, "a reserve of {}", graph.reserve);
     s.openings.refuse_proofs();
     s.openings.refuse_evidence();
     let to = s.wallet.fallback_address()?.script_pubkey();
@@ -5477,8 +5441,8 @@ async fn answered_unproved(seed: [u8; 32], shape: Asserted, slim: bool) -> Resul
     // What it carries of the proof: π1's, and no π3 and π2 below it.
     let witness = &s.rt.get_tx(&assertion)?.input[0].witness;
     ensure!(
-        asserted(witness).as_ref() == Some(&shape),
-        "not {shape:?}: {} items",
+        asserted(witness) == Some(Asserted::Wots),
+        "not a slim assertion: {} items",
         witness.len()
     );
     ensure!(!done.proved && done.challenge.is_some(), "{done:?}");
@@ -5624,6 +5588,7 @@ async fn a_hub_restored_from_its_backup_mid_dispute_answers_her_challenge() -> R
     drop(openings);
 
     // The hub down, never to play again, she forces her contract closed.
+    spare(&rt, &wallet, &chain).await?;
     let forced =
         recovery::force_close(&wallet, &chain, &mine.join("wallet.sqlite"), &id, rate).await?;
     ensure!((forced.claimed, forced.notes) == (131_071, 4), "{forced:?}");
@@ -6026,7 +5991,7 @@ async fn a_hub_restored_from_a_litestream_replica_under_load_finishes_its_disput
         &dir.path().join("his"),
         &url,
         [44; 32],
-        &[COIN],
+        &SLIM_COINS,
     )
     .await?;
     let opened = holder::open(&theirs, &chain, &his.join("wallet.sqlite"), &url, ask()).await?;
@@ -6242,6 +6207,7 @@ async fn a_hub_reclaims_a_claim_never_published_and_answers_it_owed_nothing() ->
 
     let chain = Withholding(Node(source));
     let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
+    spare(&rt, &wallet, &node).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -6335,6 +6301,7 @@ async fn her_contracts_at_a_hub_each_claim_their_share_of_her_notes() -> Result<
 
     // The later forced closed first: its share only, not the smaller
     // notes within its cap too, which the first would then miss.
+    spare(&rt, &wallet, &chain).await?;
     let forced = recovery::force_close(
         &wallet,
         &chain,
@@ -6743,8 +6710,8 @@ async fn her_exit_needs_consent_then_forces_closed_what_it_could_not_pay_out() -
     };
     let (url, source, hub) = hub_serving(&rt, &at, Some(range)).await?;
     let chain = Node(source);
-    let coins = [COIN, COIN];
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, [12; 32], &coins).await?;
+    let (mine, wallet) =
+        holder_wallet(&rt, &chain, dir.path(), &url, [12; 32], &SLIM_COINS).await?;
     let address = wallet.fallback_address()?.to_string();
     let (margin, rate) = (10, FeeRate::from_sat_per_vb_u32(2));
     let file = mine.join("wallet.sqlite");
@@ -7048,7 +7015,9 @@ async fn a_providers_keeper_holds_its_intake_to_its_contracts_and_replaces_them(
     );
     ensure!(recovery::recoveries(&mine.join("wallet.sqlite"))?.is_empty());
     // More than it recovers: claimed, whatever the hub says, and what the
-    // successor cannot protect to be drained.
+    // successor cannot protect to be drained. Her coins on Bitcoin, the
+    // contracts holding no reserve of hers, pay for it.
+    spare(&rt, provider.wallet(), &chain).await?;
     let payment = pay(
         &hub,
         &at.join("seed"),
@@ -7095,7 +7064,7 @@ async fn tried(
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
     let chain = Node(source.clone());
-    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &[COIN, COIN]).await?;
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &SLIM_COINS).await?;
     let file = mine.join("wallet.sqlite");
     let chosen = Ask {
         cap: Some(131_071),
