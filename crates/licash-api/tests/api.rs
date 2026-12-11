@@ -2422,6 +2422,72 @@ fn claims_by_the_key_path_are_cosigned_in_nonces_and_partial_signatures() {
 }
 
 #[test]
+fn a_point_lock_is_stated_by_its_kind_and_read_by_the_scalar_of_its_point() {
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    use licash_api::{LockKind, FEATURE_POINT_LOCKS};
+
+    assert_eq!(FEATURE_POINT_LOCKS, "point-locks");
+    let f = fixture();
+    let lookup = |id: &[u8; 32]| (id == f.keyset.id()).then_some(&f.keyset);
+    let scalar = [7; 32];
+    let point = Point::from_projective(&generator_mul(&ScalarBytes(scalar).to_nonzero().unwrap()));
+    let terms =
+        licash::spend::PointTerms::new(ChainProfile::Core30DefaultRegtest, [3; 32], 100, 1, point)
+            .unwrap();
+    let secret = f
+        .input
+        .1
+        .ownership()
+        .owner_secret(f.owner.spend_secret())
+        .unwrap();
+    let back = Ephemeral::random()
+        .derive(
+            &f.owner.address(),
+            Msat::from_msat(7_800),
+            Branch::Refund,
+            0,
+        )
+        .unwrap();
+    let refund = vec![Output::from_derivation(&f.keyset, &back).unwrap()];
+    let proposal = Proposal::new(
+        &f.keyset,
+        vec![f.input.0.message().clone()],
+        f.proposal.ephemeral(),
+        f.proposal.outputs().to_vec(),
+        FEE,
+        Some(TimedLock::new(terms, refund, FEE).unwrap()),
+    )
+    .unwrap();
+    let signed =
+        SignedProposal::sign(&f.keyset, proposal, Authorization::Plain, &[secret]).unwrap();
+    let certificate = Certificate::attest(&f.keys, &signed).unwrap();
+
+    let open = LockState::new(signed.proposal(), &certificate, None, None);
+    assert!(serde_json::to_value(&open).unwrap().get("kind").is_none());
+    let state = open.clone().of_point();
+    assert_eq!(state.kind, Some(LockKind::Point));
+    assert_eq!(serde_json::to_value(&state).unwrap()["kind"], "point");
+    assert_eq!(json(&state).decode(lookup).unwrap().preimage, None);
+
+    // Paid by the scalar of its point, and by nothing else.
+    let paid = LockState::new(
+        signed.proposal(),
+        &certificate,
+        Some(Settled::Pay),
+        Some(scalar),
+    );
+    let view = json(&paid.of_point()).decode(lookup).unwrap();
+    assert_eq!(
+        (view.settled, view.preimage),
+        (Some(Settled::Pay), Some(scalar))
+    );
+    for wrong in [[8; 32], licash::spend::lock_hash(&scalar), [0; 32]] {
+        let lying = LockState::new(signed.proposal(), &certificate, None, Some(wrong));
+        assert_eq!(lying.decode(lookup).unwrap_err().code, Code::Invalid);
+    }
+}
+
+#[test]
 fn a_transaction_lock_adds_only_optional_fields_to_the_lock_bodies() {
     use licash_api::{Decided, Hex, Lock, LockKind, LockState, Settled};
 

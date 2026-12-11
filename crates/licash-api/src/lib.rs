@@ -89,6 +89,10 @@ pub const FEATURE_REFUND_RELEASED: &str = "refund-released";
 /// ([`Lock::transaction`], decided at [`LOCK_DECIDE`]): every one of its
 /// contracts reads them. A wallet makes such a lock only at a hub naming it.
 pub const FEATURE_TX_LOCKS: &str = "tx-locks";
+/// Named by a hub that admits point locks ([`LockKind::Point`]): timed locks
+/// paid by a scalar of a point, not a preimage of a hash, which every one of
+/// its contracts reads. A wallet makes such a lock only at a hub naming it.
+pub const FEATURE_POINT_LOCKS: &str = "point-locks";
 pub const LN_PAY: &str = "/v1/ln/pay";
 pub const LN_RECEIVE: &str = "/v1/ln/receive";
 /// The path of [`ln_receive_state`], as a route.
@@ -872,8 +876,8 @@ pub struct Evidenced {
 /// makes them. `keyset` is the one its proposal names, `witness` the
 /// proposal's [`SpendWitness`], which covers both branches. A lock of a
 /// transaction's terms carries `transaction`, the transaction's bytes
-/// without witnesses, which the hub watches the chain for; a hash lock
-/// carries none.
+/// without witnesses, which the hub watches the chain for; a hash lock or
+/// a point lock carries none.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lock {
     pub keyset: Hex,
@@ -889,8 +893,8 @@ pub struct Locked {
     pub certificate: Hex,
 }
 
-/// A lock as its hub holds it. The preimage is known once the lock was
-/// paid or activated on Bitcoin.
+/// A lock as its hub holds it. The preimage, of a point lock the scalar of
+/// its point, is known once the lock was paid or activated on Bitcoin.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LockState {
     pub proposal: Hex,
@@ -906,7 +910,7 @@ pub struct LockState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<Hex>,
     /// What its Pay waits for, left out of a hash lock's (and of a hub's
-    /// before transaction locks).
+    /// before transaction locks and point locks).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<LockKind>,
     /// Of a transaction lock, the branch its hub's chain decided: the one
@@ -923,6 +927,8 @@ pub enum LockKind {
     Hash,
     /// A Bitcoin transaction, or a conflict of it.
     Tx,
+    /// The scalar of a point, which is the lock's `preimage` once known.
+    Point,
 }
 
 /// The branch of a lock its hub issued.
@@ -2136,6 +2142,12 @@ impl LockState {
         self
     }
 
+    /// Of a point lock ([`LockKind::Point`]).
+    pub fn of_point(mut self) -> Self {
+        self.kind = Some(LockKind::Point);
+        self
+    }
+
     /// With `checkpoint`, the one its terms name ([`LockState::checkpoint`]).
     pub fn with_checkpoint(mut self, checkpoint: &Checkpoint) -> Self {
         self.checkpoint = Some(Hex(checkpoint.to_bytes()));
@@ -2187,7 +2199,9 @@ impl LockState {
             None => None,
         };
         if preimage.is_some_and(|p| !terms.pays(&p)) {
-            return Err(Problem::invalid("not the preimage of the lock's hash"));
+            return Err(Problem::invalid(
+                "not the preimage of the lock's hash, nor the scalar of its point",
+            ));
         }
         let signatures = match self.signatures.is_empty() {
             true => None,
