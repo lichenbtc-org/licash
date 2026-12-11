@@ -18,7 +18,10 @@ use std::path::{Path, PathBuf};
 
 use licash::spend::ChainProfile;
 use licash_store::Kind;
-use licash_wallet::{give_up_notes, upgrade_summary, Counted, HubNotes, UpgradeSummary, Wallet};
+use licash_wallet::{
+    give_up_notes, give_up_notes_in_place, upgrade_stamp, upgrade_summary, Counted, HubNotes,
+    UpgradeSummary, Wallet,
+};
 use net::{Link, Net};
 use rusqlite::{types::Value, Connection};
 
@@ -371,4 +374,60 @@ fn a_failed_upgrade_leaves_the_wallet_and_the_files_beside_it_as_they_were() {
         )
         .unwrap();
     assert_eq!(version, 7);
+}
+
+#[test]
+fn giving_up_in_place_makes_the_same_wallet_and_moves_nothing() {
+    let dir = fixture();
+    write(&dir.path().join("wallet.sqlite.collect"), "collect");
+    let apart = fixture();
+    give_up_notes(&path(&apart)).unwrap();
+
+    give_up_notes_in_place(&path(&dir)).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("wallet.sqlite.collect")).unwrap(),
+        "collect"
+    );
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["wallet.sqlite", "wallet.sqlite.collect"]);
+    let (here, there) = (
+        Connection::open(path(&dir)).unwrap(),
+        Connection::open(path(&apart)).unwrap(),
+    );
+    for sql in [
+        "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name",
+        "SELECT component, version FROM schema_versions",
+        "SELECT * FROM meta",
+        "SELECT * FROM silent_coins ORDER BY txid",
+        "SELECT * FROM cold_coins ORDER BY rowid",
+    ] {
+        assert_eq!(rows(&here, sql), rows(&there, sql), "{sql}");
+    }
+    assert_eq!(upgrade_summary(&path(&dir)).unwrap(), None);
+    Wallet::open(&path(&dir), Link(Net::new())).unwrap();
+    let again = give_up_notes_in_place(&path(&dir)).unwrap_err().to_string();
+    assert!(again.contains("already upgraded"), "{again}");
+}
+
+#[test]
+fn giving_up_in_place_leaves_a_wallet_it_cannot_upgrade_as_it_was() {
+    let dir = fixture();
+    Connection::open(path(&dir))
+        .unwrap()
+        .execute_batch("DROP TABLE cold_coins")
+        .unwrap();
+    let before = std::fs::read(path(&dir)).unwrap();
+    assert!(give_up_notes_in_place(&path(&dir)).is_err());
+    assert_eq!(std::fs::read(path(&dir)).unwrap(), before);
+    assert!(give_up_notes_in_place(&dir.path().join("missing.sqlite")).is_err());
+}
+
+#[test]
+fn a_stamp_names_the_copy_a_caller_keeps() {
+    assert_eq!(upgrade_stamp(1_700_000_000), "20231114T221320Z");
 }

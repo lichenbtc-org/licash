@@ -215,16 +215,41 @@ pub fn give_up_notes(path: &Path) -> Result<PathBuf, Error> {
 
     let mut moved = Vec::new();
     let beside = beside(&conn, &name)?;
-    let rewritten = move_aside(dir, &aside, &beside, &mut moved).and_then(|()| rewrite(&mut conn));
+    let rewritten =
+        move_aside(dir, &aside, &beside, &mut moved).and_then(|()| rewrite_and_compact(&mut conn));
     if let Err(e) = rewritten {
         for (from, to) in moved.iter().rev() {
             let _ = std::fs::rename(to, from);
         }
         return Err(e);
     }
+    Ok(aside)
+}
+
+/// [`give_up_notes`] for the file at `path` where it is, with no copy of it
+/// and no file beside it moved: for a caller that keeps the copy itself,
+/// where the file system is not a directory this crate can write to (a
+/// browser's). Whatever the caller keeps, it keeps before this is called:
+/// the file is rewritten in one transaction, and a failure leaves it as it
+/// was.
+pub fn give_up_notes_in_place(path: &Path) -> Result<(), Error> {
+    let mut conn = licash_store::open(path, Kind::Wallet).map_err(stored)?;
+    if !from_schema(&conn)? {
+        return Err(Error::Setup(format!(
+            "{} is already upgraded: nothing to give up",
+            path.display()
+        )));
+    }
+    rewrite_and_compact(&mut conn)
+}
+
+/// [`rewrite`], then the file made as small as it can be: the file is
+/// rewritten whatever the compaction does.
+fn rewrite_and_compact(conn: &mut Connection) -> Result<(), Error> {
+    rewrite(conn)?;
     let _ = conn.execute_batch("VACUUM");
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
-    Ok(aside)
+    Ok(())
 }
 
 /// Whether the wallet in `conn` is of schema 7: an error if it is of no
@@ -380,8 +405,9 @@ fn io(path: &Path, e: std::io::Error) -> Error {
     Error::Setup(format!("{}: {e}", path.display()))
 }
 
-/// `seconds` since 1970 as the UTC time `YYYYMMDDTHHMMSSZ`.
-fn stamp(seconds: i64) -> String {
+/// `seconds` since 1970 as the UTC time `YYYYMMDDTHHMMSSZ`, as the name of
+/// the copy [`give_up_notes`] keeps is made, for a caller that keeps its own.
+pub fn stamp(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     let time = seconds.rem_euclid(86_400);
     let z = days + 719_468;

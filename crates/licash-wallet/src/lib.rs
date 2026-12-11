@@ -143,7 +143,10 @@ pub use swaps::{
     TERMS_FRESH,
 };
 pub use target::Target;
-pub use upgrade::{give_up_notes, upgrade_summary, Counted, HubNotes, UpgradeSummary};
+pub use upgrade::{
+    give_up_notes, give_up_notes_in_place, stamp as upgrade_stamp, upgrade_summary, Counted,
+    HubNotes, UpgradeSummary,
+};
 
 /// A hub's answer: its HTTP status and body.
 #[derive(Clone, Debug)]
