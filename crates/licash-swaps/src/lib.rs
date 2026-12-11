@@ -73,7 +73,13 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use licash::{address::Address, amount::Msat, route::Hop, spend::ProposalId};
+use licash::{
+    address::Address,
+    amount::Msat,
+    crypto::{generator_mul, tagged_hash, Point, ScalarBytes},
+    route::Hop,
+    spend::ProposalId,
+};
 use licash_api::{
     swaps::{self, Hub, Request, State},
     Code, Fee, Locks, Problem,
@@ -463,6 +469,56 @@ struct Row {
     own: bool,
     /// An invoice paid over Lightning, not a swap of notes.
     lightning: bool,
+    /// A swap of point locks, not of hash locks.
+    point: Option<Tweaked>,
+}
+
+/// The provider's lock of a swap of point locks: paid by the scalar of
+/// `to`, the client's lock's point plus `tweak` times the generator. The
+/// scalar that pays the client's lock is that of `to` less `tweak`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Tweaked {
+    to: Point,
+    tweak: ScalarBytes,
+}
+
+impl Tweaked {
+    /// The lock of `from`'s point tweaked by `tweak`: declined where it
+    /// would be no point.
+    fn of(from: &Point, tweak: &ScalarBytes) -> Result<Self, Problem> {
+        let d = tweak
+            .to_scalar()
+            .map_err(|_| Problem::invalid("tweak must be a nonzero scalar"))?;
+        let at = from
+            .to_projective()
+            .map_err(|_| Problem::invalid("the lock's point is not a point"))?;
+        let shift = generator_mul(&d);
+        let opposite = Point::from_projective(&shift);
+        if opposite.x_only() == from.x_only() && opposite.0[0] != from.0[0] {
+            return Err(declined("the tweak leaves no point to lock to"));
+        }
+        Ok(Self {
+            to: Point::from_projective(&(at + shift)),
+            tweak: *tweak,
+        })
+    }
+
+    /// What a swap's recorded hash is: a hash of the point locked to,
+    /// which keeps one swap to a point.
+    fn key(&self) -> [u8; 32] {
+        tagged_hash("licash/swaps/point/v1", &[&self.to.0])
+    }
+
+    /// The scalar paying the client's lock, from `secret` paying `to`.
+    fn claimed(&self, secret: &[u8; 32]) -> Result<[u8; 32], Error> {
+        let s = ScalarBytes(*secret).to_scalar().map_err(|_| {
+            licash_wallet::Error::Invalid("the scalar revealed is not a scalar".into())
+        })?;
+        let d = self.tweak.to_scalar().map_err(|_| {
+            licash_wallet::Error::Invalid("the tweak recorded is not a scalar".into())
+        })?;
+        Ok(ScalarBytes::from_scalar(&(s - d)).0)
+    }
 }
 
 impl Row {
@@ -500,7 +556,9 @@ const LAST_EVENT: &str = "SELECT coalesce(max(seq), 0) FROM provider_events";
 
 const ROWS: &str = "SELECT id, hash, from_url, to_url, address, amount, fee, paid, expiry_height,
     lock, preimage, state, reason, created_at, updated_at, kind = 'chain', expiry_from_height,
-    kind = 'own', kind = 'lightning'
+    kind = 'own', kind = 'lightning',
+    (SELECT point FROM provider_points WHERE id = provider_swaps.id),
+    (SELECT tweak FROM provider_points WHERE id = provider_swaps.id)
     FROM provider_swaps";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -524,6 +582,16 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         expiry_from: r.get(16)?,
         own: r.get(17)?,
         lightning: r.get(18)?,
+        point: match (
+            r.get::<_, Option<[u8; 33]>>(19)?,
+            r.get::<_, Option<[u8; 32]>>(20)?,
+        ) {
+            (Some(to), Some(tweak)) => Some(Tweaked {
+                to: Point(to),
+                tweak: ScalarBytes(tweak),
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -938,6 +1006,10 @@ impl<T: Transport> Provider<T> {
             features.push(swaps::FEATURE_LIGHTNING_QUOTE.to_owned());
         }
         features.push(swaps::FEATURE_RELEASE.to_owned());
+        // Not into a hub's own notes, which its issuer locks under hashes.
+        if self.issuer.is_none() {
+            features.push(swaps::FEATURE_POINT_SWAPS.to_owned());
+        }
         Ok(swaps::Info {
             address: self.wallet.address(),
             fee: self.config.fee,
@@ -1434,6 +1506,29 @@ impl<T: Transport> Provider<T> {
             Some((_, info)) => info,
             None => self.wallet.add_hub(to).await.map_err(refused)?,
         };
+        let point = match (incoming.point, request.tweak()?) {
+            (None, None) => None,
+            (Some(_), None) => return Err(declined("a point lock is swapped with its tweak")),
+            (None, Some(_)) => return Err(declined("a tweak asks for a swap of a point lock")),
+            (Some(_), Some(_)) if own_address.is_some() => {
+                return Err(declined("no swaps of point locks into a hub's own notes"));
+            }
+            (Some(from_point), Some(tweak)) => {
+                // Both as they say now: a lock is made at a hub whose
+                // contracts all read it only.
+                let from_info = self.wallet.add_hub(from).await.map_err(refused)?;
+                for (url, info) in [(from, &from_info), (to, &to_info)] {
+                    if !info
+                        .features
+                        .iter()
+                        .any(|f| f == licash_api::FEATURE_POINT_LOCKS)
+                    {
+                        return Err(declined(format!("hub {url} names no point locks")));
+                    }
+                }
+                Some(Tweaked::of(&Point(from_point), &tweak)?)
+            }
+        };
         let Some(locks) = to_info.locks.as_ref() else {
             return Err(declined(format!("hub {to} follows no chain")));
         };
@@ -1460,7 +1555,8 @@ impl<T: Transport> Provider<T> {
         let terms = Terms {
             from,
             to,
-            hash: incoming.hash,
+            hash: point.as_ref().map_or(incoming.hash, Tweaked::key),
+            point,
             fee,
             paid: incoming.amount,
             expiry_from: incoming.expiry,
@@ -1488,7 +1584,8 @@ impl<T: Transport> Provider<T> {
         let same = address(&row.from) == Some(request.from)
             && to == Some(request.to)
             && row.address == request.address.to_bytes()
-            && row.amount == request.amount;
+            && row.amount == request.amount
+            && row.point.map(|p| p.tweak) == request.tweak()?;
         if !same {
             return Err(declined("another swap of this lock"));
         }
@@ -1500,7 +1597,10 @@ impl<T: Transport> Provider<T> {
 struct Terms<'a> {
     from: &'a str,
     to: &'a str,
+    /// The client's lock's hash, or the key of a swap of point locks
+    /// ([`Tweaked::key`]).
     hash: [u8; 32],
+    point: Option<Tweaked>,
     fee: Msat,
     paid: Msat,
     expiry_from: u32,
@@ -1574,6 +1674,12 @@ impl<T: Transport> Provider<T> {
                 ],
             )?;
             if inserted == 1 {
+                if let Some(point) = &terms.point {
+                    tx.execute(
+                        "INSERT INTO provider_points (id, point, tweak) VALUES (?1, ?2, ?3)",
+                        params![id, point.to.0, point.tweak.0],
+                    )?;
+                }
                 if own {
                     tx.execute(
                         "INSERT INTO provider_issues (id, ephemeral) VALUES (?1, ?2)",
@@ -1601,10 +1707,19 @@ impl<T: Transport> Provider<T> {
         let address = Address::from_bytes(&row.address).map_err(licash_wallet::Error::from)?;
         let mut tries = 0;
         let locked = loop {
-            let locked = self
-                .wallet
-                .lock(&row.to, &address, row.amount, row.hash, Some(row.expiry))
-                .await;
+            let (to, amount, expiry) = (&row.to, row.amount, Some(row.expiry));
+            let locked = match &row.point {
+                Some(point) => {
+                    let lock = self
+                        .wallet
+                        .lock_point(to, &address, amount, &point.to, expiry);
+                    lock.await
+                }
+                None => {
+                    let lock = self.wallet.lock(to, &address, amount, row.hash, expiry);
+                    lock.await
+                }
+            };
             // Another payment of the wallet, such as a refresh, took a
             // note it chose: nothing was locked.
             match locked {
@@ -1853,7 +1968,13 @@ impl<T: Transport> Provider<T> {
             // Stopped after the wallet recorded the lock, or before.
             None => {
                 let locks = self.wallet.locks()?;
-                let found = locks.iter().find(|l| l.hub == row.to && l.hash == row.hash);
+                let found = locks.iter().find(|l| {
+                    l.hub == row.to
+                        && match &row.point {
+                            Some(point) => l.point == Some(point.to.0),
+                            None => l.point.is_none() && l.hash == row.hash,
+                        }
+                });
                 let Some(found) = found else {
                     return self.fail(id, row, "stopped before locking");
                 };
@@ -2067,7 +2188,11 @@ impl<T: Transport> Provider<T> {
     /// already, so the preimage is out and buys nothing more. Lost once
     /// the hub refuses for good, the lock expired or refunded.
     async fn claim(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
-        let preimage = row.preimage.expect("paid on it");
+        let revealed = row.preimage.expect("paid on it");
+        let preimage = match &row.point {
+            Some(point) => point.claimed(&revealed)?,
+            None => revealed,
+        };
         let key = hex::encode(id);
         match self.wallet.claim_revealed(&row.from, &key, &preimage).await {
             Ok(_) | Err(licash_wallet::Error::AlreadyReceived) => {

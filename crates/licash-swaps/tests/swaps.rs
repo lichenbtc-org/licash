@@ -16,6 +16,7 @@ use std::{
 };
 
 use licash::claim::Branch;
+use licash::crypto::{generator_mul, Point, ScalarBytes};
 use licash::spend::{lock_hash, ChainProfile, FundedOutput, ProposalId};
 use licash::value::{own_lock_context, public_prove};
 use licash_api::{
@@ -23,7 +24,7 @@ use licash_api::{
     Code, Fee, Hex, Problem, SpendFee,
 };
 use licash_swaps::{Config, Issuer, Notice, Provider, Stage};
-use licash_wallet::{Error, Response, SwapLimits, SwapState, Transport, Wallet};
+use licash_wallet::{Error, Protection, Response, SwapLimits, SwapState, Transport, Wallet};
 use net::{one_time_address, Fault, Link, Net};
 
 const A: &str = "http://a.test";
@@ -146,7 +147,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 3), ("wallet".to_owned(), 9)]
+        [("provider".to_owned(), 4), ("wallet".to_owned(), 11)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
@@ -2880,4 +2881,416 @@ async fn a_hub_claims_the_lock_backing_its_own_until_the_hub_swapped_from_refuse
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
     assert_eq!(held(provider.wallet(), A), Msat::sats(20) + costs(20).0);
+}
+
+/// The expiry of a point lock paying the provider: the provider's lock at
+/// B, [`LEAD_B`] blocks earlier, expires at B's latest, 20, which leaves a
+/// client the blocks it needs to reveal a point lock's scalar
+/// ([`licash_wallet::PROTECTED_MARGIN`]).
+const POINT_EXPIRY: u32 = LEAD_B + 20;
+
+/// Hubs A and B as [`Eco::new`], A's window long enough for a lock to
+/// expire as [`POINT_EXPIRY`] says.
+async fn points_eco() -> Eco {
+    Eco::with(200, 100, CONFIG).await
+}
+
+fn scalar(n: u8) -> ScalarBytes {
+    ScalarBytes([n; 32])
+}
+
+fn point_of(n: u8) -> Point {
+    Point::from_projective(&generator_mul(&scalar(n).to_scalar().unwrap()))
+}
+
+fn sum(a: u8, b: u8) -> [u8; 32] {
+    let sum = scalar(a).to_scalar().unwrap() + scalar(b).to_scalar().unwrap();
+    ScalarBytes::from_scalar(&sum).0
+}
+
+/// The hubs at `urls` read point locks, as the client sees them.
+async fn open_points(eco: &Eco, urls: &[&str]) {
+    for url in urls {
+        eco.net.open_point_locks(url);
+        eco.client.add_hub(url).await.unwrap();
+    }
+}
+
+/// The client reveals a point lock's scalar at B, where its contracts
+/// claim it.
+fn protect_claims_at_b(eco: &Eco) {
+    eco.client
+        .guard_point_locks(Arc::new(|_| Ok(Protection::Claimable)));
+    let view = eco.net.view(B);
+    eco.client.saw_tip(view.height());
+    eco.client.see_checkpoints(Arc::new(move |height| {
+        let checkpoint = view.checkpoint(height);
+        Box::pin(async move { Ok(checkpoint) })
+    }));
+}
+
+impl Eco {
+    /// The client's lock of 20 and the provider's fee at A, paid by the
+    /// scalar of the point of `t`, and its request of the swap, tweaked by
+    /// `d`.
+    async fn point_request(&self, t: u8, d: u8) -> (String, Request) {
+        let to = self.provider().wallet().address();
+        let lock = self
+            .client
+            .lock_point(A, &to, Msat::sats(20) + costs(20).0, &point_of(t), None)
+            .await
+            .unwrap();
+        let id = lock_id(&lock.id);
+        let request = Request::new(
+            &self.address(A),
+            &id,
+            &self.address(B),
+            &self.client.address(),
+            Msat::sats(20),
+        );
+        (lock.id, request.tweaked(&scalar(d)))
+    }
+}
+
+#[tokio::test]
+async fn a_swap_of_a_point_lock_moves_notes_between_hubs_that_see_unrelated_points() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A, B]).await;
+    let provider = eco.provider();
+    assert!(provider
+        .info()
+        .unwrap()
+        .features
+        .iter()
+        .any(|f| f == swaps::FEATURE_POINT_SWAPS));
+    let (fee, lock_fee) = costs(20);
+    let (client_lock, request) = eco.point_request(1, 2).await;
+
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Locked);
+    let theirs = hex::encode(&swap.lock.as_ref().unwrap().0);
+    // The provider's lock is paid by the point of t + d, which no hub sees
+    // at the other: A holds the client's point, B the tweaked one.
+    let at_a = eco.client.lock_record(&lock_id(&client_lock)).unwrap();
+    let at_b = provider
+        .wallet()
+        .locks()
+        .unwrap()
+        .into_iter()
+        .find(|l| l.id == theirs)
+        .unwrap();
+    assert_eq!(at_a.point, Some(point_of(1).0));
+    assert_eq!(at_b.point, Some(point_of(1 + 2).0));
+    assert_ne!(at_a.point, at_b.point);
+    let record = &provider.records(1).unwrap()[0];
+    assert_eq!(
+        (record.stage, record.paid),
+        (Stage::Locked, Msat::sats(20) + fee)
+    );
+    assert_ne!(record.hash, hex::encode(point_of(1).x_only()));
+    assert!(licash_swaps::holds_hash(
+        &eco.dir.path().join("provider.sqlite"),
+        &<[u8; 32]>::try_from(hex::decode(&record.hash).unwrap()).unwrap()
+    )
+    .unwrap());
+
+    // Asked again, the same swap; with another tweak, another swap.
+    assert_eq!(provider.take(&request).await.unwrap(), swap);
+    let other = request.clone().tweaked(&scalar(3));
+    let declined = provider.take(&other).await.unwrap_err();
+    assert!(declined.message.contains("another swap"), "{declined:?}");
+
+    // The client claims with t + d, which shows the provider t + d, and
+    // d less it t, for the client's lock.
+    protect_claims_at_b(&eco);
+    let received = eco.client.claim(B, &theirs, &sum(1, 2)).await.unwrap();
+    assert_eq!(received.amount, Msat::sats(20));
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
+    assert!(provider.step().await.unwrap().is_empty());
+    let record = &provider.records(1).unwrap()[0];
+    assert_eq!(record.stage, Stage::Done);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - Msat::sats(20) - lock_fee - FEE.base
+    );
+    let outcome = provider.outcome(&record.id).unwrap().unwrap();
+    assert_eq!(outcome.hub_fee, Some(lock_fee));
+    eco.client.resume().await.unwrap();
+    assert_eq!(
+        held(&eco.client, A),
+        Msat::sats(100) - Msat::sats(20) - fee - lock_fee - FEE.base
+    );
+    assert_eq!(eco.kinds(), ["accepted", "done"]);
+    assert_eq!(
+        provider
+            .swap(&lock_id(&client_lock))
+            .unwrap()
+            .unwrap()
+            .state,
+        swaps::State::Done
+    );
+}
+
+#[tokio::test]
+async fn the_provider_declines_a_point_swap_that_does_not_match_its_lock() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A, B]).await;
+    let provider = eco.provider();
+    let (_, request) = eco.point_request(1, 2).await;
+
+    // A point lock goes with its tweak.
+    let bare = Request {
+        tweak: None,
+        ..request.clone()
+    };
+    let declined = provider.take(&bare).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("tweak"), "{declined:?}");
+    // A tweak is no scalar: asked of no one.
+    for bad in [[0; 32], [0xff; 32]] {
+        let request = Request {
+            tweak: Some(Hex(bad.to_vec())),
+            ..request.clone()
+        };
+        let problem = provider.take(&request).await.unwrap_err();
+        assert_eq!(problem.code, Code::Invalid);
+    }
+    // A tweak that cancels the point leaves none to lock to.
+    let negated = -scalar(1).to_scalar().unwrap();
+    let cancel = request.clone().tweaked(&ScalarBytes::from_scalar(&negated));
+    let declined = provider.take(&cancel).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("no point"), "{declined:?}");
+
+    // A hash lock goes without one.
+    let to = provider.wallet().address();
+    let hash = eco
+        .client
+        .lock(
+            A,
+            &to,
+            Msat::sats(20) + costs(20).0,
+            lock_hash(&[4; 32]),
+            None,
+        )
+        .await
+        .unwrap();
+    let hashed = Request::new(
+        &eco.address(A),
+        &lock_id(&hash.id),
+        &eco.address(B),
+        &eco.client.address(),
+        Msat::sats(20),
+    );
+    let declined = provider.take(&hashed.clone().tweaked(&scalar(2))).await;
+    assert!(declined.unwrap_err().message.contains("tweak"));
+    assert!(provider.records(10).unwrap().is_empty());
+
+    // The same point and tweak under another lock: one swap to a point.
+    let (_, first) = eco.point_request(5, 6).await;
+    assert_eq!(
+        provider.take(&first).await.unwrap().state,
+        swaps::State::Locked
+    );
+    let (_, again) = eco.point_request(5, 6).await;
+    let declined = provider.take(&again).await.unwrap_err();
+    assert!(declined.message.contains("hash"), "{declined:?}");
+    assert_eq!(provider.records(10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_provider_declines_a_point_swap_into_a_hub_that_names_no_point_locks() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A]).await;
+    let provider = eco.provider();
+    let before = held(&eco.client, A);
+    let (id, request) = eco.point_request(1, 2).await;
+    let declined = provider.take(&request).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(
+        declined.message.contains("names no point locks"),
+        "{declined:?}"
+    );
+    assert!(declined.message.contains(B), "{declined:?}");
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(eco.kinds().is_empty());
+    assert_eq!(held(provider.wallet(), B), Msat::sats(200));
+
+    // Its lock is given up at once instead of expiring.
+    let released = provider
+        .release(&swaps::ReleaseRequest::new(&eco.address(A), &lock_id(&id)))
+        .await
+        .unwrap();
+    let refunded = eco
+        .client
+        .refund_released(&id, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, licash_wallet::LockState::Refunded);
+    assert_eq!(held(&eco.client, A), before - FEE.base - FEE.base);
+}
+
+#[tokio::test]
+async fn a_point_swap_its_provider_could_not_lock_is_released_with_its_client_refunded() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A, B]).await;
+    let provider = eco.provider();
+    let before = held(&eco.client, A);
+    let (id, request) = eco.point_request(1, 2).await;
+    eco.net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Failed);
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
+    assert_eq!(eco.kinds(), ["accepted", "failed"]);
+
+    let release = swaps::ReleaseRequest::new(&eco.address(A), &lock_id(&id));
+    let released = provider.release(&release).await.unwrap();
+    eco.client
+        .refund_released(&id, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(lock_state(&eco, &id), licash_wallet::LockState::Refunded);
+    assert_eq!(held(&eco.client, A), before - FEE.base - FEE.base);
+}
+
+#[tokio::test]
+async fn a_provider_restarted_takes_its_point_swaps_on_in_each_state() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A, B]).await;
+    let (fee, _) = costs(20);
+    let (_, request) = eco.point_request(1, 2).await;
+
+    // The provider's lock is recorded, but never reaches its hub.
+    eco.net.fail(licash_api::LOCK, Fault::Lost);
+    let swap = eco.provider().take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Accepted);
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Accepted);
+    // And stopped before the wallet's lock was named by the swap.
+    eco.stop();
+    rusqlite::Connection::open(eco.dir.path().join("provider.sqlite"))
+        .unwrap()
+        .execute("UPDATE provider_swaps SET lock = NULL", [])
+        .unwrap();
+    *eco.desk.provider.lock().unwrap() = Some(Arc::new(eco.reopen(None).unwrap()));
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!(record.stage, Stage::Locked);
+    let theirs = record.lock.unwrap();
+
+    // Locked: restarted, it follows on, and the lock is the same.
+    eco.restart();
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!(
+        (record.stage, record.lock.as_ref()),
+        (Stage::Locked, Some(&theirs))
+    );
+
+    // The client claimed, and the provider stopped before it saw the
+    // scalar: it claims the client's lock once started again.
+    protect_claims_at_b(&eco);
+    eco.client.claim(B, &theirs, &sum(1, 2)).await.unwrap();
+    eco.restart();
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    assert_eq!(held(eco.provider().wallet(), A), Msat::sats(20) + fee);
+
+    // Paid: it recorded the scalar the client revealed and stopped before
+    // it claimed the client's lock with that less the tweak.
+    let (_, request) = eco.point_request(3, 4).await;
+    let swap = eco.provider().take(&request).await.unwrap();
+    let theirs = hex::encode(&swap.lock.unwrap().0);
+    eco.client.claim(B, &theirs, &sum(3, 4)).await.unwrap();
+    eco.stop();
+    rusqlite::Connection::open(eco.dir.path().join("provider.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE provider_swaps SET state = 'paid', preimage = ?1 WHERE lock = ?2",
+            rusqlite::params![sum(3, 4), hex::decode(&theirs).unwrap()],
+        )
+        .unwrap();
+    *eco.desk.provider.lock().unwrap() = Some(Arc::new(eco.reopen(None).unwrap()));
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Paid);
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    assert_eq!(held(eco.provider().wallet(), A), Msat::sats(40) + fee + fee);
+    assert_eq!(eco.kinds(), ["accepted", "done", "accepted", "done"]);
+}
+
+#[tokio::test]
+async fn a_point_lock_its_client_never_claims_returns_to_the_provider() {
+    let eco = points_eco().await;
+    open_points(&eco, &[A, B]).await;
+    let provider = eco.provider();
+    let (_, request) = eco.point_request(1, 2).await;
+    provider.take(&request).await.unwrap();
+    assert_eq!(
+        provider.records(1).unwrap()[0].expiry,
+        POINT_EXPIRY - LEAD_B
+    );
+    eco.mine(POINT_EXPIRY - LEAD_B - 3);
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Locked);
+    eco.mine(1);
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Refunded);
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - FEE.base - FEE.base
+    );
+    assert_eq!(eco.kinds(), ["accepted", "refunded"]);
+}
+
+#[test]
+fn a_provider_file_of_version_3_gains_the_table_of_point_swaps_and_keeps_its_swaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wallet.sqlite");
+    drop(bare_provider(&path));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    // As the build before wrote it: no table of point swaps, a swap of a
+    // hash in it.
+    db.execute_batch(
+        "DROP TABLE provider_points;
+         UPDATE schema_versions SET version = 3 WHERE component = 'provider';",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO provider_swaps (id, hash, from_url, to_url, address, amount, fee, paid,
+            expiry_from_height, expiry_height, state, created_at, updated_at)
+         VALUES (?1, ?2, 'a', 'b', x'00', 1000, 0, 1000, 1, 1, 'accepted', 0, 0)",
+        rusqlite::params![[9u8; 32], [1u8; 32]],
+    )
+    .unwrap();
+    let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
+    let provider = Provider::open(wallet, Config::default()).unwrap();
+    let records = provider.records(10).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        (records[0].stage, records[0].hash.as_str()),
+        (Stage::Accepted, "01".repeat(32).as_str())
+    );
+    drop(provider);
+    let version: i64 = db
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'provider'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 4);
+    let points: i64 = db
+        .query_row("SELECT count(*) FROM provider_points", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(points, 0);
+
+    // A file of a later version is refused, and left as it is.
+    db.execute(
+        "UPDATE schema_versions SET version = 5 WHERE component = 'provider'",
+        [],
+    )
+    .unwrap();
+    let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
+    let refused = Provider::open(wallet, Config::default()).err().unwrap();
+    assert!(refused.to_string().contains("swaps schema 5"), "{refused}");
 }

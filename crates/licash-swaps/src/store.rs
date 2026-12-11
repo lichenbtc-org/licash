@@ -4,8 +4,8 @@
 //! too: one copy of it is the provider whole.
 //!
 //! The file is of one layout: an older version is brought to [`VERSION`]
-//! at open by the [`STEPS`] from it, in one transaction, and there is no
-//! step yet; a version without one, or a newer one, is refused, untouched.
+//! at open by the [`STEPS`] from it, in one transaction; a version without
+//! one, or a newer one, is refused, untouched.
 
 use std::{
     path::Path,
@@ -36,17 +36,41 @@ pub(crate) fn msat(value: i64) -> Msat {
     Msat::from_msat(value as u64)
 }
 
-/// The component the provider's tables are, and its version. 3 counts
-/// every amount in millisatoshis; 2 counted whole satoshis, in a wallet
-/// of schema 6 or before, which this version refuses.
+/// The component the provider's tables are, and its version. 4 adds the
+/// points of the swaps of point locks, which a swap of a hash has none
+/// of; 3 counts every amount in millisatoshis; 2 counted whole satoshis,
+/// in a wallet of schema 6 or before, which this version refuses.
 pub(crate) const COMPONENT: &str = "provider";
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
+
+/// The table of the swaps of point locks, which the fresh schema and the
+/// step from 3 both make.
+macro_rules! points_ddl {
+    () => {
+        "
+-- The swaps of point locks, by their swaps' ids: `point` is the point the
+-- provider's lock at `to_url` is paid by, the client's lock's point plus
+-- `tweak` times the generator. The swap's `hash` is a hash of `point`,
+-- which keeps one swap to a point. A swap with no row here is a swap of a
+-- hash.
+CREATE TABLE provider_points (
+    id BLOB PRIMARY KEY REFERENCES provider_swaps (id),
+    point BLOB NOT NULL CHECK (length(point) = 33),
+    tweak BLOB NOT NULL CHECK (length(tweak) = 32)
+) STRICT;
+"
+    };
+}
 
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
-const STEPS: &[licash_store::Step] = &[];
+const STEPS: &[licash_store::Step] = &[licash_store::Step {
+    from: 3,
+    run: licash_store::Run::Sql(points_ddl!()),
+}];
 
-const SCHEMA: &str = "
+const SCHEMA: &str = concat!(
+    "
 -- The provider's identity.
 CREATE TABLE provider_meta (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -172,7 +196,9 @@ CREATE TABLE provider_donations (
     updated_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX provider_donations_state ON provider_donations (state);
-";
+",
+    points_ddl!()
+);
 
 pub(crate) struct Store {
     conn: Mutex<Connection>,

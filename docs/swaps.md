@@ -87,6 +87,28 @@ any change, to the hub, which refunds the lock at once
 provider that names it, of a hub that names `refund-released`, and does so
 by itself once the provider declined or gave up its swap.
 
+A swap of notes may be of point locks ([hub.md](hub.md)) instead of
+hash locks, so that the two hubs see unrelated points, not one hash. The
+client locks to the provider at hub `from` under a point `T` (paid by a
+scalar `t`), and asks for the swap with a `tweak` `d`, a nonzero scalar,
+in its request (`POST /v1/swaps`). The provider locks to the client at hub
+`to` under `T + d·G`, expiring as for a hash. The client claims that lock
+with `t + d`, which the provider reads at hub `to` (the lock's `preimage`)
+and, less `d`, claims the client's lock with: `t`. The provider takes one
+only if both hubs name `point-locks`, as the lock's kind and the tweak
+agree (a point lock without a tweak, or a hash lock with one, is declined),
+and the tweak leaves a point; otherwise it declines, and the client's
+lock is given up as for any declined swap. It never takes one into its own
+hub's notes. It names `point-locks` in `/v1/swaps/info` features; a client
+asks only a provider that does, between hubs that do. The swap's `hash` in
+its record is a hash of the point locked to at `to`, so that one swap is
+taken to a point. Its provider's file is of version 4, which adds the table
+`provider_points` (a swap with no row is a swap of a hash); a file of
+version 3 gets it empty at its first open, and its swaps are read as before.
+The provider's wallet claims the client's lock with a scalar its hub `to`
+already shows, as it claims with a published preimage, so it needs no
+contract of graph 21 for that: the client's claim at `to` does.
+
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
 out on Bitcoin: a client locks the coin's value and the fees to it at a hub,
