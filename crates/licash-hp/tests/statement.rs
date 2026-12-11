@@ -7,11 +7,14 @@ use k256::Scalar;
 use licash::{
     authorization::{Authorization, PreparedGrant, SignedProposal},
     base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe},
-    chain::Checkpoint,
-    claim::{self, Branch, Item, Source, UnsignedClaim},
+    chain::{ActivationRef, Checkpoint, Inclusion},
+    claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim},
     crypto::{self, Point},
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
-    recovery::{disclosures, Evidence, Filing, Format, Publication, SourceWitness, Witness},
+    recovery::{
+        disclosures, ActivationWitness, Evidence, Filing, Format, Publication, SourceWitness,
+        Witness,
+    },
     spend::{ChainProfile, FundedOutput, Output, Proposal},
 };
 use licash_hp::{check, contract, decide, HubInput, Refusal, RequestKeys, C};
@@ -355,6 +358,248 @@ fn sorted(ds: &[Derivation]) -> Vec<licash::note::Message> {
     let mut m: Vec<_> = ds.iter().map(|d| d.message().clone()).collect();
     m.sort();
     m
+}
+
+fn scalar_key(secret: [u8; 32]) -> Point {
+    let t = crypto::ScalarBytes(secret).to_nonzero().unwrap();
+    Point::from_projective(&crypto::generator_mul(&t))
+}
+
+/// Block 1 on regtest's genesis, Base's checkpoint, carrying a transaction
+/// that publishes `scalar`: its header, and the activation it makes of the
+/// locks paid by it.
+fn activation_block(scalar: &[u8; 32]) -> ([u8; 80], ActivationRef, Inclusion) {
+    use bitcoin::{
+        absolute,
+        block::{Header as BlockHeader, Version},
+        consensus::{deserialize, serialize},
+        pow::CompactTarget,
+        transaction, Amount, Block, OutPoint as Outpoint, ScriptBuf, Transaction, TxIn, TxOut,
+        Txid,
+    };
+    let pair = |a: &[u8; 32], b: &[u8; 32]| {
+        bitcoin::hashes::sha256d::Hash::hash(&[a.as_slice(), b.as_slice()].concat()).to_byte_array()
+    };
+    let genesis = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+    let previous: BlockHeader = deserialize(genesis.header()).unwrap();
+    let reserved = [7u8; 32];
+    let mut txdata = vec![
+        Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: Outpoint::null(),
+                script_sig: ScriptBuf::from_bytes(vec![1, 1, 0]),
+                witness: bitcoin::Witness::from_slice(&[reserved]),
+                ..Default::default()
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(50_000),
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+            }],
+        },
+        Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: Outpoint {
+                    txid: Txid::from_byte_array([17; 32]),
+                    vout: 1,
+                },
+                witness: bitcoin::Witness::from_slice(&[vec![1; 3], vec![0x51]]),
+                ..Default::default()
+            }],
+            output: vec![TxOut {
+                value: Amount::ZERO,
+                script_pubkey: ScriptBuf::from_bytes(licash::chain::activation_script(scalar)),
+            }],
+        },
+    ];
+    let wtxid = |tx: &Transaction| tx.compute_wtxid().to_byte_array();
+    let mut script = vec![0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+    script.extend(pair(&pair(&[0; 32], &wtxid(&txdata[1])), &reserved));
+    txdata[0].output.push(TxOut {
+        value: Amount::ZERO,
+        script_pubkey: ScriptBuf::from_bytes(script),
+    });
+    let mut block = Block {
+        header: BlockHeader {
+            version: Version::from_consensus(4),
+            prev_blockhash: previous.block_hash(),
+            merkle_root: previous.merkle_root,
+            time: previous.time + 600,
+            bits: CompactTarget::from_consensus(0x207fffff),
+            nonce: 0,
+        },
+        txdata,
+    };
+    block.header.merkle_root = block.compute_merkle_root().unwrap();
+    while block.header.validate_pow(block.header.target()).is_err() {
+        block.header.nonce += 1;
+    }
+    let raw = serialize(&block);
+    let reference = ActivationRef {
+        height: 1,
+        block_hash: block.block_hash().to_byte_array(),
+        txid: block.txdata[1].compute_txid().to_byte_array(),
+        output: 0,
+    };
+    let inclusion = Inclusion::capture(&raw, 1, raw.len()).unwrap();
+    (
+        serialize(&block.header).try_into().unwrap(),
+        reference,
+        inclusion,
+    )
+}
+
+/// The scalar the point locks of [`point_locks`] are paid by: the one the
+/// block it makes activations of publishes.
+const PAID: [u8; 32] = [83; 32];
+/// The scalar of the point lock of her own notes, which no block publishes.
+const UNPAID: [u8; 32] = [84; 32];
+
+/// A claim on a contract of graph `id` of 12, of which 8 is owed: the Pay
+/// of a point lock the hub certified, activated on Bitcoin and paid by its
+/// scalar ([`PAID`]), and the Refund of one of her own notes that the hub
+/// never certified, filed on her inputs ([`Source::OwnInputs`]), both of 4;
+/// and a note of 4 she spent after, which the hub's evidence voids. Also the
+/// header the exit needs before her request, which makes the activation.
+fn point_locks(id: u32) -> (Filed, [u8; 80], Evidence) {
+    let issuer = IssuerKeys::random();
+    let genesis = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+    let base = base_with(issuer.keyset().clone(), 53, id, genesis.clone());
+    let keyset = base.parts().keyset.clone();
+    let terms = |scalar| {
+        licash::spend::PointTerms::new(
+            genesis.profile(),
+            genesis.commitment(),
+            4,
+            3,
+            scalar_key(scalar),
+        )
+        .unwrap()
+    };
+    let locked = |inputs: &[Note], eph, to: &Derivation, refund: &Derivation, scalar, owner| {
+        let lock = licash::spend::TimedLock::new(
+            terms(scalar),
+            vec![Output::from_derivation(&keyset, refund).unwrap()],
+            licash::amount::Msat::ZERO,
+        )
+        .unwrap();
+        let body = Proposal::new(
+            &keyset,
+            inputs.iter().map(|n| n.message().clone()).collect(),
+            point(eph),
+            vec![Output::from_derivation(&keyset, to).unwrap()],
+            licash::amount::Msat::ZERO,
+            Some(lock),
+        )
+        .unwrap();
+        SignedProposal::sign(&keyset, body, Authorization::Plain, &[owner]).unwrap()
+    };
+    let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let carol = HoldRoot::from_seed(&[11; 32]).unwrap();
+    let (pay, refund) = (
+        derive(SPEND, &hold(), 4, 61, 0),
+        derive(SPEND, &hold(), 4, 67, 0),
+    );
+    let own = derive(SPEND, &hold(), 4, 23, 40);
+    let (bob_note, own_note) = (
+        mint(&issuer, &keyset, &derive(41, &bob, 4, 29, 0)),
+        mint(&issuer, &keyset, &own),
+    );
+    let paid = locked(
+        std::slice::from_ref(&bob_note),
+        43,
+        &pay,
+        &derive(41, &bob, 4, 67, 0),
+        PAID,
+        owner(41, 29, 0),
+    );
+    let mine = locked(
+        std::slice::from_ref(&own_note),
+        47,
+        &derive(53, &carol, 4, 31, 0),
+        &refund,
+        UNPAID,
+        owner(SPEND, 23, 40),
+    );
+    let (paid_id, mine_id) = (paid.proposal().id(), mine.proposal().id());
+    let (header, reference, inclusion) = activation_block(&PAID);
+    let spent_note = derive(SPEND, &hold(), 4, 23, 0);
+    let spent = spend_of(&keyset, &mint(&issuer, &keyset, &spent_note), &bob);
+    let pending = |d: &Derivation, source, branch, preimage| Item::Pending {
+        message: d.message().clone(),
+        amount: d.amount(),
+        blinding: d.blinding(),
+        source,
+        branch,
+        index: 0,
+        preimage,
+    };
+    let mut sources = vec![
+        (
+            paid_id,
+            Source::Admitted(licash::source::Certificate::attest(&issuer, &paid).unwrap()),
+            SourceWitness::Certified {
+                proposal: paid.proposal().clone(),
+                signatures: paid.signatures().to_vec(),
+            },
+        ),
+        (
+            mine_id,
+            Source::OwnInputs {
+                id: mine_id,
+                inputs: vec![own_note.message().clone()],
+                terms: terms(UNPAID).into(),
+            },
+            SourceWitness::Signed {
+                signed: mine,
+                notes: vec![own_note],
+            },
+        ),
+    ];
+    sources.sort_by_key(|(id, ..)| *id);
+    let signers = [pay.clone(), refund.clone(), own, spent_note.clone()];
+    let parts = claim::Parts {
+        items: vec![
+            settled(&spent_note),
+            pending(&pay, paid_id, Branch::Pay, Some(PAID)),
+            pending(&refund, mine_id, Branch::Refund, None),
+        ],
+        sources: sources.iter().map(|(_, s, _)| s.clone()).collect(),
+        activations: vec![ActivationRecord {
+            source: paid_id,
+            reference,
+        }],
+        authorizations: sorted(&signers),
+    };
+    let witness = Witness {
+        notes: vec![mint(&issuer, &keyset, &spent_note)],
+        sources: sources.into_iter().map(|(.., w)| w).collect(),
+        activations: vec![ActivationWitness {
+            inclusion,
+            anchor: Some(genesis),
+        }],
+        funded: vec![],
+    };
+    (
+        file(issuer, base, parts, &signers, 12, witness),
+        header,
+        spent,
+    )
+}
+
+/// The spend of `note` to Bob, as the hub cites it.
+fn spend_of(keyset: &Keyset, note: &Note, bob: &HoldRoot) -> Evidence {
+    let to = Output::from_derivation(keyset, &derive(41, bob, 4, 29, 7)).unwrap();
+    let body = proposal(keyset, std::slice::from_ref(note), vec![to]);
+    let signed =
+        SignedProposal::sign(keyset, body, Authorization::Plain, &[owner(SPEND, 23, 0)]).unwrap();
+    cite(Evidence::Spend {
+        signed,
+        unlock: None,
+    })
 }
 
 /// The exit on regtest's genesis: her request of `b` and `e` (block 1),
@@ -2141,6 +2386,119 @@ mod chained {
         ] {
             println!("{name}: {} bytes", bytes.len());
             std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
+        }
+    }
+
+    /// The claim of [`point_locks`] on a contract of graph `id`, her request
+    /// after the block that activates its lock, the response `b2`: the
+    /// exit, and the hub's evidence.
+    fn point_locks_exit(id: u32, b2: u32) -> (Filed, Exit, Evidence) {
+        let (f, header, spent) = point_locks(id);
+        let witness = signed_request(3, &f.e, f.b).1;
+        let leaf = licash_statement::testing::leaf_published;
+        // Blocks to its refund's expiry at depth (4 and 3), before her publication.
+        let mut before = vec![header];
+        before.extend(headers_on(&sha256d(&header), 5));
+        let start = sha256d(before.last().expect("a header"));
+        before.extend(headers_on(&start, pad()));
+        let x = carried_exit_after(&f.base, before, &witness, &f.bytes, b2, leaf);
+        (f, x, spent)
+    }
+
+    /// [`point_locks_exit`] as a hub shows it on a chain proven through the
+    /// response's block, under the chain program `chain`.
+    fn point_locks_input(id: u32, b2: u32, chain: [u8; 32]) -> (Filed, Exit, HubInput, Evidence) {
+        let (f, x, spent) = point_locks_exit(id, b2);
+        let through = lineage(&f.base, &x).height_of(&x.respond.header).unwrap();
+        let (input, _) = on_chain(chain, &f.base, &x, std::slice::from_ref(&spent), through);
+        (f, x, input, spent)
+    }
+
+    /// A claim of a point lock paid by its scalar, activated on Bitcoin, and
+    /// of the refund of one of her own notes that the hub never certified, is
+    /// owed what the library owes it, in a contract of graph
+    /// [`POINT_LOCKS_FROM`] (8), and nothing before it; and the statement
+    /// holds of the response that owes it, not of one that owes less.
+    ///
+    /// [`POINT_LOCKS_FROM`]: licash::recovery::POINT_LOCKS_FROM
+    #[test]
+    fn a_claim_of_point_locks_is_decided_as_the_library_owes_it() {
+        let id = licash::recovery::POINT_LOCKS_FROM;
+        let (f, x, input, spent) = point_locks_input(id, 8, CHAIN);
+        let (want, _) = dense(&f.base, &x, std::slice::from_ref(&spent));
+        assert_eq!((want.owed, want.ineligible.as_deref()), (8, None));
+        assert_eq!(decided(&input).unwrap().0, want);
+        let journal = contract(&f.base).journal();
+        assert_eq!(licash_hp::check_on(&input, &program()), Ok(journal));
+        let back = HubInput::from_bytes(&input.to_bytes()).unwrap();
+        assert_eq!(licash_hp::check_on(&back, &program()), Ok(journal));
+        let (_, _, less, _) = point_locks_input(id, 7, CHAIN);
+        assert_eq!(licash_hp::check_on(&less, &program()), Err(Refusal::Owed));
+
+        let (f, x, _) = point_locks_exit(id - 1, 0);
+        let (before, _) = dense(&f.base, &x, &[]);
+        assert_eq!((before.owed, before.ineligible.is_some()), (0, true));
+    }
+
+    /// With `LICASH_HP_INPUTS` set, the claim of [`point_locks`] on graph
+    /// [`POINT_LOCKS_FROM`], `point-locks.bin`: the input sp1/host runs the
+    /// pinned program on, to show it decides point locks as the library does.
+    ///
+    /// [`POINT_LOCKS_FROM`]: licash::recovery::POINT_LOCKS_FROM
+    #[test]
+    fn export_point_lock_inputs() {
+        let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
+            return;
+        };
+        let id = licash::recovery::POINT_LOCKS_FROM;
+        let (_, _, input, _) = point_locks_input(id, 8, chain_id());
+        let bytes = input.to_bytes();
+        println!("point-locks: {} bytes", bytes.len());
+        std::fs::write(format!("{dir}/point-locks.bin"), bytes).unwrap();
+    }
+
+    /// Writes the statement input and journal of the claim of
+    /// [`point_locks`] of contract generation `LICASH_FIXTURE_GRAPH`, of
+    /// graph [`POINT_LOCKS_FROM`] or later, beside the answered claim of
+    /// [`write_generation_inputs`] (`statement-input-points.bin` and
+    /// `statement-journal-points.hex`, on the same chain program), when
+    /// `LICASH_FIXTURES_WRITE` is set: once, never over a frozen file.
+    ///
+    /// [`POINT_LOCKS_FROM`]: licash::recovery::POINT_LOCKS_FROM
+    #[test]
+    fn write_generation_point_lock_inputs() {
+        if std::env::var("LICASH_FIXTURES_WRITE").is_err() {
+            return;
+        }
+        let id: u32 = std::env::var("LICASH_FIXTURE_GRAPH")
+            .expect("LICASH_FIXTURE_GRAPH")
+            .parse()
+            .unwrap();
+        if id < licash::recovery::POINT_LOCKS_FROM {
+            return;
+        }
+        let named = std::env::var("LICASH_FIXTURE_PROGRAM").expect("LICASH_FIXTURE_PROGRAM");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../licash-contract/tests/generations/base8-graph{id}-{}",
+            &named[..8]
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, _, input, _) = point_locks_input(id, 8, CHAIN);
+        let journal = licash_hp::check_on(&input, &program()).unwrap();
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        for (file, bytes) in [
+            ("statement-input-points.bin", input.to_bytes()),
+            (
+                "statement-journal-points.hex",
+                format!("{}\n", hex(&journal)).into_bytes(),
+            ),
+        ] {
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(file))
+                .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
+            std::io::Write::write_all(&mut out, &bytes).unwrap();
         }
     }
 
