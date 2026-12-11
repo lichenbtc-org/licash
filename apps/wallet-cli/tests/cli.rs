@@ -774,6 +774,73 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
     assert_eq!(available(&alice), (500 - 105 * sent as u64, 0));
 }
 
+/// A wallet holding `each` sat at both of the hubs `a` and `b`.
+fn funded_at_two(dir: &Path, a: &Server, b: &Server, each: u64) -> std::path::PathBuf {
+    let (alice, alice_at) = party(dir, "alice", Some(a));
+    ok(wallet(&alice, &["hub", "add", &b.url()], None));
+    for hub in [a, b] {
+        let funds = serde_json::to_string(&hub.pay(&address(&alice_at), each)).unwrap();
+        ok(wallet(&alice, &["receive", "-"], Some(&funds)));
+    }
+    alice
+}
+
+#[test]
+fn an_invoice_no_hub_covers_is_paid_through_a_provider_from_both_and_each_is_shown() {
+    use licash_lightning::fake::{Fake, Outcome};
+    let (a, b) = (
+        Server::swapping_from(FEE, Vec::new()),
+        Server::swapping_from(FEE, Vec::new()),
+    );
+    let node = std::sync::Arc::new(Fake::new());
+    node.tip(a.height(), [0; 32]);
+    let terms = licash_api::swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 10_000,
+        },
+        max: Msat::sats(2_000),
+        slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
+    };
+    let swaps = Swaps::paying(&[&a, &b], 1_000, node.clone(), terms);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded_at_two(dir.path(), &a, &b, 60);
+    assert_eq!(available(&alice), (120, 0));
+    let preimage = [7; 32];
+    let request = node.invoice(
+        100_000,
+        licash::spend::lock_hash(&preimage),
+        6,
+        Outcome::Pay(preimage),
+    );
+    let provider = swaps.url();
+    let pay = |args: &[&str]| {
+        let mut all = vec!["pay", &request, "--via", &provider];
+        all.extend(args);
+        wallet(&alice, &all, None)
+    };
+
+    // Named hub: no other is used, and the payment fails as it did.
+    failed(pay(&["--from", &a.url()]), 1, "");
+    assert!(node.sent().is_empty());
+    assert_eq!(available(&alice), (120, 0));
+
+    // No hub named: both pay, 103 in all, the provider asked once.
+    let paid: Value = serde_json::from_str(&ok(pay(&["--json"]))).unwrap();
+    assert_eq!(paid["state"], "paid", "{paid}");
+    let parts = paid["parts"].as_array().expect("its parts");
+    let hubs: Vec<&str> = parts.iter().map(|p| p["hub"].as_str().unwrap()).collect();
+    assert_eq!(hubs.len(), 2);
+    assert!(hubs.contains(&a.url().as_str()) && hubs.contains(&b.url().as_str()));
+    let sum: f64 = parts.iter().map(|p| p["amount"].as_f64().unwrap()).sum();
+    assert_eq!(sum, 103.0, "{paid}");
+    assert_eq!(node.sent().len(), 1);
+    let (left, _) = available_msat(&alice);
+    assert!(left < (120 - 103) * 1_000, "{left}");
+}
+
 #[test]
 fn receive_lightning_has_a_provider_announced_make_the_invoice() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -941,6 +1008,55 @@ fn notes_swap_between_hubs_through_a_provider() {
     let text = ok(wallet(&alice, &["history", "--kind", "swaps"], None));
     assert!(text.contains("swap done  10 + 1.1 sat (11%)"), "{text}");
     swaps.until(|r| r.amount == Msat::sats(10) && r.stage == licash_swaps::Stage::Done);
+}
+
+#[test]
+fn a_swap_no_hub_covers_is_paid_from_both_and_each_is_shown() {
+    let (a, b) = (
+        Server::swapping_from(FEE, Vec::new()),
+        Server::swapping_from(FEE, Vec::new()),
+    );
+    let c = Server::start(FEE);
+    let swaps = Swaps::start(&[&a, &b, &c], 200);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded_at_two(dir.path(), &a, &b, 60);
+    ok(wallet(&alice, &["hub", "add", &c.url()], None));
+    let (provider, to) = (swaps.url(), c.url());
+    let swap = |amount: &str, more: &[&str]| {
+        let mut all = vec!["swap", amount, "--to", &to, "--provider", &provider];
+        all.extend(more);
+        wallet(&alice, &all, None)
+    };
+
+    // Named, neither covers 100 alone: refused as before, nothing locked.
+    failed(swap("100", &["--from", &a.url()]), 1, "");
+    assert!(swaps.provider.records(10).unwrap().is_empty());
+    assert_eq!(available(&alice), (120, 0));
+
+    // Not named: 100 and the provider's 2, locked at both hubs: 102 in all.
+    let text = ok(swap("100", &[]));
+    let (first, rest) = text.split_once('\n').expect("a line for each part");
+    assert!(
+        first.starts_with("swapped 100 + 2 sat")
+            && first.ends_with(&format!("for 100 sat at {}", c.url())),
+        "{text}"
+    );
+    let at = |hub: &Server| {
+        rest.lines()
+            .filter(|l| l.ends_with(&format!(" at {}", hub.url())))
+            .count()
+    };
+    assert_eq!((rest.lines().count(), at(&a), at(&b)), (2, 1, 1), "{text}");
+    let record = swaps.until(|r| r.stage == licash_swaps::Stage::Done);
+    assert_eq!(record.amount, Msat::sats(100));
+    ok(wallet(&alice, &["resume"], None));
+    let listed = json(&alice, &["history", "--kind", "swaps"]);
+    assert_eq!(listed[0]["state"], "done");
+    let balance = json(&alice, &["balance"]);
+    let at_c = (balance.as_array().unwrap().iter())
+        .find(|row| row["hub"] == c.url().as_str())
+        .map(|row| row["available"].as_f64().unwrap());
+    assert_eq!(at_c, Some(100.0), "{balance}");
 }
 
 #[test]

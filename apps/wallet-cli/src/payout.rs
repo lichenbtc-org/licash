@@ -40,7 +40,9 @@ pub enum Provider {
 /// Pay `amount` to `to` from notes at `from` through `provider`, the
 /// claim budgeted at `fee_rate` or the chain's estimate, and take the
 /// payout on once. Of providers announced, the next within the fees is
-/// tried while one fails before its lock is made, as the app does.
+/// tried while one fails before its lock is made, as the app does. With
+/// `any`, `from` only prices the payout: one the notes there cannot pay is
+/// paid from the hubs that do together ([`from_any`]).
 pub async fn pay(
     wallet: &Wallet<Http>,
     chain: &str,
@@ -48,6 +50,7 @@ pub async fn pay(
     amount: u64,
     (max_fee, fee_rate): (Option<Msat>, Option<u64>),
     (ask, json): (bool, bool),
+    any: bool,
 ) -> anyhow::Result<()> {
     let source = source(chain)?;
     let rate = onchain::rate(&source, fee_rate).await?;
@@ -66,15 +69,31 @@ pub async fn pay(
     }
     let made = || -> anyhow::Result<Vec<Payout>> { Ok(wallet.payouts()?) };
     let before: Vec<String> = made()?.into_iter().map(|p| p.hash).collect();
+    let locks = crate::parts::ids(wallet)?;
     let mut failed = None;
     for quote in &quotes {
+        let quote = &match any {
+            true => from_any(wallet, quote, to, amount, (max_fee, rate), json).await?,
+            false => quote.clone(),
+        };
         let payout = match wallet.payout(quote).await {
             // Asked again, its fee risen: quoted again within it, if accepted.
             Err(e @ licash_wallet::Error::FeeRose { .. }) => {
                 let max_fee = crate::accept_raise(e, json)?;
                 let (provider, from) = (&quote.provider, &quote.from);
-                let again = wallet.payout_quote(provider, from, to, amount, max_fee, rate);
-                wallet.payout(&again.await?).await?
+                let again = match quote.parts.is_empty() {
+                    true => {
+                        wallet
+                            .payout_quote(provider, from, to, amount, max_fee, rate)
+                            .await
+                    }
+                    false => {
+                        wallet
+                            .payout_quote_from_any(provider, to, amount, max_fee, rate)
+                            .await
+                    }
+                };
+                wallet.payout(&again?).await?
             }
             Err(e) => {
                 // A lock made (or perhaps made): the payout stands, to be
@@ -95,17 +114,49 @@ pub async fn pay(
             bail!("the payout failed ({reason}): its lock, if made, returns once expired");
         }
         let payout = follow(wallet, &source, &payout.hash).await?;
+        let parts = crate::parts::since(wallet, &locks)?;
+        let mut shown = payout_json(&payout);
+        crate::parts::add_json(&mut shown, &parts);
         show(
             json,
-            payout_json(&payout),
+            shown,
             format!(
-                "{}\n`licash-wallet resume --chain` carries it on until done",
-                payout_line(&payout)
+                "{}{}\n`licash-wallet resume --chain` carries it on until done",
+                payout_line(&payout),
+                crate::parts::text(&parts)
             ),
         );
         return Ok(());
     }
     Err(failed.context("no provider pays out")?.into())
+}
+
+/// `quote`, if the notes at its hub pay it, else the quote of paying it
+/// from the hubs that do together ([`Wallet::payout_quote_from_any`]), its
+/// fees within `max_fee` or the larger fee agreed to.
+async fn from_any(
+    wallet: &Wallet<Http>,
+    quote: &PayoutQuote,
+    to: &str,
+    amount: u64,
+    (max_fee, rate): (Msat, FeeRate),
+    json: bool,
+) -> anyhow::Result<PayoutQuote> {
+    let at = quote.from.trim_end_matches('/');
+    let held = (wallet.balance()?.into_iter())
+        .find(|b| b.hub.trim_end_matches('/') == at)
+        .map_or(Msat::ZERO, |b| b.available);
+    if held >= quote.costs().saturating_add(Msat::sats(amount)) {
+        return Ok(quote.clone());
+    }
+    let quoting =
+        |max_fee| wallet.payout_quote_from_any(&quote.provider, to, amount, max_fee, rate);
+    Ok(match quoting(max_fee.max(quote.costs())).await {
+        Err(e @ licash_wallet::Error::FeeRose { .. }) => {
+            quoting(crate::accept_raise(e, json)?).await?
+        }
+        quote => quote?,
+    })
 }
 
 /// The quote of paying `amount` to `to` from notes at `from` through

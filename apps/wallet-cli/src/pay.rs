@@ -174,6 +174,7 @@ pub async fn run(
                 "paying on Bitcoin needs --chain (or LICASH_WALLET_CHAIN): the chain the \
                  provider's coin is found on, the wallet's claim broadcast to",
             )?;
+            let named = args.from.is_some();
             let from = match args.from {
                 Some(from) => from,
                 None => crate::richest_but(wallet, "")?,
@@ -184,7 +185,16 @@ pub async fn run(
             };
             let paying = (provider, from.as_str(), address.as_str());
             let fees = (args.max_fee, args.fee_rate);
-            payout::pay(wallet, chain, paying, amount, fees, (args.ask, json)).await
+            payout::pay(
+                wallet,
+                chain,
+                paying,
+                amount,
+                fees,
+                (args.ask, json),
+                !named,
+            )
+            .await
         }
         Target::Bearer(_) => {
             bail!(
@@ -237,12 +247,18 @@ async fn lightning(
     let request = &invoice.request;
     let offers = match &args.via {
         Some(url) => {
-            let hub = match args.from {
-                Some(hub) => hub,
+            let hub = match &args.from {
+                Some(hub) => hub.clone(),
                 None => crate::richest(wallet)?,
             };
             let quote = wallet.invoice_quote_via(url, &hub, request, Msat::MAX);
-            let quote = quote.await?;
+            let quote = match quote.await {
+                // No hub alone pays it: from several, or refused as before.
+                Err(Error::Insufficient { .. }) if args.from.is_none() => {
+                    return lightning_from_any(wallet, url, &invoice, &args, json).await;
+                }
+                quote => quote?,
+            };
             vec![Offer {
                 hub,
                 url: url.clone(),
@@ -265,9 +281,7 @@ async fn lightning(
     );
     go_ahead(&what, costs, limit, args.ask, json)?;
     let mut agreed = limit.max(costs);
-    let locks = || -> anyhow::Result<Vec<String>> {
-        Ok(wallet.locks()?.into_iter().map(|l| l.id).collect())
-    };
+    let locks = || crate::parts::ids(wallet);
     let before = locks()?;
     let mut failed = None;
     for Offer { hub, url, quote } in &offers {
@@ -284,7 +298,7 @@ async fn lightning(
             paid => paid,
         };
         match paid {
-            Ok(lock) => return crate::pay_invoice(wallet, lock, args.wait, json).await,
+            Ok(lock) => return crate::pay_invoice(wallet, lock, &before, args.wait, json).await,
             Err(e) if matches!(e, Error::FeeRose { .. }) || locks()? != before => {
                 return Err(e.into())
             }
@@ -298,6 +312,32 @@ async fn lightning(
         }
     }
     Err(failed.context("no provider pays the invoice")?.into())
+}
+
+/// Pay `invoice` through the provider at `url` from the hubs holding notes,
+/// as many as it takes: its fees are known once it locks, so `--max-fee`
+/// (or the usual) bounds them, and what is paid is shown by hub.
+async fn lightning_from_any(
+    wallet: &Wallet<Http>,
+    url: &str,
+    invoice: &Payable,
+    args: &Args,
+    json: bool,
+) -> anyhow::Result<()> {
+    let limit = (args.max_fee).unwrap_or(SwapLimits::usual(invoice.amount).fee);
+    let what = format!(
+        "Paying {} through {url} from several hubs, its fees at most {}",
+        say::sat(invoice.amount),
+        say::sat(limit)
+    );
+    confirm(&what, args.ask)?;
+    let before = crate::parts::ids(wallet)?;
+    let pay = |agreed| wallet.pay_invoice_via_any(url, &invoice.request, agreed);
+    let lock = match pay(limit).await {
+        Err(e @ Error::FeeRose { .. }) => pay(crate::accept_raise(e, json)?).await?,
+        paid => paid?,
+    };
+    crate::pay_invoice(wallet, lock, &before, args.wait, json).await
 }
 
 /// The ways to pay `invoice` through the providers announced on `relays`
@@ -345,7 +385,7 @@ async fn offers(
     if offers.is_empty() {
         bail!(
             "no provider announced pays the invoice from a hub holding more than {}: \
-             hubs pay no invoices themselves",
+             hubs pay no invoices themselves; name one with --via to pay from several hubs",
             say::sat(invoice.amount)
         );
     }

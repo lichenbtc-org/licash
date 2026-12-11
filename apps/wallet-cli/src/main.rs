@@ -32,6 +32,7 @@ mod cold;
 mod contract;
 mod device;
 mod onchain;
+mod parts;
 mod pay;
 mod payout;
 mod qr;
@@ -308,7 +309,9 @@ enum Command {
             conflicts_with = "provider"
         )]
         relays: Vec<String>,
-        /// The hub to pay at [default: the other one holding the most].
+        /// The hub to pay at [default: the other one holding the most, or,
+        /// if none covers AMOUNT and the fees, the hubs that do together,
+        /// from a provider taking parts].
         #[arg(long)]
         from: Option<String>,
         /// The provider's fee at most, in sat [default: 1% and 100]: one
@@ -1493,6 +1496,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             if let Some(chain) = &chain {
                 contract::saw_tip(&wallet, chain).await?;
             }
+            let named = from.is_some();
             let from = match from {
                 Some(from) => from,
                 None => richest_but(&wallet, &to)?,
@@ -1538,17 +1542,29 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 fee: limits.fee.max(fee),
                 ..limits
             };
-            let swap = match wallet.swap(&provider, &from, &to, amount, limits).await {
+            let before = parts::ids(&wallet)?;
+            let swapping = |limits: SwapLimits| {
+                let (provider, from, to) = (&provider, &from, &to);
+                let wallet = &wallet;
+                async move {
+                    match named {
+                        true => wallet.swap(provider, from, to, amount, limits).await,
+                        false => wallet.swap_from_any(provider, to, amount, limits).await,
+                    }
+                }
+            };
+            let swap = match swapping(limits).await {
                 Err(e @ licash_wallet::Error::FeeRose { .. }) => {
                     let fee = accept_raise(e, json)?;
-                    let limits = SwapLimits { fee, ..limits };
-                    wallet.swap(&provider, &from, &to, amount, limits).await?
+                    swapping(SwapLimits { fee, ..limits }).await?
                 }
                 swap => swap?,
             };
             let refreshed = refresh(&wallet).await;
+            let parts = parts::since(&wallet, &before)?;
             let mut shown = swap_json(&swap);
             shown["refreshed"] = json!(refreshed);
+            parts::add_json(&mut shown, &parts);
             match &swap.state {
                 SwapState::Failed(reason) => {
                     show(json, shown, swap_line(&swap));
@@ -1563,11 +1579,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                         json,
                         shown,
                         format!(
-                            "swapped {} at {} for {} at {}{through}",
+                            "swapped {} at {} for {} at {}{through}{}",
                             say::plus(swap.amount, swap.fee),
                             swap.from,
                             say::sat(swap.amount),
-                            swap.to
+                            swap.to,
+                            parts::text(&parts)
                         ),
                     )
                 }
@@ -1740,6 +1757,7 @@ pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Resul
 async fn pay_invoice(
     wallet: &Wallet<Http>,
     mut lock: Lock,
+    before: &[String],
     wait: u64,
     json: bool,
 ) -> anyhow::Result<()> {
@@ -1758,15 +1776,19 @@ async fn pay_invoice(
             Err(e) => return Err(e.into()),
         }
     }
+    let parts = parts::since(wallet, before)?;
     let text = match &lock.state {
         LockState::Paid(preimage) => format!(
-            "paid {}\npreimage {}",
+            "paid {}\npreimage {}{}",
             say::plus(lock.amount, lock.fee),
-            hex::encode(preimage)
+            hex::encode(preimage),
+            parts::text(&parts)
         ),
-        _ => lock_line(&lock),
+        _ => lock_line(&lock) + &parts::text(&parts),
     };
-    show(json, lock_json(&lock), text);
+    let mut shown = lock_json(&lock);
+    parts::add_json(&mut shown, &parts);
+    show(json, shown, text);
     let given_up = given_up(&lock);
     match (&lock.state, lock.failure) {
         (LockState::Paid(_), _) => Ok(()),
