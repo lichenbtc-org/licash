@@ -146,6 +146,31 @@ The file's version 4 adds the table `provider_parts` too (a swap with no
 row has only its first part), made empty at the first open of a file of
 version 3.
 
+A payout on Bitcoin and a Lightning invoice are paid by several locks the
+same way (`parts` in `POST /v1/swaps/chain` and `POST /v1/swaps/lightning`,
+beside the request's own `from` and `lock`, at most 8 locks in all), by a
+provider that names `parts` in its features. Every part is a hash lock under
+the one hash, the invoice's or the coin's, at a hub of its own (not the
+first's), and names no tweak: a payment is under a hash, so a tweak is
+declined. The provider takes the request on the rules of a swap of notes
+parts: distinct locks and hubs it swaps from, each certified, unsettled and
+paying the provider, each within its own hub's intake limit, in no other
+swap, and together paying the invoice or the coin's value and the fees on
+it. The routes of the payment end the slack before, and the coin times out
+the margin before, the soonest expiry of any part. The provider makes one
+payment or one coin and records every part with it in one transaction; it
+holds every part's lock while it takes the request. An invoice of a
+provider's own receipts, or one it pays through a peer in notes, is paid by
+one lock only. A payment that failed before its node started it, or a payout
+that failed before its coin was funded, leaves every part to be released
+(`release`, one request for each part); once the node's payment shows the
+preimage, or the client's claim of the coin does, the provider claims each
+part on its own, as for notes, recording each as it ends, so that a
+restarted provider claims those not yet claimed. A payout refunded
+leaves every part to expire back to its client. The table `provider_parts` of the file's version 4 holds the
+parts of invoices and payouts too: nothing is added to a file of version 3
+beyond it.
+
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
 out on Bitcoin: a client locks the coin's value and the fees to it at a hub,

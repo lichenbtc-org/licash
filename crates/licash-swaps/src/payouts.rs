@@ -56,7 +56,11 @@ use licash_wallet::{first_spend, payout_depth, Blocks, Payee, Transport};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
 
-use crate::{declined, emit, now, unavailable, Error, Hold, Notice, Provider, Row, Stage};
+use crate::{
+    declined, emit, now,
+    parts::{self, Beside, Pooled},
+    unavailable, Error, Hold, Notice, Provider, Row, Stage,
+};
 
 /// Blocks a payout's coin leaves at least, past the confirmations its
 /// client waits for, before it times out: for the client to claim it.
@@ -263,7 +267,9 @@ impl<T: Transport> Provider<T> {
     /// leaves the coin [`PAYOUT_ROOM`] blocks past its client's
     /// confirmations at least before it times out, [`swaps::Chain`]'s
     /// margin before the lock expires; or if the provider's coins pay too
-    /// little now. `chain` is the provider's view of Bitcoin, which the
+    /// little now. A request with parts is paid by all its locks together
+    /// (`crate::parts`), each at a hub of its own: the coin times out the
+    /// margin before the soonest of them expires. `chain` is the provider's view of Bitcoin, which the
     /// coin is broadcast to.
     pub async fn take_payout(
         &self,
@@ -273,6 +279,7 @@ impl<T: Transport> Provider<T> {
         let id = request.lock()?;
         let key = *id.as_bytes();
         let scan = blinded_scan(request)?;
+        let all = request.all_parts()?;
         if let Some(row) = self.row(&key).map_err(unavailable)? {
             return self.payout_again(&row, request, scan.as_ref());
         }
@@ -288,33 +295,42 @@ impl<T: Transport> Provider<T> {
         let claim = XOnlyPublicKey::from_slice(&request.claim()?)
             .map_err(|_| Problem::invalid("the claim key is no key"))?;
         let hubs = self.wallet.hubs().map_err(unavailable)?;
-        let Some((from, _)) = hubs.iter().find(|(_, info)| info.address == request.from) else {
+        let at = |address: &licash::address::Address| {
+            hubs.iter()
+                .find(|(_, info)| info.address == *address)
+                .map(|(url, _)| url.as_str())
+        };
+        let Some(from) = at(&request.from) else {
             return Err(declined("no payouts from this hub"));
         };
-        let Some(_hold) = Hold::take(&self.busy, key) else {
-            return Err(unavailable("the payout is under way"));
-        };
+        let keys = parts::keys(&all)?;
+        let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
+        let _holds = self.hold_all(&keys)?;
         let incoming = self.incoming(from, &key).await?;
-        let due = terms.pays(request.value);
-        if incoming.amount < due {
-            return Err(declined(format!(
-                "the lock pays {}, the payout {due}",
-                incoming.amount
-            )));
-        }
         if incoming.settled.is_some() || incoming.preimage.is_some() {
             return Err(declined("the lock is settled"));
         }
+        let beside = self
+            .check_beside(&request.parts, &beside_hubs, &incoming)
+            .await?;
+        let pooled = Pooled::of(&incoming, &beside);
+        let due = terms.pays(request.value);
+        if pooled.paid < due {
+            return Err(declined(match beside.is_empty() {
+                true => format!("the lock pays {}, the payout {due}", pooled.paid),
+                false => format!("the locks pay {}, the payout {due}", pooled.paid),
+            }));
+        }
         let tip = chain.height().await.map_err(unavailable)?;
-        let tip = tip.max(incoming.height);
-        let timeout = incoming.expiry.saturating_sub(terms.margin);
+        let tip = tip.max(pooled.height);
+        let timeout = pooled.expiry.saturating_sub(terms.margin);
         let room = tip
             .saturating_add(payout_depth(self.wallet.network()))
             .saturating_add(PAYOUT_ROOM);
         if timeout < room || timeout >= LOCK_TIME_THRESHOLD {
             return Err(declined(format!(
                 "the lock expires at {}: too soon to time a coin out {} blocks earlier",
-                incoming.expiry, terms.margin
+                pooled.expiry, terms.margin
             )));
         }
         let limits = self.payout_limits;
@@ -323,7 +339,7 @@ impl<T: Transport> Provider<T> {
                 return Err(declined(format!(
                     "the lock expires at {}: a coin timed out {} blocks earlier would be held \
                      more than {most} blocks",
-                    incoming.expiry, terms.margin
+                    pooled.expiry, terms.margin
                 )));
             }
         }
@@ -362,6 +378,7 @@ impl<T: Transport> Provider<T> {
             fee: due.saturating_sub(sats(request.value)),
             paid: incoming.amount,
             expiry_from: incoming.expiry,
+            beside,
         };
         let funding = self
             .fund(&key, &taken, &htlc, &refund_key, &terms, rate)
@@ -393,10 +410,14 @@ impl<T: Transport> Provider<T> {
             .map(|(_, i)| i.address);
         let coin = self.coin(&row.id).map_err(unavailable)?;
         let coin = coin.filter(|c| Some(c.htlc.claim.serialize()) == request.claim().ok());
-        let (true, true, true, Some(coin)) = (
+        let same_parts = self.same_parts(&row.id, &request.parts, |url| {
+            hubs.iter().find(|(u, _)| u == url).map(|(_, i)| i.address)
+        })?;
+        let (true, true, true, true, Some(coin)) = (
             row.chain,
             from == Some(request.from),
             row.amount == sats(request.value),
+            same_parts,
             coin,
         ) else {
             return Err(declined("another swap of this lock"));
@@ -490,6 +511,9 @@ impl<T: Transport> Provider<T> {
     ) -> Result<Option<Transaction>, Problem> {
         let _taking = self.taking.lock().await;
         self.admit(taken.from, taken.paid)?;
+        for part in &taken.beside {
+            self.admit(&part.hub, part.paid)?;
+        }
         if let Some(limits) = self.payout_limits {
             if self.open_payouts().map_err(unavailable)? >= limits.open {
                 return Err(declined("too many payouts under way now"));
@@ -519,9 +543,14 @@ impl<T: Transport> Provider<T> {
             from: taken.from.to_owned(),
             to: to.clone(),
         };
+        let besides: Vec<[u8; 32]> = taken.beside.iter().map(|part| part.key).collect();
+        const HASH_TAKEN: &str = "a swap under this hash was taken before";
         let recorded = self.store.write(|tx| {
             if crate::held_beyond_swaps(tx, &htlc.hash)? {
-                return Ok(false);
+                return Ok(Some(HASH_TAKEN));
+            }
+            if let Some(why) = parts::taken(tx, id, &besides)? {
+                return Ok(Some(why));
             }
             let at = now();
             let inserted = tx.execute(
@@ -548,13 +577,14 @@ impl<T: Transport> Provider<T> {
                     "INSERT INTO provider_payouts (id, claim_key, refund_key) VALUES (?1, ?2, ?3)",
                     params![id, htlc.claim.serialize(), refund_key.secret_bytes()],
                 )?;
+                parts::record(tx, id, &taken.beside)?;
                 emit(tx, &notice)?;
             }
-            Ok(inserted == 1)
+            Ok((inserted == 0).then_some(HASH_TAKEN))
         });
         match recorded {
-            Ok(true) => {}
-            Ok(false) => return Err(declined("a swap under this hash was taken before")),
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(declined(why)),
             Err(e) => return Err(unavailable(e)),
         }
         tracing::info!(
@@ -611,6 +641,8 @@ struct Taken<'a> {
     fee: Msat,
     paid: Msat,
     expiry_from: u32,
+    /// The locks beside the first, each at a hub of its own.
+    beside: Vec<Beside>,
 }
 
 /// The blinded scan key `request` asks the provider's share of, if any.
@@ -1053,8 +1085,8 @@ impl<T: Transport> Provider<T> {
             None => self.wallet.fallback_address()?.script_pubkey(),
         };
         let tip = chain.height().await.map_err(licash_wallet::Error::Chain)?;
-        let left = row
-            .expiry_from
+        let left = self
+            .soonest_expiry(row)?
             .saturating_sub(licash_wallet::CLAIM_MARGIN)
             .saturating_sub(tip);
         let rate = self.deadline_rate(chain, left).await;

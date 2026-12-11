@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash_api::{
-    swaps::{self, LightningRequest, State},
+    swaps::{self, LightningRequest, Part, State},
     Code, Fee, SpendFee,
 };
 use licash_hub::Timing;
@@ -20,9 +20,10 @@ use licash_lightning::{
 };
 use licash_swaps::{Config, Notice, Provider, Stage, MIN_SLACK};
 use licash_wallet::{Error, Lock, LockState, Response, Transport, Wallet, ROUTE_BLOCKS};
-use net::{Link, Net, TIMING};
+use net::{Fault, Link, Net, TIMING};
 
 const A: &str = "http://a.test";
+const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
@@ -1004,4 +1005,344 @@ async fn an_invoice_under_way_for_one_lock_is_not_paid_for_another() {
     assert_eq!(problem.code, Code::Declined);
     assert_eq!(eco.node.sent().len(), 1);
     assert_eq!(eco.provider().records(2).unwrap().len(), 1);
+}
+
+impl Eco {
+    /// Hub B, timed as A is, known to the provider and to the client, which
+    /// holds as much there as at A.
+    async fn second_hub(&self) {
+        self.net.start_timed(B, FEE, TIMED);
+        self.provider().wallet().add_hub(B).await.unwrap();
+        self.client.add_hub(B).await.unwrap();
+        for _ in 0..20 {
+            let note = self.net.pay(B, &self.client.address(), HELD / 20);
+            self.client.receive(&note).unwrap();
+        }
+    }
+
+    fn address(&self, url: &str) -> licash::address::Address {
+        self.net.hub(url).info().address
+    }
+
+    /// The client's lock of `msat` to the provider at `url`, under `hash`,
+    /// expiring at `expiry`.
+    async fn part(&self, url: &str, msat: Msat, hash: [u8; 32], expiry: u32) -> Lock {
+        let address = self.provider().wallet().address();
+        let lock = self.client.lock(url, &address, msat, hash, Some(expiry));
+        lock.await.unwrap()
+    }
+
+    /// An invoice of `sat` under the hash of `preimage`, and the client's
+    /// locks paying it and the provider's fee, 600 of the sum at A, expiring
+    /// at `expiry`, and the rest at B, expiring at `expiry_b`.
+    async fn split(
+        &self,
+        sat: u64,
+        preimage: [u8; 32],
+        outcome: Outcome,
+        expiry: u32,
+        expiry_b: u32,
+    ) -> (String, Lock, Lock) {
+        let hash = lock_hash(&preimage);
+        let request = self.node.invoice(sat * 1000, hash, DELTA, outcome);
+        let pays = terms(&self.node).pays(Msat::sats(sat));
+        let first = Msat::sats(600);
+        let a = self.part(A, first, hash, expiry).await;
+        let b = self.part(B, pays - first, hash, expiry_b).await;
+        (request, a, b)
+    }
+
+    /// The request for the invoice, paid by the lock `a` at A and `b` at B.
+    fn request_of(&self, a: &Lock, b: &Lock, request: &str) -> LightningRequest {
+        self.request(a, request)
+            .with_part(Part::new(&self.address(B), &lock_id(b)))
+    }
+
+    /// What the provider holds at `url`.
+    fn held_at(&self, url: &str) -> Msat {
+        let balance = self.provider().wallet().balance().unwrap();
+        balance
+            .iter()
+            .find(|b| b.hub == url)
+            .map_or(Msat::ZERO, |b| b.available)
+    }
+
+    /// The states of the parts beside the first lock, by position.
+    fn part_states(&self) -> Vec<String> {
+        let db = rusqlite::Connection::open(self.dir.path().join("wallet.sqlite")).unwrap();
+        let mut stmt = db
+            .prepare("SELECT state FROM provider_parts ORDER BY rowid")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_invoice_paid_by_locks_at_two_hubs_pays_the_provider_both_parts() {
+    let eco = Eco::new().await;
+    eco.second_hub().await;
+    let features = eco.provider().info().unwrap().features;
+    assert!(features.iter().any(|f| f == swaps::FEATURE_PARTS));
+    let preimage = [7; 32];
+    // The second part expires sooner: the routes end before it.
+    let (expiry, sooner) = (eco.height() + 100, eco.height() + 80);
+    let (request, a, b) = eco
+        .split(1_000, preimage, Outcome::Pay(preimage), expiry, sooner)
+        .await;
+    let asked = eco.request_of(&a, &b, &request);
+    let json = serde_json::to_string(&asked).unwrap();
+    assert_eq!(
+        serde_json::from_str::<LightningRequest>(&json).unwrap(),
+        asked
+    );
+
+    let answer = eco.provider().take_invoice(&asked).await.unwrap();
+    assert_eq!(
+        (answer.state, answer.amount),
+        (State::Accepted, Msat::sats(1_000))
+    );
+    let sent = eco.node.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].cltv_limit, sooner - eco.height() - 24);
+    assert_eq!(sent[0].fee_limit, 2 + 10);
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!(
+        (record.amount, record.fee, record.paid),
+        (Msat::sats(1_000), Msat::sats(12), Msat::sats(1_012))
+    );
+    assert_eq!(record.expiry, sooner - 24);
+    assert_eq!(eco.part_states(), ["open"]);
+    assert_eq!(eco.provider().exposure(A).unwrap(), Msat::sats(600));
+    assert_eq!(eco.provider().exposure(B).unwrap(), Msat::sats(412));
+    // Asked again, the same payment; with another part set, another.
+    let again = eco.provider().take_invoice(&asked).await.unwrap();
+    assert_eq!(again.state, State::Accepted);
+    let bare = eco.request(&a, &request);
+    let declined = eco.provider().take_invoice(&bare).await.unwrap_err();
+    assert!(declined.message.contains("another swap"), "{declined:?}");
+    assert_eq!(eco.node.sent().len(), 1);
+
+    // Paid: the preimage claims both locks.
+    assert_eq!(eco.held_at(A) + eco.held_at(B), Msat::ZERO);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(eco.held_at(A), Msat::sats(600));
+    assert_eq!(eco.held_at(B), Msat::sats(412));
+    let answer = eco.provider().invoice(&lock_id(&a)).unwrap().unwrap();
+    assert_eq!(answer.state, State::Done);
+    assert_eq!(answer.preimage().unwrap(), Some(preimage));
+    for lock in [&a, &b] {
+        let lock = eco.client.follow_lock(&lock.id).await.unwrap();
+        assert_eq!(lock.state, LockState::Paid(preimage));
+    }
+    assert_eq!(eco.provider().stats().unwrap().earned, Msat::sats(12));
+    assert_eq!(eco.provider().open_invoices().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_provider_declines_an_invoice_whose_parts_do_not_pay_it() {
+    let eco = Eco::new().await;
+    eco.second_hub().await;
+    let preimage = [7; 32];
+    let hash = lock_hash(&preimage);
+    let expiry = eco.height() + 100;
+    let (request, a, b) = eco
+        .split(1_000, preimage, Outcome::Pay(preimage), expiry, expiry)
+        .await;
+    let provider = eco.provider();
+    let declined = |problem: licash_api::Problem, what: &str| {
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(problem.message.contains(what), "{problem:?}");
+    };
+
+    // Parts paying less than the invoice and the fee together.
+    let short = eco.part(B, Msat::sats(411), hash, expiry).await;
+    let asked = eco.request_of(&a, &short, &request);
+    declined(
+        provider.take_invoice(&asked).await.unwrap_err(),
+        "the locks pay",
+    );
+
+    // A part under another hash.
+    let other = eco
+        .part(B, Msat::sats(412), lock_hash(&[8; 32]), expiry)
+        .await;
+    let asked = eco.request_of(&a, &other, &request);
+    declined(provider.take_invoice(&asked).await.unwrap_err(), "one hash");
+
+    // A hash lock's part names no tweak.
+    let mut asked = eco.request_of(&a, &b, &request);
+    asked.parts[0] = asked.parts[0]
+        .clone()
+        .tweaked(&licash::crypto::ScalarBytes([5; 32]));
+    declined(provider.take_invoice(&asked).await.unwrap_err(), "no tweak");
+
+    // One lock twice, one hub twice, the first's hub again.
+    let asked = eco.request_of(&a, &a, &request);
+    declined(provider.take_invoice(&asked).await.unwrap_err(), "once");
+    let mut asked = eco.request_of(&a, &b, &request);
+    asked.parts[0].from = eco.address(A);
+    declined(
+        provider.take_invoice(&asked).await.unwrap_err(),
+        "hub of its own",
+    );
+
+    // Too many parts.
+    let mut asked = eco.request_of(&a, &b, &request);
+    asked.parts = vec![asked.parts[0].clone(); swaps::MAX_PARTS];
+    let problem = provider.take_invoice(&asked).await.unwrap_err();
+    assert_eq!(problem.code, Code::Invalid);
+
+    // A part expiring too soon for the routes to end the slack before.
+    let tip = eco.height();
+    let soon = eco.part(B, Msat::sats(412), hash, soonest(tip) - 1).await;
+    let asked = eco.request_of(&a, &soon, &request);
+    declined(provider.take_invoice(&asked).await.unwrap_err(), "too soon");
+
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(eco.node.sent().is_empty());
+    // And the right parts are taken.
+    let taken = provider
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+    assert_eq!(taken.state, State::Accepted);
+}
+
+#[tokio::test]
+async fn a_lock_in_another_swap_is_no_part_of_an_invoice() {
+    let eco = Eco::new().await;
+    eco.second_hub().await;
+    let provider = eco.provider();
+    let expiry = eco.height() + 100;
+    let (request, a, b) = eco
+        .split(1_000, [7; 32], Outcome::Hang, expiry, expiry)
+        .await;
+    provider
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+
+    // The part as the first lock of an invoice, or as a part of another;
+    // the first lock as a part of another.
+    let other = [8; 32];
+    let hash = lock_hash(&other);
+    let invoice = eco.node.invoice(1_000_000, hash, DELTA, Outcome::Hang);
+    let asked = LightningRequest::new(&eco.address(B), &lock_id(&b), &invoice);
+    let problem = provider.take_invoice(&asked).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+    assert!(
+        problem.message.contains("part of another swap"),
+        "{problem:?}"
+    );
+    let pays = terms(&eco.node).pays(Msat::sats(1_000));
+    let half = Msat::sats(600);
+    let fresh = eco.part(A, half, hash, expiry).await;
+    let asked = eco
+        .request(&fresh, &invoice)
+        .with_part(Part::new(&eco.address(B), &lock_id(&b)));
+    let problem = provider.take_invoice(&asked).await.unwrap_err();
+    assert!(problem.message.contains("in another swap"), "{problem:?}");
+    let rest = eco.part(B, pays - half, hash, expiry).await;
+    let asked = LightningRequest::new(&eco.address(B), &lock_id(&rest), &invoice)
+        .with_part(Part::new(&eco.address(A), &lock_id(&a)));
+    let problem = provider.take_invoice(&asked).await.unwrap_err();
+    assert!(problem.message.contains("in another swap"), "{problem:?}");
+    assert_eq!(provider.records(10).unwrap().len(), 1);
+    assert_eq!(eco.node.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_payment_by_two_hubs_releases_every_part_but_one_under_way_releases_none() {
+    let eco = Eco::new().await;
+    eco.second_hub().await;
+    let expiry = eco.height() + 60;
+    let failed = Outcome::Fail("FAILURE_REASON_NO_ROUTE".into());
+    let (request, a, b) = eco.split(1_000, [3; 32], failed, expiry, expiry).await;
+    eco.provider()
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+    // Under way: no part is given up.
+    for (url, lock) in [(A, &a), (B, &b)] {
+        let release = swaps::ReleaseRequest::new(&eco.address(url), &lock_id(lock));
+        let declined = eco.provider().release(&release).await.unwrap_err();
+        assert_eq!(declined.code, Code::Declined);
+        assert!(!eco.provider().wallet().gave_up(&lock.id).unwrap());
+    }
+
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Failed);
+    for (url, lock) in [(A, &a), (B, &b)] {
+        let release = swaps::ReleaseRequest::new(&eco.address(url), &lock_id(lock));
+        let released = eco.provider().release(&release).await.unwrap();
+        let refunded = eco
+            .client
+            .refund_released(&lock.id, vec![released.decode().unwrap()])
+            .await
+            .unwrap();
+        assert_eq!(refunded.state, LockState::Refunded);
+    }
+    assert_eq!(eco.held_at(A) + eco.held_at(B), Msat::ZERO);
+    // A released part is taken by no payment afterward.
+    let asked = eco.request_of(&a, &b, &request);
+    let declined = eco.provider().take_invoice(&asked).await;
+    assert_eq!(declined.unwrap().state, State::Failed);
+    assert_eq!(eco.node.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_provider_restarted_after_claiming_one_part_claims_the_other() {
+    let mut eco = Eco::new().await;
+    eco.second_hub().await;
+    let preimage = [5; 32];
+    // The first part expires before the second, so is claimed first.
+    let expiry = eco.height() + 100;
+    let (request, a, b) = eco
+        .split(1_000, preimage, Outcome::Pay(preimage), expiry - 10, expiry)
+        .await;
+    eco.provider()
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+
+    // Its claim of the first is lost on the way: the other is claimed, and
+    // the payment is not done.
+    eco.net.fail(licash_api::SETTLE, Fault::Lost);
+    let pending = eco.provider().follow_invoices().await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(eco.stage(), Stage::Paid);
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(eco.held_at(A), Msat::ZERO);
+    assert_eq!(eco.held_at(B), Msat::sats(412));
+
+    eco.restart();
+    assert_eq!(eco.stage(), Stage::Paid);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert_eq!(eco.held_at(A), Msat::sats(600));
+    assert_eq!(eco.held_at(B), Msat::sats(412));
+
+    // The other way round: the second part expires first, and its claim
+    // is lost, the first's made: it stays open.
+    let preimage = [6; 32];
+    let (request, a, b) = eco
+        .split(1_000, preimage, Outcome::Pay(preimage), expiry, expiry - 10)
+        .await;
+    eco.provider()
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+    eco.net.fail(licash_api::SETTLE, Fault::Lost);
+    assert_eq!(eco.provider().follow_invoices().await.unwrap().len(), 1);
+    assert_eq!(eco.part_states(), ["claimed", "open"]);
+    assert_eq!(eco.held_at(A), Msat::sats(1_200));
+    eco.restart();
+    eco.follow().await;
+    assert_eq!(eco.part_states(), ["claimed", "claimed"]);
+    assert_eq!(eco.held_at(B), Msat::sats(824));
 }

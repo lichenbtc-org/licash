@@ -40,7 +40,10 @@ use lightning_invoice::Bolt11Invoice;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{
-    declined, emit, now, own::Own, unavailable, Error, Hold, Notice, Provider, Row, Stage,
+    declined, emit, now,
+    own::Own,
+    parts::{self, Beside, Pooled},
+    unavailable, Error, Hold, Notice, Provider, Row, Stage,
 };
 
 /// A place for a quote of one source, held until dropped.
@@ -137,6 +140,8 @@ struct Taken<'a> {
     expiry_from: u32,
     /// The height its routes' timelock ends by at the latest.
     deadline: u32,
+    /// The locks beside the first, each at a hub of its own.
+    beside: Vec<Beside>,
 }
 
 /// What `invoice` asks, if the provider pays it on `terms` through the
@@ -289,6 +294,7 @@ impl<T: Transport> Provider<T> {
             msat,
             terms,
             info: &info,
+            parts: false,
         };
         if let Some(quoted) = self.quote_chain(&own).await {
             return quoted;
@@ -335,7 +341,9 @@ impl<T: Transport> Provider<T> {
     /// invoice, and the client's lock, as its hub holds it, is under the
     /// invoice's hash, pays the provider the invoice and its fee,
     /// unsettled, and expires late enough to pay the invoice along routes
-    /// ending the slack before.
+    /// ending the slack before. A request with parts is paid by all its
+    /// locks together (`crate::parts`), each at a hub of its own: the
+    /// routes end the slack before the soonest of them expires.
     pub async fn take_invoice(&self, request: &LightningRequest) -> Result<LightningSwap, Problem> {
         let id = request.lock()?;
         let key = *id.as_bytes();
@@ -345,6 +353,7 @@ impl<T: Transport> Provider<T> {
             .parse()
             .map_err(|e| Problem::invalid(format!("invoice: {e}")))?;
         let text = invoice.to_string();
+        let all = request.all_parts()?;
         if let Some(row) = self.row(&key).map_err(unavailable)? {
             return self.invoice_again(&row, request, &text);
         }
@@ -353,7 +362,12 @@ impl<T: Transport> Provider<T> {
         };
         let terms = &payer.terms;
         let hubs = self.wallet.hubs().map_err(unavailable)?;
-        let Some((from, _)) = hubs.iter().find(|(_, info)| info.address == request.from) else {
+        let at = |address: &licash::address::Address| {
+            hubs.iter()
+                .find(|(_, info)| info.address == *address)
+                .map(|(url, _)| url.as_str())
+        };
+        let Some(from) = at(&request.from) else {
             return Err(declined("no payments from this hub"));
         };
         let info = payer
@@ -372,6 +386,7 @@ impl<T: Transport> Provider<T> {
             msat: amount,
             terms,
             info: &info,
+            parts: !request.parts.is_empty(),
         };
         if let Some(taken) = self.take_own(&own).await {
             return taken;
@@ -387,34 +402,45 @@ impl<T: Transport> Provider<T> {
         if amount > most_paid(terms, local) {
             return Err(declined("above what the provider's channels pay now"));
         }
-        let Some(_hold) = Hold::take(&self.busy, key) else {
-            return Err(unavailable("the payment is under way"));
-        };
+        let keys = parts::keys(&all)?;
+        let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
+        let _holds = self.hold_all(&keys)?;
         let incoming = self.incoming(from, &key).await?;
         let hash = *invoice.payment_hash().as_ref();
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));
         }
+        let beside = self
+            .check_beside(&request.parts, &beside_hubs, &incoming)
+            .await?;
+        let pooled = Pooled::of(&incoming, &beside);
         let due = terms.pays(amount);
-        if incoming.amount < due {
-            return Err(declined(format!(
-                "the lock pays {}, the invoice and the fee {due}",
-                incoming.amount
-            )));
+        if pooled.paid < due {
+            return Err(declined(match beside.is_empty() {
+                true => format!(
+                    "the lock pays {}, the invoice and the fee {due}",
+                    pooled.paid
+                ),
+                false => format!(
+                    "the locks pay {}, the invoice and the fee {due}",
+                    pooled.paid
+                ),
+            }));
         }
         if incoming.settled.is_some() || incoming.preimage.is_some() {
             return Err(declined("the lock is settled"));
         }
-        if incoming.height == 0 {
+        if incoming.height == 0 || beside.iter().any(|part| part.height == 0) {
             return Err(declined(format!("hub {from} follows no chain")));
         }
-        // The higher of either: the node's routes end by its own height.
-        let tip = info.height.max(incoming.height);
-        let Some(limit) = cltv_limit(incoming.expiry, tip, terms.slack, &invoice) else {
+        // The higher of any: the node's routes end by its own height. The
+        // soonest of the locks is the one the routes end before.
+        let tip = info.height.max(pooled.height);
+        let Some(limit) = cltv_limit(pooled.expiry, tip, terms.slack, &invoice) else {
             return Err(declined(format!(
                 "the lock expires at {}: too soon to pay the invoice along routes ending {} \
                  blocks earlier",
-                incoming.expiry, terms.slack
+                pooled.expiry, terms.slack
             )));
         };
         let taken = Taken {
@@ -428,6 +454,7 @@ impl<T: Transport> Provider<T> {
             paid: incoming.amount,
             expiry_from: incoming.expiry,
             deadline: tip.saturating_add(limit),
+            beside,
         };
         self.record_invoice(&key, &taken).await?;
         tracing::info!(
@@ -456,7 +483,10 @@ impl<T: Transport> Provider<T> {
         let invoice = self.invoice_record(&row.id).map_err(unavailable)?;
         let same = row.lightning
             && from == Some(request.from)
-            && invoice.is_some_and(|i| i.request == text);
+            && invoice.is_some_and(|i| i.request == text)
+            && self.same_parts(&row.id, &request.parts, |url| {
+                hubs.iter().find(|(u, _)| u == url).map(|(_, i)| i.address)
+            })?;
         if !same {
             return Err(declined("another swap of this lock"));
         }
@@ -470,6 +500,9 @@ impl<T: Transport> Provider<T> {
     async fn record_invoice(&self, id: &[u8; 32], taken: &Taken<'_>) -> Result<(), Problem> {
         let _taking = self.taking.lock().await;
         self.admit(taken.from, taken.paid)?;
+        for part in &taken.beside {
+            self.admit(&part.hub, part.paid)?;
+        }
         let to = format!(
             "lightning:{}",
             licash_onchain::network(self.wallet.network())
@@ -483,9 +516,14 @@ impl<T: Transport> Provider<T> {
         };
         let node = hex::decode(taken.node)
             .map_err(|e| unavailable(format!("the node's key is no hex: {e}")))?;
+        let besides: Vec<[u8; 32]> = taken.beside.iter().map(|part| part.key).collect();
+        const HASH_TAKEN: &str = "a swap under this hash was taken before";
         let recorded = self.store.write(|tx| {
             if crate::held_beyond_swaps(tx, &taken.hash)? {
-                return Ok(false);
+                return Ok(Some(HASH_TAKEN));
+            }
+            if let Some(why) = parts::taken(tx, id, &besides)? {
+                return Ok(Some(why));
             }
             let at = now();
             let inserted = tx.execute(
@@ -512,13 +550,14 @@ impl<T: Transport> Provider<T> {
                     "INSERT INTO provider_invoices (id, request, node) VALUES (?1, ?2, ?3)",
                     params![id, taken.request, node],
                 )?;
+                parts::record(tx, id, &taken.beside)?;
                 emit(tx, &notice)?;
             }
-            Ok(inserted == 1)
+            Ok((inserted == 0).then_some(HASH_TAKEN))
         });
         match recorded {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(declined("a swap under this hash was taken before")),
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(declined(why)),
             Err(e) => Err(unavailable(e)),
         }
     }
@@ -662,12 +701,13 @@ impl<T: Transport> Provider<T> {
             return self.alert_once(payer, format!("node {name}"), &message);
         }
         let tip = self.tip_of(&row.from, info.height)?;
+        let soonest = self.soonest_expiry(&row)?;
         if tip >= row.expiry {
             let message = format!(
                 "The payment for lock {name} is unresolved past its routes' end at block {}: \
                  once the node learns the preimage, the provider claims the client's lock at \
-                 {} before it expires at {}.",
-                row.expiry, row.from, row.expiry_from
+                 {} before it expires at {soonest}.",
+                row.expiry, row.from
             );
             self.alert_once(payer, format!("late {name}"), &message)?;
         }

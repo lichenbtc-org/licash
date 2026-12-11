@@ -418,6 +418,9 @@ impl<T: Transport> Provider<T> {
     }
 
     async fn take_through(&self, own: &Own<'_>, route: &Route) -> Result<LightningSwap, Problem> {
+        if own.parts {
+            return Err(declined("no invoices paid in notes from several hubs"));
+        }
         let Some(_hold) = Hold::take(&self.busy, own.key) else {
             return Err(unavailable("the payment is under way"));
         };

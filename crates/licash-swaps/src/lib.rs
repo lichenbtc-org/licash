@@ -1494,18 +1494,22 @@ impl<T: Transport> Provider<T> {
                 return Err(declined(format!("no swaps from hub {from}")));
             }
         }
-        let keys = parts::keys(request)?;
-        let beside_hubs = parts::beside_hubs(request, at, from, to, own.is_some())?;
-        let _holds = self.hold_all(&keys)?;
-        let taken = self.store.read(|c| parts::taken(c, &key, &keys[1..]));
-        if let Some(why) = taken.map_err(unavailable)? {
-            return Err(declined(why));
+        if !request.parts.is_empty() && own.is_some() {
+            return Err(declined(
+                "no swaps from several hubs into a hub's own notes",
+            ));
         }
+        let keys = parts::keys(&request.all_parts()?)?;
+        let beside_hubs = parts::beside_hubs(&request.parts, at, &[from, to])?;
+        let _holds = self.hold_all(&keys)?;
         let incoming = self.incoming(from, &key).await?;
-        let beside = self.check_beside(request, &beside_hubs, &incoming).await?;
+        let beside = self
+            .check_beside(&request.parts, &beside_hubs, &incoming)
+            .await?;
+        let pooled = parts::Pooled::of(&incoming, &beside);
         let fee = config.fee.due(request.amount);
         let due = request.amount.saturating_add(fee);
-        let pays = (beside.iter()).fold(incoming.amount, |sum, part| sum.saturating_add(part.paid));
+        let pays = pooled.paid;
         if pays < due {
             return Err(declined(match beside.is_empty() {
                 true => format!("the lock pays {pays}, the swap {due}"),
@@ -1559,14 +1563,9 @@ impl<T: Transport> Provider<T> {
             .map_err(unavailable)?;
         // Each part's own lead is the one at `to`: the provider's lock
         // expires before the soonest of the parts, which it claims last.
-        let soonest = (beside.iter())
-            .map(|part| part.expiry)
-            .fold(incoming.expiry, u32::min);
-        let height = (beside.iter())
-            .map(|part| part.height)
-            .fold(incoming.height, u32::max);
+        let soonest = pooled.expiry;
         let expiry = soonest.saturating_sub(lead).min(latest);
-        let room = locks.height.max(height).saturating_add(MIN_ROOM);
+        let room = locks.height.max(pooled.height).saturating_add(MIN_ROOM);
         if expiry < room {
             return Err(declined(format!(
                 "the lock expires at {soonest}: too soon to lock at hub {to} {lead} blocks earlier"
@@ -1607,7 +1606,7 @@ impl<T: Transport> Provider<T> {
             && row.address == request.address.to_bytes()
             && row.amount == request.amount
             && row.point.map(|p| p.tweak) == request.tweak()?
-            && self.same_parts(&row.id, request, address)?;
+            && self.same_parts(&row.id, &request.parts, address)?;
         if !same {
             return Err(declined("another swap of this lock"));
         }

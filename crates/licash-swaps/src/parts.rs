@@ -1,4 +1,6 @@
-//! Swaps of notes paid by several locks ([`licash_api::swaps::Request::parts`]).
+//! Swaps paid by several locks ([`licash_api::swaps::Request::parts`], and
+//! the same of [`licash_api::swaps::LightningRequest::parts`] and
+//! [`licash_api::swaps::ChainRequest::parts`]).
 //!
 //! The first lock of a swap is its row's in `provider_swaps`, as for any
 //! swap: its id is the swap's. The locks beside it, each at a hub of its
@@ -13,9 +15,17 @@
 //!
 //! A swap that failed before it made its lock leaves every part for its
 //! client to have released ([`Provider::release`]).
+//!
+//! An invoice or a payout paid by several locks is the same, but for what
+//! its first lock's row says: the provider pays the invoice or funds the
+//! coin once, and once that shows the preimage claims every part with it.
+//! All the parts are hash locks under the invoice's or the coin's hash,
+//! and a part with a tweak is declined. A swap of either that failed before
+//! its payment started or its coin was funded leaves every part to be
+//! released, as one lock.
 
 use licash::{address::Address, amount::Msat, crypto::ScalarBytes};
-use licash_api::{swaps::Request, Problem};
+use licash_api::{swaps::Part, Problem};
 use licash_wallet::{Incoming, Transport};
 use rusqlite::{params, Connection, Transaction};
 
@@ -87,11 +97,11 @@ impl Stored {
     }
 }
 
-/// The ids of the locks of `request`, its own first: declined if one
-/// pays it twice.
-pub(crate) fn keys(request: &Request) -> Result<Vec<[u8; 32]>, Problem> {
+/// The ids of the locks of `all`, a request's first and its parts:
+/// declined if one pays it twice.
+pub(crate) fn keys(all: &[Part]) -> Result<Vec<[u8; 32]>, Problem> {
     let mut keys = Vec::new();
-    for part in request.all_parts()? {
+    for part in all {
         let key = *part.lock()?.as_bytes();
         if keys.contains(&key) {
             return Err(declined("a lock pays a swap once"));
@@ -159,27 +169,20 @@ pub(crate) fn owed(c: &Connection, listed: &str) -> Result<Msat, Error> {
     )?)
 }
 
-/// The hubs, by URL, of the locks beside the first of `request`, in
-/// order: each one the provider swaps from, other than `first`, `to` and
-/// the others. Declined into a hub's own notes.
+/// The hubs, by URL, of the `parts` beside the first lock, in order: each
+/// one the provider swaps from, other than those of `apart` (the first's
+/// and the provider's own) and the others.
 pub(crate) fn beside_hubs<'a>(
-    request: &Request,
+    parts: &[Part],
     at: impl Fn(&Address) -> Option<&'a str>,
-    first: &str,
-    to: &str,
-    own: bool,
+    apart: &[&str],
 ) -> Result<Vec<&'a str>, Problem> {
-    if !request.parts.is_empty() && own {
-        return Err(declined(
-            "no swaps from several hubs into a hub's own notes",
-        ));
-    }
     let mut urls: Vec<&str> = Vec::new();
-    for part in &request.parts {
+    for part in parts {
         let Some(url) = at(&part.from) else {
             return Err(declined("no swaps from this hub"));
         };
-        if url == to || url == first || urls.contains(&url) {
+        if apart.contains(&url) || urls.contains(&url) {
             return Err(declined("each lock of a swap is at a hub of its own"));
         }
         urls.push(url);
@@ -187,20 +190,44 @@ pub(crate) fn beside_hubs<'a>(
     Ok(urls)
 }
 
+/// What the locks of a swap pay together, as their hubs hold them.
+pub(crate) struct Pooled {
+    pub(crate) paid: Msat,
+    /// The soonest expiry of any.
+    pub(crate) expiry: u32,
+    /// The highest height any hub scanned to.
+    pub(crate) height: u32,
+}
+
+impl Pooled {
+    /// The first lock `first` with the locks `beside`.
+    pub(crate) fn of(first: &Incoming, beside: &[Beside]) -> Self {
+        Self {
+            paid: (beside.iter()).fold(first.amount, |sum, part| sum.saturating_add(part.paid)),
+            expiry: (beside.iter())
+                .map(|part| part.expiry)
+                .fold(first.expiry, u32::min),
+            height: (beside.iter())
+                .map(|part| part.height)
+                .fold(first.height, u32::max),
+        }
+    }
+}
+
 impl<T: Transport> Provider<T> {
-    /// The locks beside the first of `request`, at `urls`, as their hubs
-    /// hold them, checked against `first`, the request's own: each
-    /// unsettled and paying the provider, of the first's kind, under its
-    /// hash or a point it exceeds the first's by its tweak.
+    /// The locks `parts` beside the first, at `urls`, as their hubs hold
+    /// them, checked against `first`, the request's own: each unsettled
+    /// and paying the provider, of the first's kind, under its hash or a
+    /// point it exceeds the first's by its tweak.
     pub(crate) async fn check_beside(
         &self,
-        request: &Request,
+        parts: &[Part],
         urls: &[&str],
         first: &Incoming,
     ) -> Result<Vec<Beside>, Problem> {
         let mut seen: Vec<ScalarBytes> = Vec::new();
         let mut checked = Vec::new();
-        for (part, url) in request.parts.iter().zip(urls) {
+        for (part, url) in parts.iter().zip(urls) {
             let key = *part.lock()?.as_bytes();
             let tweak = part.tweak()?;
             let incoming = self.incoming(url, &key).await?;
@@ -246,16 +273,22 @@ impl<T: Transport> Provider<T> {
         Ok(checked)
     }
 
-    /// Take the [`Hold`] of each lock `keys`, in order of id, or none: a
-    /// swap of one of them is under way.
+    /// Take the [`Hold`] of each lock `keys`, the swap's own first, in
+    /// order of id, or none: a swap of one of them is under way. Declined
+    /// if one is in another swap already, as its first lock or a part.
     pub(crate) fn hold_all(&self, keys: &[[u8; 32]]) -> Result<Vec<Hold<'_>>, Problem> {
         let mut sorted = keys.to_vec();
         sorted.sort_unstable();
-        sorted
+        let holds = sorted
             .into_iter()
             .map(|key| Hold::take(&self.busy, key))
             .collect::<Option<_>>()
-            .ok_or_else(|| unavailable("the swap is under way"))
+            .ok_or_else(|| unavailable("the swap is under way"))?;
+        let found = self.store.read(|c| taken(c, &keys[0], &keys[1..]));
+        match found.map_err(unavailable)? {
+            Some(why) => Err(declined(why)),
+            None => Ok(holds),
+        }
     }
 
     /// The locks beside the first of the swap `id`, in order.
@@ -291,18 +324,18 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Whether the swap `id` is paid beside its first lock by the locks
-    /// `request` names, no more and no other.
+    /// `parts` names, no more and no other.
     pub(crate) fn same_parts(
         &self,
         id: &[u8; 32],
-        request: &Request,
+        parts: &[Part],
         address: impl Fn(&str) -> Option<Address>,
     ) -> Result<bool, Problem> {
         let stored = self.stored_parts(id).map_err(unavailable)?;
-        if stored.len() != request.parts.len() {
+        if stored.len() != parts.len() {
             return Ok(false);
         }
-        for (stored, part) in stored.iter().zip(&request.parts) {
+        for (stored, part) in stored.iter().zip(parts) {
             let same = address(&stored.hub) == Some(part.from)
                 && part.lock()?.as_bytes() == &stored.lock
                 && part.tweak()? == stored.tweak;
@@ -311,6 +344,14 @@ impl<T: Transport> Provider<T> {
             }
         }
         Ok(true)
+    }
+
+    /// The soonest expiry of the locks of the swap `row`, the first's and
+    /// the parts': the one its outgoing leg is timed before.
+    pub(crate) fn soonest_expiry(&self, row: &Row) -> Result<u32, Error> {
+        Ok((self.stored_parts(&row.id)?.iter())
+            .map(|part| part.expiry)
+            .fold(row.expiry_from, u32::min))
     }
 
     /// The swap of the lock `key`, whether as the first lock or a part.

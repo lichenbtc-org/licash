@@ -138,6 +138,9 @@ pub(crate) struct Own<'a> {
     pub msat: Msat,
     pub terms: &'a swaps::Lightning,
     pub info: &'a NodeInfo,
+    /// Whether the request names locks beside the first, which a payment
+    /// in notes does not take.
+    pub parts: bool,
 }
 
 impl<T: Transport> Provider<T> {
@@ -167,6 +170,9 @@ impl<T: Transport> Provider<T> {
         hash: [u8; 32],
         receipt: crate::Receipt,
     ) -> Result<LightningSwap, Problem> {
+        if own.parts {
+            return Err(declined("no invoices paid in notes from several hubs"));
+        }
         let node = self.payable_receipt(&receipt, own.text)?;
         let Some(_hold) = Hold::take(&self.busy, own.key) else {
             return Err(unavailable("the payment is under way"));
