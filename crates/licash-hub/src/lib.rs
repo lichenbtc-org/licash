@@ -28,7 +28,6 @@
 mod citable;
 mod claims;
 mod evidence;
-mod forwards;
 pub mod generation;
 mod locks;
 mod minted;
@@ -62,11 +61,10 @@ use store::{now, setup_io, Store};
 
 pub use citable::MAX_EVIDENCE_BYTES;
 pub use evidence::Found;
-pub use forwards::{Forward, Forwarded, LOCAL};
 pub use licash::value::{own_lock_context, OWN_LOCK_PURPOSE};
 pub use locks::{Lock, Settled, Timing};
 pub use minted::Minted;
-pub use records::{ForwardRecord, LockRecord, Movement, MovementKind, Totals};
+pub use records::{LockRecord, Movement, MovementKind, Totals};
 pub use txlocks::Decision;
 
 /// The most grants a hub process makes for one note: a payer abandoning a
@@ -191,12 +189,8 @@ pub enum Refusal {
     Fee { due: Msat, paid: Msat },
     #[error("no offer for this proposal")]
     UnknownOffer,
-    #[error("cannot forward: {0}")]
-    Forward(&'static str),
     #[error("cannot refund on a release: {0}")]
     NotReleasable(&'static str),
-    #[error("a payment for the lock is under way")]
-    Forwarding,
     /// Minting more would take what the hub minted past `bound`
     /// ([`Hub::mint`]).
     #[error("the hub minted {minted} already, which this would take past {bound}")]
@@ -216,12 +210,9 @@ impl Refusal {
             Self::NotALock | Self::TxLock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
-            Self::Unsynced
-            | Self::NoChain
-            | Self::Forwarding
-            | Self::TxLockClosed
-            | Self::PointLockClosed => Code::Unavailable,
-            Self::Forward(_) => Code::Forward,
+            Self::Unsynced | Self::NoChain | Self::TxLockClosed | Self::PointLockClosed => {
+                Code::Unavailable
+            }
             Self::UnknownLock => Code::UnknownLock,
             Self::Preimage => Code::Preimage,
             Self::Settled => Code::Settled,
@@ -322,13 +313,6 @@ pub enum Notice {
     /// Bitcoin reorganized at `height`, at or below a checkpoint: the hub
     /// scans no more until its operator acts.
     Reorg { height: u32 },
-    /// A payment outside the ledger for a lock of `amount` paid, or
-    /// `failed`, and why: the lock is refunded.
-    Forwarded {
-        proposal: String,
-        amount: Msat,
-        failed: Option<String>,
-    },
     /// Something the operator must look at, from a service on the hub.
     Alert { message: String },
 }
@@ -344,7 +328,6 @@ impl Notice {
             Self::Settled { .. } => "settled",
             Self::Activated { .. } => "activated",
             Self::Reorg { .. } => "reorg",
-            Self::Forwarded { .. } => "forwarded",
             Self::Alert { .. } => "alert",
         }
     }

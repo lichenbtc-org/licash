@@ -23,9 +23,6 @@ pub enum MovementKind {
     Issued,
     /// A fee counted: a branch of a spend or a lock issued.
     Fee,
-    /// A lock that pays the hub alone was paid: the value left for a
-    /// payment outside the ledger.
-    Forwarded,
     /// Paid out on Bitcoin, as told ([`crate::Hub::record_payout`]).
     PaidOut,
 }
@@ -55,22 +52,6 @@ pub struct LockRecord {
     pub settled_at: Option<u64>,
 }
 
-/// A payment the hub made outside its ledger for a lock that pays it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ForwardRecord {
-    pub lock: [u8; 32],
-    /// The request it paid, such as a BOLT 11 invoice.
-    pub request: String,
-    /// The lock's amount.
-    pub amount: Msat,
-    pub expiry: u32,
-    /// `pending`, `paid` or `failed`.
-    pub state: String,
-    pub reason: Option<String>,
-    pub created_at: u64,
-    pub resolved_at: Option<u64>,
-}
-
 /// The ledger's value in public, summed ([`Ledger::totals`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Totals {
@@ -78,8 +59,6 @@ pub struct Totals {
     pub issued: Msat,
     /// Fees counted: the hub's income.
     pub fees: Msat,
-    /// Left in payments outside the ledger.
-    pub forwarded: Msat,
     /// Paid out on Bitcoin, as told.
     pub paid_out: Msat,
     /// Outputs issued, and identities retired by spends.
@@ -88,8 +67,8 @@ pub struct Totals {
 }
 
 impl Totals {
-    /// How much more left the ledger than it ever issued: fees, payments
-    /// outside the ledger and payouts on Bitcoin, together beyond what was
+    /// How much more left the ledger than it ever issued: fees and payouts
+    /// on Bitcoin, together beyond what was
     /// issued in public. Spends move value between hidden amounts and keep
     /// it, so there is none while every note the hub took was issued by it:
     /// any was made with the keyset's secret outside it, as by whoever else
@@ -97,7 +76,6 @@ impl Totals {
     /// more left than the hub ever issued.
     pub fn excess(&self) -> Msat {
         self.fees
-            .saturating_add(self.forwarded)
             .saturating_add(self.paid_out)
             .saturating_sub(self.issued)
     }
@@ -141,10 +119,6 @@ impl Ledger {
                  WHERE own = 1 AND settled = 'pay' AND amount IS NOT NULL",
             ),
             (MovementKind::Fee, "SELECT at, fee FROM fees"),
-            (
-                MovementKind::Forwarded,
-                "SELECT resolved_at, amount FROM forwards WHERE state = 'paid'",
-            ),
             (MovementKind::PaidOut, "SELECT at, amount FROM payouts"),
         ] {
             let mut stmt = tx.prepare(sql)?;
@@ -175,9 +149,6 @@ impl Ledger {
                  WHERE own = 1 AND settled = 'pay' AND amount IS NOT NULL",
             )?),
             fees: Msat::from_msat(count("SELECT coalesce(sum(fee), 0) FROM fees")?),
-            forwarded: Msat::from_msat(count(
-                "SELECT coalesce(sum(amount), 0) FROM forwards WHERE state = 'paid'",
-            )?),
             paid_out: Msat::from_msat(count("SELECT coalesce(sum(amount), 0) FROM payouts")?),
             notes_issued: count("SELECT count(*) FROM issued WHERE issued_at IS NOT NULL")?,
             notes_retired: count("SELECT count(*) FROM spent")?,
@@ -211,38 +182,6 @@ impl Ledger {
             Ok(LockRecord {
                 id: id(bytes)?,
                 ..lock
-            })
-        })
-        .collect()
-    }
-
-    /// Every payment outside the ledger, oldest first.
-    pub fn forwards(&self) -> Result<Vec<ForwardRecord>, Error> {
-        let mut stmt = self.conn.prepare(
-            "SELECT f.lock, f.request, f.amount, l.expiry_height, f.state, f.reason, f.created_at,
-                f.resolved_at
-             FROM forwards f JOIN locks l ON l.id = f.lock ORDER BY f.created_at, f.rowid",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, Vec<u8>>(0)?,
-                ForwardRecord {
-                    lock: [0; 32],
-                    request: r.get(1)?,
-                    amount: Msat::from_msat(r.get::<_, i64>(2)? as u64),
-                    expiry: r.get::<_, i64>(3)? as u32,
-                    state: r.get(4)?,
-                    reason: r.get(5)?,
-                    created_at: r.get::<_, i64>(6)? as u64,
-                    resolved_at: r.get::<_, Option<i64>>(7)?.map(|t| t as u64),
-                },
-            ))
-        })?;
-        rows.map(|row| {
-            let (bytes, forward) = row?;
-            Ok(ForwardRecord {
-                lock: id(bytes)?,
-                ..forward
             })
         })
         .collect()

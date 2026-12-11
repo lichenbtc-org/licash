@@ -41,10 +41,7 @@ struct Now {
 impl Now {
     fn of(r: &Records) -> Self {
         let t = &r.totals;
-        let left = t
-            .fees
-            .saturating_add(t.forwarded)
-            .saturating_add(t.paid_out);
+        let left = t.fees.saturating_add(t.paid_out);
         let tip = r.tip.map(i64::from);
         let live = r
             .openings

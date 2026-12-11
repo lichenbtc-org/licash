@@ -118,7 +118,7 @@ impl Hub {
                 // now, its preimage is another lock's of its hash, or came
                 // after its expiry: as refunded.
                 let seen = if !is_admitted
-                    || (settled.is_none() && crate::locks::refundable(c, &id, timed)?)
+                    || (settled.is_none() && crate::locks::refundable(c, timed)?)
                 {
                     None
                 } else {
@@ -336,14 +336,12 @@ fn spenders(c: &Connection, ys: &[[u8; 64]]) -> Result<BTreeSet<ProposalId>, Err
 }
 
 /// A secret of `terms` the hub saw: an activation it scanned, or one a
-/// lock or a forward was settled with. The preimage of a hash, or the
-/// scalar of a point (which no forward is settled with).
+/// lock was settled with. The preimage of a hash, or the scalar of a point.
 fn preimage(c: &Connection, terms: Timed<'_>) -> Result<Option<[u8; 32]>, Error> {
     Ok(match terms {
         Timed::Hash(terms) => c.query_row(
             "SELECT secret FROM activations WHERE hash = ?1
              UNION ALL SELECT preimage FROM locks WHERE hash = ?1 AND preimage IS NOT NULL
-             UNION ALL SELECT preimage FROM forwards WHERE hash = ?1 AND preimage IS NOT NULL
              LIMIT 1",
             [terms.hash()],
             |r| r.get(0),

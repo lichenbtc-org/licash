@@ -29,8 +29,7 @@ use licash::{
 };
 use licash_api::SpendFee;
 use licash_hub::{
-    own_lock_context, Error, Forwarded, Hub, Ledger, MovementKind, Notice, Policy, Refusal,
-    Settled, Timing,
+    own_lock_context, Error, Hub, Ledger, MovementKind, Notice, Policy, Refusal, Settled, Timing,
 };
 
 const SECRET: [u8; 32] = [7; 32];
@@ -868,72 +867,19 @@ fn to_hub(files: &Files, hub: &Hub, terms: impl Into<licash::spend::LockTerms>) 
 }
 
 #[test]
-fn a_forward_settles_its_lock_on_the_preimage_it_bought() {
-    let (files, hub, mut chain) = setup(policy());
+fn a_lock_paying_the_hub_tells_its_amount_and_settles_on_its_preimage() {
+    let (files, hub, chain) = setup(policy());
     let l = to_hub(&files, &hub, terms(&hub, chain.height() + 8, 1));
     hub.lock(&l.signed, &l.witness).unwrap();
-    // The hub reads what the lock pays it, and tells it.
     assert!(notices(&hub).iter().any(|n| matches!(
         n,
         Notice::Locked { amount: Some(a), own: false, .. } if *a == sats(3)
     )));
-    let hash = lock_hash(&SECRET);
-    // Less than the least it must pay is a fee short.
-    assert!(matches!(
-        refused(hub.forward(&l.id(), &hash, "lnbc1", "node", sats(4))),
-        Refusal::Fee { .. }
-    ));
-    let forward = hub
-        .forward(&l.id(), &hash, "lnbc1", "node", sats(1))
-        .unwrap();
-    assert_eq!(
-        (forward.amount, forward.state),
-        (sats(3), Forwarded::Pending)
-    );
-    // While it is under way, the lock is not refunded.
-    chain.mine(&hub, 10);
-    chain.sync(&hub);
-    assert_eq!(refused(hub.refund(&l.id())), Refusal::Forwarding);
-    hub.forward_paid(&l.id(), &SECRET).unwrap();
-    assert_eq!(hub.forwards().unwrap().len(), 0);
-    assert_eq!(
-        hub.forward_of(&l.id()).unwrap().unwrap().state,
-        Forwarded::Paid(SECRET)
-    );
+    hub.settle(&l.id(), &SECRET).unwrap();
     assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Pay));
     let ledger = Ledger::open(&files.db).unwrap();
-    let totals = ledger.totals().unwrap();
-    assert_eq!((totals.forwarded, totals.fees), (sats(3), due(1).0));
-    assert_eq!(ledger.forwards().unwrap()[0].amount, sats(3));
+    assert_eq!(ledger.totals().unwrap().fees, due(1).0);
     assert_eq!(ledger.locks().unwrap()[0].amount, Some(sats(3)));
-}
-
-#[test]
-fn a_failed_forward_refunds_its_lock_at_once() {
-    let (files, hub, chain) = setup(policy());
-    let keyset = issuer(&files).keyset().clone();
-    let l = to_hub(&files, &hub, terms(&hub, chain.height() + 20, 1));
-    hub.lock(&l.signed, &l.witness).unwrap();
-    let hash = lock_hash(&SECRET);
-    hub.forward(&l.id(), &hash, "lnbc1", "node", sats(1))
-        .unwrap();
-    hub.forward_failed(&l.id(), "no route").unwrap();
-    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
-    let refunded = hub.refund(&l.id()).unwrap();
-    opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
-    assert_eq!(refused(hub.settle(&l.id(), &SECRET)), Refusal::Settled);
-}
-
-#[test]
-fn only_a_lock_paying_the_hub_alone_is_forwarded() {
-    let (files, hub, chain) = setup(policy());
-    let l = standard(&files, terms(&hub, chain.height() + 8, 1));
-    hub.lock(&l.signed, &l.witness).unwrap();
-    let hash = lock_hash(&SECRET);
-    assert!(matches!(
-        refused(hub.forward(&l.id(), &hash, "lnbc1", "node", Msat::ZERO)),
-        Refusal::Forward(_)
-    ));
 }
 
 #[test]
@@ -2386,7 +2332,7 @@ fn an_activation_scanned_before_the_lock_or_before_point_locks_is_its_proof() {
 }
 
 #[test]
-fn a_point_lock_is_never_forwarded() {
+fn a_point_lock_paying_the_hub_is_not_an_own_lock() {
     let (files, hub, chain) = pointed();
     let l = to_hub(&files, &hub, point_terms(&hub, chain.height() + 8, 1));
     hub.lock(&l.signed, &l.witness).unwrap();
@@ -2394,17 +2340,7 @@ fn a_point_lock_is_never_forwarded() {
         n,
         Notice::Locked { amount: Some(a), own: false, .. } if *a == sats(3)
     )));
-    assert!(matches!(
-        refused(hub.forward(&l.id(), &lock_hash(&SCALAR), "lnbc1", "node", Msat::ZERO)),
-        Refusal::Forward(_)
-    ));
-    assert!(matches!(
-        refused(hub.forward_refused(&l.id(), &lock_hash(&SCALAR), "lnbc1", "node", "no")),
-        Refusal::Forward(_)
-    ));
     assert_eq!(hub.locked(&l.id()).unwrap().settled, None);
-    assert!(hub.forward_of(&l.id()).unwrap().is_none());
-    // Nor is a point's lock one of the hub's own, which take a hash.
     assert!(hub.own_lock_of(&lock_hash(&SCALAR)).unwrap().is_none());
 }
 

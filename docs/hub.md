@@ -169,9 +169,8 @@ spends them at the hub, or at swap providers that pay them out, and claims
 its contracts' collateral. It is not all there is to guard. Worth funds to
 whoever reads them too: `hub.sqlite` (the ledger, and the openings and the
 pinned responses the hub signs its contracts with), the login of the
-Bitcoin Core wallet that funds contracts (it spends that wallet),
-`swaps/wallet.sqlite` if an earlier release's swaps left one (the
-provider's notes at other hubs) and `tor/state` (the onion address). `init` makes `<data>` its user's alone: keep it so, on
+Bitcoin Core wallet that funds contracts (it spends that wallet)
+and `tor/state` (the onion address). `init` makes `<data>` its user's alone: keep it so, on
 an encrypted disk, and keep on this host only what the hub needs there:
 
 - A Core wallet of its own for contracts (`--contracts-wallet`), funded
@@ -187,9 +186,8 @@ consistent copy of it (`sqlite3 hub.sqlite ".backup FILE"` or
 stopped) holds all of them as of one moment. It is not all of `<data>`:
 
 - `seed`, once.
-- `hub.sqlite`, and `swaps/wallet.sqlite` if an earlier release left one,
-  each copied as above, never as bare files while the hub runs (they are
-  in WAL mode).
+- `hub.sqlite`, copied as above, never as a bare file while the hub runs
+  (it is in WAL mode).
 - `opening-instances/`: the garbled instances each contract kept, the
   largest part of `<data>`. Without them the hub still responds and
   asserts, but answers no challenge of its assertion, and a challenge
@@ -225,11 +223,6 @@ dbs:
     replica:
       type: file
       path: /REPLICA/hub
-  # Only if an earlier release's swaps left this file.
-  - path: /DATA/swaps/wallet.sqlite
-    replica:
-      type: file
-      path: /REPLICA/swaps
 ```
 
 Sync the other files of `<data>` beside it, every few seconds (as with
@@ -1181,7 +1174,7 @@ enrolls no contract for a copy of an older epoch, so every other copy
 opens none. Each copy that opens contracts asks its witnesses which leads
 at start and every minute; superseded, it alerts and stops, and started
 again it responds only, as `--respond-only` runs it: no API but
-`/health`, no opening, fold, deposit, announcement or onion service, its responder, fee bumping and alerts on. It keeps what
+`/health`, no opening, fold, announcement or onion service, its responder, fee bumping and alerts on. It keeps what
 it saw in `<data>/contracts-superseded`, so that started while a witness
 is unreachable it responds only still.
 
@@ -1232,7 +1225,7 @@ and fed by the hub.
 
 It runs as `--respond-only` does, asked or not: no API but `/health`, its
 responder, fee bumping and alerts on. With no seed it issues no note,
-releases and locks no spend, claims no deposit and announces nothing, and
+releases and locks no spend and announces nothing, and
 `init`, `standby-keys`, `contracts-takeover`, `contracts-witness-import` and `ledger-promote` refuse
 its keys. It is refused without `--contracts` and their witnesses.
 
@@ -1249,9 +1242,8 @@ What it holds:
 - A Bitcoin Core wallet of its own, funded with the fee coins its answers
   need.
 
-Never give it `seed`, `contracts-instance`, `swaps/` (if an earlier
-release left one), nor a login to the hub's Core wallet (or an LND an
-earlier release used).
+Never give it `seed`, `contracts-instance`, nor a login to the hub's Core
+wallet.
 
 It serves no wallet, so a holder who exits while it alone answers is
 shown neither what it responded on nor its proof: the holder contests each

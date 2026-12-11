@@ -136,14 +136,13 @@ fn levels(r: &Records) -> Vec<Series> {
     let mut ecash = Series::level("ecash", "Notes outstanding", Unit::Msat);
     let mut moved = Series::flow("moved", "Value in public", Unit::Msat);
     ecash.label(NOTES);
-    for kind in [ISSUED, COUNTED, FORWARDED, PAID_OUT] {
+    for kind in [ISSUED, COUNTED, PAID_OUT] {
         moved.label(kind);
     }
     for m in &r.movements {
         let (label, sign) = match m.kind {
             MovementKind::Issued => (ISSUED, 1),
             MovementKind::Fee => (COUNTED, -1),
-            MovementKind::Forwarded => (FORWARDED, -1),
             MovementKind::PaidOut => (PAID_OUT, -1),
         };
         ecash.add(m.at as i64, NOTES, sign * msat(m.amount));
@@ -156,7 +155,6 @@ fn levels(r: &Records) -> Vec<Series> {
 const NOTES: &str = "notes";
 const ISSUED: &str = "issued in public";
 const COUNTED: &str = "fees";
-const FORWARDED: &str = "forwarded";
 const PAID_OUT: &str = "paid out";
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use licash_notify::{
 };
 
 /// The kinds of the hub's events.
-pub const KINDS: [&str; 9] = [
+pub const KINDS: [&str; 8] = [
     "started",
     "released",
     "double_spend",
@@ -23,7 +23,6 @@ pub const KINDS: [&str; 9] = [
     "settled",
     "activated",
     "reorg",
-    "forwarded",
     "alert",
 ];
 
@@ -260,28 +259,6 @@ pub fn message(event: &Event) -> Message {
                 ),
             ]),
         ),
-        Some(Notice::Forwarded {
-            proposal,
-            amount,
-            failed: None,
-        }) => Message::new(
-            Priority::Low,
-            "Payment forwarded",
-            list(&[("Amount", sat(amount)), ("Proposal", short(&proposal))]),
-        ),
-        Some(Notice::Forwarded {
-            proposal,
-            amount,
-            failed: Some(reason),
-        }) => Message::new(
-            Priority::Normal,
-            "Forward failed",
-            list(&[
-                ("Amount", sat(amount)),
-                ("Reason", reason),
-                ("Proposal", short(&proposal)),
-            ]),
-        ),
         Some(Notice::Alert { message }) => Message::new(Priority::High, "Hub alert", message),
         _ => Message::new(
             Priority::Normal,
@@ -371,11 +348,6 @@ mod tests {
                 refunded: false,
             },
             Notice::Reorg { height: 800 },
-            Notice::Forwarded {
-                proposal: "p".into(),
-                amount: Msat::sats(4),
-                failed: Some("no route".into()),
-            },
             Notice::Alert {
                 message: "look".into(),
             },
@@ -403,10 +375,8 @@ mod tests {
         assert_eq!(messages[5].body, "• Block: 899\n• Proposal: p3");
         assert_eq!(messages[6].priority, Priority::High);
         assert!(messages[6].body.starts_with("• Block: 800\n"));
-        assert_eq!(messages[7].title, "Forward failed");
-        assert!(messages[7].body.contains("• Reason: no route"));
         assert_eq!(
-            (messages[8].priority, messages[8].body.as_str()),
+            (messages[7].priority, messages[7].body.as_str()),
             (Priority::High, "look")
         );
         // Each own variant reads as its own message too.
@@ -464,16 +434,6 @@ mod tests {
         let body = message(&event(&released)).body;
         assert!(
             body.contains("1,234,567 sat") && body.contains("1,235 sat"),
-            "{body}"
-        );
-        let failed = Notice::Forwarded {
-            proposal: "p".into(),
-            amount: Msat::sats(50_000),
-            failed: Some("no route".into()),
-        };
-        let body = message(&event(&failed)).body;
-        assert!(
-            body.contains("50,000 sat") && body.contains("no route"),
             "{body}"
         );
     }

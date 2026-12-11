@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
 use crate::txlocks;
-use crate::{count_fee, forwards, notify, now, retire, sql, Error, Hub, Notice, Refusal};
+use crate::{count_fee, notify, now, retire, sql, Error, Hub, Notice, Refusal};
 
 /// The timing of the locks a hub admits, in blocks unless named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +109,7 @@ pub struct Lock {
 }
 
 impl Lock {
-    /// Its hash terms, of a lock the hub forwards, mints or makes of its own
+    /// Its hash terms, of a lock the hub mints or makes of its own
     /// notes: those it holds only of a hash lock, so for a point lock
     /// ([`Lock::lock_terms`]) it panics.
     pub fn terms(&self) -> &TimedTerms {
@@ -390,8 +390,7 @@ impl Hub {
                     continue;
                 }
                 // The locks it makes pay: a refunded one is owed twice,
-                // unless the hub gave up its pay branch on a failed forward
-                // or the owners of its Pay outputs gave them up.
+                // unless the owners of its Pay outputs gave them up.
                 let hit: Vec<([u8; 32], bool)> = tx
                     .prepare(
                         "SELECT l.id, l.settled IS 'refund' FROM locks l
@@ -399,8 +398,6 @@ impl Hub {
                          WHERE (l.hash = ?1 OR l.point = ?3) AND c.height < ?2
                            AND ?2 < l.expiry_height
                            AND l.settled IS NOT 'pay'
-                           AND NOT EXISTS (SELECT 1 FROM forwards f
-                                           WHERE f.lock = l.id AND f.state = 'failed')
                            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.lock = l.id)",
                     )?
                     .query_map(params![lock, height, point], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -719,7 +716,6 @@ impl Hub {
     /// its hash, unless the hub refunded it. Where the payee is not the
     /// hub, only while the lock has not expired or once an activation
     /// published the preimage in time: the payer may count on a refund.
-    /// A payment under way for the lock is paid ([`Hub::forward`]).
     pub fn settle(&self, id: &ProposalId, preimage: &[u8; 32]) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
@@ -771,7 +767,6 @@ impl Hub {
                 lock.proposal.fee()
             };
             count_fee(tx, id, Branch::Pay, fee)?;
-            forwards::paid(tx, id, preimage)?;
             let proposal = hex::encode(id.as_bytes());
             let amount = lock_amount(tx, id)?;
             notify(
@@ -792,8 +787,7 @@ impl Hub {
     }
 
     /// The issuances of the refund branch of lock `id`, once the scan shows
-    /// it expired at depth unactivated, unless the hub paid it, or a
-    /// payment for it is under way ([`Hub::forward`]). An own lock's refund
+    /// it expired at depth unactivated, unless the hub paid it. An own lock's refund
     /// returns to the hub, which issues nothing.
     pub fn refund(&self, id: &ProposalId) -> Result<Vec<Issued>, Error> {
         self.refund_as(id, Why::Expired)
@@ -802,9 +796,8 @@ impl Hub {
     /// The issuances of the refund branch of lock `id` at once, before it
     /// expires: `releases`, with the owners of each of its Pay outputs
     /// giving it up ([`licash::release`]), cover them all. Refused for a
-    /// lock of the hub's own notes, one that pays the hub (its forward
-    /// decides it) and one with a payment under way; settled the other
-    /// way, it is [`Refusal::Settled`]. The releases are kept, and cited
+    /// lock of the hub's own notes and one that pays the hub; settled the
+    /// other way, it is [`Refusal::Settled`]. The releases are kept, and cited
     /// against any claim of the notes they gave up ([`Hub::found`]). Asked
     /// again once refunded, it answers the refund's issuances and commits
     /// nothing.
@@ -843,26 +836,6 @@ impl Hub {
         self.refund_as(id, Why::Released(releases))
     }
 
-    /// Refund lock `id`, of which the hub gets `amount`, at once: its
-    /// forward failed for `reason`, recorded in the same transaction if
-    /// `new`.
-    ///
-    /// Safe before expiry only because a forward's lock pays the hub: its
-    /// Pay output is the hub's own, which no holder's claim can name, so a
-    /// holder can't be owed that Pay on Bitcoin after this refund. A lock
-    /// whose Pay a holder owns is refunded only once expired at depth, or
-    /// once she released it ([`Hub::refund_released`]).
-    pub(crate) fn refund_failed(
-        &self,
-        id: &ProposalId,
-        reason: &str,
-        amount: Msat,
-        new: Option<&forwards::New<'_>>,
-    ) -> Result<(), Error> {
-        self.refund_as(id, Why::Failed(reason, amount, new))
-            .map(drop)
-    }
-
     fn refund_as(&self, id: &ProposalId, why: Why<'_>) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
@@ -873,15 +846,13 @@ impl Hub {
             .read(|c| self.row(c, id))?
             .ok_or_else(|| self.not_a_hash_lock(id))?;
         let (keys, _) = self.keys(&keyset)?;
-        // As in `settle`; a failed forward still records itself below.
-        if !matches!(why, Why::Failed(..)) {
-            match self.store.read(|c| settled_of(c, id))? {
-                Some(Settled::Refund) => {
-                    return self.store.read(|c| issued_branch(c, id, Branch::Refund));
-                }
-                Some(Settled::Pay) => return Err(Refusal::Settled.into()),
-                None => {}
+        // As in `settle`.
+        match self.store.read(|c| settled_of(c, id))? {
+            Some(Settled::Refund) => {
+                return self.store.read(|c| issued_branch(c, id, Branch::Refund));
             }
+            Some(Settled::Pay) => return Err(Refusal::Settled.into()),
+            None => {}
         }
         let timed = lock.proposal.lock().expect("a lock");
         let outputs = timed.refund();
@@ -891,24 +862,14 @@ impl Hub {
             issue_all(keys, id, Branch::Refund, outputs)?
         };
         let refunded = self.store.write(|tx| {
-            if let Why::Failed(_, _, Some(new)) = why {
-                forwards::record(tx, new)?;
-            }
             match settled_of(tx, id)? {
                 Some(Settled::Refund) => return Ok(false),
                 Some(Settled::Pay) => return Err(Refusal::Settled.into()),
                 None => {}
             }
             match why {
-                // The hub gives up its claim, which it never paid for.
-                Why::Failed(reason, amount, _) => forwards::fail(tx, id, reason, amount)?,
-                Why::Expired => expired(tx, id, lock.timed(), anchor)?,
-                Why::Released(releases) => {
-                    if forwards::pending(tx, id)? {
-                        return Err(Refusal::Forwarding.into());
-                    }
-                    keep_releases(tx, id, releases)?;
-                }
+                Why::Expired => expired_at_depth(tx, lock.timed(), anchor)?,
+                Why::Released(releases) => keep_releases(tx, id, releases)?,
             }
             if !lock.own {
                 issue(tx, id, outputs, &issuances)?;
@@ -1254,9 +1215,6 @@ impl Hub {
 enum Why<'a> {
     /// It expired at depth unactivated.
     Expired,
-    /// Its forward failed for the reason, of which the hub gets the
-    /// amount, recorded in the same transaction if new.
-    Failed(&'a str, Msat, Option<&'a forwards::New<'a>>),
     /// The owners of its Pay outputs gave them up.
     Released(&'a [Release]),
 }
@@ -1416,34 +1374,20 @@ pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settl
     settled.as_deref().map(Settled::parse).transpose()
 }
 
-/// Check that lock `id`, of `terms` from the checkpoint at `anchor`, is
-/// refunded: expired at depth unactivated on every block scanned, and
-/// no payment for it under way.
-fn expired(c: &Connection, id: &ProposalId, terms: Timed<'_>, anchor: u32) -> Result<(), Error> {
-    if forwards::pending(c, id)? {
-        return Err(Refusal::Forwarding.into());
-    }
-    expired_at_depth(c, terms, anchor)
-}
-
 /// Whether the timed source `id` of `terms`, unsettled, is one the hub
 /// would refund now ([`Hub::refund`]): its checkpoint known, of its chain,
-/// and the lock expired at depth unactivated on every block scanned, no
-/// payment for it under way. False whenever that is not known, as with a
+/// and the lock expired at depth unactivated on every block scanned. False whenever that is not known, as with a
 /// gap in the scan.
-pub(crate) fn refundable(c: &Connection, id: &ProposalId, terms: Timed<'_>) -> Result<bool, Error> {
+pub(crate) fn refundable(c: &Connection, terms: Timed<'_>) -> Result<bool, Error> {
     let Some(checkpoint) = checkpoint_of(c, terms.checkpoint())? else {
         return Ok(false);
     };
     if checkpoint.profile() != terms.profile() {
         return Ok(false);
     }
-    match expired(c, id, terms, checkpoint.height()) {
+    match expired_at_depth(c, terms, checkpoint.height()) {
         Ok(()) => Ok(true),
-        Err(
-            Error::Refused(Refusal::Unexpired | Refusal::Activated | Refusal::Forwarding)
-            | Error::Halted,
-        ) => Ok(false),
+        Err(Error::Refused(Refusal::Unexpired | Refusal::Activated) | Error::Halted) => Ok(false),
         Err(e) => Err(e),
     }
 }
