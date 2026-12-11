@@ -16,7 +16,7 @@ use std::{
 use licash::spend::{lock_hash, ChainProfile};
 use licash::Msat;
 use licash_api::{
-    swaps::{self, LightningRequest, ReceiveRequest},
+    swaps::{self, LightningRequest, Part, ReceiveRequest},
     Fee, Hex, ReceiveState, SpendFee,
 };
 use licash_hub::Timing;
@@ -454,6 +454,45 @@ async fn a_peer_declining_the_invoice_has_nothing_locked_by_the_client() {
     // Once T asks R again, it names its node no more.
     eco.t().refresh_peers().await;
     assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+}
+
+#[tokio::test]
+async fn an_invoice_a_peer_pays_in_notes_is_not_paid_through_it_by_locks_at_several_hubs() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, _) = eco.receive(100, 12).await;
+    let t_notes = eco.t().lightning_now().await.unwrap().notes;
+    assert_eq!(t_notes.len(), 1);
+    let tip = eco.net.view(A).height();
+    let parsed: lightning_invoice::Bolt11Invoice = invoice.parse().unwrap();
+    let hash = *parsed.payment_hash().as_ref();
+    let lock = eco
+        .client
+        .lock(
+            A,
+            &eco.t().wallet().address(),
+            t_notes[0].pays(Msat::sats(102)),
+            hash,
+            Some(tip + t_notes[0].blocks + 3),
+        )
+        .await
+        .unwrap();
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let a = eco.net.hub(A).info().address;
+    let other = licash::spend::ProposalId::from_bytes([9; 32]);
+    let split = LightningRequest::new(&a, &id, &invoice).with_part(Part::new(&a, &other));
+    let problem = eco.t().take_invoice(&split).await.unwrap_err();
+    assert_eq!(problem.code, licash_api::Code::Declined);
+    assert!(
+        problem
+            .message
+            .contains("no invoices paid in notes from several hubs"),
+        "{problem:?}"
+    );
+    assert!(eco.t().records(1).unwrap().is_empty());
+    assert!(eco.t().wallet().locks().unwrap().is_empty());
+    assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash::Msat;
 use licash_api::{
-    swaps::{self, LightningRequest, ReceiveRequest, State},
+    swaps::{self, LightningRequest, Part, ReceiveRequest, State},
     Code, Fee, Hex, ReceiveState, SpendFee,
 };
 use licash_hub::Timing;
@@ -490,6 +490,31 @@ async fn a_lock_too_short_for_the_lead_takes_nothing_over() {
     assert!(problem.message.contains("too soon"), "{}", problem.message);
     assert!(eco.provider().records(1).unwrap().is_empty());
     assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Open);
+}
+
+#[tokio::test]
+async fn a_receipt_is_not_paid_in_notes_by_locks_at_several_hubs() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 14).await;
+    let (_, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    let other = ProposalId::from_bytes([9; 32]);
+    let split = request
+        .clone()
+        .with_part(Part::new(&eco.net.hub(A).info().address, &other));
+    let problem = eco.provider().take_invoice(&split).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+    assert!(
+        problem
+            .message
+            .contains("no invoices paid in notes from several hubs"),
+        "{}",
+        problem.message
+    );
+    assert!(eco.provider().records(1).unwrap().is_empty());
+    assert!(eco.node.sent().is_empty());
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Open);
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Accepted);
 }
 
 #[tokio::test]

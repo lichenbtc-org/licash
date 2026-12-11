@@ -2166,6 +2166,42 @@ async fn a_hub_takes_swaps_into_itself_only_from_the_hubs_it_caps() {
 }
 
 #[tokio::test]
+async fn a_hub_takes_no_swap_into_its_own_notes_paid_by_parts() {
+    let eco = Eco::issuing(100, no_guard()).await;
+    eco.third_hub(WINDOW_A).await;
+    let provider = eco.provider();
+    let fee = costs(20).0;
+    let hash = lock_hash(&[8; 32]);
+    let first = eco.pay_hash(A, Msat::sats(20) + fee, hash, None).await;
+    let second = eco.pay_hash(C, Msat::sats(1), hash, None).await;
+    let request = Request::new(
+        &eco.address(A),
+        &lock_id(&first),
+        &eco.address(B),
+        &eco.client.address(),
+        Msat::sats(20),
+    );
+    let split = request
+        .clone()
+        .with_part(Part::new(&eco.address(C), &lock_id(&second)));
+
+    let declined = provider.take(&split).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(
+        declined
+            .message
+            .contains("no swaps from several hubs into a hub's own notes"),
+        "{declined:?}"
+    );
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(provider.wallet().locks().unwrap().is_empty());
+    assert!(eco.part_states().is_empty());
+
+    let swap = provider.take(&request).await.unwrap();
+    assert_eq!(swap.state, swaps::State::Locked);
+}
+
+#[tokio::test]
 async fn a_hub_caps_a_hub_it_swaps_from_at_every_url_its_wallet_knows_it_by() {
     const SECURE_A: &str = "https://a.test";
     let eco = Eco::issuing(30, no_guard()).await;
