@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use licash_store::Kind;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::{
@@ -68,7 +68,7 @@ pub struct UpgradeSummary {
     pub network: String,
     /// Given up: its notes not spent, by hub.
     pub notes: Vec<HubNotes>,
-    /// Given up: contracts not known to be ended, by their value.
+    /// Given up: contracts not ended, by their value.
     pub contracts: Counted,
     /// Given up: payouts and deposits not done nor failed.
     pub payouts: u64,
@@ -86,7 +86,7 @@ pub struct UpgradeSummary {
 
 impl UpgradeSummary {
     /// Whether giving up its notes gives up something under way or worth
-    /// something: a note, a contract not known to be ended, a payout, a
+    /// something: a note, a contract not ended, a payout, a
     /// deposit, a lock owed, or a spend not in a block.
     pub fn pending(&self) -> bool {
         !self.notes.is_empty()
@@ -128,14 +128,32 @@ pub fn upgrade_summary(path: &Path) -> Result<Option<UpgradeSummary>, Error> {
     } else {
         Vec::new()
     };
+    let tip = chain_tip(&conn)?;
+    let mut ended = String::new();
+    if present(&conn, &["contract_folds"])? {
+        ended.push_str(" AND id NOT IN (SELECT id FROM contract_folds)");
+    }
+    if present(&conn, &["contract_recoveries"])? {
+        ended.push_str(
+            " AND id NOT IN (SELECT id FROM contract_recoveries WHERE stage IN ('done', 'lost'))",
+        );
+    }
+    let funded = if present(&conn, &["deposit_fundings"])? {
+        " OR hash IN (SELECT hash FROM deposit_fundings)"
+    } else {
+        ""
+    };
     Ok(Some(UpgradeSummary {
         network,
         notes,
         contracts: counted(
             &conn,
             "contracts",
-            "SELECT COUNT(*), COALESCE(SUM(value), 0) FROM contracts
-             WHERE abandoned IS NULL AND (fate IS NULL OR fate != 'dead')",
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(value), 0) FROM contracts
+                 WHERE abandoned IS NULL AND (fate IS NULL OR fate != 'dead')
+                   AND close_height > {tip}{ended}"
+            ),
         )?,
         payouts: counted(
             &conn,
@@ -146,10 +164,22 @@ pub fn upgrade_summary(path: &Path) -> Result<Option<UpgradeSummary>, Error> {
         deposits: counted(
             &conn,
             "deposits",
-            "SELECT COUNT(*), 0 FROM deposits WHERE done_at IS NULL AND canceled IS NULL",
+            &format!(
+                "SELECT COUNT(*), 0 FROM deposits
+                 WHERE done_at IS NULL AND canceled IS NULL
+                   AND (lock IS NOT NULL OR refund IS NOT NULL{funded})"
+            ),
         )?
         .count,
-        owed_locks: counted(&conn, "owed_locks", "SELECT COUNT(*), 0 FROM owed_locks")?.count,
+        owed_locks: counted(
+            &conn,
+            "owed_locks",
+            &format!(
+                "SELECT COUNT(*), 0 FROM owed_locks
+                 WHERE claimed_by IS NULL AND expiry_height > {tip}"
+            ),
+        )?
+        .count,
         unconfirmed_spends: counted(
             &conn,
             "silent_spends",
@@ -284,6 +314,18 @@ fn present(conn: &Connection, names: &[&str]) -> Result<bool, Error> {
         }
     }
     Ok(true)
+}
+
+/// The block the wallet last looked in, as the build before took the
+/// chain's tip: 0 if it looked in none, which ends nothing.
+fn chain_tip(conn: &Connection) -> Result<i64, Error> {
+    if !present(conn, &["silent_scan"])? {
+        return Ok(0);
+    }
+    let next: Option<i64> = conn
+        .query_row("SELECT next_height FROM silent_scan", [], |r| r.get(0))
+        .optional()?;
+    Ok(next.map_or(0, |next| (next - 1).max(0)))
 }
 
 /// The count and total `sql` selects, none if `table` is not in the file.

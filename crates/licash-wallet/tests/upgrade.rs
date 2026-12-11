@@ -94,7 +94,7 @@ fn the_summary_tells_what_is_given_up_and_what_is_kept_and_writes_nothing() {
                 total: 40_000
             },
             payouts: 1,
-            deposits: 1,
+            deposits: 0,
             owed_locks: 0,
             unconfirmed_spends: 1,
             coins: Counted {
@@ -111,6 +111,128 @@ fn the_summary_tells_what_is_given_up_and_what_is_kept_and_writes_nothing() {
     assert_eq!(std::fs::read(path(&dir)).unwrap(), FIXTURE);
     assert!(!dir.path().join("wallet.sqlite-wal").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+/// A copy of the fixture's first contract as contract `byte`, of `value`
+/// satoshis, closing at `close` and otherwise as `set` says.
+fn contract(db: &Connection, byte: u8, close: u32, set: &str) {
+    db.execute_batch(&format!(
+        "CREATE TEMP TABLE one AS SELECT * FROM contracts WHERE id = x'{first}';
+         UPDATE one SET id = x'{id}', deposit = randomblob(36), value = 1000,
+                        close_height = {close}{set};
+         INSERT INTO contracts SELECT * FROM one;
+         DROP TABLE one;",
+        first = id(0x11),
+        id = id(byte),
+    ))
+    .unwrap();
+}
+
+fn recovery(db: &Connection, byte: u8, stage: &str) {
+    db.execute(
+        "INSERT INTO contract_recoveries
+         (id, format, stage, irrevocable, state, created_at, updated_at)
+         VALUES (?1, 1, ?2, 0, x'00', 0, 0)",
+        rusqlite::params![vec![byte; 32], stage],
+    )
+    .unwrap();
+}
+
+fn deposit(db: &Connection, byte: u8, set: &str) {
+    db.execute_batch(&format!(
+        "CREATE TEMP TABLE one AS SELECT * FROM deposits WHERE hash = x'{first}';
+         UPDATE one SET hash = x'{id}'{set};
+         INSERT INTO deposits SELECT * FROM one;
+         DROP TABLE one;",
+        first = "00".repeat(32),
+        id = id(byte)
+    ))
+    .unwrap();
+}
+
+fn owed(db: &Connection, byte: u8, expiry: u32, claimed: bool) {
+    db.execute(
+        "INSERT INTO owed_locks (id, hub, keyset, proposal, certificate, signatures,
+                                 preimage, expiry_height, depth, claimed_by, created_at)
+         VALUES (?1, 1, x'00', x'00', x'00', x'00', ?2, ?3, 1, ?4, 0)",
+        rusqlite::params![
+            vec![byte; 32],
+            vec![byte; 32],
+            expiry,
+            claimed.then(|| vec![byte; 32])
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn only_what_the_build_before_still_has_to_do_is_counted_as_given_up() {
+    let dir = fixture();
+    let db = Connection::open(path(&dir)).unwrap();
+    let tip: i64 = db
+        .query_row("SELECT next_height - 1 FROM silent_scan", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tip, 99);
+
+    contract(&db, 0x31, 50, "");
+    contract(&db, 0x32, 600, ", abandoned = 'given up'");
+    contract(&db, 0x33, 600, "");
+    db.execute(
+        "INSERT INTO contract_folds (id, txid, created_at) VALUES (?1, x'00', 0)",
+        [vec![0x33; 32]],
+    )
+    .unwrap();
+    contract(&db, 0x34, 600, "");
+    recovery(&db, 0x34, "done");
+    contract(&db, 0x35, 600, "");
+    recovery(&db, 0x35, "lost");
+    contract(&db, 0x36, 600, "");
+    recovery(&db, 0x36, "claiming");
+    contract(&db, 0x37, 600, ", fate = 'open'");
+    contract(&db, 0x38, 99, "");
+    contract(&db, 0x39, 100, ", fate = 'live'");
+
+    deposit(&db, 0x41, ", lock = x'00'");
+    deposit(&db, 0x42, ", refund = x'00'");
+    deposit(&db, 0x43, "");
+    db.execute(
+        "INSERT INTO deposit_fundings (hash, txid, vout, height) VALUES (?1, x'00', 0, 1)",
+        [vec![0x43; 32]],
+    )
+    .unwrap();
+    deposit(&db, 0x44, ", lock = x'00', canceled = 'asked to'");
+    deposit(&db, 0x45, ", lock = x'00', done_at = 5");
+
+    owed(&db, 0x51, 100, false);
+    owed(&db, 0x52, 99, false);
+    owed(&db, 0x53, 500, true);
+    owed(&db, 0x54, 500, false);
+    drop(db);
+
+    let summary = upgrade_summary(&path(&dir)).unwrap().unwrap();
+    assert_eq!(
+        summary.contracts,
+        Counted {
+            count: 4,
+            total: 40_000 + 3 * 1_000
+        }
+    );
+    assert_eq!(summary.deposits, 3);
+    assert_eq!(summary.owed_locks, 2);
+    assert_eq!(summary.payouts, 1);
+}
+
+#[test]
+fn a_wallet_that_never_scanned_ends_nothing_by_the_chain() {
+    let dir = fixture();
+    let db = Connection::open(path(&dir)).unwrap();
+    contract(&db, 0x31, 50, "");
+    owed(&db, 0x51, 1, false);
+    db.execute("DELETE FROM silent_scan", []).unwrap();
+    drop(db);
+    let summary = upgrade_summary(&path(&dir)).unwrap().unwrap();
+    assert_eq!(summary.contracts.count, 2);
+    assert_eq!(summary.owed_locks, 1);
 }
 
 #[test]

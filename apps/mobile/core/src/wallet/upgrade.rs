@@ -44,7 +44,7 @@ pub struct UpgradeSummary {
     pub network: String,
     /// Given up: its notes not spent, by hub.
     pub notes: Vec<UpgradeHub>,
-    /// Given up: contracts not known to be ended, by their value.
+    /// Given up: contracts not ended, by their value.
     pub contracts: UpgradeCount,
     /// Given up: payouts, deposits and locks owed not done.
     pub payouts: u64,
