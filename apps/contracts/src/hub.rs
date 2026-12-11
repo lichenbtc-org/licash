@@ -1045,9 +1045,7 @@ impl Openings {
             )));
         }
         self.lends(&[0; 32], cap - funded)?;
-        // Unavailable now if an opening on it would be (503): she waits
-        // before asking for a deposit for her reserve, of which a coin has
-        // only so many attempts ([`licash_wallet::CLOSE_ATTEMPTS`]).
+        // Unavailable now if an opening on it would be (503).
         run::admits(&self.store())?;
         let tip = self.source.tip().await.map_err(Refused::unavailable)?;
         let height = self.opening_height(tip.height)?;

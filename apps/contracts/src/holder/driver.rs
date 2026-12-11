@@ -356,13 +356,9 @@ impl std::fmt::Display for Requote {
 pub(super) struct Later;
 
 /// How many times an opening turned away busy at its start ([`Later`]) is
-/// made anew: each asks the hub for another deposit for her reserve, of
-/// which a coin has only [`licash_wallet::CLOSE_ATTEMPTS`] at a hub, and
-/// most of those are left for her later openings and a restored wallet.
-/// The hub refuses its quote while it admits no opening, so one turned
+/// made anew. The hub refuses its quote while it admits no opening, so one turned
 /// away at its start lost a race for the last place, or the hub is amiss.
 pub(super) const OPENS_AGAIN: u8 = 2;
-const _: () = assert!(OPENS_AGAIN < licash_wallet::CLOSE_ATTEMPTS / 2);
 
 /// Whether the transport's error `e` is of a request whose body was cut
 /// short, its connection closed while it was being written: the hub took

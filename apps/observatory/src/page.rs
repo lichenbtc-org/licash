@@ -1336,10 +1336,6 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
         }
         None => terms.push(("Lightning", "Not offered".into())),
     }
-    if let Some(d) = &t.deposits {
-        terms.push(("Reserve deposits onchain", format::terms(&d.fee)));
-        terms.push(("Reserve deposited", span(d.min, d.max)));
-    }
     match &t.protection {
         Some(p) if p.mock => terms.push(("Protection", "Test only: protects nothing".into())),
         Some(p) => {

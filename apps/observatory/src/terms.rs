@@ -3,7 +3,7 @@
 //! this version cannot read is shown as unknown rather than failing the
 //! rest, or the service's health.
 
-use licash_api::{swaps, Deposits, Fee, Fees, Lightning};
+use licash_api::{swaps, Fee, Fees, Lightning};
 use licash_wallet::Msat;
 
 use crate::format::{json_sat, json_sat_pairs};
@@ -17,7 +17,6 @@ pub struct HubTerms {
     pub address: Option<Value>,
     pub fees: Option<Fees>,
     pub lightning: Option<Lightning>,
-    pub deposits: Option<Deposits>,
     pub protection: Option<Protection>,
     /// The height its chain is scanned to.
     pub height: Option<u32>,
@@ -146,7 +145,6 @@ pub fn hub(json: &str) -> Option<HubTerms> {
         address: info.get("address").cloned(),
         fees: part(&info, "fees"),
         lightning: part(&info, "lightning"),
-        deposits: part(&info, "deposits"),
         protection: info
             .get("contracts")
             .filter(|c| c.is_object())

@@ -133,13 +133,10 @@ pub fn history<T: Transport>(
     // An invoice is a payment once paid: its hub locked notes to it.
     let paid = invoices.iter().filter(|i| i.lock.is_some());
     history.extend(paid.map(invoice_activity));
-    // A move its hub never answered moved nothing; one for a
-    // contract's reserve, paid only once it closes, is part of the
-    // contract until paid.
+    // A move its hub never answered moved nothing.
     let answered = deposits
         .iter()
-        .filter(|d| d.terms.is_some() || d.state == DepositState::Open)
-        .filter(|d| !(d.close && d.funding.is_none() && d.state == DepositState::Open));
+        .filter(|d| d.terms.is_some() || d.state == DepositState::Open);
     history.extend(answered.map(|d| {
         let mut activity = moved_activity(d);
         // Its refund made, not yet found in a block.
@@ -498,12 +495,6 @@ fn moved_details<T: Transport>(
     deposit: licash_wallet::Deposit,
 ) -> Result<Details, LicashError> {
     let next = wallet.silent_next()?;
-    let hubs = wallet.hubs()?.into_iter();
-    let mut hubs = hubs.filter(|(url, _)| *url == deposit.hub);
-    let depth = match deposit.provider {
-        Some(_) => None,
-        None => hubs.next().and_then(|(_, i)| i.deposits.map(|d| d.depth)),
-    };
     let terms = deposit.terms.as_ref();
     // Checked against the network when the hub answered.
     let script = terms
@@ -566,7 +557,7 @@ fn moved_details<T: Transport>(
         hash: deposit.hash,
         provider: deposit.provider,
         payment,
-        depth,
+        depth: None,
         refund: refund.map(|txid| txid.to_string()),
         came_back,
         refund_blocks,

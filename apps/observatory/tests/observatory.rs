@@ -49,10 +49,6 @@ fn hub_info() -> Value {
             "receive": {"base_msat": 1000, "ppm": 100}, "pay_slack": 40,
             "max_pay_msat": 1000000000, "min_receive_msat": 100000, "max_receive_msat": 500000000
         },
-        "deposits": {
-            "fee": {"base_msat": 300000, "ppm": 0}, "min": 10000, "max": 1000000,
-            "depth": 1, "window": 144, "timeout": 1008
-        },
         "nostr": HUB_KEY
     })
 }
@@ -441,7 +437,6 @@ async fn the_pages_show_what_was_seen() {
     let (status, page) = get_page(router.clone(), &format!("/signet/service?id={HUB_KEY}")).await;
     assert_eq!(status, 200);
     assert!(page.contains("What it offers, for 10,000 sat"));
-    assert!(page.contains("Reserve deposits onchain"));
     assert!(page.contains("the hub refused"));
     assert!(page.contains("<svg"));
     let (status, page) = get_page(

@@ -29,8 +29,8 @@ use crate::{
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
     Activity, Balance, BearerItem, BearerQuote, ChainError, ChainSource, Code, ContractTerms,
     Details, FoundHub, Holding, Hub, HubWays, HubsFound, InvoiceQuote, Kind, LicashError,
-    LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan,
-    Scanned, State, TorClient,
+    LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Rate, Scan, Scanned,
+    State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -1694,23 +1694,18 @@ impl Wallet {
     pub fn move_coin_fee(&self, coin: String, hub: Option<String>) -> Result<u64, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
         let opening = self.opening_coins()?;
-        let (providers, hub, _) = self.move_ways(hub.as_deref(), rate)?;
+        let (providers, _) = self.move_ways(hub.as_deref(), rate)?;
         let coin = sending::free_coin(&self.wallet, &opening, &coin)?;
         let providers = self.ranked_deposits(providers, coin.value)?;
-        let notes = match (providers.first(), hub) {
-            (Some((at, provider)), _) => self.operation(self.wallet.silent_deposit_quote(
-                &provider.url,
-                at,
-                coin.outpoint,
-                rate,
-            ))?,
-            (None, Some((hub, _))) => self.operation(self.wallet.silent_deposit_quote_at(
-                &hub,
-                coin.outpoint,
-                rate,
-            ))?,
-            (None, None) => unreachable!("a provider or a hub, else returned above"),
-        };
+        let (at, provider) = providers
+            .first()
+            .expect("a provider, else move_ways returned an error");
+        let notes = self.operation(self.wallet.silent_deposit_quote(
+            &provider.url,
+            at,
+            coin.outpoint,
+            rate,
+        ))?;
         Ok(coin.value.saturating_sub(notes))
     }
 
@@ -1931,47 +1926,31 @@ impl Wallet {
     }
 
     /// Where a move may go at `rate`, at the hub `at` alone if given:
-    /// through the providers announced, as the market ranks them; else,
-    /// none announced, at a hub trusted, as hubs of earlier releases
-    /// still take them (later ones refuse, naming providers). And the
+    /// through the providers announced, as the market ranks them. And the
     /// least a coin deposited by the first of them holds.
     #[allow(clippy::type_complexity)]
     fn move_ways(
         &self,
         at: Option<&str>,
         rate: FeeRate,
-    ) -> Result<
-        (
-            Vec<(String, licash_nostr::wallet::DepositProvider)>,
-            Option<(String, licash_api::Deposits)>,
-            u64,
-        ),
-        LicashError,
-    > {
+    ) -> Result<(Vec<(String, licash_nostr::wallet::DepositProvider)>, u64), LicashError> {
         let mut providers = self.deposit_offers()?;
-        let mut hubs = self.wallet.hubs()?;
         if let Some(at) = at {
             providers.retain(|(hub, _)| hub == at);
-            hubs.retain(|(url, _)| url == at);
         }
-        let hub = hubs.into_iter().find_map(|(u, i)| Some((u, i.deposits?)));
-        let least = match (providers.first(), &hub) {
-            (Some((_, p)), _) => licash_wallet::least_deposited_through(&p.offer.terms, rate),
-            (None, Some((_, offer))) => licash_wallet::least_deposited(offer, rate),
-            (None, None) => {
-                return Err(LicashError::invalid(match at {
-                    Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
-                    None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
-                }))
-            }
+        let Some((_, first)) = providers.first() else {
+            return Err(LicashError::invalid(match at {
+                Some(_) => "that hub takes no coins on Bitcoin, nor a swap provider at it",
+                None => "no hub trusted takes coins on Bitcoin, nor a swap provider at one",
+            }));
         };
-        Ok((providers, hub, least))
+        let least = licash_wallet::least_deposited_through(&first.offer.terms, rate);
+        Ok((providers, least))
     }
 
     /// Move the coin `choose` picks, given the least a deposit takes, whole
     /// and alone to notes, through the provider the market ranks first that
-    /// takes it, else a hub trusted: the move, under way. At the hub `at`
-    /// alone if given: its providers, else itself.
+    /// takes it: the move, under way. At the hub `at` alone if given.
     fn move_chosen(
         &self,
         chain: Arc<dyn ChainSource>,
@@ -1979,7 +1958,7 @@ impl Wallet {
         choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
     ) -> Result<Activity, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-        let (providers, hub, least) = self.move_ways(at, rate)?;
+        let (providers, least) = self.move_ways(at, rate)?;
         let coin = choose(least)?;
         // Each hub's providers in the order the market ranks them for it.
         let providers = self.ranked_deposits(providers, coin.value)?;
@@ -1999,14 +1978,11 @@ impl Wallet {
                 }
             }
         }
-        let (deposit, tx) = match (moved, hub) {
-            (Some(Ok(paying)), _) => paying,
-            // Why the last provider would not, not why a hub would not.
-            (Some(Err(e)), _) => return Err(e.into()),
-            (None, Some((hub, _))) => {
-                self.operation(self.wallet.deposit_silent(&hub, coin.outpoint, rate))?
-            }
-            (None, None) => unreachable!("a provider or a hub, else returned above"),
+        let (deposit, tx) = match moved {
+            Some(Ok(paying)) => paying,
+            // Why the last provider would not.
+            Some(Err(e)) => return Err(e.into()),
+            None => unreachable!("a provider, else move_ways returned an error"),
         };
         if let Err(e) = chain.broadcast(bitcoin::consensus::serialize(&tx)) {
             // Relay may have succeeded before the response failed. Keep
@@ -2189,15 +2165,12 @@ fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile)
         url: url.to_owned(),
         fee_base_msat: info.fees.spend.base.msat(),
         fee_output_msat: info.fees.output_msat.msat(),
-        deposits: info.deposits.as_ref().map(|d| Range {
-            min: d.min,
-            max: d.max,
-        }),
+        deposits: None,
         silent: info.tweaks.is_some(),
         mailbox: !info.mailbox_relays(network).is_empty(),
         lock_fee: flat(info.fees.lock),
         refund_fee: flat(info.fees.refund),
-        deposit_fee: info.deposits.as_ref().map(|d| rate(d.fee)),
+        deposit_fee: None,
         contracts: info.contracts.map(contract_terms),
     }
 }
@@ -2216,13 +2189,6 @@ fn contract_terms(c: licash_api::Contracts) -> ContractTerms {
         funds: c.funds.map(u64::from),
         full: c.full,
         exit_blocks: c.windows.map(|w| w.exit_blocks()),
-    }
-}
-
-fn rate(fee: licash_api::Fee) -> Rate {
-    Rate {
-        base_msat: fee.base.msat(),
-        ppm: fee.ppm,
     }
 }
 
@@ -2416,7 +2382,6 @@ mod tests {
             lock: None,
             state: DepositState::Open,
             created_at: 0,
-            close: false,
             provider: None,
         };
         // Its payment unseen: nothing moves yet.

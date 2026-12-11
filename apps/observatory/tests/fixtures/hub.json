@@ -31,13 +31,6 @@
   "min_depth": 3,
   "max_headers": 4032
  },
-  "min": 10000,
-  "max": 33554431,
-  "depth": 3,
-  "window": 72,
-  "timeout": 156,
-  "close_root": "779967a255ddbd8781a762eabebd600cee0a0cf2932b6d7f973b128314107b11"
- },
  "nostr": "81fd698d32f11375a2588c25175b78a2eed71b96a580b208042900725ad99182",
  "tweaks": 3610000,
  "relays": [
