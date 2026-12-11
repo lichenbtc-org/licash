@@ -5,8 +5,9 @@ use licash::{
     crypto::{self, Point},
     note::{Derivation, HoldRoot, IssuerKeys, MESSAGE_BYTES},
     spend::{
-        body_input, ChainProfile, LockTerms, Output, Proposal, SpendWitness, TimedLock, TimedTerms,
-        TxTerms, MAX_INPUTS, MAX_OUTPUTS, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+        body_input, ChainProfile, LockTerms, Output, PointTerms, Proposal, SpendWitness, TimedLock,
+        TimedTerms, TxTerms, MAX_INPUTS, MAX_OUTPUTS, POINT_TERMS_BYTES, TIMED_TERMS_BYTES,
+        TX_TERMS_BYTES,
     },
     value::{self, Opening},
     Msat,
@@ -1047,7 +1048,7 @@ fn a_transaction_lock_is_byte_two_with_its_77_byte_terms_and_is_not_a_hash_lock(
         );
     }
     let mut unknown = bytes.clone();
-    unknown[presence_offset()] = 3;
+    unknown[presence_offset()] = 4;
     assert!(Proposal::from_commitment_bytes(&unknown).is_err());
     let mut trailing = bytes.clone();
     trailing.push(0);
@@ -1065,4 +1066,209 @@ fn a_transaction_lock_is_byte_two_with_its_77_byte_terms_and_is_not_a_hash_lock(
     bad[presence_offset() + 1 + 33..presence_offset() + 1 + 37]
         .copy_from_slice(&1_000u32.to_be_bytes());
     assert!(Proposal::from_commitment_bytes(&bad).is_err());
+}
+
+fn scalar_point(secret: &[u8; 32]) -> crypto::Point {
+    let t = crypto::ScalarBytes(*secret).to_nonzero().unwrap();
+    crypto::Point::from_projective(&crypto::generator_mul(&t))
+}
+
+fn point_terms(secret: &[u8; 32]) -> PointTerms {
+    PointTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        1_000,
+        3,
+        scalar_point(secret),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_hash_locks_terms_and_body_bytes_are_those_of_before_point_locks() {
+    let hash = terms(None);
+    let mut expected = vec![1];
+    expected.extend([31; 32]);
+    expected.extend(1_000u32.to_be_bytes());
+    expected.extend(3u32.to_be_bytes());
+    expected.extend([41; 32]);
+    assert_eq!(hash.to_bytes().as_slice(), expected);
+    assert_eq!(TIMED_TERMS_BYTES, 73);
+    assert_eq!(
+        hash.root(),
+        crypto::tagged_hash("licash/timed-lock-terms/v1", &[&expected])
+    );
+    let f = fixture(true);
+    let body = f.proposal.commitment_bytes();
+    assert_eq!(body[presence_offset()], 1);
+    assert_eq!(
+        &body[presence_offset() + 1..presence_offset() + 1 + TIMED_TERMS_BYTES],
+        expected.as_slice()
+    );
+}
+
+#[test]
+fn point_terms_round_trip_and_refuse_what_names_no_point_or_horizon() {
+    let secret = [83; 32];
+    let terms = point_terms(&secret);
+    let bytes = terms.to_bytes();
+    assert_eq!(bytes.len(), POINT_TERMS_BYTES);
+    assert_eq!(POINT_TERMS_BYTES, 74);
+    assert_eq!(bytes[0], 1);
+    assert_eq!(&bytes[1..33], &[31; 32]);
+    assert_eq!(&bytes[33..37], &1_000u32.to_be_bytes());
+    assert_eq!(&bytes[37..41], &3u32.to_be_bytes());
+    assert_eq!(&bytes[41..], &scalar_point(&secret).0);
+    assert_eq!(PointTerms::from_bytes(&bytes).unwrap(), terms);
+    assert_eq!(
+        terms.root(),
+        crypto::tagged_hash("licash/point-lock-terms/v1", &[&bytes])
+    );
+    assert_ne!(terms.root(), self::terms(None).root());
+    assert_eq!(LockTerms::from(terms.clone()).root(), terms.root());
+    assert_eq!(LockTerms::from(terms.clone()).to_bytes(), bytes.to_vec());
+    assert_eq!(
+        (
+            terms.profile(),
+            terms.checkpoint(),
+            terms.expiry(),
+            terms.depth()
+        ),
+        (ChainProfile::Core30DefaultRegtest, &[31; 32], 1_000, 3)
+    );
+    assert_eq!(terms.point(), &scalar_point(&secret));
+    for n in 0..bytes.len() {
+        assert!(PointTerms::from_bytes(&bytes[..n]).is_err(), "prefix {n}");
+    }
+    let mut long = bytes.to_vec();
+    long.push(0);
+    assert!(PointTerms::from_bytes(&long).is_err());
+    let mut profile = bytes;
+    profile[0] = 2;
+    assert!(PointTerms::from_bytes(&profile).is_err());
+
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let make = |expiry, depth, at| PointTerms::new(regtest, [31; 32], expiry, depth, at);
+    let on = scalar_point(&secret);
+    assert!(make(1_000, 3, on).is_ok());
+    assert!(make(0, 3, on).is_err(), "expiry 0");
+    assert!(make(1_000, 0, on).is_err(), "depth 0");
+    assert!(make(u32::MAX, 1, on).is_err(), "expiry and depth overflow");
+    assert!(make(1_000, 3, crypto::Point([0; 33])).is_err(), "identity");
+    let mut uncompressed = on;
+    uncompressed.0[0] = 5;
+    assert!(make(1_000, 3, uncompressed).is_err(), "not compressed");
+    let mut off_curve = on;
+    off_curve.0[1..].fill(0xff);
+    assert!(make(1_000, 3, off_curve).is_err(), "off the curve");
+    let mut bad = terms.to_bytes();
+    bad[41..].fill(0);
+    assert!(PointTerms::from_bytes(&bad).is_err(), "identity bytes");
+}
+
+#[test]
+fn a_point_lock_is_byte_three_with_its_74_byte_terms() {
+    let f = fixture(true);
+    let keyset = f.keys.keyset();
+    let build = |terms: LockTerms| {
+        let lock = TimedLock::new(
+            terms,
+            f.refund.iter().map(|d| out(&f.keys, d)).collect(),
+            Msat::from_msat(100),
+        )
+        .unwrap();
+        Proposal::new(
+            keyset,
+            f.inputs.iter().map(|d| d.message().clone()).collect(),
+            point(19),
+            f.pay.iter().map(|d| out(&f.keys, d)).collect(),
+            Msat::from_msat(100),
+            Some(lock),
+        )
+        .unwrap()
+    };
+    let hash = build(terms(None).into());
+    let locked = build(point_terms(&[83; 32]).into());
+    let bytes = locked.commitment_bytes();
+    assert_eq!(bytes[presence_offset()], 3);
+    assert_eq!(
+        &bytes[presence_offset() + 1..presence_offset() + 1 + POINT_TERMS_BYTES],
+        point_terms(&[83; 32]).to_bytes().as_slice()
+    );
+    assert_eq!(
+        bytes.len(),
+        hash.commitment_bytes().len() + POINT_TERMS_BYTES - TIMED_TERMS_BYTES
+    );
+    assert_ne!(locked.id(), hash.id());
+    assert_ne!(
+        locked.id(),
+        build(point_terms(&[84; 32]).into()).id(),
+        "another point is another spend"
+    );
+
+    let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
+    assert_eq!(decoded, locked);
+    assert_eq!(decoded.commitment_bytes(), bytes);
+    let terms = decoded.lock().unwrap().terms();
+    assert_eq!(terms.point(), Some(&point_terms(&[83; 32])));
+    assert!(terms.hash().is_none() && terms.tx().is_none());
+    assert!(terms.hash_only().is_err());
+    assert_eq!(decoded.branches().len(), 2);
+    assert!(hash.lock().unwrap().terms().point().is_none());
+
+    for n in 0..bytes.len() {
+        assert!(
+            Proposal::from_commitment_bytes(&bytes[..n]).is_err(),
+            "prefix {n}"
+        );
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(Proposal::from_commitment_bytes(&trailing).is_err());
+    let mut crossed = hash.commitment_bytes();
+    crossed[presence_offset()] = 3;
+    assert!(Proposal::from_commitment_bytes(&crossed).is_err());
+    for kind in [1, 2] {
+        let mut crossed = bytes.clone();
+        crossed[presence_offset()] = kind;
+        assert!(Proposal::from_commitment_bytes(&crossed).is_err(), "{kind}");
+    }
+    let mut invalid = bytes;
+    invalid[presence_offset() + 1 + 41..presence_offset() + 1 + 41 + 33].fill(0);
+    assert!(Proposal::from_commitment_bytes(&invalid).is_err());
+}
+
+#[test]
+fn a_secret_pays_the_terms_of_its_own_kind_and_no_other() {
+    let secret = [83; 32];
+    let hash = TimedTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        1_000,
+        3,
+        licash::spend::lock_hash(&secret),
+    )
+    .unwrap();
+    let on = point_terms(&secret);
+    let (hash, on) = (LockTerms::from(hash), LockTerms::from(on));
+    assert!(hash.pays(&secret) && on.pays(&secret));
+    // The hash is no scalar of the point, nor the scalar a preimage of the hash.
+    let image = licash::spend::lock_hash(&secret);
+    assert!(!hash.pays(&image) && !on.pays(&image));
+    assert!(!on.pays(&[84; 32]) && !hash.pays(&[84; 32]));
+    // A hash lock of the point's own bytes is not paid by its scalar.
+    let of_point = TimedTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        1_000,
+        3,
+        licash::spend::lock_hash(&scalar_point(&secret).x_only()),
+    )
+    .unwrap();
+    assert!(!LockTerms::from(of_point).pays(&secret));
+    // A point lock refuses the scalars no point has: zero and the order.
+    assert!(!on.pays(&[0; 32]));
+    assert!(!on.pays(&[0xff; 32]));
+    let tx = LockTerms::from(tx_terms());
+    assert!(!tx.pays(&secret) && !tx.pays(&[0; 32]));
 }

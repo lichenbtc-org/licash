@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use crate::{
     address,
     claim::Branch,
-    crypto::{tagged_hash, Point},
+    crypto::{self, tagged_hash, Point, ScalarBytes},
     note::{non_identity, Keyset, Message, MESSAGE_BYTES},
     value::{
         self, BalanceProof, Opening, RangeProof, Shown, RANGE_BITS, RANGE_PROOF_BYTES, SHOWN_BYTES,
@@ -50,8 +50,11 @@ pub const LEGACY_MAX_OUTPUTS: usize = value::LEGACY_MAX_OUTPUTS;
 pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
 /// A transaction lock's terms' bytes: [`TxTerms::to_bytes`].
 pub const TX_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 4 + 32;
+/// A point lock's terms' bytes: [`PointTerms::to_bytes`].
+pub const POINT_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 33;
 
 const _: () = assert!(TX_TERMS_BYTES >= TIMED_TERMS_BYTES);
+const _: () = assert!(TX_TERMS_BYTES >= POINT_TERMS_BYTES);
 
 /// A proposal's commitment bytes before its inputs' count: its tag, keyset
 /// and ephemeral key.
@@ -207,15 +210,68 @@ impl std::str::FromStr for ChainProfile {
     }
 }
 
+/// What a timed lock's terms say of its activation, whatever its secret is
+/// checked against: the chain and checkpoint its activation is read on, the
+/// height it must be before, and the depth it must be buried at.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Horizon {
+    profile: ChainProfile,
+    checkpoint: [u8; 32],
+    expiry: u32,
+    depth: u32,
+}
+
+impl Horizon {
+    fn new(
+        profile: ChainProfile,
+        checkpoint: [u8; 32],
+        expiry: u32,
+        depth: u32,
+    ) -> Result<Self, Error> {
+        if expiry == 0 || depth == 0 || expiry.checked_add(depth).is_none() {
+            return Err(bad("invalid timed activation horizon"));
+        }
+        Ok(Self {
+            profile,
+            checkpoint,
+            expiry,
+            depth,
+        })
+    }
+
+    pub(crate) fn profile(&self) -> ChainProfile {
+        self.profile
+    }
+    pub(crate) fn checkpoint(&self) -> &[u8; 32] {
+        &self.checkpoint
+    }
+    pub(crate) fn expiry(&self) -> u32 {
+        self.expiry
+    }
+    pub(crate) fn depth(&self) -> u32 {
+        self.depth
+    }
+
+    fn write(&self, bytes: &mut [u8]) {
+        bytes[0] = self.profile.tag();
+        bytes[1..33].copy_from_slice(&self.checkpoint);
+        bytes[33..37].copy_from_slice(&self.expiry.to_be_bytes());
+        bytes[37..41].copy_from_slice(&self.depth.to_be_bytes());
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let profile = ChainProfile::from_tag(reader.array::<1>()?[0])
+            .ok_or_else(|| bad("unknown activation chain profile"))?;
+        Self::new(profile, reader.array()?, reader.u32()?, reader.u32()?)
+    }
+}
+
 /// Source-bound public activation terms. A digest alone authenticates no
 /// checkpoint history. Admission must match its profile and lower scan height
 /// and check expiry against that anchor, before checking the actual ancestry.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TimedTerms {
-    profile: ChainProfile,
-    checkpoint: [u8; 32],
-    expiry: u32,
-    depth: u32,
+    horizon: Horizon,
     hash: [u8; 32],
 }
 
@@ -233,40 +289,39 @@ impl TimedTerms {
         depth: u32,
         hash: [u8; 32],
     ) -> Result<Self, Error> {
-        if expiry == 0 || depth == 0 || expiry.checked_add(depth).is_none() {
-            return Err(bad("invalid timed activation horizon"));
-        }
         Ok(Self {
-            profile,
-            checkpoint,
-            expiry,
-            depth,
+            horizon: Horizon::new(profile, checkpoint, expiry, depth)?,
             hash,
         })
     }
 
     pub fn profile(&self) -> ChainProfile {
-        self.profile
+        self.horizon.profile
     }
     pub fn checkpoint(&self) -> &[u8; 32] {
-        &self.checkpoint
+        &self.horizon.checkpoint
     }
     pub fn expiry(&self) -> u32 {
-        self.expiry
+        self.horizon.expiry
     }
     pub fn depth(&self) -> u32 {
-        self.depth
+        self.horizon.depth
     }
     pub fn hash(&self) -> &[u8; 32] {
         &self.hash
     }
+    pub(crate) fn horizon(&self) -> &Horizon {
+        &self.horizon
+    }
+
+    /// Whether `secret` is the preimage of the hash: its SHA256.
+    pub fn pays(&self, secret: &[u8; 32]) -> bool {
+        lock_hash(secret) == self.hash
+    }
 
     pub fn to_bytes(&self) -> [u8; TIMED_TERMS_BYTES] {
         let mut bytes = [0; TIMED_TERMS_BYTES];
-        bytes[0] = self.profile.tag();
-        bytes[1..33].copy_from_slice(&self.checkpoint);
-        bytes[33..37].copy_from_slice(&self.expiry.to_be_bytes());
-        bytes[37..41].copy_from_slice(&self.depth.to_be_bytes());
+        self.horizon.write(&mut bytes);
         bytes[41..].copy_from_slice(&self.hash);
         bytes
     }
@@ -284,15 +339,99 @@ impl TimedTerms {
     }
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
-        let profile = ChainProfile::from_tag(reader.array::<1>()?[0])
-            .ok_or_else(|| bad("unknown activation chain profile"))?;
-        Self::new(
-            profile,
-            reader.array()?,
-            reader.u32()?,
-            reader.u32()?,
-            reader.array()?,
-        )
+        let horizon = Horizon::decode(reader)?;
+        Ok(Self {
+            horizon,
+            hash: reader.array()?,
+        })
+    }
+}
+
+/// The terms of a point lock: a timed lock as [`TimedTerms`] names, paid by
+/// a scalar `t` with `t·G = T`, the point `T` the terms name, in place of a
+/// preimage. The activation still reveals 32 bytes, which are `t`. Graphs from
+/// [`crate::recovery::POINT_LOCKS_FROM`] read them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PointTerms {
+    horizon: Horizon,
+    point: Point,
+}
+
+impl std::fmt::Debug for PointTerms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PointTerms(..)")
+    }
+}
+
+impl PointTerms {
+    /// Terms of the point `point`, a valid compressed point and not the
+    /// identity, which no nonzero scalar reaches.
+    pub fn new(
+        profile: ChainProfile,
+        checkpoint: [u8; 32],
+        expiry: u32,
+        depth: u32,
+        point: Point,
+    ) -> Result<Self, Error> {
+        non_identity(&point)?;
+        Ok(Self {
+            horizon: Horizon::new(profile, checkpoint, expiry, depth)?,
+            point,
+        })
+    }
+
+    pub fn profile(&self) -> ChainProfile {
+        self.horizon.profile
+    }
+    pub fn checkpoint(&self) -> &[u8; 32] {
+        &self.horizon.checkpoint
+    }
+    pub fn expiry(&self) -> u32 {
+        self.horizon.expiry
+    }
+    pub fn depth(&self) -> u32 {
+        self.horizon.depth
+    }
+    /// The point `T` its scalar must reach.
+    pub fn point(&self) -> &Point {
+        &self.point
+    }
+    pub(crate) fn horizon(&self) -> &Horizon {
+        &self.horizon
+    }
+
+    /// Whether `secret` is a nonzero scalar `t` with `t·G` the point.
+    pub fn pays(&self, secret: &[u8; 32]) -> bool {
+        ScalarBytes(*secret)
+            .to_nonzero()
+            .is_ok_and(|t| Point::from_projective(&crypto::generator_mul(&t)) == self.point)
+    }
+
+    /// `profile ‖ checkpoint ‖ expiry ‖ depth ‖ T`, big-endian, `T` compressed.
+    pub fn to_bytes(&self) -> [u8; POINT_TERMS_BYTES] {
+        let mut bytes = [0; POINT_TERMS_BYTES];
+        self.horizon.write(&mut bytes);
+        bytes[41..].copy_from_slice(&self.point.0);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != POINT_TERMS_BYTES {
+            return Err(bad("point lock terms length"));
+        }
+        Self::decode(&mut Reader(bytes))
+    }
+
+    /// The fixed public metadata root, under a tag of its own.
+    pub fn root(&self) -> [u8; 32] {
+        tagged_hash("licash/point-lock-terms/v1", &[&self.to_bytes()])
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let horizon = Horizon::decode(reader)?;
+        let point = Point(reader.array()?);
+        non_identity(&point)?;
+        Ok(Self { horizon, point })
     }
 }
 
@@ -400,12 +539,13 @@ impl TxTerms {
     }
 }
 
-/// What a lock's Pay waits for: a preimage ([`TimedTerms`]) or a Bitcoin
-/// transaction ([`TxTerms`]).
+/// What a lock's Pay waits for: a preimage ([`TimedTerms`]), a scalar of a
+/// point ([`PointTerms`]) or a Bitcoin transaction ([`TxTerms`]).
 #[derive(Clone, PartialEq, Eq)]
 pub enum LockTerms {
     Hash(TimedTerms),
     Tx(TxTerms),
+    Point(PointTerms),
 }
 
 impl std::fmt::Debug for LockTerms {
@@ -420,6 +560,12 @@ impl From<TimedTerms> for LockTerms {
     }
 }
 
+impl From<PointTerms> for LockTerms {
+    fn from(terms: PointTerms) -> Self {
+        Self::Point(terms)
+    }
+}
+
 impl From<TxTerms> for LockTerms {
     fn from(terms: TxTerms) -> Self {
         Self::Tx(terms)
@@ -427,27 +573,46 @@ impl From<TxTerms> for LockTerms {
 }
 
 impl LockTerms {
-    /// The terms of a hash lock, or none of a transaction lock.
+    /// The terms of a hash lock, or none of another kind.
     pub fn hash(&self) -> Option<&TimedTerms> {
         match self {
             Self::Hash(terms) => Some(terms),
-            Self::Tx(_) => None,
+            Self::Tx(_) | Self::Point(_) => None,
         }
     }
 
-    /// The terms of a transaction lock, or none of a hash lock.
+    /// The terms of a transaction lock, or none of another kind.
     pub fn tx(&self) -> Option<&TxTerms> {
         match self {
-            Self::Hash(_) => None,
             Self::Tx(terms) => Some(terms),
+            Self::Hash(_) | Self::Point(_) => None,
         }
     }
 
-    /// The terms of a hash lock, or the refusal of a transaction lock by
+    /// The terms of a point lock, or none of another kind.
+    pub fn point(&self) -> Option<&PointTerms> {
+        match self {
+            Self::Point(terms) => Some(terms),
+            Self::Hash(_) | Self::Tx(_) => None,
+        }
+    }
+
+    /// The terms of a hash lock, or the refusal of another kind by
     /// whatever reads only the hash kind.
     pub fn hash_only(&self) -> Result<&TimedTerms, Error> {
         self.hash()
-            .ok_or_else(|| bad("a transaction lock is not a hash lock"))
+            .ok_or_else(|| bad("the lock is not a hash lock"))
+    }
+
+    /// Whether `secret` pays these terms: the preimage of a hash lock, the
+    /// scalar of a point lock. No secret pays a transaction lock, and one
+    /// kind's secret never pays another's.
+    pub fn pays(&self, secret: &[u8; 32]) -> bool {
+        match self {
+            Self::Hash(terms) => terms.pays(secret),
+            Self::Point(terms) => terms.pays(secret),
+            Self::Tx(_) => false,
+        }
     }
 
     /// The root its certificate signs ([`crate::source::Certificate`]).
@@ -455,14 +620,17 @@ impl LockTerms {
         match self {
             Self::Hash(terms) => terms.root(),
             Self::Tx(terms) => terms.root(),
+            Self::Point(terms) => terms.root(),
         }
     }
 
-    /// Its terms' bytes: [`TIMED_TERMS_BYTES`] or [`TX_TERMS_BYTES`].
+    /// Its terms' bytes: [`TIMED_TERMS_BYTES`], [`TX_TERMS_BYTES`] or
+    /// [`POINT_TERMS_BYTES`].
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             Self::Hash(terms) => terms.to_bytes().to_vec(),
             Self::Tx(terms) => terms.to_bytes().to_vec(),
+            Self::Point(terms) => terms.to_bytes().to_vec(),
         }
     }
 }
@@ -716,6 +884,7 @@ impl Proposal {
                 bytes.push(match lock.terms {
                     LockTerms::Hash(_) => 1,
                     LockTerms::Tx(_) => 2,
+                    LockTerms::Point(_) => 3,
                 });
                 bytes.extend(lock.terms.to_bytes());
                 encode_outputs(&lock.refund, &mut bytes);
@@ -748,17 +917,26 @@ impl Proposal {
         let fee = Msat::from_msat(reader.u64()?);
         let lock = match reader.array::<1>()?[0] {
             0 => None,
-            kind @ (1 | 2) => {
-                let terms = if kind == 1 {
-                    if reader.0.len() < TIMED_TERMS_BYTES {
-                        return Err(bad("truncated timed terms"));
+            kind @ (1..=3) => {
+                let terms = match kind {
+                    1 => {
+                        if reader.0.len() < TIMED_TERMS_BYTES {
+                            return Err(bad("truncated timed terms"));
+                        }
+                        LockTerms::Hash(TimedTerms::decode(&mut reader)?)
                     }
-                    LockTerms::Hash(TimedTerms::decode(&mut reader)?)
-                } else {
-                    if reader.0.len() < TX_TERMS_BYTES {
-                        return Err(bad("truncated transaction lock terms"));
+                    2 => {
+                        if reader.0.len() < TX_TERMS_BYTES {
+                            return Err(bad("truncated transaction lock terms"));
+                        }
+                        LockTerms::Tx(TxTerms::decode(&mut reader)?)
                     }
-                    LockTerms::Tx(TxTerms::decode(&mut reader)?)
+                    _ => {
+                        if reader.0.len() < POINT_TERMS_BYTES {
+                            return Err(bad("truncated point lock terms"));
+                        }
+                        LockTerms::Point(PointTerms::decode(&mut reader)?)
+                    }
                 };
                 let refund = decode_outputs(&mut reader)?;
                 Some(TimedLock::new(

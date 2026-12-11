@@ -13,7 +13,8 @@ use crate::{
     crypto::{self, Signature},
     note::{IssuerKeys, Keyset, Message, MESSAGE_BYTES},
     spend::{
-        LockTerms, Proposal, ProposalId, TimedTerms, TxTerms, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+        LockTerms, PointTerms, Proposal, ProposalId, TimedTerms, TxTerms, POINT_TERMS_BYTES,
+        TIMED_TERMS_BYTES, TX_TERMS_BYTES,
     },
     Error,
 };
@@ -22,6 +23,8 @@ use crate::{
 const TAG: &[u8] = b"LICASH-SRC\x03";
 /// The wire tag of a certificate of a transaction lock.
 const TX_TAG: &[u8] = b"LICASH-SRC\x04";
+/// The wire tag of a certificate of a point lock.
+const POINT_TAG: &[u8] = b"LICASH-SRC\x05";
 const HEAD_BYTES: usize = TAG.len() + 32 + 32 + 4;
 
 fn bad(reason: &str) -> Error {
@@ -85,7 +88,7 @@ impl Metadata {
     pub fn inputs(&self) -> &[Message] {
         &self.inputs
     }
-    /// Its lock's terms: a hash lock's or a transaction lock's.
+    /// Its lock's terms: a hash lock's, a point lock's or a transaction lock's.
     pub fn terms(&self) -> &LockTerms {
         &self.terms
     }
@@ -111,6 +114,7 @@ impl Metadata {
         let domain = match self.terms {
             LockTerms::Hash(_) => "licash/timed-lock-admission/v1",
             LockTerms::Tx(_) => "licash/tx-lock-admission/v1",
+            LockTerms::Point(_) => "licash/point-lock-admission/v1",
         };
         Ok(crypto::tagged_hash(
             domain,
@@ -228,6 +232,7 @@ impl Certificate {
         let mut bytes = match self.metadata.terms {
             LockTerms::Hash(_) => TAG,
             LockTerms::Tx(_) => TX_TAG,
+            LockTerms::Point(_) => POINT_TAG,
         }
         .to_vec();
         bytes.extend(self.metadata.unsigned_bytes());
@@ -237,15 +242,11 @@ impl Certificate {
 
     /// Bounded exact framing; no input-only certificate fallback.
     pub fn from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Self, Error> {
-        let tx = match bytes.get(..TAG.len()) {
-            Some(tag) if tag == TAG => false,
-            Some(tag) if tag == TX_TAG => true,
+        let (tag, terms_bytes) = match bytes.get(..TAG.len()) {
+            Some(tag) if tag == TAG => (TAG, TIMED_TERMS_BYTES),
+            Some(tag) if tag == TX_TAG => (TX_TAG, TX_TERMS_BYTES),
+            Some(tag) if tag == POINT_TAG => (POINT_TAG, POINT_TERMS_BYTES),
             _ => return Err(bad("source certificate framing")),
-        };
-        let terms_bytes = if tx {
-            TX_TERMS_BYTES
-        } else {
-            TIMED_TERMS_BYTES
         };
         let fixed_bytes = HEAD_BYTES + terms_bytes + 64;
         if bytes.len() < fixed_bytes {
@@ -277,10 +278,10 @@ impl Certificate {
             bytes[at..at + 32].try_into().expect("checked header"),
             ProposalId::from_bytes(bytes[at + 32..count_at].try_into().expect("checked header")),
             inputs,
-            if tx {
-                LockTerms::Tx(TxTerms::from_bytes(terms)?)
-            } else {
-                LockTerms::Hash(TimedTerms::from_bytes(terms)?)
+            match tag {
+                TX_TAG => LockTerms::Tx(TxTerms::from_bytes(terms)?),
+                POINT_TAG => LockTerms::Point(PointTerms::from_bytes(terms)?),
+                _ => LockTerms::Hash(TimedTerms::from_bytes(terms)?),
             },
         )?;
         Self::from_parts(

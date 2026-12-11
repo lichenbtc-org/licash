@@ -8,8 +8,8 @@ use licash::{
     note::{Derivation, HoldRoot, IssuerKeys, Message, MESSAGE_BYTES},
     source::{self, Certificate, Metadata},
     spend::{
-        ChainProfile, LockTerms, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
-        TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+        ChainProfile, LockTerms, Output, PointTerms, Proposal, ProposalId, TimedLock, TimedTerms,
+        TxTerms, POINT_TERMS_BYTES, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
     },
     Msat,
 };
@@ -595,4 +595,89 @@ fn a_transaction_certificate_does_not_authenticate_a_hash_lock_body_nor_the_reve
     let tx_cert = Certificate::attest(&keys, &tx_signed).unwrap();
     assert!(hash_cert.verify_source(keyset, &tx_signed).is_err());
     assert!(tx_cert.verify_source(keyset, &hash_signed).is_err());
+}
+
+fn point_lock_terms() -> PointTerms {
+    PointTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        1_000,
+        3,
+        point(61),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_point_lock_certificate_roundtrips_under_its_own_tag_and_domain() {
+    let keys = IssuerKeys::random();
+    let signed = build_with(
+        &keys,
+        vec![1, 0],
+        point(19),
+        Some(point_lock_terms().into()),
+        vec![10, 11],
+        vec![12, 13],
+    );
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    cert.verify(keyset).unwrap();
+    cert.verify_source(keyset, &signed).unwrap();
+    cert.authenticate_source(keyset, signed.proposal(), signed.signatures())
+        .unwrap();
+    assert_eq!(cert.metadata().terms().point(), Some(&point_lock_terms()));
+    assert!(cert.metadata().terms().hash().is_none() && cert.metadata().terms().tx().is_none());
+
+    let bytes = cert.to_bytes();
+    let tag = b"LICASH-SRC\x05";
+    assert_eq!(&bytes[..tag.len()], tag);
+    assert_eq!(
+        bytes.len(),
+        tag.len() + 32 + 32 + 4 + 2 * MESSAGE_BYTES + POINT_TERMS_BYTES + 64
+    );
+    assert_eq!(Certificate::from_bytes(keyset, &bytes).unwrap(), cert);
+    for n in 0..bytes.len() {
+        assert!(Certificate::from_bytes(keyset, &bytes[..n]).is_err(), "{n}");
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(Certificate::from_bytes(keyset, &trailing).is_err());
+    for other in [3u8, 4] {
+        let mut crossed = bytes.clone();
+        crossed[tag.len() - 1] = other;
+        assert!(
+            Certificate::from_bytes(keyset, &crossed).is_err(),
+            "{other}"
+        );
+    }
+
+    let ids = sorted_inputs(&signed);
+    let message = crypto::tagged_hash(
+        "licash/point-lock-admission/v1",
+        &[
+            keyset.id(),
+            signed.proposal().id().as_bytes(),
+            &source::input_root(&ids).unwrap(),
+            &point_lock_terms().root(),
+        ],
+    );
+    crypto::schnorr_verify(keyset.issuer(), &message, &cert.signature()).unwrap();
+
+    let hash_signed = build(
+        &keys,
+        vec![1, 0],
+        point(19),
+        true,
+        vec![10, 11],
+        vec![12, 13],
+    );
+    let hash = Certificate::attest(&keys, &hash_signed).unwrap();
+    let as_hash = Metadata::new(
+        *hash.metadata().keyset_id(),
+        hash.metadata().source_id(),
+        hash.metadata().inputs().to_vec(),
+        LockTerms::from(point_lock_terms()),
+    )
+    .unwrap();
+    assert!(Certificate::from_parts(keyset, as_hash, hash.signature()).is_err());
 }

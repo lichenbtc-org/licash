@@ -12,11 +12,10 @@ use crate::{
     hold,
     note::{Keyset, Message},
     source::{self, Certificate},
-    spend::{ProposalId, TimedTerms, TxTerms},
+    spend::{PointTerms, ProposalId, TimedTerms, TxTerms},
     value::{Opening, RANGE_BITS},
     Error, Msat,
 };
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_ITEMS: usize = 64;
@@ -93,12 +92,29 @@ impl Source {
         }
     }
     /// The terms of a hash lock: none of a plain source, nor of a
-    /// transaction lock ([`Self::tx_terms`]).
+    /// transaction lock ([`Self::tx_terms`]) or a point lock
+    /// ([`Self::point_terms`]).
     pub fn terms(&self) -> Option<&TimedTerms> {
         match self {
             Self::Plain { .. } => None,
             Self::OwnInputs { terms, .. } => Some(terms),
             Self::Admitted(cert) => cert.metadata().terms().hash(),
+        }
+    }
+    /// The expiry and depth of a hash or a point lock: none of a plain
+    /// source, nor of a transaction lock.
+    pub fn timed_horizon(&self) -> Option<(u32, u32)> {
+        match (self.terms(), self.point_terms()) {
+            (Some(t), _) => Some((t.expiry(), t.depth())),
+            (None, Some(t)) => Some((t.expiry(), t.depth())),
+            (None, None) => None,
+        }
+    }
+    /// The terms of a point lock: only a certified source is one.
+    pub fn point_terms(&self) -> Option<&PointTerms> {
+        match self {
+            Self::Admitted(cert) => cert.metadata().terms().point(),
+            Self::Plain { .. } | Self::OwnInputs { .. } => None,
         }
     }
     /// The terms of a transaction lock: only a certified source is one.
@@ -419,6 +435,13 @@ impl UnsignedClaim {
                                 return Err(bad("a preimage of a transaction lock"));
                             }
                         }
+                        _ if metadata.point_terms().is_some() => {
+                            match (branch, preimage, metadata.point_terms()) {
+                                (Branch::Pay, Some(z), Some(terms)) if terms.pays(z) => {}
+                                (Branch::Refund, None, _) => {}
+                                _ => return Err(bad("claim branch/preimage metadata")),
+                            }
+                        }
                         (None, Branch::Pay, None) => {
                             if metadata.inputs().iter().any(|y| !settled.contains(y)) {
                                 return Err(bad(
@@ -426,8 +449,7 @@ impl UnsignedClaim {
                                 ));
                             }
                         }
-                        (Some(terms), Branch::Pay, Some(z))
-                            if <[u8; 32]>::from(Sha256::digest(z)) == *terms.hash() => {}
+                        (Some(terms), Branch::Pay, Some(z)) if terms.pays(z) => {}
                         (Some(_), Branch::Refund, None) => {}
                         _ => return Err(bad("claim branch/preimage metadata")),
                     }
@@ -467,7 +489,7 @@ impl UnsignedClaim {
         let mut previous = None;
         for activation in &parts.activations {
             if previous.is_some_and(|id| id >= activation.source)
-                || !matches!(sources.get(&activation.source), Some(source @ Source::Admitted(_)) if source.terms().is_some())
+                || !matches!(sources.get(&activation.source), Some(source @ Source::Admitted(_)) if source.terms().is_some() || source.point_terms().is_some())
                 || branches.get(&activation.source) != Some(&Branch::Pay)
             {
                 return Err(bad("noncanonical or ineligible activation reference"));

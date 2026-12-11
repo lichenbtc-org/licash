@@ -27,7 +27,8 @@ use licash::{
     request::Request,
     source::Certificate,
     spend::{
-        ChainProfile, FundedOutput, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
+        ChainProfile, FundedOutput, Output, PointTerms, Proposal, ProposalId, TimedLock,
+        TimedTerms, TxTerms,
     },
 };
 
@@ -5479,4 +5480,201 @@ fn a_release_of_a_locks_pay_voids_its_items_under_graph_19() {
     assert_eq!((uncontested.mask, uncontested.owed), (0, 8));
     let released = decide(&o, &request, &p, &witness, &[evidence], None).unwrap();
     assert_eq!((released.mask, released.owed), (0b10, 4));
+}
+
+// ----- point locks -----
+
+const POINT_GRAPH: u32 = recovery::POINT_LOCKS_FROM;
+
+fn scalar_key(secret: [u8; 32]) -> Point {
+    let t = crypto::ScalarBytes(secret).to_nonzero().unwrap();
+    Point::from_projective(&crypto::generator_mul(&t))
+}
+
+/// A point lock of `key`'s scalar, as `terms()` is a hash lock of `Z`,
+/// certified by the hub, which a payee holds the Pay of and the payer's
+/// refund of.
+struct PointLock {
+    o: Opened,
+    signed: SignedProposal,
+    cert: Certificate,
+    pay: Derivation,
+    refund: Derivation,
+}
+
+fn point_lock(graph: u32, key: [u8; 32]) -> PointLock {
+    let o = open_at(graph);
+    let keyset = o.base.parts().keyset.clone();
+    let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
+    let pay = derive(SPEND, &hold(), 4, 61, 0);
+    let refund = derive(SPEND, &hold(), 4, 67, 0);
+    let cp = genesis();
+    let terms = PointTerms::new(cp.profile(), cp.commitment(), 4, 3, scalar_key(key)).unwrap();
+    let lock = TimedLock::new(terms, vec![outd(&refund)], Msat::ZERO).unwrap();
+    let body = proposal(
+        &keyset,
+        std::slice::from_ref(&bob_note),
+        point(43),
+        vec![outd(&pay)],
+        Some(lock),
+    )
+    .unwrap();
+    let signed = sign_with(
+        &keyset,
+        body,
+        std::slice::from_ref(&bob_note),
+        Authorization::Plain,
+        &[owner(41, 29, 0)],
+    )
+    .unwrap();
+    let cert = attest(&o.issuer, &signed, std::slice::from_ref(&bob_note)).unwrap();
+    PointLock {
+        o,
+        signed,
+        cert,
+        pay,
+        refund,
+    }
+}
+
+impl PointLock {
+    fn id(&self) -> ProposalId {
+        self.signed.proposal().id()
+    }
+
+    /// The claim of one item of `branch` naming `preimage`, its activation
+    /// advertised if `activated`, signed; its request and witness.
+    fn file(
+        &self,
+        branch: Branch,
+        preimage: Option<[u8; 32]>,
+        activation: Option<&Activation>,
+    ) -> Result<(Publication, Request, Witness), licash::Error> {
+        let d = match branch {
+            Branch::Pay => &self.pay,
+            Branch::Refund => &self.refund,
+        };
+        let item = Item::Pending {
+            message: d.message().clone(),
+            amount: d.amount(),
+            blinding: d.blinding(),
+            source: self.id(),
+            branch,
+            index: 0,
+            preimage,
+        };
+        let parts = self.o.base.parts();
+        let records = (activation.iter())
+            .map(|a| ActivationRecord {
+                source: self.id(),
+                reference: a.reference,
+            })
+            .collect();
+        let unsigned = UnsignedClaim::new(
+            claim::Context {
+                base: self.o.base.digest(),
+                deposit: parts.deposit,
+                cap: parts.cap,
+            },
+            &parts.keyset,
+            4,
+            claim::Parts {
+                items: vec![item],
+                sources: vec![Source::Admitted(self.cert.clone())],
+                activations: records,
+                authorizations: vec![d.message().clone()],
+            },
+            LIMIT,
+        )?;
+        let p = Publication::sign(unsigned, &hold_keys(std::slice::from_ref(d)), LIMIT)?;
+        let request = Request {
+            amount: 4,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![],
+            sources: vec![SourceWitness::Certified {
+                proposal: self.signed.proposal().clone(),
+                signatures: self.signed.signatures().to_vec(),
+            }],
+            activations: base_activations(activation.iter().map(|a| a.inclusion.clone()).collect()),
+            funded: vec![],
+        };
+        Ok((p, request, witness))
+    }
+}
+
+#[test]
+fn a_point_locks_pay_is_owed_on_an_activation_of_its_scalar() {
+    let (chain, activation) = activated_chain();
+    let l = point_lock(POINT_GRAPH, Z);
+    let (p, request, witness) = l.file(Branch::Pay, Some(Z), Some(&activation)).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (4, None));
+    // Without an activation a Pay is owed nothing, the lock's expiry or not.
+    let (p, request, witness) = l.file(Branch::Pay, Some(Z), None).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (0, None));
+
+    // A claim names the scalar of the point, not the hash of it.
+    assert!(l.file(Branch::Pay, Some([84; 32]), None).is_err());
+    let image = licash::spend::lock_hash(&Z);
+    assert!(l.file(Branch::Pay, Some(image), None).is_err());
+    assert!(l.file(Branch::Pay, None, None).is_err());
+    assert!(l.file(Branch::Refund, Some(Z), None).is_err());
+
+    // An activation of another scalar than the point's is no activation of it.
+    let other = point_lock(POINT_GRAPH, [84; 32]);
+    let (p, request, witness) = other
+        .file(Branch::Pay, Some([84; 32]), Some(&activation))
+        .unwrap();
+    let owed = decide(&other.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true));
+}
+
+#[test]
+fn the_scalar_of_a_point_lock_voids_its_refund_and_no_other_secret_does() {
+    let (chain, _) = activated_chain();
+    let l = point_lock(POINT_GRAPH, Z);
+    let (p, request, witness) = l.file(Branch::Refund, None, None).unwrap();
+    let cited = |preimage| Evidence::PayPreimage {
+        source: l.id(),
+        preimage,
+    };
+    let void = decide(&l.o, &request, &p, &witness, &[cited(Z)], Some(&chain)).unwrap();
+    assert_eq!((void.mask, void.owed), (0b1, 0));
+    let posted = disclosures(&[cited(Z)]).unwrap();
+    assert_eq!((posted.values[0], &void.disclosures), (Z, &posted));
+    for wrong in [licash::spend::lock_hash(&Z), [0; 32], [84; 32], [0xff; 32]] {
+        assert!(
+            decide(&l.o, &request, &p, &witness, &[cited(wrong)], Some(&chain)).is_err(),
+            "{wrong:?}"
+        );
+    }
+}
+
+#[test]
+fn a_claim_of_a_point_lock_is_ineligible_before_the_graph_that_reads_them() {
+    let (chain, activation) = activated_chain();
+    assert_eq!(POINT_GRAPH, recovery::TX_LOCK_FROM + 1);
+    assert!(recovery::point_locks(POINT_GRAPH) && !recovery::point_locks(POINT_GRAPH - 1));
+    for graph in [recovery::SLIM_FROM, POINT_GRAPH - 2, POINT_GRAPH - 1] {
+        let l = point_lock(graph, Z);
+        for (branch, preimage, shown) in [
+            (Branch::Pay, Some(Z), Some(&activation)),
+            (Branch::Pay, Some(Z), None),
+            (Branch::Refund, None, None),
+        ] {
+            let (p, request, witness) = l.file(branch, preimage, shown).unwrap();
+            let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+            assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true), "{graph}");
+            // And against evidence, as any ineligible claim.
+            let cited = [Evidence::PayPreimage {
+                source: l.id(),
+                preimage: Z,
+            }];
+            assert!(decide(&l.o, &request, &p, &witness, &cited, Some(&chain)).is_err());
+        }
+    }
 }

@@ -15,7 +15,7 @@ use licash::{
         self, Activation, ActivationRef, Chain, Checkpoint, Conflict, Inclusion, TxInclusion,
         TxReference, WitnessInclusion,
     },
-    spend::{ChainProfile, TimedTerms, TxTerms},
+    spend::{ChainProfile, PointTerms, TimedTerms, TxTerms},
 };
 use std::str::FromStr;
 
@@ -1181,4 +1181,81 @@ fn transaction_evidence_has_fixed_length_prefixed_encodings() {
     let siblings_at = b"LICASH-TXI\x01".len() + 68 + 4 + inclusion.inclusion.transaction.len() + 4;
     huge[siblings_at..siblings_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
     assert!(TxInclusion::from_bytes(&huge).is_err());
+}
+
+#[test]
+fn a_point_locks_activation_reveals_the_scalar_of_its_point() {
+    let (cp, blocks, chain) = fixture(1);
+    let raw = serialize(&blocks[0]);
+    let activation = Activation {
+        reference: ActivationRef {
+            height: 1,
+            block_hash: blocks[0].block_hash().to_byte_array(),
+            txid: blocks[0].txdata[1].compute_txid().to_byte_array(),
+            output: 0,
+        },
+        inclusion: Inclusion::capture(&raw, 1, raw.len()).unwrap(),
+    };
+    let key = |secret: [u8; 32]| {
+        let t = licash::crypto::ScalarBytes(secret).to_nonzero().unwrap();
+        licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&t))
+    };
+    let terms = |profile, checkpoint, expiry, point| {
+        PointTerms::new(profile, checkpoint, expiry, 3, point).unwrap()
+    };
+    let ok = terms(cp.profile(), cp.commitment(), 4, key([83; 32]));
+    assert_eq!(
+        activation.verify_point(&chain, &cp, &ok, 100_000).unwrap(),
+        [83; 32]
+    );
+    // The hash lock of the same secret is paid by it as before.
+    let hash = TimedTerms::new(
+        cp.profile(),
+        cp.commitment(),
+        4,
+        3,
+        sha256::Hash::hash(&[83; 32]).to_byte_array(),
+    )
+    .unwrap();
+    assert_eq!(
+        activation.verify(&chain, &cp, &hash, 100_000).unwrap(),
+        [83; 32]
+    );
+    // Another point, or the hash of the secret as one, is not paid by it.
+    let other = terms(cp.profile(), cp.commitment(), 4, key([84; 32]));
+    assert!(activation
+        .verify_point(&chain, &cp, &other, 100_000)
+        .is_err());
+    let of_hash = terms(
+        cp.profile(),
+        cp.commitment(),
+        4,
+        key(sha256::Hash::hash(&[83; 32]).to_byte_array()),
+    );
+    assert!(activation
+        .verify_point(&chain, &cp, &of_hash, 100_000)
+        .is_err());
+    // The horizon is read as a hash lock's is.
+    for bad in [
+        terms(
+            ChainProfile::Core30Mainnet,
+            cp.commitment(),
+            4,
+            key([83; 32]),
+        ),
+        terms(cp.profile(), [0; 32], 4, key([83; 32])),
+        terms(cp.profile(), cp.commitment(), 1, key([83; 32])),
+    ] {
+        assert!(activation.verify_point(&chain, &cp, &bad, 100_000).is_err());
+    }
+    let shallow = Chain::verify(
+        cp.clone(),
+        &cp.commitment(),
+        vec![serialize(&blocks[0].header).try_into().unwrap()],
+        1,
+    )
+    .unwrap();
+    assert!(activation
+        .verify_point(&shallow, &cp, &ok, 100_000)
+        .is_err());
 }

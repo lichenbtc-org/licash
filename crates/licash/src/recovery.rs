@@ -36,7 +36,6 @@ use crate::{
     },
     Error,
 };
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 const P_MAGIC: &[u8] = b"LICASH-P\x02";
@@ -141,6 +140,18 @@ pub const WIDE_FROM: u32 = 20;
 /// claim naming one is ineligible, as bytes that do not decode are.
 /// Otherwise judged as [`WIDE_FROM`]'s.
 pub const TX_LOCK_FROM: u32 = 20;
+
+/// The first graph id whose contracts read point locks
+/// ([`crate::spend::PointTerms`]): a lock paid by a scalar of its point, not
+/// a preimage of its hash. A claim naming one before it is ineligible, as
+/// bytes that do not decode are. Its filing is that of [`TX_LOCK_FROM`]'s
+/// ([`Format::Tx`]). Otherwise judged as [`TX_LOCK_FROM`]'s.
+pub const POINT_LOCKS_FROM: u32 = 21;
+
+/// Whether a contract of graph `id` reads point locks ([`POINT_LOCKS_FROM`]).
+pub fn point_locks(id: u32) -> bool {
+    id >= POINT_LOCKS_FROM
+}
 
 /// Whether a contract of graph `id` reads transaction locks
 /// ([`TX_LOCK_FROM`]).
@@ -1409,10 +1420,17 @@ fn void(
                 if source_of.is_some_and(|s| s.tx_terms().is_some()) {
                     return Err(bad("a preimage of a transaction lock, not a hash lock"));
                 }
-                let terms = source_of
-                    .and_then(|s| s.terms())
-                    .ok_or_else(|| bad("preimage for an untimed or unclaimed source"))?;
-                if <[u8; 32]>::from(Sha256::digest(preimage)) != *terms.hash() {
+                let pays = match source_of {
+                    Some(s) if s.point_terms().is_some() => {
+                        s.point_terms().is_some_and(|terms| terms.pays(preimage))
+                    }
+                    Some(s) => s
+                        .terms()
+                        .map(|terms| terms.pays(preimage))
+                        .ok_or_else(|| bad("preimage for an untimed or unclaimed source"))?,
+                    None => return Err(bad("preimage for an untimed or unclaimed source")),
+                };
+                if !pays {
                     return Err(bad("pay preimage hash"));
                 }
                 for (i, item) in items.iter().enumerate() {
@@ -1548,13 +1566,12 @@ fn live(
             Item::Settled { .. } | Item::Funded { .. } => true,
             Item::Pending { source, branch, .. } => match sources[source].tx_terms() {
                 Some(terms) => tx_lock_owes(terms, facts.get(source), judged) == Some(*branch),
-                None => match sources[source].terms() {
+                None => match sources[source].timed_horizon() {
                     None => executed.contains(source),
-                    Some(terms) => match branch {
+                    Some((expiry, depth)) => match branch {
                         Branch::Pay => activated.contains(source),
-                        Branch::Refund => terms
-                            .expiry()
-                            .checked_add(terms.depth())
+                        Branch::Refund => expiry
+                            .checked_add(depth)
                             .is_some_and(|settled| judged >= settled),
                     },
                 },
@@ -2138,6 +2155,9 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
     let parts = base.parts();
     let claim = publication.claim();
     let sources = &claim.parts().sources;
+    if !point_locks(parts.graph.id) && sources.iter().any(|s| s.point_terms().is_some()) {
+        return Err(bad("a point lock before the graphs that read them"));
+    }
     for (source, w) in sources.iter().zip(&filing.witness.sources) {
         w.authenticate(&parts.keyset, source)?;
     }
@@ -2204,18 +2224,24 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
         .iter()
         .zip(&filing.witness.activations)
     {
-        let terms = metadata[&record.source]
-            .terms()
-            .expect("admitted source is timed");
+        let source = metadata[&record.source];
         let anchor = w
             .anchor
             .as_ref()
             .ok_or_else(|| bad("an activation without its lock checkpoint"))?;
-        Activation {
+        let activation = Activation {
             reference: record.reference,
             inclusion: w.inclusion.clone(),
-        }
-        .verify(chain, anchor, terms, max)?;
+        };
+        match source.point_terms() {
+            Some(terms) => activation.verify_point(chain, anchor, terms, max)?,
+            None => activation.verify(
+                chain,
+                anchor,
+                source.terms().expect("admitted source is timed"),
+                max,
+            )?,
+        };
     }
     let locks = sources.iter().filter(|s| s.tx_terms().is_some());
     for (source, w) in locks.zip(&filing.tx) {

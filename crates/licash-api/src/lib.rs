@@ -52,7 +52,7 @@ use licash::{
     note::{Keyset, Message},
     recovery::Evidence,
     source::Certificate,
-    spend::{lock_hash, ChainProfile, FundedOutput, Proposal, ProposalId, SpendWitness},
+    spend::{ChainProfile, FundedOutput, Proposal, ProposalId, SpendWitness},
     value::{Issued as Issuance, PublicProof},
 };
 use serde::{Deserialize, Serialize};
@@ -2160,9 +2160,10 @@ impl LockState {
             .lock()
             .ok_or_else(|| Problem::invalid("not a lock"))?
             .terms();
-        let (anchor, hash) = match terms {
-            licash::spend::LockTerms::Hash(terms) => (*terms.checkpoint(), Some(*terms.hash())),
-            licash::spend::LockTerms::Tx(terms) => (*terms.checkpoint(), None),
+        let anchor = match terms {
+            licash::spend::LockTerms::Hash(terms) => *terms.checkpoint(),
+            licash::spend::LockTerms::Tx(terms) => *terms.checkpoint(),
+            licash::spend::LockTerms::Point(terms) => *terms.checkpoint(),
         };
         let checkpoint = match &self.checkpoint {
             Some(bytes) => {
@@ -2185,7 +2186,7 @@ impl LockState {
             Some(p) => Some(p.array("preimage")?),
             None => None,
         };
-        if preimage.is_some_and(|p| hash != Some(lock_hash(&p))) {
+        if preimage.is_some_and(|p| !terms.pays(&p)) {
             return Err(Problem::invalid("not the preimage of the lock's hash"));
         }
         let signatures = match self.signatures.is_empty() {

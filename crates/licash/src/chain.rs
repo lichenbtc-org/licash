@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use crate::{
     codec::{put_blob, put_u32, Reader},
     crypto::tagged_hash,
-    spend::{ChainProfile, TimedTerms, TxTerms},
+    spend::{ChainProfile, Horizon, PointTerms, TimedTerms, TxTerms},
     Error,
 };
 
@@ -933,6 +933,38 @@ impl Activation {
         terms: &TimedTerms,
         max_transaction_bytes: usize,
     ) -> Result<[u8; 32], Error> {
+        let secret = self.secret(chain, anchor, terms.horizon(), max_transaction_bytes)?;
+        if !terms.pays(&secret) {
+            return Err(bad("activation preimage hash"));
+        }
+        Ok(secret)
+    }
+
+    /// As [`Self::verify`] for a point lock: the secret is the scalar of the
+    /// terms' point.
+    pub fn verify_point(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &PointTerms,
+        max_transaction_bytes: usize,
+    ) -> Result<[u8; 32], Error> {
+        let secret = self.secret(chain, anchor, terms.horizon(), max_transaction_bytes)?;
+        if !terms.pays(&secret) {
+            return Err(bad("activation scalar of the point"));
+        }
+        Ok(secret)
+    }
+
+    /// The 32 bytes the activation reveals, once it is shown on `chain`
+    /// within the horizon: what they must pay is the caller's to check.
+    fn secret(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &Horizon,
+        max_transaction_bytes: usize,
+    ) -> Result<[u8; 32], Error> {
         let reference = &self.reference;
         if anchor.profile() != chain.checkpoint().profile()
             || chain.block_hash(anchor.height()) != Some(sha256d(anchor.header()))
@@ -964,12 +996,7 @@ impl Activation {
             .outputs()
             .get(index)
             .ok_or_else(|| bad("activation output missing"))?;
-        let secret =
-            activation_secret(&output.script).ok_or_else(|| bad("activation record encoding"))?;
-        if <[u8; 32]>::from(Sha256::digest(secret)) != *terms.hash() {
-            return Err(bad("activation preimage hash"));
-        }
-        Ok(secret)
+        activation_secret(&output.script).ok_or_else(|| bad("activation record encoding"))
     }
 }
 
