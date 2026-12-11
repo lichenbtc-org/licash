@@ -86,12 +86,12 @@ fn a_ledger_of_a_hub_before_value_notes_is_refused_untouched() {
     // One of a later build is no better read.
     sql(&a.db)
         .execute(
-            "UPDATE schema_versions SET version = 7 WHERE component = 'ledger'",
+            "UPDATE schema_versions SET version = 8 WHERE component = 'ledger'",
             [],
         )
         .unwrap();
     let why = setup_error(Hub::open(&a.seed, &a.db, Policy::default()));
-    assert!(why.contains("schema 7"), "{why}");
+    assert!(why.contains("schema 8"), "{why}");
 }
 
 /// The keyset the hub issues under is its first by index, whatever the
