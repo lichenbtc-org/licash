@@ -101,6 +101,10 @@ while kill -0 "$writer" 2>/dev/null; do
     rows=$(LICASH_HUB_DATA="$standby/data" LICASH_STANDBY_REPLICA="file://$standby/replica/hub" \
         LICASH_LITESTREAM="$litestream" LICASH_HUB="$work/check-hub" \
         bash "$root/apps/hub/standby.sh" 2>"$work/standby.log") || {
+        # Its directory made before its first snapshot: nothing yet.
+        if ((rounds == 0)) && grep -q "no matching backup files available" "$work/standby.log"; then
+            continue
+        fi
         cat "$work/standby.log"
         exit 1
     }
