@@ -150,7 +150,7 @@ impl Refund {
                 Source::OwnInputs {
                     id: proposal.id(),
                     inputs,
-                    terms: terms.clone(),
+                    terms: terms.clone().into(),
                 }
             }
         };

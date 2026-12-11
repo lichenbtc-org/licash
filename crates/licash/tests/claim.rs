@@ -7,14 +7,16 @@ use licash::{
     authorization::{Authorization, SignedProposal},
     chain::{ActivationRef, TxReference},
     claim::{
-        ActivationRecord, Branch, Context, Item, Parts, Source, TxFact, TxRecord, UnsignedClaim,
+        ActivationRecord, Branch, Context, Item, OwnTerms, Parts, Source, TxFact, TxRecord,
+        UnsignedClaim,
     },
     crypto::{self, ScalarBytes},
     hold::{self, Envelope},
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Message},
     source::{self, Certificate},
     spend::{
-        ChainProfile, LockTerms, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
+        ChainProfile, LockTerms, Output, PointTerms, Proposal, ProposalId, TimedLock, TimedTerms,
+        TxTerms,
     },
 };
 use sha2::{Digest, Sha256};
@@ -280,7 +282,7 @@ fn own_inputs_union_has_an_explicit_budget_not_a_thirty_two_source_input_cap() {
         sources: vec![Source::OwnInputs {
             id,
             inputs: ys,
-            terms: terms(),
+            terms: terms().into(),
         }],
         activations: vec![],
         authorizations: canonical(auth),
@@ -294,6 +296,62 @@ fn own_inputs_union_has_an_explicit_budget_not_a_thirty_two_source_input_cap() {
     extra.authorizations.push(derive(101).message().clone());
     extra.authorizations = canonical(extra.authorizations);
     assert!(UnsignedClaim::new(context(), &keyset, 4, extra, 35).is_err());
+}
+
+#[test]
+fn own_inputs_name_a_hash_or_a_point_lock_and_a_scalar_pays_only_a_point() {
+    let keyset = IssuerKeys::random().keyset().clone();
+    let id = ProposalId::from_bytes([59; 32]);
+    let input = derive(0);
+    let output = derive(100);
+    let scalar = [43; 32];
+    let t = ScalarBytes(scalar).to_nonzero().unwrap();
+    let point_terms = PointTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [47; 32],
+        1_000,
+        3,
+        crypto::Point::from_projective(&crypto::generator_mul(&t)),
+    )
+    .unwrap();
+    let parts = |terms: OwnTerms, branch: Branch, preimage: Option<[u8; 32]>| Parts {
+        items: vec![pending(id, branch, 0, &output, preimage)],
+        sources: vec![Source::OwnInputs {
+            id,
+            inputs: vec![input.message().clone()],
+            terms,
+        }],
+        activations: vec![],
+        authorizations: canonical(vec![input.message().clone(), output.message().clone()]),
+    };
+    let own = |terms: OwnTerms, branch, preimage| {
+        UnsignedClaim::new(context(), &keyset, 4, parts(terms, branch, preimage), 2)
+    };
+    let point: OwnTerms = point_terms.clone().into();
+    let hash: OwnTerms = terms().into();
+    let refund = own(point.clone(), Branch::Refund, None).unwrap();
+    assert_ne!(
+        refund.digest(),
+        own(hash.clone(), Branch::Refund, None).unwrap().digest()
+    );
+    let source = &refund.parts().sources[0];
+    assert_eq!(source.point_terms(), Some(&point_terms));
+    assert!(source.terms().is_none() && source.tx_terms().is_none());
+    assert_eq!(source.timed_horizon(), Some((1_000, 3)));
+    assert!(own(point.clone(), Branch::Pay, Some(scalar)).is_ok());
+    assert!(own(point.clone(), Branch::Pay, Some([41; 32])).is_err());
+    assert!(own(point, Branch::Refund, Some(scalar)).is_err());
+    assert!(own(hash.clone(), Branch::Pay, Some([41; 32])).is_ok());
+    assert!(own(hash, Branch::Pay, Some(scalar)).is_err());
+    let tx = TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [47; 32],
+        900,
+        1_000,
+        3,
+        [43; 32],
+    );
+    assert!(OwnTerms::try_from(&LockTerms::from(tx.unwrap())).is_err());
 }
 
 #[test]
@@ -331,7 +389,7 @@ fn conflicting_source_classes_opposite_branches_and_duplicate_positions_fail() {
     conflicting.sources.push(Source::OwnInputs {
         id,
         inputs: cert.metadata().inputs().to_vec(),
-        terms: terms(),
+        terms: terms().into(),
     });
     assert!(UnsignedClaim::new(context(), &keyset, 4, conflicting, 2).is_err());
     for branch in [Branch::Pay, Branch::Refund] {
@@ -377,7 +435,7 @@ fn activation_references_are_unsigned_metadata_not_verified_immunity() {
     own.sources = vec![Source::OwnInputs {
         id,
         inputs: cert.metadata().inputs().to_vec(),
-        terms: terms(),
+        terms: terms().into(),
     }];
     own.authorizations = canonical(vec![
         derive(0).message().clone(),
@@ -579,7 +637,7 @@ fn own_input_value_cannot_be_claimed_both_as_input_and_timed_output() {
         sources: vec![Source::OwnInputs {
             id,
             inputs: vec![input.message().clone()],
-            terms: terms(),
+            terms: terms().into(),
         }],
         activations: vec![],
         authorizations: canonical(vec![input.message().clone(), output.message().clone()]),
@@ -604,7 +662,7 @@ fn distinct_timed_sources_with_shared_inputs_are_not_additive() {
                     Source::OwnInputs {
                         id: cert.metadata().source_id(),
                         inputs: cert.metadata().inputs().to_vec(),
-                        terms: terms(),
+                        terms: terms().into(),
                     }
                 } else {
                     Source::Admitted(cert.clone())

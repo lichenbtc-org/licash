@@ -12,7 +12,7 @@ use crate::{
     hold,
     note::{Keyset, Message},
     source::{self, Certificate},
-    spend::{PointTerms, ProposalId, TimedTerms, TxTerms},
+    spend::{LockTerms, PointTerms, ProposalId, TimedTerms, TxTerms},
     value::{Opening, RANGE_BITS},
     Error, Msat,
 };
@@ -57,6 +57,51 @@ impl Branch {
     }
 }
 
+/// The terms of a lock of the holder's own notes: a hash lock's or a point
+/// lock's. Never a transaction lock's: such a lock is certified by its hub
+/// or not claimed.
+#[derive(Clone, PartialEq, Eq)]
+pub enum OwnTerms {
+    Hash(TimedTerms),
+    Point(PointTerms),
+}
+impl std::fmt::Debug for OwnTerms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OwnTerms(..)")
+    }
+}
+impl From<TimedTerms> for OwnTerms {
+    fn from(terms: TimedTerms) -> Self {
+        Self::Hash(terms)
+    }
+}
+impl From<PointTerms> for OwnTerms {
+    fn from(terms: PointTerms) -> Self {
+        Self::Point(terms)
+    }
+}
+impl TryFrom<&LockTerms> for OwnTerms {
+    type Error = Error;
+
+    fn try_from(terms: &LockTerms) -> Result<Self, Error> {
+        match terms {
+            LockTerms::Hash(terms) => Ok(Self::Hash(terms.clone())),
+            LockTerms::Point(terms) => Ok(Self::Point(terms.clone())),
+            LockTerms::Tx(_) => Err(bad("the lock is neither a hash nor a point lock")),
+        }
+    }
+}
+impl OwnTerms {
+    /// The terms' bytes: [`crate::spend::TIMED_TERMS_BYTES`] or
+    /// [`crate::spend::POINT_TERMS_BYTES`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Hash(terms) => terms.to_bytes().to_vec(),
+            Self::Point(terms) => terms.to_bytes().to_vec(),
+        }
+    }
+}
+
 /// Source inputs are public identities `P ‖ Q`, never private payer note
 /// openings. Source
 /// classes are explicit, not inferred from absent persisted admission data.
@@ -69,7 +114,7 @@ pub enum Source {
     OwnInputs {
         id: ProposalId,
         inputs: Vec<Message>,
-        terms: TimedTerms,
+        terms: OwnTerms,
     },
     Admitted(Certificate),
 }
@@ -97,8 +142,18 @@ impl Source {
     pub fn terms(&self) -> Option<&TimedTerms> {
         match self {
             Self::Plain { .. } => None,
-            Self::OwnInputs { terms, .. } => Some(terms),
+            Self::OwnInputs { terms, .. } => match terms {
+                OwnTerms::Hash(terms) => Some(terms),
+                OwnTerms::Point(_) => None,
+            },
             Self::Admitted(cert) => cert.metadata().terms().hash(),
+        }
+    }
+    /// The terms of a lock of her own notes: none of another source.
+    pub fn own_terms(&self) -> Option<&OwnTerms> {
+        match self {
+            Self::OwnInputs { terms, .. } => Some(terms),
+            Self::Plain { .. } | Self::Admitted(_) => None,
         }
     }
     /// The expiry and depth of a hash or a point lock: none of a plain
@@ -110,10 +165,15 @@ impl Source {
             (None, None) => None,
         }
     }
-    /// The terms of a point lock: only a certified source is one.
+    /// The terms of a point lock: a certified source or a lock of her own
+    /// notes may be one.
     pub fn point_terms(&self) -> Option<&PointTerms> {
         match self {
             Self::Admitted(cert) => cert.metadata().terms().point(),
+            Self::OwnInputs {
+                terms: OwnTerms::Point(terms),
+                ..
+            } => Some(terms),
             Self::Plain { .. } | Self::OwnInputs { .. } => None,
         }
     }
@@ -128,8 +188,15 @@ impl Source {
         source::input_root(self.inputs())?;
         let mut bytes = vec![match self {
             Self::Plain { .. } => 0,
-            Self::OwnInputs { .. } => 1,
+            Self::OwnInputs {
+                terms: OwnTerms::Hash(_),
+                ..
+            } => 1,
             Self::Admitted(_) => 2,
+            Self::OwnInputs {
+                terms: OwnTerms::Point(_),
+                ..
+            } => 3,
         }];
         bytes.extend(self.id().as_bytes());
         // Admitted metadata lives in the separately counted certificate root.
@@ -138,7 +205,7 @@ impl Source {
             for input in self.inputs() {
                 bytes.extend(input.to_bytes());
             }
-            if let Some(terms) = self.terms() {
+            if let Some(terms) = self.own_terms() {
                 bytes.extend(terms.to_bytes());
             }
         }

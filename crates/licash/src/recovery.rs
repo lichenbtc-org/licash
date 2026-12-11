@@ -22,7 +22,8 @@ use crate::{
         TxReference,
     },
     claim::{
-        self, ActivationRecord, Branch, Item, Source, TxFact, TxRecord, UnsignedClaim, MAX_ITEMS,
+        self, ActivationRecord, Branch, Item, OwnTerms, Source, TxFact, TxRecord, UnsignedClaim,
+        MAX_ITEMS,
     },
     crypto::{self, ScalarBytes, Signature},
     disclosure::{Disclosures, SLOTS},
@@ -31,8 +32,9 @@ use crate::{
     request::Request,
     source::Certificate,
     spend::{
-        body_id, body_input, Proposal, ProposalId, TimedTerms, TxTerms, LEGACY_MAX_BODY_BYTES,
-        LEGACY_MAX_OUTPUTS, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS, TIMED_TERMS_BYTES,
+        body_id, body_input, PointTerms, Proposal, ProposalId, TimedTerms, TxTerms,
+        LEGACY_MAX_BODY_BYTES, LEGACY_MAX_OUTPUTS, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS,
+        POINT_TERMS_BYTES, TIMED_TERMS_BYTES,
     },
     Error,
 };
@@ -457,13 +459,17 @@ impl Publication {
         for source in &parts.sources {
             match source {
                 Source::Plain { id, inputs } | Source::OwnInputs { id, inputs, .. } => {
-                    bytes.push(u8::from(matches!(source, Source::OwnInputs { .. })));
+                    bytes.push(match source.own_terms() {
+                        None => 0,
+                        Some(OwnTerms::Hash(_)) => 1,
+                        Some(OwnTerms::Point(_)) => 3,
+                    });
                     bytes.extend(id.as_bytes());
                     put_count(&mut bytes, inputs.len());
                     for input in inputs {
                         bytes.extend(input.to_bytes());
                     }
-                    if let Source::OwnInputs { terms, .. } = source {
+                    if let Some(terms) = source.own_terms() {
                         bytes.extend(terms.to_bytes());
                     }
                 }
@@ -603,17 +609,33 @@ impl Publication {
         for _ in 0..r.count(MAX_ITEMS)? {
             let tag = r.byte()?;
             sources.push(match tag {
-                0 | 1 => {
+                0 | 1 | 3 => {
+                    if tag == 3 && !format.tx() {
+                        return Err(bad("a point lock before the formats that read them"));
+                    }
                     let id = ProposalId::from_bytes(r.array()?);
                     let mut inputs = Vec::new();
                     for _ in 0..r.count(limit)? {
                         inputs.push(Message::from_bytes(r.take(MESSAGE_BYTES)?)?);
                     }
-                    if tag == 0 {
-                        Source::Plain { id, inputs }
-                    } else {
-                        let terms = TimedTerms::from_bytes(r.take(TIMED_TERMS_BYTES)?)?;
-                        Source::OwnInputs { id, inputs, terms }
+                    match tag {
+                        0 => Source::Plain { id, inputs },
+                        1 => {
+                            let terms = TimedTerms::from_bytes(r.take(TIMED_TERMS_BYTES)?)?;
+                            Source::OwnInputs {
+                                id,
+                                inputs,
+                                terms: terms.into(),
+                            }
+                        }
+                        _ => {
+                            let terms = PointTerms::from_bytes(r.take(POINT_TERMS_BYTES)?)?;
+                            Source::OwnInputs {
+                                id,
+                                inputs,
+                                terms: terms.into(),
+                            }
+                        }
                     }
                 }
                 2 => {
@@ -829,11 +851,11 @@ impl SourceWitness {
                 signed.verify(keyset)?;
                 let lock_terms = match signed.proposal().lock() {
                     None => None,
-                    Some(lock) => Some(lock.terms().hash_only()?),
+                    Some(lock) => Some(OwnTerms::try_from(lock.terms())?),
                 };
                 let mut inputs = signed.proposal().inputs().to_vec();
                 inputs.sort_unstable();
-                if inputs != source.inputs() || lock_terms != source.terms() {
+                if inputs != source.inputs() || lock_terms.as_ref() != source.own_terms() {
                     return Err(bad("source body differs from claimed metadata"));
                 }
                 // Of a lock of her own notes, each input's issued note, in

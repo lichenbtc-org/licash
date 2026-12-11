@@ -16,7 +16,9 @@ use licash::{
     authorization::{Authorization, PreparedGrant, SignedProposal},
     base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe},
     chain::{self, Activation, ActivationRef, Chain, Checkpoint, Conflict, Inclusion, TxReference},
-    claim::{self, ActivationRecord, Branch, Item, Source, TxFact, TxRecord, UnsignedClaim},
+    claim::{
+        self, ActivationRecord, Branch, Item, OwnTerms, Source, TxFact, TxRecord, UnsignedClaim,
+    },
     crypto::{self, Point},
     hold,
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
@@ -536,7 +538,7 @@ fn pending_sources_follow_activation_refund_and_preimage_rules() {
         Source::OwnInputs {
             id: own_id,
             inputs: vec![own_note.message().clone()],
-            terms: terms(),
+            terms: terms().into(),
         },
     ];
     let signers = [settled.clone(), pay.clone(), refund.clone(), own];
@@ -1015,7 +1017,7 @@ fn a_locks_refund_is_owed_only_once_it_expired_at_depth() {
     let sources = vec![Source::OwnInputs {
         id: own_id,
         inputs: vec![own_note.message().clone()],
-        terms: terms(),
+        terms: terms().into(),
     }];
     let signers = [settled.clone(), refund.clone(), own];
     let unsigned = claim(&o, items, sources, vec![], &signers, 8);
@@ -1368,7 +1370,7 @@ fn second_claim_of_an_input_voids_the_outputs_of_a_lock_of_the_holders_own_notes
     let sources = vec![Source::OwnInputs {
         id,
         inputs: vec![own_note.message().clone()],
-        terms: terms(),
+        terms: terms().into(),
     }];
     let signers = [settled.clone(), refund.clone(), own.clone()];
     let unsigned = claim(&o, items, sources, vec![], &signers, 8);
@@ -1435,7 +1437,7 @@ fn a_note_is_counted_once_as_an_item_or_through_her_own_lock() {
     let source = || Source::OwnInputs {
         id,
         inputs: vec![own_note.message().clone()],
-        terms: terms(),
+        terms: terms().into(),
     };
     let pending = |branch, preimage| Item::Pending {
         message: refund.message().clone(),
@@ -1826,7 +1828,7 @@ fn input_claim_conflicts_preserve_certified_outputs_but_retire_all_own_outputs()
                     ys.sort_unstable();
                     ys
                 },
-                terms: terms(),
+                terms: terms().into(),
             }
         };
         let amount = (4 * (1 + indices.len())) as u32;
@@ -2383,13 +2385,13 @@ fn pending_items_are_eligible_by_their_sources_public_bodies() {
             },
         ]
     };
-    let sources = |own_terms| {
+    let sources = |own_terms: TimedTerms| {
         vec![
             Source::Admitted(cert.clone()),
             Source::OwnInputs {
                 id: own_id,
                 inputs: vec![own_note.message().clone()],
-                terms: own_terms,
+                terms: own_terms.into(),
             },
         ]
     };
@@ -3530,7 +3532,7 @@ fn a_lock_a_lean_filing_shows_voids_any_other_claim_of_its_inputs() {
         let sources = vec![Source::OwnInputs {
             id: own_id,
             inputs: vec![own_note.message().clone()],
-            terms: terms(),
+            terms: terms().into(),
         }];
         let signers = [settled.clone(), refunded.clone(), own.clone()];
         let unsigned = claim(&o, items, sources, vec![], &signers, 8);
@@ -4108,7 +4110,7 @@ fn an_unseen_locks_refund_is_owed_at_most_its_inputs_less_its_fee() {
         let sources = vec![Source::OwnInputs {
             id: own_id,
             inputs: vec![own_note.message().clone()],
-            terms: terms(),
+            terms: terms().into(),
         }];
         let signers = [settled.clone(), refund.clone(), own];
         let unsigned = claim(&o, items, sources, vec![], &signers, 56);
@@ -5676,5 +5678,188 @@ fn a_claim_of_a_point_lock_is_ineligible_before_the_graph_that_reads_them() {
             }];
             assert!(decide(&l.o, &request, &p, &witness, &cited, Some(&chain)).is_err());
         }
+    }
+}
+
+/// A payer's lock of her own 4 sat note, to Carol, its refund of 4 back to
+/// her, under `terms`, which the hub never certified: she files its refund
+/// on her own inputs, owed once the lock expired at depth (the chain's seven
+/// blocks pass its 4 + 3).
+struct OwnLock {
+    o: Opened,
+    own: Derivation,
+    own_note: Note,
+    refund: Derivation,
+    signed: SignedProposal,
+}
+
+fn own_lock(graph: u32, terms: impl Into<licash::spend::LockTerms>) -> OwnLock {
+    let o = open_at(graph);
+    let keyset = o.base.parts().keyset.clone();
+    let own = derive(SPEND, &hold(), 4, 23, 40);
+    let own_note = mint(&o.issuer, &keyset, &own);
+    let refund = derive(SPEND, &hold(), 4, 67, 0);
+    let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 4, 31, 0);
+    let lock = TimedLock::new(terms, vec![outd(&refund)], Msat::ZERO).unwrap();
+    let body = proposal(
+        &keyset,
+        std::slice::from_ref(&own_note),
+        point(47),
+        vec![outd(&carol)],
+        Some(lock),
+    )
+    .unwrap();
+    let signed = sign_with(
+        &keyset,
+        body,
+        std::slice::from_ref(&own_note),
+        Authorization::Plain,
+        &[owner(SPEND, 23, 40)],
+    )
+    .unwrap();
+    OwnLock {
+        o,
+        own,
+        own_note,
+        refund,
+        signed,
+    }
+}
+
+impl OwnLock {
+    fn id(&self) -> ProposalId {
+        self.signed.proposal().id()
+    }
+
+    fn file(&self, terms: OwnTerms) -> (Publication, Request, Witness) {
+        let items = vec![Item::Pending {
+            message: self.refund.message().clone(),
+            amount: self.refund.amount(),
+            blinding: self.refund.blinding(),
+            source: self.id(),
+            branch: Branch::Refund,
+            index: 0,
+            preimage: None,
+        }];
+        let sources = vec![Source::OwnInputs {
+            id: self.id(),
+            inputs: vec![self.own_note.message().clone()],
+            terms,
+        }];
+        let signers = [self.refund.clone(), self.own.clone()];
+        let unsigned = claim(&self.o, items, sources, vec![], &signers, 4);
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 4,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![],
+            sources: vec![SourceWitness::Signed {
+                signed: self.signed.clone(),
+                notes: vec![self.own_note.clone()],
+            }],
+            activations: vec![],
+            funded: vec![],
+        };
+        (p, request, witness)
+    }
+}
+
+fn point_terms_of(key: [u8; 32]) -> PointTerms {
+    let cp = genesis();
+    PointTerms::new(cp.profile(), cp.commitment(), 4, 3, scalar_key(key)).unwrap()
+}
+
+#[test]
+fn a_payers_refund_of_a_point_lock_the_hub_never_certified_is_owed_from_graph_21() {
+    let (chain, _) = activated_chain();
+    let terms = point_terms_of(Z);
+    let l = own_lock(POINT_GRAPH, terms.clone());
+    let (p, request, witness) = l.file(terms.clone().into());
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (4, None));
+
+    // Not before it expired at depth: the chain at its checkpoint alone.
+    let early = decide(&l.o, &request, &p, &witness, &[], None).unwrap();
+    assert_eq!((early.owed, early.ineligible), (0, None));
+
+    // Its scalar, cited by the hub, voids the refund; no other secret does.
+    let cited = |preimage| Evidence::PayPreimage {
+        source: l.id(),
+        preimage,
+    };
+    let void = decide(&l.o, &request, &p, &witness, &[cited(Z)], Some(&chain)).unwrap();
+    assert_eq!((void.mask, void.owed), (0b1, 0));
+    for wrong in [licash::spend::lock_hash(&Z), [84; 32]] {
+        assert!(decide(&l.o, &request, &p, &witness, &[cited(wrong)], Some(&chain)).is_err());
+    }
+
+    // Her inputs, spent by a spend of hers the hub holds, void it as they do
+    // a hash lock's.
+    let spent = spend(
+        &l.o,
+        std::slice::from_ref(&l.own_note),
+        &[owner(SPEND, 23, 40)],
+        vec![bob(4, 0)],
+    );
+    let evidence = Evidence::Spend {
+        signed: spent,
+        unlock: None,
+    };
+    let voided = decide(&l.o, &request, &p, &witness, &[evidence], Some(&chain)).unwrap();
+    assert_eq!((voided.mask, voided.owed), (0b1, 0));
+
+    // The body's terms are the claim's: a hash lock's, or another point's, is
+    // a source body that differs.
+    for other in [terms_of_hash(), OwnTerms::Point(point_terms_of([84; 32]))] {
+        let (p, request, witness) = l.file(other);
+        let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true));
+    }
+
+    // The publication names it as a source of tag 3, its 74 bytes of terms
+    // after its inputs.
+    let bytes = p.to_bytes(Format::Tx);
+    let mut named = vec![3];
+    named.extend(l.id().as_bytes());
+    named.extend(1u32.to_be_bytes());
+    named.extend(l.own_note.message().to_bytes());
+    named.extend(terms.to_bytes());
+    assert_eq!(terms.to_bytes().len(), 74);
+    assert!(bytes.windows(named.len()).any(|w| w == named));
+}
+
+fn terms_of_hash() -> OwnTerms {
+    terms().into()
+}
+
+#[test]
+fn a_payers_refund_of_a_point_lock_is_refused_before_graph_21() {
+    let (chain, _) = activated_chain();
+    let terms = point_terms_of(Z);
+    for graph in [recovery::SLIM_FROM, recovery::TX_LOCK_FROM] {
+        let l = own_lock(graph, terms.clone());
+        let (p, request, witness) = l.file(terms.clone().into());
+        let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true), "{graph}");
+    }
+}
+
+#[test]
+fn a_payers_refund_of_a_hash_lock_keeps_its_bytes_at_every_graph() {
+    let (chain, _) = activated_chain();
+    for graph in [recovery::SLIM_FROM, recovery::TX_LOCK_FROM, POINT_GRAPH] {
+        let l = own_lock(graph, terms());
+        let (p, request, witness) = l.file(terms().into());
+        let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!((owed.owed, owed.ineligible), (4, None), "{graph}");
+        let mut named = vec![1];
+        named.extend(l.id().as_bytes());
+        named.extend(1u32.to_be_bytes());
+        named.extend(l.own_note.message().to_bytes());
+        named.extend(terms().to_bytes());
+        let bytes = p.to_bytes(Format::at(graph));
+        assert!(bytes.windows(named.len()).any(|w| w == named), "{graph}");
     }
 }
