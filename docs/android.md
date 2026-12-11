@@ -118,6 +118,9 @@ protected, as on a hub's page (512 sat is the least a payout pays, so a
 claim on Bitcoin could not pay it: `LEAST_PAYOUT`); 512 sat or more on
 credit never reads as 100%. With nothing protected, any amount is not
 protected.
+Contracts of graph 18 and later, the only ones hubs quote and the app opens,
+hold no reserve of hers; what is said of a reserve here and below is of
+earlier contracts, which the app now refuses.
 The balance counts the reserve of each contract whose price is paid (its
 funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until
@@ -210,8 +213,8 @@ opens the page for what is on Bitcoin: its amount, where it stands, and
 its coins. Each coin's row opens that coin's sheet, which acts on that
 coin only: "Send onchain" and "Move to Licash", with one line over them.
 "Move to Licash" opens one chooser: the hub (the first whose live contracts
-have room for the coin, else the one that takes deposits, changeable among
-the hubs that take deposits or open contracts), then "Add to balance" or "Open
+have room for the coin, else the first, changeable among the hubs that
+open contracts), then "Add to balance" or "Open
 a contract", one recommended with a line why ("Your contract covers it" when
 that hub's live contracts have room for the coin, else a contract when the hub
 opens one for it). "Open a contract" goes on in the contract's own sheet for
@@ -378,7 +381,7 @@ by its id) for debugging, after saying what it reveals.
 ## Hubs and payments
 
 The app needs a hub on the same network: `licash-hub run --network signet
---chain URL --deposit-sweep-address ADDRESS`, with `--nostr-relay` (or
+--chain URL`, with `--nostr-relay` (or
 `--mailbox-relay`) for payments between wallets through their mailboxes,
 and `--tweaks` for silent payments: the app's code holds a silent payment
 address only if a hub it uses serves tweaks. Hubs make no Lightning
@@ -393,9 +396,8 @@ paid. One taking deposits on Bitcoin (`licash-swaps run` with `--deposits`)
 moves a coin of the app's into notes: moving one to Licash pays that coin whole
 to the first such provider the market ranks, tells it of the payment once confirmed, and
 claims the notes it locks; the move's details name the provider and its
-fee. Should none be announced, the app asks a hub trusted, as hubs of
-earlier releases took them (later ones refuse); a hub's "Fees and limits"
-no longer lists it. Nothing is trusted to a
+fee. Hubs take no deposits, so with no such provider announced there is
+none to move it with. Nothing is trusted to a
 provider, but it sees the amount, the memo and which payments go to one
 wallet. Receive says the provider's fee taken.
 Receive has a tab each for the Licash address (the wallet's payment code,
@@ -502,6 +504,10 @@ payee hub's. Its fee may be above what a swap usually costs (1% and 100
 sat), then marked "High fee" on the review. Should none be found, it says
 so ("no one can move it there right now") rather than that the balance is
 too small.
+A swap of notes is of point locks only: the app asks only a provider and hubs
+that name `point-locks`, and none else is tried. It claims the provider's lock
+protected where a contract of graph 21 or later of its is at that hub, and on
+trust, as a hash lock, where it has none.
 
 Payout deadlines are checked for every pending payout, independently of
 the ordinary progress display limit. A payment to a payment code is done
@@ -552,8 +558,7 @@ nothing taken, or if its funding can never confirm). The rest of the coin, issue
 as notes once its funding confirmed, is no line of its own: the contract's
 details say it. Then "Contract closed", what it paid back to the
 wallet's Bitcoin (closed early with the hub, or forced closed), from the
-contract at its hub, rather than a coin received. The move set up to take
-its reserve back as notes when it closes is no line until a close pays it.
+contract at its hub, rather than a coin received.
 
 Receive, showing the Licash code, says which identity it is of, in a chip above it, and lets the user pick another: the
 main one (the wallet's own code), or an anonymous identity, a separate
@@ -755,7 +760,7 @@ licash-wallet onchain scan        # coins paid on Bitcoin
 
 What this section says of a contract's reserve (paid with its price, back
 at its close, paying a forced close's fees) is of contracts of graph 17 and
-before. A contract of graph 18, which hubs quote now, has none: the price
+before, which the app refuses. A contract of graph 18, the earliest hubs quote, has none: the price
 is the hub's alone, and a forced close is paid from her own coins on Bitcoin.
 
 A hub's page sets up protection, a recovery contract, at the hubs that open
@@ -763,9 +768,8 @@ them (`licash-hub run --contracts`: under the mock authority on regtest,
 where such a contract protects nothing, and of genuine programs on signet and Mutinynet).
 A contract locks the hub's collateral on Bitcoin behind the notes there, up
 to its cap, until its last block to recover in, then closes by itself, its
-collateral back to the hub, and its reserve to a deposit of the hub's that
-swaps it for notes, not to a coin of the wallet's. Its price is paid from one
-coin of the wallet's on Bitcoin, spent whole: it pays the reserve and the hub's
+collateral back to the hub. Its price is paid from one
+coin of the wallet's on Bitcoin, spent whole: it pays the hub's
 fee, and all the rest of it is the owner's part of the contract, issued back
 to her as notes at that hub once its funding is 3 blocks deep (or claimed by a
 recovery should the hub never issue it), the hub charging its interest on its
@@ -851,7 +855,7 @@ paid, and its notes not refreshed, until the owner approves the new fees,
 asked when a payment there is refused for it (old beside new, then paid)
 and on the hub's page in Settings. A contract may be closed early with its
 hub, never without what it covers: Close says what the hub pays, the notes
-held there up to its cap and the reserve, in one transaction on Bitcoin,
+held there up to its cap, in one transaction on Bitcoin,
 and how much beyond the cap stays at the hub unprotected, which cashing out
 first takes too. The hub is asked whether anything spent those notes, then
 retires them as it signs the fold; they leave the balance as the close is
@@ -977,21 +981,10 @@ A lock paying her whose hub never issues it once told its preimage is
 activated on Bitcoin with a coin of her wallet as its expiry nears, if a
 contract of hers there can still claim it; that contract is then not
 closed early but forced closed, its claim taking the lock's pay branch.
-So the preimage of a deposit's lock is revealed only where such a contract
+So the preimage of a provider's lock is revealed only where such a contract
 claims it, with 15 blocks left at least and its checkpoint found of the
-chain the app sees; where her contracts there cannot claim it, the deposit
-waits and its coin returns to her on Bitcoin. A contract's reserve paid to
-its close deposit is asked of the hub as notes only while a contract of
-hers still protects notes there.
-
-### Recovering a reserve from the seed
-
-The core can find a contract's reserve with only the seed when the wallet
-file and the hub are both gone: `hub_keys` lists each hub's address and
-deposit root (keep them with the seed), and once the wallet found its coins
-again, `recover_closes(chain, address, root, from)` finds the payments of
-defaults to the close deposits of the contracts those coins opened and hands the network a refund of each 2016 blocks old, paid to the
-fallback address. The app has no screen for it yet.
+chain the app sees; where her contracts there cannot claim it, the lock
+waits and its coin returns to her on Bitcoin.
 
 ## Backup and restore
 
@@ -1013,7 +1006,7 @@ fallback address. The app has no screen for it yet.
   scan if not known when it was made); restoring with it scans from there,
   without it from block 1. A restored wallet watches its fallback addresses
   from the first, and 20 past the last one paid, so coins its copy received
-  there (a contract's reserve returned, a payout to itself) are found.
+  there (a payout to itself, say) are found.
 - **Backup file**: everything the wallet holds as of when it is saved (the
   wallet's database, which holds its contracts too, the birthday, the
   instances a contract's recovery needs, contacts), in a checksummed,

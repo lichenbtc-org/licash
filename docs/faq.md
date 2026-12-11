@@ -25,8 +25,7 @@ started must the wallet be online for its deadlines, and the app tells you.
 ### Who pays the Bitcoin fees of a recovery?
 
 Each side pays for its own moves. A recovery the hub does not dispute is
-about 7 kvB in all, and you pay it from your own coins on Bitcoin (from a
-contract's reserve, if it is of graph 17 or before). A dispute adds the hub's proof and, only against a false one,
+about 7 kvB in all, and you pay it from your own coins on Bitcoin. A dispute adds the hub's proof and, only against a false one,
 your challenge. A close you both sign is a single transaction.
 
 ### Can I hand money over as text, to someone without a wallet yet?
@@ -79,8 +78,7 @@ Each hub sets its prices: a fee to open, and yearly interest on the part
 of the contract it funds when you protect more than you deposit. The
 wallet shows them before you open, and you can pick another hub. You also
 keep coins on Bitcoin for the fees of a forced close: Licash won't start one
-without them. (A contract of graph 17 or before holds a reserve of yours for
-those fees instead, which comes back if you never recover.)
+without them.
 
 ### How much must a hub lock up?
 
@@ -91,7 +89,7 @@ Bitcoin's network) and the part of the cap you do not fund yourself. By default 
 
 Which notes are spent together, and when you ask, but not what a note is
 worth: amounts are hidden from it ([value-notes.md](value-notes.md)), except for notes
-issued in public (a deposit, a Lightning receipt), which the wallet pays to
+issued in public (a swap provider's lock, a funded note), which the wallet pays to
 itself once, for the hub's flat fee, so that it holds notes the hub knows
 nothing of. Without Tor it also sees your IP address, so use Tor. It cannot
 link a note's spending to its issuance, so it does not learn your balance or who pays whom. Notes

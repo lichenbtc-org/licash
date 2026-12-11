@@ -48,7 +48,7 @@ Bitcoin with BABE.
 ## What it costs
 
 A hub charges a fee to open a contract, and interest on any bitcoin it
-locks up beside yours when you protect more than you deposit. Each hub
+locks up beside yours when you protect more than you put in. Each hub
 sets its own prices, and the wallet shows them before you open. A recovery
 on Bitcoin, if you ever need one, is paid from your own coins there.
 
@@ -80,7 +80,8 @@ Licash is in public beta on Mutinynet, released from `main`
   pay or get paid onchain and over Lightning from the other side, use
   [this Mutinynet web wallet](https://mutinynetdev.sgn.space/).
 - **Everything locally:** `apps/e2e/run.sh` brings up a regtest network
-  with hubs, a Lightning gateway, swap providers and wallets in Docker.
+  with hubs, swap providers (which run the Lightning node) and wallets in
+  Docker.
 
 Found a bug? [Open an issue](https://github.com/lichenbtc-org/licash/issues/new/choose).
 Security problems go privately, see [SECURITY.md](SECURITY.md).
