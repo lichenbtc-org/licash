@@ -5,8 +5,9 @@
 //! the same file, as components of their own, through connections of
 //! their own.
 //!
-//! The file is of one layout: a version other than [`VERSION`] is refused,
-//! and nothing is migrated.
+//! The file is of one layout: an older version is brought to [`VERSION`]
+//! at open by the [`STEPS`] from it, in one transaction, and there is no
+//! step yet; a version without one, or a newer one, is refused, untouched.
 
 use std::{
     any::Any,
@@ -35,6 +36,10 @@ pub(crate) use licash_store::now;
 /// that wrote it finishes it.
 pub(crate) const COMPONENT: &str = "ledger";
 pub(crate) const VERSION: i64 = 6;
+
+/// The steps forward to [`VERSION`], one from each version a build since
+/// value notes wrote (docs/releases.md, Compatibility).
+const STEPS: &[licash_store::Step] = &[];
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -477,6 +482,7 @@ impl Store {
         }
         let lock = lock(path)?;
         let mut conn = licash_store::open(path, Kind::Hub).map_err(setup)?;
+        licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS).map_err(setup)?;
         check_version(&conn)?;
         // A file of before claims showed locks: the tables, empty.
         licash_store::component(&mut conn, SHOWN, SHOWN_VERSION, SHOWN_SCHEMA).map_err(setup)?;

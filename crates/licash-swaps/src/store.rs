@@ -3,8 +3,9 @@
 //! connection of their own. The wallet is the provider's, so the file is
 //! too: one copy of it is the provider whole.
 //!
-//! The file is of one layout: a version other than [`VERSION`] is refused,
-//! and nothing is migrated.
+//! The file is of one layout: an older version is brought to [`VERSION`]
+//! at open by the [`STEPS`] from it, in one transaction, and there is no
+//! step yet; a version without one, or a newer one, is refused, untouched.
 
 use std::{
     path::Path,
@@ -40,6 +41,10 @@ pub(crate) fn msat(value: i64) -> Msat {
 /// of schema 6 or before, which this version refuses.
 pub(crate) const COMPONENT: &str = "provider";
 pub(crate) const VERSION: i64 = 3;
+
+/// The steps forward to [`VERSION`], one from each version a build since
+/// value notes wrote (docs/releases.md, Compatibility).
+const STEPS: &[licash_store::Step] = &[];
 
 const SCHEMA: &str = "
 -- The provider's identity.
@@ -214,8 +219,8 @@ impl Store {
 
     /// The provider's tables in the wallet's file at `path`.
     pub(crate) fn open(path: &Path) -> Result<Self, Error> {
-        let conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
-        match licash_store::component_version(&conn, COMPONENT).map_err(setup)? {
+        let mut conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
+        match licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS).map_err(setup)? {
             Some(VERSION) => Ok(Self {
                 conn: Mutex::new(conn),
             }),

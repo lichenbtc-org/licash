@@ -3,10 +3,11 @@
 //! it see each step whole. Modules of other crates keep their tables in the
 //! same file as components of their own (`contracts`, `provider`).
 //!
-//! The file is of one layout: a version other than [`VERSION`] is refused,
-//! and nothing is migrated. The owner of a wallet of the schema before
-//! gives its notes up, keeping its coins on Bitcoin, with
-//! [`crate::give_up_notes`].
+//! The file is of one layout: an older version is brought to [`VERSION`]
+//! at open by the [`STEPS`] from it, in one transaction, and there is no
+//! step yet; a version without one, or a newer one, is refused, untouched.
+//! The owner of a wallet of the schema before value notes gives its notes
+//! up, keeping its coins on Bitcoin, with [`crate::give_up_notes`].
 
 use std::{
     path::Path,
@@ -24,9 +25,13 @@ pub(crate) use licash_store::now;
 /// The component the wallet's tables are, and its version. 8 holds value
 /// notes (`docs/value-notes.md`), each of any amount; a file of 7 or less
 /// holds notes of fixed denominations, which this version cannot spend and
-/// never migrates: it is refused, untouched ([`Store::open`]).
+/// has no step from: it is refused, untouched ([`Store::open`]).
 pub(crate) const COMPONENT: &str = "wallet";
 pub(crate) const VERSION: i64 = 8;
+
+/// The steps forward to [`VERSION`], one from each version a build since
+/// value notes wrote (docs/releases.md, Compatibility).
+const STEPS: &[licash_store::Step] = &[];
 
 // Amounts of notes (notes, payments, locks, fees of a hub or a provider)
 // are millisatoshis; amounts on Bitcoin (a deposit, a payout's coin and
@@ -493,8 +498,8 @@ impl Store {
         if !licash_store::exists(path) {
             return Err(Error::Setup(format!("no wallet at {}", path.display())));
         }
-        let conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
-        match licash_store::component_version(&conn, COMPONENT).map_err(setup)? {
+        let mut conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
+        match licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS).map_err(setup)? {
             Some(VERSION) => {}
             Some(7) => {
                 return Err(Error::Setup(format!(

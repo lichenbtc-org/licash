@@ -11,7 +11,10 @@
 //! used there, which proves nothing else; it never infers work from it.
 //! A component's version moves only with a step forward from every version
 //! a build since value notes wrote, tested on a file written before it
-//! (docs/releases.md, Compatibility): [`component`] refuses any other.
+//! (docs/releases.md, Compatibility): a module declares its steps and
+//! brings its tables forward at open by [`step_forward`], in one
+//! transaction, and [`component`] refuses any version it finds other than
+//! its own. A newer version is refused, never stepped down.
 //!
 //! The file says what it is by SQLite's `application_id`, and is refused
 //! when it is another's, or made by an earlier layout of Licash, which left
@@ -183,7 +186,7 @@ pub fn open(path: &Path, kind: Kind) -> Result<Connection, Error> {
 
 /// The file of `kind` at `path` for reading it as it is, by a connection
 /// that cannot write: none if there is no file. A reader reaches the
-/// tables its writer made, and no more: it creates and migrates nothing.
+/// tables its writer made, and no more: it creates and steps nothing.
 pub fn inspect(path: &Path, kind: Kind) -> Result<Option<Connection>, Error> {
     #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     if !path.try_exists()? {
@@ -199,8 +202,73 @@ pub fn inspect(path: &Path, kind: Kind) -> Result<Option<Connection>, Error> {
     Ok(Some(conn))
 }
 
+/// What a [`Step`] does, inside the transaction that records its version.
+pub enum Run {
+    Sql(&'static str),
+    Code(fn(&Transaction<'_>) -> Result<(), Error>),
+}
+
+/// The move of a component's tables from version `from` to `from + 1`.
+pub struct Step {
+    pub from: i64,
+    pub run: Run,
+}
+
+/// Bring `name`'s tables to `version` by `steps`, if they are older and a
+/// step is there from each version between: all of them in one IMMEDIATE
+/// transaction, which records the new version with them. A step that fails
+/// rolls the whole of it back and leaves the file as it was. The version
+/// kept after it is returned, none if the tables were never made.
+///
+/// A version newer than `version`, an older one with a step missing, and
+/// none are left as they are for the caller to refuse or make: this never
+/// creates, and never moves a version down. The tables made by
+/// [`component`] are those of `version` as they are, so a step must leave
+/// what its chain from every older version would.
+pub fn step_forward(
+    conn: &mut Connection,
+    name: &str,
+    version: i64,
+    steps: &[Step],
+) -> Result<Option<i64>, Error> {
+    let found = component_version(conn, name)?;
+    if !found.is_some_and(|v| chained(v, version, steps)) {
+        return Ok(found);
+    }
+    write(conn, |tx| {
+        let Some(from) = component_version(tx, name)? else {
+            return Ok(None);
+        };
+        if !chained(from, version, steps) {
+            return Ok(Some(from));
+        }
+        for v in from..version {
+            let step = steps
+                .iter()
+                .find(|s| s.from == v)
+                .ok_or_else(|| Error::Setup(format!("{name} has no step from {v}")))?;
+            match &step.run {
+                Run::Sql(sql) => tx.execute_batch(sql)?,
+                Run::Code(f) => f(tx)?,
+            }
+        }
+        tx.execute(
+            "UPDATE schema_versions SET version = ?2 WHERE component = ?1",
+            rusqlite::params![name, version],
+        )?;
+        Ok(Some(version))
+    })
+}
+
+/// Whether `from` is older than `version` and a step starts at each version
+/// from it up to it.
+fn chained(from: i64, version: i64, steps: &[Step]) -> bool {
+    from < version && (from..version).all(|v| steps.iter().any(|s| s.from == v))
+}
+
 /// Make `name`'s tables with `ddl`, as its `version`, unless they were.
-/// Another version of them is refused: nothing is migrated.
+/// Another version of them is refused: one older is first brought forward
+/// by [`step_forward`], by a caller that has steps.
 pub fn component(conn: &mut Connection, name: &str, version: i64, ddl: &str) -> Result<(), Error> {
     if component_version(conn, name)? == Some(version) {
         return Ok(());
@@ -578,6 +646,139 @@ mod tests {
         assert!(component(&mut conn, "half", 1, bad).is_err());
         assert_eq!(component_version(&conn, "half").unwrap(), None);
         assert!(conn.prepare("SELECT a FROM half").is_err());
+    }
+
+    const V1: &str = "CREATE TABLE t (n INTEGER) STRICT;";
+
+    fn add_column(tx: &Transaction<'_>) -> Result<(), Error> {
+        tx.execute_batch("ALTER TABLE t ADD COLUMN label TEXT")?;
+        Ok(())
+    }
+
+    fn fill_label(tx: &Transaction<'_>) -> Result<(), Error> {
+        tx.execute("UPDATE t SET label = 'n' || n", [])?;
+        Ok(())
+    }
+
+    fn fails_after_writing(tx: &Transaction<'_>) -> Result<(), Error> {
+        tx.execute("DELETE FROM t", [])?;
+        Err(Error::Setup("step failed".into()))
+    }
+
+    /// A file a build that reads version 1 of `t` wrote, with two rows,
+    /// closed and opened again as a later build opens it.
+    fn written_at_one(dir: &tempfile::TempDir) -> (PathBuf, Connection) {
+        let path = file(dir);
+        let mut conn = create(&path, Kind::Hub).unwrap();
+        component(&mut conn, "t", 1, V1).unwrap();
+        conn.execute("INSERT INTO t VALUES (1), (2)", []).unwrap();
+        drop(conn);
+        let conn = open(&path, Kind::Hub).unwrap();
+        (path, conn)
+    }
+
+    fn rows(c: &Connection, sql: &str) -> Vec<(i64, Option<String>)> {
+        c.prepare(sql)
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1).ok())))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_component_is_stepped_from_version_one_to_three_in_one_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut conn) = written_at_one(&dir);
+        let steps = [
+            Step {
+                from: 2,
+                run: Run::Code(fill_label),
+            },
+            Step {
+                from: 1,
+                run: Run::Sql("ALTER TABLE t ADD COLUMN label TEXT"),
+            },
+        ];
+        let kept = step_forward(&mut conn, "t", 3, &steps).unwrap();
+        assert_eq!(kept, Some(3));
+        assert_eq!(component_version(&conn, "t").unwrap(), Some(3));
+        assert_eq!(
+            rows(&conn, "SELECT n, label FROM t ORDER BY n"),
+            [(1, Some("n1".into())), (2, Some("n2".into()))]
+        );
+        assert_eq!(step_forward(&mut conn, "t", 3, &steps).unwrap(), Some(3));
+        component(&mut conn, "t", 3, V1).unwrap();
+    }
+
+    #[test]
+    fn a_failing_step_leaves_the_version_and_the_data_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut conn) = written_at_one(&dir);
+        let steps = [
+            Step {
+                from: 1,
+                run: Run::Code(add_column),
+            },
+            Step {
+                from: 2,
+                run: Run::Code(fails_after_writing),
+            },
+        ];
+        let failed = step_forward(&mut conn, "t", 3, &steps).unwrap_err();
+        assert!(failed.to_string().contains("step failed"));
+        assert_eq!(component_version(&conn, "t").unwrap(), Some(1));
+        assert_eq!(rows(&conn, "SELECT n, NULL FROM t ORDER BY n").len(), 2);
+        assert!(conn.prepare("SELECT label FROM t").is_err());
+    }
+
+    #[test]
+    fn a_newer_version_is_left_untouched_and_never_stepped_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut conn) = written_at_one(&dir);
+        let steps = [Step {
+            from: 1,
+            run: Run::Code(add_column),
+        }];
+        assert_eq!(step_forward(&mut conn, "t", 1, &steps).unwrap(), Some(1));
+        assert_eq!(step_forward(&mut conn, "t", 0, &steps).unwrap(), Some(1));
+        assert_eq!(component_version(&conn, "t").unwrap(), Some(1));
+        let refused = component(&mut conn, "t", 0, V1).unwrap_err();
+        assert!(refused
+            .to_string()
+            .contains("version 1, this build reads 0"));
+        assert!(conn.prepare("SELECT label FROM t").is_err());
+    }
+
+    #[test]
+    fn a_gap_in_the_steps_is_left_for_the_caller_to_refuse_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut conn) = written_at_one(&dir);
+        let gap = [Step {
+            from: 2,
+            run: Run::Code(add_column),
+        }];
+        assert_eq!(step_forward(&mut conn, "t", 3, &gap).unwrap(), Some(1));
+        assert_eq!(step_forward(&mut conn, "t", 2, &[]).unwrap(), Some(1));
+        assert_eq!(component_version(&conn, "t").unwrap(), Some(1));
+        assert!(conn.prepare("SELECT label FROM t").is_err());
+        let refused = component(&mut conn, "t", 3, V1).unwrap_err();
+        assert!(refused
+            .to_string()
+            .contains("version 1, this build reads 3"));
+    }
+
+    #[test]
+    fn stepping_a_component_never_made_makes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = create(&file(&dir), Kind::Hub).unwrap();
+        let steps = [Step {
+            from: 1,
+            run: Run::Sql("CREATE TABLE made (n INTEGER) STRICT;"),
+        }];
+        assert_eq!(step_forward(&mut conn, "t", 2, &steps).unwrap(), None);
+        assert_eq!(component_version(&conn, "t").unwrap(), None);
+        assert!(conn.prepare("SELECT n FROM made").is_err());
     }
 
     #[test]
