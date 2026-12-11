@@ -57,10 +57,6 @@ names the build that reads it.
   bridge, nor upgraded apps a bridge of beta-1. Upgrade a public bridge as
   its apps move to `main`.
 
-`apps/e2e/upgrade.sh` plays this: the regtest ecosystem on beta-1's images
-and a wallet of beta-1, then this checkout's hubs refusing the same volumes
-and its library the same wallet, which beta-1 still reads.
-
 ## Compatibility
 
 Wallets, hubs, swap providers, bridges and observatories of any build still
