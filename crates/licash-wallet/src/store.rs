@@ -31,7 +31,9 @@ pub(crate) use licash_store::now;
 /// roles: a column of `locks` (null for every lock before, which names a
 /// hash) and two tables, empty for every wallet before. 11 adds the point
 /// of a point lock the wallet made: a column of `locks`, null for every
-/// lock before, which names a hash.
+/// lock before, which names a hash, and the tweak of a swap of point
+/// locks: a column of `swaps`, null for every swap before, which is of
+/// hashes.
 pub(crate) const COMPONENT: &str = "wallet";
 pub(crate) const VERSION: i64 = 11;
 
@@ -114,11 +116,15 @@ CREATE TABLE owed_tx_locks (
 
 /// The point a lock the wallet made is paid by the scalar of
 /// (`crate::locks`): none of a hash lock, which every lock before this
-/// column is. Of such a lock, `hash` is the point's x coordinate.
+/// column is. Of such a lock, `hash` is the point's x coordinate. And the
+/// tweak of a swap of point locks (`crate::swaps`), whose `preimage` is
+/// then the scalar of the point locked to the provider: none of a swap of
+/// hashes, which every swap before this column is.
 macro_rules! point_locks_ddl {
     () => {
         "
 ALTER TABLE locks ADD COLUMN point BLOB CHECK (point IS NULL OR length(point) = 33);
+ALTER TABLE swaps ADD COLUMN tweak BLOB CHECK (tweak IS NULL OR length(tweak) = 32);
 "
     };
 }

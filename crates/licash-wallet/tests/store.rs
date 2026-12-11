@@ -133,6 +133,7 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
              ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
              ALTER TABLE locks DROP COLUMN point;
+             ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 8 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -194,6 +195,7 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
              ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
              ALTER TABLE locks DROP COLUMN point;
+             ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 9 WHERE component = 'wallet';",
         )
         .unwrap();
@@ -259,12 +261,23 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
         let db = Connection::open(path(&dir)).unwrap();
         db.execute_batch(
             "ALTER TABLE locks DROP COLUMN point;
+             ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 10 WHERE component = 'wallet';",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO swaps (hash, provider, preimage, from_hub, to_hub, amount, fee, created_at)
+             SELECT zeroblob(32), 'http://swaps.test', zeroblob(32), id, id, 5000, 1000, 1
+             FROM hubs",
+            [],
         )
         .unwrap();
     }
     let wallet = Wallet::open(&path(&dir), Link(net.clone())).unwrap();
     assert_eq!(wallet.balance().unwrap(), kept);
+    let swaps = wallet.swaps().unwrap();
+    assert_eq!(swaps.len(), 1);
+    assert_eq!(swaps[0].state, licash_wallet::SwapState::Open);
     let locks = wallet.locks().unwrap();
     assert_eq!(
         (locks[0].id.as_str(), locks[0].point, locks[0].hash),
@@ -288,6 +301,10 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
         )
         .unwrap();
     assert_eq!(version, 11);
+    let tweak: Option<Vec<u8>> = db
+        .query_row("SELECT tweak FROM swaps", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tweak, None);
 }
 
 /// A wallet file of a later build is refused, and left byte for byte.

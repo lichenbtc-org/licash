@@ -15,14 +15,25 @@
 //! one wallet. The address is derived from the seed and a number stored
 //! with the swap (`receive_owners`), so a retry asks the same one and a
 //! restored wallet derives it again.
+//!
+//! A swap is of point locks instead when the provider and both hubs name
+//! `point-locks` and the wallet has a guard for such locks
+//! ([`Wallet::guard_point_locks`]): the wallet draws a scalar `t` and a
+//! tweak `d`, records both with the swap before it locks to the provider
+//! at `from` under the point of `t`, and asks the provider with `d` to lock
+//! at `to` under the point of `t + d`. It claims that lock with `t + d`,
+//! which shows the provider `t`: the two hubs see unrelated points, and the
+//! swap's id here is the x coordinate of the first. A hash swap is made
+//! otherwise.
 
 use licash::{
     amount::Msat,
+    crypto::{generator_mul, random_scalar, Point, ScalarBytes},
     spend::{lock_hash, ProposalId},
 };
 use licash_api::{
     swaps::{self, State as Theirs},
-    Code, Info,
+    Code, Info, FEATURE_POINT_LOCKS,
 };
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
@@ -30,9 +41,9 @@ use std::{sync::PoisonError, time::Duration};
 
 use crate::{
     both, hub_url,
-    locks::Pays,
+    locks::{Condition, Pays},
     market::{self, Outcome},
-    now, sql, unavailable, Error, LockState, Transport, Wallet,
+    now, sql, unavailable, Error, LockState, Transport, Wallet, PROTECTED_MARGIN,
 };
 
 /// Blocks the provider's lock leaves the wallet to claim it, beyond the
@@ -158,7 +169,11 @@ pub enum SwapState {
 /// A swap as recorded, to take it on.
 struct Record {
     provider: String,
+    /// The preimage of the hash the wallet locked under, or of a swap of
+    /// point locks, the scalar of the point it locked under.
     preimage: [u8; 32],
+    /// Of a swap of point locks, its tweak.
+    tweak: Option<[u8; 32]>,
     from: (i64, String),
     to: String,
     amount: Msat,
@@ -166,8 +181,73 @@ struct Record {
     open: bool,
 }
 
+/// What a wallet draws to swap, before it locks anything: what pays its
+/// lock to the provider, and what it claims the provider's lock with.
+struct Secret {
+    /// The swap's id: the lock's hash, or its point's x coordinate.
+    id: [u8; 32],
+    /// The preimage, or the scalar of the point locked to the provider.
+    preimage: [u8; 32],
+    tweak: Option<[u8; 32]>,
+    condition: Condition,
+}
+
+impl Secret {
+    fn hash() -> Self {
+        let mut preimage = [0; 32];
+        OsRng.fill_bytes(&mut preimage);
+        let hash = lock_hash(&preimage);
+        Self {
+            id: hash,
+            preimage,
+            tweak: None,
+            condition: Condition::Hash(hash),
+        }
+    }
+
+    fn point() -> Self {
+        let (t, d) = (random_scalar(), random_scalar());
+        let point = Point::from_projective(&generator_mul(&t));
+        Self {
+            id: point.x_only(),
+            preimage: ScalarBytes::from_scalar(&t).0,
+            tweak: Some(ScalarBytes::from_scalar(&d).0),
+            condition: Condition::Point(point),
+        }
+    }
+}
+
+/// What claims the provider's lock of a swap recorded so: the preimage, or
+/// `t + d` of a swap of point locks, and the point that lock is under.
+fn claimed_with(record: &Record) -> Result<([u8; 32], Option<Point>), Error> {
+    let Some(tweak) = record.tweak else {
+        return Ok((record.preimage, None));
+    };
+    let scalar = |bytes: &[u8; 32]| {
+        ScalarBytes(*bytes)
+            .to_scalar()
+            .map_err(|_| Error::Invalid("a swap's recorded scalar is not a scalar".into()))
+    };
+    let sum = scalar(&record.preimage)? + scalar(&tweak)?;
+    Ok((
+        ScalarBytes::from_scalar(&sum).0,
+        Some(Point::from_projective(&generator_mul(&sum))),
+    ))
+}
+
 /// Swaps.
 impl<T: Transport> Wallet<T> {
+    /// Whether a swap through `offer` between hubs of `from` and `to` is
+    /// of point locks: the provider and both hubs name them, and the wallet
+    /// has a guard for claiming them ([`Wallet::guard_point_locks`]).
+    fn swaps_points(&self, offer: &swaps::Info, from: &Info, to: &Info) -> bool {
+        let names = |features: &[String], feature: &str| features.iter().any(|f| f == feature);
+        names(&offer.features, swaps::FEATURE_POINT_SWAPS)
+            && names(&from.features, FEATURE_POINT_LOCKS)
+            && names(&to.features, FEATURE_POINT_LOCKS)
+            && self.point_lock_guard().is_some()
+    }
+
     /// Swap notes at the hub at `from` for `amount` at the hub at `to`,
     /// both added, through the provider at `provider`: lock the amount and
     /// its fee to the provider at `from`, then claim the provider's lock at
@@ -225,6 +305,7 @@ impl<T: Transport> Wallet<T> {
         let ((from_said, to_said), offer) = both(hubs, self.fresh_terms(&provider)).await;
         let ((_, from_info), (_, to_info)) = (from_said?, to_said?);
         let offer: swaps::Info = offer?;
+        let points = self.swaps_points(&offer, &from_info, &to_info);
         let Terms { fee, expiry, .. } = terms(
             &provider,
             &offer,
@@ -232,19 +313,29 @@ impl<T: Transport> Wallet<T> {
             (&to, &to_info),
             amount,
             limits,
+            points,
         )?;
-        let mut preimage = [0; 32];
-        OsRng.fill_bytes(&mut preimage);
-        let hash = lock_hash(&preimage);
+        // Recorded with the swap, with its lock, before the lock is sent.
+        let Secret {
+            id: hash,
+            preimage,
+            tweak,
+            condition,
+        } = if points {
+            Secret::point()
+        } else {
+            Secret::hash()
+        };
         let insert = |tx: &rusqlite::Transaction<'_>| -> Result<(), Error> {
             tx.execute(
                 "INSERT INTO swaps
-                    (hash, provider, preimage, from_hub, to_hub, amount, fee, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (hash, provider, preimage, tweak, from_hub, to_hub, amount, fee, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     hash,
                     provider,
                     preimage,
+                    tweak,
                     from_hub,
                     to_hub,
                     sql(amount)?,
@@ -266,7 +357,7 @@ impl<T: Transport> Wallet<T> {
                 at,
                 &offer.address,
                 total,
-                hash,
+                condition,
                 Some(expiry),
                 Pays::Nothing,
                 costs.map(|most| most.saturating_sub(fee)),
@@ -409,13 +500,14 @@ impl<T: Transport> Wallet<T> {
             }
         };
         let theirs = hex::encode(theirs);
+        let (secret, _) = claimed_with(&record)?;
         // The chain as the hub of the wallet's lock says it is, too: a
         // provider's hub saying it is behind, to have the preimage of an
         // expired lock revealed, is believed only if both say so. As that
         // hub said it just now, its lock looked at unsettled.
         let info = self.hub(&record.from.1)?.1;
         let seen = info.locks.map_or(0, |l| l.height);
-        match (self.claim_seen(&record.to, &theirs, &record.preimage, seen, owner)).await {
+        match (self.claim_seen(&record.to, &theirs, &secret, seen, owner)).await {
             Ok(_) | Err(Error::AlreadyReceived) => {}
             Err(e @ (Error::Invalid(_) | Error::PaysNothing)) => {
                 return self.fail_swap(hash, &format!("the provider's lock was not claimed: {e}"));
@@ -450,13 +542,16 @@ impl<T: Transport> Wallet<T> {
         let (_, from_info) = self.hub(&record.from.1)?;
         let (_, to_info) = self.hub(&record.to)?;
         let owner = self.owner_of_request(hash)?;
-        let request = swaps::Request::new(
+        let mut request = swaps::Request::new(
             &from_info.address,
             id,
             &to_info.address,
             &self.owner_keys(owner)?.address(),
             record.amount,
         );
+        if let Some(tweak) = record.tweak {
+            request = request.tweaked(&ScalarBytes(tweak));
+        }
         let swap: swaps::Swap = match self.post(provider, swaps::SWAPS, &request).await {
             Ok(swap) => swap,
             // Refused before the provider took it.
@@ -507,9 +602,16 @@ impl<T: Transport> Wallet<T> {
             }
             Err(e) => return Err(e),
         };
-        if incoming.hash != *hash {
-            self.fail_swap(hash, "the provider's lock is under another hash")?;
-            return Ok(None);
+        match claimed_with(record)?.1 {
+            Some(point) if incoming.point != Some(point.0) => {
+                self.fail_swap(hash, "the provider's lock is under another point")?;
+                return Ok(None);
+            }
+            None if incoming.point.is_some() || incoming.hash != *hash => {
+                self.fail_swap(hash, "the provider's lock is under another hash")?;
+                return Ok(None);
+            }
+            _ => {}
         }
         if incoming.amount < record.amount {
             let reason = format!(
@@ -518,6 +620,18 @@ impl<T: Transport> Wallet<T> {
             );
             self.fail_swap(hash, &reason)?;
             return Ok(None);
+        }
+        // Its scalar is revealed only with protection's margin left.
+        if record.tweak.is_some() {
+            let height = incoming.height.max(self.tip()?.unwrap_or(0));
+            if incoming.expiry < height.saturating_add(PROTECTED_MARGIN) {
+                let reason = format!(
+                    "the provider's lock expires at {}, too soon to claim at {height}",
+                    incoming.expiry
+                );
+                self.fail_swap(hash, &reason)?;
+                return Ok(None);
+            }
         }
         self.store.write(|tx| {
             tx.execute(
@@ -549,7 +663,7 @@ impl<T: Transport> Wallet<T> {
         let record = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT s.provider, s.preimage, s.from_hub, f.url, t.url, s.amount, s.theirs,
-                    s.done_at IS NULL AND s.failed IS NULL
+                    s.done_at IS NULL AND s.failed IS NULL, s.tweak
                  FROM swaps s JOIN reach f ON f.hub = s.from_hub JOIN reach t ON t.hub = s.to_hub
                  WHERE s.hash = ?1",
                 [hash],
@@ -562,6 +676,7 @@ impl<T: Transport> Wallet<T> {
                         amount: crate::store::msat(r.get::<_, i64>(5)?),
                         theirs: r.get(6)?,
                         open: r.get(7)?,
+                        tweak: r.get(8)?,
                     })
                 },
             )
@@ -607,8 +722,16 @@ impl<T: Transport> Wallet<T> {
                 }
                 self.witnessed(&to, &to_info, info, &provider)?;
                 let amount = amount.max(info.min);
-                let Terms { fee, margin, .. } =
-                    terms(&provider, info, from_at, (&to, &to_info), amount, limits)?;
+                let points = self.swaps_points(info, &from_info, &to_info);
+                let Terms { fee, margin, .. } = terms(
+                    &provider,
+                    info,
+                    from_at,
+                    (&to, &to_info),
+                    amount,
+                    limits,
+                    points,
+                )?;
                 Ok((amount, fee, margin))
             })
             .await?;
@@ -753,7 +876,9 @@ struct Terms {
 /// The terms of a swap of `amount` from hub `from` to hub `to` on what the
 /// provider offers, unless it swaps not between them, not that amount now,
 /// or more than `limits` allow, or hub `from` admits no lock that expires
-/// late enough for the provider to lock its margin earlier.
+/// late enough for the provider to lock its margin earlier, or, of a swap
+/// of point locks, early enough for the wallet to claim its lock with
+/// [`PROTECTED_MARGIN`] blocks left.
 fn terms(
     provider: &str,
     offer: &swaps::Info,
@@ -761,6 +886,7 @@ fn terms(
     (to, to_info): (&str, &Info),
     amount: Msat,
     limits: SwapLimits,
+    points: bool,
 ) -> Result<Terms, Error> {
     if amount.is_zero() {
         return Err(Error::Invalid("nothing to swap".into()));
@@ -821,7 +947,11 @@ fn terms(
     // The provider's lock would expire too soon to claim, or before it is
     // made: it declines once the wallet's lock is made, which then stays
     // locked until it expires.
-    let room = height.max(at_from.height).saturating_add(SWAP_ROOM);
+    let least = match points {
+        true => SWAP_ROOM.max(PROTECTED_MARGIN),
+        false => SWAP_ROOM,
+    };
+    let room = height.max(at_from.height).saturating_add(least);
     if expiry.saturating_sub(margin) < room {
         return Err(Error::Invalid(format!(
             "provider {provider} locks at {to} {margin} blocks before the wallet's lock \

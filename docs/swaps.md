@@ -100,7 +100,9 @@ agree (a point lock without a tweak, or a hash lock with one, is declined),
 and the tweak leaves a point; otherwise it declines, and the client's
 lock is given up as for any declined swap. It never takes one into its own
 hub's notes. It names `point-locks` in `/v1/swaps/info` features; a client
-asks only a provider that does, between hubs that do. The swap's `hash` in
+asks only a provider that does, between hubs that do, and only if it
+guards point locks (it records `t` and `d` with the swap before it locks,
+and makes a hash swap otherwise). The swap's `hash` in
 its record is a hash of the point locked to at `to`, so that one swap is
 taken to a point. Its provider's file is of version 4, which adds the table
 `provider_points` (a swap with no row is a swap of a hash); a file of
