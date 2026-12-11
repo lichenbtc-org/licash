@@ -707,6 +707,38 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
     }
     assert_eq!(swaps::FEATURE_POINT_SWAPS, licash_api::FEATURE_POINT_LOCKS);
 
+    // A swap paid by one lock names no parts, as a request of a build
+    // before them; one paid by several lists the others, a point lock's
+    // part with the scalar it exceeds the first's by.
+    assert!(plain.parts.is_empty());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("parts"));
+    let second = ProposalId::from_bytes([0xce; 32]);
+    let third = ProposalId::from_bytes([0xcf; 32]);
+    let split = plain
+        .clone()
+        .with_part(swaps::Part::new(&hub_b.address(), &second))
+        .with_part(swaps::Part::new(&client.address(), &third).tweaked(&scalar));
+    assert_eq!(json(&split), split);
+    let all = split.all_parts().unwrap();
+    let locks: Vec<_> = all.iter().map(|p| p.lock().unwrap()).collect();
+    assert_eq!(locks, [id, second, third]);
+    assert_eq!(all[0].from, hub_a.address());
+    assert_eq!(all[2].tweak().unwrap(), Some(scalar));
+    assert_eq!(all[1].tweak().unwrap(), None);
+    assert_eq!(plain.all_parts().unwrap().len(), 1);
+    let mut bad = split.clone();
+    bad.parts[0].lock = Hex(vec![1; 31]);
+    assert_eq!(bad.all_parts().unwrap_err().code, Code::Invalid);
+    let mut bad = split.clone();
+    bad.parts[1].tweak = Some(Hex(vec![0; 32]));
+    assert_eq!(bad.all_parts().unwrap_err().code, Code::Invalid);
+    let many = Request {
+        parts: vec![swaps::Part::new(&hub_b.address(), &second); swaps::MAX_PARTS],
+        ..plain.clone()
+    };
+    assert_eq!(many.all_parts().unwrap_err().code, Code::Invalid);
+    assert_eq!(swaps::FEATURE_PARTS, "parts");
+
     let swap = Swap {
         id: Hex(id.as_bytes().to_vec()),
         state: State::Locked,

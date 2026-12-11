@@ -424,6 +424,14 @@ pub const FEATURE_RELEASE: &str = "release";
 /// ([`Request::tweak`]): [`crate::FEATURE_POINT_LOCKS`], of a hub.
 pub const FEATURE_POINT_SWAPS: &str = crate::FEATURE_POINT_LOCKS;
 
+/// The [`Info::features`] of a provider taking a swap of notes paid by
+/// several locks at as many hubs ([`Request::parts`]).
+pub const FEATURE_PARTS: &str = "parts";
+
+/// The most locks, at as many hubs, that pay one swap: the request's own
+/// and its [`Request::parts`].
+pub const MAX_PARTS: usize = 8;
+
 /// Ask a provider to give up the client's `lock` at hub `from`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseRequest {
@@ -692,6 +700,20 @@ pub struct LightningQuoted {
 /// [`FEATURE_POINT_SWAPS`] takes it, between hubs naming
 /// [`crate::FEATURE_POINT_LOCKS`]: a point lock goes with a tweak, a hash
 /// lock without.
+///
+/// A client whose balance is split between hubs pays one swap from
+/// several, each lock a part of its payment: the request's own `from`,
+/// `lock` and `tweak` are the first part, and `parts` are the others, each
+/// at a hub of its own, which the provider claims all or none of: it makes
+/// one lock at `to` and, once the client claims it, claims every part with
+/// the secret that claim shows. Together the parts pay `amount` and the
+/// provider's fee on it, `amount` being what the client receives at `to`.
+/// Hash locks all lie under the one hash, and a part has no tweak. Point
+/// locks lie under `T` (the first part) and `T + e·G` (the others, `e` the
+/// part's `tweak`, nonzero and unlike any other's), so that no two hubs see
+/// one point. A provider takes parts only if it names [`FEATURE_PARTS`],
+/// and one that does not would take the first alone: a client asks no
+/// other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub from: Address,
@@ -702,6 +724,56 @@ pub struct Request {
     pub amount: Msat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tweak: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+/// A lock beside a [`Request`]'s own, at another hub, which pays the
+/// provider as a part of the swap. Of a point lock, `tweak` is the scalar
+/// `e` its point exceeds the first part's by: `T + e·G`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub from: Address,
+    pub lock: Hex,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweak: Option<Hex>,
+}
+
+impl Part {
+    pub fn new(from: &Address, lock: &ProposalId) -> Self {
+        Self {
+            from: *from,
+            lock: Hex(lock.as_bytes().to_vec()),
+            tweak: None,
+        }
+    }
+
+    /// This part of a point lock, `tweak` more than the first.
+    pub fn tweaked(mut self, tweak: &ScalarBytes) -> Self {
+        self.tweak = Some(Hex(tweak.0.to_vec()));
+        self
+    }
+
+    pub fn lock(&self) -> Result<ProposalId, Problem> {
+        Ok(ProposalId::from_bytes(self.lock.array("lock")?))
+    }
+
+    /// The tweak of a part of point locks, if it names one: a nonzero
+    /// scalar.
+    pub fn tweak(&self) -> Result<Option<ScalarBytes>, Problem> {
+        scalar(self.tweak.as_ref())
+    }
+}
+
+fn scalar(tweak: Option<&Hex>) -> Result<Option<ScalarBytes>, Problem> {
+    let Some(tweak) = tweak else {
+        return Ok(None);
+    };
+    let tweak = ScalarBytes(tweak.array("tweak")?);
+    tweak
+        .to_nonzero()
+        .map_err(|_| Problem::invalid("tweak must be a nonzero scalar"))?;
+    Ok(Some(tweak))
 }
 
 impl Request {
@@ -719,7 +791,14 @@ impl Request {
             address: *address,
             amount,
             tweak: None,
+            parts: Vec::new(),
         }
+    }
+
+    /// This request paid also by `part`, a lock at another hub.
+    pub fn with_part(mut self, part: Part) -> Self {
+        self.parts.push(part);
+        self
     }
 
     /// This request for a point lock, tweaked by `tweak`.
@@ -734,14 +813,31 @@ impl Request {
 
     /// The tweak of a point lock's swap, if it names one: a nonzero scalar.
     pub fn tweak(&self) -> Result<Option<ScalarBytes>, Problem> {
-        let Some(tweak) = &self.tweak else {
-            return Ok(None);
+        scalar(self.tweak.as_ref())
+    }
+
+    /// Every part paying the swap, the request's own lock first: at most
+    /// [`MAX_PARTS`], each with a lock of 32 bytes and a tweak if it names
+    /// one, a nonzero scalar.
+    pub fn all_parts(&self) -> Result<Vec<Part>, Problem> {
+        if self.parts.len() >= MAX_PARTS {
+            return Err(Problem::invalid(format!(
+                "a swap is paid by {MAX_PARTS} locks at most"
+            )));
+        }
+        let first = Part {
+            from: self.from,
+            lock: self.lock.clone(),
+            tweak: self.tweak.clone(),
         };
-        let tweak = ScalarBytes(tweak.array("tweak")?);
-        tweak
-            .to_nonzero()
-            .map_err(|_| Problem::invalid("tweak must be a nonzero scalar"))?;
-        Ok(Some(tweak))
+        let all: Vec<Part> = std::iter::once(first)
+            .chain(self.parts.iter().cloned())
+            .collect();
+        for part in &all {
+            part.lock()?;
+            part.tweak()?;
+        }
+        Ok(all)
     }
 }
 
