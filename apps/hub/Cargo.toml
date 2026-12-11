@@ -42,7 +42,6 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 bitcoincore-rpc = "0.19"
 licash-dashboard = { workspace = true, features = ["test-support"] }
-licash-bridge = { path = "../bridge" }
 licash-swaps.workspace = true
 licash-swaps-service = { path = "../swaps" }
 licash-transport.workspace = true

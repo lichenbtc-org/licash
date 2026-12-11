@@ -3868,7 +3868,6 @@ dependencies = [
  "libc",
  "licash",
  "licash-api",
- "licash-bridge",
  "licash-chain-client",
  "licash-contract",
  "licash-contracts",
