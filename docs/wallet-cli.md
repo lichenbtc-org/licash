@@ -138,22 +138,26 @@ a payment to the wallet's own address, `refreshed notes` with its fee
 `bearer` and `resume` tell how many notes they refreshed (`"refreshed"` with
 `--json`, none if the hub did not answer: the next try refreshes them). A
 failed refresh never fails the command.
-A wallet file of a build since beta-1 is read, an earlier version of a
+A wallet file of this build's layout is read, an earlier version of a
 component stepped forward at its first open; one of a later version is
 refused and left as it is ([releases.md](releases.md#compatibility)).
-Wallet files from before beta-1 are refused, never migrated. A wallet of
-the release before note format v3 (wallet schema 3) holds notes whose
-issuance proofs this version does not verify: spend or pay
-out its notes, and let its contracts close, with that release's binary, then
-`init` a new wallet in another file. Hubs of v3 are new hubs, and refuse
-wallets of v2, which refuse them in turn. So, likewise, is a wallet of the
-release before note format v4 (wallet schema 4), whose notes and grants
-this version does not read, and hubs of v4 are new hubs, and one of the
-release before note format v5 (wallet schema 5), whose notes' messages
-carry a nonce this version does not read: hubs of v5 are new hubs. So,
-too, is a wallet of the release before note format v6 (wallet schema 6),
-whose amounts are whole sats: hubs of v6 count in millisatoshis, under a
-keyset of notes of under a sat too, and are new hubs.
+
+A wallet of a build before value notes (wallet schema 7) is refused and
+left as it is, never upgraded by opening it. `upgrade` lists what it holds:
+what it keeps (its seed, address and network, its coins on Bitcoin, the
+transactions it made of them, where it looked for payments, and its cold
+storage) and what it gives up (its notes, its contracts and what is under
+way: payouts, deposits and locks owed). `upgrade --give-up-notes` makes it a
+wallet of this build, and `--yes` is needed if anything is listed as given
+up that is under way or worth something: a note, a contract not known to be
+ended, a payout, a deposit, a lock owed or a transaction not in a block.
+Spend or pay out the notes, and let the contracts close, with that build
+first to keep their worth: notes of less than a sat cannot be paid out, and
+are given up. The file as it was, and the files beside it that went with it
+(those of its bearer notes, extra codes and contracts), are moved to
+`wallet.sqlite.before-value-notes/<UTC time>/` next to it, where a build
+before value notes reads the copy, `--wallet` naming the file there. A
+wallet of an earlier schema is refused, and `init` makes a new one.
 
 `receive` prints a payment code (a BIP321 URI, `--qr` for a QR code) naming the
 wallet, the hubs it is paid at and its Nostr mailbox, if they name relays.
