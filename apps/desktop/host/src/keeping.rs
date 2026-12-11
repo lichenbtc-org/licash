@@ -1,7 +1,8 @@
 //! What the host keeps in its directory, as the Android app's Settings
 //! treat it: how much of it there is (`storage`), its log to read and
 //! save (`logs`, `export_logs`), Tor started afresh (`reset_tor`) and the
-//! wallet deleted (`delete_wallet`).
+//! wallet deleted (`delete_wallet`), and a wallet of a build before value
+//! notes made one of this build's, its coins kept (`give_up_notes`).
 //!
 //! Deleting is the one irreversible thing the view can ask. It removes
 //! the wallet's own files and nothing else: [`KEPT`] stays, and the
@@ -14,11 +15,11 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use licash_mobile::wallet_exists;
+use licash_mobile::{upgrade_summary, wallet_exists};
 use serde::Serialize;
 
 use crate::{
-    backups::Staged, invalid, lock, read_settings, unavailable, Failure, Host, Open, State,
+    backups::Staged, failure, invalid, lock, read_settings, unavailable, Failure, Host, Open, State,
 };
 
 /// What stays in the directory when the wallet is deleted: the lock this
@@ -237,6 +238,30 @@ impl Host {
             };
         });
         deleted.map_err(|(_, why)| invalid(format!("the wallet is deleted, but {why}")))
+    }
+
+    /// The notes of a wallet of a build before value notes given up, as its
+    /// owner asked: its coins on Bitcoin kept, the wallet as it was set aside
+    /// in the directory returned, and the wallet opened. Refused if a wallet
+    /// is open, or the file is not one of that build.
+    pub(crate) fn give_up_notes(&self) -> Result<String, Failure> {
+        let _held = self.hold();
+        if lock(&self.open).is_some() {
+            return Err(invalid("the wallet is open: there are no notes to give up"));
+        }
+        let dir = self.dir.display().to_string();
+        if upgrade_summary(dir.clone()).map_err(failure)?.is_none() {
+            return Err(invalid("the wallet is of this build already"));
+        }
+        let aside = licash_mobile::give_up_notes(dir).map_err(failure)?;
+        tracing::info!(aside, "notes given up, the coins kept");
+        self.update(|state| state.upgrade = None);
+        if let Err(e) = self.reopen() {
+            let message = e["message"].as_str().unwrap_or_default().to_owned();
+            self.update(|state| state.problem = Some(message));
+            return Err(e);
+        }
+        Ok(aside)
     }
 
     /// Tor started afresh: what it learned of the Tor network (its state

@@ -34,9 +34,9 @@ use std::{
 use licash_blockdn::Named;
 use licash_chain_client::Source;
 use licash_mobile::{
-    bearers, wallet_exists, Activity, AppTerms, BearerScan, ChainSource, Contract, ContractRange,
-    ContractTerms, DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote, Network,
-    PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
+    bearers, upgrade_summary, wallet_exists, Activity, AppTerms, BearerScan, ChainSource, Contract,
+    ContractRange, ContractTerms, DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote,
+    Network, PayoutQuote, Scan, TopUpRules, TorClient, UpgradeSummary, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -61,6 +61,10 @@ pub struct State {
     pub exits: Vec<Value>,
     /// Why the last round, or the opening, fell short.
     pub problem: Option<String>,
+    /// What a wallet of a build before value notes holds, when it is the
+    /// reason the wallet did not open: the view offers to keep its coins
+    /// and give its notes up (`give_up_notes`).
+    pub upgrade: Option<UpgradeSummary>,
     /// How each connection stands, as the last rounds found: Bitcoin, the
     /// hubs, the mailbox's relays, Tor if on.
     pub connections: Vec<connections::Connection>,
@@ -392,7 +396,13 @@ impl Host {
         if wallet_exists(host.dir.display().to_string()) {
             if let Err(e) = host.reopen() {
                 let message = e["message"].as_str().unwrap_or_default().to_owned();
-                host.update(|state| state.problem = Some(message));
+                let upgrade = upgrade_summary(host.dir.display().to_string())
+                    .ok()
+                    .flatten();
+                host.update(|state| {
+                    state.problem = Some(message);
+                    state.upgrade = upgrade;
+                });
             }
         }
         Ok(host)
@@ -519,6 +529,7 @@ impl Host {
                 self.reset_tor()?;
                 answer(self.state())
             }
+            "give_up_notes" => answer(json!({ "aside": self.give_up_notes()? })),
             "delete_wallet" => {
                 let Deleting { confirm } = args_of(args)?;
                 self.delete_wallet(&confirm)?;
@@ -657,6 +668,7 @@ impl Host {
             state.incoming.clear();
             state.exits.clear();
             state.problem = None;
+            state.upgrade = None;
         });
         self.changed();
     }

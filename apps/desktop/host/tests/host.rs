@@ -1276,3 +1276,50 @@ fn a_backup_folder_is_read_for_its_backup_files_only() {
         json!([])
     );
 }
+
+/// A wallet of a build before value notes does not open: the host offers
+/// what giving its notes up keeps and gives up, and does it only when
+/// asked, then opening the wallet with its coins, the old wallet kept aside.
+#[test]
+fn a_wallet_before_value_notes_is_upgraded_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/licash-wallet/tests/fixtures/wallet-v7.sqlite");
+    std::fs::copy(fixture, dir.path().join("wallet.sqlite")).unwrap();
+    let (host, told) = start(dir.path());
+
+    let state = host.state();
+    assert!(!state.open && state.problem.is_some(), "{state:?}");
+    let offered = state.upgrade.expect("the upgrade is offered");
+    assert!(offered.coins.count > 0, "{offered:?}");
+    assert!(dir.path().join("wallet.sqlite").exists());
+    assert!(refused(&host, "words", Value::Null)["message"]
+        .as_str()
+        .unwrap()
+        .contains("no wallet"));
+
+    let done = call(&host, "give_up_notes", Value::Null);
+    let aside = std::path::PathBuf::from(done["aside"].as_str().unwrap());
+    assert!(aside.join("wallet.sqlite").is_file(), "{done}");
+    let state = host.state();
+    assert!(state.open && state.problem.is_none() && state.upgrade.is_none());
+    assert!(told.lock().unwrap().iter().any(|s| s.open));
+
+    let again = refused(&host, "give_up_notes", Value::Null);
+    assert_eq!(again["kind"], "invalid", "{again}");
+}
+
+/// Nothing is given up of a directory with no wallet before value notes.
+#[test]
+fn giving_up_notes_is_refused_without_an_old_wallet() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = start(dir.path());
+    assert!(host.state().upgrade.is_none());
+    assert!(refused(&host, "give_up_notes", Value::Null)["kind"].is_string());
+    call(&host, "create", json!({"network": "regtest"}));
+    assert!(host.state().upgrade.is_none());
+    assert_eq!(
+        refused(&host, "give_up_notes", Value::Null)["kind"],
+        "invalid"
+    );
+}

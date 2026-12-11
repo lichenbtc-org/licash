@@ -7,7 +7,8 @@ use licash_desktop::{failure, Connection, ConnectionKind, Reach, State};
 use licash_mobile::{
     Activity, Balance, Code, ContractRange, ContractTerms, FoundHub, Hub, HubRails, HubWay,
     HubWays, InvoiceQuote, Kind, LicashError, LightningInvoice, LnurlPay, Network, Paid, PayQuote,
-    PayoutQuote, Range, Rate, Scan, Scanned, State as Stage, ViaProvider,
+    PayoutQuote, Range, Rate, Scan, Scanned, State as Stage, UpgradeCount, UpgradeHub,
+    UpgradeSummary, ViaProvider,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -101,6 +102,7 @@ fn the_view_reads_what_the_host_answers() {
         exits: vec![],
         backup: None,
         problem: Some("the mailbox: unreachable".into()),
+        upgrade: None,
         connections: vec![
             Connection {
                 kind: ConnectionKind::Bitcoin,
@@ -179,10 +181,39 @@ fn the_view_reads_what_the_host_answers() {
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
          PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
-         StateBundle,\n  Stats,\n  Storage,\n  TorStatus,\n} from \"../src/types\";\n\n",
+         StateBundle,\n  Stats,\n  Storage,\n  TorStatus,\n  UpgradeSummary,\n} from \"../src/types\";\n\n",
     );
     fixtures += &constant("state", "HostState", &state);
     fixtures += &constant("history", "Activity[]", [activity()]);
+    fixtures += &constant(
+        "upgrade",
+        "UpgradeSummary",
+        UpgradeSummary {
+            network: "mutinynet".into(),
+            notes: vec![UpgradeHub {
+                hub: "https://hub.example".into(),
+                count: 3,
+                msat: 12_500_000,
+            }],
+            contracts: UpgradeCount {
+                count: 1,
+                total: 200_000,
+            },
+            payouts: 1,
+            deposits: 0,
+            owed_locks: 0,
+            unconfirmed_spends: 0,
+            coins: UpgradeCount {
+                count: 2,
+                total: 150_000,
+            },
+            cold: Some(UpgradeCount {
+                count: 1,
+                total: 40_000,
+            }),
+            pending: true,
+        },
+    );
     fixtures += &constant(
         "balance",
         "Balance",
