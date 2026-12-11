@@ -328,8 +328,8 @@ service showed. The wallet follows at most 5 redirects, of this and any
 request, each over HTTPS or to an onion service, and never to this
 machine or a private network.
 A wallet that asked a hub's Lightning gateway for an invoice or a payment
-before its hub dropped the gateway keeps following it with `resume`: a
-payment's lock is refunded once expired if it was never paid.
+before hubs dropped the gateway follows it no more: a payment's lock is
+refunded once expired if it was never paid.
 
 `receive <amount> --deposit` gets notes at a hub for coins paid on
 Bitcoin, through a swap provider taking deposits (hubs take none of their
