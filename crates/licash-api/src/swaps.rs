@@ -10,6 +10,7 @@
 //! | `GET /v1/swaps/chain/{id}` |  | [`ChainSwap`] |
 //! | `POST /v1/swaps/lightning` | [`LightningRequest`] | [`LightningSwap`] |
 //! | `GET /v1/swaps/lightning/{id}` |  | [`LightningSwap`] |
+//! | `POST /v1/swaps/release` | [`ReleaseRequest`] | [`Released`] |
 //! | `POST /v1/swaps/receive` | [`ReceiveRequest`] | [`crate::Receiving`] |
 //! | `GET /v1/swaps/receive/{hash}` |  | [`crate::ReceiveStatus`] |
 //! | `POST /v1/swaps/deposit` | [`DepositRequest`] | [`crate::Depositing`] |
@@ -44,6 +45,15 @@
 //! another, with no notes of the provider at the other. A payment that
 //! fails leaves the client's lock to be refunded once expired.
 //!
+//! A swap the provider will not carry out, or never took, leaves the
+//! client's lock to expire. A provider naming [`FEATURE_RELEASE`] gives
+//! the lock up on request ([`RELEASE`]): it answers its
+//! [`licash::release::Release`] of the notes the lock pays it, once sure no
+//! operation of its own can still claim the lock, and never claims it
+//! afterward. The client adds its own and has the hub refund the lock at
+//! once ([`crate::REFUND_RELEASED`]). A provider refuses a lock it has
+//! locked, paid or started to pay for.
+//!
 //! Hubs are named by their addresses ([`crate::Info::address`]), as client
 //! and provider may reach one hub at different URLs. Anything else is a
 //! [`Problem`]; [`crate::Code::Declined`] when the provider takes no such
@@ -72,6 +82,12 @@ pub const LIGHTNING_SWAP_STATE: &str = "/v1/swaps/lightning/{id}";
 /// [`FEATURE_LIGHTNING_QUOTE`]: answered [`LightningQuoted`], or declined
 /// as the payment itself would be.
 pub const LIGHTNING_QUOTE: &str = "/v1/swaps/lightning-quote";
+
+/// Where a client asks a provider naming [`FEATURE_RELEASE`] to give up the
+/// lock it made, which the provider will not use ([`ReleaseRequest`]):
+/// answered [`Released`], or a [`Problem`]: [`crate::Code::Declined`] if the
+/// provider may still use the lock.
+pub const RELEASE: &str = "/v1/swaps/release";
 
 /// Where a wallet asks a provider for an invoice paying it in notes
 /// ([`ReceiveRequest`], [`Info::receive`]).
@@ -400,6 +416,48 @@ pub const FEATURE_RECEIVE_EXACT: &str = "receive-exact";
 
 /// The [`Info::features`] of a provider answering [`LIGHTNING_QUOTE`].
 pub const FEATURE_LIGHTNING_QUOTE: &str = "lightning-quote";
+
+/// The [`Info::features`] of a provider answering [`RELEASE`].
+pub const FEATURE_RELEASE: &str = "release";
+
+/// Ask a provider to give up the client's `lock` at hub `from`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseRequest {
+    pub from: Address,
+    pub lock: Hex,
+}
+
+impl ReleaseRequest {
+    pub fn new(from: &Address, lock: &ProposalId) -> Self {
+        Self {
+            from: *from,
+            lock: Hex(lock.as_bytes().to_vec()),
+        }
+    }
+
+    pub fn lock(&self) -> Result<ProposalId, Problem> {
+        Ok(ProposalId::from_bytes(self.lock.array("lock")?))
+    }
+}
+
+/// A provider's release of the notes a lock pays it, as
+/// [`licash::release::Release::to_bytes`] writes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Released {
+    pub release: Hex,
+}
+
+impl Released {
+    pub fn new(release: &licash::release::Release) -> Self {
+        Self {
+            release: Hex(release.to_bytes()),
+        }
+    }
+
+    pub fn decode(&self) -> Result<licash::release::Release, Problem> {
+        licash::release::Release::from_bytes(&self.release.0).map_err(Problem::from)
+    }
+}
 
 /// Ask a provider for an invoice whose payment it pays on as a lock of
 /// `amount` to `address` at hub `hub`, under `hash`, the wallet's: the

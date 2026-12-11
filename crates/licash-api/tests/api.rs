@@ -2483,3 +2483,29 @@ fn a_refund_on_releases_names_its_lock_and_reads_each_release_or_refuses() {
     let many = vec![vec![0; 40]; licash::spend::MAX_OUTPUTS + 1];
     assert_eq!(refused(vec![3; 32], many), Code::Invalid);
 }
+
+#[test]
+fn a_provider_release_names_its_lock_and_reads_its_answer_or_refuses() {
+    use licash_api::swaps::{self, ReleaseRequest, Released};
+
+    assert_eq!(swaps::RELEASE, "/v1/swaps/release");
+    assert_eq!(swaps::FEATURE_RELEASE, "release");
+    let hub = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let id = ProposalId::from_bytes([3; 32]);
+    let request = ReleaseRequest::new(&hub.address(), &id);
+    let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({"from": hub.address(), "lock": "03".repeat(32)})
+    );
+    assert_eq!(json(&request).lock().unwrap(), id);
+    let short = ReleaseRequest {
+        lock: Hex(vec![3; 31]),
+        ..request
+    };
+    assert_eq!(short.lock().unwrap_err().code, Code::Invalid);
+    let garbled = Released {
+        release: Hex(vec![0; 40]),
+    };
+    assert_eq!(garbled.decode().unwrap_err().code, Code::Invalid);
+}
