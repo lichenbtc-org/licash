@@ -13,7 +13,7 @@ use sqlite_wasm_rs::{
     vfs::{memvfs::MemVfsUtil, transfer::DbTransfer as _, VfsFilesManager as _},
     WasmOsCallback,
 };
-use sqlite_wasm_vfs::sahpool::{self, OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil};
+use sqlite_wasm_vfs::sahpool::{self, OpfsSAHError, OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil};
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -351,6 +351,16 @@ thread_local! {
     static WORKER: RefCell<Worker> = RefCell::default();
 }
 static BUSY: Mutex<()> = Mutex::const_new(());
+const OPFS_ATTEMPTS: u32 = 40;
+const OPFS_RETRY: Duration = Duration::from_millis(500);
+
+/// Whether the browser refused a file of the wallet because another handle holds it.
+fn held_elsewhere(error: &JsValue) -> bool {
+    js_sys::Reflect::get(error, &"name".into())
+        .ok()
+        .and_then(|name| name.as_string())
+        .is_some_and(|name| name == "NoModificationAllowedError")
+}
 
 fn persisted(pool: &OpfsSAHPoolUtil) -> Result<(Metadata, bool), Failure> {
     let settings = pool.contains(SETTINGS).map_err(Failure::failed)?;
@@ -418,9 +428,21 @@ pub async fn storage() -> String {
         .clear_on_init(false)
         .initial_capacity(POOL_FILES)
         .build();
-    let storage = match sahpool::install::<WasmOsCallback>(&cfg, true).await {
-        Ok(pool) => Storage::Opfs(pool),
-        Err(_) => Storage::Memory,
+    let mut attempt = 1;
+    let storage = loop {
+        match sahpool::install::<WasmOsCallback>(&cfg, true).await {
+            Ok(pool) => break Storage::Opfs(pool),
+            // A reload leaves the old page's worker holding the files for a
+            // moment: a wallet in the middle of a long call must not be taken
+            // for no wallet, and the page for a first run.
+            Err(OpfsSAHError::Opfs { value, .. })
+                if attempt < OPFS_ATTEMPTS && held_elsewhere(&value) =>
+            {
+                attempt += 1;
+                crate::relay::sleep(OPFS_RETRY).await;
+            }
+            Err(_) => break Storage::Memory,
+        }
     };
     let name = storage.name().into();
     WORKER.with_borrow_mut(|worker| worker.storage = Some(Rc::new(storage)));

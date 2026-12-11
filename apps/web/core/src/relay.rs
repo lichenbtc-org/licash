@@ -42,7 +42,7 @@ fn said(e: &JsValue) -> String {
 }
 
 /// `ms` later.
-async fn sleep(limit: Duration) {
+pub async fn sleep(limit: Duration) {
     let promise = Promise::new(&mut |resolve, _| {
         let ms = i32::try_from(limit.as_millis()).unwrap_or(i32::MAX);
         let _ = scope().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
