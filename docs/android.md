@@ -1130,8 +1130,8 @@ Once every CI job passes on main, CI publishes the app signed, as
 `licash-main.apk` with its `SHA256SUMS`, on the `main-build` prerelease,
 replaced on each push ([releases.md](releases.md)). Its version code is
 its commit's time in minutes, so each installs over the one before and
-over beta-1 (whose code was 2), and none installs over a later one: a
-build of the app reads every wallet the builds before it wrote. The
+over every build before it, and none installs over a later one: a
+build of the app reads every wallet the builds since value notes wrote. The
 `android` job builds the release APK unsigned;
 only `publish-app` signs it, with the key in two repository secrets: the
 debug key the app has been signed with so far, from the machine that built

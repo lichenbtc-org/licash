@@ -1803,11 +1803,11 @@ Before starting it:
 - Install every program of `sp1/programs/` (see `docs/sp1.md`): a contract
   keeps the program it opened under for as long as it lives, and a prover
   lacking one responds to none of its contested claims.
-- Every store a build since beta-1 wrote is read, a component of an
+- Every store a build since value notes wrote is read, a component of an
   earlier version stepped forward at the first start
   ([releases.md](releases.md#compatibility)); a component of a later
   version, as after a downgrade, is refused and left as it is. A database or
-  file of a layout before beta-1 is refused by name, never read nor
+  file of a layout before value notes is refused by name, never read nor
   replaced.
 - On signet and Mutinynet this release quotes the slim generation, under a
   new program ([releases.md](releases.md#contract-generations)): install it

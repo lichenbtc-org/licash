@@ -6,10 +6,11 @@ so every change keeps working with the builds already out
 ([Compatibility](#compatibility)), and with the contracts they opened
 ([Contract generations](#contract-generations)).
 
-`beta-1` (December 2026) was the one tagged beta: its release, its app and
-its images (`:beta-1`) stay. Value notes are a reset: a hub or wallet
-(an app's, or a service's) of beta-1 is refused by the builds since, left as it is, and played by beta-1
-until it ends ([Upgrading from beta-1](#upgrading-from-beta-1)).
+Value notes are a reset: a hub or wallet (an app's, or a service's) of a
+build before them is refused by the builds since, left as it is, and played
+by that build until it ends. A wallet can keep its on-chain coins and give
+up the rest ([Upgrading from before value
+notes](#upgrading-from-before-value-notes)).
 
 ## What a build is
 
@@ -27,34 +28,47 @@ Once every job passes on `main`, CI publishes:
 
 The app's version code is its commit's time in minutes since 1970, and its
 version the commit's day in UTC (Settings, About shows it with the commit):
-each build installs over the one before it, and over `beta-1` (code 2).
+each build installs over every build before it.
 Before replacing the app, CI checks it is signed by the key of the app
 published ([docs/android.md](android.md#releases)) and that its code is
 above the one `version.json` says was published: a run of an older commit
 finishing after a newer one publishes nothing, and a commit dated before
 the one published (a clock behind) fails, fixed by a later commit.
 
-## Upgrading from beta-1
+## Upgrading from before value notes
 
 Value notes ([value-notes.md](value-notes.md)) changed the stores of hubs
-and wallets: a build since refuses one of beta-1, leaves it as it is, and
-names the build that reads it.
+and wallets: a build since refuses one of a build before, leaves it as it
+is, and names the build that reads it. A wallet is upgraded by an explicit
+step that keeps its on-chain coins (its seed and address, its silent payment
+coins and its cold storage) and gives up its notes, contracts and what is
+under way. A copy of the old file and the files beside it is kept in
+`<wallet>.before-value-notes/<UTC time>/`, which a build from before value
+notes (a `sha-<commit>` image of it) reads.
 
-- **Android, command line:** spend or pay out the notes of a beta-1 wallet
-  with beta-1, and let its contracts close there; then make a new wallet
-  with `licash-main.apk` or the `:main` image.
-- **Hubs, standbys:** run beta-1 until its contracts close, then make a hub
-  anew with `init` in a new data directory on `main` (or a `sha-<commit>`),
-  hub before standby ([deploy.md](deploy.md#upgrading)). Install the new
+To keep the worth of the notes, spend or pay out the notes and let the
+contracts close first (notes of less than a sat cannot be paid out, and are
+given up), then upgrade.
+
+- **Apps (Android, desktop, web):** install the new app over the old one.
+  Where it cannot open the wallet, it offers to keep the coins and give up
+  the notes. Then open contracts as usual.
+- **Command line:** `licash-wallet upgrade` lists what the wallet keeps and
+  gives up, and `licash-wallet upgrade --give-up-notes [--yes]` does it
+  ([wallet-cli.md](wallet-cli.md)).
+- **Hubs, standbys:** a ledger of a build before value notes is still
+  refused. Run that build until its contracts close, then make a hub anew
+  with `init` in a new data directory on `main` (or a `sha-<commit>`), hub
+  before standby ([deploy.md](deploy.md#upgrading)). Install the new
   program before starting the hub: it quotes the slim generation
   ([below](#contract-generations)).
-- **Swap providers, observatories, bridges:** each keeps a wallet: pay out
-  its notes with beta-1, then start it on `main` (or a `sha-<commit>`) in
-  a new data directory.
+- **Swap providers, observatories, bridges:** each keeps a wallet: run
+  `licash-wallet upgrade` on its wallet file, then start it on `main` (or a
+  `sha-<commit>`).
 - **Bridges:** its wallets' requests now name the bridge they are for
-  (`licash/bridge/request/v2`), which a bridge of beta-1 does not read and
-  which a bridge since requires: apps of beta-1 cannot use an upgraded
-  bridge, nor upgraded apps a bridge of beta-1. Upgrade a public bridge as
+  (`licash/bridge/request/v2`), which a bridge from before does not read and
+  which a bridge since requires: apps from before cannot use an upgraded
+  bridge, nor upgraded apps a bridge from before. Upgrade a public bridge as
   its apps move to `main`.
 
 ## Compatibility
@@ -73,7 +87,7 @@ until it ends. The rules a change follows for that:
   both ways, and such a hub keeps the protocol before for the same time.
 - **Stores** (every SQLite file, its components' `schema_versions`; the
   app's backups): a component's version moves only with a step forward from
-  each version a build since beta-1 wrote, made in one transaction at its
+  each version a build since value notes wrote, made in one transaction at its
   first open, and tested on a file written by the build before. A version
   above the build's is refused and left as it is: no downgrade. An Android
   app cannot be put back to the build before, as no lower version code
@@ -109,7 +123,7 @@ here. Graph 19, the first generation of value notes, is frozen in
 `crates/licash-contract/tests/generations.rs` says how to write the next.
 
 Every build plays (pays, closes, recovers from, disputes and proves) every
-generation a build since beta-1 opened contracts of while any such contract
+generation a build since value notes opened contracts of while any such contract
 may live. A generation retires only once the last build opening it is
 replaced on every network and the longest contract a hub lets open
 (`--contracts-max-blocks`, 52,560 blocks unless set) and its dispute
@@ -118,7 +132,7 @@ is played by a build from before it retired (its `sha-<commit>` image),
 and a hub refuses to start on one it cannot read
 ([hub.md](hub.md#upgrading)).
 
-Each generation opened since beta-1 has frozen fixtures, written once from
+Each generation opened since value notes has frozen fixtures, written once from
 fixed seeds and never written again: its Base, the stored rows of its hub
 and holder, the transaction ids of its graph, and a statement input with
 its decision. Their tests fail when this checkout no longer reads one,

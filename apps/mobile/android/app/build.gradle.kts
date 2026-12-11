@@ -19,8 +19,7 @@ val commit: String = git("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
 
 // The version, from the commit's time (docs/releases.md): its code the
 // minutes since 1970, so each build of main installs over the one before
-// and over every beta (beta-1's code was 2), its name the commit's day in
-// UTC. A shallow checkout knows its commit's time. Outside a git checkout,
+// and over every build before it, its name the commit's day in UTC. A shallow checkout knows its commit's time. Outside a git checkout,
 // code 1 and "unknown": such an APK installs over nothing published.
 val commitSeconds: Long? = git("log", "-1", "--format=%ct").toLongOrNull()
 val code: Int = commitSeconds?.let { Math.toIntExact(it / 60) } ?: 1

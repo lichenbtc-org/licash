@@ -9,7 +9,8 @@ The code is `crates/licash/src/value.rs`; this page is its contract.
 This is a reset, as the move to SP1 was: a hub, wallet or contract of a
 build before value notes is played by that build until it ends. A store of
 such a build is refused, untouched, with a message naming the build that
-reads it.
+reads it. A wallet can instead keep its on-chain coins and give up the rest
+([releases.md](releases.md#upgrading-from-before-value-notes)).
 
 ## Group and keys
 

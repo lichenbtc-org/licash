@@ -62,7 +62,8 @@ Licash is in public beta on Mutinynet, released from `main`
 
 - **Android:** install `licash-main.apk` from the
   [`main-build` release](https://github.com/lichenbtc-org/licash/releases/tag/main-build),
-  over the beta-1 app if you have it: your wallet is kept.
+  over an older app if you have it: the app offers to keep the wallet's
+  coins and give up its notes ([upgrading](docs/releases.md#upgrading-from-before-value-notes)).
   On the last slide of the tour, tap "Use a test network" and pick
   Mutinynet.
 - **Command line:**

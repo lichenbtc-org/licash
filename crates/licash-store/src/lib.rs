@@ -10,7 +10,7 @@
 //! was, and which version of it. A module that finds no row has never been
 //! used there, which proves nothing else; it never infers work from it.
 //! A component's version moves only with a step forward from every version
-//! a build since beta-1 wrote, tested on a file written before it
+//! a build since value notes wrote, tested on a file written before it
 //! (docs/releases.md, Compatibility): [`component`] refuses any other.
 //!
 //! The file says what it is by SQLite's `application_id`, and is refused
