@@ -782,7 +782,9 @@ fn read_swaps(path: &Path) -> Result<Option<rusqlite::Connection>, Error> {
         return Ok(None);
     };
     match licash_store::component_version(&conn, store::COMPONENT).map_err(store::setup)? {
-        Some(store::VERSION) => Ok(Some(conn)),
+        // 4 only adds tables none of these readers reads: a hub reads a
+        // provider's file of 3 its build before left, until it steps it.
+        Some(3..=store::VERSION) => Ok(Some(conn)),
         Some(v) => Err(Error::Setup(format!(
             "swaps schema {v}, this version reads {}",
             store::VERSION
