@@ -118,11 +118,22 @@ pub struct Trust {
     /// lock all it asks. A program that does decides what [`Self::slim`]
     /// says too.
     pub tx_locks: bool,
+    /// Whether its program reads point locks
+    /// ([`licash::recovery::point_locks`]), paid by the scalar of a point, of
+    /// a contract of graph id [`licash::recovery::POINT_LOCKS_FROM`] on: one
+    /// that doesn't would refuse their Base's claims, or owe a lock of a
+    /// point nothing it all. A program that does decides what
+    /// [`Self::tx_locks`] says too.
+    pub point_locks: bool,
     /// The program of the graphs before [`licash::recovery::TX_LOCK_FROM`],
     /// where it is not [`Self::program`]: contracts open under the program
     /// they opened under, so a party that opens contracts of both holds
     /// both ([`Trust::program_for`]).
     pub before: Option<[u8; 32]>,
+    /// The program of the graphs from [`licash::recovery::TX_LOCK_FROM`]
+    /// before [`licash::recovery::POINT_LOCKS_FROM`], where it is not
+    /// [`Self::program`], as [`Self::before`] says of the graphs before.
+    pub before_points: Option<[u8; 32]>,
 }
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
@@ -148,18 +159,26 @@ impl Trust {
             disclose_by: true,
             slim: true,
             tx_locks: true,
+            point_locks: true,
             before: None,
+            before_points: None,
         }
     }
 
     /// The program a contract of graph id `graph` opens under and is
     /// proven with: [`Self::before`] below [`licash::recovery::TX_LOCK_FROM`]
-    /// where there is one, else [`Self::program`].
+    /// and [`Self::before_points`] below
+    /// [`licash::recovery::POINT_LOCKS_FROM`] where there is one, else
+    /// [`Self::program`].
     pub fn program_for(&self, graph: u32) -> [u8; 32] {
-        match self.before {
-            Some(before) if !licash::recovery::tx_locks(graph) => before,
-            _ => self.program,
-        }
+        let earlier = if !licash::recovery::tx_locks(graph) {
+            self.before
+        } else if !licash::recovery::point_locks(graph) {
+            self.before_points
+        } else {
+            None
+        };
+        earlier.unwrap_or(self.program)
     }
 }
 #[derive(Clone, Copy)]
@@ -959,6 +978,11 @@ impl Holder {
             !licash::recovery::tx_locks(s.quote.graph.id) || ctx.trust.tx_locks,
             "a graph of id {} reads spends of 64 outputs and locks of a transaction, which the \
              program trusted doesn't",
+            s.quote.graph.id
+        );
+        ensure!(
+            !licash::recovery::point_locks(s.quote.graph.id) || ctx.trust.point_locks,
+            "a graph of id {} reads locks of a point, which the program trusted doesn't",
             s.quote.graph.id
         );
         let g = &s.quote.graph;
@@ -2310,7 +2334,9 @@ mod tests {
                 disclose_by: false,
                 slim: false,
                 tx_locks: false,
+                point_locks: false,
                 before: None,
+                before_points: None,
             },
         };
         // A graph before the first Licash builds, whose `assert` carries π2
@@ -2345,7 +2371,9 @@ mod tests {
                     disclose_by: false,
                     slim: false,
                     tx_locks: false,
+                    point_locks: false,
                     before: None,
+                    before_points: None,
                     ..own(Some([7; 32]), true).trust
                 },
                 ..own(Some([7; 32]), true)
@@ -2390,6 +2418,7 @@ mod tests {
             disclose_by: true,
             slim: true,
             tx_locks: true,
+            point_locks: false,
             ..own(Some([7; 32]), true).trust
         };
         let from = licash::recovery::TX_LOCK_FROM;
@@ -2411,15 +2440,39 @@ mod tests {
         assert!(locks(from, false).is_some());
         assert_eq!(locks(from, true), None);
         assert_eq!(locks(from - 1, false), None);
+        // A graph that reads point locks is opened only under a program
+        // that does.
+        let points = licash::recovery::POINT_LOCKS_FROM;
+        let mut point_locks = |graph, point_locks| {
+            q.graph.id = graph;
+            let ctx = Context {
+                trust: Trust {
+                    point_locks,
+                    ..reads_all
+                },
+                ..own(Some([7; 32]), true)
+            };
+            Holder::start(start(&q), &ctx)
+                .err()
+                .map(|e| e.to_string())
+                .filter(|e| e.contains("locks of a point"))
+        };
+        assert!(point_locks(points, false).is_some());
+        assert_eq!(point_locks(points, true), None);
+        assert_eq!(point_locks(points - 1, false), None);
         // Each graph is read by the program of its own.
-        let both = Trust {
-            program: [20; 32],
+        let all = Trust {
+            program: [21; 32],
             before: Some([19; 32]),
+            before_points: Some([20; 32]),
+            point_locks: true,
             ..reads_all
         };
-        assert_eq!(both.program_for(from - 1), [19; 32]);
-        assert_eq!(both.program_for(from), [20; 32]);
-        assert_eq!(both.program_for(from + 1), [20; 32]);
+        assert_eq!(all.program_for(from - 1), [19; 32]);
+        assert_eq!(all.program_for(from), [20; 32]);
+        assert_eq!(all.program_for(points - 1), [20; 32]);
+        assert_eq!(all.program_for(points), [21; 32]);
+        assert_eq!(all.program_for(points + 1), [21; 32]);
         assert_eq!(Trust::mock().program_for(0), Trust::mock().program);
     }
 
@@ -3919,7 +3972,9 @@ mod tests {
                 disclose_by: false,
                 slim: false,
                 tx_locks: false,
+                point_locks: false,
                 before: None,
+                before_points: None,
             },
         };
         assert!(Holder::load(&a.to_bytes(), &[1; 32], &rotated).is_ok());
@@ -3947,7 +4002,9 @@ mod tests {
                     disclose_by: false,
                     slim: false,
                     tx_locks: false,
+                    point_locks: false,
                     before: None,
+                    before_points: None,
                 }
             }
         )

@@ -479,7 +479,9 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             disclose_by: SIGNET_DISCLOSE_BY,
             slim: SIGNET_SLIM,
             tx_locks: SIGNET_TX_LOCKS,
+            point_locks: SIGNET_POINT_LOCKS,
             before: Some(SIGNET_GRAPH_19),
+            before_points: Some(SIGNET_GRAPH_20),
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -493,9 +495,11 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// proven with it alone, so none named here or in [`SIGNET_BEFORE`] is
 /// to go while this build reads their Bases. A contract keeps its program
 /// when this one changes ([`SIGNET_GRAPH_19`] for those of graph ids before
-/// [`licash::recovery::TX_LOCK_FROM`]). It reads spends of 64 outputs a
+/// [`licash::recovery::TX_LOCK_FROM`], [`SIGNET_GRAPH_20`] for those before
+/// [`licash::recovery::POINT_LOCKS_FROM`]). It reads point locks, paid by the
+/// scalar of a point ([`SIGNET_POINT_LOCKS`]), spends of 64 outputs a
 /// branch and transaction locks ([`SIGNET_TX_LOCKS`]), and decides a graph
-/// before them as the program before it did. Its notes are value notes (Base `\x08`: a
+/// before them as the programs before it did. Its notes are value notes (Base `\x08`: a
 /// hidden amount under a range proof), and its
 /// hub cites spends by their owners' signatures (graph id
 /// [`licash::recovery::SIGNED_FROM`]). Its Base's cap is any its payout
@@ -508,22 +512,39 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// the payout's outputs is no response it proves. It reads the slim graph's
 /// Base too ([`SIGNET_SLIM`]).
 pub const SIGNET: [u8; 32] =
+    hex!("00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324");
+
+/// The program of the contracts of graph ids from
+/// [`licash::recovery::TX_LOCK_FROM`] (20) before
+/// [`licash::recovery::POINT_LOCKS_FROM`], which hubs quoted before
+/// [`SIGNET`]: the contracts that opened under it are proven with it alone,
+/// and a holder opening a quote of such a graph names it
+/// ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
+pub const SIGNET_GRAPH_20: [u8; 32] =
     hex!("008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854");
 
 /// The program of the contracts of graph ids before
 /// [`licash::recovery::TX_LOCK_FROM`] (19, the first of value notes), which
-/// hubs quoted before [`SIGNET`]: the contracts that opened under it are
-/// proven with it alone, and a holder opening a quote of such a graph names
-/// it ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
+/// hubs quoted before [`SIGNET_GRAPH_20`]: the contracts that opened under it
+/// are proven with it alone, and a holder opening a quote of such a graph
+/// names it ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
 pub const SIGNET_GRAPH_19: [u8; 32] =
     hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a");
 
+/// Whether [`SIGNET`] reads point locks, paid by the scalar of a point, of a
+/// contract of graph id [`licash::recovery::POINT_LOCKS_FROM`]
+/// ([`licash::recovery::point_locks`]): set in the same change as the
+/// program built with their rules, the one before it moved to
+/// [`SIGNET_BEFORE`]. Hubs quote a graph of that id only when it is, and
+/// holders refuse one that is quoted otherwise.
+pub const SIGNET_POINT_LOCKS: bool = true;
+
 /// Whether [`SIGNET`] reads spends of 64 outputs a branch and the
 /// transaction locks of a contract of graph id
-/// [`licash::recovery::TX_LOCK_FROM`] ([`licash::recovery::tx_locks`]): set
-/// in the same change as the program built with their rules, the one before
-/// it moved to [`SIGNET_BEFORE`]. Hubs quote a graph of that id only when it
-/// is, and holders refuse one that is quoted otherwise.
+/// [`licash::recovery::TX_LOCK_FROM`] ([`licash::recovery::tx_locks`]), as
+/// [`SIGNET_POINT_LOCKS`] says of its rule: [`SIGNET_GRAPH_20`] was the first
+/// program to. Hubs quote a graph of that id only when it is, and holders
+/// refuse one that is quoted otherwise.
 pub const SIGNET_TX_LOCKS: bool = true;
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
@@ -593,14 +614,15 @@ pub const CHAIN: [u8; 32] =
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
-/// did are played still if of a Base this build reads: the graph 19 ones,
-/// of the first value notes ([`SIGNET_GRAPH_19`]). Value notes (Base `\x08`,
+/// did are played still if of a Base this build reads: the graph 20 ones
+/// ([`SIGNET_GRAPH_20`]) and the graph 19 ones, of the first value notes
+/// ([`SIGNET_GRAPH_19`]). Value notes (Base `\x08`,
 /// notes of a hidden amount) were a reset, and this build reads no Base of a
 /// contract proven with a program before them. Those contracts (of
 /// `002cc80cabd3…` and `006df8db48316…`, kept in `sp1/programs/` up to the
 /// commit that moved, and of the RISC Zero programs before in `r0/programs/`)
 /// are played by the release before alone.
-pub const SIGNET_BEFORE: [[u8; 32]; 1] = [SIGNET_GRAPH_19];
+pub const SIGNET_BEFORE: [[u8; 32]; 2] = [SIGNET_GRAPH_20, SIGNET_GRAPH_19];
 
 /// The programs contracts on `profile` opened under before the one they
 /// open under now ([`trust`]): played still, of a Base this build reads.
@@ -787,36 +809,41 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854"),
+            hex!("00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
         // Emptied at the note format v3, v4 and v5, at the move to SP1
         // (Base v7) and at value notes (Base v8), whose builds read no
         // earlier Base: otherwise a program contracts opened under is never
-        // to go. The program of graph 19, which hubs quoted before
-        // transaction locks, is the first since.
+        // to go. The programs hubs quoted before, graph 20's (transaction
+        // locks) and graph 19's, are the ones since, newest first.
         assert_eq!(
             SIGNET_BEFORE,
-            [hex!(
-                "00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a"
-            )]
+            [
+                hex!("008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854"),
+                hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a"),
+            ]
         );
     }
 
-    /// A contract opens under the program of its graph: the one before
-    /// transaction locks for a graph before them, the one that reads them
-    /// from them on, where a hub quotes either.
+    /// A contract opens under the program of its graph: graph 19's before
+    /// transaction locks, graph 20's from them to point locks, the one that
+    /// reads those from them on, where a hub quotes any.
     #[test]
     fn a_contract_is_proven_with_the_program_of_its_graph() {
         let tx = licash::recovery::TX_LOCK_FROM;
+        let points = licash::recovery::POINT_LOCKS_FROM;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             let trusted = trust(profile).unwrap();
-            assert!(trusted.tx_locks);
+            assert!(trusted.tx_locks && trusted.point_locks);
             assert_eq!(trusted.program_for(tx - 1), SIGNET_GRAPH_19);
-            assert_eq!(trusted.program_for(tx), SIGNET);
-            assert_eq!(trusted.program_for(tx + 1), SIGNET);
-            assert!(plays(profile, &trusted.program_for(tx - 1)));
-            assert!(plays(profile, &trusted.program_for(tx)));
+            assert_eq!(trusted.program_for(tx), SIGNET_GRAPH_20);
+            assert_eq!(trusted.program_for(points - 1), SIGNET_GRAPH_20);
+            assert_eq!(trusted.program_for(points), SIGNET);
+            assert_eq!(trusted.program_for(points + 1), SIGNET);
+            for graph in [tx - 1, tx, points] {
+                assert!(plays(profile, &trusted.program_for(graph)));
+            }
         }
         let mock = trust(ChainProfile::Core30DefaultRegtest).unwrap();
         assert_eq!(mock.program_for(tx - 1), mock.program);

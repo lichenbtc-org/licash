@@ -116,7 +116,7 @@ weighs less, [sp1.md](sp1.md#measured)) over value notes
 (`licash::claim::MAX_ITEMS`; the statement's masks of the items it voids or
 flags are 64 bits, and a response's disclosure has 128 slots).
 
-Graph 20, which hubs quote, is `base8-graph20-00856902`: program `00856902`
+Graph 20 is `base8-graph20-00856902`: program `00856902`
 with the same chain program `51c88711`, the slim graph over value notes as
 graph 19, and in addition spends of 64 outputs a branch
 (`licash::recovery::WIDE_FROM`; 16 before) and locks of the terms of a
@@ -139,11 +139,29 @@ kept) before starting the hub; then the apps; a hub of this build quotes
 graph 20, which an app of a build before refuses ("a quote it does not know"),
 so a hub runs this build only once the apps it serves read graph 20.
 
+Graph 21, which hubs quote, is `base8-graph21-00a4c02f`: program `00a4c02f`
+with the same chain program `51c88711`, graph 20's rules, and in addition
+point locks, paid by the scalar of a point (`licash::recovery::POINT_LOCKS_FROM`,
+`Trust::point_locks`). Graph 20's program `00856902` joins `00bfbfef` in
+`SIGNET_BEFORE`, and `Trust::program_for` names the program of the graph a
+Base names: `00bfbfef` before 20, `00856902` for 20, `00a4c02f` from 21 on. A
+hub with live contracts of graph 19 or 20 keeps proving them with their
+programs. The chain program did not change: the point-lock change edits
+`crates/licash/src/chain.rs`, which `chain-guest` links, so a build of it from
+this commit gives another id, and the statement keeps the id of
+`sp1/hp-guest/chain.id` ([sp1.md](sp1.md#programs-kept)).
+
+Rollout of graph 21, as graph 20's: hubs and providers of this build first
+(they read all three programs' contracts), install the new program before
+starting the hub; then the apps; a hub of this build quotes graph 21, which an
+app of a build before refuses, so a hub runs this build only once the apps it
+serves read graph 21.
+
 Value notes are a reset: graphs 16 to 18 (programs `006df8db` and
 `002cc80c`) are played by the build before, and their fixtures are retired
 here. Graph 19, the first generation of value notes, is frozen in
-`crates/licash-contract/tests/generations/base8-graph19-00bfbfef`, and graph
-20 in `base8-graph20-00856902`;
+`crates/licash-contract/tests/generations/base8-graph19-00bfbfef`, graph
+20 in `base8-graph20-00856902` and graph 21 in `base8-graph21-00a4c02f`;
 `crates/licash-contract/tests/generations.rs` says how to write the next.
 
 Every build plays (pays, closes, recovers from, disputes and proves) every
@@ -185,7 +203,7 @@ quotes a new generation only once the apps it serves read it.
   `SIGNET` in `apps/contracts`, the one before moved to `SIGNET_BEFORE`,
   its fixture ([sp1.md](sp1.md#programs-kept)). Every hub installs every
   program kept before it starts: the hub's image holds them. `Trust`
-  names both while two programs live (`Trust::program_for`: the program of
+  names each while several programs live (`Trust::program_for`: the program of
   the graph a Base names), and the hub's prover chooses by the contract.
 - **Anything single-valued today:** the Base's form, `GRAPH_VERSION`, the
   opening's wire version, the hub's contract row format, the holder's

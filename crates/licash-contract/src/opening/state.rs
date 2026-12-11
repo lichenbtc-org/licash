@@ -153,7 +153,13 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
             disclose_by: ctx.trust.disclose_by,
             slim: ctx.trust.slim,
             tx_locks: ctx.trust.tx_locks,
+            point_locks: ctx.trust.point_locks,
             before: if binding { None } else { ctx.trust.before },
+            before_points: if binding {
+                None
+            } else {
+                ctx.trust.before_points
+            },
         },
     }
 }

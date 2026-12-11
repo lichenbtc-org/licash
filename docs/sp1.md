@@ -65,7 +65,8 @@ hub's prover lacking one responds to no contested claim of its contracts
 |---|---|---|
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d` |
 | signet | `hp` (the Hub's statement), value notes (graph id 19, Base `\x08`), in `SIGNET_BEFORE` (`SIGNET_GRAPH_19`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
-| signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20 and on), `SIGNET` | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
+| signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20), in `SIGNET_BEFORE` (`SIGNET_GRAPH_20`) | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
+| signet | `hp`, point locks (graph id 21 and on), `SIGNET` | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
 
 Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
 was: no contract opened before is read or proven by this release, so
@@ -76,7 +77,7 @@ those contracts end ([Upgrading](hub.md#upgrading)); a hub of this release
 refuses to start on a store holding one.
 
 Graph 20 is the first change of the statement program since: `00bfbfef…`
-moved to `SIGNET_BEFORE`, and `SIGNET` is `00856902…`. A contract is proven
+moved to `SIGNET_BEFORE`, and `SIGNET` was `00856902…`. A contract is proven
 with the program its Base names, so a hub with live contracts of graph 19
 keeps proving them with `00bfbfef…`, and a holder's opening names the program
 of its quote's graph (`Trust::program_for`). Both read the same chain
@@ -87,6 +88,23 @@ the id in `sp1/hp-guest/chain.id` and `build-guest.sh chain` is not run to
 update it. `00856902…` was built by `sp1/build-guest.sh hp` from commit `a6b5b99e`
 (the guest's sources are those of every commit since it, which the
 commit that names the program leaves as they are), twice, to the same ELF.
+
+Graph 21 (point locks, [`licash::recovery::POINT_LOCKS_FROM`]) is the next:
+`00856902…` moved to `SIGNET_BEFORE` beside `00bfbfef…`, and `SIGNET` is
+`00a4c02f…`. `Trust::program_for` names `00bfbfef…` for the graphs before 20,
+`00856902…` for 20, and `00a4c02f…` from 21 on. The chain program is that of
+`sp1/hp-guest/chain.id` still, `51c88711…`: the point-lock change edits
+`crates/licash/src/chain.rs` (an activation reveals the scalar of a point),
+which `chain-guest` links but does not read (it uses `Checkpoint` and
+`sha256d` alone), so `build-guest.sh chain` is not
+run, as above, and the program kept is the one the statement verifies.
+`00a4c02f…` was built by `sp1/build-guest.sh hp` from commit `fd98f23c` (the
+last that edits the statement's sources, `crates/licash` and
+`crates/licash-hp`; the guest's sources are those of every commit since it,
+which the commit that names the program leaves as they are), twice, to the
+same ELF (`2456c3e1…`). It reads the lock of her own notes the hub never
+certified as a point lock too (`licash::claim::OwnTerms`), which a hash
+lock's source tag 1 keeps its bytes beside.
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a
@@ -277,7 +295,7 @@ advance: the fee, not a coin held, bounds it.
 
 Gas is SP1's model of what proving a run costs (`hp-exec` prints it as
 "cycles"), which the hub plans with as cycles. Measured by executing program
-`00bfbfef…` (graph 19; `00856902…` of graph 20 below; and `51c88711…` for the chain) on this checkout's exports
+`00bfbfef…` (graph 19; `00856902…` of graph 20 and `00a4c02f…` of graph 21 below; and `51c88711…` for the chain) on this checkout's exports
 (`export_`), December 2026. A claim names 64 items at most
 (`licash::claim::MAX_ITEMS`, 32 before): the 64-item inputs (`-64`) are the
 most a statement is run on, and the 32-item ones are those of the table
@@ -397,6 +415,21 @@ measured. A filing of 64 items over two locks of 64 + 64 outputs weighs 77% to
 likely to fit (not tried). `worst-tx-64` is 1.8 times the bytes of `worst-64`
 (357 740) and 56% of its gas (92.4 M, of graph 7: not like for like, the lean
 filing of graph 20 checks a note's issuance only if flagged).
+
+Program `00a4c02f…` (graph 21) decides the same inputs of `export_` as
+`00856902…` does, journal for journal, at most 0.1% more cycles (executed
+from this checkout's exports, December 2026; `00856902…` run again on the
+same inputs): `answered-64` 75.14 M against 75.11 M, `worst-64` 92.89 M
+against 92.81 M, `worst-alone-64` 84.44 M against 84.44 M, `worst-128`
+111.31 M against 111.30 M (measured on the program before it
+took a point lock of her own notes, which changes none of these inputs).
+`point-locks` (`export_point_lock_inputs`, graph 21: the Pay of a certified
+point lock activated on Bitcoin and paid by its scalar, the refund of a point
+lock of her own notes, and a note of hers the hub's evidence voids) is
+decided by the pinned program as the library decides it, in
+`the_pinned_program_decides_what_the_current_code_exports`; its cycles were
+not measured. The chained answered input was not run again (it needs a proof
+of the chain program).
 
 The times below were measured before value notes, on the gas of the "before" column; they
 are not measured again, and a CPU proof of

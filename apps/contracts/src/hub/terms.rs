@@ -4,7 +4,9 @@ use anyhow::{ensure, Result};
 use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
-use licash::recovery::{DISCLOSE_BY_FROM, PI1_ALONE_FROM, SLIM_FROM, TX_LOCK_FROM};
+use licash::recovery::{
+    DISCLOSE_BY_FROM, PI1_ALONE_FROM, POINT_LOCKS_FROM, SLIM_FROM, TX_LOCK_FROM,
+};
 use licash::spend::ChainProfile;
 use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
 
@@ -759,8 +761,9 @@ impl Timing {
         proof_blocks(self.assert_window(), self.work_depth)
     }
 
-    /// The id of the graphs it quotes: the one of transaction locks and
-    /// spends of 64 outputs if the program contracts open under reads it
+    /// The id of the graphs it quotes: the one of point locks if the program
+    /// contracts open under reads it ([`Trust::point_locks`]), else the one
+    /// of transaction locks and spends of 64 outputs if it reads that
     /// ([`Trust::tx_locks`]), else the slim graph if it reads that
     /// ([`Trust::slim`]), else the last before it if it reads that, else the
     /// first Licash builds ([`PI1_ALONE_FROM`]): a program that reads less
@@ -772,6 +775,19 @@ impl Timing {
     /// alone, where no fixture binds it, and ignored under a genuine one.
     pub(super) fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
+            Ok(t)
+                if t.point_locks
+                    && t.tx_locks
+                    && t.slim
+                    && t.chained.is_some()
+                    && t.own_claims
+                    && t.leaf
+                    && t.two_claims
+                    && t.disclose_by
+                    && !(t.mock && self.before_slim) =>
+            {
+                POINT_LOCKS_FROM
+            }
             Ok(t)
                 if t.tx_locks
                     && t.slim
@@ -971,9 +987,9 @@ mod tests {
     /// its holder: byte for byte as the hub quotes it, on each network, as
     /// it did when hubs offered it as their fixed terms, priced by the
     /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Every
-    /// profile quotes graph 20 (the slim graph, her reserve none and a
-    /// Winternitz key for π1, with transaction locks and spends of 64
-    /// outputs) where its program reads it, which the signets' do. The
+    /// profile quotes graph 21 (the slim graph, her reserve none and a
+    /// Winternitz key for π1, with transaction locks, spends of 64 outputs
+    /// and point locks) where its program reads it, which the signets' do. The
     /// graph before it (17, her reserve 34 700) stays pinned as regtest's
     /// mock quotes it when told to ([`Timing::with_before_slim`]): none of
     /// the genuine program's does, as it has no fixture of that graph.
@@ -1000,38 +1016,39 @@ mod tests {
             "bd896d5d887c76068aa65bd27c0dc0bdb73df549c1d4e80ffb9533a4f621f420"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
-        // The newest graph (20: transaction locks, spends of 64 outputs).
+        // The newest graph (21: point locks, with graph 20's transaction locks
+        // and spends of 64 outputs).
         let (slim, bounds) = quoted(regtest, 0, 3_024);
         assert_eq!(
             slim,
-            "9de880e6d1bc5f212c01e5d4ea0d2b6f973ffe685627bc28308685655f66d24b"
+            "e655c75f3c6039c2e66b698d9ab5dda063d4774a616659b80605a50996b0d2c4"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(on(ChainProfile::Core30Signet), 0, 3_024);
         assert_eq!(
             signet,
-            "1fc5c9a0435cf202725bf8159907d4924775420f701078c78736cd438aa235e1"
+            "b32a2e059f18d4e39a3782b25cb6e52d0fd84f554125a2ee10ca90390bf7644a"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         // Mutinynet's year is of more blocks: less interest.
         let (mutinynet, _) = quoted(on(ChainProfile::Mutinynet), 0, 3_001);
         assert_eq!(
             mutinynet,
-            "2ebda7d229e4aad5f3b646b743b2e74266aa271bccae2d8a3f3039a001c82a2d"
+            "56d6cf0e5b17350c7801b91fbf06db46106abead5a316fa5eff8b15b8325e490"
         );
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             let timing = on(profile);
-            assert_eq!(graph(timing), licash::recovery::TX_LOCK_FROM);
+            assert_eq!(graph(timing), licash::recovery::POINT_LOCKS_FROM);
             // No option quotes an earlier id under a genuine program.
             assert_eq!(
                 graph(timing.with_before_slim()),
-                licash::recovery::TX_LOCK_FROM
+                licash::recovery::POINT_LOCKS_FROM
             );
         }
         // Regtest's mock reads every graph: the newest, and the one
         // before the slim one told to.
-        assert_eq!(graph(regtest), licash::recovery::TX_LOCK_FROM);
+        assert_eq!(graph(regtest), licash::recovery::POINT_LOCKS_FROM);
         assert_eq!(
             graph(regtest.with_before_slim()),
             licash::recovery::DISCLOSE_BY_FROM
