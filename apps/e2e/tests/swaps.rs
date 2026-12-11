@@ -2,7 +2,10 @@
 //! they discover on Nostr, on the stack of `apps/e2e/run.sh`, which runs
 //! these. Hubs provide no swaps.
 
-use licash::{spend::lock_hash, Msat};
+use licash::{
+    crypto::{generator_mul, random_scalar, Point, ScalarBytes},
+    Msat,
+};
 use licash_api::{
     swaps::{Request, State, Swap},
     Info,
@@ -10,7 +13,6 @@ use licash_api::{
 use licash_e2e::{until, Eco, Wallet};
 use licash_nostr::{discover, Role, Route};
 use licash_wallet::{Lock, LockState, SwapLimits, SwapState};
-use rand_core::{OsRng, RngCore};
 
 /// What the provider holds at hub 2 for the tests.
 const STOCK: u64 = 60_000;
@@ -99,24 +101,24 @@ async fn wallets_swap_between_hubs_through_a_provider_found_on_nostr() -> anyhow
 }
 
 /// Bob's own lock of `amount` and the provider's fee to the provider at
-/// hub 1 under the hash of `preimage`, expiring at `expiry`, and the swap
-/// he asks for with it.
+/// hub 1 under the point of `t`, expiring at `expiry`, and the swap he asks
+/// for with it, tweaked by `d`.
 async fn ask(
     eco: &Eco,
     bob: &Wallet,
     hubs: (&Info, &Info),
-    preimage: &[u8; 32],
+    (t, d): &(ScalarBytes, ScalarBytes),
     expiry: u32,
 ) -> anyhow::Result<(Lock, Swap)> {
     let info = eco.swaps_info().await?;
     let amount = Msat::sats(5_000);
     let total = amount + info.fee.due(amount);
     let lock = bob
-        .lock(
+        .lock_point(
             eco.hub(1),
             &info.address,
             total,
-            lock_hash(preimage),
+            &Point::from_projective(&generator_mul(&t.to_scalar().unwrap())),
             Some(expiry),
         )
         .await?;
@@ -127,7 +129,8 @@ async fn ask(
         &hubs.1.address,
         &bob.address(),
         amount,
-    );
+    )
+    .tweaked(d);
     let swap = eco.ask_swap(&request).await?;
     assert_eq!(swap.state, State::Locked, "{swap:?}");
     // The provider's lock expires its lead earlier.
@@ -150,18 +153,20 @@ async fn a_provider_restarted_takes_its_swaps_on_and_unclaimed_locks_return() ->
     let hubs = (eco.info(hub1).await?, eco.info(hub2).await?);
     // Within hub 1's 240 blocks, leaving the provider's lock 26.
     let expiry = eco.height().await? + LEAD + 26;
-    let mut preimages = [[0; 32]; 2];
-    for preimage in &mut preimages {
-        OsRng.fill_bytes(preimage);
-    }
-    let (claimed, theirs) = ask(&eco, &bob, (&hubs.0, &hubs.1), &preimages[0], expiry).await?;
-    let (unclaimed, other) = ask(&eco, &bob, (&hubs.0, &hubs.1), &preimages[1], expiry).await?;
+    let drawn = || ScalarBytes::from_scalar(&random_scalar());
+    let secrets = [(drawn(), drawn()), (drawn(), drawn())];
+    let (claimed, theirs) = ask(&eco, &bob, (&hubs.0, &hubs.1), &secrets[0], expiry).await?;
+    let (unclaimed, other) = ask(&eco, &bob, (&hubs.0, &hubs.1), &secrets[1], expiry).await?;
 
     // Bob claims the provider's first lock while the provider restarts:
     // started again, it claims his lock with the preimage he revealed.
     eco.restart("swaps").await?;
     let lock = hex::encode(&theirs.lock.unwrap().0);
-    let received = bob.claim(hub2, &lock, &preimages[0]).await?;
+    let (t, d) = &secrets[0];
+    let sum = t.to_scalar().unwrap() + d.to_scalar().unwrap();
+    let received = bob
+        .claim(hub2, &lock, &ScalarBytes::from_scalar(&sum).0)
+        .await?;
     assert_eq!(received.amount, Msat::sats(5_000));
     reaches(&eco, eco.swaps(), &claimed.id, State::Done).await?;
 
