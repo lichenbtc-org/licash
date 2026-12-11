@@ -1246,7 +1246,7 @@ async fn withdrawn_to_cold(
     phone.tap("Settings").await?;
     let entry = phone.scroll_to_id("cold").await?;
     phone.tap_view(&entry).await?;
-    phone.fill_id("cold-key", &key).await?;
+    phone.retype_id("cold-key", &key).await?;
     phone.tap("Taproot").await?;
     phone.scroll_to_id("cold-threshold").await?;
     phone
