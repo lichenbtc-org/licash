@@ -64,6 +64,7 @@ mod names;
 mod own;
 mod payouts;
 mod receives;
+mod release;
 mod store;
 
 use std::{
@@ -936,6 +937,7 @@ impl<T: Transport> Provider<T> {
         if self.lightning.is_some() {
             features.push(swaps::FEATURE_LIGHTNING_QUOTE.to_owned());
         }
+        features.push(swaps::FEATURE_RELEASE.to_owned());
         Ok(swaps::Info {
             address: self.wallet.address(),
             fee: self.config.fee,
@@ -1416,11 +1418,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the swap is under way"));
         };
-        let incoming = self
-            .wallet
-            .incoming(from, &hex::encode(key))
-            .await
-            .map_err(refused)?;
+        let incoming = self.incoming(from, &key).await?;
         let fee = config.fee.due(request.amount);
         let due = request.amount.saturating_add(fee);
         if incoming.amount < due {

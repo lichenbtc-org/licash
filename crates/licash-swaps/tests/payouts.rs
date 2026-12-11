@@ -623,6 +623,69 @@ async fn a_payouts_coin_pays_the_chains_estimate_or_else_the_operators_rate() {
 }
 
 #[tokio::test]
+async fn a_lock_declined_for_a_payout_is_released_but_one_whose_coin_was_funded_is_not() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let from = eco.net.hub(A).info().address;
+    let to = eco.provider().wallet().address();
+    let soon = eco
+        .client
+        .lock(
+            A,
+            &to,
+            Msat::sats(1_300),
+            lock_hash(&[7; 32]),
+            Some(eco.pool.view.height() + 36 + 18),
+        )
+        .await
+        .unwrap();
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&soon.id).unwrap().try_into().unwrap());
+    let request = ChainRequest::new(&from, &id, [2; 32], 1_000);
+    let declined = eco
+        .provider()
+        .take_payout(&request, &eco.pool)
+        .await
+        .unwrap_err();
+    assert!(declined.message.contains("too soon"), "{declined:?}");
+    let released = eco
+        .provider()
+        .release(&swaps::ReleaseRequest::new(&from, &id))
+        .await
+        .unwrap();
+    let refunded = eco
+        .client
+        .refund_released(&soon.id, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, licash_wallet::LockState::Refunded);
+    let declined = eco
+        .provider()
+        .take_payout(&request, &eco.pool)
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("released"), "{declined:?}");
+    assert!(eco.provider().records(10).unwrap().is_empty());
+
+    // A payout whose coin was made, under way or failed after, is not.
+    let payout = eco.pay_out(1_000).await;
+    let id = lock_of(&payout);
+    let release = swaps::ReleaseRequest::new(&from, &id);
+    let declined = eco.provider().release(&release).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    let db = rusqlite::Connection::open(eco.dir.path().join("wallet.sqlite")).unwrap();
+    db.execute("UPDATE provider_swaps SET state = 'failed'", [])
+        .unwrap();
+    let declined = eco.provider().release(&release).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(!eco
+        .provider()
+        .wallet()
+        .gave_up(&payout.lock.unwrap())
+        .unwrap());
+}
+
+#[tokio::test]
 async fn a_coin_left_out_of_the_blocks_is_canceled_before_it_times_out() {
     let eco = Eco::new(STOCK, TERMS).await;
     let payout = eco.pay_out(1_000).await;

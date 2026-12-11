@@ -158,6 +158,7 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
         .route(swaps::LIGHTNING_SWAPS, post(take_invoice::<T, C>))
         .route(swaps::LIGHTNING_SWAP_STATE, get(invoice_state::<T, C>))
         .route(swaps::LIGHTNING_QUOTE, post(quote_invoice::<T, C>))
+        .route(swaps::RELEASE, post(release::<T, C>))
         .route(swaps::RECEIVES, post(take_receive::<T, C>))
         .route(swaps::RECEIVE_STATE, get(receive_state::<T, C>))
         .route(swaps::DEPOSITS, post(take_deposit::<T, C>))
@@ -366,6 +367,19 @@ async fn take<T: Transport + 'static, C>(
         tracing::debug!(code = ?p.code, message = %p.message, "swap declined");
     })?;
     Ok(Json(swap))
+}
+
+/// Give up a client's lock the provider has no use for
+/// ([`Provider::release`]).
+async fn release<T: Transport + 'static, C>(
+    State(served): Shared<T, C>,
+    body: Result<Json<swaps::ReleaseRequest>, JsonRejection>,
+) -> Answer<swaps::Released> {
+    let Json(request) = body?;
+    let released = served.provider.release(&request).await.inspect_err(|p| {
+        tracing::debug!(code = ?p.code, message = %p.message, "lock not released");
+    })?;
+    Ok(Json(released))
 }
 
 async fn state<T: Transport + 'static, C>(

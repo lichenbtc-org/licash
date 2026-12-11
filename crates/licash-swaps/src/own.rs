@@ -41,8 +41,8 @@ use lightning_invoice::Bolt11Invoice;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
-    declined, emit, now, refused, store, unavailable, Error, Hold, Notice, Provider, Stage,
-    MIN_ROOM, RECEIVE_BLOCKS, RECEIVE_EXPIRY,
+    declined, emit, now, store, unavailable, Error, Hold, Notice, Provider, Stage, MIN_ROOM,
+    RECEIVE_BLOCKS, RECEIVE_EXPIRY,
 };
 
 /// Blocks the node's and the hubs' heights may differ by
@@ -174,11 +174,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold_hash) = Hold::take(&self.busy, hash) else {
             return Err(unavailable("the receipt is under way"));
         };
-        let incoming = self
-            .wallet
-            .incoming(own.from, &hex::encode(own.key))
-            .await
-            .map_err(refused)?;
+        let incoming = self.incoming(own.from, &own.key).await?;
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));
         }

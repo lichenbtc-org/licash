@@ -134,6 +134,20 @@ async fn the_api_answers_what_the_provider_swaps_and_declines_the_rest() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(problem(&answer).code, Code::UnknownLock);
 
+    // Naming the release of locks, which it gives up for hubs it swaps at
+    // only.
+    assert!(info.features.iter().any(|f| f == swaps::FEATURE_RELEASE));
+    let release = swaps::ReleaseRequest::new(&address, &id);
+    let body = serde_json::to_string(&release).unwrap();
+    let (status, answer) = call(&router, swaps::RELEASE, Some(&body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let declined = problem(&answer);
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("from this hub"), "{declined:?}");
+    let (status, answer) = call(&router, swaps::RELEASE, Some("{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(problem(&answer).code, Code::Invalid);
+
     let (status, body) = call(&router, licash_swaps_service::HEALTH, None).await;
     assert_eq!(
         (status, body.as_slice()),

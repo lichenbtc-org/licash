@@ -421,11 +421,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, own.key) else {
             return Err(unavailable("the payment is under way"));
         };
-        let incoming = self
-            .wallet
-            .incoming(own.from, &hex::encode(own.key))
-            .await
-            .map_err(refused)?;
+        let incoming = self.incoming(own.from, &own.key).await?;
         let hash = *own.invoice.payment_hash().as_ref();
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));

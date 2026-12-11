@@ -56,7 +56,7 @@ use licash_wallet::{first_spend, payout_depth, Blocks, Payee, Transport};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
 
-use crate::{declined, emit, now, refused, unavailable, Error, Hold, Notice, Provider, Row, Stage};
+use crate::{declined, emit, now, unavailable, Error, Hold, Notice, Provider, Row, Stage};
 
 /// Blocks a payout's coin leaves at least, past the confirmations its
 /// client waits for, before it times out: for the client to claim it.
@@ -294,11 +294,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the payout is under way"));
         };
-        let incoming = self
-            .wallet
-            .incoming(from, &hex::encode(key))
-            .await
-            .map_err(refused)?;
+        let incoming = self.incoming(from, &key).await?;
         let due = terms.pays(request.value);
         if incoming.amount < due {
             return Err(declined(format!(

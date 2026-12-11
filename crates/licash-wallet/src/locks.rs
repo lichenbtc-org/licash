@@ -885,6 +885,12 @@ impl<T: Transport> Wallet<T> {
         Ok(Release::from_bytes(&bytes)?)
     }
 
+    /// Whether the wallet gave the lock `id` up early
+    /// ([`Wallet::release_incoming`]), and so never claims it.
+    pub fn gave_up(&self, id: &str) -> Result<bool, Error> {
+        Ok(self.released(&payment_id(id)?)?.is_some())
+    }
+
     /// The early release the wallet gave of the lock `id`, as
     /// [`Release::to_bytes`] writes it, if it gave one.
     fn released(&self, id: &ProposalId) -> Result<Option<Vec<u8>>, Error> {

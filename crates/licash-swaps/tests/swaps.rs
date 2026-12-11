@@ -146,7 +146,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 3), ("wallet".to_owned(), 8)]
+        [("provider".to_owned(), 3), ("wallet".to_owned(), 9)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
@@ -1233,6 +1233,172 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
     );
     assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
     assert_eq!(held(&eco.client, B), Msat::sats(0));
+}
+
+/// What the client's lock `id` at A stands as, for the client.
+fn lock_state(eco: &Eco, id: &str) -> licash_wallet::LockState {
+    eco.client.lock_record(&lock_id(id)).unwrap().state
+}
+
+#[tokio::test]
+async fn a_lock_the_provider_never_took_is_released_and_its_client_refunded_at_once() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
+    let to = provider.wallet().address();
+    let features = provider.info().unwrap().features;
+    assert!(features.iter().any(|f| f == swaps::FEATURE_RELEASE));
+    let before = held(&eco.client, A);
+    let lock = eco
+        .client
+        .lock(
+            A,
+            &to,
+            Msat::sats(20) + costs(20).0,
+            lock_hash(&[7; 32]),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(lock_state(&eco, &lock.id), licash_wallet::LockState::Locked);
+    let id = lock_id(&lock.id);
+
+    let released = provider.release(&swaps::ReleaseRequest::new(&a, &id)).await;
+    let released = released.unwrap();
+    let again = provider.release(&swaps::ReleaseRequest::new(&a, &id)).await;
+    assert_eq!(again.unwrap(), released);
+    let refunded = eco
+        .client
+        .refund_released(&lock.id, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, licash_wallet::LockState::Refunded);
+    assert_eq!(held(&eco.client, A), before - FEE.base - FEE.base);
+
+    // A released lock is never taken afterward, nor any payment of it.
+    let request = Request::new(&a, &id, &b, &me, Msat::sats(20));
+    let declined = provider.take(&request).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("released"), "{declined:?}");
+    assert!(provider.records(10).unwrap().is_empty());
+    assert!(eco.kinds().is_empty());
+    assert_eq!(held(provider.wallet(), B), Msat::sats(200));
+}
+
+#[tokio::test]
+async fn a_lock_at_a_hub_the_provider_does_not_swap_at_or_does_not_know_is_not_released() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let id = ProposalId::from_bytes([9; 32]);
+    let other = one_time(1);
+    let declined = provider
+        .release(&swaps::ReleaseRequest::new(&other, &id))
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    let unknown = provider
+        .release(&swaps::ReleaseRequest::new(&eco.address(A), &id))
+        .await
+        .unwrap_err();
+    assert_ne!(unknown.code, Code::Invalid);
+    assert!(provider
+        .wallet()
+        .gave_up(&hex::encode(id.as_bytes()))
+        .is_ok_and(|g| !g));
+}
+
+#[tokio::test]
+async fn a_swap_its_provider_gave_up_before_locking_is_released() {
+    let eco = Eco::new(200).await;
+    let swap = eco.pending(20).await;
+    eco.net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let failed = eco.client.follow_swap(&swap.hash).await.unwrap();
+    assert!(matches!(&failed.state, SwapState::Failed(_)), "{failed:?}");
+    let provider = eco.provider();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
+    let lock = swap.lock.clone().unwrap();
+    let a = eco.address(A);
+    let request = swaps::ReleaseRequest::new(&a, &lock_id(&lock));
+    let released = provider.release(&request).await.unwrap();
+    eco.client
+        .refund_released(&lock, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(lock_state(&eco, &lock), licash_wallet::LockState::Refunded);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base - FEE.base);
+    // Taken again, it answers where it stands: failed, as before.
+    assert_eq!(provider.records(10).unwrap()[0].stage, Stage::Failed);
+}
+
+#[tokio::test]
+async fn a_swap_the_provider_locked_or_paid_is_not_released() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let swap = eco
+        .client
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
+        .await
+        .unwrap();
+    let request =
+        swaps::ReleaseRequest::new(&eco.address(A), &lock_id(swap.lock.as_ref().unwrap()));
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Locked);
+    let declined = provider.release(&request).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
+    let declined = provider.release(&request).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    let gave_up = provider
+        .wallet()
+        .gave_up(swap.lock.as_ref().unwrap())
+        .unwrap();
+    assert!(!gave_up);
+}
+
+#[tokio::test]
+async fn a_release_and_a_take_of_one_lock_at_once_leave_one_of_them_refused() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
+    let to = provider.wallet().address();
+    let lock = eco
+        .client
+        .lock(
+            A,
+            &to,
+            Msat::sats(20) + costs(20).0,
+            lock_hash(&[8; 32]),
+            None,
+        )
+        .await
+        .unwrap();
+    let id = lock_id(&lock.id);
+    let request = Request::new(&a, &id, &b, &me, Msat::sats(20));
+    let release = swaps::ReleaseRequest::new(&a, &id);
+    let (taken, released) = tokio::join!(provider.take(&request), provider.release(&release));
+    assert!(
+        !(taken.is_ok() && released.is_ok()),
+        "{taken:?} {released:?}"
+    );
+    let rows = provider.records(10).unwrap();
+    match (taken, released) {
+        (Ok(_), Err(problem)) => {
+            assert!(matches!(problem.code, Code::Declined | Code::Unavailable));
+            assert_eq!(rows.len(), 1);
+        }
+        (Err(problem), Ok(_)) => {
+            assert!(matches!(problem.code, Code::Declined | Code::Unavailable));
+            assert!(rows.is_empty());
+            assert!(provider.wallet().gave_up(&lock.id).unwrap());
+        }
+        (taken, released) => panic!("{taken:?} {released:?}"),
+    }
 }
 
 #[tokio::test]

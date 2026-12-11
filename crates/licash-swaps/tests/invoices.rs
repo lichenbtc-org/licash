@@ -311,6 +311,60 @@ async fn a_failed_payment_leaves_the_lock_to_be_refunded_once_expired() {
 }
 
 #[tokio::test]
+async fn a_failed_payment_is_released_and_its_client_refunded_at_once_but_one_under_way_is_not() {
+    let eco = Eco::new().await;
+    let expiry = eco.height() + 60;
+    let hub = eco.net.hub(A).info().address;
+    let failed = Outcome::Fail("FAILURE_REASON_NO_ROUTE".into());
+    let (request, lock) = eco.lock(500, [3; 32], failed, expiry).await;
+    let release = swaps::ReleaseRequest::new(&hub, &lock_id(&lock));
+    eco.provider()
+        .take_invoice(&eco.request(&lock, &request))
+        .await
+        .unwrap();
+    // Under way: the node may yet pay it.
+    let declined = eco.provider().release(&release).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(!eco.provider().wallet().gave_up(&lock.id).unwrap());
+
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Failed);
+    let released = eco.provider().release(&release).await.unwrap();
+    let refunded = eco
+        .client
+        .refund_released(&lock.id, vec![released.decode().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(refunded.state, LockState::Refunded);
+    assert_eq!(eco.stage(), Stage::Failed);
+    assert!(eco.provider().follow_invoices().await.unwrap().is_empty());
+    assert_eq!(eco.provider_held(), Msat::sats(0));
+
+    // A payment started and hanging is never released.
+    let (request, hanging) = eco.lock(500, [4; 32], Outcome::Hang, expiry).await;
+    eco.provider()
+        .take_invoice(&eco.request(&hanging, &request))
+        .await
+        .unwrap();
+    let release = swaps::ReleaseRequest::new(&hub, &lock_id(&hanging));
+    let declined = eco.provider().release(&release).await.unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+
+    // A lock released before it was asked for is never paid for.
+    let (request, unasked) = eco.lock(500, [5; 32], Outcome::Hang, expiry).await;
+    let release = swaps::ReleaseRequest::new(&hub, &lock_id(&unasked));
+    eco.provider().release(&release).await.unwrap();
+    let declined = eco
+        .provider()
+        .take_invoice(&eco.request(&unasked, &request))
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains("released"), "{declined:?}");
+    assert_eq!(eco.node.sent().len(), 2);
+}
+
+#[tokio::test]
 async fn a_payment_the_node_lost_is_started_again_after_a_restart() {
     let mut eco = Eco::new().await;
     let preimage = [5; 32];
