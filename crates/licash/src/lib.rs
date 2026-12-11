@@ -4,7 +4,7 @@
 //! section: the model's value notes, owner keys and contracts (`note`,
 //! `address`, `crypto`, `ec`, `base`); payments and grants
 //! (`spend`, `authorization`); recovery and reading Bitcoin (`request`,
-//! `chain`, `claim`, `hold`, `recovery`, `disclosure`, `inquiry`); interoperability
+//! `chain`, `claim`, `hold`, `recovery`, `disclosure`, `inquiry`, `release`); interoperability
 //! (`source`, `route`). The Hub's statement over [`recovery::owed`] is
 //! `licash-hp`'s.
 //! `codec` holds the canonical bytes of what parties exchange. Value notes
@@ -26,6 +26,7 @@ pub mod inquiry;
 pub mod note;
 pub mod offer;
 pub mod recovery;
+pub mod release;
 pub mod request;
 pub mod route;
 pub mod source;

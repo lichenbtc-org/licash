@@ -5342,3 +5342,141 @@ fn a_body_that_is_not_its_certified_transaction_lock_is_ineligible() {
     let decided = recovery::owed(&l.o.base, &request, &bytes, &[], &chain).unwrap();
     assert_eq!((decided.owed, decided.ineligible.is_some()), (0, true));
 }
+
+/// What an early release of a lock's Pay outputs ([`licash::release`]) does
+/// under the frozen graph 19: it is read as an owner-signed spend, so the
+/// statement voids the items of the identities released, an activated Pay
+/// ([`Item::Pending`]) as a settled note alike, and owes the rest.
+#[test]
+fn a_release_of_a_locks_pay_voids_its_items_under_graph_19() {
+    use licash::{address::Received, release::Release};
+
+    let issuer = issuer();
+    let mut parts = base_at(issuer.keyset().clone(), 7).parts().clone();
+    parts.graph.id = 19;
+    parts.graph.reserve_alice = 0;
+    parts.close = Close {
+        script: vec![],
+        fee: 0,
+    };
+    let o = Opened {
+        base: Base::new(parts).unwrap(),
+        issuer,
+    };
+    let keyset = o.base.parts().keyset.clone();
+    let hold = hold();
+    let (chain, activation) = activated_chain();
+    let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
+    let pay = derive(SPEND, &hold, 4, 61, 0);
+    let body = proposal(
+        &keyset,
+        std::slice::from_ref(&bob_note),
+        point(43),
+        vec![outd(&pay)],
+        Some(timed_lock(terms(), vec![bob(4, 1)]).unwrap()),
+    )
+    .unwrap();
+    let bob_signed = sign_with(
+        &keyset,
+        body,
+        std::slice::from_ref(&bob_note),
+        Authorization::Plain,
+        &[owner(41, 29, 0)],
+    )
+    .unwrap();
+    let cert = attest(&o.issuer, &bob_signed, std::slice::from_ref(&bob_note)).unwrap();
+    let bob_id = bob_signed.proposal().id();
+    let settled = derive(SPEND, &hold, 4, 23, 0);
+    let settled_note = mint(&o.issuer, &keyset, &settled);
+    let pay_note = mint(&o.issuer, &keyset, &pay);
+
+    let release = Release::sign(
+        &keyset,
+        bob_signed.proposal(),
+        &Scalar::from(SPEND),
+        &[Received {
+            branch: Branch::Pay,
+            position: 0,
+            derivation: pay.clone(),
+        }],
+    )
+    .unwrap();
+    release.verify(&keyset, bob_signed.proposal()).unwrap();
+    licash::release::covers_pay(
+        &keyset,
+        bob_signed.proposal(),
+        std::slice::from_ref(&release),
+    )
+    .unwrap();
+    let evidence = release.to_evidence();
+    let wire = evidence_to_bytes(std::slice::from_ref(&evidence));
+    let read = evidence_from_bytes(&keyset, 19, &wire).unwrap();
+    assert_eq!(evidence_to_bytes(&read), wire);
+
+    let signers = [settled.clone(), pay.clone()];
+    let file = |items: Vec<Item>, sources, activations, notes, record: bool| {
+        let unsigned = claim(&o, items, sources, activations, &signers, 8);
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 8,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes,
+            sources: if record {
+                vec![SourceWitness::Certified {
+                    proposal: bob_signed.proposal().clone(),
+                    signatures: bob_signed.signatures().to_vec(),
+                }]
+            } else {
+                vec![]
+            },
+            activations: if record {
+                base_activations(vec![activation.inclusion.clone()])
+            } else {
+                vec![]
+            },
+            funded: vec![],
+        };
+        (p, request, witness)
+    };
+
+    // An activated Pay: owed in full, and voided by the release; the settled
+    // note, another identity, stays owed.
+    let items = vec![
+        settled_item(&settled),
+        Item::Pending {
+            message: pay.message().clone(),
+            source: bob_id,
+            branch: Branch::Pay,
+            index: 0,
+            amount: pay.amount(),
+            blinding: pay.blinding(),
+            preimage: Some(Z),
+        },
+    ];
+    let record = ActivationRecord {
+        source: bob_id,
+        reference: activation.reference,
+    };
+    let (p, request, witness) = file(
+        items,
+        vec![Source::Admitted(cert)],
+        vec![record],
+        vec![settled_note.clone()],
+        true,
+    );
+    let uncontested = decide(&o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((uncontested.mask, uncontested.owed), (0, 8));
+    let released = decide(&o, &request, &p, &witness, &[read[0].clone()], Some(&chain)).unwrap();
+    assert_eq!((released.mask, released.owed), (0b10, 4));
+
+    // A settled note of the same identity: voided as well.
+    let items = vec![settled_item(&settled), settled_item(&pay)];
+    let (p, request, witness) = file(items, vec![], vec![], vec![settled_note, pay_note], false);
+    let uncontested = decide(&o, &request, &p, &witness, &[], None).unwrap();
+    assert_eq!((uncontested.mask, uncontested.owed), (0, 8));
+    let released = decide(&o, &request, &p, &witness, &[evidence], None).unwrap();
+    assert_eq!((released.mask, released.owed), (0b10, 4));
+}
