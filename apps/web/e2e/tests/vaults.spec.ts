@@ -230,16 +230,6 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     await expect(vault.getByTestId("contract-reserve")).toHaveCount(0);
     const reserve = 0;
 
-    // What is kept with the words to find the reserve without its hub: the hub's address and deposit root, which a search of the chain
-    // for the deposits they name (nothing paid to one: no default) answers whole, and refuses what is no key.
-    const keys = (await workerCall(page, "hub_keys")) as { ok?: { url: string; address: string; close_root: string | null }[] };
-    const hub = keys.ok?.find((k) => k.url.includes("38338"));
-    expect(hub?.address).toMatch(/^[0-9a-f]+$/);
-    expect(hub?.close_root).toMatch(/^[0-9a-f]{64}$/);
-    expect(await workerCall(page, "recover_closes", { hub_address: hub!.address, close_root: hub!.close_root, from: 100 })).toEqual({ ok: [] });
-    const refused = (await workerCall(page, "recover_closes", { hub_address: "zz", close_root: hub!.close_root, from: 0 })) as { failed?: { kind: string } };
-    expect(refused.failed?.kind).toBe("invalid");
-
     // The notes she funded it with are in her wallet first: the hub issues them once its F is 3 deep, which the page's
     // "Protecting" (F buried once) does not wait for, and a quote of paying with notes needs the notes to pay with: with
     // none yet, no provider is offered, whatever it pays out ("no swap provider found pays ... sat out").

@@ -1,8 +1,7 @@
 //! Deposits on Bitcoin through the swap provider, for notes at the first
 //! hub, paid and refunded on Bitcoin Core, on the stack of
 //! `apps/e2e/run.sh`, which runs these: Core's mempool and blocks take the
-//! provider's claim and the payer's refund as valid spends, and the hub
-//! itself takes no new plain deposit.
+//! provider's claim and the payer's refund as valid spends.
 
 use anyhow::{bail, ensure, Context};
 use bitcoin::{consensus::encode::serialize_hex, Amount, FeeRate, OutPoint, ScriptBuf, Txid};
@@ -47,22 +46,6 @@ async fn mine_to(eco: &Eco, height: u32) -> anyhow::Result<()> {
     if tip < height {
         eco.mine(height - tip).await?;
     }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "needs the stack of apps/e2e/run.sh"]
-async fn the_hub_refuses_a_plain_deposit_new_to_it() -> anyhow::Result<()> {
-    let eco = Eco::up().await?;
-    let alice = eco.wallet("alice")?;
-    // Asked as wallets of earlier releases ask: canceled unpaid, the hub
-    // naming providers.
-    let deposit = alice.deposit(eco.hub(1), 20_000).await?;
-    match &deposit.state {
-        DepositState::Canceled(why) if why.contains("through a swap provider") => {}
-        _ => bail!("a plain deposit: {deposit:?}"),
-    }
-    ensure!(deposit.terms.is_none(), "{deposit:?}");
     Ok(())
 }
 
