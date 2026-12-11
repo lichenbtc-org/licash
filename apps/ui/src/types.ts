@@ -77,7 +77,7 @@ export interface UpgradeSummary {
   network: string;
   /** Given up: its notes, by hub (`msat` as notes are counted). */
   notes: { hub: string; count: number; msat: number }[];
-  /** Given up: contracts not known to be ended. */
+  /** Given up: contracts not ended. */
   contracts: UpgradeCount;
   /** Given up: what was under way. */
   payouts: number;

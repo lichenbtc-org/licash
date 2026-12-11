@@ -542,6 +542,17 @@ button.activity-row:hover .activity-title {
   max-width: none;
 }
 
+/* An upgrade's figures never wrap: the label gives way, it may wrap. */
+.upgrade .line .label {
+  flex: 1;
+  max-width: none;
+}
+
+.upgrade .line .value {
+  flex: none;
+  white-space: nowrap;
+}
+
 .quiet-part {
   color: var(--outline);
 }

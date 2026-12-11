@@ -38,7 +38,7 @@ pub fn run(path: &Path, give_up: bool, yes: bool, json: bool) -> anyhow::Result<
     if summary.pending() && !yes {
         bail!(
             "giving up its notes gives up what is listed as given up: the notes, the contracts \
-             not known to be ended and what is under way; add --yes to give it up"
+             not ended and what is under way; add --yes to give it up"
         );
     }
     let aside = give_up_notes(path)?;
@@ -72,31 +72,28 @@ fn print_summary(summary: &UpgradeSummary) {
     }
     for hub in &summary.notes {
         println!(
-            "  notes at {}: {}, {}",
+            "  notes at {} ({}): {}",
             say::terminal(&hub.hub),
             hub.count,
             say::sat(Msat::from_msat(hub.msat))
         );
     }
-    println!(
-        "  contracts not known to be ended: {}",
-        counted(summary.contracts)
-    );
+    println!("  contracts not ended {}", counted(summary.contracts));
     println!("  payouts under way: {}", summary.payouts);
     println!("  deposits under way: {}", summary.deposits);
     println!("  locks owed: {}", summary.owed_locks);
     println!("Kept:");
-    println!("  coins on Bitcoin: {}", counted(summary.coins));
+    println!("  coins on Bitcoin {}", counted(summary.coins));
     println!(
         "  transactions to broadcast again: {}",
         summary.unconfirmed_spends
     );
     match summary.cold {
-        Some(coins) => println!("  cold storage, coins: {}", counted(coins)),
+        Some(coins) => println!("  cold storage, coins {}", counted(coins)),
         None => println!("  cold storage: none"),
     }
 }
 
 fn counted(counted: Counted) -> String {
-    format!("{}, {}", counted.count, say::sat(counted.total))
+    format!("({}): {}", counted.count, say::sat(counted.total))
 }

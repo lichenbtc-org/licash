@@ -177,7 +177,23 @@ export const scenarios: Record<string, Scenario> = {
     },
   },
   unlock: { state: { ...open, open: false, stored: "locked", network: "mutinynet" } as HostState, caps: "web", answers: {} },
-  "upgrade-wallet": { state: { ...open, open: false, network: null, problem: "wallet schema 7, this build reads 8", upgrade } as HostState, answers: {} },
+  "upgrade-wallet": {
+    state: {
+      ...open,
+      open: false,
+      network: null,
+      problem: "wallet schema 7, this build reads 8",
+      upgrade: {
+        ...upgrade,
+        notes: [{ hub: ONION, count: 27, msat: 27_201_711_550 }],
+        contracts: { count: 8, total: 10_224_746 },
+        deposits: 8,
+        owed_locks: 7,
+        coins: { count: 18, total: 5_772_990 },
+      },
+    } as HostState,
+    answers: {},
+  },
   "upgrade-wallet-nothing": {
     state: { ...open, open: false, network: null, problem: "wallet schema 7, this build reads 8", upgrade: { ...upgrade, notes: [], contracts: { count: 0, total: 0 }, payouts: 0, pending: false } } as HostState,
     answers: {},

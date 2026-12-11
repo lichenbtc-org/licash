@@ -1077,8 +1077,8 @@ fallback address. The app has no screen for it yet.
 A wallet of a build before value notes (wallet schema 7) does not open. The
 app then reads what its file holds (`upgradeSummary`) and shows what is
 kept (its coins on Bitcoin and cold storage, and its transactions not yet
-confirmed, sent again) and what is given up (its notes, contracts not known
-to be ended, and payouts, deposits and payments under way), with "Keep the
+confirmed, sent again) and what is given up (its notes, contracts not
+ended, and payouts, deposits and payments under way), with "Keep the
 coins, give up the notes". Only that button, never a start of the app,
 gives the notes up: `giveUpNotes` sets the wallet as it was aside in
 `wallet.sqlite.before-value-notes/` (with its backup record, for a build

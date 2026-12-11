@@ -2,6 +2,7 @@ package org.licash.wallet.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,12 +24,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import org.licash.core.UpgradeCount
 import org.licash.core.UpgradeSummary
 import org.licash.wallet.Engine
 import org.licash.wallet.digits
 import org.licash.wallet.explain
-import org.licash.wallet.host
 import org.licash.wallet.msat
 import org.licash.wallet.sat
 
@@ -41,22 +40,37 @@ internal const val UPGRADE_SURE = "Give up what is listed?"
 internal const val UPGRADE_SURE_TEXT = "Something worth something or under way is given up with the notes, as listed. This cannot be undone here: " +
     "the copy of the old wallet kept beside it is for a build from before value notes."
 
-private fun counted(c: UpgradeCount): String = "${digits(c.count)}, ${sat(c.total)}"
-
 /** What stays of the wallet, as label and value rows. */
 internal fun upgradeKept(s: UpgradeSummary): List<Pair<String, String>> = buildList {
-    add("Coins on Bitcoin" to counted(s.coins))
-    s.cold?.let { add("Cold storage coins" to counted(it)) }
+    add("Coins on Bitcoin (${digits(s.coins.count)})" to sat(s.coins.total))
+    s.cold?.let { add("Cold storage coins (${digits(it.count)})" to sat(it.total)) }
     if (s.unconfirmedSpends > 0uL) add("Transactions not yet confirmed, sent again" to digits(s.unconfirmedSpends))
 }
 
 /** What is given up, as label and value rows: none when nothing is worth anything or under way. */
 internal fun upgradeGivenUp(s: UpgradeSummary): List<Pair<String, String>> = buildList {
-    for (n in s.notes) add("Notes at ${host(n.hub)}" to "${digits(n.count)}, ${msat(n.msat)}")
-    if (s.contracts.count > 0uL) add("Contracts not known to be ended" to counted(s.contracts))
+    for (n in s.notes) add("Notes at ${name(n.hub)} (${digits(n.count)})" to msat(n.msat))
+    if (s.contracts.count > 0uL) add("Contracts not ended (${digits(s.contracts.count)})" to sat(s.contracts.total))
     if (s.payouts > 0uL) add("Payouts under way" to digits(s.payouts))
     if (s.deposits > 0uL) add("Deposits under way" to digits(s.deposits))
     if (s.owedLocks > 0uL) add("Payments owed" to digits(s.owedLocks))
+}
+
+/** A fact: its label, which wraps, and its figure, which never does. */
+@Composable
+private fun Figure(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            withFraction(value),
+            modifier = Modifier.alignByBaseline(),
+            style = Amounts,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 /**
@@ -95,12 +109,12 @@ internal fun UpgradeOffer(engine: Engine, summary: UpgradeSummary) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Group("Kept") { for ((label, value) in upgradeKept(summary)) Line(label, value) }
+        Group("Kept") { for ((label, value) in upgradeKept(summary)) Figure(label, value) }
         Group("Given up") {
             if (given.isEmpty()) {
                 Text(UPGRADE_NOTHING, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
             } else {
-                for ((label, value) in given) Line(label, value)
+                for ((label, value) in given) Figure(label, value)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -120,7 +134,7 @@ internal fun UpgradeOffer(engine: Engine, summary: UpgradeSummary) {
     if (asking) {
         Sheet(UPGRADE_SURE, dismiss = { asking = false }, dismissable = !busy) {
             Say(UPGRADE_SURE_TEXT)
-            for ((label, value) in given) Line(label, value)
+            for ((label, value) in given) Figure(label, value)
             Spacer(Modifier.height(12.dp))
             BigButton("Give up the notes", Modifier.fillMaxWidth().testTag("confirm-give-up"), danger = true, busy = busy) { give() }
             Spacer(Modifier.height(12.dp))

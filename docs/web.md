@@ -160,8 +160,8 @@ Lock), as two live copies of a wallet can lose money.
 A wallet of a build before value notes (schema 7) does not open. Unlocking
 it with the right password then leaves the wallet closed and the state
 carries `upgrade` (what `licash_wallet::upgrade_summary` read of the file:
-its coins on Bitcoin and cold storage kept, its notes, contracts not known
-to be ended and what is under way given up), as the desktop's does. Only
+its coins on Bitcoin and cold storage kept, its notes, contracts not
+ended and what is under way given up), as the desktop's does. Only
 the view's "Keep the coins, give up the notes" (the `give_up_notes` call,
 confirmed a second time when more than notes is given up), never an unlock,
 gives the notes up. It first keeps the old wallet in the origin's files as

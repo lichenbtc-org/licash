@@ -61,10 +61,10 @@ fn upgrade_tells_what_is_kept_and_given_up_and_changes_nothing() {
     assert!(output.status.success(), "{}", stderr(&output));
     let said = stdout(&output);
     assert!(
-        said.contains("notes at http://hub.test: 9, 348 sat"),
+        said.contains("notes at http://hub.test (9): 348 sat"),
         "{said}"
     );
-    assert!(said.contains("coins on Bitcoin: 3, 100,000 sat"), "{said}");
+    assert!(said.contains("coins on Bitcoin (3): 100,000 sat"), "{said}");
 
     let output = wallet(&file, &["--json", "upgrade"]);
     assert!(output.status.success(), "{}", stderr(&output));

@@ -8,26 +8,26 @@ import { useCore } from "./app";
 import { saveFile } from "./files";
 import { msat, sat, shortHost } from "./format";
 import { Actions, Button, Group, Line, Notice, Problem, Say, Toggle } from "./parts";
-import type { Staged, UpgradeCount, UpgradeSummary } from "./types";
+import type { Staged, UpgradeSummary } from "./types";
 
 export const UPGRADE_TITLE = "This wallet is from before value notes";
 export const UPGRADE_COPY = "A copy of the old wallet is kept beside it, for a build from before value notes to read.";
 export const UPGRADE_COPY_WEB = "A copy of the old wallet is kept in this browser, and saved as a download, for a build from before value notes to read.";
 
-const counted = (c: UpgradeCount) => `${c.count.toLocaleString("en-US")}, ${sat(c.total)}`;
+const count = (n: number) => n.toLocaleString("en-US");
 
 /** What stays of the wallet, as label and value rows. */
 export function keptLines(s: UpgradeSummary): [string, string][] {
-  const lines: [string, string][] = [["Coins on Bitcoin", counted(s.coins)]];
-  if (s.cold) lines.push(["Cold storage coins", counted(s.cold)]);
+  const lines: [string, string][] = [[`Coins on Bitcoin (${count(s.coins.count)})`, sat(s.coins.total)]];
+  if (s.cold) lines.push([`Cold storage coins (${count(s.cold.count)})`, sat(s.cold.total)]);
   if (s.unconfirmed_spends > 0) lines.push(["Transactions not yet confirmed, sent again", String(s.unconfirmed_spends)]);
   return lines;
 }
 
 /** What is given up, as label and value rows: none when nothing is worth anything or under way. */
 export function givenUpLines(s: UpgradeSummary): [string, string][] {
-  const lines: [string, string][] = s.notes.map((n) => [`Notes at ${shortHost(n.hub)}`, `${n.count.toLocaleString("en-US")}, ${msat(n.msat)}`]);
-  if (s.contracts.count > 0) lines.push(["Contracts not known to be ended", counted(s.contracts)]);
+  const lines: [string, string][] = s.notes.map((n) => [`Notes at ${shortHost(n.hub)} (${count(n.count)})`, msat(n.msat)]);
+  if (s.contracts.count > 0) lines.push([`Contracts not ended (${count(s.contracts.count)})`, sat(s.contracts.total)]);
   if (s.payouts > 0) lines.push(["Payouts under way", String(s.payouts)]);
   if (s.deposits > 0) lines.push(["Deposits under way", String(s.deposits)]);
   if (s.owed_locks > 0) lines.push(["Payments owed", String(s.owed_locks)]);
@@ -41,7 +41,7 @@ export function UpgradeWallet(props: { summary: UpgradeSummary }) {
   const { failure, run } = useAction();
   const given = givenUpLines(summary);
   return (
-    <div class="stack" data-testid="upgrade-wallet">
+    <div class="stack upgrade" data-testid="upgrade-wallet">
       <Notice title={UPGRADE_TITLE} text="Its coins on Bitcoin can be kept. Its notes cannot be read by this build: they would have to be given up." strong />
       <Group title="Kept">
         {keptLines(summary).map(([label, value]) => (

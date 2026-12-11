@@ -34,7 +34,7 @@ class UpgradeTest {
     @Test
     fun a_wallet_of_coins_alone_gives_nothing_up() {
         val s = summary()
-        assertEquals(listOf("Coins on Bitcoin" to "2, 12,345 sat"), upgradeKept(s))
+        assertEquals(listOf("Coins on Bitcoin (2)" to "12,345 sat"), upgradeKept(s))
         assertTrue(upgradeGivenUp(s).isEmpty())
     }
 
@@ -43,8 +43,8 @@ class UpgradeTest {
         val kept = upgradeKept(summary(cold = UpgradeCount(1uL, 500uL), unconfirmedSpends = 3uL))
         assertEquals(
             listOf(
-                "Coins on Bitcoin" to "2, 12,345 sat",
-                "Cold storage coins" to "1, 500 sat",
+                "Coins on Bitcoin (2)" to "12,345 sat",
+                "Cold storage coins (1)" to "500 sat",
                 "Transactions not yet confirmed, sent again" to "3",
             ),
             kept,
@@ -65,13 +65,28 @@ class UpgradeTest {
         )
         assertEquals(
             listOf(
-                "Notes at hub.example:8443" to "4, 1,500 sat",
-                "Contracts not known to be ended" to "1, 20,000 sat",
+                "Notes at hub.example:8443 (4)" to "1,500 sat",
+                "Contracts not ended (1)" to "20,000 sat",
                 "Payouts under way" to "1",
                 "Deposits under way" to "2",
                 "Payments owed" to "3",
             ),
             given,
+        )
+    }
+
+    @Test
+    fun a_count_stays_out_of_the_amount_and_an_onion_hub_is_named_short() {
+        val s = summary(
+            notes = listOf(UpgradeHub("http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion", 27uL, 27_201_711_550uL)),
+            contracts = UpgradeCount(8uL, 10_224_746uL),
+        )
+        assertEquals(
+            listOf(
+                "Notes at qydin6is….onion (27)" to "27,201,711.55 sat",
+                "Contracts not ended (8)" to "10,224,746 sat",
+            ),
+            upgradeGivenUp(s),
         )
     }
 

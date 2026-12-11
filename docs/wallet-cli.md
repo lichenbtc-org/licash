@@ -149,8 +149,10 @@ transactions it made of them, where it looked for payments, and its cold
 storage) and what it gives up (its notes, its contracts and what is under
 way: payouts, deposits and locks owed). `upgrade --give-up-notes` makes it a
 wallet of this build, and `--yes` is needed if anything is listed as given
-up that is under way or worth something: a note, a contract not known to be
-ended, a payout, a deposit, a lock owed or a transaction not in a block.
+up that is under way or worth something: a note, a contract not ended, a payout, a
+funded deposit, a lock owed or a transaction not in a block. A contract is
+ended as the build before takes it: given up, F dead, closed early, past its
+close, or its recovery done or lost; a lock is owed until claimed or expired.
 Spend or pay out the notes, and let the contracts close, with that build
 first to keep their worth: notes of less than a sat cannot be paid out, and
 are given up. The file as it was, and the files beside it that went with it

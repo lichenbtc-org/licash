@@ -63,7 +63,7 @@ followed). Settings, About, Storage shows what each part takes.
 A wallet of a build before value notes (schema 7) does not open. The state
 then carries `upgrade` (what `licash_mobile::upgrade_summary` read of the
 file: its coins on Bitcoin and cold storage kept, its notes, contracts not
-known to be ended and what is under way given up) and the view shows what is
+ended and what is under way given up) and the view shows what is
 kept and given up, with "Keep the coins, give up the notes". Only that
 button, never a start of the app, gives the notes up: the `give_up_notes`
 call sets the wallet as it was aside in `wallet.sqlite.before-value-notes/`
