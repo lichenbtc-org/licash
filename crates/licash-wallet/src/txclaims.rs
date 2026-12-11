@@ -13,7 +13,7 @@ use licash::{
     amount::Msat,
     authorization::SignedProposal,
     chain::{Checkpoint, Conflict, TxInclusion},
-    claim::{Item, Source, TxFact, TxRecord},
+    claim::{Branch, Item, Source, TxFact, TxRecord},
     crypto::Signature,
     note::Keyset,
     recovery::{tx_lock_owes, SourceWitness, TxProof, TxWitness},
@@ -111,7 +111,13 @@ impl TxClaim {
 #[derive(Clone)]
 pub struct TxWatch {
     pub id: ProposalId,
+    /// The URL its hub is reached at.
+    pub hub: String,
     pub payer: bool,
+    /// The most a claim of it recovers for the wallet: its Pay outputs,
+    /// or, of one it made, the larger of its Pay outputs (its change) and
+    /// its Refund outputs.
+    pub value: Msat,
     pub keyset: [u8; 32],
     pub terms: TxTerms,
     /// The transaction without witnesses.
@@ -139,6 +145,7 @@ impl Body {
 
 /// A lock of a transaction's terms as kept, of either role.
 struct TxRow {
+    hub: i64,
     payer: bool,
     keyset: [u8; 32],
     body: Body,
@@ -170,7 +177,7 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
     };
     let mut rows = Vec::new();
     let mut stmt = c.prepare(
-        "SELECT o.keyset, o.proposal, o.certificate, o.signatures, o.anchor, o.tx_bytes,
+        "SELECT o.hub, o.keyset, o.proposal, o.certificate, o.signatures, o.anchor, o.tx_bytes,
             o.claimed_by, e.kind, e.evidence
          FROM owed_tx_locks o LEFT JOIN tx_evidence e ON e.id = o.id
          WHERE o.settled IS NULL ORDER BY o.id",
@@ -178,19 +185,22 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
     let owed = stmt
         .query_map([], |r| {
             Ok((
-                r.get::<_, [u8; 32]>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, i64>(0)?,
+                r.get::<_, [u8; 32]>(1)?,
                 r.get::<_, Vec<u8>>(2)?,
                 r.get::<_, Vec<u8>>(3)?,
-                r.get::<_, Option<Vec<u8>>>(4)?,
-                r.get::<_, Vec<u8>>(5)?,
-                r.get::<_, Option<[u8; 32]>>(6)?,
-                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Vec<u8>>(4)?,
+                r.get::<_, Option<Vec<u8>>>(5)?,
+                r.get::<_, Vec<u8>>(6)?,
+                r.get::<_, Option<[u8; 32]>>(7)?,
                 r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<String>>(9)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (keyset, proposal, certificate, signatures, anchor, transaction, claimed_by, k, e) in owed {
+    for (hub, keyset, proposal, certificate, signatures, anchor, transaction, claimed_by, k, e) in
+        owed
+    {
         let (signatures, rest) = signatures.as_chunks::<64>();
         if !rest.is_empty() {
             return Err(Error::Invalid(
@@ -198,6 +208,7 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
             ));
         }
         rows.push(TxRow {
+            hub,
             payer: false,
             keyset,
             body: Body::Certified(
@@ -212,7 +223,7 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
         });
     }
     let mut stmt = c.prepare(
-        "SELECT l.request, l.certificate, l.tx_anchor, l.tx_bytes, l.claimed_by, e.kind, e.evidence
+        "SELECT l.hub, l.request, l.certificate, l.tx_anchor, l.tx_bytes, l.claimed_by, e.kind, e.evidence
          FROM locks l LEFT JOIN tx_evidence e ON e.id = l.id
          WHERE l.tx_bytes IS NOT NULL AND l.certificate IS NOT NULL AND l.abandoned IS NULL
             AND l.id NOT IN (SELECT id FROM lock_settlements) ORDER BY l.id",
@@ -220,17 +231,18 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
     let made = stmt
         .query_map([], |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, Option<Vec<u8>>>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-                r.get::<_, Option<[u8; 32]>>(4)?,
-                r.get::<_, Option<String>>(5)?,
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, Option<Vec<u8>>>(3)?,
+                r.get::<_, Vec<u8>>(4)?,
+                r.get::<_, Option<[u8; 32]>>(5)?,
                 r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (request, certificate, anchor, transaction, claimed_by, k, e) in made {
+    for (hub, request, certificate, anchor, transaction, claimed_by, k, e) in made {
         let request: licash_api::Lock = serde_json::from_str(&request).map_err(invalid)?;
         let keyset: [u8; 32] = (request.keyset.0.as_slice())
             .try_into()
@@ -239,6 +251,7 @@ fn rows(c: &rusqlite::Connection) -> Result<Vec<TxRow>, Error> {
         let lookup = |id: &[u8; 32]| (id == keyset_held.id()).then_some(&keyset_held);
         let (signed, _) = request.decode(lookup).map_err(invalid)?;
         rows.push(TxRow {
+            hub,
             payer: true,
             keyset,
             body: Body::Signed(signed),
@@ -260,9 +273,17 @@ impl<T: Transport> Wallet<T> {
             rows(c)?
                 .into_iter()
                 .map(|row| {
+                    let hub: String =
+                        c.query_row("SELECT url FROM reach WHERE hub = ?1", [row.hub], |r| {
+                            r.get(0)
+                        })?;
+                    let keyset = keyset_in(c, &row.keyset)?;
+                    let value = self.tx_value(&keyset, &row)?;
                     Ok(TxWatch {
                         id: row.id(),
+                        hub,
                         payer: row.payer,
+                        value,
                         keyset: row.keyset,
                         terms: row.terms()?.clone(),
                         transaction: row.transaction.clone(),
@@ -367,6 +388,19 @@ impl<T: Transport> Wallet<T> {
             claimed.extend(self.tx_lock_claim(keyset, row, u32::MAX)?);
         }
         Ok(claimed)
+    }
+
+    /// The most a claim of `row` recovers: see [`TxWatch::value`].
+    fn tx_value(&self, keyset: &Keyset, row: &TxRow) -> Result<Msat, Error> {
+        let received = self.received(keyset, row.body.proposal(), None)?;
+        let sum = |branch| {
+            (received.iter())
+                .filter(|r| r.branch == branch)
+                .fold(Msat::ZERO, |sum, r| {
+                    sum.saturating_add(r.derivation.amount())
+                })
+        };
+        Ok(sum(Branch::Pay).max(sum(Branch::Refund)))
     }
 
     /// The branch `row` owes at `tip` as a claim of the wallet's own

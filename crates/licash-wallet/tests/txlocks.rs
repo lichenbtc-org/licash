@@ -183,6 +183,19 @@ async fn a_taker_locks_three_makers_and_each_accepts_its_handover() {
     let first = handovers[0].to_bytes();
     assert_eq!(TxHandover::from_bytes(&first).unwrap(), handovers[0]);
     assert_eq!(&first[..5], b"LCTL\x01");
+    // What a claim recovers of it, as the application plans a forced close
+    // by: the payee's output, the payer's refund (the more of its two
+    // branches).
+    let watches = alice.tx_watches().unwrap();
+    assert_eq!(
+        (watches[0].payer, watches[0].value, watches[0].hub.as_str()),
+        (true, Msat::sats(100 - 2), HUB)
+    );
+    let watches = makers[1].tx_watches().unwrap();
+    assert_eq!(
+        (watches[0].payer, watches[0].value),
+        (false, Msat::sats(AMOUNTS[1]))
+    );
     // Accepting it again is the same lock.
     let again = makers[0]
         .accept_tx_lock(&first, &expected(AMOUNTS[0], &x_tx()))
@@ -371,6 +384,9 @@ async fn the_transaction_seen_at_depth_pays_each_maker_and_returns_the_takers_ch
     assert_eq!(settled.state, LockState::Paid(txid(&x_tx())));
     // 100 less the three payees, the lock's fee on 4 outputs, kept as change.
     assert_eq!(held(&alice), Msat::sats(100 - 22 - 2));
+    // Settled, none is watched for a claim any more.
+    assert!(alice.tx_watches().unwrap().is_empty());
+    assert!(makers.iter().all(|m| m.tx_watches().unwrap().is_empty()));
 }
 
 #[tokio::test]
