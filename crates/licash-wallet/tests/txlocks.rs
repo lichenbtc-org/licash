@@ -7,6 +7,7 @@ use bitcoin::{
     absolute::LockTime, hashes::Hash, transaction, Amount, OutPoint, ScriptBuf, Sequence,
     Transaction, TxIn, TxOut, Witness,
 };
+use licash::claim::Branch;
 use licash::spend::ChainProfile;
 use licash_api::{Settled, SpendFee};
 use licash_wallet::{
@@ -440,7 +441,7 @@ async fn resume_takes_on_the_locks_of_both_roles() {
 }
 
 #[tokio::test]
-async fn a_transaction_lock_is_never_in_a_claim_of_graph_19() {
+async fn a_transaction_lock_is_claimed_only_where_the_application_keeps_it() {
     let (net, alice, makers) = coinjoin().await;
     let (lock, _) = locked_and_accepted(&net, &alice, &makers).await;
     let keyset = *net.hub(HUB).info().keysets[0].id();
@@ -452,14 +453,191 @@ async fn a_transaction_lock_is_never_in_a_claim_of_graph_19() {
         max: 32,
     };
     let any = |_: &licash_wallet::LockClaim| true;
+    let none = |claim: &licash_wallet::LockClaim| claim.tx.is_none();
     let owed = makers[0].owed_tx_locks().unwrap().remove(0);
-    let late = owed.expiry + owed.depth + 10;
-    let (_, locks) = makers[0]
+    let late = owed.expiry + owed.depth;
+    let take =
+        |wallet: &Wallet<Link>, pays: Option<&dyn Fn(&licash_wallet::LockClaim) -> bool>, tip| {
+            let (_, locks) = wallet
+                .claim_with_locks(&id, &[slot], tip, pays, true)
+                .unwrap();
+            wallet.unclaim_notes(&id).unwrap();
+            locks
+        };
+    // Of a graph before 20, the application keeps none: none is claimed,
+    // whatever the chain says.
+    assert!(take(&makers[0], None, late).is_empty());
+    assert!(take(&makers[0], Some(&none), late).is_empty());
+    assert!(take(&alice, Some(&none), late).is_empty());
+    // Not owed before it expired at depth, nothing seen.
+    assert!(take(&makers[0], Some(&any), late - 1).is_empty());
+    // By default after it, the payee's Pay: its one output, with its anchor
+    // and no fact.
+    let locks = take(&makers[0], Some(&any), late);
+    let [claim] = &locks[..] else {
+        panic!("{}", locks.len())
+    };
+    assert_eq!(
+        (claim.branch, claim.items.len(), claim.value),
+        (Branch::Pay, 1, Msat::sats(AMOUNTS[0]))
+    );
+    let tx = claim.tx.as_ref().unwrap();
+    assert!(!tx.payer && tx.evidence.is_none() && tx.record(claim.id).is_none());
+    assert_eq!(hex::encode(claim.id.as_bytes()), lock.id);
+    // The payer's own: its change, as a Pay.
+    let locks = take(&alice, Some(&any), late);
+    let [claim] = &locks[..] else {
+        panic!("{}", locks.len())
+    };
+    assert_eq!(
+        (claim.branch, claim.tx.as_ref().unwrap().payer),
+        (Branch::Pay, true)
+    );
+    // Taken, read back, given back.
+    let (_, taken) = makers[0]
         .claim_with_locks(&id, &[slot], late, Some(&any), true)
         .unwrap();
-    assert!(locks.is_empty());
-    let (_, locks) = alice
-        .claim_with_locks(&id, &[slot], late, Some(&any), true)
+    assert_eq!(taken.len(), 1);
+    assert_eq!(makers[0].claimed_locks(&id, &keyset).unwrap().len(), 1);
+    makers[0].unclaim_notes(&id).unwrap();
+    assert!(makers[0].claimed_locks(&id, &keyset).unwrap().is_empty());
+}
+
+/// The evidence of `tx` in the last block the hub at `HUB` scanned: its
+/// reference and inclusion, as an application reads them off the chain.
+async fn evidence_of(
+    net: &Net,
+    tx: &Transaction,
+) -> (licash::chain::TxReference, licash::chain::Inclusion) {
+    use licash_wallet::Blocks;
+    let view = net.view(HUB);
+    let height = Blocks::height(&view).await.unwrap();
+    let hash = Blocks::hash(&view, height).await.unwrap();
+    let block = Blocks::block(&view, &hash).await.unwrap();
+    let index = block.txdata.iter().position(|t| t == tx).unwrap();
+    let raw = bitcoin::consensus::serialize(&block);
+    (
+        licash::chain::TxReference {
+            height,
+            block_hash: hash.to_byte_array(),
+            txid: txid(tx),
+        },
+        licash::chain::Inclusion::capture(&raw, index, raw.len()).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_claim_names_what_the_application_recorded_of_the_chain() {
+    use licash::chain::{Conflict, TxInclusion};
+    use licash::claim::TxFact;
+    use licash_wallet::TxEvidence;
+
+    let (net, alice, makers) = coinjoin().await;
+    let (lock, _) = locked_and_accepted(&net, &alice, &makers).await;
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let keyset = *net.hub(HUB).info().keysets[0].id();
+    let slot = ClaimSlot {
+        id: [7; 32],
+        keyset,
+        cap: 1_000,
+        max: 32,
+    };
+    let any = |_: &licash_wallet::LockClaim| true;
+    let claim_of = |wallet: &Wallet<Link>, tip| {
+        let (_, locks) = wallet
+            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), true)
+            .unwrap();
+        wallet.unclaim_notes(&slot.id).unwrap();
+        locks
+    };
+
+    // X included: the payee's Pay is owed at once, advertising it.
+    net.confirm(HUB, vec![x_tx()]);
+    let (reference, inclusion) = evidence_of(&net, &x_tx()).await;
+    let included = TxEvidence::Included(TxInclusion {
+        reference,
+        inclusion,
+    });
+    assert!(claim_of(&makers[0], reference.height).is_empty());
+    makers[0].record_tx_evidence(&id, Some(&included)).unwrap();
+    let locks = claim_of(&makers[0], reference.height);
+    let [claim] = &locks[..] else {
+        panic!("{}", locks.len())
+    };
+    assert_eq!(claim.branch, Branch::Pay);
+    let record = claim.tx.as_ref().unwrap().record(claim.id).unwrap();
+    assert_eq!(record.fact, TxFact::Included(reference));
+    assert!(matches!(
+        claim.tx.as_ref().unwrap().witness().proof,
+        Some(licash::recovery::TxProof::Included(_))
+    ));
+    // Forgotten, it is owed again only by default.
+    makers[0].record_tx_evidence(&id, None).unwrap();
+    assert!(claim_of(&makers[0], reference.height).is_empty());
+    // Read from a store, as another process left it.
+    makers[0].record_tx_evidence(&id, Some(&included)).unwrap();
+    assert_eq!(
+        makers[0].tx_watches().unwrap()[0]
+            .evidence
+            .as_ref()
+            .map(TxEvidence::height),
+        Some(reference.height)
+    );
+
+    // The payer's change is a Pay too, as the transaction is included.
+    alice.record_tx_evidence(&id, Some(&included)).unwrap();
+    let locks = claim_of(&alice, reference.height);
+    assert_eq!(locks.len(), 1);
+    assert!(locks[0].tx.as_ref().unwrap().payer && locks[0].branch == Branch::Pay);
+
+    // A lock a recovery took keeps what it showed.
+    let (_, taken) = makers[0]
+        .claim_with_locks(&slot.id, &[slot], reference.height, Some(&any), true)
         .unwrap();
-    assert!(locks.is_empty(), "the payer's lock {} claimed", lock.id);
+    assert_eq!(taken.len(), 1);
+    let e = makers[0].record_tx_evidence(&id, None).unwrap_err();
+    assert!(e.to_string().contains("no unclaimed"), "{e}");
+    makers[0].unclaim_notes(&slot.id).unwrap();
+
+    // A conflict instead: the payer's Refund, and no Pay of a payee.
+    let (net, alice, makers) = coinjoin().await;
+    let (lock, _) = locked_and_accepted(&net, &alice, &makers).await;
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let slot = ClaimSlot {
+        keyset: *net.hub(HUB).info().keysets[0].id(),
+        ..slot
+    };
+    let claim_of = |wallet: &Wallet<Link>, tip| {
+        let (_, locks) = wallet
+            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), true)
+            .unwrap();
+        wallet.unclaim_notes(&slot.id).unwrap();
+        locks
+    };
+    net.confirm(HUB, vec![y_tx()]);
+    let (reference, inclusion) = evidence_of(&net, &y_tx()).await;
+    let conflicted = TxEvidence::Conflicted(Conflict {
+        unsigned: bytes(&x_tx()),
+        reference,
+        inclusion,
+    });
+    alice.record_tx_evidence(&id, Some(&conflicted)).unwrap();
+    makers[0]
+        .record_tx_evidence(&id, Some(&conflicted))
+        .unwrap();
+    let locks = claim_of(&alice, reference.height);
+    let [claim] = &locks[..] else {
+        panic!("{}", locks.len())
+    };
+    assert_eq!(
+        (claim.branch, claim.value),
+        (Branch::Refund, Msat::sats(100 - 2))
+    );
+    assert_eq!(
+        claim.tx.as_ref().unwrap().record(claim.id).unwrap().fact,
+        TxFact::Conflicted(reference)
+    );
+    assert!(claim_of(&makers[0], reference.height).is_empty());
 }

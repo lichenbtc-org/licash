@@ -63,6 +63,17 @@ macro_rules! tx_locks_ddl {
 -- lock, which every lock before this column is. Of such a lock, `hash` is
 -- the transaction's id.
 ALTER TABLE locks ADD COLUMN tx_bytes BLOB;
+-- The checkpoint the terms of such a lock name, once its hub showed it.
+ALTER TABLE locks ADD COLUMN tx_anchor BLOB;
+-- What a recovery shows of a lock of a transaction's terms on Bitcoin
+-- (`crate::TxEvidence`, as JSON): the transaction included, or a conflict
+-- of it, and the block's height. Forgotten if the block leaves the chain.
+CREATE TABLE tx_evidence (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    kind TEXT NOT NULL CHECK (kind IN ('included', 'conflicted')),
+    evidence TEXT NOT NULL,
+    height INTEGER NOT NULL
+) STRICT;
 -- Whom a lock of a transaction's terms the wallet made pays, each at its
 -- position of the pay branch.
 CREATE TABLE lock_payees (

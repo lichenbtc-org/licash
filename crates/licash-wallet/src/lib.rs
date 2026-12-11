@@ -66,6 +66,7 @@ mod store;
 mod swaps;
 mod target;
 pub mod timer;
+mod txclaims;
 mod txlocks;
 mod upgrade;
 
@@ -144,6 +145,7 @@ pub use swaps::{
     TERMS_FRESH,
 };
 pub use target::Target;
+pub use txclaims::{TxClaim, TxEvidence, TxWatch};
 pub use txlocks::{TxExpected, TxHandover, TxLockTerms, TxOwed};
 pub use upgrade::{
     give_up_notes, give_up_notes_in_place, stamp as upgrade_stamp, upgrade_summary, Counted,

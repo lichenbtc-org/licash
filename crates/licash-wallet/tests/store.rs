@@ -129,6 +129,8 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
             "DROP TABLE lock_releases;
              DROP TABLE lock_payees;
              DROP TABLE owed_tx_locks;
+             DROP TABLE tx_evidence;
+             ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
              UPDATE schema_versions SET version = 8 WHERE component = 'wallet';",
         )
@@ -187,6 +189,8 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
         db.execute_batch(
             "DROP TABLE lock_payees;
              DROP TABLE owed_tx_locks;
+             DROP TABLE tx_evidence;
+             ALTER TABLE locks DROP COLUMN tx_anchor;
              ALTER TABLE locks DROP COLUMN tx_bytes;
              UPDATE schema_versions SET version = 9 WHERE component = 'wallet';",
         )

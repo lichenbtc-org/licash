@@ -728,6 +728,15 @@ impl<T: Transport> Wallet<T> {
         if view.proposal.id() != *id {
             return Err(unavailable(&url, "it answered with another lock"));
         }
+        if let Some(anchor) = &view.checkpoint {
+            self.store.write(|tx| {
+                tx.execute(
+                    "UPDATE locks SET tx_anchor = ?2 WHERE id = ?1 AND tx_anchor IS NULL",
+                    params![id.as_bytes(), anchor.to_bytes()],
+                )?;
+                Ok(())
+            })?;
+        }
         if state.decision.is_none() && view.settled.is_none() {
             return Ok(());
         }

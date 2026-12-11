@@ -94,6 +94,10 @@ pub struct LockClaim {
     pub value: Msat,
     /// Its activation, of a pay branch.
     pub activation: Option<(ActivationRecord, ActivationWitness)>,
+    /// Of a lock of a transaction's terms, what the claim names and shows
+    /// of it ([`crate::TxClaim`]): such a claim is of the contracts of
+    /// graph 20 or later alone.
+    pub tx: Option<crate::txclaims::TxClaim>,
 }
 
 /// What claims the refund of a lock, whichever wallet holds it: its signed
@@ -183,6 +187,7 @@ impl Refund {
             keys,
             value,
             activation: None,
+            tx: None,
         };
         Ok(Some((refund, owed)))
     }
@@ -578,6 +583,12 @@ impl<T: Transport> Wallet<T> {
                 .iter()
                 .filter(|l| !matches!(l.source, Source::Plain { .. }))
             {
+                if let Some(tx) = &lock.tx {
+                    if !crate::txclaims::take(t, id, lock, tx.payer)? {
+                        return Err(Error::NoteTaken);
+                    }
+                    continue;
+                }
                 let table = match lock.branch {
                     Branch::Refund => "locks",
                     Branch::Pay => "owed_locks",
@@ -639,6 +650,7 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if let Some(keep) = pays {
+            due.extend(self.tx_due(c, keyset, tip, keep)?);
             for (lock, row) in owed_rows(c, OWED_DUE, params![keyset.id(), tip])? {
                 match self.lock_pay(keyset, &row) {
                     Ok(Some(pay)) if keep(&pay) => due.push(pay),
@@ -661,7 +673,8 @@ impl<T: Transport> Wallet<T> {
         let keyset = self.keyset_of(keyset)?;
         let (refunds, owed) = self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT id, request, certificate FROM locks WHERE claimed_by = ?1 ORDER BY id",
+                "SELECT id, request, certificate FROM locks
+                 WHERE claimed_by = ?1 AND tx_bytes IS NULL ORDER BY id",
             )?;
             let rows = stmt.query_map([id], |r| {
                 Ok((
@@ -679,6 +692,7 @@ impl<T: Transport> Wallet<T> {
             }
             Ok((refunds, owed_rows(c, OWED_CLAIMED, params![id])?))
         })?;
+        let transactions = self.store.read(|c| self.tx_claimed(c, &keyset, id))?;
         let sends = self.store.read(|c| {
             let mut sends = Vec::new();
             for (send, release) in signed_sends(c)? {
@@ -695,6 +709,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         let mut locks = Vec::with_capacity(refunds.len() + owed.len() + sends.len());
         locks.extend(refunds);
+        locks.extend(transactions);
         locks.extend(sends);
         for (_, row) in &owed {
             if let Some(pay) = self.lock_pay(&keyset, row)? {
@@ -956,6 +971,7 @@ impl<T: Transport> Wallet<T> {
             keys,
             value: Msat::ZERO,
             activation: None,
+            tx: None,
         });
         Ok(Some((ys, fallback)))
     }
@@ -1023,6 +1039,7 @@ impl<T: Transport> Wallet<T> {
             keys,
             value,
             activation,
+            tx: None,
         }))
     }
 
@@ -1216,6 +1233,9 @@ impl<T: Transport> Wallet<T> {
             )? + t.execute(
                 "UPDATE owed_locks SET claimed_by = NULL WHERE claimed_by = ?1",
                 [id],
+            )? + t.execute(
+                "UPDATE owed_tx_locks SET claimed_by = NULL WHERE claimed_by = ?1",
+                [id],
             )? + crate::imports::release_locks(t, id)?;
             Ok((freed, locks))
         })?;
@@ -1326,7 +1346,8 @@ fn took(c: &rusqlite::Connection, id: &[u8; 32]) -> Result<bool, Error> {
     let own: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM notes WHERE spent_by = ?1)
             OR EXISTS (SELECT 1 FROM locks WHERE claimed_by = ?1)
-            OR EXISTS (SELECT 1 FROM owed_locks WHERE claimed_by = ?1)",
+            OR EXISTS (SELECT 1 FROM owed_locks WHERE claimed_by = ?1)
+            OR EXISTS (SELECT 1 FROM owed_tx_locks WHERE claimed_by = ?1)",
         [id],
         |r| r.get(0),
     )?;
