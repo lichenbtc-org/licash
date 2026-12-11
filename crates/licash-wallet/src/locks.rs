@@ -1326,13 +1326,15 @@ impl<T: Transport> Wallet<T> {
                 // or as another hub says it is, is not believed.
                 let own = self.tip()?;
                 let height = hub.max(own.unwrap_or(0)).max(seen);
-                // A point lock is relied on only as a contract protects it:
-                // always as a protected lock is.
+                // A point lock is asked of the wallet's contracts as well:
+                // where none is at its hub (or the wallet has no guard) it
+                // is claimed as a hash lock of the same reveal is, on trust;
+                // where one claims it, as a protected lock is.
                 let point = terms.point().is_some();
                 let guarded = reveal == Reveal::Protected || point;
                 // Protected by what the wallet does on Bitcoin in the
                 // blocks left, which only a height of its own counts.
-                if guarded && own.is_none() {
+                if reveal == Reveal::Protected && own.is_none() {
                     return Err(Error::Chain(
                         "the chain's height is not known to the wallet itself, to reveal \
                          a protected lock's preimage against: tell it, or scan"
@@ -1358,14 +1360,14 @@ impl<T: Transport> Wallet<T> {
                     let protected = self
                         .protects(&url, keyset, anchor, (expiry, depth), height, guard)
                         .await?;
-                    if point && !protected {
-                        return Err(Error::Invalid(format!(
-                            "no contract of graph {} or later at hub {url} is known to \
-                             claim a point lock: its scalar is not revealed",
-                            licash::recovery::POINT_LOCKS_FROM
-                        )));
-                    }
                     if protected {
+                        if own.is_none() {
+                            return Err(Error::Chain(
+                                "the chain's height is not known to the wallet itself, to \
+                                 reveal a protected lock's preimage against: tell it, or scan"
+                                    .into(),
+                            ));
+                        }
                         if let Some(late) = too_late(PROTECTED_MARGIN.saturating_sub(1)) {
                             return Err(late);
                         }

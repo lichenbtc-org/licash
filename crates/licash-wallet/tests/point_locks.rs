@@ -1,6 +1,7 @@
 //! Point locks: timed locks paid by the scalar of a point, which a payer
-//! makes only at a hub naming `point-locks` and a payee claims only where a
-//! contract of graph 21 or later claims them on Bitcoin.
+//! makes only at a hub naming `point-locks` and a payee claims on trust
+//! where no contract of its is at the hub, only as a contract of graph 21
+//! or later claims them on Bitcoin where one is.
 
 #[allow(dead_code)]
 mod net;
@@ -191,21 +192,14 @@ async fn a_hub_without_point_locks_is_made_none() {
 }
 
 #[tokio::test]
-async fn a_point_lock_is_claimed_only_where_a_contract_of_graph_21_claims_it() {
+async fn a_point_lock_is_refused_where_a_contract_of_an_older_graph_is() {
     let (net, alice, bob) = parties().await;
     let lock = alice
         .lock_point(HUB, &bob.address(), Msat::sats(10), &point(&SCALAR), None)
         .await
         .unwrap();
     let carol = party(&net, 3).await;
-    // Knowing the chain, but no contract of graph 21 or later.
     let wallet = party(&net, 2).await;
-    wallet.saw_tip(net.view(HUB).height());
-    let refused = wallet.claim(HUB, &lock.id, &SCALAR).await;
-    assert!(matches!(&refused, Err(Error::Invalid(why)) if why.contains("graph 21")));
-    protect(&wallet, &net, Protection::NoContract);
-    let refused = wallet.claim(HUB, &lock.id, &SCALAR).await;
-    assert!(matches!(&refused, Err(Error::Invalid(why)) if why.contains("graph 21")));
     protect(
         &wallet,
         &net,
@@ -228,6 +222,51 @@ async fn a_point_lock_is_claimed_only_where_a_contract_of_graph_21_claims_it() {
     protect(&bob, &net, Protection::Claimable);
     assert_eq!(
         bob.claim(HUB, &lock.id, &SCALAR).await.unwrap().amount,
+        Msat::sats(10)
+    );
+}
+
+#[tokio::test]
+async fn a_point_lock_is_claimed_on_trust_where_no_contract_is_at_its_hub() {
+    let (net, alice, bob) = parties().await;
+    for contracts in [None, Some(Protection::NoContract)] {
+        let lock = alice
+            .lock_point(HUB, &bob.address(), Msat::sats(10), &point(&SCALAR), None)
+            .await
+            .unwrap();
+        let wallet = party(&net, 2).await;
+        if let Some(protection) = contracts {
+            wallet.guard_point_locks(Arc::new(move |_| Ok(protection.clone())));
+        }
+        assert_eq!(
+            wallet.claim(HUB, &lock.id, &SCALAR).await.unwrap().amount,
+            Msat::sats(10)
+        );
+        assert_eq!(revealed(&net, &lock.id), Some(SCALAR));
+    }
+}
+
+#[tokio::test]
+async fn a_point_lock_of_a_contract_is_claimed_protected() {
+    let (net, alice, _) = parties().await;
+    let lock = alice
+        .lock_point(
+            HUB,
+            &party(&net, 2).await.address(),
+            Msat::sats(10),
+            &point(&SCALAR),
+            None,
+        )
+        .await
+        .unwrap();
+    let wallet = party(&net, 2).await;
+    wallet.guard_point_locks(Arc::new(|_| Ok(Protection::Claimable)));
+    let refused = wallet.claim(HUB, &lock.id, &SCALAR).await;
+    assert!(matches!(&refused, Err(Error::Chain(_))), "{refused:?}");
+    assert_eq!(revealed(&net, &lock.id), None);
+    protect(&wallet, &net, Protection::Claimable);
+    assert_eq!(
+        wallet.claim(HUB, &lock.id, &SCALAR).await.unwrap().amount,
         Msat::sats(10)
     );
 }
