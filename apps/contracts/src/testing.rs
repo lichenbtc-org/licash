@@ -37,7 +37,7 @@ pub(crate) fn wallet_file(dir: &std::path::Path) -> std::path::PathBuf {
     file
 }
 
-struct Offline;
+pub(crate) struct Offline;
 impl Transport for Offline {
     async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
         Err("no network in a protocol fixture".into())

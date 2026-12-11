@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::activation;
 use super::claims::{self, ClaimTerms};
 use super::store::{RecoveryRow, Store};
+use super::txlock;
 use super::{Chain, Fate};
 
 mod steps;
@@ -753,7 +754,7 @@ pub fn take_other_publication() -> Vec<Transaction> {
 /// publication's adds to the chain only buries an activation deeper and a
 /// refund's expiry further, so a claim owed whole at `tip` is from then
 /// on. An error is the chain's: to try again.
-async fn owed_whole<C: Chain>(
+pub(crate) async fn owed_whole<C: Chain>(
     chain: &C,
     base: &licash::base::Base,
     request: &Request,
@@ -1271,6 +1272,90 @@ struct Link {
     /// Whether it takes the coin set aside for a challenge's fee.
     set_aside: bool,
 }
+/// The filing of a claim of `notes`, `funded` and `locks` of `wallet`'s under
+/// the opening `o`, the locks in the order of their ids.
+pub(crate) fn build_filing<T: Transport>(
+    wallet: &Wallet<T>,
+    o: &Opening,
+    notes: &[ClaimNote],
+    funded: &[FundedNote],
+    locks: &[LockClaim],
+    amount: u32,
+) -> Result<Filing> {
+    let p = o.base.parts();
+    let limit = p.limits.max_authorizations as usize;
+    // In the claim's order of sources, which their witnesses follow.
+    let mut locks = locks.to_vec();
+    locks.sort_by_key(|r| r.id);
+    let mut keys = wallet.hold_keys(notes)?;
+    keys.extend((funded.iter()).map(|f| (f.derivation.message().clone(), f.hold_key)));
+    keys.extend(locks.iter().flat_map(|r| r.keys.iter().cloned()));
+    let mut authorizations: Vec<_> = keys.iter().map(|(m, _)| m.clone()).collect();
+    authorizations.sort();
+    let items = (notes.iter().map(|n| Item::Settled {
+        message: n.note.message().clone(),
+        amount: n.note.amount(),
+        blinding: *n.note.blinding(),
+    }))
+    .chain(funded.iter().map(|f| Item::Funded {
+        message: f.derivation.message().clone(),
+        amount: f.derivation.amount(),
+        index: f.index,
+        blinding: f.derivation.blinding(),
+    }))
+    .chain(locks.iter().flat_map(|r| r.items.iter().cloned()))
+    .collect();
+    let witnessed = match funded.is_empty() {
+        true => vec![],
+        false => (o.funded.as_ref())
+            .context("funded notes of a contract funding none")?
+            .outputs
+            .clone(),
+    };
+    let tx: Vec<_> = (locks.iter())
+        .filter_map(|r| r.tx.as_ref()?.record(r.id))
+        .collect();
+    let claim = UnsignedClaim::with_tx(
+        claim::Context {
+            base: o.base.digest(),
+            deposit: p.deposit,
+            cap: p.cap,
+        },
+        &p.keyset,
+        amount,
+        claim::Parts {
+            items,
+            sources: locks.iter().map(|r| r.source.clone()).collect(),
+            activations: (locks.iter())
+                .filter_map(|r| r.activation.as_ref().map(|(a, _)| *a))
+                .collect(),
+            authorizations,
+        },
+        tx,
+        limit,
+    )?;
+    let publication = Publication::sign(claim, &keys, limit)?;
+    let filing = Filing::with_tx(
+        publication,
+        FilingWitness {
+            notes: notes.iter().map(|n| n.note.clone()).collect(),
+            sources: locks.iter().map(|r| r.witness.clone()).collect(),
+            activations: (locks.iter())
+                .filter_map(|r| r.activation.as_ref().map(|(_, w)| w.clone()))
+                .collect(),
+            funded: witnessed,
+        },
+        (locks.iter())
+            .filter_map(|r| r.tx.as_ref().map(|t| t.witness()))
+            .collect(),
+    )?;
+    ensure!(
+        filing.to_bytes(Format::of(&o.base)).len() <= p.limits.max_publication_bytes as usize,
+        "the whole filing exceeds the publication limit"
+    );
+    Ok(filing)
+}
+
 struct Run<'a, T: Transport, C: Chain> {
     wallet: &'a Wallet<T>,
     chain: &'a C,
@@ -1531,7 +1616,11 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         let mut locks = self.wallet.claimed_locks(&self.id, &keyset)?;
         if notes.is_empty() && locks.is_empty() {
             let shown = activation::shown(self.wallet, self.chain, &self.o.base, tip).await?;
-            let pays = |p: &LockClaim| shown.contains(&p.id);
+            let tx_shown = txlock::collect(self.wallet, self.chain, &self.o.base, tip).await?;
+            let pays = |p: &LockClaim| match p.tx {
+                Some(_) => tx_shown.contains(&p.id),
+                None => shown.contains(&p.id),
+            };
             let slots = self.slots(tip, &funded)?;
             (notes, locks) =
                 self.wallet
@@ -1552,7 +1641,9 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
                     matches!(r.source, Source::OwnInputs { .. } | Source::Plain { .. })
                 };
                 let uncertified = locks.iter().any(own);
-                let paying = locks.iter().any(|r| r.branch == Branch::Pay);
+                let paying = locks
+                    .iter()
+                    .any(|r| r.branch == Branch::Pay || r.tx.is_some());
                 tracing::warn!(
                     id = %crate::hex_id(&self.id), uncertified, paying,
                     "a claim filed without locks of hers: {why}"
@@ -1727,72 +1818,7 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         locks: &[LockClaim],
         amount: u32,
     ) -> Result<Filing> {
-        let p = self.o.base.parts();
-        let limit = p.limits.max_authorizations as usize;
-        // In the claim's order of sources, which their witnesses follow.
-        let mut locks = locks.to_vec();
-        locks.sort_by_key(|r| r.id);
-        let mut keys = self.wallet.hold_keys(notes)?;
-        keys.extend((funded.iter()).map(|f| (f.derivation.message().clone(), f.hold_key)));
-        keys.extend(locks.iter().flat_map(|r| r.keys.iter().cloned()));
-        let mut authorizations: Vec<_> = keys.iter().map(|(m, _)| m.clone()).collect();
-        authorizations.sort();
-        let items = (notes.iter().map(|n| Item::Settled {
-            message: n.note.message().clone(),
-            amount: n.note.amount(),
-            blinding: *n.note.blinding(),
-        }))
-        .chain(funded.iter().map(|f| Item::Funded {
-            message: f.derivation.message().clone(),
-            amount: f.derivation.amount(),
-            index: f.index,
-            blinding: f.derivation.blinding(),
-        }))
-        .chain(locks.iter().flat_map(|r| r.items.iter().cloned()))
-        .collect();
-        let witnessed = match funded.is_empty() {
-            true => vec![],
-            false => (self.o.funded.as_ref())
-                .context("funded notes of a contract funding none")?
-                .outputs
-                .clone(),
-        };
-        let claim = UnsignedClaim::new(
-            claim::Context {
-                base: self.o.base.digest(),
-                deposit: p.deposit,
-                cap: p.cap,
-            },
-            &p.keyset,
-            amount,
-            claim::Parts {
-                items,
-                sources: locks.iter().map(|r| r.source.clone()).collect(),
-                activations: (locks.iter())
-                    .filter_map(|r| r.activation.as_ref().map(|(a, _)| *a))
-                    .collect(),
-                authorizations,
-            },
-            limit,
-        )?;
-        let publication = Publication::sign(claim, &keys, limit)?;
-        let filing = Filing::new(
-            publication,
-            FilingWitness {
-                notes: notes.iter().map(|n| n.note.clone()).collect(),
-                sources: locks.iter().map(|r| r.witness.clone()).collect(),
-                activations: (locks.iter())
-                    .filter_map(|r| r.activation.as_ref().map(|(_, w)| w.clone()))
-                    .collect(),
-                funded: witnessed,
-            },
-        )?;
-        ensure!(
-            filing.to_bytes(Format::of(&self.o.base)).len()
-                <= p.limits.max_publication_bytes as usize,
-            "the whole filing exceeds the publication limit"
-        );
-        Ok(filing)
+        build_filing(self.wallet, &self.o, notes, funded, locks, amount)
     }
     /// The bytes of `filing` as her publication carries them, and as she
     /// judges the hub's response to it on.

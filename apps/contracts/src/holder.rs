@@ -25,6 +25,7 @@ pub mod pool;
 pub mod recovery;
 pub mod safety;
 mod store;
+pub mod txlock;
 
 use std::{
     collections::{HashMap, HashSet},

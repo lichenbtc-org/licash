@@ -438,11 +438,6 @@ fn claimant_of(
                 why.push(format!("contract {id}'s cap does not cover {amount}"));
                 continue;
             }
-            why.push(format!(
-                "contract {id}'s recovery files no transaction lock yet: its notes there are \
-                 trusted to the hub"
-            ));
-            continue;
         }
         let force_at = exit::planned_force_at(seed, network, wallet_file, &c.id, lock.tip)?;
         if force_at < after {
@@ -772,6 +767,19 @@ mod tests {
             judge(&elsewhere, keyset, &checkpoint, last),
             Protection::NoContract
         );
+        // A transaction lock is read by contracts of graph 20 or later: a
+        // contract of this earlier graph claims none.
+        let tx = Revealing {
+            urls: &at,
+            keyset,
+            anchor: &checkpoint,
+            expiry: last,
+            depth: 1,
+            tip,
+            tx: Some(Msat::sats(1)),
+        };
+        let judged = protection_of(&saved.seed, regtest, &file, &tx).unwrap();
+        unclaimable(judged, "reads graph");
         // Being forced closed: what the hub keeps is not left to it.
         assert!(store.start_recovery(&id, 1, "requested", b"state").unwrap());
         unclaimable(judge(&at, keyset, &checkpoint, last), "being forced closed");
