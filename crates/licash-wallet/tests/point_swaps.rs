@@ -454,6 +454,24 @@ async fn a_wallet_without_a_guard_swaps_points_and_claims_on_trust() {
     assert!(requests[0].tweak.is_some());
 }
 
+/// A wallet with a contract at the hub it swaps from and none at the hub
+/// it swaps to (an app paying at a hub it never added): its guard answers
+/// no contract there, and the provider's lock is claimed on trust.
+#[tokio::test]
+async fn a_wallet_with_contracts_at_the_origin_hub_only_claims_the_destination_on_trust() {
+    let eco = Eco::new(POINTS).await;
+    let client = eco.open();
+    client.guard_point_locks(Arc::new(|lock| {
+        Ok(match lock.urls.iter().any(|url| url == B) {
+            true => Protection::NoContract,
+            false => Protection::Claimable,
+        })
+    }));
+    let swap = eco.swap(&client).await.unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    assert_eq!(eco.held(&client, B), Msat::sats(1000));
+}
+
 #[tokio::test]
 async fn a_swap_recorded_but_not_locked_is_locked_by_the_same_secrets_after_a_restart() {
     let eco = Eco::new(POINTS).await;
