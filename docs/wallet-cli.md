@@ -289,7 +289,12 @@ contract of the wallet's of graph 20 or later protects it. Once the
 transaction is buried in the lock's window the hub pays each payee; once a
 conflict of it is, it refunds the payer; with neither by the expiry at depth
 it pays. `tx-lock show` lists the locks of both roles, `tx-lock decide <id>`
-asks the hub for its decision, and `resume` does it for all.
+asks the hub for its decision, and `resume` does it for all. Should the hub
+withhold, a forced close of a contract of graph 20 or later claims the lock
+on Bitcoin: the payee's Pay with the transaction included in the window, or by
+default once the chain reaches the expiry at depth; the payer's Refund with a
+transaction spending an input of the CoinJoin. The wallet reads the blocks of
+the window from its chain source at that time.
 
 Hubs pay and make no Lightning invoices: swap providers do, from their own
 nodes. `receive <amount> --lightning` has a provider taking payments for

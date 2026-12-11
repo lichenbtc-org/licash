@@ -1517,6 +1517,199 @@ fn the_hub_cites_the_conflict_it_saw_against_the_default_pay_of_a_claim() {
     assert!(conflicts(&hub).is_empty());
 }
 
+/// A base of graph 20 under the hub's keyset, of valid keys.
+fn tx_base(keyset: Keyset) -> licash::base::Base {
+    use licash::base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe};
+    let key = |n: u8| licash::crypto::x_only_pub(owner(n).spend_secret());
+    let party = |n: u8| Party {
+        funding: key(n),
+        payment: key(n + 1),
+        delayed: key(n + 2),
+        payout_script: [&[0x51, 0x20][..], &key(n + 3)[..]].concat(),
+    };
+    let id = licash::recovery::TX_LOCK_FROM;
+    let slim = licash::recovery::reserve_free(id);
+    let mut deposit = [31; 36];
+    deposit[32..].copy_from_slice(&7u32.to_le_bytes());
+    Base::new(Parts {
+        nonce: [53; 32],
+        holder_wots: [5; 32],
+        funded: [1; 32],
+        claim_key: key(30),
+        keyset,
+        deposit,
+        cap: 1_000,
+        parties: [party(10), party(20)],
+        graph: GraphTerms {
+            id,
+            unit_sats: 1,
+            bits: 21,
+            low_bits: 9,
+            deposit_units: 4,
+            close_height: 1_000,
+            reserve_alice: if slim { 0 } else { 20_000 },
+            reserve_hub: 100_000,
+            to_self_delay: 6,
+            commit_fee: 1_000,
+            presign_fee: 1_000,
+            dust: 330,
+            delta: 6,
+            delta_prime: 6,
+            deadline_margin: 8,
+            request_height: 800,
+            response_window: 12,
+            publication_window: 3,
+            contest_window: 12,
+            assert_window: 12,
+            challenge_window: 24,
+            answer_window: 12,
+        },
+        recipe: Recipe {
+            graph_version: 3,
+            program: [11; 32],
+            setup: [13; 32],
+            instances: 4,
+            kept: 2,
+        },
+        chain: ChainTerms {
+            checkpoint: Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap(),
+            funding_depth: 1,
+            work_depth: 6,
+            max_headers: 1_000,
+        },
+        limits: Limits {
+            max_transaction_bytes: 100_000,
+            max_publication_bytes: 64_000,
+            max_authorizations: 128,
+            max_source_inputs: 128,
+        },
+        fees: Fees {
+            max_rate_sat_per_kvb: 10_000,
+            opening_fee_quote: 3_000,
+        },
+        close: match slim {
+            true => licash::base::Close {
+                script: vec![],
+                fee: 0,
+            },
+            false => Close {
+                script: vec![0x51, 0x20, 3, 3, 3],
+                fee: 1_000,
+            },
+        },
+    })
+    .unwrap()
+}
+
+/// The conflict the hub cites, read by the statement's own decision
+/// ([`licash::recovery::owed`]) of the claim it is cited against: the
+/// default Pay it advertises no inclusion of is owed in full without it
+/// and nothing with it.
+#[test]
+fn the_conflict_the_hub_cites_voids_a_default_pay_in_the_statements_decision() {
+    use licash::{
+        chain::Chain as Headers,
+        claim::{Context, Item, Parts, Source, UnsignedClaim},
+        recovery::{self, Filing, Format, Publication, SourceWitness, TxWitness, Witness},
+        request::Request,
+    };
+    let (files, hub, mut chain, l) = tx_locked(2);
+    let keyset = issuer(&files).keyset().clone();
+    let base = tx_base(keyset.clone());
+    let certificate = hub.tx_locked(&l.id()).unwrap().unwrap().certificate;
+    let payee = owner(2);
+    let items: Vec<_> = l
+        .pay
+        .iter()
+        .enumerate()
+        .map(|(i, d)| Item::Pending {
+            message: d.message().clone(),
+            amount: d.amount(),
+            blinding: d.blinding(),
+            source: l.id(),
+            branch: Branch::Pay,
+            index: i as u32,
+            preimage: None,
+        })
+        .collect();
+    let keys: Vec<_> = l
+        .pay
+        .iter()
+        .map(|d| (d.message().clone(), d.hold_key(payee.hold_root()).unwrap()))
+        .collect();
+    let mut authorizations: Vec<_> = keys.iter().map(|(m, _)| m.clone()).collect();
+    authorizations.sort();
+    let parts = base.parts();
+    let claim = UnsignedClaim::new(
+        Context {
+            base: base.digest(),
+            deposit: parts.deposit,
+            cap: parts.cap,
+        },
+        &keyset,
+        3,
+        Parts {
+            items,
+            sources: vec![Source::Admitted(certificate)],
+            activations: vec![],
+            authorizations,
+        },
+        128,
+    )
+    .unwrap();
+    let publication = Publication::sign(claim, &keys, 128).unwrap();
+    let request = Request {
+        amount: 3,
+        claim_digest: *publication.claim().digest(),
+    };
+    let witness = Witness {
+        notes: vec![],
+        sources: vec![SourceWitness::Certified {
+            proposal: l.signed.proposal().clone(),
+            signatures: l.signed.signatures().to_vec(),
+        }],
+        activations: vec![],
+        funded: vec![],
+    };
+    let anchor = chain.checkpoint(0);
+    let filing = Filing::with_tx(
+        publication,
+        witness,
+        vec![TxWitness {
+            anchor,
+            proof: None,
+        }],
+    )
+    .unwrap();
+    let filed = filing.to_bytes(Format::of(&base));
+
+    chain.include(&hub, vec![y_tx(0)]);
+    chain.mine(&hub, 14);
+    let evidence = hub.found(filing.publication().claim()).unwrap().evidence;
+    // The hub cites what lowers what her claim is owed, as its service
+    // selects it: of its ledger's findings, the conflict.
+    let evidence: Vec<_> = evidence
+        .into_iter()
+        .filter(|e| matches!(e, Evidence::Conflict { .. }))
+        .collect();
+    assert_eq!(evidence.len(), 1);
+    let headers = chain.blocks[1..]
+        .iter()
+        .map(|b| bitcoin::consensus::serialize(&b.header).try_into().unwrap())
+        .collect();
+    let checkpoint = chain.checkpoint(0);
+    let read = Headers::verify(checkpoint.clone(), &checkpoint.commitment(), headers, 100).unwrap();
+    // The chain is past the lock's expiry at depth: its default Pay is owed
+    // but for what the hub cites.
+    let owed = |evidence: &[Evidence]| {
+        recovery::owed(&base, &request, &filed, evidence, &read)
+            .unwrap()
+            .owed
+    };
+    assert_eq!(owed(&[]), 3);
+    assert_eq!(owed(&evidence), 0);
+}
+
 /// A lock paying Bob 2 and Carol 1, refunding the payer the rest.
 fn shared(files: &Files, terms: TimedTerms) -> Locking {
     let (bob, carol, payer) = (owner(2).address(), owner(3).address(), owner(1).address());
