@@ -88,6 +88,12 @@ pub(crate) fn opened_wide() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::WIDE_FROM))
 }
+/// As [`opened_wide`], of the first graph that reads point locks
+/// ([`licash::recovery::POINT_LOCKS_FROM`]).
+pub(crate) fn opened_points() -> &'static Opened {
+    static OPENED: OnceLock<Opened> = OnceLock::new();
+    OPENED.get_or_init(|| build(licash::recovery::POINT_LOCKS_FROM))
+}
 /// An opening of graph id `id`.
 fn build(id: u32) -> Opened {
     let dir = tempfile::tempdir().unwrap();

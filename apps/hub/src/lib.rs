@@ -100,7 +100,7 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
         licash_hub::Reads {
             outputs: read.outputs,
             tx_lock_bytes: read.tx_lock_bytes,
-            point_locks: false,
+            point_locks: read.point_locks,
         }
     }));
     let issuer = hub.clone();
