@@ -5,12 +5,14 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useCore } from "./app";
+import { saveFile } from "./files";
 import { msat, sat, shortHost } from "./format";
 import { Actions, Button, Group, Line, Notice, Problem, Say, Toggle } from "./parts";
-import type { UpgradeCount, UpgradeSummary } from "./types";
+import type { Staged, UpgradeCount, UpgradeSummary } from "./types";
 
 export const UPGRADE_TITLE = "This wallet is from before value notes";
 export const UPGRADE_COPY = "A copy of the old wallet is kept beside it, for a build from before value notes to read.";
+export const UPGRADE_COPY_WEB = "A copy of the old wallet is kept in this browser, and saved as a download, for a build from before value notes to read.";
 
 const counted = (c: UpgradeCount) => `${c.count.toLocaleString("en-US")}, ${sat(c.total)}`;
 
@@ -49,7 +51,7 @@ export function UpgradeWallet(props: { summary: UpgradeSummary }) {
       <Group title="Given up">
         {given.length ? given.map(([label, value]) => <Line label={label} value={value} />) : <Say text="Nothing: it holds no notes, and nothing is under way." />}
       </Group>
-      <Say text={UPGRADE_COPY} />
+      <Say text={core.kind === "web" ? UPGRADE_COPY_WEB : UPGRADE_COPY} />
       {summary.pending ? <Toggle title="I understand what is given up" on={understood} set={setUnderstood} testid="upgrade-understood" /> : null}
       {failure ? <Problem title="Couldn't keep the coins" failure={failure} /> : null}
       <Actions>
@@ -57,7 +59,8 @@ export function UpgradeWallet(props: { summary: UpgradeSummary }) {
           label="Keep the coins, give up the notes"
           disabled={summary.pending && !understood}
           onClick={async () => {
-            await run(() => core.call("give_up_notes", {}));
+            const done = await run(() => core.call<{ copy?: Staged }>("give_up_notes", {}));
+            if (done?.copy) saveFile(done.copy.name, done.copy.base64);
           }}
           testid="give-up-notes"
         />

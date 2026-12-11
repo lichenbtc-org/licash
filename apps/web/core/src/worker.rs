@@ -5,7 +5,9 @@ use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_blockdn::{self as blockdn, Named};
 use licash_mobile::{bearers, MoveQuote};
-use licash_wallet::{Msat, Wallet};
+use licash_wallet::{
+    give_up_notes_in_place, upgrade_stamp, upgrade_summary, Msat, UpgradeSummary, Wallet,
+};
 use rand_core::{OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -181,6 +183,10 @@ struct Worker {
     // Whether the person is to be told to write the birthday down, as the
     // settings file says (`BIRTHDAY_DUE`).
     birthday_note: metadata::Note,
+    // The wallet did not open because it is of a build before value notes:
+    // what its owner may keep of it, and the seed it was unlocked with, to
+    // open it once its notes are given up (`give_up_notes`).
+    upgrade: Option<(UpgradeSummary, Zeroizing<[u8; 32]>)>,
 }
 
 impl Worker {
@@ -261,6 +267,7 @@ impl Worker {
             "scan": self.scan, "incoming": self.incoming, "problem": problem,
             "connections": health.connections(&hubs, bitcoin), "checking": self.checking,
             "revision": self.revision, "stored": stored,
+            "upgrade": self.upgrade.as_ref().map(|(summary, _)| summary),
         });
         // Each vault's exit as the last round left it, as the desktop host's.
         #[cfg(feature = "vaults")]
@@ -313,6 +320,7 @@ impl Worker {
         self.filters = None;
         self.words_due = false;
         self.birthday_note = metadata::Note::Absent;
+        self.upgrade = None;
         self.forget_looks();
     }
 
@@ -630,8 +638,9 @@ fn check_closed() -> Result<(), Failure> {
     Ok(())
 }
 
-fn open_seed_wallet(seed: &[u8; 32]) -> Result<WebWallet, Failure> {
-    // Refuse mainnet and the wrong owner before the SDK opens read/write.
+/// That the wallet file is of `seed`'s owner and of a network this build
+/// serves, read as it is.
+fn check_owner(seed: &[u8; 32]) -> Result<(), Failure> {
     let conn =
         rusqlite::Connection::open_with_flags(WALLET, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let (network, address): (String, Vec<u8>) = conn.query_row(
@@ -645,7 +654,12 @@ fn open_seed_wallet(seed: &[u8; 32]) -> Result<WebWallet, Failure> {
     if owner.address().to_bytes().as_slice() != address {
         return Err(Failure::invalid(WRONG_WORDS));
     }
-    drop(conn);
+    Ok(())
+}
+
+fn open_seed_wallet(seed: &[u8; 32]) -> Result<WebWallet, Failure> {
+    // Refuse mainnet and the wrong owner before the SDK opens read/write.
+    check_owner(seed)?;
     let wallet = Wallet::open_with_seed(Path::new(WALLET), seed, Fetch)?;
     Network::of(wallet.network())?;
     Ok(wallet)
@@ -825,6 +839,8 @@ fn unlock(password: String) -> Result<(), Failure> {
     Network::of(profile)?;
     let seed = blob.unseal(&password)?;
     let wallet = if exists {
+        check_owner(&seed)?;
+        offer_upgrade(&seed)?;
         let wallet = open_seed_wallet(&seed)?;
         if wallet.network() != profile {
             return Err(Failure::invalid(
@@ -837,6 +853,114 @@ fn unlock(password: String) -> Result<(), Failure> {
     };
     WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
     Ok(())
+}
+
+const UPGRADE_DUE: &str = "this wallet is from before value notes: its coins can be kept and its notes given up to open it";
+
+/// If the wallet file is of a build before value notes, keep what it holds
+/// and the `seed` it is opened with for the person to decide
+/// (`give_up_notes`), and refuse to open it.
+fn offer_upgrade(seed: &Zeroizing<[u8; 32]>) -> Result<(), Failure> {
+    let Some(summary) = upgrade_summary(Path::new(WALLET)).ok().flatten() else {
+        return Ok(());
+    };
+    WORKER.with_borrow_mut(|worker| worker.upgrade = Some((summary, seed.clone())));
+    changed();
+    Err(Failure::invalid(UPGRADE_DUE))
+}
+
+/// The notes of the wallet that did not open for being of a build before
+/// value notes given up, as its owner asked: the wallet as it was kept in the
+/// browser's files beside it (with the wallets of its extra codes), its coins
+/// kept, and the wallet opened. Nothing is changed unless there is room for
+/// the copy. Answers where the copy is kept and the old wallet's file, for
+/// the page to offer as a download.
+async fn give_up_notes() -> Result<Value, Failure> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    check_closed()?;
+    let (seed, summary) = WORKER
+        .with_borrow(|worker| {
+            worker
+                .upgrade
+                .as_ref()
+                .map(|(s, seed)| (seed.clone(), s.clone()))
+        })
+        .ok_or_else(|| Failure::invalid("the wallet is of this build already"))?;
+    let storage = storage_mode()?;
+    let Storage::Opfs(pool) = storage.as_ref() else {
+        return Err(Failure::invalid(NO_WALLET));
+    };
+    if upgrade_summary(Path::new(WALLET))?.as_ref() != Some(&summary) {
+        return Err(Failure::invalid("the wallet changed: unlock it again"));
+    }
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let stamp = upgrade_stamp(at.try_into().unwrap_or(i64::MAX));
+    let aside = format!("{WALLET}.before-value-notes/{stamp}");
+    let dir = identities::files_of(WALLET);
+    let names = pool.names().map_err(Failure::failed)?;
+    if names
+        .iter()
+        .any(|name| name.starts_with(&format!("{aside}/")))
+    {
+        return Err(Failure::invalid(format!("{aside} exists")));
+    }
+    let codes: Vec<String> = names
+        .iter()
+        .filter(|name| name.starts_with(&dir) && !name.ends_with("-journal"))
+        .cloned()
+        .collect();
+    // The copies, and a journal for the wallet's rewriting.
+    pool.ensure_capacity(names.len() + codes.len() + 2)
+        .await
+        .map_err(Failure::failed)?;
+    let old = pool.export_db(WALLET).map_err(Failure::failed)?;
+    let mut copies = vec![(format!("{aside}/wallet.sqlite"), old.as_slice())];
+    let kept: Vec<Vec<u8>> = codes
+        .iter()
+        .map(|name| pool.export_db(name).map_err(Failure::failed))
+        .collect::<Result<_, _>>()?;
+    for (name, bytes) in codes.iter().zip(&kept) {
+        let file = name.strip_prefix(&dir).unwrap_or(name);
+        copies.push((
+            format!("{aside}/wallet.sqlite.codes/{file}"),
+            bytes.as_slice(),
+        ));
+    }
+    let mut made = Vec::new();
+    let copied = copies.iter().try_for_each(|(name, bytes)| {
+        pool.import_db_unchecked(name, bytes)
+            .map_err(Failure::failed)?;
+        made.push(name.clone());
+        Ok::<(), Failure>(())
+    });
+    let given = copied.and_then(|()| Ok(give_up_notes_in_place(Path::new(WALLET))?));
+    if let Err(error) = given {
+        for name in &made {
+            let _ = pool.remove(name);
+        }
+        return Err(error);
+    }
+    WORKER.with_borrow_mut(|worker| worker.upgrade = None);
+    changed();
+    // Their wallets belong to the codes the old wallet kept: the new one has
+    // none, and a code made later takes the same file names.
+    for name in names.iter().filter(|name| name.starts_with(&dir)) {
+        if let Err(error) = pool.remove(name) {
+            tracing::warn!("a wallet of an old code is not removed: {error}");
+        }
+    }
+    let wallet = open_seed_wallet(&seed)?;
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
+    Ok(json!({
+        "aside": aside,
+        "copy": backups::Staged {
+            name: format!("licash-wallet-before-value-notes-{stamp}.sqlite"),
+            base64: STANDARD.encode(&old),
+        },
+    }))
 }
 
 fn configure(
@@ -1431,6 +1555,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             restored(birthday).await?;
         };
         "unlock" true (password: String) => unlock(password)?;
+        "give_up_notes" true () => give_up_notes().await?;
         "lock" true () => {
             w()?;
             if matches!(storage_mode()?.as_ref(), Storage::Memory) {
