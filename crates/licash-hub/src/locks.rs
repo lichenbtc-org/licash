@@ -368,10 +368,10 @@ impl Hub {
         if let Some(row) = self.store.read(|c| self.row(c, &id))? {
             return Ok(row.lock.certificate);
         }
-        // Its inputs issued, its outputs in range, each branch balanced.
-        witness.verify(keys.value(), proposal)?;
-        // Verified as it would be cited, by its owners' signatures.
-        let citable = Citable::check(keyset, signed, None)?;
+        // The count of its outputs and its fees, which need no witness.
+        for outputs in [proposal.outputs().len(), timed.refund().len()] {
+            self.check_outputs(outputs)?;
+        }
         let fees = self.policy.fees();
         for (paid, due) in [
             (proposal.fee(), fees.locking().due(proposal.outputs().len())),
@@ -381,6 +381,10 @@ impl Hub {
                 return Err(Refusal::Fee { due, paid }.into());
             }
         }
+        // Its inputs issued, its outputs in range, each branch balanced.
+        witness.verify(keys.value(), proposal)?;
+        // Verified as it would be cited, by its owners' signatures.
+        let citable = Citable::check(keyset, signed, None)?;
         let amount = self.pays_hub(proposal)?;
         let certificate = Certificate::attest(keys, signed)?;
         let mut spent_by = None;

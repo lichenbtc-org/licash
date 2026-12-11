@@ -39,7 +39,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
     path::Path,
-    sync::{atomic::AtomicBool, Mutex, PoisonError},
+    sync::{atomic::AtomicBool, Arc, Mutex, OnceLock, PoisonError},
     time::Instant,
 };
 
@@ -51,7 +51,7 @@ use licash::{
     claim::Branch,
     crypto::{scalar_from_hash, schnorr_sign, tagged_hash, ScalarBytes, Signature},
     note::{IssuerKeys, Keyset, Message},
-    spend::{Output, Proposal, ProposalId, SpendWitness},
+    spend::{Output, Proposal, ProposalId, SpendWitness, LEGACY_MAX_OUTPUTS, MAX_OUTPUTS},
 };
 use licash_api::Code;
 use rand_core::{OsRng, RngCore};
@@ -167,6 +167,10 @@ pub enum Refusal {
         MAX_EVIDENCE_BYTES
     )]
     TooLarge,
+    /// A branch of more outputs than the hub accepts now
+    /// ([`Hub::max_outputs`]).
+    #[error("a branch of more than {most} outputs: the hub accepts no more")]
+    Outputs { most: usize },
     #[error("fee {paid} below {due}")]
     Fee { due: Msat, paid: Msat },
     #[error("no offer for this proposal")]
@@ -206,6 +210,7 @@ impl Refusal {
             | Self::Exists
             | Self::Offered
             | Self::TooLarge
+            | Self::Outputs { .. }
             | Self::Allowance { .. } => Code::Invalid,
         }
     }
@@ -463,7 +468,17 @@ pub struct Hub {
     reorg_alerted: AtomicBool,
     /// The identity it last proved, and the proof: the same while it is.
     proved: Mutex<Option<([u8; 32], Signature)>>,
+    /// How many outputs of a branch the contracts it opened allow it to
+    /// accept now ([`Hub::limit_outputs_with`]).
+    outputs: OnceLock<Arc<OutputLimit>>,
 }
+
+/// What the contracts of a hub allow of a branch's outputs, most first: at
+/// most [`licash::spend::MAX_OUTPUTS`], and
+/// [`licash::spend::LEGACY_MAX_OUTPUTS`] if any contract not ended is of a
+/// graph before [`licash::recovery::WIDE_FROM`], or its graph cannot be
+/// read.
+pub type OutputLimit = dyn Fn() -> usize + Send + Sync;
 
 /// What a hub derives from its seed and a standby does without: the keys it
 /// issues notes with, those of its own notes and identity, and the secrets
@@ -667,6 +682,7 @@ impl Hub {
             synced_at: Mutex::default(),
             reorg_alerted: AtomicBool::default(),
             proved: Mutex::default(),
+            outputs: OnceLock::new(),
         })
     }
 
@@ -767,6 +783,32 @@ impl Hub {
         }
     }
 
+    /// Take the most outputs of a branch from `limit`, as it answers now: a
+    /// hub accepts no more than [`licash::spend::LEGACY_MAX_OUTPUTS`] until
+    /// told, since its contracts may be of a graph that reads no more.
+    pub fn limit_outputs_with(&self, limit: Arc<OutputLimit>) {
+        let _ = self.outputs.set(limit);
+    }
+
+    /// The most outputs of a branch of a spend, offer or lock the hub
+    /// accepts now, which it advertises ([`licash_api::Info::max_outputs`]).
+    pub fn max_outputs(&self) -> usize {
+        let allowed = self.outputs.get().map_or(LEGACY_MAX_OUTPUTS, |f| f());
+        allowed.clamp(LEGACY_MAX_OUTPUTS, MAX_OUTPUTS)
+    }
+
+    /// Refuse a branch of `outputs` of more than [`Hub::max_outputs`].
+    fn check_outputs(&self, outputs: usize) -> Result<(), Error> {
+        if outputs <= LEGACY_MAX_OUTPUTS {
+            return Ok(());
+        }
+        let most = self.max_outputs();
+        match outputs <= most {
+            true => Ok(()),
+            false => Err(Refusal::Outputs { most }.into()),
+        }
+    }
+
     /// What the hub says of itself at [`licash_api::INFO`]: with the locks
     /// it admits once it follows a chain, and then the proof of its
     /// identity on that chain's network. Not a standby's to say: it serves
@@ -789,6 +831,8 @@ impl Hub {
         };
         let mut advertised = licash_api::Info::new(&info.keysets, info.address, fees, locks);
         advertised.nostr = Some(secrets.nostr.1.clone());
+        advertised.max_outputs =
+            Some(self.max_outputs() as u32).filter(|&n| n as usize > LEGACY_MAX_OUTPUTS);
         if let Some(checkpoint) = self.checkpoint() {
             let identity = advertised
                 .identity(checkpoint.profile())
@@ -1059,8 +1103,9 @@ impl Hub {
     /// apart from those of anyone else knowing the notes. Refused if one is
     /// not its note's.
     ///
-    /// The witness and the holds are verified before any spent state is
-    /// consulted. An offer signed by its notes' hold keys is refused
+    /// The outputs' count and the fee, which need no witness, are refused
+    /// first ([`Refusal::Outputs`], [`Refusal::Fee`]); the witness and the
+    /// holds are verified before any spent state is consulted. An offer signed by its notes' hold keys is refused
     /// [`Refusal::Spent`] if one is spent by another proposal. One that is
     /// not never consults whether a note is spent: it is answered as if no
     /// note were, so that its answer (grant, [`Refusal::Fee`],
@@ -1078,6 +1123,15 @@ impl Hub {
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
         if proposal.lock().is_some() {
             return Err(Refusal::Timed.into());
+        }
+        self.check_outputs(proposal.outputs().len())?;
+        let due = self.policy.fees().spending().due(proposal.outputs().len());
+        if proposal.fee() < due {
+            return Err(Refusal::Fee {
+                due,
+                paid: proposal.fee(),
+            }
+            .into());
         }
         let id = proposal.id();
         witness.verify(keys.value(), proposal)?;
@@ -1105,14 +1159,6 @@ impl Hub {
             Some(_) => &self.held_offers,
             None => &self.offers,
         };
-        let due = self.policy.fees().spending().due(proposal.outputs().len());
-        if proposal.fee() < due {
-            return Err(Refusal::Fee {
-                due,
-                paid: proposal.fee(),
-            }
-            .into());
-        }
         let full = |offers: &HashMap<[u8; 64], u8>| {
             ys.iter()
                 .any(|y| offers.get(y).is_some_and(|n| *n >= MAX_OFFERS))

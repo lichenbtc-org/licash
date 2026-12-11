@@ -15,6 +15,7 @@ mod fold;
 mod forced;
 mod funded;
 mod node;
+mod outputs;
 mod prover;
 mod remote;
 mod renting;

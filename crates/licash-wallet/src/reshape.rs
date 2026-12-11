@@ -6,7 +6,7 @@
 //! payment of the wallet's notes to itself (`sends.maintenance`): finished
 //! by [`Wallet::resume`] as any, and no payment made.
 
-use licash::{amount::Msat, spend::MAX_OUTPUTS};
+use licash::amount::Msat;
 use licash_api::Code;
 
 use crate::{
@@ -128,7 +128,7 @@ impl<T: Transport> Wallet<T> {
     /// Refused as [`Error::Insufficient`] if the notes it can spend
     /// together do not cover `amounts` and the fee, and as
     /// [`Error::Invalid`] if the notes made (`amounts` and the change) are
-    /// more than [`MAX_OUTPUTS`]. A hub that refuses the fee it advertised
+    /// more than the hub accepts ([`licash_api::Info::outputs_allowed`]). A hub that refuses the fee it advertised
     /// is asked again for its fees, and paid them, once.
     pub async fn reshape(&self, url: &str, amounts: &[Msat]) -> Result<Paid, Error> {
         let url = hub_url(url)?;
@@ -157,9 +157,10 @@ impl<T: Transport> Wallet<T> {
         if !selection.change().is_zero() {
             parts.push((me, selection.change()));
         }
-        if parts.len() > MAX_OUTPUTS {
+        let most = info.outputs_allowed();
+        if parts.len() > most {
             return Err(Error::Invalid(format!(
-                "{} notes to make, of at most {MAX_OUTPUTS} in one payment",
+                "{} notes to make, of at most {most} in one payment",
                 parts.len()
             )));
         }

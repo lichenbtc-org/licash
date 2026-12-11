@@ -176,6 +176,33 @@ async fn a_reshape_asks_what_the_wallet_holds_and_the_hub_takes() {
     assert_eq!(held(w).len(), 16);
 }
 
+/// A reshape makes no more notes than its hub says it accepts: 16 of a hub
+/// that says none, as hubs before its telling, and what it tells of one
+/// that does, at most the protocol's 64.
+#[tokio::test]
+async fn a_reshape_makes_as_many_notes_as_its_hub_tells_it_accepts() {
+    let amounts = |n: usize| vec![Msat::sats(1); n];
+    let net = network();
+    let silent = party(&net, &[100]).await;
+    assert_eq!(silent.wallet.hubs().unwrap()[0].1.max_outputs, None);
+    let more = silent.wallet.reshape(HUB, &amounts(17)).await;
+    assert!(matches!(more, Err(Error::Invalid(_))), "{more:?}");
+
+    let wide = Net::new();
+    wide.start(HUB, FEE);
+    wide.hub(HUB).limit_outputs_with(Arc::new(|| 64));
+    let p = party(&wide, &[100]).await;
+    assert_eq!(p.wallet.hubs().unwrap()[0].1.max_outputs, Some(64));
+    let w = &p.wallet;
+    let over = w.reshape(HUB, &amounts(65)).await;
+    assert!(matches!(over, Err(Error::Invalid(_))), "{over:?}");
+    assert_eq!(held(w), [(Msat::sats(100), false)]);
+    // 17 notes and one of the change, as many as one spend makes of 18.
+    let made = w.reshape(HUB, &amounts(17)).await;
+    assert!(made.is_ok(), "{made:?}");
+    assert_eq!(held(w).len(), 18);
+}
+
 /// An output whose identity the wallet held before, spent or not, is not
 /// taken: its payer reused it, and its hub records it spent.
 #[tokio::test]

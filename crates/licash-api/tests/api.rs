@@ -2018,6 +2018,36 @@ fn a_hubs_info_names_so_many_mailbox_relays_at_most() {
     assert!(read.relays.is_empty());
 }
 
+/// The most outputs a hub accepts is optional in its info: a hub older than
+/// its telling says none, which is 16, and one telling more is read to the
+/// protocol's most. Its identity does not cover it.
+#[test]
+fn a_hubs_info_tells_the_most_outputs_it_accepts_and_old_info_parses() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let mut info = Info::new(&[], owner.address(), Fees::default(), None);
+    let old = serde_json::to_string(&info).unwrap();
+    assert!(!old.contains("max_outputs"));
+    let read: Info = serde_json::from_str(&old).unwrap();
+    assert_eq!(read.max_outputs, None);
+    assert_eq!(read.outputs_allowed(), licash::spend::LEGACY_MAX_OUTPUTS);
+    assert_eq!(read.outputs_allowed(), 16);
+
+    info.max_outputs = Some(64);
+    let text = serde_json::to_string(&info).unwrap();
+    assert!(text.contains(r#""max_outputs":64"#));
+    let read: Info = serde_json::from_str(&text).unwrap();
+    assert_eq!((read.max_outputs, read.outputs_allowed()), (Some(64), 64));
+    info.max_outputs = Some(1_000);
+    assert_eq!(info.outputs_allowed(), licash::spend::MAX_OUTPUTS);
+    let network = ChainProfile::Core30DefaultRegtest;
+    assert_eq!(
+        info.identity(network).unwrap(),
+        Info::new(&[], owner.address(), Fees::default(), None)
+            .identity(network)
+            .unwrap()
+    );
+}
+
 /// A hub's mailbox relays a wallet reaches are those over TLS to a public
 /// host, or onion services: any on regtest, whose relays are local.
 #[test]

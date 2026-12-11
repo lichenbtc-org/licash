@@ -53,11 +53,12 @@ pub use licash_serve::{AdmissionSource, Ingress};
 use tower_http::trace::TraceLayer;
 use tweaks::Tweaks;
 
-/// The largest request body: a spend of the most inputs and outputs the
-/// protocol allows (`licash::spend::MAX_INPUTS`, `MAX_OUTPUTS`) fits well
-/// within it. What the hub retires notes for is bounded apart, by what a
-/// dispute can cite (`licash_hub::MAX_EVIDENCE_BYTES`).
-pub const BODY_LIMIT: usize = 1 << 20;
+/// The largest request body: a lock of the most inputs and outputs the
+/// protocol allows (`licash::spend::MAX_INPUTS` notes, `MAX_OUTPUTS` on each
+/// of its two branches), with its witness, about 1.6 MB in hex, fits within
+/// it. What the hub retires notes for is bounded apart, by what a dispute
+/// can cite (`licash_hub::MAX_EVIDENCE_BYTES`).
+pub const BODY_LIMIT: usize = 4 << 20;
 
 /// `ok`, or 503 once the hub halted: never shed.
 pub const HEALTH: &str = licash_serve::HEALTH;
@@ -88,8 +89,11 @@ const TWEAK_SEND: std::time::Duration = std::time::Duration::from_secs(120);
 /// Holders' claims in `openings` answered from `hub`'s ledger: decided
 /// against the spends and locks it holds, and the notes of each published
 /// claim retired, spent by nobody else, since she may be paid for them on
-/// Bitcoin. The notes she funds a contract with are issued there too.
+/// Bitcoin. The notes she funds a contract with are issued there too. The
+/// ledger takes no more outputs of a branch than the contracts' graphs read
+/// ([`Hub::max_outputs`]).
 pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
+    hub.limit_outputs_with(openings.output_limit());
     let issuer = hub.clone();
     openings.issue_with(Arc::new(move |issue, new| {
         issue_funded(&issuer, issue, new)

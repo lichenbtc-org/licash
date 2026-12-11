@@ -27,6 +27,16 @@ sat, of up to three decimals (`--spend-fee-base 0.25`); 0 on each keeps the
 hub free (`run` logs what it charges as it starts). The fees of deposits
 and of the swap providers keep their base and parts per million.
 
+A branch makes at most 64 notes, and it is the fee on each that prices them,
+flat: each costs its own range proof, so work grows with their number alone.
+A hub takes more than 16 only while every contract it has not ended is of
+graph 20 or later (`licash::recovery::WIDE_FROM`) and it quotes one: a
+contract of a graph before reads no spend of more, and the hub could not cite
+one against a claim of its notes. Before then it refuses a branch of more
+(`invalid`), and `/v1/info` tells the most it takes as `max_outputs` (absent
+is 16). A spend or lock short of its fee, or of more notes than that, is
+refused before its witness is verified.
+
 A note is of any amount from a millisatoshi, as one note; its amount is
 known to its owner and hidden from the hub, except where it is issued in
 public (a deposit, a swap provider's lock, a mint). Only on Bitcoin are
@@ -470,8 +480,8 @@ The hub serves at most 256 requests at once (`/health` aside); any past
 them receive 503 at once rather than wait
 in a queue. A request is served once its body has arrived, so that an
 upload slow over Tor holds none of those places: up to 1,024 bodies may be
-arriving at once, no more than 256 MiB of them in all (256 of the largest,
-1 MiB). A request whose body is still arriving 60 seconds after its head
+arriving at once, no more than 1 GiB of them in all (256 of the largest,
+4 MiB). A request whose body is still arriving 60 seconds after its head
 is refused, so stalled uploads keep no place for longer. A swap provider
 serving on its own bounds its requests alike. Contract requests
 are outside those 256, under budgets and times of their own.

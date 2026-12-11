@@ -17,7 +17,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub const HEALTH: &str = "/health";
 
 /// How long a request's body may take to arrive in [`shed`]: a hub's
-/// largest (1 MiB) at 17 KB/s, a provider's (64 KiB) at 1 KB/s.
+/// largest (4 MiB) at 70 KB/s, a provider's (64 KiB) at 1 KB/s.
 pub const BODY_TIME: Duration = Duration::from_secs(60);
 
 /// So many requests a [`shed`] router serves at once may have their

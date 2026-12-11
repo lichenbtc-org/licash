@@ -769,7 +769,7 @@ impl Timing {
     /// (docs/releases.md), and the slim graph's is of the program that
     /// reads it: [`Timing::with_before_slim`] is heeded under a mock program
     /// alone, where no fixture binds it, and ignored under a genuine one.
-    fn graph_id(&self) -> u32 {
+    pub(super) fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
             Ok(t)
                 if t.slim

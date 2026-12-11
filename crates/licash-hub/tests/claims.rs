@@ -280,7 +280,12 @@ fn a_note_a_claim_gives_up_by_a_lock_alone_is_retired_and_its_lock_cited() {
     // which whoever checks it finds to void both.
     let found = hub.evidence(again.claim()).unwrap();
     assert!(matches!(&found[..], [Against::Spend { unlock: None, .. }]));
-    let back = evidence_from_bytes(&keyset, &evidence_to_bytes(&found)).unwrap();
+    let back = evidence_from_bytes(
+        &keyset,
+        licash::recovery::WIDE_FROM,
+        &evidence_to_bytes(&found),
+    )
+    .unwrap();
     for coin in &inputs {
         assert!(voids_note(&keyset, coin.note.message(), &back[0]).unwrap());
     }
@@ -444,6 +449,7 @@ fn the_largest_spend_is_released_and_cited_by_its_signatures() {
     use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
     let files = files();
     let hub = hub_of(&files, Policy::default());
+    hub.limit_outputs_with(std::sync::Arc::new(|| MAX_OUTPUTS));
     let keys = issuer(&files);
     let keyset = keys.keyset().clone();
     let (alice, bob) = (owner(1), owner(2));
@@ -451,7 +457,7 @@ fn the_largest_spend_is_released_and_cited_by_its_signatures() {
         .map(|_| mint(&keys, &alice, sats(2)))
         .collect();
     let ys: Vec<_> = inputs.iter().map(id).collect();
-    let outputs = vec![(bob.address(), sats(8)); MAX_OUTPUTS];
+    let outputs = vec![(bob.address(), sats(2)); MAX_OUTPUTS];
     let large = Spend::new(&keyset, &inputs, &outputs, Msat::ZERO);
     large.complete(&hub);
     assert_eq!(hub.spent(&ys).unwrap(), vec![true; MAX_INPUTS]);
@@ -482,7 +488,7 @@ fn the_largest_spend_is_released_and_cited_by_its_signatures() {
         bytes.len(),
         whole.len()
     );
-    let read = evidence_from_bytes(&keyset, &bytes).unwrap();
+    let read = evidence_from_bytes(&keyset, licash::recovery::WIDE_FROM, &bytes).unwrap();
     assert!(voids_note(&keyset, inputs[0].note.message(), &read[0]).unwrap());
     assert!(voids_note(&keyset, inputs[0].note.message(), spend).unwrap());
 }

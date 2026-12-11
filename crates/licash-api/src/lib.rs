@@ -573,9 +573,25 @@ pub struct Info {
     /// agreed to stay as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeping: Option<inbox::Terms>,
+    /// The most outputs the hub accepts of a branch of a spend, offer or
+    /// lock. None from a hub that tells none, and from hubs older than its
+    /// telling, which accept [`licash::spend::LEGACY_MAX_OUTPUTS`]: read it
+    /// with [`Info::outputs_allowed`]. Not part of its [`Info::identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_outputs: Option<u32>,
 }
 
 impl Info {
+    /// The most outputs of a branch the hub accepts: what it tells, at most
+    /// [`licash::spend::MAX_OUTPUTS`], and [`licash::spend::LEGACY_MAX_OUTPUTS`]
+    /// if it tells none.
+    pub fn outputs_allowed(&self) -> usize {
+        let told = self
+            .max_outputs
+            .map_or(licash::spend::LEGACY_MAX_OUTPUTS, |n| n as usize);
+        told.min(licash::spend::MAX_OUTPUTS)
+    }
+
     pub fn new(keysets: &[Keyset], address: Address, fees: Fees, locks: Option<Locks>) -> Self {
         Self {
             protocol: Some(PROTOCOL),
@@ -594,6 +610,7 @@ impl Info {
             proof: None,
             features: Vec::new(),
             keeping: None,
+            max_outputs: None,
         }
     }
 

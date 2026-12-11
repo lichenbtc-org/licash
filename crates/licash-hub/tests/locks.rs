@@ -428,6 +428,71 @@ fn each_branch_owes_its_flat_fee_and_is_counted_when_issued() {
     );
 }
 
+/// A lock of `pay` outputs of 1 sat on its pay branch and one on its refund
+/// branch, each at the fee it owes, less `short` on the pay branch's.
+fn wide_locking(files: &Files, hub: &Hub, chain: &Chain, pay: usize, short: Msat) -> Locking {
+    let (bob, payer) = (owner(2).address(), owner(1).address());
+    let (pay_fee, _) = due(pay);
+    let (_, refund_fee) = due(1);
+    let value = sats(pay as u64) + pay_fee;
+    locking(
+        files,
+        &vec![(bob, sats(1)); pay],
+        pay_fee - short,
+        &[(payer, value - refund_fee - short)],
+        refund_fee,
+        terms(hub, chain.height() + 5, 1),
+    )
+}
+
+/// A lock whose branch has more than 16 outputs is refused while the
+/// contracts allow no more, before its witness is read, and certified once
+/// they do.
+#[test]
+fn a_lock_of_more_than_16_outputs_waits_for_the_contracts_and_is_refused_before_its_witness() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let sixteen = wide_locking(&files, &hub, &chain, 16, Msat::ZERO);
+    hub.lock(&sixteen.signed, &sixteen.witness).unwrap();
+
+    let seventeen = wide_locking(&files, &hub, &chain, 17, Msat::ZERO);
+    assert_eq!(
+        refused(hub.lock(&seventeen.signed, &seventeen.witness)),
+        Refusal::Outputs { most: 16 }
+    );
+    // Not read: a witness of another lock changes nothing.
+    assert_eq!(
+        refused(hub.lock(&seventeen.signed, &sixteen.witness)),
+        Refusal::Outputs { most: 16 }
+    );
+
+    hub.limit_outputs_with(std::sync::Arc::new(|| 64));
+    let certificate = hub.lock(&seventeen.signed, &seventeen.witness).unwrap();
+    certificate.verify(&keyset).unwrap();
+}
+
+/// A fee short on a branch is refused whatever the witness: it is not
+/// verified first.
+#[test]
+fn a_lock_short_of_its_fee_is_refused_before_its_witness_is_verified() {
+    let (files, hub, chain) = setup(policy());
+    let short = Msat::from_msat(1);
+    let l = wide_locking(&files, &hub, &chain, 2, short);
+    let other = wide_locking(&files, &hub, &chain, 3, Msat::ZERO);
+    let (pay_due, _) = due(2);
+    assert_eq!(
+        refused(hub.lock(&l.signed, &other.witness)),
+        Refusal::Fee {
+            due: pay_due,
+            paid: pay_due - short
+        }
+    );
+    // At its fees, the witness of another lock is what is refused.
+    let paying = wide_locking(&files, &hub, &chain, 2, Msat::ZERO);
+    let invalid = hub.lock(&paying.signed, &other.witness);
+    assert!(matches!(invalid, Err(Error::Invalid(_))), "{invalid:?}");
+}
+
 #[test]
 fn a_refund_waits_for_the_expiry_at_depth_and_excludes_payment() {
     let (files, hub, mut chain) = setup(policy());

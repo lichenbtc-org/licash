@@ -195,6 +195,21 @@ impl Store {
         Ok(rows.into_iter().map(|(_, listed)| listed).collect())
     }
 
+    /// The format and state of every opening in `dir` not given up nor
+    /// ended, signed or not, read only: none if no opening was ever stored
+    /// there.
+    pub fn live(dir: &Path) -> Result<Vec<(i64, Vec<u8>)>> {
+        let Some(c) = reader(dir)? else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = c.prepare(
+            "SELECT format, state FROM openings
+             WHERE abandoned = 0 AND id NOT IN (SELECT id FROM opening_ended)",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The openings in the hub's data directory `dir`, made if none were.
     pub fn open(dir: &Path) -> Result<Self> {
         let mut c = licash_store::open(&crate::hub_db(dir), Kind::Hub)?;

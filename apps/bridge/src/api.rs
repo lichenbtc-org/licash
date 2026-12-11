@@ -28,9 +28,9 @@ use crate::{now, Bridge, Error};
 const MAX_BODY: usize = 64 * 1024;
 
 /// The most a deposit's body may be: it carries a payment in notes, a spend
-/// of as many inputs and outputs as the protocol allows, which a hub takes
-/// in up to 1 MiB (`licash_hub_service::BODY_LIMIT`), here quoted inside
-/// the signed request.
+/// of as many inputs and outputs as the protocol allows, with no lock: about
+/// 1 MB in hex, of the 4 MiB a hub takes (`licash_hub_service::BODY_LIMIT`),
+/// here quoted inside the signed request.
 pub const DEPOSIT_BODY: usize = 2 << 20;
 
 /// The most deposits it serves at once, besides [`MAX_SERVING`]: their

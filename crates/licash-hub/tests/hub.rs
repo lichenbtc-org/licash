@@ -266,6 +266,101 @@ fn a_fee_below_what_the_hub_owes_is_refused_and_one_above_is_counted() {
     assert_eq!(stats.income, due + sats(5));
 }
 
+/// A spend of `n` outputs of 1 sat paid with the fee `fee`.
+fn of_outputs(files: &Files, n: usize, fee: Msat) -> Spend {
+    let keys = issuer(files);
+    let (alice, bob) = (owner(1), owner(2));
+    let coin = mint(&keys, &alice, sats(n as u64) + fee);
+    let outs = vec![(bob.address(), sats(1)); n];
+    Spend::new(keys.keyset(), &[coin], &outs, fee)
+}
+
+/// A hub takes no more than 16 outputs of a branch until the contracts it
+/// opened allow it: a graph before `WIDE_FROM` reads no spend of more.
+#[test]
+fn a_branch_of_more_than_16_outputs_is_refused_until_the_contracts_allow_it() {
+    let files = files();
+    let hub = open(&files, flat(1));
+    assert_eq!(hub.max_outputs(), 16);
+    assert_eq!(hub.advertise().unwrap().max_outputs, None);
+
+    let sixteen = of_outputs(&files, 16, sats(1));
+    sixteen.offer(&hub).unwrap();
+    let seventeen = of_outputs(&files, 17, sats(1));
+    assert_eq!(
+        refused(seventeen.offer(&hub)),
+        Refusal::Outputs { most: 16 }
+    );
+    assert_eq!(
+        refused(seventeen.offer_held(&hub)),
+        Refusal::Outputs { most: 16 }
+    );
+
+    // The contracts say no more than 16, or something below, or more than
+    // the protocol: read as 16 at least, 64 at most.
+    for told in [16, 1, 0] {
+        hub.limit_outputs_with(std::sync::Arc::new(move || told));
+        assert_eq!(hub.max_outputs(), 16);
+    }
+    assert_eq!(
+        refused(seventeen.offer(&hub)),
+        Refusal::Outputs { most: 16 }
+    );
+}
+
+#[test]
+fn a_branch_of_up_to_64_outputs_is_served_once_the_contracts_allow_it() {
+    let files = files();
+    let hub = open(&files, flat(1));
+    hub.limit_outputs_with(std::sync::Arc::new(|| 1_000));
+    assert_eq!(hub.max_outputs(), 64);
+    assert_eq!(hub.advertise().unwrap().max_outputs, Some(64));
+
+    let most = of_outputs(&files, 64, sats(1));
+    most.complete(&hub);
+    let seventeen = of_outputs(&files, 17, sats(1));
+    seventeen.complete(&hub);
+}
+
+/// The count of outputs and the fee, which need no witness, are refused
+/// before the witness is verified: a witness of another spend, which would
+/// be refused as invalid, is not read.
+#[test]
+fn the_fee_and_the_outputs_are_refused_before_the_witness_is_verified() {
+    let files = files();
+    let policy = Policy {
+        spend: SpendFee { base: sats(2) },
+        output_msat: Msat::from_msat(500),
+        ..Policy::default()
+    };
+    let hub = open(&files, policy);
+    let due = |n: usize| policy.fees().spending().due(n);
+    let spend = of_outputs(&files, 2, due(2) - Msat::from_msat(1));
+    let broken = of_outputs(&files, 2, due(2)).witness();
+    assert_eq!(
+        refused(hub.offer(&spend.proposal, &broken)),
+        Refusal::Fee {
+            due: due(2),
+            paid: due(2) - Msat::from_msat(1)
+        }
+    );
+    let holds = vec![licash::crypto::Signature([0; 64]); 1];
+    assert!(matches!(
+        hub.offer_held(&spend.proposal, &broken, Some(&holds)),
+        Err(Error::Refused(Refusal::Fee { .. }))
+    ));
+    // At the fee it owes, the broken witness is what is refused.
+    let paying = of_outputs(&files, 2, due(2));
+    let invalid = hub.offer(&paying.proposal, &broken);
+    assert!(matches!(invalid, Err(Error::Invalid(_))), "{invalid:?}");
+
+    let wide = of_outputs(&files, 17, Msat::ZERO);
+    assert_eq!(
+        refused(hub.offer(&wide.proposal, &broken)),
+        Refusal::Outputs { most: 16 }
+    );
+}
+
 /// A witness that does not show the spend as it is made is refused before
 /// anything is granted, recorded or retired: outputs beyond the inputs and
 /// the fee, a fee other than the proposal's, a witness of another spend.
