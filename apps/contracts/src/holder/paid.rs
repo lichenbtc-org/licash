@@ -144,10 +144,11 @@ async fn sized<T: Transport>(
         bail!("{hub} charges more than is sane, {why}: no contract opens there");
     }
     let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
-    // From the slim graph she has no reserve to return, and needs no deposit.
+    // A graph before the slim one returns her reserve to a deposit no hub
+    // takes any more: no contract opens there.
     ensure!(
-        now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
-        "{hub} takes no deposits, which her reserve returns to: no contract opens there"
+        licash::recovery::reserve_free(least_offer.quote.graph.id),
+        "{hub} quotes a graph before the slim one, whose contracts return her reserve to a deposit no hub takes: no contract opens there"
     );
     let pricing = Pricing::of(&contracts);
     let dust = least_offer.quote.graph.dust;

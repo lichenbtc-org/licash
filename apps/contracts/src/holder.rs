@@ -271,13 +271,11 @@ async fn open_once<T: Transport, C: Chain>(
     // Its quote of the least it offers tells the notes her part is
     // funded in, and the dust her coin may leave.
     let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
-    // Her reserve returns at the close to a deposit of the hub's that swaps
-    // it for notes, not to a coin of hers that the close would link to her
-    // wallet: no contract opens where the hub takes none. From the slim graph
-    // she has no reserve to return, and needs none.
+    // A graph before the slim one returns her reserve at the close to a
+    // deposit of the hub's, which no hub takes any more: it opens none.
     ensure!(
-        now.deposits.is_some() || licash::recovery::reserve_free(least_offer.quote.graph.id),
-        "{hub} takes no deposits, which her reserve returns to: no contract opens there"
+        licash::recovery::reserve_free(least_offer.quote.graph.id),
+        "{hub} quotes a graph before the slim one, whose contracts return her reserve to a deposit no hub takes: no contract opens there"
     );
     // Under her own setup, priced as the hub prices one.
     let range = match &ask.setup {
@@ -338,19 +336,16 @@ async fn open_once<T: Transport, C: Chain>(
          absorbs: ask again",
         coin.value
     );
+    ensure!(
+        licash::recovery::reserve_free(offer.quote.graph.id),
+        "{hub} quotes a graph before the slim one, whose contracts return her reserve to a deposit no hub takes: no contract opens there"
+    );
     // From the slim graph she has no reserve to afford one: her forced close
     // is paid from coins of her own, which it asks of her when she forces it.
-    match licash::recovery::reserve_free(offer.quote.graph.id) {
-        true => tracing::info!(
-            %hub,
-            "no reserve of hers in this contract: a forced close is paid from coins of hers on Bitcoin"
-        ),
-        false => tracing::info!(
-            %hub,
-            rate = offer.forced_close_rate(),
-            "her reserve affords a forced close of the most notes at this rate (sat/vB)"
-        ),
-    }
+    tracing::info!(
+        %hub,
+        "no reserve of hers in this contract: a forced close is paid from coins of hers on Bitcoin"
+    );
     let tip = chain.height().await.map_err(|e| anyhow!(e))?;
     let at = offer.quote.chain.checkpoint.height();
     ensure!(
@@ -365,28 +360,11 @@ async fn open_once<T: Transport, C: Chain>(
         .silent_coin_output(&deposit)?
         .context("a coin gone")?;
     let funded_notes = funded_notes(wallet, &offer.quote, funded)?;
-    let timeout = wanted
-        .close_height
-        .checked_add(crate::CLOSE_BLOCKS)
-        .context("the close deposit's timeout overflows")?;
-    // No reserve of hers returns at the close from the slim graph: the
-    // default pays the hub alone, and the form the Base asks of it is empty.
-    let close = match licash::recovery::reserve_free(offer.quote.graph.id) {
-        true => licash_contract::wire::CloseOffer {
-            script: bitcoin::ScriptBuf::new(),
-            fee: 0,
-        },
-        false => {
-            let deposit_for_reserve = wallet
-                .close_deposit(&hub, deposit, offer.quote.graph.reserve_alice, timeout)
-                .await;
-            let deposit_for_reserve =
-                deposit_for_reserve.map_err(|e| anyhow!("{hub}'s deposit for her reserve: {e}"))?;
-            licash_contract::wire::CloseOffer {
-                script: deposit_for_reserve.script,
-                fee: deposit_for_reserve.fee,
-            }
-        }
+    // No reserve of hers returns at the close: the default pays the hub
+    // alone, and the form the Base asks of it is empty.
+    let close = licash_contract::wire::CloseOffer {
+        script: bitcoin::ScriptBuf::new(),
+        fee: 0,
     };
     let secrets = wallet.contract_secrets();
     let start = Start {

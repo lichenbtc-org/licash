@@ -1196,24 +1196,6 @@ impl<T: Transport> Wallet<T> {
 }
 
 impl<T: Transport> Wallet<T> {
-    /// Every coin the wallet found, spent or not, or only those spent
-    /// (`spent`): those that may have opened a contract.
-    pub(crate) fn silent_outpoints(&self, spent: bool) -> Result<Vec<OutPoint>, Error> {
-        self.store.read(|c| {
-            let mut stmt = c.prepare(
-                "SELECT txid, vout FROM silent_coins
-                 WHERE NOT ?1 OR spent_by IS NOT NULL ORDER BY height, txid, vout",
-            )?;
-            let rows = stmt.query_map([spent], |r| {
-                Ok(OutPoint::new(
-                    Txid::from_byte_array(r.get::<_, [u8; 32]>(0)?),
-                    r.get(1)?,
-                ))
-            })?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
-    }
-
     /// The coins at the silent payment address not spent in a block,
     /// oldest first.
     pub fn silent_coins(&self) -> Result<Vec<SilentCoin>, Error> {
@@ -1934,41 +1916,9 @@ impl<T: Transport> Wallet<T> {
         Ok(tx)
     }
 
-    /// Deposit at the hub at `url` the coin at `coin`, whole and alone:
-    /// notes of as much as it pays, the fee at `rate` and the hub's on
-    /// top, no change left (what is too little to pay out goes to the
-    /// fee). Refused if the hub takes less than all of it at once, or
-    /// more. The deposit, and the transaction paying it, signed and
-    /// recorded as spending the coin, for the application to broadcast.
-    /// Should it never confirm, [`Wallet::abandon_silent`] frees the
-    /// coin, and the deposit lapses unpaid. Nothing is kept of a deposit
-    /// its hub did not answer: the coin stays free, to deposit again.
-    pub async fn deposit_silent(
-        &self,
-        url: &str,
-        coin: OutPoint,
-        rate: FeeRate,
-    ) -> Result<(Deposit, Transaction), Error> {
-        let url = hub_url(url)?;
-        self.not_visited(&url)?;
-        let (hub, info) = self.refresh_info(&url).await?;
-        let offer = info
-            .deposits
-            .ok_or_else(|| Error::Invalid(format!("hub {url} takes no deposits")))?;
-        let least = least_deposited(&offer, rate);
-        let (amount, pays) = self.whole(coin, rate, (offer.min, offer.max), least, &url, |a| {
-            offer.pays(a)
-        })?;
-        let deposit = self
-            .deposit_answered(hub, &info, (amount, pays), None)
-            .await?;
-        self.pay_deposit(deposit, coin, rate)
-    }
-
     /// Deposit the coin at `coin`, whole and alone, through the swap
     /// provider at `provider` for notes at the hub at `url`
-    /// ([`Wallet::deposit_through`]), as [`Wallet::deposit_silent`] does
-    /// at a hub: the provider's fee and its claim's miners on top. A
+    /// ([`Wallet::deposit_through`]), as a deposit at a hub did: the provider's fee and its claim's miners on top. A
     /// deposit the provider did not answer is kept, asked again on
     /// resuming, and lapses unpaid: the coin stays free.
     pub async fn deposit_silent_through(
@@ -1981,28 +1931,6 @@ impl<T: Transport> Wallet<T> {
         let amount = self.silent_deposit_quote(provider, url, coin, rate).await?;
         self.deposit_silent_for(provider, url, coin, rate, amount)
             .await
-    }
-
-    /// The notes [`Wallet::deposit_silent`] of the same arguments would
-    /// get for the coin, as the hub's terms say now: nothing asked of it,
-    /// nor recorded.
-    pub async fn silent_deposit_quote_at(
-        &self,
-        url: &str,
-        coin: OutPoint,
-        rate: FeeRate,
-    ) -> Result<u64, Error> {
-        let url = hub_url(url)?;
-        self.not_visited(&url)?;
-        let (_, info) = self.refresh_info(&url).await?;
-        let offer = info
-            .deposits
-            .ok_or_else(|| Error::Invalid(format!("hub {url} takes no deposits")))?;
-        let least = least_deposited(&offer, rate);
-        let (amount, _) = self.whole(coin, rate, (offer.min, offer.max), least, &url, |a| {
-            offer.pays(a)
-        })?;
-        Ok(amount)
     }
 
     /// The notes [`Wallet::deposit_silent_through`] of the same arguments
@@ -2122,19 +2050,6 @@ struct Plan {
     inputs: Vec<Held>,
     pay: u64,
     change: Option<u64>,
-}
-
-/// The least a coin deposited whole at a hub offering `offer` holds, its
-/// fee at `rate`: in sat.
-pub fn least_deposited(offer: &licash_api::Deposits, rate: FeeRate) -> u64 {
-    let output = TxOut {
-        value: Amount::ZERO,
-        script_pubkey: any_taproot(),
-    };
-    let fee = fee(1, &[output], rate);
-    offer
-        .pays(offer.min)
-        .map_or(u64::MAX, |p| p.saturating_add(fee))
 }
 
 /// The least a coin deposited whole through a provider offering `offer`

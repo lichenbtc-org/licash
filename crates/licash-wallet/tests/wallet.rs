@@ -810,7 +810,6 @@ async fn a_hub_visited_proves_it_is_the_one_a_code_names_and_is_not_trusted() {
     let code = bob.payment_code(&[OTHER.into()]);
     assert!(matches!(code, Err(Error::UnknownHub(_))), "{code:?}");
     // Nor asked for what its proof does not cover.
-    refused(bob.deposit(OTHER, 1_000).await, "only visited");
     refused(
         bob.invoice_through("https://swaps.example", OTHER, Msat::sats(1_000), None)
             .await,

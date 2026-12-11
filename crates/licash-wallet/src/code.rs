@@ -547,9 +547,6 @@ pub(crate) struct CodeKeys {
     pub(crate) silent: licash_onchain::silent::Keys,
     pub(crate) mailbox: SecretKey,
     pub(crate) contract: [u8; 32],
-    /// What the secrets of the deposits asked derive from, with their hub
-    /// and number ([`crate::deposits`]).
-    pub(crate) deposit: [u8; 32],
     /// What the seeds of the wallet's extra codes derive from, with their
     /// number ([`crate::codes`]).
     pub(crate) codes: [u8; 32],
@@ -585,7 +582,6 @@ impl CodeKeys {
         let mailbox = SecretKey::from_slice(&mailbox)
             .map_err(|_| Error::Setup("no mailbox key from this seed".into()))?;
         let contract = tagged_hash("licash/contract/seed", &[seed]);
-        let deposit = tagged_hash("licash/deposit/seed", &[seed]);
         let codes = tagged_hash("licash/codes/seed", &[seed]);
         let bridges = tagged_hash("licash/bridges/seed", &[seed]);
         let receive = tagged_hash("licash/receive/seed", &[seed]);
@@ -593,7 +589,6 @@ impl CodeKeys {
             silent,
             mailbox,
             contract,
-            deposit,
             codes,
             bridges,
             receive,

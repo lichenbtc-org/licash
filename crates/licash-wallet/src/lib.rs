@@ -37,7 +37,6 @@ pub mod bearer;
 mod bearers;
 mod bridges;
 mod claims;
-mod closes;
 mod code;
 mod codes;
 mod cold;
@@ -103,7 +102,6 @@ pub use bridges::{
     plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, MOST_CANDIDATES,
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
-pub use closes::ClosePayment;
 pub use code::{
     donation_name, ContractSecrets, DonationAddress, HubId, LicashCode, PaymentCode, CODE_HUBS,
     MAX_HUBS,
@@ -111,9 +109,7 @@ pub use code::{
 pub use codes::{CodeActivity, CodesCollected, ExtraCode, MAX_LABEL};
 pub use cold::{Cold, ColdRules, ColdScript, ColdWithdrawal, GAP as COLD_GAP};
 pub use delivery::{Delivery, Due, Inboxed, ACK_WITHIN, PAGES_AT_ONCE};
-pub use deposits::{
-    Close, CloseDeposit, Deposit, DepositState, DepositTerms, CLOSE_ATTEMPTS, GAP as DEPOSIT_GAP,
-};
+pub use deposits::{Deposit, DepositState, DepositTerms};
 pub use deposits_via::DepositOffer;
 pub use disputes::{Dispute, Witness, Witnessed};
 pub use exports::{ExportedHub, Pairing};
@@ -137,8 +133,7 @@ pub use payouts::{
 };
 pub use selection::MAX_INPUTS;
 pub use silent::{
-    least_deposited, least_deposited_through, Blocks, Payee, Scanned, SilentCoin, SilentSpend,
-    SilentTweaks,
+    least_deposited_through, Blocks, Payee, Scanned, SilentCoin, SilentSpend, SilentTweaks,
 };
 use store::{msat, now, sql, Owner, Store};
 pub use swaps::{
@@ -1055,16 +1050,6 @@ impl<T: Transport> Wallet<T> {
         *self.checkpoints.lock().unwrap_or_else(|e| e.into_inner()) = Some(checkpoints);
     }
 
-    /// Whether a contract protects notes at the hub at `url`, as
-    /// [`Wallet::guard_locks`]' horizon says at the chain's height, the
-    /// higher of the wallet's own and its hub's: never where unset.
-    pub(crate) fn contract_protects(&self, url: &str) -> Result<bool, Error> {
-        let (_, info) = self.hub(url)?;
-        let hub = info.locks.as_ref().map_or(0, |l| l.height);
-        let tip = self.tip()?.unwrap_or(0).max(hub);
-        Ok(self.lock_horizon(url, tip)?.is_some())
-    }
-
     /// Refuse, as [`Error::Unprotected`], a lock at the hub at `url` that
     /// could be owed its claim only after block `owed`, should
     /// [`Wallet::guard_locks`]' horizon there say her contracts are closed
@@ -1162,15 +1147,6 @@ impl<T: Transport> Wallet<T> {
 
     async fn add_hub_at(&self, url: String) -> Result<Info, Error> {
         let refreshed = self.learn(&url, Keep::Add).await;
-        // Added anew, as a wallet restored from its seed does: the
-        // deposits it asked there before, if any, found.
-        if let Ok((hub, info)) = &refreshed {
-            if info.deposits.is_some() && self.deposit_next(*hub)?.is_none() {
-                if let Err(e) = self.find_deposits_at(*hub, &url, info).await {
-                    tracing::warn!(%url, "looking for the deposits asked there: {e}");
-                }
-            }
-        }
         let hub = match &refreshed {
             Ok((hub, _)) => Some(*hub),
             Err(Error::Unavailable { .. }) => self.hub(&url).ok().map(|(hub, _)| hub),
