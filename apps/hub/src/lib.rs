@@ -4,7 +4,6 @@
 pub mod admission;
 pub mod announce;
 pub mod dashboard;
-pub mod deposit;
 pub mod inbox;
 pub mod minting;
 pub mod notify;
@@ -42,12 +41,10 @@ use axum::{
 use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
-    Code, Decided, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock,
-    LockState, Locked, Offer, Offered, Problem, Refund, RefundReleased, Released, Settle,
-    TweaksQuery,
+    Code, Decided, Evidenced, Info, Inquire, Issued, Lock, LockState, Locked, Offer, Offered,
+    Problem, Refund, RefundReleased, Released, Settle, TweaksQuery,
 };
 use licash_hub::{Error, Hub, Settled};
-use licash_serve::Admission;
 pub use licash_serve::{AdmissionSource, Ingress};
 use tower_http::trace::TraceLayer;
 use tweaks::Tweaks;
@@ -179,22 +176,6 @@ pub fn pay_setup(
     }
 }
 
-/// The deposit a contract's default pays her reserve to bound to the
-/// contract in `openings`, from `deposits`: the hub's own, asked for as the
-/// contract names it, else the opening is refused.
-pub fn close_with_deposits(
-    openings: &licash_contracts::hub::Openings,
-    deposits: Arc<deposit::Gateway>,
-) {
-    let release = deposits.clone();
-    openings.close_with(
-        Arc::new(move |script, contract, pays, fee, timeout| {
-            deposits.bind_close(script, contract, pays, fee, timeout)
-        }),
-        Arc::new(move |contract| release.release_close(contract)),
-    );
-}
-
 /// Her funded notes `issue` on `hub`'s ledger, by its own lock under the
 /// hash of her issue's preimage, settled at once: the lock's id. Of a lock
 /// under that hash already, that one, settled; else none unless `new`.
@@ -318,7 +299,6 @@ fn lock_checkpoint_height(top: u32, tip: u32, bury: u32) -> anyhow::Result<u32> 
 /// What a hub serves beside its ledger, each if it runs it.
 #[derive(Clone, Default)]
 pub struct Services {
-    pub deposits: Option<Arc<deposit::Gateway>>,
     pub tweaks: Option<Arc<Tweaks>>,
     /// The payments it keeps for their payees, as their payers ask.
     pub inbox: Option<Arc<Inbox>>,
@@ -348,7 +328,6 @@ pub fn responding(hub: Arc<Hub>) -> Router {
 /// in a web page of any origin ([`licash_serve::for_browsers`]).
 pub fn router(hub: Arc<Hub>, services: Services) -> Router {
     let Services {
-        deposits,
         tweaks,
         inbox,
         contracts,
@@ -374,17 +353,6 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .with_state(hub)
         .merge(info_of)
         .merge(release_of);
-    if let Some(deposits) = deposits {
-        api = api.merge(
-            Router::new()
-                .route(licash_api::DEPOSIT, post(deposit))
-                .route(licash_api::DEPOSIT_STATE, get(deposit_state))
-                .route(licash_api::DEPOSIT_LOCK, post(deposit_lock))
-                .route(licash_api::DEPOSIT_COSIGN, post(deposit_cosign))
-                .route(licash_api::DEPOSIT_SWEEP, post(deposit_sweep))
-                .with_state(deposits),
-        );
-    }
     if let Some(inbox) = inbox {
         api = api.merge(
             Router::new()
@@ -517,14 +485,10 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     }
     info.features
         .push(licash_api::FEATURE_REFUND_RELEASED.into());
-    if services.deposits.is_some() {
-        info.features.push(licash_api::FEATURE_COSIGN.into());
-    }
     if (services.contracts.as_ref()).is_some_and(|openings| openings.disputes_on_request()) {
         info.features
             .push(licash_api::FEATURE_FORCED_DISPUTES.into());
     }
-    info.deposits = services.deposits.map(|deposits| deposits.advertise());
     info.contracts = services.contracts.map(|openings| openings.advertise());
     info.relays = services.relays;
     info.software = Some(licash_api::Software {
@@ -709,52 +673,6 @@ async fn refund_released(
         Ok(Issued::new(&hub.refund_released(&id, &releases)?))
     })
     .await
-}
-
-async fn deposit(
-    State(deposits): State<Arc<deposit::Gateway>>,
-    Admission(source): Admission,
-    body: Result<Json<Deposit>, JsonRejection>,
-) -> Answer<Depositing> {
-    let Json(body) = body?;
-    Ok(Json(deposits.deposit(&body, source.as_ref()).await?))
-}
-
-async fn deposit_state(
-    State(deposits): State<Arc<deposit::Gateway>>,
-    Path(refund): Path<String>,
-) -> Answer<DepositStatus> {
-    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
-    Ok(Json(deposits.deposit_status(&hash)?))
-}
-
-async fn deposit_lock(
-    State(deposits): State<Arc<deposit::Gateway>>,
-    Path(refund): Path<String>,
-) -> Answer<DepositStatus> {
-    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
-    Ok(Json(deposits.ask_lock(&hash)?))
-}
-
-async fn deposit_cosign(
-    State(deposits): State<Arc<deposit::Gateway>>,
-    Path(refund): Path<String>,
-    body: Result<Json<licash_api::CosignStart>, JsonRejection>,
-) -> Answer<licash_api::CosignOffer> {
-    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
-    let Json(ask) = body?;
-    Ok(Json(deposits.cosign_deposit(&hash, &ask).await?))
-}
-
-async fn deposit_sweep(
-    State(deposits): State<Arc<deposit::Gateway>>,
-    Path(refund): Path<String>,
-    body: Result<Json<licash_api::Cosigned>, JsonRejection>,
-) -> Answer<serde_json::Value> {
-    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
-    let Json(ask) = body?;
-    deposits.deposit_swept(&hash, &ask).await?;
-    Ok(Json(serde_json::json!({})))
 }
 
 /// The tweaks of the blocks asked for, answered as never changing once

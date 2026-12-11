@@ -1445,7 +1445,6 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             // Sweeping idle openings and playing exits as they come.
             let responding = contracts.clone().map(|c| (c, response_poll));
             let services = Services {
-                deposits: None,
                 tweaks: tweaks.clone(),
                 inbox,
                 relays,

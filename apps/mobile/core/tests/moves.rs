@@ -122,7 +122,6 @@ impl Hubs {
             }));
             hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
             let services = Services {
-                deposits: None,
                 tweaks: None,
                 inbox: None,
                 relays: relays.clone(),

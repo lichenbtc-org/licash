@@ -1,5 +1,5 @@
 //! A hub service on a local port that can go down and come back, following
-//! a regtest chain of its own, with a deposit gateway or an index of silent
+//! a regtest chain of its own, with a mock Esplora and an index of silent
 //! payment tweaks if asked, and a payer outside any wallet.
 
 pub mod bridge;
@@ -32,13 +32,9 @@ use licash::{
     note::{IssuerKeys, Note},
     spend::{Output as SpendOutput, Proposal, SpendWitness},
 };
-use licash_api::{Fee, Payment, SpendFee};
+use licash_api::{Payment, SpendFee};
 use licash_hub::{Hub, Policy, Timing};
-use licash_hub_service::{deposit, tweaks::Tweaks};
-
-/// Blocks a deposit is refundable after it is asked for: its window,
-/// depth, lock blocks, the lock's depth, downtime and sweep blocks.
-pub const DEPOSIT_TIMEOUT: u32 = 10 + 2 + 6 + 1 + 2 + 6;
+use licash_hub_service::tweaks::Tweaks;
 
 /// A Nostr relay in this process, and its URL. It probes for a free port
 /// before binding it, which another socket may take in between: it is
@@ -55,13 +51,6 @@ pub fn relay(runtime: &tokio::runtime::Runtime) -> (nostr_sdk::prelude::MockRela
         }
     }
     panic!("no mock relay: {failed:?}");
-}
-
-/// Where the hub's deposit claims pay.
-pub fn sweep() -> ScriptBuf {
-    let key = SecretKey::from_slice(&[9; 32]).unwrap();
-    let key = key.x_only_public_key(&Secp256k1::new()).0;
-    ScriptBuf::new_p2tr_tweaked(TweakedPublicKey::dangerous_assume_tweaked(key))
 }
 
 /// The timing of the hub's locks: short, to expire them in a test.
@@ -83,8 +72,8 @@ pub const SOURCE_WINDOW: u32 = 100;
 
 pub struct Server {
     pub hub: Arc<Hub>,
-    /// The deposit gateway, and the URL of the mock Esplora it follows.
-    pub deposits: Option<(Arc<deposit::Gateway>, String)>,
+    /// The URL of the mock Esplora of its chain, if served.
+    esplora: Option<String>,
     /// The index of silent payment tweaks, following the mock Esplora.
     tweaks: Option<Arc<Tweaks>>,
     /// The mailbox relays its info names.
@@ -105,14 +94,13 @@ impl Server {
         Self::started(fee, false, false, Vec::new())
     }
 
-    /// [`Server::start`], taking deposits of 1000 to 4000 for a fee of
-    /// 100, paid by block 10 after they are asked for, claimed to
-    /// [`SWEEP`] and refundable [`DEPOSIT_TIMEOUT`] blocks after.
-    pub fn with_deposits(fee: SpendFee) -> Self {
+    /// [`Server::start`], its chain served as a mock Esplora
+    /// ([`Server::esplora`]).
+    pub fn with_esplora(fee: SpendFee) -> Self {
         Self::started(fee, true, false, Vec::new())
     }
 
-    /// [`Server::with_deposits`], serving the silent payment tweaks of its
+    /// [`Server::with_esplora`], serving the silent payment tweaks of its
     /// chain from its height on, indexed each [`Server::round`].
     pub fn with_tweaks(fee: SpendFee) -> Self {
         Self::started(fee, true, true, Vec::new())
@@ -163,13 +151,13 @@ impl Server {
         Self::timed(fee, (false, false), relays, timing)
     }
 
-    fn started(fee: SpendFee, deposits: bool, tweaks: bool, relays: Vec<String>) -> Self {
-        Self::timed(fee, (deposits, tweaks), relays, TIMING)
+    fn started(fee: SpendFee, esplora: bool, tweaks: bool, relays: Vec<String>) -> Self {
+        Self::timed(fee, (esplora, tweaks), relays, TIMING)
     }
 
     fn timed(
         fee: SpendFee,
-        (deposits, tweaks): (bool, bool),
+        (esplora, tweaks): (bool, bool),
         relays: Vec<String>,
         timing: Timing,
     ) -> Self {
@@ -191,37 +179,14 @@ impl Server {
         let chain = chain::Chain::new();
         hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
         let backend = esplora::backend(chain);
-        let deposits = deposits.then(|| {
-            let url = esplora::serve(backend.clone());
-            let config = deposit::Config {
-                fee: Fee {
-                    base: Msat::sats(100),
-                    ppm: 0,
-                },
-                min: 1_000,
-                max: 4_000,
-                depth: 2,
-                window: 10,
-                lock_blocks: 6,
-                downtime: 2,
-                sweep_blocks: 6,
-                min_fee_rate: bitcoin::FeeRate::from_sat_per_vb_u32(1),
-                // As hubs took them before they took those of closes only.
-                plain: true,
-                ..deposit::Config::new(sweep())
-            };
-            let (source, path) = (url.parse().unwrap(), dir.path().join("hub.sqlite"));
-            let profile = licash::spend::ChainProfile::Core30DefaultRegtest;
-            let gateway = deposit::Gateway::open(hub.clone(), source, profile, config, &path);
-            (Arc::new(gateway.unwrap()), url)
-        });
+        let esplora = esplora.then(|| esplora::serve(backend.clone()));
         let tweaks = tweaks.then(|| {
             let path = dir.path().join("tweaks.sqlite");
             Arc::new(Tweaks::open(&path).unwrap())
         });
         let mut server = Self {
             hub,
-            deposits,
+            esplora,
             tweaks,
             relays,
             inbox: None,
@@ -237,20 +202,16 @@ impl Server {
         server
     }
 
-    /// One round of the deposit gateway, if any, and the index of tweaks
-    /// following it.
+    /// One round of the index of tweaks, if any, following the chain.
     pub fn round(&self) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        if let Some((gateway, url)) = &self.deposits {
-            runtime.block_on(gateway.round());
-            if let Some(tweaks) = &self.tweaks {
-                let source = url.parse().unwrap();
-                let step = licash_hub_service::tweaks::step(tweaks, &source, None);
-                runtime.block_on(step).unwrap();
-            }
+        if let (Some(url), Some(tweaks)) = (&self.esplora, &self.tweaks) {
+            let source = url.parse().unwrap();
+            let step = licash_hub_service::tweaks::step(tweaks, &source, None);
+            runtime.block_on(step).unwrap();
         }
     }
 
@@ -364,7 +325,7 @@ impl Server {
 
     /// The mock Esplora's URL, as `--chain` takes it.
     pub fn esplora(&self) -> &str {
-        &self.deposits.as_ref().expect("deposits").1
+        self.esplora.as_deref().expect("a mock Esplora")
     }
 
     pub fn url(&self) -> String {
@@ -376,7 +337,6 @@ impl Server {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (bound, addr) = std::sync::mpsc::channel();
         let (hub, at) = (self.hub.clone(), self.addr);
-        let deposits = self.deposits.as_ref().map(|(gateway, _)| gateway.clone());
         let tweaks = self.tweaks.clone();
         let relays = self.relays.clone();
         let inbox = self.inbox.clone();
@@ -398,7 +358,6 @@ impl Server {
                     licash_hub_service::router(
                         hub,
                         licash_hub_service::Services {
-                            deposits,
                             tweaks,
                             inbox,
                             relays,

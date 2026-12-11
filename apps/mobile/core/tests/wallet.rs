@@ -30,7 +30,6 @@ use licash_api::{Fee, SpendFee};
 use licash_chain_client::Source;
 use licash_hub::{Hub, Policy, Timing};
 use licash_hub_service::{
-    deposit,
     tweaks::{step, Tweaks},
     Services,
 };
@@ -56,13 +55,11 @@ const TIMING: Timing = Timing {
     max_lag: 120,
 };
 
-/// A hub charging 1 on a payment, taking deposits of 1000 to 4000 for 100,
-/// and indexing tweaks from block 3, over a mock Esplora; mailbox relays
+/// A hub charging 1 on a payment, and indexing tweaks from block 3, over a mock Esplora; mailbox relays
 /// if asked.
 struct Net {
     runtime: tokio::runtime::Runtime,
     hub: Arc<Hub>,
-    deposits: Arc<deposit::Gateway>,
     tweaks: Arc<Tweaks>,
     source: Source,
     backend: esplora::Shared,
@@ -115,32 +112,10 @@ impl Net {
         hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
         let backend = esplora::backend(chain);
         let source: Source = esplora::serve(backend.clone()).parse().unwrap();
-        let config = deposit::Config {
-            fee: Fee {
-                base: Msat::sats(100),
-                ppm: 0,
-            },
-            min: 1_000,
-            max: 4_000,
-            depth: 2,
-            window: 10,
-            lock_blocks: 6,
-            downtime: 2,
-            sweep_blocks: 6,
-            min_fee_rate: bitcoin::FeeRate::from_sat_per_vb_u32(1),
-            // As hubs took them before they took those of closes only.
-            plain: true,
-            ..deposit::Config::new(sweep())
-        };
-        let profile = licash::spend::ChainProfile::Core30DefaultRegtest;
-        let path = dir.path().join("hub.sqlite");
-        let gateway = deposit::Gateway::open(hub.clone(), source.clone(), profile, config, &path);
-        let deposits = Arc::new(gateway.unwrap());
         let tweaks = Arc::new(Tweaks::open(&dir.path().join("tweaks.sqlite")).unwrap());
         let mut net = Self {
             runtime,
             hub,
-            deposits,
             tweaks,
             source,
             backend,
@@ -150,13 +125,11 @@ impl Net {
             dir,
         };
         net.mine(3, Vec::new());
-        net.round();
         let relays = match &net.relay {
             Some(relay) => vec![net.runtime.block_on(relay.url()).to_string()],
             None => Vec::new(),
         };
         let services = Services {
-            deposits: Some(net.deposits.clone()),
             tweaks: serves_tweaks.then(|| net.tweaks.clone()),
             inbox: keeps.then(|| {
                 let path = net.dir.path().join("hub.sqlite");
@@ -216,11 +189,6 @@ impl Net {
 
     fn sent(&self) -> Vec<Transaction> {
         self.backend.lock().unwrap().mempool.clone()
-    }
-
-    /// One round of the deposit gateway.
-    fn round(&self) {
-        self.runtime.block_on(self.deposits.round());
     }
 
     fn height(&self) -> u32 {
@@ -314,13 +282,6 @@ fn relay(runtime: &tokio::runtime::Runtime) -> MockRelay {
         }
     }
     panic!("no mock relay: {failed:?}");
-}
-
-/// Where the hub's deposit claims pay.
-fn sweep() -> ScriptBuf {
-    let key = SecretKey::from_slice(&[9; 32]).unwrap();
-    let key = key.x_only_public_key(&Secp256k1::new()).0;
-    ScriptBuf::new_p2tr_tweaked(TweakedPublicKey::dangerous_assume_tweaked(key))
 }
 
 /// The mock's chain as a phone's light client serves it: the blocks'
@@ -660,9 +621,7 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     };
     assert_eq!(alice.balance().unwrap(), moving_balance);
     net.confirm_sent();
-    net.round();
     net.mine(1, Vec::new());
-    net.round();
     alice.resume().unwrap();
     assert_eq!(scan(&alice, &light), (0, 0));
     // Issued in public, they are refreshed for the hub's fee as they come.
@@ -914,9 +873,7 @@ fn a_move_accepted_before_an_error_is_kept_and_rebroadcast_after_restart() {
     scan(&alice, &light);
     assert_eq!(net.sent(), accepted);
     net.confirm_sent();
-    net.round();
     net.mine(1, Vec::new());
-    net.round();
     alice.resume().unwrap();
     scan(&alice, &light);
     assert_eq!(alice.balance().unwrap().moving, 0);
@@ -1341,9 +1298,7 @@ fn funded(net: &Net, light: &Arc<Light>, name: &str) -> Arc<Wallet> {
     assert_eq!(scan(&wallet, light), (1, 3_000));
     wallet.move_to_licash(light.clone()).unwrap();
     net.confirm_sent();
-    net.round();
     net.mine(1, Vec::new());
-    net.round();
     wallet.resume().unwrap();
     assert!(notes(&wallet) > 0);
     wallet
@@ -2468,9 +2423,7 @@ fn a_move_whose_payment_is_in_a_block_is_moving_until_its_notes_arrive() {
     assert_eq!(alice.balance().unwrap(), confirmed);
 
     // Its notes received: counted once, as notes.
-    net.round();
     net.mine(1, Vec::new());
-    net.round();
     alice.resume().unwrap();
     // Issued in public, they are refreshed for the hub's fee as they come.
     let held = Balance {
@@ -2586,7 +2539,6 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
     net.mine(1, Vec::new());
     scan(&alice, &light);
     moved(paid(2, Some(confirmed)));
-    net.round();
     alice.resume().unwrap();
     let history = alice.history().unwrap();
     let line = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
@@ -2952,12 +2904,9 @@ fn a_phone_takes_back_the_coins_of_a_move_whose_notes_it_never_claimed() {
         other => panic!("{other:?}"),
     };
     net.confirm_sent();
-    net.round();
     net.mine(1, Vec::new());
-    net.round();
     for _ in 0..8 {
         net.mine(1, Vec::new());
-        net.round();
     }
     alice.resume().unwrap();
     assert_eq!(alice.balance().unwrap().notes_msat, 0);
@@ -3027,10 +2976,8 @@ fn moved_unclaimed(net: &Net, light: &Arc<Light>, alice: &Wallet) -> (OutPoint, 
     };
     net.confirm_sent();
     for _ in 0..10 {
-        net.round();
         net.mine(1, Vec::new());
     }
-    net.round();
     (funding, pays, timeout, moving.id)
 }
 

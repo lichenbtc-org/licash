@@ -17,7 +17,7 @@ use licash_contracts::holder::{self, Ask, Contract, Fate, Node, Phase};
 use licash_contracts::hub::terms::{Range, RESERVE_ALICE};
 use licash_contracts::hub::{Openings, Witnesses};
 use licash_hub::{Hub, Policy};
-use licash_hub_service::{deposit, watch, Services};
+use licash_hub_service::{watch, Services};
 use licash_transport::Http;
 use licash_wallet::{Transport as _, Wallet};
 use lichen_btc::regtest::Regtest;
@@ -62,27 +62,6 @@ fn holds_contracts(wallet: &std::path::Path) -> Result<bool> {
 /// A hub service opening contracts, funded by `rt`'s wallet: its URL.
 async fn hub(rt: &Regtest, dir: &Path) -> Result<(String, Source)> {
     hub_with(rt, dir, None).await
-}
-
-/// The hub's deposits, which every contract's reserve returns to, scanning
-/// the chain of `source` and bound to the contracts in `openings`.
-fn deposits_for(
-    hub: &Arc<Hub>,
-    source: &Source,
-    dir: &Path,
-    openings: &Openings,
-) -> Result<Arc<deposit::Gateway>> {
-    let config = deposit::Config {
-        max: 2_000_000,
-        ..deposit::Config::new(bitcoin::ScriptBuf::new_op_return([]))
-    };
-    let regtest = ChainProfile::Core30DefaultRegtest;
-    let path = dir.join("hub.sqlite");
-    let deposits = deposit::Gateway::open(hub.clone(), source.clone(), regtest, config, &path)?;
-    let deposits = Arc::new(deposits);
-    licash_hub_service::close_with_deposits(openings, deposits.clone());
-    tokio::spawn(deposits.clone().run());
-    Ok(deposits)
 }
 
 /// As [`hub`], holders choosing their terms within `range`, if any.
@@ -148,15 +127,10 @@ async fn serve(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed(&openings, &hub).await?;
-    let deposits = deposits_for(&hub, &source, dir, &openings)?;
-    // An opening takes a deposit of the hub's for her reserve, which it
-    // gives only once it follows a chain.
-    followed(&hub, &source, &deposits).await?;
+    followed(&hub, &source).await?;
     let services = Services {
         contracts: Some(openings.clone()),
-        deposits: Some(deposits),
         ..Default::default()
     };
     let app = licash_hub_service::router(hub.clone(), services);
@@ -410,7 +384,6 @@ async fn a_hub_learns_what_its_contracts_wallet_holds() -> Result<()> {
     };
     let openings = Openings::with_wallet(dir.path(), source.clone(), source, keyset, range).await?;
     lends_all(&openings);
-    quoting(&openings);
     // Its confirmed balance, as the node's wallet says it now: all of it
     // lent but its reserve and margin, 150 000 sat on regtest.
     let balance = openings.learn_funds().await?;
@@ -2721,8 +2694,7 @@ async fn hub_answering_unfollowed(
 }
 
 /// As [`hub_answering_through`], the hub following the chain at first if
-/// `follow`: an opening takes a deposit of its for her reserve, which it
-/// gives only once it does.
+/// `follow`.
 async fn hub_answering_following(
     rt: &Regtest,
     dir: &Path,
@@ -2750,17 +2722,14 @@ async fn hub_answering_following(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed(&openings, &hub).await?;
     // Its ledger against holders' claims, as the hub service's.
     licash_hub_service::answer_from(&openings, hub.clone());
-    let deposits = deposits_for(&hub, &source, dir, &openings)?;
     if follow {
-        followed(&hub, &source, &deposits).await?;
+        followed(&hub, &source).await?;
     }
     let services = Services {
         contracts: Some(openings.clone()),
-        deposits: Some(deposits),
         ..Default::default()
     };
     let app = serve(
@@ -3186,12 +3155,6 @@ const SLIM_SPARE: [u64; 2] = [50_000, 70_000];
 /// Of `seed`, a stale holder of a hub that quotes the slim graph.
 fn slim_seed(seed: [u8; 32]) {
     SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-}
-
-/// `openings` quoting the graph before the slim one, the graph these tests
-/// are of but the slim ones'.
-fn quoting(openings: &Openings) {
-    openings.quote_before_slim();
 }
 
 /// A dishonest holder's filings for as long as it lives
@@ -5890,7 +5853,6 @@ async fn restarted(s: &Stale) -> Result<Arc<Openings>> {
     let openings = Openings::with_wallet(&dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed(&openings, &s.hub).await?;
     licash_hub_service::answer_from(&openings, s.hub.clone());
     Ok(openings)
@@ -6475,7 +6437,6 @@ async fn restored(rt: &Regtest, dir: &Path) -> Result<(Arc<Hub>, Arc<Openings>)>
     let openings = Openings::with_wallet(dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed(&openings, &hub).await?;
     licash_hub_service::answer_from(&openings, hub.clone());
     Ok((hub, openings))
@@ -6623,7 +6584,6 @@ async fn copy_answering(rt: &Regtest, dir: &Path, hub: Arc<Hub>) -> Result<Arc<O
     let openings = Openings::with_wallet(dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed_alike(&openings, &hub).await?;
     licash_hub_service::answer_from(&openings, hub);
     Ok(openings)
@@ -7311,18 +7271,12 @@ async fn her_contracts_at_a_hub_each_claim_their_share_of_her_notes() -> Result<
     Ok(())
 }
 
-/// A hub service opening contracts as [`hub_serving`], taking deposits of up to 2 M sat for 1000 sat each, scanning
-/// `rt` once [`followed`]: its URL, chain, it, its deposits and contracts.
-async fn hub_taking_deposits(
+/// A hub service opening contracts as [`hub_serving`], scanning `rt` once
+/// [`followed`]: its URL, chain, it and its contracts.
+async fn hub_scanning(
     rt: &Regtest,
     dir: &Path,
-) -> Result<(
-    String,
-    Source,
-    Arc<Hub>,
-    Arc<deposit::Gateway>,
-    Arc<Openings>,
-)> {
+) -> Result<(String, Source, Arc<Hub>, Arc<Openings>)> {
     std::fs::create_dir_all(dir)?;
     let (seed, db) = (dir.join("seed"), dir.join("hub.sqlite"));
     Hub::init(&seed, &db)?;
@@ -7342,44 +7296,29 @@ async fn hub_taking_deposits(
         ppm_year_funded: 0,
     };
     let openings = Openings::with_wallet(dir, source.clone(), source.clone(), keyset, range);
-    // Taking plain deposits, as hubs of earlier releases did: those it took
-    // are followed, and owed, as ever.
-    let config = deposit::Config {
-        max: 2_000_000,
-        plain: true,
-        ..deposit::Config::new(bitcoin::ScriptBuf::new_op_return([]))
-    };
-    let regtest = ChainProfile::Core30DefaultRegtest;
-    let path = dir.join("hub.sqlite");
-    let deposits = deposit::Gateway::open(hub.clone(), source.clone(), regtest, config, &path)?;
-    let deposits = Arc::new(deposits);
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
-    quoting(&openings);
     witnessed(&openings, &hub).await?;
-    licash_hub_service::close_with_deposits(&openings, deposits.clone());
     // On its lock checkpoints, issuing her funded notes and answering
     // claims from its ledger, as the hub service's.
     licash_hub_service::open_on_lock_checkpoints(&openings, hub.clone());
     licash_hub_service::answer_from(&openings, hub.clone());
     let services = Services {
         contracts: Some(openings.clone()),
-        deposits: Some(deposits.clone()),
         ..Default::default()
     };
     let app = licash_hub_service::router(hub.clone(), services);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok((url, source, hub, deposits, openings))
+    Ok((url, source, hub, openings))
 }
 
-/// `hub` scanned to the tip of `source`, then its `deposits`.
-async fn followed(hub: &Arc<Hub>, source: &Source, deposits: &deposit::Gateway) -> Result<()> {
+/// `hub` scanned to the tip of `source`.
+async fn followed(hub: &Arc<Hub>, source: &Source) -> Result<()> {
     for _ in 0..1_000 {
         if watch::step(hub, source).await? {
-            deposits.round().await;
             return Ok(());
         }
     }
@@ -7392,9 +7331,9 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
 {
     let rt = Regtest::start_standard()?;
     let dir = tempfile::tempdir()?;
-    let (url, source, hub, deposits, _) = hub_taking_deposits(&rt, &dir.path().join("hub")).await?;
+    let (url, source, hub, _) = hub_scanning(&rt, &dir.path().join("hub")).await?;
     let chain = Node(source.clone());
-    followed(&hub, &source, &deposits).await?;
+    followed(&hub, &source).await?;
     let mine = dir.path().join("wallet");
     std::fs::create_dir(&mine)?;
     let regtest = ChainProfile::Core30DefaultRegtest;
@@ -7409,7 +7348,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let to = wallet.fallback_address()?.script_pubkey();
     rt.fund(&to, Amount::from_sat(1_000_000))?;
     rt.mine(1)?;
-    followed(&hub, &source, &deposits).await?;
+    followed(&hub, &source).await?;
     ensure!(scan(&wallet, &chain).await? == 1_000_000);
     let coin = wallet.silent_coins()?[0].outpoint;
 
@@ -7459,7 +7398,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let mut received = false;
     for _ in 0..12 {
         rt.mine(1)?;
-        followed(&hub, &source, &deposits).await?;
+        followed(&hub, &source).await?;
         let contracts = holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
         if contracts[0].funded_received {
             received = true;
@@ -8032,124 +7971,6 @@ async fn a_providers_keeper_holds_its_intake_to_its_contracts_and_replaces_them(
     ensure!(
         plan.force_close.is_empty() && plan.successors.is_empty(),
         "{plan:?}"
-    );
-    Ok(())
-}
-
-/// A deposit whose settle never reaches its hub is owed to her on Bitcoin
-/// as a payer's lock is, its lock of the hub's own notes proven by their
-/// owner signatures: activated with a coin of hers as its expiry nears,
-/// its pay branch claimed by her forced close beside her notes, and the
-/// hub, finding it owed all she asks, lets her timeout pay it.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_force_close_claims_a_deposit_its_hub_kept_once_activated_at_depth() -> Result<()> {
-    use licash_contracts::holder::activation;
-    use licash_contracts::holder::recovery::{self, Stage};
-
-    let rt = Regtest::start_standard()?;
-    let dir = tempfile::tempdir()?;
-    let at = dir.path().join("hub");
-    let (url, source, hub, deposits, openings) = hub_taking_deposits(&rt, &at).await?;
-    followed(&hub, &source, &deposits).await?;
-    let chain = Node(source.clone());
-    let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
-    let (mine, bob) = holder_wallet_over(
-        &rt,
-        &chain,
-        &dir.path().join("bob"),
-        &url,
-        [18; 32],
-        &[COIN, COIN],
-        NoSettle(Http::new(None)?),
-    )
-    .await?;
-    // His application's chain, as the CLI and the phone tell theirs: the
-    // deposit's lock, which his contract claims, is revealed only once its
-    // checkpoint is found of it.
-    activation::see_chain(&bob, Node(source.clone()));
-    followed(&hub, &source, &deposits).await?;
-    let chosen = Ask {
-        cap: Some(131_071),
-        inbound: 0,
-        blocks: 1_000,
-        ..ask()
-    };
-    let opened = holder::open(&bob, &chain, &mine.join("wallet.sqlite"), &url, chosen).await?;
-    let payment = pay(&hub, &at.join("seed"), &url, &bob.address(), 2_048)?;
-    bob.receive(&payment)?;
-    rt.mine(1)?;
-    followed(&hub, &source, &deposits).await?;
-    holder::resume(&bob, &chain, &mine.join("wallet.sqlite")).await?;
-    ensure!(available(&bob)? == 2_048);
-
-    // A deposit paid and buried: the hub locks its own notes to him.
-    let deposit = bob.deposit(&url, 10_000).await?;
-    let terms = deposit.terms.clone().context("no terms")?;
-    let address: bitcoin::Address<_> = terms.address.parse()?;
-    rt.fund(
-        &address.assume_checked().script_pubkey(),
-        Amount::from_sat(terms.pays),
-    )?;
-    for _ in 0..3 {
-        rt.mine(1)?;
-        followed(&hub, &source, &deposits).await?;
-    }
-    // His settle never reaches the hub: owed to him, provable.
-    let kept = bob.follow_deposit(&deposit.hash).await;
-    ensure!(
-        kept.as_ref()
-            .map_or(true, |d| d.state == licash_wallet::DepositState::Open),
-        "{kept:?}"
-    );
-    let owed = bob.owed_locks()?;
-    ensure!(owed.len() == 1 && owed[0].anchor.is_some(), "{owed:?}");
-    ensure!(hub.locked(&owed[0].id)?.own);
-    let (expiry, depth) = (owed[0].expiry, owed[0].depth);
-
-    let lead = activation::lead();
-    rt.mine_to_height(expiry - lead)?;
-    followed(&hub, &source, &deposits).await?;
-    let kept = activation::keep(&bob, &chain, &mine.join("wallet.sqlite"), rate).await?;
-    ensure!(kept.len() == 1 && kept[0].step == "activated", "{kept:?}");
-    rt.mine(1)?;
-    let kept = activation::keep(&bob, &chain, &mine.join("wallet.sqlite"), rate).await?;
-    ensure!(kept.len() == 1 && kept[0].step == "confirmed", "{kept:?}");
-    let activated = (bob.owed_locks()?[0].activated_at).context("not recorded")?;
-    ensure!(
-        activated < expiry,
-        "activated at {activated}, expiring at {expiry}"
-    );
-
-    rt.mine_to_height(expiry.max(activated + depth) + 1)?;
-    followed(&hub, &source, &deposits).await?;
-    let forced =
-        recovery::force_close(&bob, &chain, &mine.join("wallet.sqlite"), &opened.id, rate).await?;
-    // His note, and the deposit lock's pay branch.
-    let paid = forced.claimed - 2_048 - opened.funded;
-    ensure!(
-        forced.notes == 1 && paid > 0 && paid <= 10_000,
-        "{forced:?}"
-    );
-    ensure!(bob.owed_locks()?[0].claimed);
-    let mut done = None;
-    for _ in 0..800 {
-        rt.mine(1)?;
-        followed(&hub, &source, &deposits).await?;
-        let round = openings.answer_requests().await?;
-        ensure!(round.failed == 0, "{round:?}");
-        let r =
-            recovery::advance(&bob, &chain, &mine.join("wallet.sqlite"), rate).await?[0].clone();
-        ensure!(r.stage != Stage::Lost, "{r:?}");
-        if r.stage == Stage::Done {
-            done = Some(r);
-            break;
-        }
-    }
-    let done = done.context("never paid")?;
-    ensure!(
-        done.response.is_none() && done.timeout.is_some() && done.payout == done.timeout,
-        "{done:?}"
     );
     Ok(())
 }

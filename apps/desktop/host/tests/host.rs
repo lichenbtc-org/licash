@@ -91,7 +91,6 @@ impl Net {
         };
         net.mine(3, Vec::new());
         let services = Services {
-            deposits: None,
             tweaks: Some(net.tweaks.clone()),
             inbox: None,
             relays: Vec::new(),

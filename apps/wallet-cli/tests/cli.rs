@@ -6,7 +6,7 @@ use licash::address::Address;
 use licash_api::{Fee, SpendFee};
 use licash_wallet::Msat;
 use serde_json::Value;
-use support::{bridge::Bridged, swaps::Swaps, sweep, wallet, Server, DEPOSIT_TIMEOUT};
+use support::{bridge::Bridged, swaps::Swaps, wallet, Server};
 
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
@@ -1755,144 +1755,6 @@ fn a_tor_client_of_its_own_keeps_its_state_next_to_the_wallet() {
     failed(wallet(&alice, &args, None), 2, "cannot be used with");
 }
 
-/// A regtest address to take coins back to.
-const BACK_TO: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
-
-/// A deposit of `amount` asked of `hub` itself by the wallet at `file`, as
-/// wallets asked before hubs left deposits to swap providers: the CLI asks
-/// none of a hub, but follows and refunds those asked before.
-fn deposit_at_hub(file: &std::path::Path, hub: &str, amount: u64) -> licash_wallet::Deposit {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        let transport = licash_transport::Http::new(None).unwrap();
-        let wallet = licash_wallet::Wallet::open(file, transport).unwrap();
-        wallet.deposit(hub, amount).await.unwrap()
-    })
-}
-
-#[test]
-fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
-    let hub = Server::with_deposits(FEE);
-    let dir = tempfile::tempdir().unwrap();
-    let (alice, _) = party(dir.path(), "alice", Some(&hub));
-    let asked_at = hub.height();
-    let hubs = json(&alice, &["hub", "list"]);
-    assert_eq!(
-        (
-            hubs[0]["deposits"]["min"].as_u64(),
-            hubs[0]["deposits"]["timeout"].as_u64()
-        ),
-        (Some(1_000), Some(DEPOSIT_TIMEOUT.into()))
-    );
-    let text = ok(wallet(&alice, &["hub", "list"], None));
-    assert!(text.contains("deposits 1,000 to 4,000 sat"), "{text}");
-
-    // Asked for 2000 in notes: pay 2100 on Bitcoin, the hub's fee on top.
-    let asked = deposit_at_hub(&alice, &hub.url(), 2_000);
-    let (hash, terms) = (asked.hash, asked.terms.unwrap());
-    assert_eq!(terms.pays, 2_100);
-    let address = terms.address.as_str();
-    assert!(address.starts_with("bcrt1p"), "{address}");
-    let uri = format!("bitcoin:{address}?amount=0.000021");
-    // Listed, the hub's fee in it says what it is of the deposit.
-    let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
-    let terms = format!("pay 2,000 + 100 sat (5%) to {address} by block ");
-    assert!(text.contains(&terms), "{text}");
-    let deposits = json(&alice, &["history", "--kind", "deposits"]);
-    assert_eq!(
-        (deposits[0]["hash"].as_str(), deposits[0]["state"].as_str()),
-        (Some(&hash[..]), Some("open"))
-    );
-    assert_eq!(deposits[0]["terms"]["uri"], uri);
-    assert_eq!(deposits[0]["terms"]["timeout"], asked_at + DEPOSIT_TIMEOUT);
-
-    // Paid, then at depth: the hub locks its notes, which resume claims.
-    hub.pay_onchain(address, 2_100, 1);
-    hub.round();
-    assert_eq!(json(&alice, &["resume"])["deposits"][0]["state"], "open");
-    hub.mine(1, None);
-    hub.round();
-    let resumed = json(&alice, &["resume"]);
-    assert_eq!(resumed["deposits"][0]["state"], "received");
-    // Its notes were issued in public, so the hub knows what they are
-    // worth: resume pays them to the wallet itself, for the hub's fee.
-    assert_eq!(resumed["refreshed"], 1, "{resumed}");
-    assert_eq!(available(&alice), (1_999, 0));
-    let history = json(&alice, &["history"]);
-    assert_eq!(history.as_array().unwrap().len(), 1, "{history}");
-    assert_eq!(history[0]["refresh"], true);
-    assert_eq!(history[0]["payee"], alice_at(&alice).as_str());
-    let text = ok(wallet(&alice, &["history"], None));
-    assert!(text.contains("refreshed notes, fee 1 sat"), "{text}");
-    assert_eq!(json(&alice, &["notes", "refresh"])["refreshed"], 0);
-    let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
-    assert!(text.contains("deposit received  2,000 sat"), "{text}");
-    // The hub claims the coins, which are no longer the payer's.
-    hub.round();
-    hub.round();
-    let sent = hub.sent();
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].output[0].script_pubkey, sweep());
-    hub.confirm_sent();
-    let refund = |hash: &str| {
-        let args = [
-            "onchain",
-            "refund",
-            hash,
-            "--to",
-            BACK_TO,
-            "--chain",
-            hub.esplora(),
-        ];
-        wallet(&alice, &args, None)
-    };
-    failed(refund(&hash), 1, "its notes were received");
-
-    // Asked for 1500, paid a block after the last it could confirm in:
-    // canceled, the payment refunded once its timeout passed.
-    let late = deposit_at_hub(&alice, &hub.url(), 1_500);
-    let late_hash = late.hash.as_str();
-    let terms = late.terms.unwrap();
-    let (fund_by, timeout) = (terms.fund_by, terms.timeout);
-    hub.mine(fund_by - hub.height(), None);
-    hub.round();
-    let paid = hub.pay_onchain(&terms.address, 1_600, 2);
-    hub.mine(2, None);
-    hub.round();
-    let resumed = json(&alice, &["resume"]);
-    assert_eq!(
-        resumed["deposits"][0]["state"],
-        "canceled (canceled by its hub)"
-    );
-    assert_eq!(available(&alice), (1_999, 0));
-    failed(
-        refund(late_hash),
-        1,
-        &format!("refundable after block {timeout}"),
-    );
-    hub.mine(timeout - hub.height(), None);
-    let txid = ok(refund(late_hash)).trim().to_owned();
-    let sent = hub.sent();
-    let back = sent.iter().find(|t| t.compute_txid().to_string() == txid);
-    let back = back.unwrap_or_else(|| panic!("{txid} not sent: {sent:?}"));
-    assert_eq!(back.input[0].previous_output, paid);
-    assert_eq!(back.lock_time.to_consensus_u32(), timeout);
-    let to: bitcoin::Address<_> = BACK_TO.parse().unwrap();
-    assert_eq!(
-        back.output[0].script_pubkey,
-        to.assume_checked().script_pubkey()
-    );
-    // At the chain's estimate within 6 blocks, 2 sat/vB.
-    let fee = 1_600 - back.output[0].value.to_sat();
-    let rate = bitcoin::FeeRate::from_sat_per_vb_u32(2);
-    assert_eq!(fee, rate.fee_wu(back.weight()).unwrap().to_sat());
-    let deposits = json(&alice, &["history", "--kind", "deposits"]);
-    assert_eq!(deposits[0]["state"], format!("refunded ({txid})"));
-    // Once mined, nothing is left to take back.
-    hub.confirm_sent();
-    failed(refund(late_hash), 1, "nothing unspent pays");
-}
-
 #[test]
 fn owners_deposit_on_bitcoin_through_a_provider() {
     let hub = Server::with_tweaks(FEE);
@@ -3213,7 +3075,7 @@ fn coins_listed_with_a_chain_are_looked_for_first() {
 
 #[test]
 fn coins_paid_at_a_fallback_address_are_found_with_no_hub_serving_tweaks() {
-    let hub = Server::with_deposits(FEE);
+    let hub = Server::with_esplora(FEE);
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = party(dir.path(), "alice", Some(&hub));
     let chain = hub.esplora().to_owned();
@@ -3240,84 +3102,6 @@ fn coins_paid_at_a_fallback_address_are_found_with_no_hub_serving_tweaks() {
     assert_eq!(again["found"], serde_json::json!([]));
     let coins = ok(wallet(&alice, &["onchain", "coins"], None));
     assert!(coins.ends_with("total  3,000 sat\n"), "{coins}");
-}
-
-/// A hub's address and deposit root are in `hubs --json`, to be kept with the
-/// seed; `recover` takes them by the hub's URL as the file records it, or
-/// named alone, and finds the wallet no payment of a contract's default where
-/// it paid none.
-#[test]
-fn recover_takes_a_hubs_address_and_deposit_root_by_url_or_by_name() {
-    let hub = Server::with_deposits(FEE);
-    let dir = tempfile::tempdir().unwrap();
-    let (alice, _) = party(dir.path(), "alice", Some(&hub));
-    let hubs = json(&alice, &["hub", "list"]);
-    let url = hubs[0]["url"].as_str().unwrap().to_owned();
-    let address = hubs[0]["address"].as_str().unwrap().to_owned();
-    let root = hubs[0]["deposits"]["close_root"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(root.len(), 64, "{root}");
-    assert!(!address.is_empty());
-    let chain = hub.esplora().to_owned();
-    let none = "no payment to the wallet's close deposits found";
-    let by_url = ["contract", "recover", "--hub", &url, "--chain", &chain];
-    assert!(ok(wallet(&alice, &by_url, None)).contains(none));
-    let named = [
-        "contract",
-        "recover",
-        "--hub-address",
-        &address,
-        "--claim-root",
-        &root,
-        "--chain",
-        &chain,
-    ];
-    assert!(ok(wallet(&alice, &named, None)).contains(none));
-    assert_eq!(json(&alice, &named), serde_json::json!([]));
-    // A hub the file does not record, a root that is not one, both ways of
-    // naming a hub at once, or neither: refused.
-    let unknown = [
-        "contract",
-        "recover",
-        "--hub",
-        "http://other.test",
-        "--chain",
-        &chain,
-    ];
-    failed(
-        wallet(&alice, &unknown, None),
-        1,
-        "no hub the wallet's file records",
-    );
-    let bad_root = [
-        "contract",
-        "recover",
-        "--hub-address",
-        &address,
-        "--claim-root",
-        "zz",
-        "--chain",
-        &chain,
-    ];
-    failed(wallet(&alice, &bad_root, None), 1, "--claim-root");
-    let both = [
-        "contract",
-        "recover",
-        "--hub",
-        &url,
-        "--hub-address",
-        &address,
-        "--chain",
-        &chain,
-    ];
-    assert!(!wallet(&alice, &both, None).status.success());
-    assert!(
-        !wallet(&alice, &["contract", "recover", "--chain", &chain], None)
-            .status
-            .success()
-    );
 }
 
 #[test]
