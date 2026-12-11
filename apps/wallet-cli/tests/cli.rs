@@ -420,7 +420,9 @@ fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
         (lock["fee"].as_u64(), lock["expiry"].as_u64()),
         (Some(1), Some(20))
     );
-    assert_eq!(available(&alice), (0, 64));
+    // Split first, for 10 and its fee of 1 are one note and the change of 52
+    // (64 less 11 and the split's fee of 1) is hers at once.
+    assert_eq!(available(&alice), (52, 11));
     failed(
         wallet(&bob, &["lock", "claim", id, &"00".repeat(32)], None),
         1,
@@ -438,7 +440,7 @@ fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
         (paid["state"].as_str(), paid["preimage"].as_str()),
         (Some("paid"), Some(preimage))
     );
-    assert_eq!(available(&alice), (53, 0));
+    assert_eq!(available(&alice), (52, 0));
 
     // Unclaimed, a lock returns to its payer once expired, less the hub's
     // refund fee.
@@ -455,7 +457,8 @@ fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
     );
     let resumed = json(&alice, &["resume"]);
     assert_eq!(resumed["locks"][0]["state"], "refunded");
-    assert_eq!(available(&alice), (52, 0));
+    // The split's fee of 1 and the refund's of 1 are 2 of the 52.
+    assert_eq!(available(&alice), (50, 0));
     let text = ok(wallet(&alice, &["history", "--kind", "locks"], None));
     assert!(
         text.contains("lock refunded  10 + 1 sat (10%)  until block 8")
@@ -565,7 +568,8 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
     let hub = Server::swapping_from(FEE, relays.clone());
     let node = std::sync::Arc::new(Fake::new());
     node.tip(hub.height(), [0; 32]);
-    // A fee of 2 and 1%: 3 on 100, and the hub's 1 on the lock.
+    // A fee of 2 and 1%: 3 on 100, and the hub's 1 on the lock and 1 on the
+    // split of the change before it.
     let terms = licash_api::swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
@@ -610,7 +614,7 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
     failed(
         pay(&[&request, "--max-fee", "1"]),
         1,
-        "costs 4 sat (4%) in fees, more than --max-fee 1: pay again with --max-fee 4",
+        "costs 5 sat (5%) in fees, more than --max-fee 1: pay again with --max-fee 5",
     );
     failed(pay(&[&request, "--ask"]), 1, "--ask: no terminal to ask on");
     assert_eq!(available(&alice), (500, 0));
@@ -655,7 +659,9 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
     assert!(paid.starts_with("paid 103 + 1 sat"), "{paid}");
     let sent = if cfg!(unix) { 2 } else { 1 };
     assert_eq!(node.sent().len(), sent);
-    assert_eq!(available(&alice), (500 - 104 * sent as u64, 0));
+    // Each payment: 100, the provider's 3, the hub's 1 on the lock and 1 on
+    // the split of the change before it.
+    assert_eq!(available(&alice), (500 - 105 * sent as u64, 0));
 }
 
 #[test]
@@ -765,7 +771,9 @@ fn notes_swap_between_hubs_through_a_provider() {
         )
     };
 
-    // 20 at B for 20, the provider's fee of 1 + 1% and A's lock fee at A.
+    // 20 at B for 20, the provider's fee of 1 + 1% and A's lock fee at A,
+    // and A's fee on the split of the change before it. The provider's own
+    // split at B before its lock leaves it 1 sat less there.
     let text = ok(swap("20"));
     assert_eq!(
         text.trim(),
@@ -787,11 +795,11 @@ fn notes_swap_between_hubs_through_a_provider() {
         (record.amount, record.fee, record.paid),
         (amount, fee, paid)
     );
-    assert_eq!((swaps.held(&a), swaps.held(&b)), (21_200, 179_000));
+    assert_eq!((swaps.held(&a), swaps.held(&b)), (21_200, 178_000));
     ok(wallet(&alice, &["resume"], None));
     assert_eq!(
         available_msat(&alice),
-        (100_000 - 21_200 - 1_000 + 20_000, 0)
+        (100_000 - 21_200 - 2_000 + 20_000, 0)
     );
 
     // Beyond what the provider swaps: nothing is locked.
@@ -1377,7 +1385,8 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     };
 
     // 30 at B swaps 31 there first, B's fee of 1 on top: the provider's
-    // fee of 1 and 1% (1.31), A's of 1 on the lock and B's, 3.31 in all.
+    // fee of 1 and 1% (1.31), A's of 1 on the lock, 1 on the split of the
+    // change before it and B's, 4.31 in all.
     // Beyond --max-fee, refused off a terminal, nothing locked; within the
     // usual limit (1% and 100), paid unasked.
     let (from, to, provider) = (a.url(), b.url(), swaps.url());
@@ -1386,13 +1395,13 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     failed(
         pay("30", &["--max-fee", "3"]),
         1,
-        "A swap is needed to send 30 sat; fee up to 3.31 sat (11%), more than --max-fee 3: \
-         pay again with --max-fee 3.31",
+        "A swap is needed to send 30 sat; fee up to 4.31 sat (14%), more than --max-fee 3: \
+         pay again with --max-fee 4.31",
     );
     failed(
         pay("30", &["--max-fee", "3", "--json"]),
         1,
-        &format!("{swapping}; fee up to 3.31 sat (11%), more than --max-fee 3"),
+        &format!("{swapping}; fee up to 4.31 sat (14%), more than --max-fee 3"),
     );
     failed(pay("30", &["--ask"]), 1, "--ask: no terminal to ask on");
     assert_eq!((swapped(&alice), available(&alice)), (0, (100, 0)));
@@ -1412,7 +1421,7 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     // comes back once it claimed hers.
     swaps.until(|r| r.stage == licash_swaps::Stage::Done);
     ok(wallet(&alice, &["resume"], None));
-    assert_eq!(available_msat(&alice), (100_000 - 3_310 - 30_000, 0));
+    assert_eq!(available_msat(&alice), (100_000 - 4_310 - 30_000, 0));
     assert_eq!(
         json(&bob, &["notes", "collect"])["received"][0]["amount"],
         30
