@@ -44,11 +44,6 @@ fn hub_info() -> Value {
             "output_msat": 100
         },
         "locks": null,
-        "lightning": {
-            "node": "02aa", "pay": {"base_msat": 2000, "ppm": 1000},
-            "receive": {"base_msat": 1000, "ppm": 100}, "pay_slack": 40,
-            "max_pay_msat": 1000000000, "min_receive_msat": 100000, "max_receive_msat": 500000000
-        },
         "nostr": HUB_KEY
     })
 }
@@ -63,7 +58,9 @@ fn provider_info() -> Value {
         "hubs": [{"address": address(), "max_msat": 250000000}],
         "nostr": PROVIDER_KEY,
         "chain": {"fee": {"base_msat": 100000, "ppm": 1000}, "miner": 400, "rate": 2000,
-                  "min": 10000, "max": 500000, "margin": 72}
+                  "min": 10000, "max": 500000, "margin": 72},
+        "lightning": {"node": "02aa", "fee": {"base_msat": 2000, "ppm": 1000},
+                      "max_msat": 1000000000, "slack": 40}
     })
 }
 
