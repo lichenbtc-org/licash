@@ -32,6 +32,15 @@ describe("what is drawn", () => {
     expect(flow.out[1]).toEqual({ to: "hub", amount: 23, notes: [] });
     expect(inAndOut(flow)).toBe("1 note in, 2 out (1 kept).");
   });
+  test("a payment to itself draws its note once, not again as kept", () => {
+    const flow = flowOf({
+      spent: [note(164_870_600)],
+      made: [note(164_767_499), note(101_101)],
+      paid: [paid("itself", [101_101]), paid("hub", [2000]), paid("kept", [164_767_499])],
+    })!;
+    expect(flow.out.map((b) => b.notes)).toEqual([[101_101], [], [164_767_499]]);
+    expect(inAndOut(flow)).toBe("1 note in, 2 out (1 kept).");
+  });
   test("spent and none made yet is drawn", () => expect(flowOf({ spent: [note(1000)], made: [], paid: [] })).toEqual({ spent: [1000], out: [] }));
 });
 

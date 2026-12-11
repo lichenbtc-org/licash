@@ -73,6 +73,24 @@ class FlowTest {
     }
 
     @Test
+    fun a_payment_to_itself_draws_its_note_once_not_again_as_kept() {
+        val flow = flowOf(
+            NotesOf(
+                spent = listOf(note(164_870_600uL)),
+                made = listOf(note(164_767_499uL), note(101_101uL)),
+                paid = listOf(
+                    part(PaidTo.ITSELF, 101_101uL),
+                    part(PaidTo.HUB, 2_000uL),
+                    part(PaidTo.KEPT, 164_767_499uL),
+                ),
+            ),
+        )!!
+        assertEquals(listOf(101_101uL), flow.out[0].notes)
+        assertEquals(listOf(164_767_499uL), flow.out[2].notes)
+        assertEquals("1 note in, 2 out (1 kept).", inAndOut(flow))
+    }
+
+    @Test
     fun nothing_spent_or_made_draws_nothing() {
         assertNull(flowOf(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
     }

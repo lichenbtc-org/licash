@@ -56,10 +56,14 @@ internal fun bits(amount: ULong): Int = 64 - amount.countLeadingZeroBits()
  */
 internal fun flowOf(notes: NotesOf): Flow? {
     val spent = notes.spent.map { it.amountMsat }
+    // The note paid to the wallet itself is among those it made: drawn once, as that part, not again as kept.
+    val kept = notes.made.map { it.amountMsat }.toMutableList().also { made ->
+        notes.paid.firstOrNull { it.to == PaidTo.ITSELF }?.let { made.remove(it.amountMsat) }
+    }
     val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map {
         // A part paid is one note; the wallet's own change are those it made; the hub's fee none.
         val notes = when (it.to) {
-            PaidTo.KEPT -> notes.made.map { n -> n.amountMsat }
+            PaidTo.KEPT -> kept
             PaidTo.HUB -> emptyList()
             else -> listOf(it.amountMsat)
         }

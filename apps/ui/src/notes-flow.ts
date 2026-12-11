@@ -29,11 +29,16 @@ const ORDER: PaidTo[] = ["payee", "itself", "hub", "kept"];
 /** What `notes` spent and made, drawn: the parts paid, payee first; or, none paid (as received), the notes made the wallet's. The hub's fee is one bar, not notes. Nothing to draw, null. */
 export function flowOf(notes: NotesOf): Flow | null {
   const spent = notes.spent.map((n) => n.amount_msat);
+  // The note paid to the wallet itself is among those it made: drawn once, as that part, not again as kept.
+  const kept = notes.made.map((n) => n.amount_msat);
+  const own = notes.paid.find((p) => p.to === "itself");
+  const at = own ? kept.indexOf(own.amount_msat) : -1;
+  if (at >= 0) kept.splice(at, 1);
   const paid = notes.paid
     .filter((p) => p.amount_msat > 0)
     .sort((a, b) => ORDER.indexOf(a.to) - ORDER.indexOf(b.to))
     // A part paid is one note, the wallet's own change are those it made, the hub's fee none.
-    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.to === "kept" ? notes.made.map((n) => n.amount_msat) : p.to === "hub" ? [] : [p.amount_msat] }));
+    .map((p): Bucket => ({ to: p.to, amount: p.amount_msat, notes: p.to === "kept" ? kept : p.to === "hub" ? [] : [p.amount_msat] }));
   const out = paid.length ? paid : notes.made.length ? [{ to: null, amount: notes.made.reduce((s, n) => s + n.amount_msat, 0), notes: notes.made.map((n) => n.amount_msat) }] : [];
   return spent.length === 0 && out.length === 0 ? null : { spent, out };
 }
