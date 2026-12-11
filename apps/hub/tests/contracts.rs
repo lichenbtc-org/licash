@@ -1020,7 +1020,7 @@ async fn a_holder_claims_the_notes_she_funded_that_a_silent_hub_never_issued() -
     )
     .await?;
     ensure!(
-        forced.stage == Stage::Claimed && forced.claimed == 4_000,
+        forced.stage == Stage::Published && forced.claimed == 4_000,
         "{forced:?}"
     );
     ensure!(forced.error.is_none(), "{forced:?}");
@@ -1747,8 +1747,7 @@ async fn a_fold_the_hub_never_signs_gives_way_to_her_request_on_the_same_claim()
         now.stage == Stage::Done && now.claimed == 131_071 && now.fold.is_none(),
         "{now:?}"
     );
-    let swept = rt.get_tx(&now.sweep.context("no sweep")?)?.output[0].value;
-    ensure!(swept.to_sat() > 131_071, "{swept} swept");
+    swept_net(rt, &now, rate)?;
     Ok(())
 }
 
@@ -2207,7 +2206,7 @@ async fn a_holder_recovers_her_cap_of_notes_beyond_it_from_a_hub_that_answered()
         rate,
     )
     .await?;
-    ensure!(forced.stage == Stage::Claimed, "{forced:?}");
+    ensure!(forced.stage == Stage::Published, "{forced:?}");
     ensure!((forced.claimed, forced.notes) == (131_071, 4), "{forced:?}");
     // What she funded it with is hers, past her cap.
     ensure!(available(&wallet)? == opened.funded);
@@ -4196,13 +4195,17 @@ impl Drop for Equivocating {
 /// where no miner takes it (its fee as good as none to them). Then a reorg
 /// mines her other request in its place, the same txid signing another
 /// `b`. The hub neither posts its response again nor signs another; her
-/// timeout replaces it and pays her the other `b`, and the hub, holding
-/// both her signatures, takes by `equiv_b` before her wait ends every output
-/// of it worth the fee of its own input at the hub's rate, and leaves the
-/// rest (the smallest bits).
+/// timeout replaces it and pays her the other `b`. From graph 18 the
+/// payouts' bit outputs have no equivocation leaf (docs/sp1.md), so the hub
+/// does not take her payout whole: it collects the outputs of the bits that
+/// are its own in the payout of the `b` mined, which are those set in only
+/// one of her two claims, but for the outputs worth no more than their
+/// input's fee at its rate. The output of a bit set in both stays hers,
+/// unspent.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
-async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request() -> Result<()> {
+async fn a_hub_collects_only_its_own_bits_of_her_payout_after_a_reorg_mines_her_other_request(
+) -> Result<()> {
     use licash_contracts::holder::recovery::{self, Stage};
     use serde_json::{json, Value};
 
@@ -4279,8 +4282,8 @@ async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request
         }
         let Some(t) = &timeout else { continue };
         let paid = t.compute_txid();
-        // Spent by any output's `equiv_b`: the first of her payout's
-        // outputs the mempool has a spend of.
+        // Spent by the hub, as its own: the first of her payout's outputs
+        // the mempool has a spend of.
         let mut found = None;
         for vout in 0..t.output.len() as u32 - 1 {
             let coin = bitcoin::OutPoint { txid: paid, vout };
@@ -4290,11 +4293,10 @@ async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request
             }
         }
         let Some(sweep) = found else { continue };
-        // The outputs worth their input, by `equiv_b`, and no other: the
-        // hub estimates no fee on this node, so sweeps at its 2 sat/vB.
-        // An input weighs what its own witness does (both her signatures
-        // on `b` in it, and the hub's) and its outpoint, empty script and
-        // sequence.
+        // The hub's outputs worth their input, and no other: the hub
+        // estimates no fee on this node, so sweeps at its 2 sat/vB. An
+        // input weighs what its own witness does and its outpoint, empty
+        // script and sequence.
         let rate = bitcoin::FeeRate::from_sat_per_vb(2).unwrap();
         let input_fee = |witness: &bitcoin::Witness| {
             let weight = bitcoin::Weight::from_wu(41 * 4 + witness.size() as u64);
@@ -4317,25 +4319,33 @@ async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request
         let narrowest = (sweep.input.iter().map(|i| input_fee(&i.witness)))
             .min()
             .context("no input")?;
-        // Each bit's output and her reserve's: the payout's last output
-        // pays the hub's wallet directly, and is none to sweep.
+        // Each bit's output (its value the bit's weight): the payout's last
+        // output pays the hub's wallet directly, and is none to sweep.
+        // Those of a bit set in both her claims (131 071 and 65 536) are
+        // hers, and stay; the others are the hub's, taken unless worth no
+        // more than their input.
+        let both = 131_071 & 65_536;
         let sweepable = t.output.len() as u32 - 1;
         let left: Vec<u32> = (0..sweepable).filter(|v| !kept.contains(v)).collect();
         ensure!(!left.is_empty(), "every output taken: {sweep:?}");
-        for &vout in &left {
-            let value = t.output[vout as usize].value;
+        for vout in 0..sweepable {
+            let value = t.output[vout as usize].value.to_sat();
+            let hers = value & both != 0;
             ensure!(
-                value <= narrowest,
-                "output {vout} of {value} left, worth its input's fee {narrowest}; kept {kept:?} of {:?}",
-                t.output.iter().map(|o| o.value.to_sat()).collect::<Vec<_>>()
+                !(hers && kept.contains(&vout)),
+                "output {vout} of {value}, hers, taken: {sweep:?}"
             );
+            if !hers && !kept.contains(&vout) {
+                ensure!(
+                    value <= narrowest.to_sat(),
+                    "output {vout} of {value} left, worth its input's fee {narrowest}"
+                );
+            }
         }
         ensure!(
             kept.len() >= 2 && kept.windows(2).all(|w| w[0] < w[1]),
             "{kept:?}"
         );
-        let wire = sweep.input[0].witness.len() - 3;
-        ensure!(wire % 2 == 0 && wire >= 2 * 8, "{sweep:?}");
         ensure!(sweep.input[0].sequence == bitcoin::Sequence::ENABLE_RBF_NO_LOCKTIME);
         s.rt.mine(1)?;
         ensure!(
@@ -4354,9 +4364,8 @@ async fn a_hub_takes_her_payout_by_equiv_b_after_a_reorg_mines_her_other_request
                 kept.contains(&vout)
             );
         }
-        // Told once of each: her other request, and the sweep.
+        // Told once: her other request.
         ensure!(count("another b or E") == 1, "{:?}", told.lock().unwrap());
-        ensure!(count("by equiv_b.") == 1, "{:?}", told.lock().unwrap());
         return Ok(());
     }
     anyhow::bail!("never swept: {timeout:?}")
