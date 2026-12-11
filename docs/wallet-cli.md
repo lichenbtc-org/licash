@@ -418,6 +418,19 @@ provider and its hub saying the chain is behind cannot have an expired
 lock's preimage revealed unless the source hub says so too, or the wallet
 knows the tip itself.
 
+Without `--from`, a swap, a Lightning invoice paid with `--via` and a payout
+(`pay` to an address on Bitcoin) no single hub covers is paid from several:
+when the notes at no one hub pay the amount and the fees, and the provider
+names `parts`, the wallet locks at the fewest hubs that do together, those
+holding most first, and the provider claims every lock or none. A hub
+named with `--from` is the only one used, and a payment one hub covers is
+paid from it as before. The output lists each lock by hub and amount (a
+`parts` array with `--json`), and a failed payment has every lock released
+at once. An invoice paid from several hubs needs `--via`: the providers
+announced are found for one hub, which holds more than the invoice, and its
+fees are known only once the locks are made, so `--max-fee` bounds them
+(asked about on a terminal, as for one hub).
+
 Choosing among swap providers (`Wallet::rank_offers` in the wallet library,
 for swaps, payouts, invoices paid, payments received over Lightning and
 deposits alike) is an open market: none is added or trusted beforehand.
