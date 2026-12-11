@@ -57,6 +57,20 @@ amounts whole sats: a contract's cap and price, deposits, payouts, and a
 claim, which pays the notes it names to the sat below. A wallet pays the
 notes the hub knows the amount of to itself (`refresh`) to hide them.
 
+A lock is refunded once it expired at depth unactivated, or at once if the
+owners of all its pay outputs give them up: each signs her notes' identities
+over a release (`licash::release`), and whoever holds them all asks
+`POST /v1/refund/released` with the lock's id and the releases, answered
+with the refund's issuances as `/v1/refund` is. A hub that answers it names
+`refund-released` among the `features` of its info. It refuses a lock of its
+own notes, one that pays the hub (its payment decides it), one with a payment
+under way, and one paid; a lock refunded on a release is never paid, and its
+fee is the refund branch's. The hub keeps the releases (the tables
+`releases` and `released` of the ledger, version 7: a ledger of version 6
+gets them empty at its first start) and cites them against any claim of the
+notes they gave up, as it cites an owner-signed spend. A lock refunded so
+and activated in time raises no alert, as its pay is given up.
+
 Fees may change at any restart, but a wallet holding a recovery contract
 agreed to those charged as it opened, and no more: it stops paying a hub
 that charges more, in any fee, until its owner approves the new fees by
