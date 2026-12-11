@@ -518,17 +518,20 @@ impl<T: Transport> Provider<T> {
             if self.open_payouts().map_err(unavailable)? >= limits.open {
                 return Err(declined("too many payouts under way now"));
             }
-            let no_shows = self.no_shows(taken.from).map_err(unavailable)?;
-            if no_shows >= u64::from(limits.no_shows) {
-                tracing::warn!(
-                    from = taken.from,
-                    no_shows,
-                    "payouts from a hub declined: too many of its clients never claimed lately"
-                );
-                return Err(declined(format!(
-                    "too many payouts from hub {} went unclaimed lately",
-                    taken.from
-                )));
+            let hubs =
+                std::iter::once(taken.from).chain(taken.beside.iter().map(|p| p.hub.as_str()));
+            for hub in hubs {
+                let no_shows = self.no_shows(hub).map_err(unavailable)?;
+                if no_shows >= u64::from(limits.no_shows) {
+                    tracing::warn!(
+                        from = hub,
+                        no_shows,
+                        "payouts from a hub declined: too many of its clients never claimed lately"
+                    );
+                    return Err(declined(format!(
+                        "too many payouts from hub {hub} went unclaimed lately"
+                    )));
+                }
             }
         }
         if self.free_on_chain(terms).map_err(unavailable)? < taken.value {
@@ -858,15 +861,19 @@ impl<T: Transport> Provider<T> {
         Ok(pending)
     }
 
-    /// Payouts from the hub at `from`, by any URL the wallet knows it by,
-    /// refunded within [`NO_SHOW_FOR`]: their clients never claimed.
+    /// Payouts paid from the hub at `from`, alone or by one of their parts,
+    /// by any URL the wallet knows it by, refunded within [`NO_SHOW_FOR`]:
+    /// their clients never claimed.
     fn no_shows(&self, from: &str) -> Result<u64, Error> {
         let urls = self.wallet.hub_urls(from)?;
         let listed = serde_json::to_string(&urls).map_err(|e| Error::Setup(e.to_string()))?;
         self.store.read(|c| {
             Ok(c.query_row(
-                "SELECT count(*) FROM provider_swaps WHERE kind = 'chain' AND state = 'refunded'
-                    AND updated_at >= ?2 AND from_url IN (SELECT value FROM json_each(?1))",
+                "SELECT count(*) FROM provider_swaps s WHERE kind = 'chain' AND state = 'refunded'
+                    AND updated_at >= ?2
+                    AND (from_url IN (SELECT value FROM json_each(?1))
+                        OR EXISTS (SELECT 1 FROM provider_parts p WHERE p.id = s.id
+                            AND p.hub IN (SELECT value FROM json_each(?1))))",
                 params![listed, now() - NO_SHOW_FOR],
                 |r| r.get::<_, i64>(0),
             )? as u64)

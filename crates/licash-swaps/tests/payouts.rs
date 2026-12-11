@@ -2347,3 +2347,44 @@ async fn a_split_payout_whose_second_lock_its_hub_refuses_has_the_first_released
     assert!(eco.provider().records(10).unwrap().is_empty());
     assert!(eco.pool.waiting().is_empty());
 }
+
+/// A payout paid from two hubs that its client never claims counts against
+/// each of them: a payout from the second hub alone is declined after it.
+#[tokio::test]
+async fn a_split_payout_never_claimed_counts_against_every_hub_that_paid_it() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    eco.limit(PayoutLimits {
+        no_shows: 1,
+        ..UNBOUNDED
+    });
+    let split = eco.split(100, 100).await;
+    let swap = eco
+        .provider()
+        .take_payout(&split.request, &eco.pool)
+        .await
+        .unwrap();
+    eco.pool.mine();
+    eco.follow().await;
+    eco.mine_to(swap.timeout);
+    eco.follow().await;
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Refunded);
+
+    let lock = eco
+        .part(B, TERMS.pays(1_000), lock_hash(&[8; 32]), 70)
+        .await;
+    let request = ChainRequest::new(
+        &eco.address(B),
+        &lock_id(&lock),
+        split.request.claim.0.clone().try_into().unwrap(),
+        1_000,
+    );
+    let declined = eco.provider().take_payout(&request, &eco.pool).await;
+    let why = declined.unwrap_err().message;
+    assert!(
+        why.contains(&format!("hub {B} went unclaimed lately")),
+        "{why}"
+    );
+}
