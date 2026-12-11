@@ -21,6 +21,9 @@
 //!   statement input (`licash_hp::HubInput::to_bytes`), the journal
 //!   `licash_hp::check_on` decides it with and the chain program id it is chained on. Written by
 //!   crates/licash-hp/tests/statement.rs, which also has the guest's side.
+//!   Of a graph that reads point locks, also `statement-input-points.bin`
+//!   and `statement-journal-points.hex`: the claim of a lock paid by its
+//!   scalar and the refund of one of her own notes, on the same chain.
 //! - `hub-state.bin`, `holder-state.bin` and `state-base-digest.hex`: what
 //!   `opening::Hub::to_bytes` and `Holder::to_bytes` give of a funded
 //!   opening, as the hub's store (`openings.state`) and the holder's
@@ -30,7 +33,8 @@
 //! Value notes reset the contracts (docs/value-notes.md): the generations
 //! before were retired, and graph 19 is the first with value notes, frozen
 //! under statement program `00bfbfef…`; graph 20 (64 outputs a branch and
-//! transaction locks) under `00856902…`. To add a generation, build its
+//! transaction locks) under `00856902…`; graph 21 (point locks) under
+//! `00a4c02f…`. To add a generation, build its
 //! program, then run the three writers with `LICASH_FIXTURES_WRITE=1
 //! LICASH_FIXTURE_GRAPH=<id> LICASH_FIXTURE_PROGRAM=<program id, 64 hex>`:
 //! `write_generation` here, `write_generation_rows` in `src/opening.rs` (lib
@@ -60,7 +64,7 @@ use lichen_btc::bitcoin::{OutPoint, Txid};
 /// program that reads its Base (`SIGNET` of apps/contracts when it was
 /// added, 64 hex digits). Its directory is [`name`]'s. Adding one is adding
 /// a line and a directory.
-const GENERATIONS: [(u32, &str); 2] = [
+const GENERATIONS: [(u32, &str); 3] = [
     (
         19,
         "00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a",
@@ -68,6 +72,10 @@ const GENERATIONS: [(u32, &str); 2] = [
     (
         20,
         "008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854",
+    ),
+    (
+        21,
+        "00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324",
     ),
 ];
 
@@ -279,52 +287,66 @@ fn every_generations_graph_rebuilds_the_transactions_it_signed() {
 
 /// The hub's statement on the stored input: the library decides it as it
 /// did. (The program kept decides it as the library does in sp1/host's
-/// tests, which `docs/sp1.md` describes.)
+/// tests, which `docs/sp1.md` describes.) Of a generation that reads point
+/// locks (graph 21 on) also on the stored claim of one: a lock paid by its
+/// scalar, and the refund of a lock of her own notes the hub never
+/// certified.
 #[test]
 fn every_generations_statement_input_is_decided_as_recorded() {
     for (graph, _) in GENERATIONS {
-        let bytes = read(graph, "statement-input.bin");
-        let input = licash_hp::HubInput::from_bytes(&bytes).unwrap_or_else(|e| {
-            panic!(
-                "{}",
-                live(
-                    graph,
-                    &format!("its statement input is no longer read: {e:?}")
-                )
-            )
-        });
-        assert_eq!(
-            input.base.parts().graph.id,
-            graph,
-            "{}",
-            live(graph, "its input's graph id")
-        );
-        assert_eq!(
-            input.to_bytes(),
-            bytes,
-            "{}",
-            live(graph, "its statement input is written otherwise")
-        );
-        // The chain program its chain proof names; its receipt is no more
-        // verified here than where the input was made.
-        let chain = array(text(graph, "statement-chain.hex").trim());
-        let program = licash_hp::Program {
-            id: chain,
-            verify: &|_, _| {},
-        };
-        let journal = licash_hp::check_on(&input, &program).unwrap_or_else(|e| {
-            panic!(
-                "{}",
-                live(graph, &format!("its statement is refused now: {e:?}"))
-            )
-        });
-        assert_eq!(
-            hex(&journal),
-            text(graph, "statement-journal.hex").trim(),
-            "{}",
-            live(graph, "its statement's journal changed")
-        );
+        statement_input_is_decided_as_recorded(graph, "statement-input.bin", "statement-journal");
+        if licash::recovery::point_locks(graph) {
+            statement_input_is_decided_as_recorded(
+                graph,
+                "statement-input-points.bin",
+                "statement-journal-points",
+            );
+        }
     }
+}
+
+fn statement_input_is_decided_as_recorded(graph: u32, input: &str, journal: &str) {
+    let bytes = read(graph, input);
+    let input = licash_hp::HubInput::from_bytes(&bytes).unwrap_or_else(|e| {
+        panic!(
+            "{}",
+            live(
+                graph,
+                &format!("its statement input is no longer read: {e:?}")
+            )
+        )
+    });
+    assert_eq!(
+        input.base.parts().graph.id,
+        graph,
+        "{}",
+        live(graph, "its input's graph id")
+    );
+    assert_eq!(
+        input.to_bytes(),
+        bytes,
+        "{}",
+        live(graph, "its statement input is written otherwise")
+    );
+    // The chain program its chain proof names; its receipt is no more
+    // verified here than where the input was made.
+    let chain = array(text(graph, "statement-chain.hex").trim());
+    let program = licash_hp::Program {
+        id: chain,
+        verify: &|_, _| {},
+    };
+    let decided = licash_hp::check_on(&input, &program).unwrap_or_else(|e| {
+        panic!(
+            "{}",
+            live(graph, &format!("its statement is refused now: {e:?}"))
+        )
+    });
+    assert_eq!(
+        hex(&decided),
+        text(graph, &format!("{journal}.hex")).trim(),
+        "{}",
+        live(graph, "its statement's journal changed")
+    );
 }
 
 /// The states of a funded opening, as the stores keep them: this build reads
@@ -356,6 +378,16 @@ fn generation_20_is_frozen() {
     assert!(
         GENERATIONS.iter().any(|(graph, _)| *graph == 20),
         "add (20, <program id>) to GENERATIONS once its fixtures are written"
+    );
+}
+
+/// Graph 21, of point locks, is frozen with the program that reads them,
+/// beside graph 19's and 20's, which its contracts keep.
+#[test]
+fn generation_21_is_frozen() {
+    assert!(
+        GENERATIONS.iter().any(|(graph, _)| *graph == 21),
+        "add (21, <program id>) to GENERATIONS once its fixtures are written"
     );
 }
 

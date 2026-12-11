@@ -206,6 +206,9 @@ mod tests {
             // counts in the publication window's last block, not after it.
             "disclosed-in-time",
             "disclosed-late",
+            // A point lock paid by its scalar, activated, and the refund of
+            // one of her own notes: what `SIGNET_POINT_LOCKS` says it reads.
+            "point-locks",
         ] {
             let bytes = read(dir.path().join(format!("{name}.bin"))).unwrap();
             let expected = crate::hp::expected(&bytes);
