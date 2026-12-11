@@ -77,8 +77,9 @@ The same applies to the provider a hub embeds (`licash-hub run --swaps`).
 
 A client's lock the provider will not use need not wait for its expiry.
 Asked (`POST /v1/swaps/release` with `{"from": HUB, "lock": ID}`), the
-provider gives it up if it never took it, or if its swap failed before any
-lock, coin or payment of its own was made for it: its wallet signs away the
+provider gives it up if it never took it, or if its swap failed with no lock
+or coin of its own made for it (a payment of an invoice that failed at its
+node is such a swap, never started again): its wallet signs away the
 notes the lock pays it and records that before answering, after which no
 swap of that lock is taken. The client hands that release, with its own of
 any change, to the hub, which refunds the lock at once

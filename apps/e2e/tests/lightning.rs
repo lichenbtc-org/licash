@@ -122,7 +122,7 @@ async fn a_provider_pays_an_outside_invoice_for_a_lock_at_a_hub() -> anyhow::Res
 
 #[tokio::test]
 #[ignore = "needs the stack of apps/e2e/run.sh"]
-async fn a_payment_the_provider_fails_returns_once_its_lock_expires() -> anyhow::Result<()> {
+async fn a_payment_the_provider_fails_returns_its_lock_at_once() -> anyhow::Result<()> {
     let eco = Eco::up().await?;
     let hub1 = eco.hub(1);
     let jack = eco.wallet("jack")?;
@@ -142,17 +142,9 @@ async fn a_payment_the_provider_fails_returns_once_its_lock_expires() -> anyhow:
     assert!(payment.reason.is_some(), "{payment:?}");
     assert_eq!(payment.preimage, None);
 
-    // The provider releases nothing early: the lock stands until expired.
-    let locked = jack.follow_lock(&lock.id).await?;
-    assert_eq!(locked.state, LockState::Locked);
-    let depth = eco
-        .info(hub1)
-        .await?
-        .locks
-        .expect("hub1 takes locks")
-        .min_depth;
-    let height = eco.height().await?;
-    eco.mine(lock.expiry - height + depth + 1).await?;
+    // A payment failed at the provider's node is never started again, so
+    // the provider releases the lock and hub1 refunds it at once, without
+    // the lock's expiry.
     let lock = settled(&jack, &lock).await?;
     assert_eq!(lock.state, LockState::Refunded);
     // Only hub1's refund fee, and its fee for the exact notes, are lost.
