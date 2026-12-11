@@ -1524,7 +1524,12 @@ impl<T: Transport> Provider<T> {
             None => self.wallet.add_hub(to).await.map_err(refused)?,
         };
         let point = match (incoming.point, request.tweak()?) {
-            (None, None) => None,
+            (None, None) if own_address.is_some() => None,
+            (None, None) => {
+                return Err(declined(
+                    "a swap of notes is of point locks only: this lock is under a hash",
+                ));
+            }
             (Some(_), None) => return Err(declined("a point lock is swapped with its tweak")),
             (None, Some(_)) => return Err(declined("a tweak asks for a swap of a point lock")),
             (Some(_), Some(_)) if own_address.is_some() => {
