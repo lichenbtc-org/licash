@@ -388,14 +388,8 @@ fn random_key() -> [u8; 32] {
 /// Deposits on Bitcoin taken.
 impl<T: Transport> Provider<T> {
     /// Take deposits on Bitcoin on `terms`: the provider takes none
-    /// otherwise. Its table is made in its file if missing. Not of the hub
-    /// of an [`crate::Issuer`].
+    /// otherwise. Its table is made in its file if missing.
     pub fn take_deposits(mut self, terms: DepositTerms) -> Result<Self, Error> {
-        if self.issuer.is_some() {
-            return Err(Error::Setup(
-                "a hub providing swaps takes no deposits for others".into(),
-            ));
-        }
         if terms.min == 0
             || terms.min > terms.max
             || terms.max_open == 0

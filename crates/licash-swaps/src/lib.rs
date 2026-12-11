@@ -43,23 +43,16 @@
 //! [`Provider::follow_invoices`]. The preimage the payment buys claims the
 //! client's lock.
 //!
-//! A hub may be the provider of the swaps into it ([`Issuer`],
-//! [`Provider::open_issuing`]): its lock there is of notes it issues
-//! itself, and it keeps no preimage from itself, so its lock expires only
-//! [`Config::own_lead`] blocks before the client's, between hubs of any
-//! windows.
-//!
 //! An operator may trust a hub not to keep a preimage from the provider,
 //! as when it runs that hub too ([`Provider::trust_hub`]): the provider's
 //! lock there then expires [`Config::own_lead`] blocks before the
-//! client's, as an issuer's does. A hub that keeps the preimage anyway
+//! client's. A hub that keeps the preimage anyway
 //! keeps what the provider locked there, and no contract recovers it.
 
 mod chain;
 mod deposits;
 mod donations;
 mod invoices;
-mod issue;
 mod names;
 mod own;
 mod parts;
@@ -113,8 +106,6 @@ pub use donations::{
     START_ROOM,
 };
 pub use invoices::MIN_SLACK;
-pub use issue::Issuer;
-use issue::{Issue, Issued};
 pub use names::{named_metadata, names_domain, MAX_NAMES};
 pub use payouts::{Chain, PayoutLimits, NO_SHOW_VSIZE, PAYOUT_ROOM};
 pub use receives::{Receipt, ReceiptState, ReceiveTerms, RECEIVE_BLOCKS, RECEIVE_EXPIRY};
@@ -148,9 +139,6 @@ pub enum Error {
     Storage(#[from] rusqlite::Error),
     #[error(transparent)]
     Wallet(#[from] licash_wallet::Error),
-    /// The provider's own hub, issuing its locks ([`Issuer`]).
-    #[error("its hub: {0}")]
-    Hub(Problem),
     /// Its Lightning node ([`Provider::pay_lightning`]).
     #[error("its Lightning node: {0}")]
     Lightning(String),
@@ -210,10 +198,10 @@ impl Config {
         self.hop(locks).forced_lead(span)?.checked_add(REFUND_GRACE)
     }
 
-    /// Blocks by which the client's lock outlives the provider's at its
-    /// own hub, of `locks`, at least: the hub shows the provider the
-    /// preimage once the client claims, or once it is published on Bitcoin
-    /// in time ([`Hop::lead`]).
+    /// Blocks by which the client's lock outlives the provider's at a hub
+    /// its operator trusts, of `locks`, at least: the hub shows the
+    /// provider the preimage once the client claims, or once it is
+    /// published on Bitcoin in time ([`Hop::lead`]).
     pub fn own_lead(&self, locks: &Locks) -> Option<u32> {
         self.hop(locks).lead()
     }
@@ -359,7 +347,7 @@ pub struct Record {
 pub struct Outcome {
     pub record: Record,
     /// The hub's fee on the provider's lock at `to` once it paid, or its
-    /// refund fee once refunded; none into the provider's own hub. Unknown
+    /// refund fee once refunded. Unknown
     /// while the lock is unsettled, and for a payout, whose miner fees go
     /// unrecorded. The wallet's refreshing of its notes is not counted against a swap.
     pub hub_fee: Option<Msat>,
@@ -466,8 +454,6 @@ struct Row {
     updated_at: i64,
     /// A payout on Bitcoin, not a swap of notes.
     chain: bool,
-    /// A swap into the provider's own hub, of notes it issues ([`Issuer`]).
-    own: bool,
     /// An invoice paid over Lightning, not a swap of notes.
     lightning: bool,
     /// A swap of point locks, not of hash locks.
@@ -559,7 +545,7 @@ const ROWS: &str = "SELECT id, hash, from_url, to_url, address, amount, fee,
     paid + coalesce((SELECT sum(paid) FROM provider_parts WHERE id = provider_swaps.id), 0),
     expiry_height,
     lock, preimage, state, reason, created_at, updated_at, kind = 'chain', expiry_from_height,
-    kind = 'own', kind = 'lightning',
+    kind = 'lightning',
     (SELECT point FROM provider_points WHERE id = provider_swaps.id),
     (SELECT tweak FROM provider_points WHERE id = provider_swaps.id)
     FROM provider_swaps";
@@ -583,11 +569,10 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         updated_at: r.get(14)?,
         chain: r.get(15)?,
         expiry_from: r.get(16)?,
-        own: r.get(17)?,
-        lightning: r.get(18)?,
+        lightning: r.get(17)?,
         point: match (
-            r.get::<_, Option<[u8; 33]>>(19)?,
-            r.get::<_, Option<[u8; 32]>>(20)?,
+            r.get::<_, Option<[u8; 33]>>(18)?,
+            r.get::<_, Option<[u8; 32]>>(19)?,
         ) {
             (Some(to), Some(tweak)) => Some(Tweaked {
                 to: Point(to),
@@ -705,8 +690,6 @@ pub struct Provider<T: Transport> {
     withheld: Mutex<HashSet<[u8; 32]>>,
     /// The swaps the operator was told the provider claims late.
     late: Mutex<HashSet<[u8; 32]>>,
-    /// The provider's own hub, if it is one, which issues its locks there.
-    issuer: Option<Arc<Issuer>>,
     /// The most it may come to hold at each hub, if limited
     /// ([`Provider::limit_intake`]).
     intake: Mutex<Option<HashMap<String, u64>>>,
@@ -731,46 +714,6 @@ pub struct Provider<T: Transport> {
     receives: Option<receives::Taker>,
     /// Deposits on Bitcoin taken, if any ([`Provider::take_deposits`]).
     deposits: Option<deposits::Taker>,
-}
-
-/// The swaps into the provider's own hub under way, whose clients' locks
-/// back the hub's: those the provider follows until it claimed them.
-const OWN_UNDER_WAY: &str = "kind = 'own' AND state IN ('accepted', 'locked', 'paid')";
-
-/// Which of `hashes` the provider in the wallet's file at `path`, if there
-/// is one, holds swaps into its own hub under way of: the hub's locks under
-/// them are backed by the clients' locks the provider claims. Read only,
-/// beside the provider running on the file or without it.
-pub fn backing_own(path: &Path, hashes: &[[u8; 32]]) -> Result<HashSet<[u8; 32]>, Error> {
-    let mut found = HashSet::new();
-    let Some(conn) = read_swaps(path)? else {
-        return Ok(found);
-    };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT 1 FROM provider_swaps WHERE hash = ?1 AND {OWN_UNDER_WAY}"
-    ))?;
-    for hash in hashes {
-        if stmt.exists([hash])? {
-            found.insert(*hash);
-        }
-    }
-    Ok(found)
-}
-
-/// How many swaps into its own hub the provider in the wallet's file at
-/// `path`, if there is one, has under way: the hub's locks for them are
-/// backed once the provider claims the clients' locks. Read only, creating
-/// and upgrading nothing.
-pub fn own_under_way(path: &Path) -> Result<usize, Error> {
-    let Some(conn) = read_swaps(path)? else {
-        return Ok(0);
-    };
-    let count: i64 = conn.query_row(
-        &format!("SELECT COUNT(*) FROM provider_swaps WHERE {OWN_UNDER_WAY}"),
-        [],
-        |r| r.get(0),
-    )?;
-    Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
 /// The provider's tables in the wallet's file at `path`, read only: none
@@ -850,44 +793,13 @@ impl<T: Transport> Provider<T> {
     /// A new provider on `wallet`: its tables made in the wallet's file,
     /// which holds them as one with the wallet's own.
     pub fn create(wallet: Wallet<T>, config: Config) -> Result<Self, Error> {
-        Ok(Self::with(Self::created(&wallet)?, wallet, config, None))
+        Ok(Self::with(Self::created(&wallet)?, wallet, config))
     }
 
-    /// The provider of `wallet`, whose file holds its tables. Refused while
-    /// swaps into a hub's own notes are under way: only that hub takes them
-    /// on ([`Provider::open_issuing`]).
+    /// The provider of `wallet`, whose file holds its tables.
     pub fn open(wallet: Wallet<T>, config: Config) -> Result<Self, Error> {
         let store = Store::open(wallet.path())?;
-        let provider = Self::with(store, wallet, config, None);
-        let open = provider.open_own()?;
-        if open > 0 {
-            return Err(Error::Setup(format!(
-                "{open} swaps into a hub's own notes are under way in {}: only that hub takes \
-                 them on",
-                provider.wallet.path().display()
-            )));
-        }
-        Ok(provider)
-    }
-
-    /// A new provider on `wallet` that is the hub of `issuer`.
-    pub fn create_issuing(
-        wallet: Wallet<T>,
-        config: Config,
-        issuer: Issuer,
-    ) -> Result<Self, Error> {
-        Ok(Self::with(
-            Self::created(&wallet)?,
-            wallet,
-            config,
-            Some(issuer),
-        ))
-    }
-
-    /// The provider of `wallet` that is the hub of `issuer`.
-    pub fn open_issuing(wallet: Wallet<T>, config: Config, issuer: Issuer) -> Result<Self, Error> {
-        let store = Store::open(wallet.path())?;
-        Ok(Self::with(store, wallet, config, Some(issuer)))
+        Ok(Self::with(store, wallet, config))
     }
 
     fn created(wallet: &Wallet<T>) -> Result<Store, Error> {
@@ -896,7 +808,7 @@ impl<T: Transport> Provider<T> {
         Store::create(wallet.path(), &nostr)
     }
 
-    fn with(store: Store, wallet: Wallet<T>, config: Config, issuer: Option<Issuer>) -> Self {
+    fn with(store: Store, wallet: Wallet<T>, config: Config) -> Self {
         Self {
             wallet,
             store: Arc::new(store),
@@ -912,7 +824,6 @@ impl<T: Transport> Provider<T> {
             payout_rate: Mutex::default(),
             withheld: Mutex::default(),
             late: Mutex::default(),
-            issuer: issuer.map(Arc::new),
             intake: Mutex::default(),
             forced: Mutex::default(),
             trusted: HashMap::new(),
@@ -924,22 +835,6 @@ impl<T: Transport> Provider<T> {
             receives: None,
             deposits: None,
         }
-    }
-
-    /// Swaps into the provider's own hub under way.
-    fn open_own(&self) -> Result<u64, Error> {
-        self.store.read(|c| {
-            Ok(c.query_row(
-                &format!("SELECT count(*) FROM provider_swaps WHERE {OWN_UNDER_WAY}"),
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as u64)
-        })
-    }
-
-    /// The hub the provider is, if it is one.
-    pub fn issuer(&self) -> Option<&Issuer> {
-        self.issuer.as_deref()
     }
 
     /// Its wallet, which holds its notes at each hub.
@@ -964,33 +859,23 @@ impl<T: Transport> Provider<T> {
     /// nothing where it may not lock. The margin it gives for every hub, to
     /// clients that read no other, is the most of them.
     ///
-    /// The hub of an [`Issuer`] locks at itself alone: as much as it may
-    /// still take of the notes of a hub it swaps from, by
-    /// [`Config::own_lead`].
-    ///
     /// It reads the provider's files, and its hub's ledger: call it off
     /// the async runtime.
     pub fn info(&self) -> Result<swaps::Info, Error> {
-        let mut hubs: Vec<Hub> = match &self.issuer {
-            Some(issuer) => self.issuing(issuer)?,
-            None => {
-                let mut hubs = Vec::new();
-                for s in self.stock()? {
-                    hubs.push(Hub {
-                        address: s.address,
-                        max: if s.lead.is_some() {
-                            s.free.min(self.config.max)
-                        } else {
-                            Msat::ZERO
-                        },
-                        margin: s.lead,
-                        takes: self.room(&s.url)?,
-                        pinned: None,
-                    });
-                }
-                hubs
-            }
-        };
+        let mut hubs = Vec::new();
+        for s in self.stock()? {
+            hubs.push(Hub {
+                address: s.address,
+                max: if s.lead.is_some() {
+                    s.free.min(self.config.max)
+                } else {
+                    Msat::ZERO
+                },
+                margin: s.lead,
+                takes: self.room(&s.url)?,
+                pinned: None,
+            });
+        }
         self.pin(&mut hubs)?;
         let margin = hubs
             .iter()
@@ -1011,11 +896,8 @@ impl<T: Transport> Provider<T> {
             features.push(swaps::FEATURE_LIGHTNING_QUOTE.to_owned());
         }
         features.push(swaps::FEATURE_RELEASE.to_owned());
-        // Not into a hub's own notes, which its issuer locks under hashes.
-        if self.issuer.is_none() {
-            features.push(swaps::FEATURE_POINT_SWAPS.to_owned());
-            features.push(swaps::FEATURE_PARTS.to_owned());
-        }
+        features.push(swaps::FEATURE_POINT_SWAPS.to_owned());
+        features.push(swaps::FEATURE_PARTS.to_owned());
         Ok(swaps::Info {
             address: self.wallet.address(),
             fee: self.config.fee,
@@ -1035,19 +917,12 @@ impl<T: Transport> Provider<T> {
 
     /// Name at each of `hubs` the keysets the provider's wallet keeps of
     /// it, with the hub's proof ([`swaps::Hub::pinned`]), so that a wallet
-    /// tells whether the hub showed it the same: those its own hub says of
-    /// itself, for an issuing provider's wallet that keeps none of it.
+    /// tells whether the hub showed it the same.
     fn pin(&self, hubs: &mut [Hub]) -> Result<(), Error> {
         let kept = self.wallet.hubs()?;
-        let own = match &self.issuer {
-            Some(issuer) => Some(issuer.info().map_err(Error::Hub)?),
-            None => None,
-        };
-        let infos = kept.iter().map(|(_, info)| info).chain(own.as_ref());
-        let infos: Vec<&licash_api::Info> = infos.collect();
         for hub in hubs {
-            let info = infos.iter().find(|i| i.address == hub.address);
-            hub.pinned = info.and_then(|i| licash_api::Pinned::of(i).ok().flatten());
+            let info = kept.iter().find(|(_, i)| i.address == hub.address);
+            hub.pinned = info.and_then(|(_, i)| licash_api::Pinned::of(i).ok().flatten());
         }
         Ok(())
     }
@@ -1094,54 +969,6 @@ impl<T: Transport> Provider<T> {
     pub fn free(&self, url: &str) -> Result<Option<Msat>, Error> {
         let stock = self.stock()?.into_iter().find(|s| s.url == url);
         Ok(stock.map(|s| s.free))
-    }
-
-    /// The hubs of an issuing provider, its own first.
-    fn issuing(&self, issuer: &Issuer) -> Result<Vec<Hub>, Error> {
-        let own = issuer.info().map_err(Error::Hub)?;
-        let (mut room, mut hubs) = (Msat::ZERO, Vec::new());
-        for (url, info) in self.wallet.hubs()? {
-            if info.address == own.address {
-                continue;
-            }
-            let takes = self.room(&url)?;
-            if self.source(issuer, &url)?.is_some() {
-                room = room.max(takes.unwrap_or(Msat::MAX));
-            }
-            hubs.push(Hub {
-                address: info.address,
-                max: Msat::ZERO,
-                margin: None,
-                takes,
-                pinned: None,
-            });
-        }
-        let lead = own.locks.as_ref().and_then(|l| self.config.own_lead(l));
-        let max = match lead {
-            Some(_) => room.min(self.config.max),
-            None => Msat::ZERO,
-        };
-        hubs.insert(
-            0,
-            Hub {
-                address: own.address,
-                max,
-                margin: lead,
-                takes: None,
-                pinned: None,
-            },
-        );
-        Ok(hubs)
-    }
-
-    /// The most of hub `url`'s notes the issuing provider may hold, in
-    /// satoshis, if it takes swaps from there, and every URL its wallet
-    /// knows that hub by:
-    /// a cap may name any of them, as may the swaps recorded from there.
-    fn source(&self, issuer: &Issuer, url: &str) -> Result<Option<(u64, Vec<String>)>, Error> {
-        let urls = self.wallet.hub_urls(url)?;
-        let cap = urls.iter().find_map(|url| issuer.cap_of(url));
-        Ok(cap.map(|cap| (cap, urls)))
     }
 
     /// Limit what the provider may come to hold at each hub, through the
@@ -1250,20 +1077,19 @@ impl<T: Transport> Provider<T> {
     }
 
     /// How much more of the notes of the hub at `url` the provider may
-    /// take: within its issuer's cap of that hub's notes, if it issues, and
-    /// within [`Provider::limit_intake`], beside what it holds and is owed
-    /// there already. None if neither limits it.
+    /// take: within [`Provider::limit_intake`], beside what it holds and is
+    /// owed there already. None if it does not limit it.
     fn room(&self, url: &str) -> Result<Option<Msat>, Error> {
         let urls = self.wallet.hub_urls(url)?;
-        let mut most = (self.issuer.as_ref())
-            .map(|issuer| urls.iter().find_map(|u| issuer.cap_of(u)).unwrap_or(0));
-        let intake = self.intake.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(limits) = intake.as_ref() {
-            let limit = urls.iter().find_map(|u| limits.get(u)).copied();
-            let limit = limit.unwrap_or(0);
-            most = Some(most.map_or(limit, |most| most.min(limit)));
-        }
-        drop(intake);
+        let most = {
+            let intake = self.intake.lock().unwrap_or_else(PoisonError::into_inner);
+            intake.as_ref().map(|limits| {
+                urls.iter()
+                    .find_map(|u| limits.get(u))
+                    .copied()
+                    .unwrap_or(0)
+            })
+        };
         match most {
             Some(most) => {
                 let most = Msat::from_sat(most).unwrap_or(Msat::MAX);
@@ -1279,16 +1105,9 @@ impl<T: Transport> Provider<T> {
     /// cannot grow between the check and the record.
     fn admit(&self, from: &str, paid: Msat) -> Result<(), Problem> {
         match self.room(from).map_err(unavailable)? {
-            Some(room) if paid > room => {
-                let who = if self.issuer.is_some() {
-                    "hub"
-                } else {
-                    "provider"
-                };
-                Err(declined(format!(
-                    "the {who} takes no more of hub {from}'s notes now"
-                )))
-            }
+            Some(room) if paid > room => Err(declined(format!(
+                "the provider takes no more of hub {from}'s notes now"
+            ))),
             _ => Ok(()),
         }
     }
@@ -1323,12 +1142,8 @@ impl<T: Transport> Provider<T> {
 
     /// Alert the operator of each hub the provider can no longer swap to,
     /// holding less there than the least it swaps: once, until it holds
-    /// enough again. The hubs it alerted of now: none of an issuing
-    /// provider, which locks notes its hub issues.
+    /// enough again. The hubs it alerted of now.
     pub fn check_stock(&self) -> Result<Vec<String>, Error> {
-        if self.issuer.is_some() {
-            return Ok(Vec::new());
-        }
         let stock = self.stock()?;
         let mut short = self.short.lock().unwrap_or_else(PoisonError::into_inner);
         let mut alerted = Vec::new();
@@ -1352,12 +1167,8 @@ impl<T: Transport> Provider<T> {
     /// Alert the operator of each hub where the provider's lead passes
     /// what a usual wallet allows a provider there
     /// ([`licash_wallet::SwapLimits::usual`]), which then refuses its swaps
-    /// to that hub: once, until it fits again. The hubs it alerted of now:
-    /// none of an issuing provider, whose lead at its own hub is short.
+    /// to that hub: once, until it fits again. The hubs it alerted of now.
     pub fn check_leads(&self) -> Result<Vec<String>, Error> {
-        if self.issuer.is_some() {
-            return Ok(Vec::new());
-        }
         let usual = licash_wallet::SwapLimits::usual(self.config.min);
         let mut long = self.long.lock().unwrap_or_else(PoisonError::into_inner);
         let mut alerted = Vec::new();
@@ -1466,38 +1277,14 @@ impl<T: Transport> Provider<T> {
                 .find(|(_, info)| info.address == *address)
                 .map(|(url, _)| url.as_str())
         };
-        // The hub of an issuer swaps into itself alone, from the hubs it
-        // takes notes of.
-        let own = match &self.issuer {
-            Some(issuer) => Some((issuer, issuer.blocking(Issuer::info).await?)),
-            None => None,
-        };
-        let (from, to) = match &own {
-            Some((issuer, info)) if request.to == info.address && request.from != info.address => {
-                (at(&request.from), Some(issuer.url()))
-            }
-            Some(_) => (None, None),
-            None => (at(&request.from), at(&request.to)),
-        };
-        let (Some(from), Some(to)) = (from, to) else {
+        let (Some(from), Some(to)) = (at(&request.from), at(&request.to)) else {
             return Err(declined("no swaps between these hubs"));
         };
         if from == to {
             return Err(declined("a swap is between two hubs"));
         }
-        let own_address = own.as_ref().map(|(_, info)| info.address);
-        if at(&request.address).is_some() || own_address == Some(request.address) {
+        if at(&request.address).is_some() {
             return Err(Problem::invalid("a hub's address is not a client's"));
-        }
-        if let Some((issuer, _)) = &own {
-            if self.source(issuer, from).map_err(unavailable)?.is_none() {
-                return Err(declined(format!("no swaps from hub {from}")));
-            }
-        }
-        if !request.parts.is_empty() && own.is_some() {
-            return Err(declined(
-                "no swaps from several hubs into a hub's own notes",
-            ));
         }
         let keys = parts::keys(&request.all_parts()?)?;
         let beside_hubs = parts::beside_hubs(&request.parts, at, &[from, to])?;
@@ -1519,12 +1306,8 @@ impl<T: Transport> Provider<T> {
         if incoming.settled.is_some() || incoming.preimage.is_some() {
             return Err(declined("the lock is settled"));
         }
-        let to_info = match own {
-            Some((_, info)) => info,
-            None => self.wallet.add_hub(to).await.map_err(refused)?,
-        };
+        let to_info = self.wallet.add_hub(to).await.map_err(refused)?;
         let point = match (incoming.point, request.tweak()?) {
-            (None, None) if own_address.is_some() => None,
             (None, None) => {
                 return Err(declined(
                     "a swap of notes is of point locks only: this lock is under a hash",
@@ -1532,9 +1315,6 @@ impl<T: Transport> Provider<T> {
             }
             (Some(_), None) => return Err(declined("a point lock is swapped with its tweak")),
             (None, Some(_)) => return Err(declined("a tweak asks for a swap of a point lock")),
-            (Some(_), Some(_)) if own_address.is_some() => {
-                return Err(declined("no swaps of point locks into a hub's own notes"));
-            }
             (Some(from_point), Some(tweak)) => {
                 // Both as they say now: a lock is made at a hub whose
                 // contracts all read it only.
@@ -1554,11 +1334,7 @@ impl<T: Transport> Provider<T> {
         let Some(locks) = to_info.locks.as_ref() else {
             return Err(declined(format!("hub {to} follows no chain")));
         };
-        let lead = match own_address {
-            Some(_) => config.own_lead(locks),
-            None => self.lead(to, locks).map_err(unavailable)?,
-        };
-        let Some(lead) = lead else {
+        let Some(lead) = self.lead(to, locks).map_err(unavailable)? else {
             return Err(declined(format!(
                 "no swaps to hub {to}: no contract there, or its timing, leaves a safe lead"
             )));
@@ -1587,8 +1363,7 @@ impl<T: Transport> Provider<T> {
             expiry,
             beside,
         };
-        self.record(request, &key, &terms, &to_info, own_address.is_some())
-            .await?;
+        self.record(request, &key, &terms, &to_info).await?;
         tracing::info!(id = %hex::encode(key), %from, %to, amount = %request.amount, %fee, expiry, "swap accepted");
         self.lock(&key).await.map_err(unavailable)?;
         Ok(self
@@ -1602,12 +1377,8 @@ impl<T: Transport> Provider<T> {
     fn again(&self, row: &Row, request: &Request) -> Result<swaps::Swap, Problem> {
         let hubs = self.wallet.hubs().map_err(unavailable)?;
         let address = |url: &str| hubs.iter().find(|(u, _)| u == url).map(|(_, i)| i.address);
-        let to = match &self.issuer {
-            Some(issuer) if row.own => Some(issuer.address()),
-            _ => address(&row.to),
-        };
         let same = address(&row.from) == Some(request.from)
-            && to == Some(request.to)
+            && address(&row.to) == Some(request.to)
             && row.address == request.address.to_bytes()
             && row.amount == request.amount
             && row.point.map(|p| p.tweak) == request.tweak()?
@@ -1638,39 +1409,33 @@ struct Terms<'a> {
 /// Recording and locking.
 impl<T: Transport> Provider<T> {
     /// Record the swap `request` asks for on `terms`, if the provider holds
-    /// enough at hub `to` beside the swaps it has yet to lock there. Into
-    /// its `own` hub, if it may yet take as many of hub `from`'s notes, its
-    /// lock's ephemeral secret with it.
+    /// enough at hub `to` beside the swaps it has yet to lock there.
     async fn record(
         &self,
         request: &Request,
         id: &[u8; 32],
         terms: &Terms<'_>,
         to_info: &licash_api::Info,
-        own: bool,
     ) -> Result<(), Problem> {
         let _taking = self.taking.lock().await;
         self.admit(terms.from, terms.paid)?;
         for part in &terms.beside {
             self.admit(&part.hub, part.paid)?;
         }
-        // A hub issues its own lock: it pays from no stock of its notes.
-        if !(own && self.issuer.is_some()) {
-            let balance = self.wallet.balance().map_err(unavailable)?;
-            let available = balance
-                .iter()
-                .find(|b| b.hub == terms.to)
-                .map_or(Msat::ZERO, |b| b.available);
-            let reserved = self.reserved(terms.to).map_err(unavailable)?;
-            let needed = reserved
-                .saturating_add(request.amount)
-                .saturating_add(to_info.fees.locking().due(LOCK_OUTPUTS));
-            if available < needed {
-                return Err(declined(format!(
-                    "the provider holds too little at hub {} now",
-                    terms.to
-                )));
-            }
+        let balance = self.wallet.balance().map_err(unavailable)?;
+        let available = balance
+            .iter()
+            .find(|b| b.hub == terms.to)
+            .map_or(Msat::ZERO, |b| b.available);
+        let reserved = self.reserved(terms.to).map_err(unavailable)?;
+        let needed = reserved
+            .saturating_add(request.amount)
+            .saturating_add(to_info.fees.locking().due(LOCK_OUTPUTS));
+        if available < needed {
+            return Err(declined(format!(
+                "the provider holds too little at hub {} now",
+                terms.to
+            )));
         }
         let notice = Notice::Accepted {
             id: hex::encode(id),
@@ -1692,7 +1457,7 @@ impl<T: Transport> Provider<T> {
             let inserted = tx.execute(
                 "INSERT INTO provider_swaps (id, hash, from_url, to_url, address, amount, fee, paid,
                     expiry_from_height, expiry_height, state, created_at, updated_at, kind)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'accepted', ?11, ?11, ?12)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'accepted', ?11, ?11, 'notes')
                  ON CONFLICT DO NOTHING",
                 params![
                     id,
@@ -1705,8 +1470,7 @@ impl<T: Transport> Provider<T> {
                     store::sql_msat(terms.paid)?,
                     terms.expiry_from,
                     terms.expiry,
-                    at,
-                    if own { "own" } else { "notes" }
+                    at
                 ],
             )?;
             if inserted == 1 {
@@ -1714,12 +1478,6 @@ impl<T: Transport> Provider<T> {
                     tx.execute(
                         "INSERT INTO provider_points (id, point, tweak) VALUES (?1, ?2, ?3)",
                         params![id, point.to.0, point.tweak.0],
-                    )?;
-                }
-                if own {
-                    tx.execute(
-                        "INSERT INTO provider_issues (id, ephemeral) VALUES (?1, ?2)",
-                        params![id, Issue::new_ephemeral()],
                     )?;
                 }
                 parts::record(tx, id, &terms.beside)?;
@@ -1738,9 +1496,6 @@ impl<T: Transport> Provider<T> {
     /// it up if nothing was locked.
     async fn lock(&self, id: &[u8; 32]) -> Result<(), Error> {
         let row = self.row(id)?.expect("recorded");
-        if row.own {
-            return self.lock_own(id, &row).await;
-        }
         let address = Address::from_bytes(&row.address).map_err(licash_wallet::Error::from)?;
         let mut tries = 0;
         let locked = loop {
@@ -1782,68 +1537,6 @@ impl<T: Transport> Provider<T> {
             }
         }
         Ok(())
-    }
-
-    /// Have the provider's hub lock the notes of the swap `row` it issues:
-    /// give it up if declined. Its outcome unknown, `step` adopts the lock
-    /// the hub made, or gives the swap up.
-    async fn lock_own(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
-        let issue = self.issue_of(id, row)?;
-        let locked = self.issuer_of(row)?;
-        let turn = locked.turn().await;
-        let store = self.store.clone();
-        let key = *id;
-        match locked
-            .blocking(move |issuer| {
-                // This guard belongs to the blocking operation, not its
-                // cancelable caller. Recording is part of the same turn.
-                let _turn = turn;
-                let lock = issuer.lock(&issue)?;
-                store.set_lock(&key, &lock).map_err(unavailable)
-            })
-            .await
-        {
-            Ok(()) => {
-                self.advance(id, Stage::Accepted, Stage::Locked, None, None)?;
-            }
-            Err(problem) if problem.code == Code::Declined => {
-                self.fail(id, row, &format!("not locked: {}", problem.message))?;
-            }
-            Err(problem) => {
-                tracing::warn!(id = %hex::encode(id), %problem, "own lock pending");
-            }
-        }
-        Ok(())
-    }
-
-    /// The issuer of the swap `row`, into its own hub: the provider's, at
-    /// whatever URL it is reached now, as only that hub opens a file
-    /// holding such swaps ([`Provider::open`]).
-    fn issuer_of(&self, row: &Row) -> Result<&Arc<Issuer>, Error> {
-        self.issuer.as_ref().ok_or_else(|| {
-            Error::Setup(format!(
-                "a swap into hub {}'s own notes: only that hub takes it on",
-                row.to
-            ))
-        })
-    }
-
-    /// The own lock of the swap `row`, as recorded.
-    fn issue_of(&self, id: &[u8; 32], row: &Row) -> Result<Issue, Error> {
-        let ephemeral = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT ephemeral FROM provider_issues WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )?)
-        })?;
-        Ok(Issue {
-            address: Address::from_bytes(&row.address).map_err(licash_wallet::Error::from)?,
-            amount: row.amount,
-            hash: row.hash,
-            expiry: row.expiry,
-            ephemeral,
-        })
     }
 
     /// Move the swap `id` from stage `from` to `to`, recording `preimage`
@@ -1921,21 +1614,15 @@ fn emit(tx: &rusqlite::Transaction<'_>, notice: &Notice) -> Result<(), Error> {
 impl<T: Transport> Provider<T> {
     /// Take every swap under way on: follow the provider's locks, and
     /// claim the clients' once they revealed their preimages. Its hubs are
-    /// asked again what they say of themselves, with the hubs an issuing
-    /// provider swaps from, and its wallet's other payments taken on. The
-    /// swaps that could not move now, by id and why.
+    /// asked again what they say of themselves, and its wallet's other
+    /// payments taken on. The swaps that could not move now, by id and why.
     pub async fn step(&self) -> Result<Vec<(String, String)>, Error> {
-        let mut urls: Vec<String> = self
+        let urls: Vec<String> = self
             .wallet
             .hubs()?
             .into_iter()
             .map(|(url, _)| url)
             .collect();
-        for url in self.issuer.iter().flat_map(|issuer| issuer.sources()) {
-            if !urls.iter().any(|u| u == url) {
-                urls.push(url.to_owned());
-            }
-        }
         for url in urls {
             if let Err(e) = self.wallet.add_hub(&url).await {
                 tracing::warn!(%url, "hub unavailable: {e}");
@@ -1962,7 +1649,7 @@ impl<T: Transport> Provider<T> {
         let open: Vec<[u8; 32]> = self.store.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT id FROM provider_swaps WHERE state IN ('accepted', 'locked', 'paid')
-                    AND (kind IN ('notes', 'own') OR state = 'paid')
+                    AND (kind = 'notes' OR state = 'paid')
                  ORDER BY created_at, rowid",
             )?;
             let rows = stmt.query_map([], |r| r.get(0))?;
@@ -1997,9 +1684,6 @@ impl<T: Transport> Provider<T> {
 
     /// Follow the provider's lock of the swap `row` to its settlement.
     async fn follow(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
-        if row.own {
-            return self.follow_own(id, row).await;
-        }
         let lock = match row.lock {
             Some(lock) => lock,
             // Stopped after the wallet recorded the lock, or before.
@@ -2064,68 +1748,6 @@ impl<T: Transport> Provider<T> {
                 return self.fail(id, row, &format!("its hub refused the lock: {reason}"));
             }
             _ => {}
-        }
-        Ok(())
-    }
-
-    /// Follow the own lock of the swap `row`, which its hub issued, to its
-    /// settlement. Stopped before its lock was recorded, the provider
-    /// adopts the lock the hub holds under its hash if the swap made it,
-    /// and never locks again.
-    async fn follow_own(&self, id: &[u8; 32], row: &Row) -> Result<(), Error> {
-        let issuer = self.issuer_of(row)?;
-        let lock = match row.lock {
-            Some(lock) => lock,
-            None => {
-                let issue = self.issue_of(id, row)?;
-                let turn = issuer.turn().await;
-                // A canceled take may still be locking on the blocking
-                // pool. Wait for its turn, then keep it through adoption
-                // or failure so that a late lock cannot land on a failed row.
-                let (found, _turn) = issuer
-                    .blocking(move |issuer| Ok((issuer.find(&issue), turn)))
-                    .await
-                    .map_err(Error::Hub)?;
-                match found {
-                    Ok(Some(lock)) => {
-                        self.store.set_lock(id, &lock)?;
-                        lock
-                    }
-                    Ok(None) => return self.fail(id, row, "stopped before locking"),
-                    Err(problem) if problem.code == Code::Declined => {
-                        let reason = format!("not locked: {}", problem.message);
-                        self.alert(&format!(
-                            "Swap {} was not locked: hub {} holds another lock under its hash.",
-                            hex::encode(id),
-                            row.to
-                        ))?;
-                        return self.fail(id, row, &reason);
-                    }
-                    Err(problem) => return Err(Error::Hub(problem)),
-                }
-            }
-        };
-        let issued = issuer.blocking(move |issuer| issuer.follow(&lock)).await;
-        match issued.map_err(Error::Hub)? {
-            Issued::Locked => {
-                if row.stage == Stage::Accepted {
-                    self.advance(id, Stage::Accepted, Stage::Locked, None, None)?;
-                    tracing::info!(id = %hex::encode(id), lock = %hex::encode(lock), "locked");
-                }
-            }
-            Issued::Paid(preimage) => {
-                self.advance(id, row.stage, Stage::Paid, Some(&preimage), None)?;
-                let row = self.row(id)?.expect("recorded");
-                return self.claim(id, &row).await;
-            }
-            Issued::Refunded => {
-                tracing::info!(id = %hex::encode(id), "refunded: the client never claimed");
-                let notice = Notice::Refunded {
-                    id: hex::encode(id),
-                    amount: row.amount,
-                };
-                self.advance(id, row.stage, Stage::Refunded, None, Some((&notice, "")))?;
-            }
         }
         Ok(())
     }
@@ -2350,7 +1972,7 @@ impl<T: Transport> Provider<T> {
         expiry_from: u32,
     ) -> Result<(), Error> {
         // Not hub `from`'s height alone, which may stop answering, or lag:
-        // the highest of either hub, or of the provider's own.
+        // the highest of either hub.
         let hubs = self.wallet.hubs()?;
         let at = |url: &str| {
             hubs.iter()
@@ -2358,14 +1980,7 @@ impl<T: Transport> Provider<T> {
                 .and_then(|(_, info)| info.locks.as_ref())
                 .map(|l| l.height)
         };
-        let own = match self.issuer.as_ref().filter(|_| row.own) {
-            Some(issuer) => issuer.blocking(|issuer| Ok(issuer.height())).await,
-            None => Ok(None),
-        };
-        let height = [at(from), at(&row.to), own.ok().flatten()]
-            .into_iter()
-            .flatten()
-            .max();
+        let height = [at(from), at(&row.to)].into_iter().flatten().max();
         let late = self.config.margin.saturating_add(self.config.confirm);
         // A hub that follows no chain now says nothing of its height: the
         // operator is told early rather than late.
@@ -2430,20 +2045,17 @@ impl<T: Transport> Provider<T> {
         let Some(row) = self.row(&key)? else {
             return Ok(None);
         };
-        let hub_fee = match (row.chain, row.own, row.lock) {
-            (true, ..) | (false, false, None) => None,
-            (false, true, _) => Some(Msat::ZERO),
-            (false, false, Some(lock)) => {
-                match self.wallet.lock_record(&ProposalId::from_bytes(lock)) {
-                    Ok(lock) => match lock.state {
-                        LockState::Paid(_) => Some(lock.fee),
-                        LockState::Refunded => lock.cost,
-                        _ => None,
-                    },
-                    Err(licash_wallet::Error::UnknownPayment(_)) => None,
-                    Err(e) => return Err(e.into()),
-                }
-            }
+        let hub_fee = match (row.chain, row.lock) {
+            (true, _) | (false, None) => None,
+            (false, Some(lock)) => match self.wallet.lock_record(&ProposalId::from_bytes(lock)) {
+                Ok(lock) => match lock.state {
+                    LockState::Paid(_) => Some(lock.fee),
+                    LockState::Refunded => lock.cost,
+                    _ => None,
+                },
+                Err(licash_wallet::Error::UnknownPayment(_)) => None,
+                Err(e) => return Err(e.into()),
+            },
         };
         Ok(Some(Outcome {
             record: row.record(),

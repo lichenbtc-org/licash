@@ -114,8 +114,6 @@ so it needs no contract of graph 21 for that. The client's wallet claims the
 provider's lock at `to` where a contract of its at that hub (graph 21 or
 later) claims it, with the protection a contract gives; where it has none
 there, or installs no guard, on trust in the hub, as it claims a hash lock.
-A provider whose own hub issues the notes (`Issuer`) still takes hash swaps
-into them, which a wallet no longer makes.
 
 A client whose balance is split between hubs pays one swap of notes from
 several (`POST /v1/swaps`, an optional `parts` list of `{from, lock, tweak?}`
@@ -658,12 +656,10 @@ what contracts protect, so `--trust-hub` covers them.
 
 For each hub, `/v1/swaps/info` gives `takes_msat`, the most of that hub's
 notes it still takes in (its limit there less what it holds and is owed);
-absent means no limit, never zero. A hub's own provider takes none of its
-own notes, and says none.
+absent means no limit, never zero.
 
 For each hub, `/v1/swaps/info` relays the keysets its wallet keeps of that
-hub, with the hub's proof of identity signing them (`pinned`; its own
-hub's, as the hub says them, for a provider issuing there). A wallet
+hub, with the hub's proof of identity signing them (`pinned`). A wallet
 compares them with those it keeps: a provider keeping other keysets of a
 hub than the wallet, signed by the hub, is evidence that the hub shows
 different parties different keysets, which might tell its users apart. The

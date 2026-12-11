@@ -118,9 +118,8 @@ CREATE TABLE provider_meta (
 -- claimed at `from_url`).
 --
 -- `kind` is `notes`, a swap of notes at one hub for notes at another;
--- `own`, into the provider's own hub, which the provider is, whose lock
--- notes it issues itself (`licash_hub::Hub::lock_own`) rather than notes
--- its wallet holds there (it has an `issues` row); `chain`, a payout: its
+-- `own`, written by a build that let a hub be its own provider: no build
+-- reads those swaps or their `provider_issues` rows now; `chain`, a payout: its
 -- `to_url` is `bitcoin:<network>`, `address` the output script of the
 -- provider's coin, `amount` its value (whole satoshis) and `expiry_height` its timeout, a block
 -- height (it has a `payouts` row); or `lightning`, an invoice paid from the
@@ -159,9 +158,8 @@ CREATE TABLE provider_events (
     json TEXT NOT NULL
 ) STRICT;
 
--- The own swaps' locks, by their swaps' ids: their notes pay the client's
--- address as derived from the ephemeral secret, recorded with the swap,
--- before the hub locks.
+-- The own swaps' locks, by their swaps' ids, as written by a build that let
+-- a hub be its own provider: no build reads them now.
 CREATE TABLE provider_issues (
     id BLOB PRIMARY KEY REFERENCES provider_swaps (id),
     ephemeral BLOB NOT NULL

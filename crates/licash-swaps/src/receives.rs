@@ -274,17 +274,12 @@ pub(crate) struct Taker {
 impl<T: Transport> Provider<T> {
     /// Take receipts over Lightning on `terms`, through `node`: the
     /// provider takes none otherwise. Its tables are made in its file if
-    /// missing. Not of the hub of an [`crate::Issuer`].
+    /// missing.
     pub fn take_receives(
         mut self,
         node: Arc<dyn Node>,
         terms: ReceiveTerms,
     ) -> Result<Self, Error> {
-        if self.issuer.is_some() {
-            return Err(Error::Setup(
-                "a hub providing swaps takes receipts through its own gateway".into(),
-            ));
-        }
         if terms.min.is_zero() || terms.min > terms.max || terms.max_open == 0 {
             return Err(Error::Setup(
                 "receipts of more than nothing, at most the largest, and some under way at once"

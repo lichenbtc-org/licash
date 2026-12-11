@@ -9,7 +9,6 @@ license.workspace = true
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 licash = { path = "../licash" }
 licash-api = { path = "../licash-api" }
-licash-hub = { path = "../licash-hub" }
 licash-lightning = { path = "../licash-lightning" }
 licash-onchain = { path = "../licash-onchain" }
 licash-wallet = { path = "../licash-wallet" }
@@ -25,6 +24,7 @@ tracing = "0.1"
 rand_core.workspace = true
 
 [dev-dependencies]
+licash-hub = { path = "../licash-hub" }
 licash-lightning = { path = "../licash-lightning", features = ["fake"] }
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["macros", "rt", "time", "test-util"] }

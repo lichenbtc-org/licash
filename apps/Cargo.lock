@@ -4108,7 +4108,6 @@ dependencies = [
  "hex",
  "licash",
  "licash-api",
- "licash-hub",
  "licash-lightning",
  "licash-onchain",
  "licash-store",
