@@ -189,6 +189,8 @@ pub enum Refusal {
     UnknownOffer,
     #[error("cannot forward: {0}")]
     Forward(&'static str),
+    #[error("cannot refund on a release: {0}")]
+    NotReleasable(&'static str),
     #[error("a payment for the lock is under way")]
     Forwarding,
     /// Minting more would take what the hub minted past `bound`
@@ -226,6 +228,7 @@ impl Refusal {
             | Self::TooLarge
             | Self::Outputs { .. }
             | Self::TxTransaction(_)
+            | Self::NotReleasable(_)
             | Self::Allowance { .. } => Code::Invalid,
         }
     }

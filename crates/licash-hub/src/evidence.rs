@@ -19,6 +19,7 @@ use licash::{
     inquiry,
     note::Message,
     recovery::{evidence_from_bytes, Evidence, WIDE_FROM},
+    release::Release,
     spend::ProposalId,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -58,8 +59,10 @@ impl Hub {
     /// its signed proposal not kept) is left out alone, and said in
     /// [`Found::unread`]. After the spends, each lock another claim gave one
     /// of its notes up by, never served ([`Hub::retire_claimed`]): an
-    /// owner-signed spend as well. Then each other claim on Bitcoin of any
-    /// of its notes. Any of these not read back is left out alone and said.
+    /// owner-signed spend as well. Then each early release of a lock that
+    /// gave up any of its notes ([`Hub::refund_released`]), read by the
+    /// statement as an owner-signed spend. Then each other claim on Bitcoin
+    /// of any of its notes. Any of these not read back is left out alone and said.
     pub fn found(&self, claim: &UnsignedClaim) -> Result<Found, Error> {
         let parts = claim.parts();
         let mut ys: Vec<[u8; 64]> = Vec::new();
@@ -88,6 +91,7 @@ impl Hub {
                 }
             }
             evidence.extend(self.shown(c, &ys, &served, &mut unread)?);
+            evidence.extend(released(c, &ys, &mut unread)?);
             for source in &parts.sources {
                 if let Some(terms) = source.tx_terms() {
                     evidence.extend(self.against_tx(c, &source.id(), terms, &mut unread)?);
@@ -169,6 +173,7 @@ impl Hub {
                         }
                     }
                     evidence.extend(self.shown(c, &[y], &served, &mut Vec::new())?);
+                    evidence.extend(released(c, &[y], &mut Vec::new())?);
                     evidence.extend(crate::claims::claims_of(c, &y)?);
                     Ok(evidence)
                 })
@@ -252,6 +257,42 @@ impl Hub {
         };
         Ok(Some(Evidence::Spend { signed, unlock }))
     }
+}
+
+/// The early releases that gave up any of `ys` ([`Hub::refund_released`]),
+/// each once, as the statement reads them. One that does not read back is
+/// left out alone, and said in `unread`.
+fn released(
+    c: &Connection,
+    ys: &[[u8; 64]],
+    unread: &mut Vec<String>,
+) -> Result<Vec<Evidence>, Error> {
+    let mut stmt = c.prepare_cached(
+        "SELECT r.id, r.bytes FROM released d JOIN releases r ON r.id = d.release
+         WHERE d.y = ?1 ORDER BY r.id",
+    )?;
+    let mut found = std::collections::BTreeMap::new();
+    for y in ys {
+        let rows = stmt.query_map([y], |r| {
+            Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (id, bytes) = row?;
+            found.insert(id, bytes);
+        }
+    }
+    let mut evidence = Vec::new();
+    for (id, bytes) in found {
+        match Release::from_bytes(&bytes) {
+            Ok(release) => evidence.push(release.to_evidence()),
+            Err(e) => {
+                let release = hex::encode(id);
+                tracing::warn!(%release, "an early release not cited against a claim: {e}");
+                unread.push(format!("the release {release} does not read back: {e}"));
+            }
+        }
+    }
+    Ok(evidence)
 }
 
 /// Against the timed source `id`, settled on `settled` (`pay`, `refund`,

@@ -16,6 +16,8 @@ use licash::{
     chain::{activation_secret, Checkpoint},
     claim::Branch,
     crypto::{Point, Signature},
+    recovery::{evidence_from_bytes, evidence_to_bytes, voids_note},
+    release::{covers_pay, Release},
     route::Hop,
     source::Certificate,
     spend::{
@@ -244,7 +246,8 @@ impl Hub {
                     continue;
                 }
                 // The locks it makes pay: a refunded one is owed twice,
-                // unless the hub gave up its pay branch on a failed forward.
+                // unless the hub gave up its pay branch on a failed forward
+                // or the owners of its Pay outputs gave them up.
                 let hit: Vec<([u8; 32], bool)> = tx
                     .prepare(
                         "SELECT l.id, l.settled IS 'refund' FROM locks l
@@ -252,7 +255,8 @@ impl Hub {
                          WHERE l.hash = ?1 AND c.height < ?2 AND ?2 < l.expiry_height
                            AND l.settled IS NOT 'pay'
                            AND NOT EXISTS (SELECT 1 FROM forwards f
-                                           WHERE f.lock = l.id AND f.state = 'failed')",
+                                           WHERE f.lock = l.id AND f.state = 'failed')
+                           AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.lock = l.id)",
                     )?
                     .query_map(params![lock, height], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<Result<_, _>>()?;
@@ -643,7 +647,51 @@ impl Hub {
     /// payment for it is under way ([`Hub::forward`]). An own lock's refund
     /// returns to the hub, which issues nothing.
     pub fn refund(&self, id: &ProposalId) -> Result<Vec<Issued>, Error> {
-        self.refund_as(id, None)
+        self.refund_as(id, Why::Expired)
+    }
+
+    /// The issuances of the refund branch of lock `id` at once, before it
+    /// expires: `releases`, with the owners of each of its Pay outputs
+    /// giving it up ([`licash::release`]), cover them all. Refused for a
+    /// lock of the hub's own notes, one that pays the hub (its forward
+    /// decides it) and one with a payment under way; settled the other
+    /// way, it is [`Refusal::Settled`]. The releases are kept, and cited
+    /// against any claim of the notes they gave up ([`Hub::found`]). Asked
+    /// again once refunded, it answers the refund's issuances and commits
+    /// nothing.
+    pub fn refund_released(
+        &self,
+        id: &ProposalId,
+        releases: &[Release],
+    ) -> Result<Vec<Issued>, Error> {
+        let Row { lock, keyset, .. } = self
+            .store
+            .read(|c| self.row(c, id))?
+            .ok_or(Refusal::UnknownLock)?;
+        if lock.own {
+            return Err(Refusal::NotReleasable("the hub's own lock").into());
+        }
+        if self.pays_hub(&lock.proposal)?.is_some() {
+            return Err(Refusal::NotReleasable("the lock pays the hub").into());
+        }
+        let decoded = self.keyset_of(&keyset)?;
+        covers_pay(decoded, &lock.proposal, releases)?;
+        for release in releases {
+            let evidence = release.to_evidence();
+            let read = evidence_from_bytes(
+                decoded,
+                licash::recovery::WIDE_FROM,
+                &evidence_to_bytes(std::slice::from_ref(&evidence)),
+            )?;
+            let voids = read.len() == 1
+                && release
+                    .identities()
+                    .all(|y| voids_note(decoded, y, &read[0]).unwrap_or(false));
+            if !voids {
+                return Err(Refusal::NotReleasable("a release the statement does not read").into());
+            }
+        }
+        self.refund_as(id, Why::Released(releases))
     }
 
     /// Refund lock `id`, of which the hub gets `amount`, at once: its
@@ -653,7 +701,8 @@ impl Hub {
     /// Safe before expiry only because a forward's lock pays the hub: its
     /// Pay output is the hub's own, which no holder's claim can name, so a
     /// holder can't be owed that Pay on Bitcoin after this refund. A lock
-    /// whose Pay a holder owns is refunded only once expired at depth.
+    /// whose Pay a holder owns is refunded only once expired at depth, or
+    /// once she released it ([`Hub::refund_released`]).
     pub(crate) fn refund_failed(
         &self,
         id: &ProposalId,
@@ -661,14 +710,11 @@ impl Hub {
         amount: Msat,
         new: Option<&forwards::New<'_>>,
     ) -> Result<(), Error> {
-        self.refund_as(id, Some((reason, amount, new))).map(drop)
+        self.refund_as(id, Why::Failed(reason, amount, new))
+            .map(drop)
     }
 
-    fn refund_as(
-        &self,
-        id: &ProposalId,
-        failed: Option<(&str, Msat, Option<&forwards::New<'_>>)>,
-    ) -> Result<Vec<Issued>, Error> {
+    fn refund_as(&self, id: &ProposalId, why: Why<'_>) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
             keyset,
@@ -680,7 +726,7 @@ impl Hub {
         let terms = lock.terms().clone();
         let (keys, _) = self.keys(&keyset)?;
         // As in `settle`; a failed forward still records itself below.
-        if failed.is_none() {
+        if !matches!(why, Why::Failed(..)) {
             match self.store.read(|c| settled_of(c, id))? {
                 Some(Settled::Refund) => {
                     return self.store.read(|c| issued_branch(c, id, Branch::Refund));
@@ -697,7 +743,7 @@ impl Hub {
             issue_all(keys, id, Branch::Refund, outputs)?
         };
         let refunded = self.store.write(|tx| {
-            if let Some((_, _, Some(new))) = failed {
+            if let Why::Failed(_, _, Some(new)) = why {
                 forwards::record(tx, new)?;
             }
             match settled_of(tx, id)? {
@@ -705,10 +751,16 @@ impl Hub {
                 Some(Settled::Pay) => return Err(Refusal::Settled.into()),
                 None => {}
             }
-            match failed {
+            match why {
                 // The hub gives up its claim, which it never paid for.
-                Some((reason, amount, _)) => forwards::fail(tx, id, reason, amount)?,
-                None => expired(tx, id, &terms, anchor)?,
+                Why::Failed(reason, amount, _) => forwards::fail(tx, id, reason, amount)?,
+                Why::Expired => expired(tx, id, &terms, anchor)?,
+                Why::Released(releases) => {
+                    if forwards::pending(tx, id)? {
+                        return Err(Refusal::Forwarding.into());
+                    }
+                    keep_releases(tx, id, releases)?;
+                }
             }
             if !lock.own {
                 issue(tx, id, outputs, &issuances)?;
@@ -1048,6 +1100,42 @@ impl Hub {
             sum.saturating_add(r.derivation.amount())
         })))
     }
+}
+
+/// Why a lock is refunded.
+#[derive(Clone, Copy)]
+enum Why<'a> {
+    /// It expired at depth unactivated.
+    Expired,
+    /// Its forward failed for the reason, of which the hub gets the
+    /// amount, recorded in the same transaction if new.
+    Failed(&'a str, Msat, Option<&'a forwards::New<'a>>),
+    /// The owners of its Pay outputs gave them up.
+    Released(&'a [Release]),
+}
+
+/// Keep `releases` of lock `id`, and the identities each gave up.
+fn keep_releases(tx: &Savepoint<'_>, id: &ProposalId, releases: &[Release]) -> Result<(), Error> {
+    for release in releases {
+        let release_id = release.id();
+        tx.execute(
+            "INSERT INTO releases (id, lock, bytes, created_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO NOTHING",
+            params![
+                release_id.as_bytes(),
+                id.as_bytes(),
+                release.to_bytes(),
+                now()
+            ],
+        )?;
+        for y in release.identities() {
+            tx.execute(
+                "INSERT INTO released (y, release) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                params![y.to_bytes(), release_id.as_bytes()],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The issuances of `outputs`, the `branch` of lock `id`'s, each at the

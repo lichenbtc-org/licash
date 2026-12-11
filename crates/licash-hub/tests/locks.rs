@@ -13,12 +13,14 @@ use bitcoin::{
 };
 use common::*;
 use licash::{
-    address::{self, Address, Ephemeral},
+    address::{self, Address, Ephemeral, OwnerKeys},
     amount::Msat,
     authorization::{Authorization, SignedProposal},
     chain::{activation_script, Checkpoint},
-    claim::Branch,
+    claim::{Branch, Context, Item, Parts, UnsignedClaim},
     note::{Derivation, Keyset, Note},
+    recovery::{voids_note, Evidence},
+    release::Release,
     spend::{
         lock_hash, ChainProfile, FundedOutput, Output, Proposal, ProposalId, SpendWitness,
         TimedLock, TimedTerms,
@@ -1513,4 +1515,318 @@ fn the_hub_cites_the_conflict_it_saw_against_the_default_pay_of_a_claim() {
     chain.mine(&hub, 1);
     hub.decide(&l.id()).unwrap();
     assert!(conflicts(&hub).is_empty());
+}
+
+/// A lock paying Bob 2 and Carol 1, refunding the payer the rest.
+fn shared(files: &Files, terms: TimedTerms) -> Locking {
+    let (bob, carol, payer) = (owner(2).address(), owner(3).address(), owner(1).address());
+    let (pay_fee, _) = due(2);
+    let (_, refund_fee) = due(1);
+    let value = sats(3) + pay_fee;
+    locking(
+        files,
+        &[(bob, sats(2)), (carol, sats(1))],
+        pay_fee,
+        &[(payer, value - refund_fee)],
+        refund_fee,
+        terms,
+    )
+}
+
+/// The release of the Pay outputs of `l` that `who` owns, signed by her.
+fn released_by(keyset: &Keyset, l: &Locking, who: &OwnerKeys) -> Release {
+    let proposal = l.signed.proposal();
+    let received: Vec<_> = who
+        .scan_key()
+        .receive(keyset, proposal)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.branch == Branch::Pay)
+        .collect();
+    Release::sign(keyset, proposal, who.spend_secret(), &received).unwrap()
+}
+
+fn invalid<T>(result: Result<T, Error>) -> bool {
+    matches!(result, Err(Error::Invalid(_)))
+}
+
+fn bytes(issued: &[Issued]) -> Vec<Vec<u8>> {
+    issued.iter().map(Issued::to_bytes).collect()
+}
+
+fn seq(files: &Files) -> i64 {
+    rusqlite::Connection::open(&files.db)
+        .unwrap()
+        .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_lock_released_by_all_its_pay_owners_is_refunded_at_once() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = shared(&files, terms(&hub, chain.height() + 20, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Unexpired);
+    let releases = [
+        released_by(&keyset, &l, &owner(2)),
+        released_by(&keyset, &l, &owner(3)),
+    ];
+    let refunded = hub.refund_released(&l.id(), &releases).unwrap();
+    let notes = opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
+    assert_eq!(notes[0].amount(), l.refund[0].amount());
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+    assert_eq!(refused(hub.settle(&l.id(), &SECRET)), Refusal::Settled);
+    assert_eq!(
+        (rows(&files.db, "releases"), rows(&files.db, "released")),
+        (2, 2)
+    );
+    assert_eq!(
+        Ledger::open(&files.db).unwrap().stats().unwrap().income,
+        due(1).1
+    );
+    assert!(notices(&hub).iter().any(|n| matches!(
+        n,
+        Notice::Settled {
+            branch: Settled::Refund,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_release_missing_an_output_owner_or_of_another_lock_is_refused() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 20;
+    let l = shared(&files, terms(&hub, expiry, 1));
+    let other = shared(&files, terms(&hub, expiry, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    hub.lock(&other.signed, &other.witness).unwrap();
+    let (bob, carol) = (
+        released_by(&keyset, &l, &owner(2)),
+        released_by(&keyset, &l, &owner(3)),
+    );
+    assert!(invalid(
+        hub.refund_released(&l.id(), std::slice::from_ref(&bob))
+    ));
+    assert!(invalid(hub.refund_released(&l.id(), &[])));
+    assert!(invalid(
+        hub.refund_released(&l.id(), &[bob.clone(), bob.clone()])
+    ));
+    // Carol's release of another lock is none of this one's.
+    let elsewhere = released_by(&keyset, &other, &owner(3));
+    assert!(invalid(
+        hub.refund_released(&l.id(), &[bob.clone(), elsewhere])
+    ));
+    // Signed under a spend root that is not hers.
+    let proposal = l.signed.proposal();
+    let received: Vec<_> = owner(3)
+        .scan_key()
+        .receive(&keyset, proposal)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.branch == Branch::Pay)
+        .collect();
+    let forged = Release::sign(&keyset, proposal, owner(4).spend_secret(), &received).unwrap();
+    assert!(invalid(
+        hub.refund_released(&l.id(), &[bob.clone(), forged])
+    ));
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, None);
+    assert_eq!(rows(&files.db, "releases"), 0);
+    let unknown = ProposalId::from_bytes([9; 32]);
+    assert_eq!(
+        refused(hub.refund_released(&unknown, &[bob.clone(), carol.clone()])),
+        Refusal::UnknownLock
+    );
+    hub.refund_released(&l.id(), &[carol, bob]).unwrap();
+}
+
+#[test]
+fn an_own_lock_and_one_paying_the_hub_are_not_refunded_on_a_release() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 20;
+    let elsewhere = standard(&files, terms(&hub, expiry, 1));
+    hub.lock(&elsewhere.signed, &elsewhere.witness).unwrap();
+    let release = released_by(&keyset, &elsewhere, &owner(2));
+    let bob = owner(2).address();
+    let t = terms(&hub, expiry, 1);
+    let (e, _, outputs) = funded(&keyset, &bob, &[sats(5)], t.hash());
+    let own = hub.lock_own(keyset.id(), e.public(), outputs, t).unwrap();
+    let kept = |hub: &Hub, id: &ProposalId| {
+        assert!(matches!(
+            refused(hub.refund_released(id, std::slice::from_ref(&release))),
+            Refusal::NotReleasable(_)
+        ));
+        assert_eq!(hub.locked(id).unwrap().settled, None);
+    };
+    kept(&hub, &own.proposal.id());
+    let to_hub = to_hub(&files, &hub, terms(&hub, expiry + 1, 1));
+    hub.lock(&to_hub.signed, &to_hub.witness).unwrap();
+    kept(&hub, &to_hub.id());
+    assert_eq!(rows(&files.db, "releases"), 0);
+}
+
+#[test]
+fn a_release_and_a_settlement_exclude_each_other_in_either_order() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 20;
+    let released = standard(&files, terms(&hub, expiry, 1));
+    let paid = standard(&files, terms(&hub, expiry, 1));
+    hub.lock(&released.signed, &released.witness).unwrap();
+    hub.lock(&paid.signed, &paid.witness).unwrap();
+    let release = |l: &Locking| [released_by(&keyset, l, &owner(2))];
+
+    hub.refund_released(&released.id(), &release(&released))
+        .unwrap();
+    assert_eq!(
+        refused(hub.settle(&released.id(), &SECRET)),
+        Refusal::Settled
+    );
+    hub.settle(&paid.id(), &SECRET).unwrap();
+    assert_eq!(
+        refused(hub.refund_released(&paid.id(), &release(&paid))),
+        Refusal::Settled
+    );
+    assert_eq!(hub.locked(&paid.id()).unwrap().settled, Some(Settled::Pay));
+    assert_eq!(rows(&files.db, "releases"), 1);
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!(stats.income, due(1).1 + due(2).0);
+}
+
+#[test]
+fn a_release_asked_again_answers_the_same_refund_and_commits_nothing() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = standard(&files, terms(&hub, chain.height() + 20, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    let release = [released_by(&keyset, &l, &owner(2))];
+    let refunded = hub.refund_released(&l.id(), &release).unwrap();
+    let before = seq(&files);
+    assert_eq!(
+        bytes(&hub.refund_released(&l.id(), &release).unwrap()),
+        bytes(&refunded)
+    );
+    assert_eq!(bytes(&hub.refund(&l.id()).unwrap()), bytes(&refunded));
+    assert_eq!(seq(&files), before);
+    drop(hub);
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    let before = seq(&files);
+    assert_eq!(
+        bytes(&hub.refund_released(&l.id(), &release).unwrap()),
+        bytes(&refunded)
+    );
+    assert_eq!(seq(&files), before);
+    assert_eq!(rows(&files.db, "releases"), 1);
+}
+
+#[test]
+fn a_lock_refunded_on_a_release_and_activated_in_time_raises_no_alert() {
+    let (files, hub, mut chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 20;
+    let released = standard(&files, terms(&hub, expiry, 1));
+    let plain = standard(&files, terms(&hub, expiry, 1));
+    hub.lock(&released.signed, &released.witness).unwrap();
+    hub.lock(&plain.signed, &plain.witness).unwrap();
+    hub.refund_released(
+        &released.id(),
+        &[released_by(&keyset, &released, &owner(2))],
+    )
+    .unwrap();
+    chain.activate(&hub, SECRET);
+    let alerted: Vec<_> = notices(&hub)
+        .into_iter()
+        .filter_map(|n| match n {
+            Notice::Activated {
+                proposal, refunded, ..
+            } => Some((proposal, refunded)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(alerted, [(hex::encode(plain.id().as_bytes()), false)]);
+}
+
+/// A claim of the notes `ds` as items, in a contract of no consequence.
+fn claim_of(keyset: &Keyset, ds: &[&Derivation]) -> UnsignedClaim {
+    let items: Vec<_> = ds
+        .iter()
+        .map(|d| Item::Settled {
+            message: d.message().clone(),
+            amount: d.amount(),
+            blinding: d.blinding(),
+        })
+        .collect();
+    let mut authorizations: Vec<_> = items.iter().map(|i| i.message().clone()).collect();
+    authorizations.sort();
+    let context = Context {
+        base: [5; 32],
+        deposit: [8; 36],
+        cap: 1_000,
+    };
+    let parts = Parts {
+        items,
+        sources: vec![],
+        activations: vec![],
+        authorizations,
+    };
+    UnsignedClaim::new(context, keyset, 1, parts, 128).unwrap()
+}
+
+fn signed_releases(found: &[Evidence]) -> Vec<&Evidence> {
+    found
+        .iter()
+        .filter(|e| matches!(e, Evidence::Signed { .. }))
+        .collect()
+}
+
+#[test]
+fn a_claim_of_a_released_note_meets_the_release_even_after_an_activation() {
+    let (files, hub, mut chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = shared(&files, terms(&hub, chain.height() + 20, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    let (bob, carol) = (owner(2), owner(3));
+    let bobs = &l.pay[0];
+    let carols = &l.pay[1];
+    let claim = claim_of(&keyset, &[bobs, carols]);
+    let at = unix();
+    let hold = bobs.hold_key(bob.hold_root()).unwrap();
+    let asked = [(
+        bobs.message().clone(),
+        licash::inquiry::sign(keyset.id(), at, bobs.message(), &hold).unwrap(),
+    )];
+
+    // Nothing is held against either note before the release.
+    assert!(signed_releases(&hub.found(&claim).unwrap().evidence).is_empty());
+    assert!(hub.inquire(keyset.id(), at, &asked).unwrap()[0].is_empty());
+
+    chain.activate(&hub, SECRET);
+    hub.refund_released(
+        &l.id(),
+        &[
+            released_by(&keyset, &l, &bob),
+            released_by(&keyset, &l, &carol),
+        ],
+    )
+    .unwrap();
+
+    let found = hub.found(&claim).unwrap();
+    assert!(found.unread.is_empty());
+    let cited = signed_releases(&found.evidence);
+    assert_eq!(cited.len(), 2);
+    for note in [bobs.message(), carols.message()] {
+        let voided = cited
+            .iter()
+            .filter(|e| voids_note(&keyset, note, e).unwrap())
+            .count();
+        assert_eq!(voided, 1);
+    }
+    let told = hub.inquire(keyset.id(), at, &asked).unwrap();
+    let cited = signed_releases(&told[0]);
+    assert_eq!(cited.len(), 1);
+    assert!(voids_note(&keyset, bobs.message(), cited[0]).unwrap());
+    assert!(!voids_note(&keyset, carols.message(), cited[0]).unwrap());
 }
