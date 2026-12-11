@@ -1813,7 +1813,13 @@ impl Eco {
     /// The expiry of the lock `id` at the hub at `url`.
     fn expiry(&self, url: &str, id: &str) -> u32 {
         let lock = self.net.hub(url).locked(&lock_id(id)).unwrap();
-        lock.proposal.lock().unwrap().terms().expiry()
+        lock.proposal
+            .lock()
+            .unwrap()
+            .terms()
+            .hash()
+            .unwrap()
+            .expiry()
     }
 }
 

@@ -198,7 +198,7 @@ fn locking(
     pay_fee: Msat,
     refund: &[(Address, Msat)],
     refund_fee: Msat,
-    terms: TimedTerms,
+    terms: impl Into<licash::spend::LockTerms>,
 ) -> Locking {
     let keys = issuer(files);
     let keyset = keys.keyset().clone();
@@ -491,6 +491,39 @@ fn a_lock_short_of_its_fee_is_refused_before_its_witness_is_verified() {
     let paying = wide_locking(&files, &hub, &chain, 2, Msat::ZERO);
     let invalid = hub.lock(&paying.signed, &other.witness);
     assert!(matches!(invalid, Err(Error::Invalid(_))), "{invalid:?}");
+}
+
+/// A transaction lock is not a hash lock: the hub refuses it whole and
+/// retires nothing of it, until it serves them.
+#[test]
+fn a_transaction_lock_is_refused_and_retires_nothing() {
+    let (files, hub, chain) = setup(policy());
+    let (bob, payer) = (owner(2).address(), owner(1).address());
+    let (pay_fee, _) = due(1);
+    let (_, refund_fee) = due(1);
+    let terms = licash::spend::TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        hub.checkpoint().unwrap().commitment(),
+        chain.height(),
+        chain.height() + 5,
+        1,
+        [43; 32],
+    )
+    .unwrap();
+    let l = locking(
+        &files,
+        &[(bob, sats(2))],
+        pay_fee,
+        &[(payer, sats(2) + pay_fee - refund_fee)],
+        refund_fee,
+        terms,
+    );
+    assert_eq!(refused(hub.lock(&l.signed, &l.witness)), Refusal::TxLock);
+    assert_eq!(
+        hub.spent(&[l.input.note.message().clone()]).unwrap(),
+        [false]
+    );
+    assert!(hub.locked(&l.id()).is_err());
 }
 
 #[test]

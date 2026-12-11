@@ -515,7 +515,14 @@ fn lock_state(hub: &Hub, id: &str, lies: &[LockLie]) -> Result<Vec<u8>, Problem>
     }
     let mut state = LockState::new(&lock.proposal, &lock.certificate, settled, lock.preimage)
         .with_signatures(&signatures);
-    let named = *lock.proposal.lock().unwrap().terms().checkpoint();
+    let named = *lock
+        .proposal
+        .lock()
+        .unwrap()
+        .terms()
+        .hash()
+        .unwrap()
+        .checkpoint();
     if let Some(checkpoint) = hub.checkpoint_named(&named).map_err(problem)? {
         state = state.with_checkpoint(&checkpoint);
     }

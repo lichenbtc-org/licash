@@ -582,7 +582,10 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     let SourceWitness::Certified { proposal, .. } = &claim.witness else {
         return Err(anyhow!("not a lock paying her"));
     };
-    let terms = proposal.lock().context("a lock of no terms")?.terms();
+    let terms = (proposal.lock().context("a lock of no terms")?)
+        .terms()
+        .hash()
+        .context("a transaction lock is not activated by a preimage")?;
     ensure!(
         anchor.height() >= from,
         "its anchor, block {}, precedes the contract's checkpoint, block {from}",

@@ -12,12 +12,17 @@ use crate::{
     authorization::{verify_owner_signatures, Authorization, SignedProposal},
     crypto::{self, Signature},
     note::{IssuerKeys, Keyset, Message, MESSAGE_BYTES},
-    spend::{Proposal, ProposalId, TimedTerms, TIMED_TERMS_BYTES},
+    spend::{
+        LockTerms, Proposal, ProposalId, TimedTerms, TxTerms, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+    },
     Error,
 };
 
+/// The wire tag of a certificate of a hash lock.
 const TAG: &[u8] = b"LICASH-SRC\x03";
-const FIXED_BYTES: usize = TAG.len() + 32 + 32 + 4 + TIMED_TERMS_BYTES + 64;
+/// The wire tag of a certificate of a transaction lock.
+const TX_TAG: &[u8] = b"LICASH-SRC\x04";
+const HEAD_BYTES: usize = TAG.len() + 32 + 32 + 4;
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -30,7 +35,7 @@ pub struct Metadata {
     keyset: [u8; 32],
     source: ProposalId,
     inputs: Vec<Message>,
-    terms: TimedTerms,
+    terms: LockTerms,
 }
 
 impl std::fmt::Debug for Metadata {
@@ -44,14 +49,14 @@ impl Metadata {
         keyset: [u8; 32],
         source: ProposalId,
         inputs: Vec<Message>,
-        terms: TimedTerms,
+        terms: impl Into<LockTerms>,
     ) -> Result<Self, Error> {
         input_root(&inputs)?;
         Ok(Self {
             keyset,
             source,
             inputs,
-            terms,
+            terms: terms.into(),
         })
     }
 
@@ -80,7 +85,8 @@ impl Metadata {
     pub fn inputs(&self) -> &[Message] {
         &self.inputs
     }
-    pub fn terms(&self) -> &TimedTerms {
+    /// Its lock's terms: a hash lock's or a transaction lock's.
+    pub fn terms(&self) -> &LockTerms {
         &self.terms
     }
 
@@ -102,8 +108,12 @@ impl Metadata {
     }
 
     fn certificate_message(&self) -> Result<[u8; 32], Error> {
+        let domain = match self.terms {
+            LockTerms::Hash(_) => "licash/timed-lock-admission/v1",
+            LockTerms::Tx(_) => "licash/tx-lock-admission/v1",
+        };
         Ok(crypto::tagged_hash(
-            "licash/timed-lock-admission/v1",
+            domain,
             &[
                 &self.keyset,
                 self.source.as_bytes(),
@@ -215,7 +225,11 @@ impl Certificate {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = TAG.to_vec();
+        let mut bytes = match self.metadata.terms {
+            LockTerms::Hash(_) => TAG,
+            LockTerms::Tx(_) => TX_TAG,
+        }
+        .to_vec();
         bytes.extend(self.metadata.unsigned_bytes());
         bytes.extend(self.sig.0);
         bytes
@@ -223,7 +237,18 @@ impl Certificate {
 
     /// Bounded exact framing; no input-only certificate fallback.
     pub fn from_bytes(keyset: &Keyset, bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() < FIXED_BYTES || &bytes[..TAG.len()] != TAG {
+        let tx = match bytes.get(..TAG.len()) {
+            Some(tag) if tag == TAG => false,
+            Some(tag) if tag == TX_TAG => true,
+            _ => return Err(bad("source certificate framing")),
+        };
+        let terms_bytes = if tx {
+            TX_TERMS_BYTES
+        } else {
+            TIMED_TERMS_BYTES
+        };
+        let fixed_bytes = HEAD_BYTES + terms_bytes + 64;
+        if bytes.len() < fixed_bytes {
             return Err(bad("source certificate framing"));
         }
         let at = TAG.len();
@@ -237,7 +262,7 @@ impl Certificate {
         let point_bytes = n
             .checked_mul(MESSAGE_BYTES)
             .ok_or_else(|| bad("source input length overflow"))?;
-        if n == 0 || FIXED_BYTES.checked_add(point_bytes) != Some(bytes.len()) {
+        if n == 0 || fixed_bytes.checked_add(point_bytes) != Some(bytes.len()) {
             return Err(bad("source certificate length"));
         }
         let start = count_at + 4;
@@ -247,13 +272,16 @@ impl Certificate {
             .iter()
             .map(|p| Message::from_bytes(p))
             .collect::<Result<Vec<_>, _>>()?;
+        let terms = &bytes[start + point_bytes..start + point_bytes + terms_bytes];
         let metadata = Metadata::new(
             bytes[at..at + 32].try_into().expect("checked header"),
             ProposalId::from_bytes(bytes[at + 32..count_at].try_into().expect("checked header")),
             inputs,
-            TimedTerms::from_bytes(
-                &bytes[start + point_bytes..start + point_bytes + TIMED_TERMS_BYTES],
-            )?,
+            if tx {
+                LockTerms::Tx(TxTerms::from_bytes(terms)?)
+            } else {
+                LockTerms::Hash(TimedTerms::from_bytes(terms)?)
+            },
         )?;
         Self::from_parts(
             keyset,
@@ -356,7 +384,8 @@ mod tests {
             3,
             [41; 32],
         )
-        .unwrap();
+        .unwrap()
+        .into();
         let a = certify(&keys, original.clone());
         let b = certify(&keys, changed);
         a.verify(keyset).unwrap();
@@ -372,5 +401,49 @@ mod tests {
         );
         let old_sig = crypto::schnorr_sign(keys.issuer_secret(), &old_message).unwrap();
         assert!(Certificate::from_parts(keyset, original, old_sig).is_err());
+    }
+
+    #[test]
+    fn a_signature_of_one_kind_domain_does_not_verify_in_the_other() {
+        use crate::spend::TxTerms;
+        let keys = IssuerKeys::random();
+        let keyset = keys.keyset();
+        let hash = metadata(&keys);
+        let tx = Metadata::new(
+            *keys.keyset().id(),
+            hash.source_id(),
+            hash.inputs().to_vec(),
+            TxTerms::new(
+                ChainProfile::Core30DefaultRegtest,
+                [31; 32],
+                900,
+                1_000,
+                3,
+                [41; 32],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (a, b) = (certify(&keys, hash.clone()), certify(&keys, tx.clone()));
+        a.verify(keyset).unwrap();
+        b.verify(keyset).unwrap();
+        let under = |domain: &str, of: &Metadata| {
+            let message = crypto::tagged_hash(
+                domain,
+                &[
+                    keyset.id(),
+                    of.source_id().as_bytes(),
+                    &input_root(of.inputs()).unwrap(),
+                    &of.terms().root(),
+                ],
+            );
+            crypto::schnorr_sign(keys.issuer_secret(), &message).unwrap()
+        };
+        let wrong = under("licash/timed-lock-admission/v1", &tx);
+        assert!(Certificate::from_parts(keyset, tx.clone(), wrong).is_err());
+        let wrong = under("licash/tx-lock-admission/v1", &hash);
+        assert!(Certificate::from_parts(keyset, hash.clone(), wrong).is_err());
+        let right = under("licash/tx-lock-admission/v1", &tx);
+        Certificate::from_parts(keyset, tx, right).unwrap();
     }
 }

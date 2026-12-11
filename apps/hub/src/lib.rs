@@ -613,11 +613,10 @@ async fn lock_state(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answ
             Settled::Pay => licash_api::Settled::Pay,
             Settled::Refund => licash_api::Settled::Refund,
         });
-        let terms = lock.proposal.lock().map(|l| *l.terms().checkpoint());
-        let checkpoint = terms.map(|c| hub.checkpoint_named(&c)).transpose()?;
+        let checkpoint = hub.checkpoint_named(lock.terms().checkpoint())?;
         let state = LockState::new(&lock.proposal, &lock.certificate, settled, lock.preimage)
             .with_signatures(&signatures);
-        Ok(match checkpoint.flatten() {
+        Ok(match checkpoint {
             Some(checkpoint) => state.with_checkpoint(&checkpoint),
             None => state,
         })

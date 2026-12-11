@@ -5,8 +5,8 @@ use licash::{
     crypto::{self, Point},
     note::{Derivation, HoldRoot, IssuerKeys, MESSAGE_BYTES},
     spend::{
-        body_input, ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms,
-        MAX_INPUTS, MAX_OUTPUTS,
+        body_input, ChainProfile, LockTerms, Output, Proposal, SpendWitness, TimedLock, TimedTerms,
+        TxTerms, MAX_INPUTS, MAX_OUTPUTS, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
     },
     value::{self, Opening},
     Msat,
@@ -117,6 +117,18 @@ impl Fixture {
         )
         .unwrap()
     }
+}
+
+fn tx_terms() -> TxTerms {
+    TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        900,
+        1_000,
+        3,
+        [43; 32],
+    )
+    .unwrap()
 }
 
 fn pay_count_offset() -> usize {
@@ -466,7 +478,32 @@ fn a_branch_has_at_most_max_outputs_and_a_spend_max_inputs() {
         Some(lock),
     )
     .unwrap();
+    assert_eq!(
+        full.commitment_bytes().len() + TX_TERMS_BYTES - TIMED_TERMS_BYTES,
+        licash::spend::MAX_BODY_BYTES
+    );
+    let lock = TimedLock::new(
+        tx_terms(),
+        (0..MAX_OUTPUTS as u64)
+            .map(|i| Output::new(point(300 + i), 0).unwrap())
+            .collect(),
+        Msat::ZERO,
+    )
+    .unwrap();
+    let full = Proposal::new(
+        keyset,
+        inputs(MAX_INPUTS as u32),
+        point(19),
+        outputs(MAX_OUTPUTS),
+        Msat::ZERO,
+        Some(lock),
+    )
+    .unwrap();
     assert_eq!(full.commitment_bytes().len(), licash::spend::MAX_BODY_BYTES);
+    assert_eq!(
+        Proposal::from_commitment_bytes(&full.commitment_bytes()).unwrap(),
+        full
+    );
 }
 
 #[test]
@@ -845,4 +882,187 @@ fn spend_cost() {
         "hub, one core: {:.0} spends/s; {threads} threads: {tps:.0} spends/s",
         1e3 / (verify + seal)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Lock kinds
+// ---------------------------------------------------------------------------
+
+/// A body of a hash lock is what a contract of graph 19 reads: byte 1 and
+/// the 73 bytes of timed terms, then the refund and its fee.
+#[test]
+fn a_body_of_no_lock_or_a_hash_lock_is_the_bytes_it_always_was() {
+    for locked in [false, true] {
+        let f = fixture(locked);
+        let mut expected = TAG.to_vec();
+        expected.extend(f.keys.id());
+        expected.extend(point(19).0);
+        expected.extend(2u32.to_be_bytes());
+        for input in &f.inputs {
+            expected.extend(input.message().to_bytes());
+        }
+        let outputs = |ds: &[Derivation]| {
+            let mut bytes = (ds.len() as u32).to_be_bytes().to_vec();
+            for d in ds {
+                bytes.extend(out(&f.keys, d).to_bytes());
+            }
+            bytes
+        };
+        expected.extend(outputs(&f.pay));
+        expected.extend(100u64.to_be_bytes());
+        if locked {
+            expected.push(1);
+            expected.push(ChainProfile::Core30DefaultRegtest.tag());
+            expected.extend([31; 32]);
+            expected.extend(1_000u32.to_be_bytes());
+            expected.extend(3u32.to_be_bytes());
+            expected.extend([41; 32]);
+            expected.extend(outputs(&f.refund));
+            expected.extend(100u64.to_be_bytes());
+        } else {
+            expected.push(0);
+        }
+        assert_eq!(f.proposal.commitment_bytes(), expected);
+        assert_eq!(
+            f.proposal.id().as_bytes(),
+            &crypto::tagged_hash("licash/source-proposal/v3", &[&expected])
+        );
+    }
+}
+
+#[test]
+fn transaction_terms_have_77_fixed_bytes_a_root_of_their_own_and_refuse_a_bad_horizon() {
+    let terms = tx_terms();
+    let bytes = terms.to_bytes();
+    assert_eq!(bytes.len(), 77);
+    assert_eq!(bytes[0], ChainProfile::Core30DefaultRegtest.tag());
+    assert_eq!(&bytes[1..33], &[31; 32]);
+    assert_eq!(&bytes[33..37], &900u32.to_be_bytes());
+    assert_eq!(&bytes[37..41], &1_000u32.to_be_bytes());
+    assert_eq!(&bytes[41..45], &3u32.to_be_bytes());
+    assert_eq!(&bytes[45..], &[43; 32]);
+    assert_eq!(TxTerms::from_bytes(&bytes).unwrap(), terms);
+    assert_eq!(
+        terms.root(),
+        crypto::tagged_hash("licash/tx-lock-terms/v1", &[&bytes])
+    );
+    assert_eq!(LockTerms::from(terms.clone()).root(), terms.root());
+    assert_eq!(
+        (terms.start(), terms.expiry(), terms.depth(), terms.txid()),
+        (900, 1_000, 3, &[43; 32])
+    );
+    for n in 0..bytes.len() {
+        assert!(TxTerms::from_bytes(&bytes[..n]).is_err(), "prefix {n}");
+    }
+    let mut long = bytes.to_vec();
+    long.push(0);
+    assert!(TxTerms::from_bytes(&long).is_err());
+    let mut unknown = bytes;
+    unknown[0] = 2;
+    assert!(TxTerms::from_bytes(&unknown).is_err());
+
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let make =
+        |start, expiry, depth| TxTerms::new(regtest, [31; 32], start, expiry, depth, [43; 32]);
+    assert!(make(0, 1, 1).is_ok());
+    assert!(make(1_000, 1_000, 3).is_err(), "start at expiry");
+    assert!(make(1_001, 1_000, 3).is_err(), "start past expiry");
+    assert!(make(0, 0, 3).is_err(), "expiry 0");
+    assert!(make(0, 1_000, 0).is_err(), "depth 0");
+    assert!(make(0, u32::MAX, 1).is_err(), "expiry and depth overflow");
+    assert!(TxTerms::from_bytes(&bytes_with(41, 0)).is_err(), "depth 0");
+    assert!(
+        TxTerms::from_bytes(&bytes_with(33, u32::MAX)).is_err(),
+        "start"
+    );
+}
+
+fn bytes_with(at: usize, value: u32) -> Vec<u8> {
+    let mut bytes = tx_terms().to_bytes().to_vec();
+    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn a_transaction_lock_is_byte_two_with_its_77_byte_terms_and_is_not_a_hash_lock() {
+    let f = fixture(true);
+    let keyset = f.keys.keyset();
+    let build = |terms: LockTerms| {
+        let lock = TimedLock::new(
+            terms,
+            f.refund.iter().map(|d| out(&f.keys, d)).collect(),
+            Msat::from_msat(100),
+        )
+        .unwrap();
+        Proposal::new(
+            keyset,
+            f.inputs.iter().map(|d| d.message().clone()).collect(),
+            point(19),
+            f.pay.iter().map(|d| out(&f.keys, d)).collect(),
+            Msat::from_msat(100),
+            Some(lock),
+        )
+        .unwrap()
+    };
+    let hash = build(terms(None).into());
+    let tx = build(tx_terms().into());
+    let bytes = tx.commitment_bytes();
+    assert_eq!(bytes[presence_offset()], 2);
+    assert_eq!(
+        &bytes[presence_offset() + 1..presence_offset() + 1 + TX_TERMS_BYTES],
+        tx_terms().to_bytes().as_slice()
+    );
+    let refund_at = presence_offset() + 1 + TX_TERMS_BYTES;
+    assert_eq!(&bytes[refund_at..refund_at + 4], &2u32.to_be_bytes());
+    assert_eq!(
+        &bytes[bytes.len() - 8..],
+        &100u64.to_be_bytes(),
+        "the refund's fee ends the body"
+    );
+    assert_eq!(
+        bytes.len(),
+        hash.commitment_bytes().len() + TX_TERMS_BYTES - TIMED_TERMS_BYTES
+    );
+    assert_ne!(tx.id(), hash.id());
+
+    let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
+    assert_eq!(decoded, tx);
+    assert_eq!(decoded.commitment_bytes(), bytes);
+    let lock = decoded.lock().unwrap();
+    assert_eq!(lock.terms().tx(), Some(&tx_terms()));
+    assert!(lock.terms().hash().is_none());
+    assert!(lock.terms().hash_only().is_err());
+    assert_eq!(lock.refund().len(), 2);
+    assert_eq!(lock.fee(), Msat::from_msat(100));
+    assert_eq!(decoded.branches().len(), 2);
+
+    let hashed = hash.lock().unwrap().terms();
+    assert!(hashed.tx().is_none());
+    assert_eq!(hashed.hash_only().unwrap(), &terms(None));
+
+    for n in 0..bytes.len() {
+        assert!(
+            Proposal::from_commitment_bytes(&bytes[..n]).is_err(),
+            "prefix {n}"
+        );
+    }
+    let mut unknown = bytes.clone();
+    unknown[presence_offset()] = 3;
+    assert!(Proposal::from_commitment_bytes(&unknown).is_err());
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(Proposal::from_commitment_bytes(&trailing).is_err());
+    // The hash kind's 73 bytes of terms are not read as a transaction lock's.
+    let mut crossed = hash.commitment_bytes();
+    crossed[presence_offset()] = 2;
+    assert!(Proposal::from_commitment_bytes(&crossed).is_err());
+    // A transaction lock's terms under byte 1 are not a hash lock's.
+    let mut crossed = bytes.clone();
+    crossed[presence_offset()] = 1;
+    assert!(Proposal::from_commitment_bytes(&crossed).is_err());
+    // A horizon the terms refuse is refused as a body.
+    let mut bad = bytes;
+    bad[presence_offset() + 1 + 33..presence_offset() + 1 + 37]
+        .copy_from_slice(&1_000u32.to_be_bytes());
+    assert!(Proposal::from_commitment_bytes(&bad).is_err());
 }

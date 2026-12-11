@@ -196,9 +196,8 @@ impl Issuer {
                 matches!(proposal.outputs(), [made]
                     if Output::new(output.commitment(), masked).is_ok_and(|o| o == *made))
             })
-            && proposal.lock().is_some_and(|l| {
-                l.terms().expiry() == issue.expiry && *l.terms().hash() == issue.hash
-            })
+            && (proposal.lock().and_then(|l| l.terms().hash()))
+                .is_some_and(|t| t.expiry() == issue.expiry && *t.hash() == issue.hash)
     }
 
     /// Where the own lock `id` stands: paid once its client claims it, or
@@ -223,8 +222,8 @@ impl Issuer {
             },
             (None, None) => {}
         }
-        let Some(terms) = lock.proposal.lock().map(|l| l.terms().clone()) else {
-            return Err(unavailable("not a lock"));
+        let Some(terms) = (lock.proposal.lock().and_then(|l| l.terms().hash())).cloned() else {
+            return Err(unavailable("not a hash lock"));
         };
         let tip = self
             .hub

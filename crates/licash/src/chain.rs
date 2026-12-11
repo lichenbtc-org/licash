@@ -17,14 +17,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use crate::{
+    codec::{put_blob, put_u32, Reader},
     crypto::tagged_hash,
-    spend::{ChainProfile, TimedTerms},
+    spend::{ChainProfile, TimedTerms, TxTerms},
     Error,
 };
 
 pub type HeaderBytes = [u8; 80];
 const CHECKPOINT_TAG: &[u8] = b"LICASH-CP\x02";
 const ACTIVATION_MAGIC: &[u8] = b"LICASH-ACT\x01";
+const TX_INCLUSION_TAG: &[u8] = b"LICASH-TXI\x01";
+const TX_CONFLICT_TAG: &[u8] = b"LICASH-TXC\x01";
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -742,6 +745,34 @@ impl Inclusion {
             witnesses: None,
         })
     }
+
+    /// `transaction ‖ index ‖ siblings ‖ coinbase ‖ coinbase siblings`, each
+    /// transaction a length-prefixed blob and each path counted.
+    fn encode(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
+        let siblings = |bytes: &mut Vec<u8>, siblings: &[[u8; 32]]| -> Result<(), Error> {
+            put_u32(bytes, siblings.len())?;
+            siblings.iter().for_each(|sibling| bytes.extend(sibling));
+            Ok(())
+        };
+        put_blob(bytes, &self.transaction)?;
+        bytes.extend(self.index.to_be_bytes());
+        siblings(bytes, &self.siblings)?;
+        put_blob(bytes, &self.coinbase)?;
+        siblings(bytes, &self.coinbase_siblings)
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let siblings = |reader: &mut Reader<'_>| -> Result<Vec<[u8; 32]>, Error> {
+            (0..reader.count(32)?).map(|_| reader.array()).collect()
+        };
+        Ok(Self {
+            transaction: reader.blob()?.to_vec(),
+            index: reader.u32()?,
+            siblings: siblings(reader)?,
+            coinbase: reader.blob()?.to_vec(),
+            coinbase_siblings: siblings(reader)?,
+        })
+    }
 }
 
 fn block(bytes: &[u8], max_bytes: usize) -> Result<Block, Error> {
@@ -939,6 +970,202 @@ impl Activation {
             return Err(bad("activation preimage hash"));
         }
         Ok(secret)
+    }
+}
+
+/// A block and transaction a transaction lock's evidence names: the
+/// height, the block's hash and the transaction's id.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct TxReference {
+    pub height: u32,
+    pub block_hash: [u8; 32],
+    pub txid: [u8; 32],
+}
+
+/// The bytes of a [`TxReference`]: `height ‖ block hash ‖ txid`.
+pub const TX_REFERENCE_BYTES: usize = 4 + 32 + 32;
+
+impl TxReference {
+    pub fn to_bytes(&self) -> [u8; TX_REFERENCE_BYTES] {
+        let mut bytes = [0; TX_REFERENCE_BYTES];
+        bytes[..4].copy_from_slice(&self.height.to_be_bytes());
+        bytes[4..36].copy_from_slice(&self.block_hash);
+        bytes[36..].copy_from_slice(&self.txid);
+        bytes
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            height: reader.u32()?,
+            block_hash: reader.array()?,
+            txid: reader.array()?,
+        })
+    }
+}
+
+/// The transaction `reference` names, included on `chain` in the window a
+/// transaction lock's `terms` allow: in a block after `terms.start` (which
+/// is at or after `anchor`, the checkpoint the terms name) and before
+/// `terms.expiry`, buried at `terms.depth`.
+fn included_in_window(
+    chain: &Chain,
+    anchor: &Checkpoint,
+    terms: &TxTerms,
+    reference: &TxReference,
+    inclusion: &Inclusion,
+    max_transaction_bytes: usize,
+) -> Result<IncludedTransaction, Error> {
+    if anchor.profile() != chain.checkpoint().profile()
+        || chain.block_hash(anchor.height()) != Some(sha256d(anchor.header()))
+    {
+        return Err(bad("transaction lock anchor is not on the chain"));
+    }
+    if terms.profile() != anchor.profile()
+        || terms.checkpoint() != &anchor.commitment()
+        || terms.start() < anchor.height()
+        || reference.height <= terms.start()
+        || reference.height >= terms.expiry()
+        || chain.block_hash(reference.height) != Some(reference.block_hash)
+        || chain
+            .confirmations(reference.height)
+            .is_none_or(|k| k < u64::from(terms.depth()))
+    {
+        return Err(bad("transaction lock context, height or depth"));
+    }
+    let included = inclusion.verify(chain, reference.height, max_transaction_bytes)?;
+    if included.transaction().txid() != reference.txid {
+        return Err(bad("transaction lock transaction reference"));
+    }
+    Ok(included)
+}
+
+/// A transaction lock's CoinJoin, included: what owes its Pay early.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct TxInclusion {
+    pub reference: TxReference,
+    pub inclusion: Inclusion,
+}
+
+impl TxInclusion {
+    /// Whether the terms' transaction is on `chain` in the terms' window and
+    /// at their depth. `anchor` must be a block of `chain`.
+    ///
+    /// Positive evidence only: a missing, shallow, late or mismatched
+    /// inclusion is an error, not evidence that the transaction is absent.
+    pub fn verify(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &TxTerms,
+        max_transaction_bytes: usize,
+    ) -> Result<(), Error> {
+        let included = included_in_window(
+            chain,
+            anchor,
+            terms,
+            &self.reference,
+            &self.inclusion,
+            max_transaction_bytes,
+        )?;
+        if included.transaction().txid() != *terms.txid() {
+            return Err(bad("transaction lock inclusion is not its transaction"));
+        }
+        Ok(())
+    }
+
+    /// `tag ‖ reference ‖ inclusion`.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = TX_INCLUSION_TAG.to_vec();
+        bytes.extend(self.reference.to_bytes());
+        self.inclusion.encode(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut reader = Reader::new(bytes, "transaction inclusion", TX_INCLUSION_TAG)?;
+        let record = Self {
+            reference: TxReference::decode(&mut reader)?,
+            inclusion: Inclusion::decode(&mut reader)?,
+        };
+        reader.finish()?;
+        Ok(record)
+    }
+}
+
+/// A transaction lock's CoinJoin, conflicted: another transaction `Y`,
+/// included, spends an input of it. What owes the Refund and never the Pay.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Conflict {
+    /// The CoinJoin `X` without witnesses: the bytes its txid is over.
+    pub unsigned: Vec<u8>,
+    /// `Y`'s block and id.
+    pub reference: TxReference,
+    /// `Y`'s inclusion.
+    pub inclusion: Inclusion,
+}
+
+impl Conflict {
+    /// Whether a transaction other than the terms' is on `chain` in the
+    /// terms' window and at their depth, and spends an input of the terms'
+    /// transaction. `anchor` must be a block of `chain`; `unsigned` must be
+    /// the terms' transaction's non-witness bytes, which its txid is over.
+    ///
+    /// Positive evidence only, as [`TxInclusion::verify`].
+    pub fn verify(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &TxTerms,
+        max_transaction_bytes: usize,
+    ) -> Result<(), Error> {
+        let theirs = Transaction::parse(&self.unsigned, max_transaction_bytes)?;
+        if theirs.txid() != *terms.txid() || theirs.is_coinbase() {
+            return Err(bad("transaction lock conflict is of another transaction"));
+        }
+        let included = included_in_window(
+            chain,
+            anchor,
+            terms,
+            &self.reference,
+            &self.inclusion,
+            max_transaction_bytes,
+        )?;
+        let spender = included.transaction();
+        if spender.txid() == *terms.txid() {
+            return Err(bad("transaction lock conflict is the transaction"));
+        }
+        let spends = spender.inputs().iter().any(|input| {
+            theirs
+                .inputs()
+                .iter()
+                .any(|spent| spent.previous == input.previous)
+        });
+        if !spends {
+            return Err(bad("transaction lock conflict spends none of its inputs"));
+        }
+        Ok(())
+    }
+
+    /// `tag ‖ unsigned (blob) ‖ reference ‖ inclusion`.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = TX_CONFLICT_TAG.to_vec();
+        put_blob(&mut bytes, &self.unsigned)?;
+        bytes.extend(self.reference.to_bytes());
+        self.inclusion.encode(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut reader = Reader::new(bytes, "transaction conflict", TX_CONFLICT_TAG)?;
+        let record = Self {
+            unsigned: reader.blob()?.to_vec(),
+            reference: TxReference::decode(&mut reader)?,
+            inclusion: Inclusion::decode(&mut reader)?,
+        };
+        reader.finish()?;
+        Ok(record)
     }
 }
 

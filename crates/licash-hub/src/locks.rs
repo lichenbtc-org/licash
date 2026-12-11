@@ -97,8 +97,11 @@ pub struct Lock {
 }
 
 impl Lock {
-    fn terms(&self) -> &TimedTerms {
-        self.proposal.lock().expect("a lock").terms()
+    /// Its hash terms: the hub holds no other kind of lock.
+    pub fn terms(&self) -> &TimedTerms {
+        (self.proposal.lock())
+            .and_then(|lock| lock.terms().hash())
+            .expect("a hash lock")
     }
 }
 
@@ -360,6 +363,7 @@ impl Hub {
         let proposal = signed.proposal();
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
         let timed = proposal.lock().ok_or(Refusal::NotALock)?;
+        let terms = timed.terms().hash().ok_or(Refusal::TxLock)?;
         if !matches!(signed.authorization(), Authorization::Plain) {
             return Err(Refusal::NotALock.into());
         }
@@ -392,7 +396,7 @@ impl Hub {
             if let Some(row) = self.row(tx, &id)? {
                 return Ok((row.lock.certificate, false));
             }
-            let decide_by = self.admit(tx, timed.terms())?;
+            let decide_by = self.admit(tx, terms)?;
             self.record(tx, signed, &certificate, amount, decide_by, false)?;
             if let Some(by) = retire(tx, &id, &citable)? {
                 spent_by = Some(by);
@@ -404,7 +408,7 @@ impl Hub {
                     proposal: hex::encode(id.as_bytes()),
                     amount,
                     fee: proposal.fee(),
-                    expiry: timed.terms().expiry(),
+                    expiry: terms.expiry(),
                     own: false,
                 },
             )?;
@@ -416,7 +420,7 @@ impl Hub {
         }
         let (certificate, new) = locked?;
         if new {
-            let expiry = timed.terms().expiry();
+            let expiry = terms.expiry();
             tracing::info!(proposal = %hex::encode(id.as_bytes()), expiry, "locked");
         }
         Ok(certificate)
@@ -525,7 +529,6 @@ impl Hub {
         let citable = Citable::check(keyset, &signed, None)?;
         let certificate = Certificate::attest(keys, &signed)?;
         let id = signed.proposal().id();
-        let terms = signed.proposal().lock().expect("a lock").terms();
         let lock = self.store.write(|tx| {
             if let Some(lock) = self.own_lock(tx, terms.hash())? {
                 return if same(&lock) {
@@ -534,7 +537,7 @@ impl Hub {
                     Err(Refusal::Exists.into())
                 };
             }
-            let decide_by = self.admit(tx, terms)?;
+            let decide_by = self.admit(tx, &terms)?;
             within(tx, &id, amount)?;
             self.record(tx, &signed, &certificate, Some(amount), decide_by, true)?;
             if retire(tx, &id, &citable)?.is_some() {
@@ -842,7 +845,7 @@ impl Hub {
     ) -> Result<(), Error> {
         let proposal = signed.proposal();
         let timed = proposal.lock().expect("a lock");
-        let terms = timed.terms();
+        let terms = timed.terms().hash().ok_or(Refusal::TxLock)?;
         let id = proposal.id();
         tx.execute(
             "INSERT INTO proposals (id, keyset, created_at) VALUES (?1, ?2, ?3)",

@@ -129,6 +129,8 @@ pub enum Refusal {
     Timed,
     #[error("not a plainly authorized timed lock")]
     NotALock,
+    #[error("a transaction lock is not served: only a hash lock is")]
+    TxLock,
     #[error("checkpoint: {0}")]
     Checkpoint(&'static str),
     #[error("lock timing: {0}")]
@@ -195,7 +197,7 @@ impl Refusal {
             Self::Reissued => Code::Reissued,
             Self::Fee { .. } => Code::Fee,
             Self::UnknownOffer => Code::UnknownOffer,
-            Self::NotALock => Code::NotALock,
+            Self::NotALock | Self::TxLock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
             Self::Unsynced | Self::NoChain | Self::Forwarding => Code::Unavailable,

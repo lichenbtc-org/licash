@@ -12,7 +12,7 @@ use crate::{
     hold,
     note::{Keyset, Message},
     source::{self, Certificate},
-    spend::{ProposalId, TimedTerms},
+    spend::{ProposalId, TimedTerms, TxTerms},
     value::{Opening, RANGE_BITS},
     Error, Msat,
 };
@@ -92,11 +92,21 @@ impl Source {
             Self::Admitted(cert) => cert.metadata().inputs(),
         }
     }
+    /// The terms of a hash lock: none of a plain source, nor of a
+    /// transaction lock ([`Self::tx_terms`]), which a claim does not take
+    /// yet ([`UnsignedClaim::new`]).
     pub fn terms(&self) -> Option<&TimedTerms> {
         match self {
             Self::Plain { .. } => None,
             Self::OwnInputs { terms, .. } => Some(terms),
-            Self::Admitted(cert) => Some(cert.metadata().terms()),
+            Self::Admitted(cert) => cert.metadata().terms().hash(),
+        }
+    }
+    /// The terms of a transaction lock: only a certified source is one.
+    pub fn tx_terms(&self) -> Option<&TxTerms> {
+        match self {
+            Self::Admitted(cert) => cert.metadata().terms().tx(),
+            Self::Plain { .. } | Self::OwnInputs { .. } => None,
         }
     }
     fn reference_bytes(&self) -> Result<Vec<u8>, Error> {
@@ -289,6 +299,9 @@ impl UnsignedClaim {
         let mut sources: BTreeMap<ProposalId, Source> = BTreeMap::new();
         for source in parts.sources {
             source.reference_bytes()?;
+            if source.tx_terms().is_some() {
+                return Err(bad("a transaction lock is not claimed yet"));
+            }
             if let Source::Admitted(cert) = &source {
                 cert.verify(keyset)?;
             }

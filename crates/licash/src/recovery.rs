@@ -727,7 +727,10 @@ impl SourceWitness {
 
     /// Authenticate against the claim's public source metadata.
     fn authenticate(&self, keyset: &Keyset, source: &Source) -> Result<(), Error> {
-        let lock_terms = self.proposal().lock().map(|lock| lock.terms());
+        let lock_terms = match self.proposal().lock() {
+            None => None,
+            Some(lock) => Some(lock.terms().hash_only()?),
+        };
         match (source, self) {
             (
                 Source::Admitted(cert),

@@ -11,7 +11,9 @@ use licash::{
     hold::{self, Envelope},
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Message},
     source::{self, Certificate},
-    spend::{ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms},
+    spend::{
+        ChainProfile, LockTerms, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
+    },
 };
 use sha2::{Digest, Sha256};
 
@@ -89,6 +91,15 @@ fn source_fixture_for_output(
     output: u32,
     ephemeral: u64,
 ) -> (SignedProposal, Certificate) {
+    source_with(keys, keyset, output, ephemeral, terms().into())
+}
+fn source_with(
+    keys: &IssuerKeys,
+    keyset: &Keyset,
+    output: u32,
+    ephemeral: u64,
+    lock: LockTerms,
+) -> (SignedProposal, Certificate) {
     let d = derive(0);
     let proposal = Proposal::new(
         keyset,
@@ -98,7 +109,7 @@ fn source_fixture_for_output(
         Msat::ZERO,
         Some(
             TimedLock::new(
-                terms(),
+                lock,
                 vec![Output::from_derivation(keyset, &derive(11)).unwrap()],
                 Msat::ZERO,
             )
@@ -372,6 +383,38 @@ fn activation_references_are_unsigned_metadata_not_verified_immunity() {
     ]);
     own.activations.push(record);
     assert!(UnsignedClaim::new(context(), &keyset, 4, own, 2).is_err());
+}
+
+/// A transaction lock's certificate is a source of its kind, which a claim
+/// does not take yet: neither branch, and never as a plain source.
+#[test]
+fn a_certified_transaction_lock_is_not_claimed_as_any_other_source() {
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let tx = TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [47; 32],
+        900,
+        1_000,
+        3,
+        [43; 32],
+    )
+    .unwrap();
+    let (_, hash_cert) = source_fixture(&issuer, &keyset);
+    let (_, cert) = source_with(&issuer, &keyset, 10, 19, tx.clone().into());
+    let hashed = Source::Admitted(hash_cert);
+    assert!(hashed.tx_terms().is_none() && hashed.terms().is_some());
+    let source = Source::Admitted(cert.clone());
+    assert_eq!(source.tx_terms(), Some(&tx));
+    assert!(source.terms().is_none());
+    let id = cert.metadata().source_id();
+
+    let mut parts = admitted(cert.clone());
+    assert!(UnsignedClaim::new(context(), &keyset, 4, parts.clone(), 1).is_err());
+    let output = derive(11);
+    parts.items = vec![pending(id, Branch::Refund, 0, &output, None)];
+    parts.authorizations = vec![output.message().clone()];
+    assert!(UnsignedClaim::new(context(), &keyset, 4, parts, 1).is_err());
 }
 
 #[test]

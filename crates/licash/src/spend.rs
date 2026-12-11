@@ -48,6 +48,10 @@ pub const MAX_OUTPUTS: usize = value::MAX_OUTPUTS;
 /// [`crate::recovery::WIDE_FROM`] reads.
 pub const LEGACY_MAX_OUTPUTS: usize = value::LEGACY_MAX_OUTPUTS;
 pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
+/// A transaction lock's terms' bytes: [`TxTerms::to_bytes`].
+pub const TX_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 4 + 32;
+
+const _: () = assert!(TX_TERMS_BYTES >= TIMED_TERMS_BYTES);
 
 /// A proposal's commitment bytes before its inputs' count: its tag, keyset
 /// and ephemeral key.
@@ -55,23 +59,25 @@ const BODY_HEAD_BYTES: usize = TAG.len() + 32 + 33;
 
 /// The most bytes a proposal of at most `outputs` outputs a branch commits
 /// to ([`Proposal::commitment_bytes`]): a lock of [`MAX_INPUTS`] notes with
-/// a fee on each branch.
-const fn body_bytes(outputs: usize) -> usize {
+/// a fee on each branch and `terms` bytes of lock terms.
+const fn body_bytes(outputs: usize, terms: usize) -> usize {
     BODY_HEAD_BYTES
         + 4
         + MAX_INPUTS * MESSAGE_BYTES
         + 2 * (4 + outputs * OUTPUT_BYTES + 8)
         + 1
-        + TIMED_TERMS_BYTES
+        + terms
 }
 
-/// The most bytes a proposal commits to: [`MAX_OUTPUTS`] outputs a branch.
-pub const MAX_BODY_BYTES: usize = body_bytes(MAX_OUTPUTS);
+/// The most bytes a proposal commits to: [`MAX_OUTPUTS`] outputs a branch
+/// and the larger lock terms ([`TX_TERMS_BYTES`]).
+pub const MAX_BODY_BYTES: usize = body_bytes(MAX_OUTPUTS, TX_TERMS_BYTES);
 
 /// The most bytes a proposal of [`LEGACY_MAX_OUTPUTS`] outputs a branch
 /// commits to: what a contract of a graph before
-/// [`crate::recovery::WIDE_FROM`] reads of one.
-pub const LEGACY_MAX_BODY_BYTES: usize = body_bytes(LEGACY_MAX_OUTPUTS);
+/// [`crate::recovery::WIDE_FROM`] reads of one, which has no transaction
+/// lock ([`TIMED_TERMS_BYTES`] of terms).
+pub const LEGACY_MAX_BODY_BYTES: usize = body_bytes(LEGACY_MAX_OUTPUTS, TIMED_TERMS_BYTES);
 
 fn bad(reason: &str) -> Error {
     Error::Protocol(reason.into())
@@ -290,6 +296,177 @@ impl TimedTerms {
     }
 }
 
+/// The terms of a transaction lock: its Pay is owed once the Bitcoin
+/// transaction `txid` is included strictly between `start` and `expiry`
+/// and buried `depth` deep, or when neither it nor a conflict of it is by
+/// `expiry + depth`. A conflict (another transaction spending one of its
+/// inputs), likewise included and buried, owes the Refund. The anchor
+/// (`checkpoint`) is at or below `start`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TxTerms {
+    profile: ChainProfile,
+    checkpoint: [u8; 32],
+    start: u32,
+    expiry: u32,
+    depth: u32,
+    txid: [u8; 32],
+}
+
+impl std::fmt::Debug for TxTerms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TxTerms(..)")
+    }
+}
+
+impl TxTerms {
+    pub fn new(
+        profile: ChainProfile,
+        checkpoint: [u8; 32],
+        start: u32,
+        expiry: u32,
+        depth: u32,
+        txid: [u8; 32],
+    ) -> Result<Self, Error> {
+        if start >= expiry || expiry == 0 || depth == 0 || expiry.checked_add(depth).is_none() {
+            return Err(bad("invalid transaction lock horizon"));
+        }
+        Ok(Self {
+            profile,
+            checkpoint,
+            start,
+            expiry,
+            depth,
+            txid,
+        })
+    }
+
+    pub fn profile(&self) -> ChainProfile {
+        self.profile
+    }
+    pub fn checkpoint(&self) -> &[u8; 32] {
+        &self.checkpoint
+    }
+    /// The height an inclusion must be above.
+    pub fn start(&self) -> u32 {
+        self.start
+    }
+    /// The height an inclusion must be below.
+    pub fn expiry(&self) -> u32 {
+        self.expiry
+    }
+    pub fn depth(&self) -> u32 {
+        self.depth
+    }
+    /// The transaction id of the CoinJoin.
+    pub fn txid(&self) -> &[u8; 32] {
+        &self.txid
+    }
+
+    /// `profile ‖ checkpoint ‖ start ‖ expiry ‖ depth ‖ txid`, big-endian.
+    pub fn to_bytes(&self) -> [u8; TX_TERMS_BYTES] {
+        let mut bytes = [0; TX_TERMS_BYTES];
+        bytes[0] = self.profile.tag();
+        bytes[1..33].copy_from_slice(&self.checkpoint);
+        bytes[33..37].copy_from_slice(&self.start.to_be_bytes());
+        bytes[37..41].copy_from_slice(&self.expiry.to_be_bytes());
+        bytes[41..45].copy_from_slice(&self.depth.to_be_bytes());
+        bytes[45..].copy_from_slice(&self.txid);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != TX_TERMS_BYTES {
+            return Err(bad("transaction lock terms length"));
+        }
+        Self::decode(&mut Reader(bytes))
+    }
+
+    /// The fixed public metadata root, under a tag of its own.
+    pub fn root(&self) -> [u8; 32] {
+        tagged_hash("licash/tx-lock-terms/v1", &[&self.to_bytes()])
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let profile = ChainProfile::from_tag(reader.array::<1>()?[0])
+            .ok_or_else(|| bad("unknown activation chain profile"))?;
+        Self::new(
+            profile,
+            reader.array()?,
+            reader.u32()?,
+            reader.u32()?,
+            reader.u32()?,
+            reader.array()?,
+        )
+    }
+}
+
+/// What a lock's Pay waits for: a preimage ([`TimedTerms`]) or a Bitcoin
+/// transaction ([`TxTerms`]).
+#[derive(Clone, PartialEq, Eq)]
+pub enum LockTerms {
+    Hash(TimedTerms),
+    Tx(TxTerms),
+}
+
+impl std::fmt::Debug for LockTerms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LockTerms(..)")
+    }
+}
+
+impl From<TimedTerms> for LockTerms {
+    fn from(terms: TimedTerms) -> Self {
+        Self::Hash(terms)
+    }
+}
+
+impl From<TxTerms> for LockTerms {
+    fn from(terms: TxTerms) -> Self {
+        Self::Tx(terms)
+    }
+}
+
+impl LockTerms {
+    /// The terms of a hash lock, or none of a transaction lock.
+    pub fn hash(&self) -> Option<&TimedTerms> {
+        match self {
+            Self::Hash(terms) => Some(terms),
+            Self::Tx(_) => None,
+        }
+    }
+
+    /// The terms of a transaction lock, or none of a hash lock.
+    pub fn tx(&self) -> Option<&TxTerms> {
+        match self {
+            Self::Hash(_) => None,
+            Self::Tx(terms) => Some(terms),
+        }
+    }
+
+    /// The terms of a hash lock, or the refusal of a transaction lock by
+    /// whatever reads only the hash kind.
+    pub fn hash_only(&self) -> Result<&TimedTerms, Error> {
+        self.hash()
+            .ok_or_else(|| bad("a transaction lock is not a hash lock"))
+    }
+
+    /// The root its certificate signs ([`crate::source::Certificate`]).
+    pub fn root(&self) -> [u8; 32] {
+        match self {
+            Self::Hash(terms) => terms.root(),
+            Self::Tx(terms) => terms.root(),
+        }
+    }
+
+    /// Its terms' bytes: [`TIMED_TERMS_BYTES`] or [`TX_TERMS_BYTES`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Hash(terms) => terms.to_bytes().to_vec(),
+            Self::Tx(terms) => terms.to_bytes().to_vec(),
+        }
+    }
+}
+
 /// Output intent only: the output's commitment `C = v·Xv + m·Xm + s·G`,
 /// which hides its amount from the hub, and the amount masked under the
 /// payer's secret shared with the payee ([`crate::note::mask_amount`]), so
@@ -367,7 +544,7 @@ impl Output {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct TimedLock {
-    terms: TimedTerms,
+    terms: LockTerms,
     refund: Vec<Output>,
     fee: Msat,
 }
@@ -380,12 +557,16 @@ impl std::fmt::Debug for TimedLock {
 
 impl TimedLock {
     /// A lock whose refund branch pays the public `fee`.
-    pub fn new(terms: TimedTerms, refund: Vec<Output>, fee: Msat) -> Result<Self, Error> {
+    pub fn new(terms: impl Into<LockTerms>, refund: Vec<Output>, fee: Msat) -> Result<Self, Error> {
         bounded(&refund, MAX_OUTPUTS)?;
         check_fee(fee)?;
-        Ok(Self { terms, refund, fee })
+        Ok(Self {
+            terms: terms.into(),
+            refund,
+            fee,
+        })
     }
-    pub fn terms(&self) -> &TimedTerms {
+    pub fn terms(&self) -> &LockTerms {
         &self.terms
     }
     pub fn refund(&self) -> &[Output] {
@@ -532,7 +713,10 @@ impl Proposal {
         match &self.lock {
             None => bytes.push(0),
             Some(lock) => {
-                bytes.push(1); // explicit presence under the new proposal tag
+                bytes.push(match lock.terms {
+                    LockTerms::Hash(_) => 1,
+                    LockTerms::Tx(_) => 2,
+                });
                 bytes.extend(lock.terms.to_bytes());
                 encode_outputs(&lock.refund, &mut bytes);
                 bytes.extend(lock.fee.msat().to_be_bytes());
@@ -564,11 +748,18 @@ impl Proposal {
         let fee = Msat::from_msat(reader.u64()?);
         let lock = match reader.array::<1>()?[0] {
             0 => None,
-            1 => {
-                if reader.0.len() < TIMED_TERMS_BYTES {
-                    return Err(bad("truncated timed terms"));
-                }
-                let terms = TimedTerms::decode(&mut reader)?;
+            kind @ (1 | 2) => {
+                let terms = if kind == 1 {
+                    if reader.0.len() < TIMED_TERMS_BYTES {
+                        return Err(bad("truncated timed terms"));
+                    }
+                    LockTerms::Hash(TimedTerms::decode(&mut reader)?)
+                } else {
+                    if reader.0.len() < TX_TERMS_BYTES {
+                        return Err(bad("truncated transaction lock terms"));
+                    }
+                    LockTerms::Tx(TxTerms::decode(&mut reader)?)
+                };
                 let refund = decode_outputs(&mut reader)?;
                 Some(TimedLock::new(
                     terms,

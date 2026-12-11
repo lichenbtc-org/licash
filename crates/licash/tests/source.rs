@@ -7,7 +7,10 @@ use licash::{
     crypto::{self, Signature},
     note::{Derivation, HoldRoot, IssuerKeys, Message, MESSAGE_BYTES},
     source::{self, Certificate, Metadata},
-    spend::{ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms, TIMED_TERMS_BYTES},
+    spend::{
+        ChainProfile, LockTerms, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
+        TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+    },
     Msat,
 };
 
@@ -58,6 +61,18 @@ fn fixture() -> (IssuerKeys, SignedProposal) {
     (keys, signed)
 }
 
+fn tx_terms() -> TxTerms {
+    TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [31; 32],
+        900,
+        1_000,
+        3,
+        [43; 32],
+    )
+    .unwrap()
+}
+
 fn build(
     keys: &IssuerKeys,
     inputs: Vec<u32>,
@@ -66,9 +81,21 @@ fn build(
     pay: Vec<u32>,
     refund: Vec<u32>,
 ) -> SignedProposal {
-    let lock = locked.then(|| {
+    let lock = locked.then(|| terms().into());
+    build_with(keys, inputs, eph, lock, pay, refund)
+}
+
+fn build_with(
+    keys: &IssuerKeys,
+    inputs: Vec<u32>,
+    eph: licash::crypto::Point,
+    lock: Option<LockTerms>,
+    pay: Vec<u32>,
+    refund: Vec<u32>,
+) -> SignedProposal {
+    let lock = lock.map(|terms| {
         TimedLock::new(
-            terms(),
+            terms,
             refund.iter().map(|i| out(keys, *i)).collect(),
             Msat::ZERO,
         )
@@ -316,7 +343,10 @@ fn public_timed_term_codec_preserves_existing_proposal_commitment_bytes() {
     old_encoding.extend(3u32.to_be_bytes());
     old_encoding.extend([41; 32]);
     assert_eq!(terms.to_bytes().as_slice(), old_encoding);
-    assert_eq!(TimedTerms::from_bytes(&old_encoding).unwrap(), *terms);
+    assert_eq!(
+        TimedTerms::from_bytes(&old_encoding).unwrap(),
+        *terms.hash().unwrap()
+    );
     for n in 0..old_encoding.len() {
         assert!(TimedTerms::from_bytes(&old_encoding[..n]).is_err());
     }
@@ -446,4 +476,123 @@ fn receipt_authentication_cannot_turn_an_untimed_source_into_timed_admission() {
             .unwrap_err(),
         licash::Error::Protocol("timed certificate needs a timed source".into())
     );
+}
+
+fn tx_signed(keys: &IssuerKeys) -> SignedProposal {
+    build_with(
+        keys,
+        vec![1, 0],
+        point(19),
+        Some(tx_terms().into()),
+        vec![10, 11],
+        vec![12, 13],
+    )
+}
+
+#[test]
+fn a_transaction_lock_certificate_roundtrips_under_its_own_tag_and_domain() {
+    let keys = IssuerKeys::random();
+    let signed = tx_signed(&keys);
+    let keyset = keys.keyset();
+    let cert = Certificate::attest(&keys, &signed).unwrap();
+    cert.verify(keyset).unwrap();
+    cert.verify_source(keyset, &signed).unwrap();
+    cert.authenticate_source(keyset, signed.proposal(), signed.signatures())
+        .unwrap();
+    assert_eq!(cert.metadata().terms().tx(), Some(&tx_terms()));
+    assert!(cert.metadata().terms().hash().is_none());
+
+    let bytes = cert.to_bytes();
+    assert_eq!(&bytes[..b"LICASH-SRC\x04".len()], b"LICASH-SRC\x04");
+    assert_eq!(
+        bytes.len(),
+        b"LICASH-SRC\x04".len() + 32 + 32 + 4 + 2 * MESSAGE_BYTES + TX_TERMS_BYTES + 64
+    );
+    assert_eq!(Certificate::from_bytes(keyset, &bytes).unwrap(), cert);
+    for n in 0..bytes.len() {
+        assert!(Certificate::from_bytes(keyset, &bytes[..n]).is_err(), "{n}");
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(Certificate::from_bytes(keyset, &trailing).is_err());
+
+    let ids = sorted_inputs(&signed);
+    let message = crypto::tagged_hash(
+        "licash/tx-lock-admission/v1",
+        &[
+            keyset.id(),
+            signed.proposal().id().as_bytes(),
+            &source::input_root(&ids).unwrap(),
+            &tx_terms().root(),
+        ],
+    );
+    crypto::schnorr_verify(keyset.issuer(), &message, &cert.signature()).unwrap();
+
+    let mut tampered = cert.metadata().clone();
+    let (keyset_id, id, inputs) = (*tampered.keyset_id(), tampered.source_id(), ids);
+    tampered = Metadata::new(
+        keyset_id,
+        id,
+        inputs,
+        TxTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            [31; 32],
+            901,
+            1_000,
+            3,
+            [43; 32],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(Certificate::from_parts(keyset, tampered, cert.signature()).is_err());
+}
+
+/// The same fields under the other kind never verify: the domain and the
+/// wire tag differ by kind, whatever the terms' bytes.
+#[test]
+fn a_hash_certificate_never_verifies_as_a_transaction_one_nor_the_reverse() {
+    let (keys, signed) = fixture();
+    let keyset = keys.keyset();
+    let hash_cert = Certificate::attest(&keys, &signed).unwrap();
+    let tx_signed = tx_signed(&keys);
+    let tx_cert = Certificate::attest(&keys, &tx_signed).unwrap();
+
+    let reread = |of: &Certificate, terms: LockTerms| {
+        let metadata = of.metadata();
+        Metadata::new(
+            *metadata.keyset_id(),
+            metadata.source_id(),
+            metadata.inputs().to_vec(),
+            terms,
+        )
+        .unwrap()
+    };
+    let as_tx = reread(&hash_cert, tx_terms().into());
+    assert!(Certificate::from_parts(keyset, as_tx, hash_cert.signature()).is_err());
+    let as_hash = reread(&tx_cert, terms().into());
+    assert!(Certificate::from_parts(keyset, as_hash, tx_cert.signature()).is_err());
+
+    let tag = b"LICASH-SRC\x03".len();
+    let mut flipped = hash_cert.to_bytes();
+    flipped[tag - 1] = 4;
+    assert!(Certificate::from_bytes(keyset, &flipped).is_err());
+    let mut flipped = tx_cert.to_bytes();
+    flipped[tag - 1] = 3;
+    assert!(Certificate::from_bytes(keyset, &flipped).is_err());
+    assert_eq!(
+        hash_cert.to_bytes().len() + TX_TERMS_BYTES - TIMED_TERMS_BYTES,
+        tx_cert.to_bytes().len()
+    );
+}
+
+#[test]
+fn a_transaction_certificate_does_not_authenticate_a_hash_lock_body_nor_the_reverse() {
+    let (keys, hash_signed) = fixture();
+    let keyset = keys.keyset();
+    let tx_signed = tx_signed(&keys);
+    let hash_cert = Certificate::attest(&keys, &hash_signed).unwrap();
+    let tx_cert = Certificate::attest(&keys, &tx_signed).unwrap();
+    assert!(hash_cert.verify_source(keyset, &tx_signed).is_err());
+    assert!(tx_cert.verify_source(keyset, &hash_signed).is_err());
 }

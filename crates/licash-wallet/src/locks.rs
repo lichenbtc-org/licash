@@ -28,6 +28,15 @@ use crate::{
     Error, Received, Step, Transport, Wallet,
 };
 
+/// The hash terms of `proposal`'s lock: the wallet serves no other kind yet.
+pub(crate) fn hash_terms(proposal: &Proposal) -> Result<&TimedTerms, Error> {
+    (proposal.lock())
+        .ok_or_else(|| Error::Invalid("a lock of no terms".into()))?
+        .terms()
+        .hash()
+        .ok_or_else(|| Error::Invalid("a transaction lock is not a hash lock".into()))
+}
+
 /// Blocks before its expiry after which the wallet no longer claims a
 /// lock: its hub pays a claim only before the lock expires. Counted at
 /// the higher of its hub's height and the chain's as the wallet knows it
@@ -591,7 +600,7 @@ impl<T: Transport> Wallet<T> {
         if let Some((provider, invoice)) = via {
             self.ask_provider(&url, &provider, id, &invoice).await?;
         }
-        let terms = signed.proposal().lock().expect("a lock").terms().clone();
+        let terms = hash_terms(signed.proposal())?.clone();
         let state: licash_api::LockState = self.get(&url, &licash_api::lock_state(id)).await?;
         let view = state.decode(lookup).map_err(|p| unavailable(&url, p))?;
         if view.proposal.id() != *id {
@@ -765,7 +774,7 @@ impl<T: Transport> Wallet<T> {
         if amount.is_zero() {
             return Err(Error::PaysNothing);
         }
-        let terms = proposal.lock().expect("a lock").terms();
+        let terms = hash_terms(proposal)?;
         Ok(Incoming {
             id: hex::encode(id.as_bytes()),
             hub: url,
@@ -898,7 +907,7 @@ impl<T: Transport> Wallet<T> {
         let (hub, info, keyset, view) = self.lock_view(&url, &id).await?;
         let keyset = &keyset;
         let proposal = &view.proposal;
-        let terms = proposal.lock().expect("a lock").terms();
+        let terms = hash_terms(proposal)?;
         if lock_hash(preimage) != *terms.hash() {
             return Err(Error::Invalid("not the preimage of the lock's hash".into()));
         }
@@ -1065,7 +1074,7 @@ impl<T: Transport> Wallet<T> {
         owner: Option<u32>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
-        let terms = proposal.lock().expect("a lock").terms();
+        let terms = hash_terms(proposal)?;
         let signatures: Vec<u8> = signatures.iter().flat_map(|s| s.0).collect();
         self.store.write(|t| {
             t.execute(

@@ -1896,10 +1896,7 @@ fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
     if live.is_empty() {
         return Ok(());
     }
-    let hashes: Vec<[u8; 32]> = live
-        .iter()
-        .filter_map(|lock| Some(*lock.proposal.lock()?.terms().hash()))
-        .collect();
+    let hashes: Vec<[u8; 32]> = live.iter().map(|lock| *lock.terms().hash()).collect();
     let db = data.join("hub.sqlite");
     let swaps = data.join("swaps").join("wallet.sqlite");
     let mut backed = std::collections::HashSet::new();
@@ -1926,7 +1923,7 @@ fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
     let unbacked: Vec<String> = live
         .iter()
         .filter_map(|lock| {
-            let terms = lock.proposal.lock()?.terms();
+            let terms = lock.terms();
             if backed.contains(terms.hash()) {
                 return None;
             }

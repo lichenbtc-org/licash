@@ -1537,12 +1537,7 @@ impl Gateway {
                 self.alert(format!("taken {name}"), message).await;
                 return self.finish(record, "canceled");
             }
-            let expiry = lock
-                .proposal
-                .lock()
-                .ok_or_else(store_gone)?
-                .terms()
-                .expiry();
+            let expiry = lock.terms().expiry();
             let wanted: Result<Vec<licash::spend::Output>, _> = outputs
                 .iter()
                 .map(|(output, masked, _)| licash::spend::Output::new(output.commitment(), *masked))
@@ -1612,7 +1607,7 @@ impl Gateway {
     async fn decide(&self, record: &Record) -> Result<(), Failure> {
         let id = record.lock.ok_or_else(store_gone)?;
         let lock = self.on_hub(move |hub| hub.locked(&id)).await?;
-        let terms = lock.proposal.lock().ok_or_else(store_gone)?.terms().clone();
+        let terms = lock.terms().clone();
         match (lock.settled, lock.preimage) {
             (Some(Settled::Refund), _) => {
                 let hash = hex::encode(record.hash);

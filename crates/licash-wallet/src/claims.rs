@@ -133,8 +133,7 @@ impl Refund {
             return Ok(None);
         }
         let proposal = self.signed.proposal();
-        let lock = (proposal.lock()).ok_or_else(|| Error::Invalid("a lock of no terms".into()))?;
-        let terms = lock.terms();
+        let terms = crate::locks::hash_terms(proposal)?;
         let owed = (terms.expiry())
             .checked_add(terms.depth())
             .ok_or_else(|| Error::Invalid("a lock's expiry at depth overflows".into()))?;
@@ -751,9 +750,7 @@ impl<T: Transport> Wallet<T> {
                     claimed,
                 ) = row?;
                 let proposal = Proposal::from_commitment_bytes(&proposal)?;
-                let terms = (proposal.lock())
-                    .ok_or_else(|| Error::Invalid("a lock of no terms".into()))?
-                    .terms();
+                let terms = crate::locks::hash_terms(&proposal)?;
                 owed.push(OwedLock {
                     id: ProposalId::from_bytes(id),
                     hub,

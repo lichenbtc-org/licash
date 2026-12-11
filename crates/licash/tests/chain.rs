@@ -11,8 +11,11 @@ use bitcoin::{
     Witness,
 };
 use licash::{
-    chain::{self, Activation, ActivationRef, Chain, Checkpoint, Inclusion, WitnessInclusion},
-    spend::{ChainProfile, TimedTerms},
+    chain::{
+        self, Activation, ActivationRef, Chain, Checkpoint, Conflict, Inclusion, TxInclusion,
+        TxReference, WitnessInclusion,
+    },
+    spend::{ChainProfile, TimedTerms, TxTerms},
 };
 use std::str::FromStr;
 
@@ -820,4 +823,362 @@ fn chains_are_told_apart_by_genesis_and_the_signets_by_block_1() {
         assert_eq!(profile.is_test(), profile != ChainProfile::Core30Mainnet);
     }
     assert!("testnet".parse::<ChainProfile>().is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Transaction locks
+// ---------------------------------------------------------------------------
+
+/// A segwit transaction spending each of `spent` (a tag and an output
+/// index), told apart from another by its `tag`.
+fn spending(spent: &[(u8, u32)], tag: u8) -> Transaction {
+    Transaction {
+        version: transaction::Version::TWO,
+        lock_time: absolute::LockTime::ZERO,
+        input: spent
+            .iter()
+            .map(|(txid, vout)| TxIn {
+                previous_output: OutPoint {
+                    txid: Txid::from_byte_array([*txid; 32]),
+                    vout: *vout,
+                },
+                witness: Witness::from_slice(&[vec![tag; 3], vec![0x51]]),
+                ..Default::default()
+            })
+            .collect(),
+        output: vec![TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x6a, 1, tag]),
+        }],
+    }
+}
+
+/// The CoinJoin of the tests, spending outpoints 1:0 and 2:0.
+fn coinjoin() -> Transaction {
+    spending(&[(1, 0), (2, 0)], 50)
+}
+
+/// A conflict of it, spending 2:0 and another.
+fn conflicting() -> Transaction {
+    spending(&[(9, 0), (2, 0)], 51)
+}
+
+/// Blocks 1 to `tip` on the regtest genesis, each holding the transactions
+/// placed at its height.
+fn world(placed: &[(u32, &Transaction)], tip: u32) -> (Checkpoint, Vec<Block>, Chain) {
+    let cp = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+    let mut previous: Header = deserialize(cp.header()).unwrap();
+    let mut blocks = vec![];
+    for height in 1..=tip {
+        let targets = placed
+            .iter()
+            .filter(|(at, _)| *at == height)
+            .map(|(_, tx)| (*tx).clone())
+            .collect();
+        let next = block(&previous, height, targets);
+        previous = next.header;
+        blocks.push(next);
+    }
+    let headers = blocks
+        .iter()
+        .map(|b| serialize(&b.header).try_into().unwrap())
+        .collect();
+    let chain = Chain::verify(cp.clone(), &cp.commitment(), headers, tip as usize).unwrap();
+    (cp, blocks, chain)
+}
+
+/// `tx` as included at `height` of `blocks`.
+fn reference(blocks: &[Block], height: u32, tx: &Transaction) -> (TxReference, Inclusion) {
+    let block = &blocks[height as usize - 1];
+    let index = block.txdata.iter().position(|t| t == tx).unwrap();
+    let raw = serialize(block);
+    (
+        TxReference {
+            height,
+            block_hash: block.block_hash().to_byte_array(),
+            txid: tx.compute_txid().to_byte_array(),
+        },
+        Inclusion::capture(&raw, index, raw.len()).unwrap(),
+    )
+}
+
+fn included(blocks: &[Block], height: u32, tx: &Transaction) -> TxInclusion {
+    let (reference, inclusion) = reference(blocks, height, tx);
+    TxInclusion {
+        reference,
+        inclusion,
+    }
+}
+
+fn conflict_of(unsigned: &Transaction, blocks: &[Block], height: u32, y: &Transaction) -> Conflict {
+    let (reference, inclusion) = reference(blocks, height, y);
+    Conflict {
+        unsigned: unsigned_bytes(unsigned),
+        reference,
+        inclusion,
+    }
+}
+
+fn unsigned_bytes(tx: &Transaction) -> Vec<u8> {
+    let mut bare = tx.clone();
+    bare.input.iter_mut().for_each(|i| i.witness.clear());
+    serialize(&bare)
+}
+
+/// Terms of `x` at `anchor`: its inclusion is owed strictly between 1 and
+/// 5, buried twice.
+fn terms_of(x: &Transaction, anchor: &Checkpoint, start: u32) -> TxTerms {
+    TxTerms::new(
+        anchor.profile(),
+        anchor.commitment(),
+        start,
+        5,
+        2,
+        x.compute_txid().to_byte_array(),
+    )
+    .unwrap()
+}
+
+const MAX: usize = 100_000;
+
+#[test]
+fn a_transaction_inclusion_is_the_terms_transaction_in_the_window_at_depth() {
+    let x = coinjoin();
+    let (cp, blocks, chain) = world(&[(2, &x)], 6);
+    let terms = terms_of(&x, &cp, 1);
+    let ok = included(&blocks, 2, &x);
+    ok.verify(&chain, &cp, &terms, MAX).unwrap();
+
+    // The first and last blocks of the window, buried at depth.
+    for height in [2, 4] {
+        let (_, blocks, chain) = world(&[(height, &x)], 6);
+        included(&blocks, height, &x)
+            .verify(&chain, &cp, &terms, MAX)
+            .unwrap();
+    }
+    // At or below start, at or past expiry.
+    for height in [1, 5, 6] {
+        let (_, blocks, chain) = world(&[(height, &x)], 6);
+        assert!(included(&blocks, height, &x)
+            .verify(&chain, &cp, &terms, MAX)
+            .is_err());
+    }
+    // Buried once is shallow, twice is deep enough.
+    let (_, blocks, shallow) = world(&[(4, &x)], 4);
+    assert!(included(&blocks, 4, &x)
+        .verify(&shallow, &cp, &terms, MAX)
+        .is_err());
+    let (_, blocks, deep) = world(&[(4, &x)], 5);
+    included(&blocks, 4, &x)
+        .verify(&deep, &cp, &terms, MAX)
+        .unwrap();
+}
+
+#[test]
+fn a_transaction_inclusion_of_another_transaction_or_a_changed_reference_is_refused() {
+    let x = coinjoin();
+    let other = spending(&[(1, 0)], 60);
+    let (cp, blocks, chain) = world(&[(2, &x), (3, &other)], 6);
+    let terms = terms_of(&x, &cp, 1);
+    assert!(included(&blocks, 3, &other)
+        .verify(&chain, &cp, &terms, MAX)
+        .is_err());
+    for field in 0..4 {
+        let mut changed = included(&blocks, 2, &x);
+        match field {
+            0 => changed.reference.height = 3,
+            1 => changed.reference.block_hash[0] ^= 1,
+            2 => changed.reference.txid[0] ^= 1,
+            _ => changed.inclusion.index += 1,
+        }
+        assert!(changed.verify(&chain, &cp, &terms, MAX).is_err(), "{field}");
+    }
+    // Terms of another transaction, chain, anchor or too small a budget.
+    let ok = included(&blocks, 2, &x);
+    assert!(ok
+        .verify(&chain, &cp, &terms_of(&other, &cp, 1), MAX)
+        .is_err());
+    let txid = x.compute_txid().to_byte_array();
+    for (profile, checkpoint) in [
+        (ChainProfile::Core30Mainnet, cp.commitment()),
+        (cp.profile(), [0; 32]),
+    ] {
+        let bad = TxTerms::new(profile, checkpoint, 1, 5, 2, txid).unwrap();
+        assert!(ok.verify(&chain, &cp, &bad, MAX).is_err());
+    }
+    assert!(ok.verify(&chain, &cp, &terms, 10).is_err());
+}
+
+#[test]
+fn a_transaction_inclusion_is_anchored_to_the_checkpoint_the_terms_name() {
+    let x = coinjoin();
+    let (cp, blocks, chain) = world(&[(3, &x)], 6);
+    let ok = included(&blocks, 3, &x);
+
+    // Anchored at block 1, a start at it or after is allowed, before is not.
+    let anchor = second_block_checkpoint(&cp, &blocks[0].header);
+    ok.verify(&chain, &anchor, &terms_of(&x, &anchor, 1), MAX)
+        .unwrap();
+    ok.verify(&chain, &anchor, &terms_of(&x, &anchor, 2), MAX)
+        .unwrap();
+    let before = terms_of(&x, &anchor, 0);
+    let error = ok.verify(&chain, &anchor, &before, MAX).unwrap_err();
+    assert!(error.to_string().contains("height or depth"), "{error}");
+    // The anchor is not the one the terms name.
+    assert!(ok
+        .verify(&chain, &anchor, &terms_of(&x, &cp, 1), MAX)
+        .is_err());
+
+    // A block at that height off the chain anchors nothing.
+    let genesis: Header = deserialize(cp.header()).unwrap();
+    let other = block(&genesis, 1, vec![spending(&[(8, 0)], 70)]);
+    assert_ne!(other.block_hash(), blocks[0].block_hash());
+    let off_chain = second_block_checkpoint(&cp, &other.header);
+    let error = ok
+        .verify(&chain, &off_chain, &terms_of(&x, &off_chain, 1), MAX)
+        .unwrap_err();
+    assert!(error.to_string().contains("not on the chain"), "{error}");
+}
+
+#[test]
+fn a_conflict_is_another_included_transaction_spending_an_input_of_the_terms_transaction() {
+    let (x, y) = (coinjoin(), conflicting());
+    let (cp, blocks, chain) = world(&[(3, &y)], 6);
+    let terms = terms_of(&x, &cp, 1);
+    let ok = conflict_of(&x, &blocks, 3, &y);
+    ok.verify(&chain, &cp, &terms, MAX).unwrap();
+
+    // Spending every input of it, or one among many others, conflicts.
+    let all = spending(&[(2, 0), (1, 0), (5, 5)], 52);
+    let (_, blocks, chain) = world(&[(2, &all)], 6);
+    conflict_of(&x, &blocks, 2, &all)
+        .verify(&chain, &cp, &terms, MAX)
+        .unwrap();
+
+    // The same transaction is no conflict of itself, nor one spending none
+    // of its inputs, nor one spending another output of its inputs' txids.
+    let (_, blocks, chain) = world(&[(2, &x)], 6);
+    assert!(conflict_of(&x, &blocks, 2, &x)
+        .verify(&chain, &cp, &terms, MAX)
+        .is_err());
+    for unrelated in [
+        spending(&[(7, 0)], 53),
+        spending(&[(1, 1), (2, 1)], 54),
+        spending(&[(3, 0)], 55),
+    ] {
+        let (_, blocks, chain) = world(&[(2, &unrelated)], 6);
+        assert!(conflict_of(&x, &blocks, 2, &unrelated)
+            .verify(&chain, &cp, &terms, MAX)
+            .is_err());
+    }
+}
+
+#[test]
+fn a_conflict_needs_the_terms_transaction_exactly_and_its_window_depth_and_bounds() {
+    let (x, y) = (coinjoin(), conflicting());
+    let (cp, blocks, chain) = world(&[(3, &y)], 6);
+    let terms = terms_of(&x, &cp, 1);
+    let ok = conflict_of(&x, &blocks, 3, &y);
+
+    // Bytes that are not the terms' transaction: another, an edited one, the
+    // witness serialization (which is not what its txid is over), none.
+    let mut edited = unsigned_bytes(&x);
+    let last = edited.len() - 5;
+    edited[last] ^= 1;
+    for unsigned in [
+        unsigned_bytes(&conflicting()),
+        edited,
+        serialize(&x),
+        unsigned_bytes(&x)[..20].to_vec(),
+        vec![],
+    ] {
+        let mut changed = ok.clone();
+        changed.unsigned = unsigned;
+        assert!(changed.verify(&chain, &cp, &terms, MAX).is_err());
+    }
+    assert!(ok
+        .verify(&chain, &cp, &terms, unsigned_bytes(&x).len() - 1)
+        .is_err());
+    assert!(ok
+        .verify(&chain, &cp, &terms_of(&conflicting(), &cp, 1), MAX)
+        .is_err());
+
+    // Its block is in the window, at depth.
+    for height in [1, 5, 6] {
+        let (_, blocks, chain) = world(&[(height, &y)], 6);
+        assert!(conflict_of(&x, &blocks, height, &y)
+            .verify(&chain, &cp, &terms, MAX)
+            .is_err());
+    }
+    let (_, blocks, shallow) = world(&[(4, &y)], 4);
+    assert!(conflict_of(&x, &blocks, 4, &y)
+        .verify(&shallow, &cp, &terms, MAX)
+        .is_err());
+    let (_, blocks, deep) = world(&[(4, &y)], 5);
+    conflict_of(&x, &blocks, 4, &y)
+        .verify(&deep, &cp, &terms, MAX)
+        .unwrap();
+
+    for field in 0..3 {
+        let mut changed = ok.clone();
+        match field {
+            0 => changed.reference.height = 2,
+            1 => changed.reference.block_hash[0] ^= 1,
+            _ => changed.reference.txid[0] ^= 1,
+        }
+        assert!(changed.verify(&chain, &cp, &terms, MAX).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn transaction_evidence_has_fixed_length_prefixed_encodings() {
+    let (x, y) = (coinjoin(), conflicting());
+    let (cp, blocks, chain) = world(&[(2, &x), (3, &y)], 6);
+    let terms = terms_of(&x, &cp, 1);
+
+    let inclusion = included(&blocks, 2, &x);
+    let bytes = inclusion.to_bytes().unwrap();
+    assert!(bytes.starts_with(b"LICASH-TXI\x01"));
+    let read = TxInclusion::from_bytes(&bytes).unwrap();
+    assert_eq!(read.reference, inclusion.reference);
+    assert_eq!(read.to_bytes().unwrap(), bytes);
+    read.verify(&chain, &cp, &terms, MAX).unwrap();
+    assert_eq!(inclusion.reference.to_bytes().len(), 68);
+    assert_eq!(&inclusion.reference.to_bytes()[..4], &2u32.to_be_bytes());
+
+    let conflict = conflict_of(&x, &blocks, 3, &y);
+    let bytes = conflict.to_bytes().unwrap();
+    assert!(bytes.starts_with(b"LICASH-TXC\x01"));
+    let read = Conflict::from_bytes(&bytes).unwrap();
+    assert_eq!(read.unsigned, conflict.unsigned);
+    assert_eq!(read.to_bytes().unwrap(), bytes);
+    read.verify(&chain, &cp, &terms, MAX).unwrap();
+
+    for (bytes, decode) in [
+        (
+            inclusion.to_bytes().unwrap(),
+            (|b: &[u8]| TxInclusion::from_bytes(b).is_ok()) as fn(&[u8]) -> bool,
+        ),
+        (conflict.to_bytes().unwrap(), |b: &[u8]| {
+            Conflict::from_bytes(b).is_ok()
+        }),
+    ] {
+        for n in 0..bytes.len() {
+            assert!(!decode(&bytes[..n]), "prefix {n}");
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(!decode(&trailing));
+        let mut tag = bytes.clone();
+        tag[0] ^= 1;
+        assert!(!decode(&tag));
+    }
+    // The two records are not read as each other.
+    assert!(Conflict::from_bytes(&inclusion.to_bytes().unwrap()).is_err());
+    assert!(TxInclusion::from_bytes(&conflict.to_bytes().unwrap()).is_err());
+    // A count past its bytes allocates nothing.
+    let mut huge = inclusion.to_bytes().unwrap();
+    let siblings_at = b"LICASH-TXI\x01".len() + 68 + 4 + inclusion.inclusion.transaction.len() + 4;
+    huge[siblings_at..siblings_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(TxInclusion::from_bytes(&huge).is_err());
 }

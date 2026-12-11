@@ -2076,7 +2076,9 @@ impl LockState {
         let terms = proposal
             .lock()
             .ok_or_else(|| Problem::invalid("not a lock"))?
-            .terms();
+            .terms()
+            .hash()
+            .ok_or_else(|| Problem::invalid("not a hash lock"))?;
         let hash = *terms.hash();
         let checkpoint = match &self.checkpoint {
             Some(bytes) => {
