@@ -62,8 +62,8 @@ is read later. Everything else of a lock is as a hash lock's: `settle` takes
 refused), `refund` and early releases are unchanged, an activation of `t` is
 found by its point, alerted if the lock was refunded, and cited as the
 scalar against a claim of its Refund, and `GET /v1/lock/{id}` says `kind`
-`point` with `t` as `preimage` once known. The hub never forwards a point
-lock to Lightning, nor mints or locks its own notes under one. Its ledger
+`point` with `t` as `preimage` once known. The hub mints and locks its own
+notes under hashes, never under a point. Its ledger
 (version 8) gives `locks` and `activations` a nullable `point`: a ledger of
 version 7 gets them empty at its first start, and reads the point of the
 activations it scanned before when it admits its first point lock.
@@ -402,10 +402,9 @@ of any other size. Payers ask a hub not naming it to keep none.
 The hub takes no deposits on Bitcoin and runs no Lightning gateway: it
 converts nothing. Coins become notes, and notes pay and receive over
 Lightning, through swap providers ([swaps](swaps.md)), which ask the hub
-for locks of their own notes. A contract of graph 17 or before, whose default
-returns the holder's reserve to a deposit of the hub's, cannot open at it: the
-hub says so at startup, and the slim graph (18 and later) has no such
-reserve.
+for locks of their own notes. It quotes the slim graph (18 and later), which
+has no reserve of the holder's and no default close deposit; contracts of an
+earlier graph are not opened at it, and a wallet refuses them.
 
 On the clear web the hub (like the bridge, a swap provider and the
 observatory) speaks HTTP/1.1 to at most 1,024 connections at once,
@@ -461,9 +460,7 @@ a 25 MB body learns of as its connection closed rather than as the 503,
 and a 503 whose body that close broke off still counts as the 503;
 not one whose answer alone was lost, which the opening's resumption sends
 again only if the hub did not answer it),
-and from a new quote at an opening's start, whose deposit the hub gave up
-with it, at most twice: each asks for another of the 8 deposits a coin may
-ask a hub for. Onion services accept at most 128 streams (16 per circuit) and allow two
+and from a new quote at an opening's start, at most twice. Onion services accept at most 128 streams (16 per circuit) and allow two
 minutes to receive HTTP headers, without limiting a valid response's duration.
 
 With `--nostr-relay URL --announce-url URL` (and `--chain`), the hub
@@ -529,15 +526,15 @@ terms of its own). Its cap is any number of sat from `--contracts-min-cap`
 default; 2,147,483,647 at most, the operator's largest within them) whose
 payout pays it exactly, and it lasts from its network's fewest blocks to
 `--contracts-max-blocks` (a year of Bitcoin's blocks, 52,560, by default).
-Its price is, up to graph 17, the holder's reserve (25,000 sat, returned as it
-closes), the hub's opening fee (`--contracts-fee`, 10,000 sat by default, for the
+Its price is the hub's opening fee (`--contracts-fee`, 10,000 sat by default, for the
 reserve the hub locks in every contract, of 100,000 sat on regtest and
 signet and 60,000 on Bitcoin's network and Mutinynet), and
 `--contracts-rate` millionths a year (of its network's blocks, 52,560 or
 Mutinynet's 1,051,200; 50,000, 5% a year, by default) of the part of the cap the hub lends: its own bitcoin locked is
 what it charges for, not its reserve or fee.
 
-From graph 18 the holder has no reserve: her forced close is paid from her
+Graphs up to 17 also took a reserve of the holder's (25,000 sat, returned as it
+closed), which hubs no longer quote. From graph 18 the holder has none: her forced close is paid from her
 own coins on Bitcoin, and her wallet starts one only while it holds enough
 (`contract force-close` in [wallet-cli.md](wallet-cli.md)).
 
@@ -572,9 +569,8 @@ enough. The app and `licash-wallet` open by default a contract of the
 deposit alone, less its price; a wallet asks for more room to receive, the
 hub lending it at its interest if it lends that much; a wallet opens
 unasked no contract whose fee and interest are more than half the coin
-paying it. A wallet opens no contract of graph 17 or before at the hub,
-whose default returns the holder's reserve to a deposit of the hub's (it
-takes none); a hub quoting one says so at startup.
+paying it. A wallet opens no contract of graph 17 or before: it refuses
+such a quote, and hubs quote 18 or later.
 
 What the hub lent, its operator may have it mint: `licash-hub mint --to
 ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
@@ -624,9 +620,8 @@ depth. F, a contract's
 funding, spends the wallet's coins, which stay locked while the opening
 lives. A holder's first request, her Open, is signed (BIP-340) by the key
 of the coin she deposits, over her quote and her Open: the hub refuses one
-its coin did not sign before it asks its node of the coin, binds a deposit
-for her reserve or counts it among the 16 openings under way, so that only
-a coin's owner opens on it. An opening the hub gives up before it signs F
+its coin did not sign before it asks its node of the coin or counts it
+among the 16 openings under way, so that only a coin's owner opens on it. An opening the hub gives up before it signs F
 (an hour idle) keeps its deposit from opening there again for 6 hours;
 another coin opens at once. The holder signs her deposit into F first, in her consent: the hub
 checks that signature, and that her deposit is still unspent in its node's
@@ -650,7 +645,7 @@ operator is alerted once. An opening counts from the moment the hub signs
 it, not from the responder's next pass. The 16 bound new openings, not the
 total: up to 16 under way may still be signed past it. While either bound
 is reached, the hub's quotes are refused as unavailable too, before a
-holder asks for a deposit for her reserve. F's fee stays within the quote's ceiling (10
+holder asks for anything. F's fee stays within the quote's ceiling (10
 sat/vB) over F unsigned, as wallets check it: when the node estimates a rate
 near or above the ceiling, F is funded again at a lower one. Since graph id 8,
 a contract's graph returns
@@ -934,7 +929,7 @@ wallet, leaving any worth less than the fee its own input adds at the
 current rate (each spends with a one-time signature, a few hundred vB)
 until a lower rate (the equivocation sweep too), and gives up on those
 not worth it even at its least rate of 1 sat/vB, ending the contract as if
-they were spent; a payout's rest and the holder's reserve pay each party's wallet
+they were spent; a payout's rest pays each party's wallet
 directly. A holder may close her contract early, and be paid her claim in
 the same transaction: she POSTs her nonce, the amount she claims and the
 notes it is made of to `/v1/contracts/openings/{id}/fold/claim`, signed
@@ -946,8 +941,8 @@ notes of its keyset alone, worth the amount or more) to `.../fold/sign`.
 The hub retires the notes in its ledger, all or none, and only then signs
 the fold with her (MuSig2, its nonce kept in memory and used at most once;
 a partial signature that does not check leaves it offered),
-paying her the claim and her reserve back and the rest to the hub less the
-fee, and broadcasts it. A note anything spent is refused, not disputed: no
+paying her the claim and the rest to the hub less the fee, and broadcasts
+it. A note anything spent is refused, not disputed: no
 dispute follows a fold to cite the spend in. The holder then asks the
 ledger, at `/v1/inquire` (notes of one keyset, each signed for by its hold
 key, so that only its holder learns anything of it), for what it holds
@@ -961,11 +956,11 @@ default or by a fold that pays no claim leaves them retired, as it leaves
 the claims of any dispute. The same routes without a claim
 (`.../fold` with her nonce alone, signed, `.../fold/sign` with her
 signature alone)
-fold paying her reserve back only, for the wallets that close that way. Any
+fold paying her nothing, for the wallets that close that way. Any
 key-path spend of a contract output is such a fold, and ends the contract.
 A contract no one exited ends at its close: the hub posts its
-default, which pays the holder her reserve and the hub its collateral back
-(from graph 18 the hub alone, there being no reserve of hers), to its wallet. The fee coins its wallet funds for these transactions are
+default, which pays the hub its collateral back (the holder has no reserve),
+to its wallet. The fee coins its wallet funds for these transactions are
 kept in `hub.sqlite` before use, and funded again only once one is gone:
 its funding in conflict with a block, or refused by the hub's node when
 broadcast again as spending inputs spent or missing (after a reorg, or
