@@ -5,8 +5,10 @@ use k256::Scalar;
 use licash::Msat;
 use licash::{
     authorization::{Authorization, SignedProposal},
-    chain::ActivationRef,
-    claim::{ActivationRecord, Branch, Context, Item, Parts, Source, UnsignedClaim},
+    chain::{ActivationRef, TxReference},
+    claim::{
+        ActivationRecord, Branch, Context, Item, Parts, Source, TxFact, TxRecord, UnsignedClaim,
+    },
     crypto::{self, ScalarBytes},
     hold::{self, Envelope},
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Message},
@@ -386,9 +388,9 @@ fn activation_references_are_unsigned_metadata_not_verified_immunity() {
 }
 
 /// A transaction lock's certificate is a source of its kind, which a claim
-/// does not take yet: neither branch, and never as a plain source.
+/// takes as either branch without a preimage, and never as a plain source.
 #[test]
-fn a_certified_transaction_lock_is_not_claimed_as_any_other_source() {
+fn a_certified_transaction_lock_is_claimed_as_either_branch_without_a_preimage() {
     let issuer = IssuerKeys::random();
     let keyset = issuer.keyset().clone();
     let tx = TxTerms::new(
@@ -409,12 +411,112 @@ fn a_certified_transaction_lock_is_not_claimed_as_any_other_source() {
     assert!(source.terms().is_none());
     let id = cert.metadata().source_id();
 
+    // A hash lock's preimage names nothing of a transaction lock.
     let mut parts = admitted(cert.clone());
     assert!(UnsignedClaim::new(context(), &keyset, 4, parts.clone(), 1).is_err());
+    let output = derive(10);
+    parts.items = vec![pending(id, Branch::Pay, 0, &output, None)];
+    let pay = UnsignedClaim::new(context(), &keyset, 4, parts.clone(), 1).unwrap();
+    assert!(pay.tx_records().is_empty());
     let output = derive(11);
     parts.items = vec![pending(id, Branch::Refund, 0, &output, None)];
     parts.authorizations = vec![output.message().clone()];
-    assert!(UnsignedClaim::new(context(), &keyset, 4, parts, 1).is_err());
+    UnsignedClaim::new(context(), &keyset, 4, parts, 1).unwrap();
+}
+
+fn tx_reference(tag: u8) -> TxReference {
+    TxReference {
+        height: 1_000 + u32::from(tag),
+        block_hash: [tag; 32],
+        txid: [tag + 1; 32],
+    }
+}
+
+/// What a claim advertises of a transaction lock is canonical, of a lock
+/// and the branch its fact is for alone, and signed in the claim's digest.
+#[test]
+fn transaction_records_are_canonical_for_their_lock_and_branch_and_signed() {
+    let issuer = IssuerKeys::random();
+    let keyset = issuer.keyset().clone();
+    let tx = TxTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [47; 32],
+        900,
+        1_000,
+        3,
+        [43; 32],
+    )
+    .unwrap();
+    let (_, cert) = source_with(&issuer, &keyset, 10, 19, tx.into());
+    let id = cert.metadata().source_id();
+    let pay = |preimage| {
+        let mut parts = admitted(cert.clone());
+        parts.items = vec![pending(id, Branch::Pay, 0, &derive(10), preimage)];
+        parts
+    };
+    let refund = || {
+        let output = derive(11);
+        let mut parts = admitted(cert.clone());
+        parts.items = vec![pending(id, Branch::Refund, 0, &output, None)];
+        parts.authorizations = vec![output.message().clone()];
+        parts
+    };
+    let record = |source, fact| TxRecord { source, fact };
+    let included = TxFact::Included(tx_reference(1));
+    let conflicted = TxFact::Conflicted(tx_reference(1));
+    let make = |parts: Parts, tx: Vec<TxRecord>| {
+        UnsignedClaim::with_tx(context(), &keyset, 4, parts, tx, 1)
+    };
+
+    let none = make(pay(None), vec![]).unwrap();
+    let with = make(pay(None), vec![record(id, included)]).unwrap();
+    assert_eq!(with.tx_records(), &[record(id, included)]);
+    assert!(none.tx_records().is_empty());
+    // Signed: stripped, swapped for another block or kind, all another claim.
+    let moved = TxFact::Included(tx_reference(2));
+    let moved = make(pay(None), vec![record(id, moved)]).unwrap();
+    for other in [&none, &moved] {
+        assert_ne!(other.digest(), with.digest());
+    }
+    assert_ne!(none.digest(), moved.digest());
+    let refunded = make(refund(), vec![record(id, conflicted)]).unwrap();
+    assert_ne!(refunded.digest(), make(refund(), vec![]).unwrap().digest());
+
+    // An inclusion is of a Pay, a conflict of a Refund; one a lock; and only
+    // of a transaction lock the claim names.
+    assert!(make(pay(None), vec![record(id, conflicted)]).is_err());
+    assert!(make(refund(), vec![record(id, included)]).is_err());
+    assert!(make(pay(None), vec![record(id, included), record(id, included)]).is_err());
+    let elsewhere = ProposalId::from_bytes([1; 32]);
+    assert!(make(pay(None), vec![record(elsewhere, included)]).is_err());
+    assert!(make(pay(Some([41; 32])), vec![]).is_err());
+
+    // Not of a hash lock.
+    let (_, hash_cert) = source_fixture(&issuer, &keyset);
+    let hash_id = hash_cert.metadata().source_id();
+    let mut hashed = admitted(hash_cert);
+    hashed.items = vec![pending(
+        hash_id,
+        Branch::Pay,
+        0,
+        &derive(10),
+        Some([41; 32]),
+    )];
+    assert!(make(hashed.clone(), vec![]).is_ok());
+    assert!(make(hashed, vec![record(hash_id, included)]).is_err());
+
+    // An activation is no record of a transaction lock.
+    let mut activated = pay(None);
+    activated.activations.push(ActivationRecord {
+        source: id,
+        reference: ActivationRef {
+            height: 71,
+            block_hash: [73; 32],
+            txid: [79; 32],
+            output: 0,
+        },
+    });
+    assert!(make(activated, vec![]).is_err());
 }
 
 #[test]

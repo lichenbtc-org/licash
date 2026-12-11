@@ -17,8 +17,13 @@ use crate::{
         GRANT_HEAD_BYTES,
     },
     base::{Base, GraphTerms},
-    chain::{Activation, ActivationRef, Chain, Checkpoint, Inclusion},
-    claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim, MAX_ITEMS},
+    chain::{
+        sha256d, Activation, ActivationRef, Chain, Checkpoint, Conflict, Inclusion, TxInclusion,
+        TxReference,
+    },
+    claim::{
+        self, ActivationRecord, Branch, Item, Source, TxFact, TxRecord, UnsignedClaim, MAX_ITEMS,
+    },
     crypto::{self, ScalarBytes, Signature},
     disclosure::{Disclosures, SLOTS},
     hold::{self, Envelope, Record},
@@ -26,7 +31,7 @@ use crate::{
     request::Request,
     source::Certificate,
     spend::{
-        body_id, body_input, Proposal, ProposalId, TimedTerms, LEGACY_MAX_BODY_BYTES,
+        body_id, body_input, Proposal, ProposalId, TimedTerms, TxTerms, LEGACY_MAX_BODY_BYTES,
         LEGACY_MAX_OUTPUTS, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS, TIMED_TERMS_BYTES,
     },
     Error,
@@ -47,6 +52,14 @@ const F_MAGIC_FUNDED: &[u8] = b"LICASH-F\x03";
 const F_MAGIC_COMPACT: &[u8] = b"LICASH-F\x11";
 const F_MAGIC_COMPACT_ANCHORED: &[u8] = b"LICASH-F\x12";
 const F_MAGIC_COMPACT_FUNDED: &[u8] = b"LICASH-F\x13";
+/// The publication's and the filing's of [`Format::Tx`]: the compact
+/// layouts' (unanchored, anchored, funded), with what a claim advertises of
+/// its transaction locks after its activations ([`TxRecord`]) and the
+/// public evidence of it after theirs ([`TxWitness`]).
+const P_MAGIC_TX: &[u8] = b"LICASH-P\x04";
+const F_MAGIC_TX: &[u8] = b"LICASH-F\x21";
+const F_MAGIC_TX_ANCHORED: &[u8] = b"LICASH-F\x22";
+const F_MAGIC_TX_FUNDED: &[u8] = b"LICASH-F\x23";
 
 /// The first graph id whose contracts file [`Format::Compact`].
 pub const COMPACT_FROM: u32 = 9;
@@ -120,6 +133,20 @@ pub const SLIM_FROM: u32 = 18;
 /// hub accepts a spend of more than [`LEGACY_MAX_OUTPUTS`] only while
 /// none of its live contracts is of a graph before it.
 pub const WIDE_FROM: u32 = 20;
+
+/// The first graph id whose contracts read transaction locks
+/// ([`crate::spend::TxTerms`]): a claim may name one ([`TxRecord`],
+/// [`TxWitness`]) and the Hub may cite a conflict of one
+/// ([`Evidence::Conflict`]). Their filing is [`Format::Tx`]; before it a
+/// claim naming one is ineligible, as bytes that do not decode are.
+/// Otherwise judged as [`WIDE_FROM`]'s.
+pub const TX_LOCK_FROM: u32 = 20;
+
+/// Whether a contract of graph `id` reads transaction locks
+/// ([`TX_LOCK_FROM`]).
+pub fn tx_locks(id: u32) -> bool {
+    id >= TX_LOCK_FROM
+}
 
 /// Whether, in a contract of graph `id`, another claim of the same
 /// contract voids the notes it holds ([`OWN_CLAIMS_FROM`]).
@@ -231,6 +258,9 @@ pub fn disclosed_in_time(graph: &GraphTerms, respond: u32, disclosure: u32) -> b
 /// are its item's. Everything decoded is the same, so every check after
 /// decoding is the same.
 ///
+/// `Tx` is `Lean` that also reads transaction locks ([`TX_LOCK_FROM`]), with
+/// magics of its own: a contract of an earlier graph never reads one.
+///
 /// `Lean` files as `Compact` and judges differently: not every item is
 /// verified, only those the Hub cites as invalid ([`owed_flagged`]), so that
 /// a proof costs what it contests and not the whole claim. The statement
@@ -242,16 +272,23 @@ pub enum Format {
     Legacy,
     Compact,
     Lean,
+    Tx,
 }
 
 impl Format {
-    /// Whether it writes the compact encoding: `Compact` and `Lean` do.
+    /// Whether it writes the compact encoding: all but `Legacy` do.
     pub fn compact(self) -> bool {
         self != Self::Legacy
     }
 
+    /// Whether it judges as [`Format::Lean`]: `Lean` and `Tx` do.
     pub fn lean(self) -> bool {
-        self == Self::Lean
+        matches!(self, Self::Lean | Self::Tx)
+    }
+
+    /// Whether it reads transaction locks.
+    pub fn tx(self) -> bool {
+        self == Self::Tx
     }
 
     pub fn of(base: &Base) -> Self {
@@ -261,6 +298,7 @@ impl Format {
     /// The format of the contracts of graph `id`.
     pub fn at(id: u32) -> Self {
         match id {
+            id if tx_locks(id) => Self::Tx,
             id if id >= LEAN_FROM => Self::Lean,
             id if id >= COMPACT_FROM => Self::Compact,
             _ => Self::Legacy,
@@ -279,6 +317,15 @@ fn bad(reason: &str) -> Error {
 
 fn put_count(bytes: &mut Vec<u8>, n: usize) {
     bytes.extend(u32::try_from(n).expect("bounded count").to_be_bytes());
+}
+
+/// The magic of a publication in `format`.
+fn publication_magic(format: Format) -> &'static [u8] {
+    match format {
+        Format::Legacy => P_MAGIC,
+        Format::Compact | Format::Lean => P_MAGIC_COMPACT,
+        Format::Tx => P_MAGIC_TX,
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -358,11 +405,7 @@ impl Publication {
         let claim = &self.claim;
         let context = claim.context();
         let parts = claim.parts();
-        let mut bytes = match format.compact() {
-            false => P_MAGIC,
-            true => P_MAGIC_COMPACT,
-        }
-        .to_vec();
+        let mut bytes = publication_magic(format).to_vec();
         bytes.extend(context.base);
         bytes.extend(context.deposit);
         bytes.extend(context.cap.to_be_bytes());
@@ -426,6 +469,14 @@ impl Publication {
             bytes.extend(activation.source.as_bytes());
             bytes.extend(activation.reference.to_bytes());
         }
+        if format.tx() {
+            let records = claim.tx_records();
+            put_count(&mut bytes, records.len());
+            for record in records {
+                bytes.extend(record.source.as_bytes());
+                record.fact.encode(&mut bytes);
+            }
+        }
         let records = self.envelope.records();
         put_count(&mut bytes, records.len());
         for record in records {
@@ -479,10 +530,7 @@ impl Publication {
         if !checked && !format.lean() {
             return Err(bad("signatures are skipped of a lean filing alone"));
         }
-        let magic = match format.compact() {
-            false => P_MAGIC,
-            true => P_MAGIC_COMPACT,
-        };
+        let magic = publication_magic(format);
         if bytes.len() > MAX_PUBLICATION_BYTES || !bytes.starts_with(magic) {
             return Err(bad("native publication framing"));
         }
@@ -575,6 +623,26 @@ impl Publication {
             };
             activations.push(ActivationRecord { source, reference });
         }
+        let mut tx = Vec::new();
+        if format.tx() {
+            for _ in 0..r.count(MAX_ITEMS)? {
+                let source = ProposalId::from_bytes(r.array()?);
+                let kind = r.byte()?;
+                let reference = TxReference {
+                    height: r.u32()?,
+                    block_hash: r.array()?,
+                    txid: r.array()?,
+                };
+                let fact = match kind {
+                    0 => TxFact::Included(reference),
+                    1 => TxFact::Conflicted(reference),
+                    _ => return Err(bad("native publication transaction record kind")),
+                };
+                tx.push(TxRecord { source, fact });
+            }
+        } else if sources.iter().any(|source| source.tx_terms().is_some()) {
+            return Err(bad("a transaction lock before the graphs that read them"));
+        }
         let mut records = Vec::new();
         for _ in 0..r.count(limit)? {
             let own = match format.compact() {
@@ -608,7 +676,7 @@ impl Publication {
             .iter()
             .map(|record| record.message.clone())
             .collect();
-        let claim = UnsignedClaim::new(
+        let claim = UnsignedClaim::with_tx(
             context,
             keyset,
             amount,
@@ -618,6 +686,7 @@ impl Publication {
                 activations,
                 authorizations,
             },
+            tx,
             limit,
         )?;
         let envelope = match checked {
@@ -725,12 +794,11 @@ impl SourceWitness {
         }
     }
 
-    /// Authenticate against the claim's public source metadata.
+    /// Authenticate against the claim's public source metadata. A
+    /// certified source's body is matched to its certificate's terms, a
+    /// transaction lock's as a hash lock's; a plain source or a lock of her
+    /// own notes is a hash lock's alone.
     fn authenticate(&self, keyset: &Keyset, source: &Source) -> Result<(), Error> {
-        let lock_terms = match self.proposal().lock() {
-            None => None,
-            Some(lock) => Some(lock.terms().hash_only()?),
-        };
         match (source, self) {
             (
                 Source::Admitted(cert),
@@ -748,6 +816,10 @@ impl SourceWitness {
             (Source::Plain { .. } | Source::OwnInputs { .. }, Self::Signed { signed, notes }) => {
                 // The spend's inputs, which the owners signed for.
                 signed.verify(keyset)?;
+                let lock_terms = match signed.proposal().lock() {
+                    None => None,
+                    Some(lock) => Some(lock.terms().hash_only()?),
+                };
                 let mut inputs = signed.proposal().inputs().to_vec();
                 inputs.sort_unstable();
                 if inputs != source.inputs() || lock_terms != source.terms() {
@@ -830,6 +902,19 @@ pub enum Evidence {
         body: Vec<u8>,
         signers: Vec<(u32, Signature)>,
         grant: Option<(GrantHead, Unlock)>,
+    },
+    /// Of a transaction lock (graphs from [`TX_LOCK_FROM`]): a transaction
+    /// other than its own, included in its window and at its depth, spends
+    /// an input of it, so its Pay is never owed. It voids every Pay item of
+    /// the source, whether or not the claim's inclusion of the lock's
+    /// transaction was ever advertised, and must void one. `anchor` is the
+    /// lock's checkpoint, a block of the chain the statement reads. The
+    /// conflict's unsigned bytes of the lock's transaction are bounded by
+    /// the opening's `max_transaction_bytes`, as every transaction here is.
+    Conflict {
+        source: ProposalId,
+        conflict: Conflict,
+        anchor: Box<Checkpoint>,
     },
 }
 
@@ -992,9 +1077,52 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
                     }
                 }
             }
+            Evidence::Conflict {
+                source,
+                conflict,
+                anchor,
+            } => {
+                bytes.push(5);
+                bytes.extend(source.as_bytes());
+                put_blob(&mut bytes, &anchor.to_bytes());
+                put_blob(&mut bytes, &conflict.unsigned);
+                bytes.extend(conflict.reference.to_bytes());
+                put_inclusion(&mut bytes, &conflict.inclusion);
+            }
         }
     }
     bytes
+}
+
+/// An inclusion's fields, each its own length-prefixed or counted, as a
+/// filing and conflict evidence write it.
+fn put_inclusion(bytes: &mut Vec<u8>, inclusion: &Inclusion) {
+    put_blob(bytes, &inclusion.transaction);
+    bytes.extend(inclusion.index.to_be_bytes());
+    put_count(bytes, inclusion.siblings.len());
+    for sibling in &inclusion.siblings {
+        bytes.extend(sibling);
+    }
+    put_blob(bytes, &inclusion.coinbase);
+    put_count(bytes, inclusion.coinbase_siblings.len());
+    for sibling in &inclusion.coinbase_siblings {
+        bytes.extend(sibling);
+    }
+}
+
+impl Reader<'_> {
+    fn inclusion(&mut self) -> Result<Inclusion, Error> {
+        let siblings = |r: &mut Self| -> Result<Vec<[u8; 32]>, Error> {
+            (0..r.count(32)?).map(|_| r.array()).collect()
+        };
+        Ok(Inclusion {
+            transaction: self.blob()?.to_vec(),
+            index: self.u32()?,
+            siblings: siblings(self)?,
+            coinbase: self.blob()?.to_vec(),
+            coinbase_siblings: siblings(self)?,
+        })
+    }
 }
 
 /// Strict canonical decoding of [`evidence_to_bytes`]: every signed spend
@@ -1002,7 +1130,9 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
 /// by its signatures ([`Evidence::Signed`]) nothing is, here. Whether the
 /// evidence verifies and voids anything is [`owed`]'s to decide. A spend
 /// is one a contract of graph `graph` reads ([`max_outputs`],
-/// [`max_body_bytes`]); `WIDE_FROM` for evidence of no contract.
+/// [`max_body_bytes`]); `WIDE_FROM` for evidence of no contract. A
+/// [`Evidence::Conflict`] is read only of a graph that reads transaction
+/// locks ([`tx_locks`]).
 pub fn evidence_from_bytes(
     keyset: &Keyset,
     graph: u32,
@@ -1058,6 +1188,19 @@ pub fn evidence_from_bytes(
                     grant,
                 }
             }
+            5 if tx_locks(graph) => Evidence::Conflict {
+                source: ProposalId::from_bytes(r.array()?),
+                anchor: Box::new(Checkpoint::from_bytes(r.blob()?)?),
+                conflict: Conflict {
+                    unsigned: r.blob()?.to_vec(),
+                    reference: TxReference {
+                        height: r.u32()?,
+                        block_hash: r.array()?,
+                        txid: r.array()?,
+                    },
+                    inclusion: r.inclusion()?,
+                },
+            },
             _ => return Err(bad("evidence tag")),
         });
     }
@@ -1167,27 +1310,34 @@ pub fn voids_note(keyset: &Keyset, note: &Message, evidence: &Evidence) -> Resul
             verify_second_claim(context, record)?;
             Ok(&record.message == note)
         }
-        Evidence::PayPreimage { .. } | Evidence::Expired { .. } => Ok(false),
+        Evidence::PayPreimage { .. } | Evidence::Expired { .. } | Evidence::Conflict { .. } => {
+            Ok(false)
+        }
     }
 }
 
 /// The items `evidence` voids (bit i for item i) and the sources it shows
-/// executed, in a contract of graph `graph`. Each evidence must void an
-/// item, or show a Plain source executed, which values its fallbacks; a
-/// claim of the same contract voids none from [`OWN_CLAIMS_FROM`] on.
+/// executed, in a contract of graph `graph` whose statement reads `chain`.
+/// Each evidence must void an item, or show a Plain source executed, which
+/// values its fallbacks; a claim of the same contract voids none from
+/// [`OWN_CLAIMS_FROM`] on. A Pay of a transaction lock is no item another
+/// spend's shared input voids ([`Evidence::Conflict`] does).
 fn void(
     keyset: &Keyset,
     graph: u32,
     claim: &UnsignedClaim,
     evidence: &[Evidence],
+    chain: &Chain,
+    max_transaction_bytes: usize,
 ) -> Result<(u64, BTreeSet<ProposalId>), Error> {
     let items = &claim.parts().items;
     let sources: BTreeMap<_, _> = claim.parts().sources.iter().map(|s| (s.id(), s)).collect();
     let activated: BTreeSet<_> = claim.parts().activations.iter().map(|a| a.source).collect();
     let immune = |source: &ProposalId, branch: &Branch| {
         *branch == Branch::Pay
-            && activated.contains(source)
-            && matches!(sources.get(source), Some(Source::Admitted(_)))
+            && (activated.contains(source)
+                && matches!(sources.get(source), Some(Source::Admitted(_)))
+                || sources[source].tx_terms().is_some())
     };
     let mut mask = 0u64;
     let mut executed = BTreeSet::new();
@@ -1255,8 +1405,11 @@ fn void(
                 }
             }
             Evidence::PayPreimage { source, preimage } => {
-                let terms = sources
-                    .get(source)
+                let source_of = sources.get(source);
+                if source_of.is_some_and(|s| s.tx_terms().is_some()) {
+                    return Err(bad("a preimage of a transaction lock, not a hash lock"));
+                }
+                let terms = source_of
                     .and_then(|s| s.terms())
                     .ok_or_else(|| bad("preimage for an untimed or unclaimed source"))?;
                 if <[u8; 32]>::from(Sha256::digest(preimage)) != *terms.hash() {
@@ -1272,6 +1425,26 @@ fn void(
             // A lock's activation is what shows it paid, not its expiry: the
             // statement can't see one.
             Evidence::Expired { .. } => return Err(bad("expiry voids nothing")),
+            Evidence::Conflict {
+                source,
+                conflict,
+                anchor,
+            } => {
+                if !tx_locks(graph) {
+                    return Err(bad("a conflict of a transaction lock before its graphs"));
+                }
+                let terms = sources
+                    .get(source)
+                    .and_then(|s| s.tx_terms())
+                    .ok_or_else(|| bad("a conflict of a source that is no transaction lock"))?;
+                conflict.verify(chain, anchor, terms, max_transaction_bytes)?;
+                for (i, item) in items.iter().enumerate() {
+                    if matches!(item, Item::Pending { source: s, branch: Branch::Pay, .. } if s == source)
+                    {
+                        mask |= 1u64 << i;
+                    }
+                }
+            }
         }
         if mask == before && !values_fallback {
             return Err(bad("evidence voids nothing"));
@@ -1322,6 +1495,21 @@ fn caps(filing: &Filing, invalid: u64) -> BTreeMap<(ProposalId, Branch), u128> {
     caps
 }
 
+/// The branch a transaction lock of `terms` owes, given the positive fact a
+/// claim advertises of it (verified by `eligible`) and the height `judged`
+/// its chain reaches, or none yet: the inclusion of its transaction owes the
+/// Pay early, a conflict of it the Refund, and with neither the Pay once
+/// `judged` reaches its expiry at depth, by which any inclusion or conflict
+/// in its window is buried. Never the Refund by expiry alone.
+pub fn tx_lock_owes(terms: &TxTerms, fact: Option<&TxFact>, judged: u32) -> Option<Branch> {
+    match fact {
+        Some(fact) => Some(fact.branch()),
+        None => (terms.expiry().checked_add(terms.depth()))
+            .is_some_and(|settled| judged >= settled)
+            .then_some(Branch::Pay),
+    }
+}
+
 /// What no evidence voided: settled, funded and timed items, and the fallbacks of
 /// the Plain sources shown executed, in whole satoshis, the millisatoshis
 /// below one of their sum dropped, capped at the claim's amount. Under v4
@@ -1332,7 +1520,10 @@ fn caps(filing: &Filing, invalid: u64) -> BTreeMap<(ProposalId, Branch), u128> {
 /// `judged`, reaches its expiry at depth: any activation is buried by
 /// then, so the Hub holds its preimage, and can't be owed the Pay later.
 /// The items of an uncertified source's branch count at most what `caps`
-/// lets that branch give back.
+/// lets that branch give back. Of a transaction lock, a Pay counts with an
+/// inclusion the claim advertises, or by default once the chain reaches the
+/// lock's expiry at depth; a Refund only with a conflict it advertises, and
+/// never by expiry ([`tx_lock_owes`]).
 fn live(
     claim: &UnsignedClaim,
     mask: u64,
@@ -1342,6 +1533,11 @@ fn live(
 ) -> u32 {
     let sources: BTreeMap<_, _> = claim.parts().sources.iter().map(|s| (s.id(), s)).collect();
     let activated: BTreeSet<_> = claim.parts().activations.iter().map(|a| a.source).collect();
+    let facts: BTreeMap<_, _> = claim
+        .tx_records()
+        .iter()
+        .map(|r| (r.source, r.fact))
+        .collect();
     let mut live = 0u128;
     let mut capped: BTreeMap<(ProposalId, Branch), u128> = BTreeMap::new();
     for (i, item) in claim.parts().items.iter().enumerate() {
@@ -1350,14 +1546,17 @@ fn live(
         }
         let valued = match item {
             Item::Settled { .. } | Item::Funded { .. } => true,
-            Item::Pending { source, branch, .. } => match sources[source].terms() {
-                None => executed.contains(source),
-                Some(terms) => match branch {
-                    Branch::Pay => activated.contains(source),
-                    Branch::Refund => terms
-                        .expiry()
-                        .checked_add(terms.depth())
-                        .is_some_and(|settled| judged >= settled),
+            Item::Pending { source, branch, .. } => match sources[source].tx_terms() {
+                Some(terms) => tx_lock_owes(terms, facts.get(source), judged) == Some(*branch),
+                None => match sources[source].terms() {
+                    None => executed.contains(source),
+                    Some(terms) => match branch {
+                        Branch::Pay => activated.contains(source),
+                        Branch::Refund => terms
+                            .expiry()
+                            .checked_add(terms.depth())
+                            .is_some_and(|settled| judged >= settled),
+                    },
                 },
             },
         };
@@ -1407,6 +1606,36 @@ pub struct ActivationWitness {
     pub anchor: Option<Checkpoint>,
 }
 
+/// What a claim of a transaction lock shows of it on Bitcoin: the
+/// inclusion of its transaction, or of a conflict of it.
+#[derive(Clone)]
+pub enum TxProof {
+    /// The transaction's inclusion: the claim's [`TxFact::Included`] names
+    /// its block and id.
+    Included(Inclusion),
+    /// A transaction spending an input of the lock's, its inclusion the
+    /// claim's [`TxFact::Conflicted`] names, and the lock's transaction
+    /// without witnesses, which its txid is over. The claimant fits it
+    /// in her filing ([`MAX_PUBLICATION_BYTES`]), and it is read only up to
+    /// the opening's `max_transaction_bytes`.
+    Conflicted {
+        unsigned: Vec<u8>,
+        inclusion: Inclusion,
+    },
+}
+
+/// The public evidence of one transaction lock the claim names: the lock's
+/// checkpoint, a block of the chain the statement reads (what a Pay by
+/// default needs), and its [`TxProof`] if the claim advertises a
+/// [`TxRecord`] of it. A claim of a lock with no witness of it, so no
+/// anchor, is ineligible, as an activation advertised without its
+/// checkpoint is.
+#[derive(Clone)]
+pub struct TxWitness {
+    pub anchor: Checkpoint,
+    pub proof: Option<TxProof>,
+}
+
 /// A claim as filed on Bitcoin under the hub-proves model: P and its public
 /// witness W, `LICASH-F\x01 ‖ P ‖ W`, which the holder's publication
 /// carries after R (Lichen's claim slot, `licash_statement::claim_script`).
@@ -1431,10 +1660,15 @@ pub struct ActivationWitness {
 /// inclusion: the Hub knew them all, and an observer learns the in-flight
 /// payments a claim rests on. No root key, spend root or ownership seed is
 /// published.
+///
+/// Of a contract that reads transaction locks ([`Format::Tx`]), the filing
+/// is `LICASH-F\x21 ‖ P ‖ W` (`\x22` anchored, `\x23` funded) and carries a
+/// [`TxWitness`] for each lock after the activations.
 #[derive(Clone)]
 pub struct Filing {
     publication: Publication,
     witness: Witness,
+    tx: Vec<TxWitness>,
 }
 
 impl std::fmt::Debug for Filing {
@@ -1448,7 +1682,37 @@ impl Filing {
     /// settled item, the body of each source, an inclusion for each advertised
     /// activation. Whether they prove anything is [`owed`]'s to decide.
     pub fn new(publication: Publication, witness: Witness) -> Result<Self, Error> {
-        let parts = publication.claim().parts();
+        Self::with_tx(publication, witness, vec![])
+    }
+
+    /// [`Filing::new`] of a claim of transaction locks: `tx` is the
+    /// evidence of each, in P's (source-id) order, which must show exactly
+    /// the fact its claim advertises of it.
+    pub fn with_tx(
+        publication: Publication,
+        witness: Witness,
+        tx: Vec<TxWitness>,
+    ) -> Result<Self, Error> {
+        let claim = publication.claim();
+        let parts = claim.parts();
+        let locks: Vec<_> = (parts.sources.iter())
+            .filter(|source| source.tx_terms().is_some())
+            .collect();
+        let shows = |source: &Source, w: &TxWitness| {
+            let record = claim.tx_records().iter().find(|r| r.source == source.id());
+            matches!(
+                (record.map(|r| r.fact), &w.proof),
+                (None, None)
+                    | (Some(TxFact::Included(_)), Some(TxProof::Included(_)))
+                    | (
+                        Some(TxFact::Conflicted(_)),
+                        Some(TxProof::Conflicted { .. })
+                    )
+            )
+        };
+        if tx.len() != locks.len() || locks.iter().zip(&tx).any(|(source, w)| !shows(source, w)) {
+            return Err(bad("the witness does not line up with P"));
+        }
         let settled: Vec<_> = parts
             .items
             .iter()
@@ -1478,6 +1742,7 @@ impl Filing {
         Ok(Self {
             publication,
             witness,
+            tx,
         })
     }
 
@@ -1487,6 +1752,10 @@ impl Filing {
     pub fn witness(&self) -> &Witness {
         &self.witness
     }
+    /// The evidence of each transaction lock the claim names, in P's order.
+    pub fn tx_witnesses(&self) -> &[TxWitness] {
+        &self.tx
+    }
 
     fn anchored(&self) -> bool {
         self.witness.activations.iter().any(|a| a.anchor.is_some())
@@ -1494,13 +1763,11 @@ impl Filing {
 
     pub fn to_bytes(&self, format: Format) -> Vec<u8> {
         let w = &self.witness;
-        let magic = match (format.compact(), self.anchored(), w.funded.is_empty()) {
-            (false, _, false) => F_MAGIC_FUNDED,
-            (false, false, true) => F_MAGIC,
-            (false, true, true) => F_MAGIC_ANCHORED,
-            (true, _, false) => F_MAGIC_COMPACT_FUNDED,
-            (true, false, true) => F_MAGIC_COMPACT,
-            (true, true, true) => F_MAGIC_COMPACT_ANCHORED,
+        let (plain, anchored, funded) = filing_magics(format);
+        let magic = match (self.anchored(), w.funded.is_empty()) {
+            (_, false) => funded,
+            (false, true) => plain,
+            (true, true) => anchored,
         };
         let mut bytes = magic.to_vec();
         put_blob(&mut bytes, &self.publication.to_bytes(format));
@@ -1537,19 +1804,30 @@ impl Filing {
         }
         put_count(&mut bytes, w.activations.len());
         for ActivationWitness { inclusion, anchor } in &w.activations {
-            put_blob(&mut bytes, &inclusion.transaction);
-            bytes.extend(inclusion.index.to_be_bytes());
-            put_count(&mut bytes, inclusion.siblings.len());
-            for sibling in &inclusion.siblings {
-                bytes.extend(sibling);
-            }
-            put_blob(&mut bytes, &inclusion.coinbase);
-            put_count(&mut bytes, inclusion.coinbase_siblings.len());
-            for sibling in &inclusion.coinbase_siblings {
-                bytes.extend(sibling);
-            }
+            put_inclusion(&mut bytes, inclusion);
             if let Some(anchor) = anchor {
                 put_blob(&mut bytes, &anchor.to_bytes());
+            }
+        }
+        if format.tx() {
+            put_count(&mut bytes, self.tx.len());
+            for TxWitness { anchor, proof } in &self.tx {
+                put_blob(&mut bytes, &anchor.to_bytes());
+                match proof {
+                    None => bytes.push(0),
+                    Some(TxProof::Included(inclusion)) => {
+                        bytes.push(1);
+                        put_inclusion(&mut bytes, inclusion);
+                    }
+                    Some(TxProof::Conflicted {
+                        unsigned,
+                        inclusion,
+                    }) => {
+                        bytes.push(2);
+                        put_blob(&mut bytes, unsigned);
+                        put_inclusion(&mut bytes, inclusion);
+                    }
+                }
             }
         }
         if !w.funded.is_empty() {
@@ -1591,14 +1869,7 @@ impl Filing {
                 "a filing is skipped of its checks of a lean format alone",
             ));
         }
-        let (plain, anchored_magic, funded_magic) = match format.compact() {
-            false => (F_MAGIC, F_MAGIC_ANCHORED, F_MAGIC_FUNDED),
-            true => (
-                F_MAGIC_COMPACT,
-                F_MAGIC_COMPACT_ANCHORED,
-                F_MAGIC_COMPACT_FUNDED,
-            ),
-        };
+        let (plain, anchored_magic, funded_magic) = filing_magics(format);
         let funded = bytes.starts_with(funded_magic);
         let anchored = funded || bytes.starts_with(anchored_magic);
         if bytes.len() > MAX_PUBLICATION_BYTES || !(anchored || bytes.starts_with(plain)) {
@@ -1665,23 +1936,30 @@ impl Filing {
                 _ => return Err(bad("filing source tag")),
             });
         }
-        let siblings = |r: &mut Reader| -> Result<Vec<[u8; 32]>, Error> {
-            (0..r.count(32)?).map(|_| r.array()).collect()
-        };
         let mut activations = Vec::new();
         for _ in 0..r.count(MAX_ITEMS)? {
-            let inclusion = Inclusion {
-                transaction: r.blob()?.to_vec(),
-                index: r.u32()?,
-                siblings: siblings(&mut r)?,
-                coinbase: r.blob()?.to_vec(),
-                coinbase_siblings: siblings(&mut r)?,
-            };
+            let inclusion = r.inclusion()?;
             let anchor = match anchored {
                 true => Some(Checkpoint::from_bytes(r.blob()?)?),
                 false => None,
             };
             activations.push(ActivationWitness { inclusion, anchor });
+        }
+        let mut tx = Vec::new();
+        if format.tx() {
+            for _ in 0..r.count(MAX_ITEMS)? {
+                let anchor = Checkpoint::from_bytes(r.blob()?)?;
+                let proof = match r.byte()? {
+                    0 => None,
+                    1 => Some(TxProof::Included(r.inclusion()?)),
+                    2 => Some(TxProof::Conflicted {
+                        unsigned: r.blob()?.to_vec(),
+                        inclusion: r.inclusion()?,
+                    }),
+                    _ => return Err(bad("filing transaction proof tag")),
+                };
+                tx.push(TxWitness { anchor, proof });
+            }
         }
         let mut outputs = Vec::new();
         if funded {
@@ -1693,7 +1971,7 @@ impl Filing {
         if !r.0.is_empty() {
             return Err(bad("trailing filing bytes"));
         }
-        let filing = Self::new(
+        let filing = Self::with_tx(
             publication,
             Witness {
                 notes: settled,
@@ -1701,11 +1979,25 @@ impl Filing {
                 activations,
                 funded: outputs,
             },
+            tx,
         )?;
         if filing.to_bytes(format) != bytes {
             return Err(bad("noncanonical filing"));
         }
         Ok(filing)
+    }
+}
+
+/// The magics of a filing in `format`: unanchored, anchored and funded.
+fn filing_magics(format: Format) -> (&'static [u8], &'static [u8], &'static [u8]) {
+    match format {
+        Format::Legacy => (F_MAGIC, F_MAGIC_ANCHORED, F_MAGIC_FUNDED),
+        Format::Compact | Format::Lean => (
+            F_MAGIC_COMPACT,
+            F_MAGIC_COMPACT_ANCHORED,
+            F_MAGIC_COMPACT_FUNDED,
+        ),
+        Format::Tx => (F_MAGIC_TX, F_MAGIC_TX_ANCHORED, F_MAGIC_TX_FUNDED),
     }
 }
 
@@ -1834,7 +2126,12 @@ pub fn named(base: &Base, filed: &[u8]) -> Result<Named, Error> {
 ///
 /// A lock may name any checkpoint on the chain the statement reads, its
 /// activation anchored to it, and a Pay is owed only with an activation
-/// ([`live`]).
+/// ([`live`]). A transaction lock's witness anchors it likewise, and shows
+/// what the claim advertises of it ([`TxRecord`]), verified: a lock whose
+/// anchor is not its checkpoint on the chain, or whose advertised inclusion
+/// or conflict does not verify, makes the claim ineligible, as an activation
+/// does. A lock advertising neither is no error: its Pay counts only once
+/// the chain reaches its expiry at depth.
 fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> Result<(), Error> {
     let publication = &filing.publication;
     publication.bind(base, request)?;
@@ -1919,6 +2216,51 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
             inclusion: w.inclusion.clone(),
         }
         .verify(chain, anchor, terms, max)?;
+    }
+    let locks = sources.iter().filter(|s| s.tx_terms().is_some());
+    for (source, w) in locks.zip(&filing.tx) {
+        let terms = source.tx_terms().expect("a transaction lock, filtered");
+        tx_anchored(chain, &w.anchor, terms)?;
+        let record = claim.tx_records().iter().find(|r| r.source == source.id());
+        match (record.map(|r| r.fact), &w.proof) {
+            (Some(TxFact::Included(reference)), Some(TxProof::Included(inclusion))) => {
+                TxInclusion {
+                    reference,
+                    inclusion: inclusion.clone(),
+                }
+                .verify(chain, &w.anchor, terms, max)?
+            }
+            (
+                Some(TxFact::Conflicted(reference)),
+                Some(TxProof::Conflicted {
+                    unsigned,
+                    inclusion,
+                }),
+            ) => Conflict {
+                unsigned: unsigned.clone(),
+                reference,
+                inclusion: inclusion.clone(),
+            }
+            .verify(chain, &w.anchor, terms, max)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether `anchor` is the checkpoint a transaction lock of `terms` names, at
+/// or below its start, and a block of `chain`: what a Pay of the lock by
+/// default needs of the heights it counts.
+fn tx_anchored(chain: &Chain, anchor: &Checkpoint, terms: &TxTerms) -> Result<(), Error> {
+    if anchor.profile() != chain.checkpoint().profile()
+        || chain.block_hash(anchor.height()) != Some(sha256d(anchor.header()))
+        || terms.profile() != anchor.profile()
+        || terms.checkpoint() != &anchor.commitment()
+        || terms.start() < anchor.height()
+    {
+        return Err(bad(
+            "transaction lock anchor is not its checkpoint on the chain",
+        ));
     }
     Ok(())
 }
@@ -2031,7 +2373,8 @@ fn judged(
         true => invalid_items(&filing, &parts.keyset, flagged)?,
         false => 0,
     };
-    let (mask, executed) = void(&parts.keyset, parts.graph.id, claim, evidence)?;
+    let max = parts.limits.max_transaction_bytes as usize;
+    let (mask, executed) = void(&parts.keyset, parts.graph.id, claim, evidence, chain, max)?;
     Ok(Owed {
         owed: live(
             claim,

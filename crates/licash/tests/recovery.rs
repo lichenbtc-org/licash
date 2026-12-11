@@ -15,18 +15,20 @@ mod common;
 use licash::{
     authorization::{Authorization, PreparedGrant, SignedProposal},
     base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe},
-    chain::{self, Activation, ActivationRef, Chain, Checkpoint, Inclusion},
-    claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim},
+    chain::{self, Activation, ActivationRef, Chain, Checkpoint, Conflict, Inclusion, TxReference},
+    claim::{self, ActivationRecord, Branch, Item, Source, TxFact, TxRecord, UnsignedClaim},
     crypto::{self, Point},
     hold,
     note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
     recovery::{
         self, disclosures, evidence_from_bytes, evidence_to_bytes, ActivationWitness, Evidence,
-        Filing, Format, Owed, Publication, SourceWitness, Witness,
+        Filing, Format, Owed, Publication, SourceWitness, TxProof, TxWitness, Witness,
     },
     request::Request,
     source::Certificate,
-    spend::{ChainProfile, FundedOutput, Output, Proposal, TimedLock, TimedTerms},
+    spend::{
+        ChainProfile, FundedOutput, Output, Proposal, ProposalId, TimedLock, TimedTerms, TxTerms,
+    },
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -56,6 +58,7 @@ fn base(keyset: Keyset) -> Base {
 fn base_at(keyset: Keyset, id: u32) -> Base {
     let mut deposit = [31; 36];
     deposit[32..].copy_from_slice(&7u32.to_le_bytes());
+    let slim = recovery::reserve_free(id);
     Base::new(Parts {
         nonce: [53; 32],
         holder_wots: [5; 32],
@@ -72,7 +75,7 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
             low_bits: 9,
             deposit_units: 4,
             close_height: 1_000,
-            reserve_alice: 20_000,
+            reserve_alice: if slim { 0 } else { 20_000 },
             reserve_hub: 100_000,
             to_self_delay: 6,
             commit_fee: 1_000,
@@ -112,9 +115,15 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
             max_rate_sat_per_kvb: 10_000,
             opening_fee_quote: 3_000,
         },
-        close: Close {
-            script: vec![0x51, 0x20, 3, 3, 3],
-            fee: 1_000,
+        close: match slim {
+            true => Close {
+                script: vec![],
+                fee: 0,
+            },
+            false => Close {
+                script: vec![0x51, 0x20, 3, 3, 3],
+                fee: 1_000,
+            },
         },
     })
     .unwrap()
@@ -4422,4 +4431,914 @@ fn a_funded_item_must_say_the_amount_its_output_names() {
             (owed, owed == 0)
         );
     }
+}
+
+// ----- transaction locks -----
+
+const TX_GRAPH: u32 = recovery::TX_LOCK_FROM;
+
+/// A segwit transaction spending each of `spent` (a tag and an output
+/// index), told apart from another by its `tag`.
+fn spending(spent: &[(u8, u32)], tag: u8) -> Transaction {
+    Transaction {
+        version: transaction::Version::TWO,
+        lock_time: absolute::LockTime::ZERO,
+        input: spent
+            .iter()
+            .map(|(txid, vout)| TxIn {
+                previous_output: OutPoint {
+                    txid: Txid::from_byte_array([*txid; 32]),
+                    vout: *vout,
+                },
+                witness: bitcoin::Witness::from_slice(&[vec![tag; 3], vec![0x51]]),
+                ..Default::default()
+            })
+            .collect(),
+        output: vec![TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x6a, 1, tag]),
+        }],
+    }
+}
+
+/// The CoinJoin of the lock, spending outpoints 1:0 and 2:0.
+fn coinjoin() -> Transaction {
+    spending(&[(1, 0), (2, 0)], 50)
+}
+
+/// A conflict of it, spending 2:0 and another.
+fn conflicting() -> Transaction {
+    spending(&[(9, 0), (2, 0)], 51)
+}
+
+/// What a txid is over: the transaction without its witnesses.
+fn unsigned_bytes(tx: &Transaction) -> Vec<u8> {
+    let mut bare = tx.clone();
+    bare.input.iter_mut().for_each(|i| i.witness.clear());
+    serialize(&bare)
+}
+
+/// Blocks 1 to `tip` on the regtest genesis, each holding the transactions
+/// placed at its height.
+fn tx_world(placed: &[(u32, &Transaction)], tip: u32) -> (Vec<Block>, Chain) {
+    let cp = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+    let mut previous: Header = deserialize(cp.header()).unwrap();
+    let mut blocks = vec![];
+    for height in 1..=tip {
+        let reserved = [7; 32];
+        let mut txdata = vec![Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::null(),
+                script_sig: ScriptBuf::from_bytes(vec![1, height as u8, 0]),
+                witness: bitcoin::Witness::from_slice(&[reserved]),
+                ..Default::default()
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(50_000),
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+            }],
+        }];
+        txdata.extend(
+            (placed.iter())
+                .filter(|(at, _)| *at == height)
+                .map(|(_, tx)| (*tx).clone()),
+        );
+        let mut wtxids: Vec<_> = txdata
+            .iter()
+            .map(|tx| tx.compute_wtxid().to_byte_array())
+            .collect();
+        wtxids[0] = [0; 32];
+        let mut script = vec![0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+        script.extend(pair(&merkle(wtxids), &reserved));
+        txdata[0].output.push(TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::from_bytes(script),
+        });
+        let mut block = Block {
+            header: Header {
+                version: Version::from_consensus(4),
+                prev_blockhash: previous.block_hash(),
+                merkle_root: previous.merkle_root,
+                time: previous.time + 600,
+                bits: CompactTarget::from_consensus(0x207fffff),
+                nonce: 0,
+            },
+            txdata,
+        };
+        block.header.merkle_root = block.compute_merkle_root().unwrap();
+        while block.header.validate_pow(block.header.target()).is_err() {
+            block.header.nonce += 1;
+        }
+        previous = block.header;
+        blocks.push(block);
+    }
+    let headers = blocks
+        .iter()
+        .map(|b| serialize(&b.header).try_into().unwrap())
+        .collect();
+    (
+        blocks,
+        Chain::verify(cp.clone(), &cp.commitment(), headers, 100).unwrap(),
+    )
+}
+
+/// `tx` as included at `height` of `blocks`.
+fn tx_reference(blocks: &[Block], height: u32, tx: &Transaction) -> (TxReference, Inclusion) {
+    let block = &blocks[height as usize - 1];
+    let index = block.txdata.iter().position(|t| t == tx).unwrap();
+    let raw = serialize(block);
+    (
+        TxReference {
+            height,
+            block_hash: block.block_hash().to_byte_array(),
+            txid: tx.compute_txid().to_byte_array(),
+        },
+        Inclusion::capture(&raw, index, raw.len()).unwrap(),
+    )
+}
+
+/// What a claim advertises of a lock and shows of it: `X` included.
+fn included(blocks: &[Block], height: u32) -> (TxFact, TxProof) {
+    let (reference, inclusion) = tx_reference(blocks, height, &coinjoin());
+    (TxFact::Included(reference), TxProof::Included(inclusion))
+}
+
+/// What a claim advertises of a lock and shows of it: a conflict of `X`.
+fn conflicted(blocks: &[Block], height: u32) -> (TxFact, TxProof) {
+    let (reference, inclusion) = tx_reference(blocks, height, &conflicting());
+    (
+        TxFact::Conflicted(reference),
+        TxProof::Conflicted {
+            unsigned: unsigned_bytes(&coinjoin()),
+            inclusion,
+        },
+    )
+}
+
+/// The Hub's evidence of a conflict of `X` at `height`.
+fn conflict_evidence(l: &TxLock, blocks: &[Block], height: u32) -> Evidence {
+    let (reference, inclusion) = tx_reference(blocks, height, &conflicting());
+    Evidence::Conflict {
+        source: l.id(),
+        conflict: Conflict {
+            unsigned: unsigned_bytes(&coinjoin()),
+            reference,
+            inclusion,
+        },
+        anchor: Box::new(genesis()),
+    }
+}
+
+fn genesis() -> Checkpoint {
+    Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap()
+}
+
+/// A transaction lock of `X` between blocks 1 and 5, buried twice, which a
+/// payee holds the Pay of and the payer's refund of: certified by the hub.
+struct TxLock {
+    o: Opened,
+    signed: SignedProposal,
+    cert: Certificate,
+    bob_note: Note,
+    pay: Derivation,
+    refund: Derivation,
+}
+
+fn tx_lock(graph: u32) -> TxLock {
+    let o = open_at(graph);
+    let keyset = o.base.parts().keyset.clone();
+    let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
+    let pay = derive(SPEND, &hold(), 4, 61, 0);
+    let refund = derive(SPEND, &hold(), 4, 67, 0);
+    let cp = genesis();
+    let terms = TxTerms::new(
+        cp.profile(),
+        cp.commitment(),
+        1,
+        5,
+        2,
+        coinjoin().compute_txid().to_byte_array(),
+    )
+    .unwrap();
+    let lock = TimedLock::new(terms, vec![outd(&refund)], Msat::ZERO).unwrap();
+    let body = proposal(
+        &keyset,
+        std::slice::from_ref(&bob_note),
+        point(43),
+        vec![outd(&pay)],
+        Some(lock),
+    )
+    .unwrap();
+    let signed = sign_with(
+        &keyset,
+        body,
+        std::slice::from_ref(&bob_note),
+        Authorization::Plain,
+        &[owner(41, 29, 0)],
+    )
+    .unwrap();
+    let cert = attest(&o.issuer, &signed, std::slice::from_ref(&bob_note)).unwrap();
+    TxLock {
+        o,
+        signed,
+        cert,
+        bob_note,
+        pay,
+        refund,
+    }
+}
+
+impl TxLock {
+    fn id(&self) -> ProposalId {
+        self.signed.proposal().id()
+    }
+
+    /// The claim of one item of `branch`, advertising `fact`, signed, and
+    /// its request.
+    fn publish(&self, branch: Branch, fact: Option<TxFact>) -> (Publication, Request) {
+        self.try_publish(branch, fact).unwrap()
+    }
+
+    fn try_publish(
+        &self,
+        branch: Branch,
+        fact: Option<TxFact>,
+    ) -> Result<(Publication, Request), licash::Error> {
+        let d = match branch {
+            Branch::Pay => &self.pay,
+            Branch::Refund => &self.refund,
+        };
+        let item = Item::Pending {
+            message: d.message().clone(),
+            amount: d.amount(),
+            blinding: d.blinding(),
+            source: self.id(),
+            branch,
+            index: 0,
+            preimage: None,
+        };
+        let parts = self.o.base.parts();
+        let unsigned = UnsignedClaim::with_tx(
+            claim::Context {
+                base: self.o.base.digest(),
+                deposit: parts.deposit,
+                cap: parts.cap,
+            },
+            &parts.keyset,
+            4,
+            claim::Parts {
+                items: vec![item],
+                sources: vec![Source::Admitted(self.cert.clone())],
+                activations: vec![],
+                authorizations: vec![d.message().clone()],
+            },
+            (fact.into_iter())
+                .map(|fact| TxRecord {
+                    source: self.id(),
+                    fact,
+                })
+                .collect(),
+            LIMIT,
+        )?;
+        let p = Publication::sign(unsigned, &hold_keys(std::slice::from_ref(d)), LIMIT)?;
+        let request = Request {
+            amount: 4,
+            claim_digest: *p.claim().digest(),
+        };
+        Ok((p, request))
+    }
+
+    /// The witness of the lock that shows nothing of it, but its anchor.
+    fn no_proof(&self) -> Vec<TxWitness> {
+        vec![TxWitness {
+            anchor: genesis(),
+            proof: None,
+        }]
+    }
+
+    fn witness(&self) -> Witness {
+        Witness {
+            notes: vec![],
+            sources: vec![SourceWitness::Certified {
+                proposal: self.signed.proposal().clone(),
+                signatures: self.signed.signatures().to_vec(),
+            }],
+            activations: vec![],
+            funded: vec![],
+        }
+    }
+
+    /// The filing of a claim of `branch` advertising and showing `shown`,
+    /// anchored at `anchor`, as bytes, with its request.
+    fn filed(
+        &self,
+        branch: Branch,
+        shown: Option<(TxFact, TxProof)>,
+        anchor: Checkpoint,
+    ) -> (Vec<u8>, Request) {
+        let (fact, proof) = shown.unzip();
+        let (p, request) = self.publish(branch, fact);
+        let filing = Filing::with_tx(p, self.witness(), vec![TxWitness { anchor, proof }]).unwrap();
+        (filing.to_bytes(Format::of(&self.o.base)), request)
+    }
+
+    fn owed(
+        &self,
+        branch: Branch,
+        shown: Option<(TxFact, TxProof)>,
+        chain: &Chain,
+        evidence: &[Evidence],
+    ) -> Result<Owed, licash::Error> {
+        let (bytes, request) = self.filed(branch, shown, genesis());
+        recovery::owed(&self.o.base, &request, &bytes, evidence, chain)
+    }
+}
+
+fn owed_amount(decided: Result<Owed, licash::Error>) -> (u32, bool) {
+    let decided = decided.unwrap();
+    (decided.owed, decided.ineligible.is_some())
+}
+
+#[test]
+fn an_included_transaction_owes_the_pay_early_and_nothing_else_does() {
+    let l = tx_lock(TX_GRAPH);
+    let x = coinjoin();
+    // X at block 2, buried twice by block 3, well before expiry 5 + depth 2.
+    for tip in [3, 4, 6] {
+        let (blocks, chain) = tx_world(&[(2, &x)], tip);
+        let shown = included(&blocks, 2);
+        assert_eq!(
+            owed_amount(l.owed(Branch::Pay, Some(shown.clone()), &chain, &[])),
+            (4, false),
+            "tip {tip}"
+        );
+        // Unadvertised, the Pay waits for the expiry; it is no error.
+        assert_eq!(
+            owed_amount(l.owed(Branch::Pay, None, &chain, &[])),
+            (0, false)
+        );
+        // An inclusion is no refund.
+        assert!(l.try_publish(Branch::Refund, Some(shown.0)).is_err());
+    }
+}
+
+#[test]
+fn a_conflict_owes_the_refund_and_the_refund_is_never_owed_by_expiry() {
+    let l = tx_lock(TX_GRAPH);
+    let (blocks, chain) = tx_world(&[(3, &conflicting())], 6);
+    let shown = conflicted(&blocks, 3);
+    let refunded = l.owed(Branch::Refund, Some(shown.clone()), &chain, &[]);
+    assert_eq!(owed_amount(refunded), (4, false));
+    // A conflict is no Pay.
+    assert!(l.try_publish(Branch::Pay, Some(shown.0)).is_err());
+    // Past the expiry at depth with neither, the Refund is still owed nothing.
+    for tip in [3, 7, 12] {
+        let (_, chain) = tx_world(&[], tip);
+        assert_eq!(
+            owed_amount(l.owed(Branch::Refund, None, &chain, &[])),
+            (0, false),
+            "tip {tip}"
+        );
+    }
+}
+
+#[test]
+fn a_pay_is_owed_by_default_once_the_chain_reaches_the_expiry_at_depth() {
+    let l = tx_lock(TX_GRAPH);
+    // Expiry 5 and depth 2: block 7 is the first that settles it.
+    for (tip, owed) in [(1, 0), (5, 0), (6, 0), (7, 4), (9, 4)] {
+        let (_, chain) = tx_world(&[], tip);
+        assert_eq!(
+            owed_amount(l.owed(Branch::Pay, None, &chain, &[])),
+            (owed, false),
+            "tip {tip}"
+        );
+    }
+}
+
+#[test]
+fn a_transaction_lock_is_shown_with_its_anchor_and_what_it_advertises_verified() {
+    let l = tx_lock(TX_GRAPH);
+    let x = coinjoin();
+    let y = conflicting();
+    let (blocks, chain) = tx_world(&[(2, &x), (5, &x), (3, &y)], 8);
+    let shown = included(&blocks, 2);
+    let ineligible = |bytes: &[u8], request: &Request, chain: &Chain| {
+        let decided = recovery::owed(&l.o.base, request, bytes, &[], chain).unwrap();
+        (decided.owed, decided.ineligible.is_some())
+    };
+
+    // No witness of the lock at all, so no anchor: the filing does not line up.
+    let (p, _) = l.publish(Branch::Pay, None);
+    assert!(Filing::new(p.clone(), l.witness()).is_err());
+    assert!(Filing::with_tx(p, l.witness(), vec![]).is_err());
+    // A witness that shows what the claim does not, or not what it does.
+    let (p, _) = l.publish(Branch::Pay, Some(shown.0));
+    let anchored = |proof| {
+        vec![TxWitness {
+            anchor: genesis(),
+            proof,
+        }]
+    };
+    assert!(Filing::with_tx(p.clone(), l.witness(), anchored(None)).is_err());
+    assert!(Filing::with_tx(p, l.witness(), anchored(Some(conflicted(&blocks, 3).1))).is_err());
+    let (p, _) = l.publish(Branch::Pay, None);
+    assert!(Filing::with_tx(p, l.witness(), anchored(Some(shown.1.clone()))).is_err());
+
+    // An anchor that is not the lock's checkpoint, or not on the chain.
+    let second = |header: &Header| {
+        let cp = genesis();
+        let first: Header = deserialize(cp.header()).unwrap();
+        let times = vec![first.time, header.time];
+        let bytes = serialize(header).try_into().unwrap();
+        Checkpoint::new(cp.profile(), 1, bytes, times, None).unwrap()
+    };
+    let (other, _) = tx_world(&[(2, &spending(&[(8, 0)], 70))], 2);
+    for anchor in [
+        Checkpoint::genesis(ChainProfile::Core30Mainnet).unwrap(),
+        second(&other[0].header),
+        second(&blocks[0].header),
+    ] {
+        let (bytes, request) = l.filed(Branch::Pay, Some(shown.clone()), anchor);
+        assert_eq!(ineligible(&bytes, &request, &chain), (0, true));
+    }
+
+    // An inclusion that is outside the window, not buried, of another
+    // transaction, or edited fails the claim, not the item alone.
+    let late = included(&blocks, 5);
+    let (bytes, request) = l.filed(Branch::Pay, Some(late), genesis());
+    assert_eq!(ineligible(&bytes, &request, &chain), (0, true));
+    let (_, shallow) = tx_world(&[(4, &x)], 4);
+    let (blocks4, _) = tx_world(&[(4, &x)], 4);
+    let (bytes, request) = l.filed(Branch::Pay, Some(included(&blocks4, 4)), genesis());
+    assert_eq!(ineligible(&bytes, &request, &shallow), (0, true));
+    let (TxFact::Included(reference), TxProof::Included(inclusion)) = shown.clone() else {
+        unreachable!()
+    };
+    for field in 0..3 {
+        let (mut reference, mut inclusion) = (reference, inclusion.clone());
+        match field {
+            0 => reference.height = 3,
+            1 => reference.txid[0] ^= 1,
+            _ => inclusion.index += 1,
+        }
+        let edited = (TxFact::Included(reference), TxProof::Included(inclusion));
+        let (bytes, request) = l.filed(Branch::Pay, Some(edited), genesis());
+        assert_eq!(ineligible(&bytes, &request, &chain), (0, true), "{field}");
+    }
+    let (bytes, request) = l.filed(Branch::Pay, Some(shown), genesis());
+    assert_eq!(ineligible(&bytes, &request, &chain), (4, false));
+}
+
+#[test]
+fn a_conflict_that_does_not_verify_fails_the_claim_that_advertises_it() {
+    let l = tx_lock(TX_GRAPH);
+    let (blocks, chain) = tx_world(&[(3, &conflicting())], 6);
+    let shown = conflicted(&blocks, 3);
+    let (TxFact::Conflicted(_), TxProof::Conflicted { inclusion, .. }) = shown.clone() else {
+        unreachable!()
+    };
+    let bad = TxProof::Conflicted {
+        unsigned: unsigned_bytes(&spending(&[(1, 0)], 52)),
+        inclusion,
+    };
+    let (bytes, request) = l.filed(Branch::Refund, Some((shown.0, bad)), genesis());
+    let decided = recovery::owed(&l.o.base, &request, &bytes, &[], &chain).unwrap();
+    assert!(decided.ineligible.is_some() && decided.owed == 0);
+    // Shallow, in the last block, or not a conflict at all.
+    let (blocks, chain) = tx_world(&[(3, &conflicting())], 3);
+    assert!(l
+        .owed(Branch::Refund, Some(conflicted(&blocks, 3)), &chain, &[])
+        .unwrap()
+        .ineligible
+        .is_some());
+}
+
+#[test]
+fn a_hub_conflict_voids_the_default_pay_and_is_its_error_when_it_does_not_hold() {
+    let l = tx_lock(TX_GRAPH);
+    let (blocks, chain) = tx_world(&[(3, &conflicting())], 7);
+    // Without it the chain's expiry owes the Pay by default.
+    assert_eq!(
+        owed_amount(l.owed(Branch::Pay, None, &chain, &[])),
+        (4, false)
+    );
+    let evidence = conflict_evidence(&l, &blocks, 3);
+    let voided = l
+        .owed(Branch::Pay, None, &chain, std::slice::from_ref(&evidence))
+        .unwrap();
+    assert_eq!(
+        (voided.owed, voided.mask, voided.ineligible),
+        (0, 0b1, None)
+    );
+    // It discloses nothing, and voids no one note.
+    assert_eq!(
+        disclosures(std::slice::from_ref(&evidence)).unwrap().used,
+        0
+    );
+    assert_eq!(voided.disclosures.used, 0);
+    let keyset = &l.o.base.parts().keyset;
+    assert!(!recovery::voids_note(keyset, l.pay.message(), &evidence).unwrap());
+
+    // It voids the Pay of a lock, and a Refund of it is no item it voids.
+    let (rblocks, rchain) = tx_world(&[(3, &conflicting())], 7);
+    let refund = l.owed(
+        Branch::Refund,
+        Some(conflicted(&rblocks, 3)),
+        &rchain,
+        std::slice::from_ref(&evidence),
+    );
+    assert!(refund.is_err(), "voids nothing");
+
+    let Evidence::Conflict {
+        source,
+        conflict,
+        anchor,
+    } = evidence.clone()
+    else {
+        unreachable!()
+    };
+    let attempt = |source, conflict, anchor, chain: &Chain| {
+        let e = Evidence::Conflict {
+            source,
+            conflict,
+            anchor,
+        };
+        l.owed(Branch::Pay, None, chain, &[e])
+    };
+    assert!(attempt(source, conflict.clone(), anchor.clone(), &chain).is_ok());
+    // Another source, a transaction that is not X, a conflict outside the
+    // window or not buried, an anchor that is not the lock's.
+    assert!(attempt(
+        ProposalId::from_bytes([1; 32]),
+        conflict.clone(),
+        anchor.clone(),
+        &chain
+    )
+    .is_err());
+    let mut wrong_tx = conflict.clone();
+    wrong_tx.unsigned = unsigned_bytes(&spending(&[(1, 0)], 52));
+    assert!(attempt(source, wrong_tx, anchor.clone(), &chain).is_err());
+    for height in [1, 5] {
+        let (blocks, chain) = tx_world(&[(height, &conflicting())], 7);
+        let Evidence::Conflict { conflict, .. } = conflict_evidence(&l, &blocks, height) else {
+            unreachable!()
+        };
+        assert!(
+            attempt(source, conflict, anchor.clone(), &chain).is_err(),
+            "{height}"
+        );
+    }
+    let (blocks, shallow) = tx_world(&[(3, &conflicting())], 3);
+    let Evidence::Conflict {
+        conflict: shallow_conflict,
+        ..
+    } = conflict_evidence(&l, &blocks, 3)
+    else {
+        unreachable!()
+    };
+    assert!(l
+        .owed(
+            Branch::Pay,
+            None,
+            &shallow,
+            &[Evidence::Conflict {
+                source,
+                conflict: shallow_conflict,
+                anchor
+            }]
+        )
+        .is_err());
+    let mainnet = Checkpoint::genesis(ChainProfile::Core30Mainnet).unwrap();
+    assert!(attempt(source, conflict, Box::new(mainnet), &chain).is_err());
+}
+
+#[test]
+fn a_conflict_is_cited_and_read_by_graphs_of_transaction_locks_alone() {
+    let l = tx_lock(TX_GRAPH);
+    let keyset = l.o.base.parts().keyset.clone();
+    let (blocks, _) = tx_world(&[(3, &conflicting())], 7);
+    let evidence = vec![
+        conflict_evidence(&l, &blocks, 3),
+        Evidence::Expired { source: l.id() },
+    ];
+    let bytes = evidence_to_bytes(&evidence);
+    let read = evidence_from_bytes(&keyset, TX_GRAPH, &bytes).unwrap();
+    assert_eq!(evidence_to_bytes(&read), bytes);
+    assert!(evidence_from_bytes(&keyset, TX_GRAPH - 1, &bytes).is_err());
+    for n in 0..bytes.len() {
+        assert!(
+            evidence_from_bytes(&keyset, TX_GRAPH, &bytes[..n]).is_err(),
+            "{n}"
+        );
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(evidence_from_bytes(&keyset, TX_GRAPH, &trailing).is_err());
+    // The bytes of the evidence of every graph are unchanged: a count, a tag
+    // and a source.
+    let expired = evidence_to_bytes(&evidence[1..]);
+    let mut pinned = 1u32.to_be_bytes().to_vec();
+    pinned.push(3);
+    pinned.extend(l.id().as_bytes());
+    assert_eq!(expired, pinned);
+    assert_eq!(
+        evidence_from_bytes(&keyset, TX_GRAPH - 1, &expired)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A statement of an earlier graph refuses a conflict outright.
+    let earlier = tx_lock(TX_GRAPH - 1);
+    let (_, chain) = tx_world(&[(3, &conflicting())], 7);
+    let (p, request) = earlier.publish(Branch::Pay, None);
+    let filing = Filing::with_tx(p, earlier.witness(), earlier.no_proof()).unwrap();
+    let bytes = filing.to_bytes(Format::of(&earlier.o.base));
+    let cited = [conflict_evidence(&earlier, &blocks, 3)];
+    assert!(recovery::owed(&earlier.o.base, &request, &bytes, &cited, &chain).is_err());
+}
+
+#[test]
+fn a_pay_of_a_transaction_lock_is_immune_to_a_spend_sharing_an_input_but_not_to_its_own() {
+    let l = tx_lock(TX_GRAPH);
+    let keyset = l.o.base.parts().keyset.clone();
+    let x = coinjoin();
+    let (blocks, chain) = tx_world(&[(2, &x)], 7);
+    let shared = Evidence::Spend {
+        signed: spend(
+            &l.o,
+            std::slice::from_ref(&l.bob_note),
+            &[owner(41, 29, 0)],
+            vec![bob(4, 2)],
+        ),
+        unlock: None,
+    };
+    let pay_note = mint(&l.o.issuer, &keyset, &l.pay);
+    let own = Evidence::Spend {
+        signed: spend(
+            &l.o,
+            std::slice::from_ref(&pay_note),
+            &[owner(SPEND, 61, 0)],
+            vec![bob(4, 3)],
+        ),
+        unlock: None,
+    };
+    // Advertised or by default, the payer's other spend voids nothing.
+    for shown in [Some(included(&blocks, 2)), None] {
+        let shared = std::slice::from_ref(&shared);
+        assert!(l.owed(Branch::Pay, shown, &chain, shared).is_err());
+    }
+    // Her own note's spend still does.
+    let voided = l
+        .owed(Branch::Pay, Some(included(&blocks, 2)), &chain, &[own])
+        .unwrap();
+    assert_eq!((voided.owed, voided.mask), (0, 0b1));
+
+    // A Refund of a lock is not immune: the payer spent its inputs elsewhere.
+    let (rblocks, rchain) = tx_world(&[(3, &conflicting())], 7);
+    let refunded = l
+        .owed(
+            Branch::Refund,
+            Some(conflicted(&rblocks, 3)),
+            &rchain,
+            &[shared],
+        )
+        .unwrap();
+    assert_eq!((refunded.owed, refunded.mask), (0, 0b1));
+}
+
+#[test]
+fn a_preimage_or_an_expiry_is_no_evidence_against_a_transaction_lock() {
+    let l = tx_lock(TX_GRAPH);
+    let (_, chain) = tx_world(&[], 7);
+    for evidence in [
+        Evidence::PayPreimage {
+            source: l.id(),
+            preimage: Z,
+        },
+        Evidence::Expired { source: l.id() },
+    ] {
+        for branch in [Branch::Pay, Branch::Refund] {
+            let cited = std::slice::from_ref(&evidence);
+            assert!(l.owed(branch, None, &chain, cited).is_err());
+        }
+    }
+}
+
+#[test]
+fn what_a_claim_advertises_of_a_lock_is_signed_by_its_holder() {
+    let l = tx_lock(TX_GRAPH);
+    let x = coinjoin();
+    let (blocks, chain) = tx_world(&[(2, &x), (3, &x)], 7);
+    let (fact, _) = included(&blocks, 2);
+    let (with, with_request) = l.publish(Branch::Pay, Some(fact));
+    let (without, without_request) = l.publish(Branch::Pay, None);
+    assert_ne!(with_request.claim_digest, without_request.claim_digest);
+
+    // Swapped for another block, or stripped: not the claim she signed.
+    let TxFact::Included(mut moved) = fact else {
+        unreachable!()
+    };
+    moved.height = 3;
+    let (_, swapped_request) = l.publish(Branch::Pay, Some(TxFact::Included(moved)));
+    assert_ne!(swapped_request.claim_digest, with_request.claim_digest);
+    let stripped = Filing::with_tx(
+        without.clone(),
+        l.witness(),
+        vec![TxWitness {
+            anchor: genesis(),
+            proof: None,
+        }],
+    )
+    .unwrap();
+    let format = Format::of(&l.o.base);
+    let bytes = stripped.to_bytes(format);
+    let decided = recovery::owed(&l.o.base, &with_request, &bytes, &[], &chain).unwrap();
+    assert!(decided.ineligible.is_some() && decided.owed == 0);
+    let decided = recovery::owed(&l.o.base, &without_request, &bytes, &[], &chain).unwrap();
+    assert_eq!((decided.owed, decided.ineligible), (4, None));
+
+    // The bytes of P carry the record: edited in place, they do not read.
+    let keyset = l.o.base.parts().keyset.clone();
+    let signed = with.to_bytes(format);
+    assert!(signed.starts_with(b"LICASH-P\x04"));
+    assert!(Publication::from_bytes(format, &keyset, LIMIT, &signed).is_ok());
+    let record = fact_bytes(&fact);
+    let at = signed
+        .windows(record.len())
+        .position(|w| w == record)
+        .expect("the record is in P");
+    for offset in 0..record.len() {
+        let mut edited = signed.clone();
+        edited[at + offset] ^= 1;
+        assert!(
+            Publication::from_bytes(format, &keyset, LIMIT, &edited).is_err(),
+            "{offset}"
+        );
+    }
+    // Dropped from P by its count, the claim signed is another's.
+    let mut dropped = signed.clone();
+    let count_at = at - 32 - 4;
+    assert_eq!(&dropped[count_at..count_at + 4], &1u32.to_be_bytes());
+    dropped[count_at..count_at + 4].copy_from_slice(&0u32.to_be_bytes());
+    dropped.drain(count_at + 4..count_at + 4 + 32 + record.len());
+    assert!(Publication::from_bytes(format, &keyset, LIMIT, &dropped).is_err());
+}
+
+/// `kind ‖ reference`, as P writes a fact.
+fn fact_bytes(fact: &TxFact) -> Vec<u8> {
+    let (kind, reference) = match fact {
+        TxFact::Included(reference) => (0, reference),
+        TxFact::Conflicted(reference) => (1, reference),
+    };
+    let mut bytes = vec![kind];
+    bytes.extend(reference.to_bytes());
+    bytes
+}
+
+#[test]
+fn a_filing_of_transaction_locks_is_strict_and_of_graphs_that_read_them_alone() {
+    let l = tx_lock(TX_GRAPH);
+    let keyset = l.o.base.parts().keyset.clone();
+    let (blocks, chain) = tx_world(&[(2, &coinjoin()), (3, &conflicting())], 7);
+    assert_eq!(Format::of(&l.o.base), Format::Tx);
+    for (branch, shown) in [
+        (Branch::Pay, None),
+        (Branch::Pay, Some(included(&blocks, 2))),
+        (Branch::Refund, Some(conflicted(&blocks, 3))),
+        (Branch::Refund, None),
+    ] {
+        let (bytes, request) = l.filed(branch, shown.clone(), genesis());
+        assert!(bytes.starts_with(b"LICASH-F\x21") || bytes.starts_with(b"LICASH-F\x22"));
+        let read = Filing::from_bytes(Format::Tx, &keyset, LIMIT, &bytes).unwrap();
+        assert_eq!(read.to_bytes(Format::Tx), bytes);
+        assert_eq!(read.tx_witnesses().len(), 1);
+        for n in 0..bytes.len() {
+            assert!(
+                Filing::from_bytes(Format::Tx, &keyset, LIMIT, &bytes[..n]).is_err(),
+                "prefix {n}"
+            );
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(Filing::from_bytes(Format::Tx, &keyset, LIMIT, &trailing).is_err());
+        // The other formats read none of it.
+        for format in [Format::Lean, Format::Compact, Format::Legacy] {
+            assert!(Filing::from_bytes(format, &keyset, LIMIT, &bytes).is_err());
+        }
+        assert!(bytes.len() <= recovery::MAX_PUBLICATION_BYTES);
+        let decided = recovery::owed(&l.o.base, &request, &bytes, &[], &chain).unwrap();
+        assert_eq!(decided.ineligible, None);
+    }
+}
+
+#[test]
+fn a_claim_of_a_transaction_lock_is_ineligible_before_the_graphs_that_read_them() {
+    let earlier = tx_lock(TX_GRAPH - 1);
+    let keyset = earlier.o.base.parts().keyset.clone();
+    let (_, chain) = tx_world(&[], 9);
+    let format = Format::of(&earlier.o.base);
+    assert_eq!(format, Format::Lean);
+    for branch in [Branch::Pay, Branch::Refund] {
+        let (p, request) = earlier.publish(branch, None);
+        let publication = p.to_bytes(format);
+        assert!(publication.starts_with(b"LICASH-P\x03"));
+        assert!(Publication::from_bytes(format, &keyset, LIMIT, &publication).is_err());
+        let filing = Filing::with_tx(p, earlier.witness(), earlier.no_proof()).unwrap();
+        let bytes = filing.to_bytes(format);
+        assert!(bytes.starts_with(b"LICASH-F\x11") || bytes.starts_with(b"LICASH-F\x12"));
+        assert!(Filing::from_bytes(format, &keyset, LIMIT, &bytes).is_err());
+        let decided = recovery::owed(&earlier.o.base, &request, &bytes, &[], &chain).unwrap();
+        assert_eq!((decided.owed, decided.ineligible.is_some()), (0, true));
+        // And against evidence, as any ineligible claim.
+        let cited = [Evidence::Expired {
+            source: earlier.id(),
+        }];
+        assert!(recovery::owed(&earlier.o.base, &request, &bytes, &cited, &chain).is_err());
+    }
+}
+
+#[test]
+fn filings_before_transaction_locks_keep_their_magics_and_graph_20_files_its_own() {
+    for (graph, filing, publication) in [
+        (
+            recovery::SLIM_FROM,
+            &b"LICASH-F\x11"[..],
+            &b"LICASH-P\x03"[..],
+        ),
+        (TX_GRAPH - 1, &b"LICASH-F\x11"[..], &b"LICASH-P\x03"[..]),
+        (TX_GRAPH, &b"LICASH-F\x21"[..], &b"LICASH-P\x04"[..]),
+    ] {
+        let o = open_at(graph);
+        let format = Format::of(&o.base);
+        let (s, request, _) = settled(&o, 2);
+        let bytes = s.to_bytes(format);
+        assert!(bytes.starts_with(filing), "{graph}");
+        assert!(s.publication().to_bytes(format).starts_with(publication));
+        let keyset = &o.base.parts().keyset;
+        let read = Filing::from_bytes(format, keyset, LIMIT, &bytes).unwrap();
+        assert_eq!(read.to_bytes(format), bytes);
+        assert_eq!(owed_of(&o, &request, &bytes).owed, 8);
+        // What a graph of locks writes of a claim of none: P's count of
+        // records and the filing's of witnesses, two zero counts more.
+        if graph == TX_GRAPH {
+            let compact = s.to_bytes(Format::Lean);
+            assert_eq!(bytes.len(), compact.len() + 8);
+        }
+    }
+}
+
+#[test]
+fn the_branch_a_transaction_lock_owes_follows_its_facts_and_its_expiry() {
+    let x = coinjoin();
+    let (blocks, _) = tx_world(&[(2, &x), (3, &conflicting())], 7);
+    let cp = genesis();
+    let terms = TxTerms::new(cp.profile(), cp.commitment(), 1, 5, 2, [1; 32]).unwrap();
+    let (paid, _) = included(&blocks, 2);
+    let (refunded, _) = conflicted(&blocks, 3);
+    for judged in [0, 6, 7, 100] {
+        assert_eq!(
+            recovery::tx_lock_owes(&terms, Some(&paid), judged),
+            Some(Branch::Pay)
+        );
+        assert_eq!(
+            recovery::tx_lock_owes(&terms, Some(&refunded), judged),
+            Some(Branch::Refund)
+        );
+        let by_default = (judged >= 7).then_some(Branch::Pay);
+        assert_eq!(recovery::tx_lock_owes(&terms, None, judged), by_default);
+    }
+    assert!(recovery::tx_locks(TX_GRAPH) && !recovery::tx_locks(TX_GRAPH - 1));
+}
+
+#[test]
+fn a_body_that_is_not_its_certified_transaction_lock_is_ineligible() {
+    let l = tx_lock(TX_GRAPH);
+    let (_, chain) = tx_world(&[], 7);
+    let (p, request) = l.publish(Branch::Pay, None);
+    let mut signatures = l.signed.signatures().to_vec();
+    signatures[0].0[0] ^= 1;
+    let witness = Witness {
+        sources: vec![SourceWitness::Certified {
+            proposal: l.signed.proposal().clone(),
+            signatures,
+        }],
+        ..l.witness()
+    };
+    let filing = Filing::with_tx(
+        p,
+        witness,
+        vec![TxWitness {
+            anchor: genesis(),
+            proof: None,
+        }],
+    )
+    .unwrap();
+    let bytes = filing.to_bytes(Format::Tx);
+    let decided = recovery::owed(&l.o.base, &request, &bytes, &[], &chain).unwrap();
+    assert_eq!((decided.owed, decided.ineligible.is_some()), (0, true));
 }

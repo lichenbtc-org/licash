@@ -7,7 +7,7 @@
 
 use crate::{
     amount::MSAT_PER_SAT,
-    chain::ActivationRef,
+    chain::{ActivationRef, TxReference},
     crypto::{tagged_hash, ScalarBytes},
     hold,
     note::{Keyset, Message},
@@ -93,8 +93,7 @@ impl Source {
         }
     }
     /// The terms of a hash lock: none of a plain source, nor of a
-    /// transaction lock ([`Self::tx_terms`]), which a claim does not take
-    /// yet ([`UnsignedClaim::new`]).
+    /// transaction lock ([`Self::tx_terms`]).
     pub fn terms(&self) -> Option<&TimedTerms> {
         match self {
             Self::Plain { .. } => None,
@@ -257,6 +256,44 @@ pub struct ActivationRecord {
     pub reference: ActivationRef,
 }
 
+/// What a claim advertises of a transaction lock's transaction `X`: the
+/// block and id of `X` itself (`Included`), which owes the Pay early, or of
+/// a transaction `Y` spending an input of it (`Conflicted`), which owes the
+/// Refund. Metadata only, like an [`ActivationRecord`]: it earns nothing
+/// until its witness verifies on the chain the statement reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxFact {
+    Included(TxReference),
+    Conflicted(TxReference),
+}
+
+impl TxFact {
+    /// The branch this fact is advertised for.
+    pub fn branch(&self) -> Branch {
+        match self {
+            Self::Included(_) => Branch::Pay,
+            Self::Conflicted(_) => Branch::Refund,
+        }
+    }
+
+    /// `kind ‖ reference`, the kind 0 for `Included`, 1 for `Conflicted`.
+    pub(crate) fn encode(&self, bytes: &mut Vec<u8>) {
+        let (kind, reference) = match self {
+            Self::Included(reference) => (0, reference),
+            Self::Conflicted(reference) => (1, reference),
+        };
+        bytes.push(kind);
+        bytes.extend(reference.to_bytes());
+    }
+}
+
+/// A [`TxFact`] of the transaction lock `source`: at most one a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TxRecord {
+    pub source: ProposalId,
+    pub fact: TxFact,
+}
+
 #[derive(Clone)]
 pub struct Parts {
     pub items: Vec<Item>,
@@ -273,6 +310,7 @@ pub struct UnsignedClaim {
     keyset: [u8; 32],
     amount: u32,
     parts: Parts,
+    tx: Vec<TxRecord>,
     hold_root: [u8; 32],
     digest: [u8; 32],
 }
@@ -282,11 +320,28 @@ impl std::fmt::Debug for UnsignedClaim {
     }
 }
 impl UnsignedClaim {
+    /// A claim that advertises nothing of its transaction locks, if any.
     pub fn new(
         context: Context,
         keyset: &Keyset,
         amount: u32,
+        parts: Parts,
+        authorization_limit: usize,
+    ) -> Result<Self, Error> {
+        Self::with_tx(context, keyset, amount, parts, vec![], authorization_limit)
+    }
+
+    /// A claim that advertises `tx` of its transaction locks: in source-id
+    /// order, a [`TxFact::Included`] of a source whose items are Pay and a
+    /// [`TxFact::Conflicted`] of one whose items are Refund. A claim of a
+    /// transaction lock signs them in its digest, under tags a claim of none
+    /// does not have, so that none is stripped or swapped.
+    pub fn with_tx(
+        context: Context,
+        keyset: &Keyset,
+        amount: u32,
         mut parts: Parts,
+        tx: Vec<TxRecord>,
         authorization_limit: usize,
     ) -> Result<Self, Error> {
         if amount == 0
@@ -299,9 +354,6 @@ impl UnsignedClaim {
         let mut sources: BTreeMap<ProposalId, Source> = BTreeMap::new();
         for source in parts.sources {
             source.reference_bytes()?;
-            if source.tx_terms().is_some() {
-                return Err(bad("a transaction lock is not claimed yet"));
-            }
             if let Source::Admitted(cert) = &source {
                 cert.verify(keyset)?;
             }
@@ -362,6 +414,11 @@ impl UnsignedClaim {
                         return Err(bad("duplicate claimed source output"));
                     }
                     match (metadata.terms(), branch, preimage) {
+                        _ if metadata.tx_terms().is_some() => {
+                            if preimage.is_some() {
+                                return Err(bad("a preimage of a transaction lock"));
+                            }
+                        }
                         (None, Branch::Pay, None) => {
                             if metadata.inputs().iter().any(|y| !settled.contains(y)) {
                                 return Err(bad(
@@ -377,7 +434,7 @@ impl UnsignedClaim {
                     if matches!(metadata, Source::OwnInputs { .. }) {
                         required.extend(metadata.inputs().iter().cloned());
                     }
-                    metadata.terms().is_none()
+                    matches!(metadata, Source::Plain { .. })
                 }
             };
             if !fallback {
@@ -396,7 +453,10 @@ impl UnsignedClaim {
         // with their source inputs or a second lock of those same inputs.
         // Plain fallbacks deliberately use the opposite linking rule above.
         let mut timed_inputs = BTreeSet::new();
-        for source in sources.values().filter(|source| source.terms().is_some()) {
+        for source in sources
+            .values()
+            .filter(|source| !matches!(source, Source::Plain { .. }))
+        {
             for input in source.inputs() {
                 if identifiers.contains(input) || !timed_inputs.insert(input.clone()) {
                     return Err(bad("overlapping timed claim value"));
@@ -407,7 +467,7 @@ impl UnsignedClaim {
         let mut previous = None;
         for activation in &parts.activations {
             if previous.is_some_and(|id| id >= activation.source)
-                || !matches!(sources.get(&activation.source), Some(Source::Admitted(_)))
+                || !matches!(sources.get(&activation.source), Some(source @ Source::Admitted(_)) if source.terms().is_some())
                 || branches.get(&activation.source) != Some(&Branch::Pay)
             {
                 return Err(bad("noncanonical or ineligible activation reference"));
@@ -415,6 +475,20 @@ impl UnsignedClaim {
             previous = Some(activation.source);
             activation_bytes.extend(activation.source.as_bytes());
             activation_bytes.extend(activation.reference.to_bytes());
+        }
+        let mut tx_bytes = count(tx.len())?.to_vec();
+        let mut previous = None;
+        for record in &tx {
+            let own = sources.get(&record.source);
+            if previous.is_some_and(|id| id >= record.source)
+                || !own.is_some_and(|source| source.tx_terms().is_some())
+                || branches.get(&record.source) != Some(&record.fact.branch())
+            {
+                return Err(bad("noncanonical or ineligible transaction lock record"));
+            }
+            previous = Some(record.source);
+            tx_bytes.extend(record.source.as_bytes());
+            record.fact.encode(&mut tx_bytes);
         }
         let hold_root = hold::authorization_root(&parts.authorizations, authorization_limit)?;
         let held: BTreeSet<_> = parts.authorizations.iter().cloned().collect();
@@ -433,19 +507,30 @@ impl UnsignedClaim {
                 certificates.push(cert.clone());
             }
         }
-        let body_root = tagged_hash(
-            "licash/claim-body/v3",
-            &[
-                &context.base,
-                &context.deposit,
-                keyset.id(),
-                &amount.to_be_bytes(),
-                &tagged_hash("licash/claim-items/v3", &[&item_bytes]),
-                &tagged_hash("licash/claim-source-references/v2", &[&source_bytes]),
-                &source::metadata_root(keyset, &certificates)?,
-                &tagged_hash("licash/claim-activations/v2", &[&activation_bytes]),
-            ],
-        );
+        let items_root = tagged_hash("licash/claim-items/v3", &[&item_bytes]);
+        let references_root = tagged_hash("licash/claim-source-references/v2", &[&source_bytes]);
+        let metadata_root = source::metadata_root(keyset, &certificates)?;
+        let activations_root = tagged_hash("licash/claim-activations/v2", &[&activation_bytes]);
+        let amount_bytes = amount.to_be_bytes();
+        let mut components: Vec<&[u8]> = vec![
+            &context.base,
+            &context.deposit,
+            keyset.id(),
+            &amount_bytes,
+            &items_root,
+            &references_root,
+            &metadata_root,
+            &activations_root,
+        ];
+        let tx_root = tagged_hash("licash/claim-tx-records/v1", &[&tx_bytes]);
+        let body_tag = match sources.values().any(|source| source.tx_terms().is_some()) {
+            true => {
+                components.push(&tx_root);
+                "licash/claim-body/v4"
+            }
+            false => "licash/claim-body/v3",
+        };
+        let body_root = tagged_hash(body_tag, &components);
         let digest = tagged_hash("licash/claim/v4", &[&body_root, &hold_root]);
         parts.sources = sources.into_values().collect();
         Ok(Self {
@@ -453,6 +538,7 @@ impl UnsignedClaim {
             keyset: *keyset.id(),
             amount,
             parts,
+            tx,
             hold_root,
             digest,
         })
@@ -468,6 +554,10 @@ impl UnsignedClaim {
     }
     pub fn parts(&self) -> &Parts {
         &self.parts
+    }
+    /// What it advertises of its transaction locks, in source-id order.
+    pub fn tx_records(&self) -> &[TxRecord] {
+        &self.tx
     }
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest

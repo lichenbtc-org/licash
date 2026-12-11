@@ -64,7 +64,7 @@ const ANCHOR: Amount = Amount::from_sat(330);
 pub fn publication_vsize(format: Format, notes: u32) -> u64 {
     let (fixed, each) = match format {
         Format::Legacy => (526, 587),
-        Format::Compact | Format::Lean => (520, 403),
+        Format::Compact | Format::Lean | Format::Tx => (520, 403),
     };
     fixed + each * u64::from(notes)
 }
