@@ -114,7 +114,7 @@ A change of the format of notes, spends, Bases or the statement's input
 without a new program fails `sp1/host`'s tests: they execute the pinned
 `SIGNET` program on `sp1/host/bench.bin`, which must be as this library
 writes it (export it again), and on each input the statement's tests export
-from this checkout (`export_inputs`, `export_worst_inputs`, built by a
+from this checkout (`export_inputs`, `export_worst_inputs`, `export_txlock_inputs`, built by a
 nested `cargo test` of `regtest/`), and fail if it decides one otherwise
 than the library.
 
@@ -368,11 +368,35 @@ wide spend). It decides every input of `export_` as the library does and
 as `00bfbfef…` does, at most 1.3% more cycles: `answered-64` 75.95 M against
 75.83 M, `worst-64` 92.58 M against 92.44 M, `worst-alone-64` 84.21 M against
 84.07 M, `worst-128` 111.07 M against 109.71 M (the most a statement reads).
-Those are inputs of graph 7 and 16 outputs a spend at most: the worst input at
-64 outputs a branch, and a claim naming a transaction lock, have no exporter
-yet (`export_worst_inputs` is of an unchained graph, and no input of the
-statement's tests holds a transaction lock), so neither was measured on the
-program.
+Those are inputs of graph 7 and 16 outputs a spend at most. The worst at 64
+outputs a branch, and a claim naming transaction locks, are of graph 20
+and chained (`export_txlock_inputs`, `hp-exec` on program `00856902…` with
+chain program `51c88711…`, no proof of the chain run: the decision is the
+statement's own), each as the library decides it:
+
+| Input (graph 20, chained, 6 headers shown) | Bytes | Gas | Filing |
+|---|---|---|---|
+| `worst-tx-64`: 64 notes claimed, each cited from a spend of 64 inputs, 64 Pay outputs and a transaction lock of 64 Refund (609 600 bytes of bodies) | 650 530 | 51.9 M | |
+| `tx-early`: 8 Pay of a lock of 8 + 8 outputs, its `X` (10 inputs, 13 outputs) included, and 8 of another lock | 23 087 | 23.7 M | 10 172 |
+| `tx-default`: the same, nothing advertised, the Pay owed by the expiry at depth | 20 698 | 23.1 M | 8 942 |
+| `tx-refund`: the Refund claimed, a conflict `Y` (10 inputs, 13 outputs) included | 24 079 | 23.7 M | 11 155 |
+| `tx-evidence`: the default Pay, the Hub citing `Y` (owed nothing) | 24 173 | 24.2 M | 8 942 |
+| `tx-early-64`: 32 of a lock of 64 + 64 outputs and 32 of another (64 items) | 64 042 | 109.2 M | 50 892 |
+| `tx-default-64` | 61 652 | 109.1 M | 49 662 |
+| `tx-refund-64` | 65 035 | 109.0 M | 51 875 |
+| `tx-evidence-64` | 65 128 | 109.4 M | 49 662 |
+
+The program decides each as the library does. A spend of the most a proposal
+may be, cited whole (by its 64 signatures), encodes in 13 891 bytes, within
+`MAX_EVIDENCE_BYTES` (64 000). The hub plans a statement's cycles at 10 000 a
+header, 4 200 a byte and 40 a byte of a spend's body
+(`apps/contracts/src/hub/prover.rs`), 7 M more for a chained one: 201 M for
+`worst-tx-64` and 279 M for `tx-evidence-64`, 3.9 and 2.5 times what was
+measured. A filing of 64 items over two locks of 64 + 64 outputs weighs 77% to
+81% of `MAX_PUBLICATION_BYTES` (64 000): a third lock of that width is not
+likely to fit (not tried). `worst-tx-64` is 1.8 times the bytes of `worst-64`
+(357 740) and 56% of its gas (92.4 M, of graph 7: not like for like, the lean
+filing of graph 20 checks a note's issuance only if flagged).
 
 The times below were measured before value notes, on the gas of the "before" column; they
 are not measured again, and a CPU proof of

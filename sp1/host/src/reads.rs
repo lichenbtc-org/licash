@@ -170,9 +170,9 @@ mod tests {
     /// The pinned program decides each input the statement's tests export
     /// as the library does: none it can't read, nor one it decides
     /// otherwise. (`answered-chained` verifies a proof of the chain, which a
-    /// GPU makes: docs/sp1.md. The disclosed ones are chained too, run with
-    /// no proof of their chain: the run defers its verification, and the
-    /// decision is the statement's own.)
+    /// GPU makes: docs/sp1.md. The disclosed ones and graph 20's are chained
+    /// too, run with no proof of their chain: the run defers its
+    /// verification, and the decision is the statement's own.)
     #[tokio::test]
     async fn the_pinned_program_decides_what_the_current_code_exports() {
         let dir = exported();
@@ -190,6 +190,18 @@ mod tests {
             "worst-64",
             "worst-alone-64",
             "worst-128",
+            // Graph 20's worst cases, chained: the most a spend may be
+            // cited 64 times, and a claim of a transaction lock's outputs
+            // (8 a branch, and 64 with 64 items), as its window shows.
+            "worst-tx-64",
+            "tx-early",
+            "tx-default",
+            "tx-refund",
+            "tx-evidence",
+            "tx-early-64",
+            "tx-default-64",
+            "tx-refund-64",
+            "tx-evidence-64",
             // The rule `SIGNET_DISCLOSE_BY` turns on: the Hub's disclosure
             // counts in the publication window's last block, not after it.
             "disclosed-in-time",

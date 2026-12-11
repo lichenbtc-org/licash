@@ -385,8 +385,21 @@ fn carried_exit(
     b2: u32,
     publish: fn(&Hash, &OutPoint, &[u8]) -> licash_statement::SlotSpend,
 ) -> Exit {
+    let padding = headers_on(&contract(base).checkpoint.hash, pad());
+    carried_exit_after(base, padding, witness, claim, b2, publish)
+}
+
+/// [`carried_exit`] on the blocks `padding` (on Base's checkpoint) in
+/// place of [`pad`] empty ones.
+fn carried_exit_after(
+    base: &Base,
+    padding: Vec<[u8; 80]>,
+    witness: &[Vec<u8>],
+    claim: &[u8],
+    b2: u32,
+    publish: fn(&Hash, &OutPoint, &[u8]) -> licash_statement::SlotSpend,
+) -> Exit {
     let c = contract(base);
-    let padding = headers_on(&c.checkpoint.hash, pad());
     let tip = padding.last().map_or(c.checkpoint.hash, |h| sha256d(h));
     let (rh, request) = request_on(&tip, &c.deposit, witness);
     let slot = OutPoint {
@@ -1316,13 +1329,18 @@ fn a_lean_disclosure_is_the_secrets_it_uses_and_no_padding() {
 
 mod chained {
     use super::*;
-    use licash::recovery::{chained, Owed};
+    use licash::amount::Msat;
+    use licash::chain::{Conflict, Inclusion, TxReference};
+    use licash::claim::{TxFact, TxRecord};
+    use licash::recovery::{chained, Owed, TxProof, TxWitness};
+    use licash::source::Certificate;
+    use licash::spend::{TimedLock, TxTerms};
     use licash_hp::{
         decide_with, flagged_on,
         headers::{Lineage, Proven},
         open_chain, Chained, Program,
     };
-    use licash_statement::Read;
+    use licash_statement::{testing::header_with, Read};
 
     /// The chain program's image id, as a test has it.
     const CHAIN: [u8; 32] = [0xc1; 32];
@@ -1422,9 +1440,14 @@ mod chained {
     }
 
     fn decided(input: &HubInput) -> Result<(Owed, Read), Refusal> {
+        decided_on(CHAIN, input)
+    }
+
+    /// [`decided`], the chain program's image id `chain`.
+    fn decided_on(chain: [u8; 32], input: &HubInput) -> Result<(Owed, Read), Refusal> {
         let chained = Chained {
             proof: input.chain.as_ref().unwrap(),
-            program: &program(),
+            program: &program_of(chain),
         };
         decide_with(
             &input.base,
@@ -2174,6 +2197,473 @@ mod chained {
             let bytes = input.to_bytes();
             println!("{name}: {} bytes, {:?}", bytes.len(), checked.err());
             std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
+        }
+    }
+
+    /// A transaction lock's window on regtest: after Base's checkpoint (its
+    /// start, 0), before block `EXPIRY`, its inclusions buried `DEPTH` deep.
+    /// `PADDING` blocks come before her request, so that her publication's
+    /// chain reaches the expiry at depth.
+    const EXPIRY: u32 = 12;
+    const DEPTH: u32 = 3;
+    const PADDING: usize = (EXPIRY + DEPTH) as usize - 2;
+
+    /// A segwit transaction of `inputs` (a tag and an output index each)
+    /// and `outputs` outputs of a taproot script, told apart by `tag`.
+    fn transaction(inputs: &[(u8, u32)], outputs: usize, tag: u8) -> bitcoin::Transaction {
+        use bitcoin::{absolute, transaction, Amount, ScriptBuf, TxIn, TxOut, Txid};
+        bitcoin::Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: (inputs.iter())
+                .map(|(txid, vout)| TxIn {
+                    previous_output: bitcoin::OutPoint {
+                        txid: Txid::from_byte_array([*txid; 32]),
+                        vout: *vout,
+                    },
+                    witness: bitcoin::Witness::from_slice(&[vec![tag; 64]]),
+                    ..Default::default()
+                })
+                .collect(),
+            output: (0..outputs)
+                .map(|i| TxOut {
+                    value: Amount::from_sat(1_000 + i as u64),
+                    script_pubkey: ScriptBuf::from_bytes([&[0x51, 0x20][..], &[tag; 32]].concat()),
+                })
+                .collect(),
+        }
+    }
+
+    /// What a txid is over: `tx` without its witnesses.
+    fn stripped(tx: &bitcoin::Transaction) -> Vec<u8> {
+        let mut bare = tx.clone();
+        bare.input.iter_mut().for_each(|i| i.witness.clear());
+        bitcoin::consensus::serialize(&bare)
+    }
+
+    /// Blocks 1 to `n` on `from`, empty but those of `placed`, which hold a
+    /// coinbase and the transaction placed at their height: the headers, and
+    /// each placed transaction's reference and inclusion, by height.
+    fn blocks_with(
+        from: &Hash,
+        n: usize,
+        placed: &[(usize, &bitcoin::Transaction)],
+    ) -> (Vec<[u8; 80]>, Vec<(TxReference, Inclusion)>) {
+        use bitcoin::{absolute, transaction, Amount, ScriptBuf, TxIn, TxOut};
+        let (mut headers, mut found) = (vec![], vec![]);
+        let mut prev = *from;
+        for height in 1..=n {
+            let header = match placed.iter().find(|(at, _)| *at == height) {
+                None => header_with(&prev, &[0; 32]),
+                Some((_, tx)) => {
+                    let coinbase = bitcoin::Transaction {
+                        version: transaction::Version::TWO,
+                        lock_time: absolute::LockTime::ZERO,
+                        input: vec![TxIn {
+                            previous_output: bitcoin::OutPoint::null(),
+                            script_sig: ScriptBuf::from_bytes(vec![1, height as u8, 0, 0, 0]),
+                            ..Default::default()
+                        }],
+                        output: vec![TxOut {
+                            value: Amount::from_sat(50_000),
+                            script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+                        }],
+                    };
+                    let (cb, body) = (stripped(&coinbase), stripped(tx));
+                    let (cb_id, id) = (sha256d(&cb), sha256d(&body));
+                    let header = header_with(&prev, &sha256d(&[&cb_id[..], &id].concat()));
+                    found.push((
+                        TxReference {
+                            height: height as u32,
+                            block_hash: sha256d(&header),
+                            txid: id,
+                        },
+                        Inclusion {
+                            transaction: body,
+                            index: 1,
+                            siblings: vec![cb_id],
+                            coinbase: cb,
+                            coinbase_siblings: vec![id],
+                        },
+                    ));
+                    header
+                }
+            };
+            prev = sha256d(&header);
+            headers.push(header);
+        }
+        (headers, found)
+    }
+
+    /// A transaction lock of `outs` Pay and `outs` Refund outputs a hub
+    /// certified, on `terms`: its spend, certificate and the outputs'
+    /// derivations, told apart from another's by `salt`.
+    struct TxLocked {
+        signed: SignedProposal,
+        certificate: Certificate,
+        pay: Vec<Derivation>,
+        refund: Vec<Derivation>,
+    }
+
+    fn tx_locked(
+        issuer: &IssuerKeys,
+        outs: u32,
+        salt: u8,
+        terms: impl FnOnce() -> TxTerms,
+    ) -> TxLocked {
+        let keyset = issuer.keyset();
+        let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+        let notes: Vec<_> = (0..outs)
+            .map(|i| mint(issuer, keyset, &derive(41, &bob, 4, salt, i)))
+            .collect();
+        let owners: Vec<_> = (0..outs).map(|i| owner(41, salt, i)).collect();
+        let derived = |shared: u8| -> Vec<_> {
+            (0..outs)
+                .map(|i| derive(SPEND, &hold(), 4, shared, i))
+                .collect()
+        };
+        let (pay, refund) = (derived(salt + 1), derived(salt + 2));
+        let output = |d: &Derivation| Output::from_derivation(keyset, d).unwrap();
+        let lock =
+            TimedLock::new(terms(), refund.iter().map(output).collect(), Msat::ZERO).unwrap();
+        let body = Proposal::new(
+            keyset,
+            notes.iter().map(|n| n.message().clone()).collect(),
+            point(43),
+            pay.iter().map(output).collect(),
+            Msat::ZERO,
+            Some(lock),
+        )
+        .unwrap();
+        let signed = SignedProposal::sign(keyset, body, Authorization::Plain, &owners).unwrap();
+        let certificate = Certificate::attest(issuer, &signed).unwrap();
+        TxLocked {
+            signed,
+            certificate,
+            pay,
+            refund,
+        }
+    }
+
+    /// The statement's input of a claim of a transaction lock a hub
+    /// certified, of `outs` outputs a branch, and its filing's bytes. The
+    /// claim names `k` outputs of it (of one branch), and `k` of the Pay of
+    /// another lock of as many outputs, which neither a fact nor the chain's
+    /// height owes: so the response owes less than it asks. On a chain whose window holds what
+    /// `case` says of the first lock:
+    /// - `early`: `X`, a CoinJoin of 10 inputs and 13 outputs, included in
+    ///   block 4, advertised and shown; the Pay is owed.
+    /// - `default`: nothing of it advertised, her publication's chain
+    ///   reaching the expiry at depth; the Pay is owed.
+    /// - `refund`: `Y`, of as many inputs and outputs, which spends one of
+    ///   `X`'s, included in block 5, advertised and shown; the Refund is
+    ///   claimed and owed.
+    /// - `evidence`: as `default`, `Y` cited by the Hub as a conflict; the
+    ///   claim is owed nothing.
+    fn tx_input(outs: u32, k: usize, case: &str) -> (HubInput, usize) {
+        let id = licash::recovery::TX_LOCK_FROM;
+        let issuer = IssuerKeys::random();
+        let keyset = issuer.keyset().clone();
+        let base = {
+            let mut parts = base_on(keyset.clone(), 53, id).parts().clone();
+            parts.cap = parts.cap.max(8 * k as u32);
+            Base::new(parts).unwrap()
+        };
+        let anchor = base.parts().chain.checkpoint.clone();
+        let inputs: Vec<_> = (1..=10).map(|n| (n, 0)).collect();
+        let x = transaction(&inputs, 13, 50);
+        let shared: Vec<_> = [(2, 0)]
+            .into_iter()
+            .chain((11..=19).map(|n| (n, 0)))
+            .collect();
+        let y = transaction(&shared, 13, 51);
+        let terms = |expiry, tx: &bitcoin::Transaction| {
+            let txid = sha256d(&stripped(tx));
+            move || {
+                let c = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+                TxTerms::new(c.profile(), c.commitment(), 0, expiry, DEPTH, txid).unwrap()
+            }
+        };
+        let (first, second) = (
+            tx_locked(&issuer, outs, 61, terms(EXPIRY, &x)),
+            tx_locked(
+                &issuer,
+                outs,
+                71,
+                terms(1_000, &transaction(&[(30, 0)], 13, 52)),
+            ),
+        );
+        let (source, other) = (first.signed.proposal().id(), second.signed.proposal().id());
+
+        let placed = match case {
+            "early" => vec![(4, &x)],
+            "refund" | "evidence" => vec![(5, &y)],
+            _ => vec![],
+        };
+        let (padding, mut found) = blocks_with(&contract(&base).checkpoint.hash, PADDING, &placed);
+        let shown = match case {
+            "early" => found.pop().map(|(reference, inclusion)| {
+                (TxFact::Included(reference), TxProof::Included(inclusion))
+            }),
+            "refund" => found.pop().map(|(reference, inclusion)| {
+                let unsigned = stripped(&x);
+                (
+                    TxFact::Conflicted(reference),
+                    TxProof::Conflicted {
+                        unsigned,
+                        inclusion,
+                    },
+                )
+            }),
+            _ => None,
+        };
+        let evidence: Vec<_> = match case {
+            "evidence" => found
+                .pop()
+                .map(|(reference, inclusion)| Evidence::Conflict {
+                    source,
+                    conflict: Conflict {
+                        unsigned: stripped(&x),
+                        reference,
+                        inclusion,
+                    },
+                    anchor: Box::new(anchor.clone()),
+                })
+                .into_iter()
+                .collect(),
+            _ => vec![],
+        };
+
+        let (branch, derivs) = match case {
+            "refund" => (Branch::Refund, &first.refund),
+            _ => (Branch::Pay, &first.pay),
+        };
+        let pending = |source, branch, derivs: &[Derivation]| -> Vec<Item> {
+            (derivs.iter().enumerate())
+                .map(|(i, d)| Item::Pending {
+                    message: d.message().clone(),
+                    amount: d.amount(),
+                    blinding: d.blinding(),
+                    source,
+                    branch,
+                    index: i as u32,
+                    preimage: None,
+                })
+                .collect()
+        };
+        let (derivs, others) = (&derivs[..k], &second.pay[..k]);
+        let mut items = pending(source, branch, derivs);
+        items.extend(pending(other, Branch::Pay, others));
+        let named: Vec<_> = derivs.iter().chain(others).cloned().collect();
+        let b = 4 * named.len() as u32;
+        // Sources, and what each is shown by, in the order of their ids.
+        let mut locks = vec![(source, &first, shown.clone()), (other, &second, None)];
+        locks.sort_by_key(|(id, _, _)| *id);
+        let p = base.parts();
+        let unsigned = UnsignedClaim::with_tx(
+            claim::Context {
+                base: base.digest(),
+                deposit: p.deposit,
+                cap: p.cap,
+            },
+            &p.keyset,
+            b,
+            claim::Parts {
+                items,
+                sources: (locks.iter())
+                    .map(|(_, l, _)| Source::Admitted(l.certificate.clone()))
+                    .collect(),
+                activations: vec![],
+                authorizations: sorted(&named),
+            },
+            (shown.iter())
+                .map(|(fact, _)| TxRecord {
+                    source,
+                    fact: *fact,
+                })
+                .collect(),
+            LIMIT,
+        )
+        .unwrap();
+        let publication = Publication::sign(unsigned, &hold_keys(&named), LIMIT).unwrap();
+        let e = *publication.claim().digest();
+        let witness = Witness {
+            notes: vec![],
+            sources: (locks.iter())
+                .map(|(_, l, _)| SourceWitness::Certified {
+                    proposal: l.signed.proposal().clone(),
+                    signatures: l.signed.signatures().to_vec(),
+                })
+                .collect(),
+            activations: vec![],
+            funded: vec![],
+        };
+        let witnesses = (locks.into_iter())
+            .map(|(_, _, shown)| TxWitness {
+                anchor: anchor.clone(),
+                proof: shown.map(|(_, proof)| proof),
+            })
+            .collect();
+        let filing = Filing::with_tx(publication, witness, witnesses)
+            .unwrap()
+            .to_bytes(Format::of(&base));
+        assert!(filing.len() < licash::recovery::MAX_PUBLICATION_BYTES);
+
+        let owed = if case == "evidence" { 0 } else { b / 2 };
+        let witness = signed_request(3, &e, b).1;
+        let leaf = licash_statement::testing::leaf_published;
+        let x = carried_exit_after(&base, padding, &witness, &filing, owed, leaf);
+        let through = lineage(&base, &x).height_of(&x.respond.header).unwrap();
+        let chain = chain_id();
+        let (input, _) = on_chain(chain, &base, &x, &evidence, through);
+        let decided = decided_on(chain, &input).unwrap().0;
+        assert_eq!((decided.owed, &decided.ineligible), (owed, &None), "{case}");
+        (input, filing.len())
+    }
+
+    /// The statement's input of 64 claimed notes each spent in a spend of
+    /// the most inputs and outputs a proposal may have: 64 inputs, 64 Pay
+    /// outputs and 64 Refund outputs of a transaction lock, cited by her
+    /// signature alone, as the Hub cites it. Also the bytes of one such
+    /// spend cited by every signature, as a hub retires it.
+    fn worst_tx_input() -> (HubInput, usize, usize) {
+        use licash::spend::{MAX_INPUTS, MAX_OUTPUTS};
+        let n = licash::claim::MAX_ITEMS as u32;
+        let id = licash::recovery::TX_LOCK_FROM;
+        let issuer = IssuerKeys::random();
+        let keyset = issuer.keyset().clone();
+        let base = {
+            let mut parts = base_on(keyset.clone(), 53, id).parts().clone();
+            parts.cap = parts.cap.max(4 * n);
+            Base::new(parts).unwrap()
+        };
+        let anchor = base.parts().chain.checkpoint.clone();
+        let ds: Vec<_> = (0..n).map(|i| derive(SPEND, &hold(), 4, 23, i)).collect();
+        let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
+        let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+        let signed: Vec<_> = (0..n)
+            .map(|i| {
+                let shared = 100 + i as u8;
+                let mut inputs = vec![notes[i as usize].clone()];
+                inputs.extend(
+                    (1..MAX_INPUTS as u32)
+                        .map(|j| mint(&issuer, &keyset, &derive(SPEND, &hold(), 4, shared, j))),
+                );
+                let mut owners = vec![owner(SPEND, 23, i)];
+                owners.extend((1..MAX_INPUTS as u32).map(|j| owner(SPEND, shared, j)));
+                let outputs = |root| -> Vec<Output> {
+                    (0..MAX_OUTPUTS as u32)
+                        .map(|j| {
+                            Output::from_derivation(&keyset, &derive(root, &bob, 4, shared, j))
+                                .unwrap()
+                        })
+                        .collect()
+                };
+                let terms = TxTerms::new(
+                    anchor.profile(),
+                    anchor.commitment(),
+                    0,
+                    EXPIRY,
+                    DEPTH,
+                    [i as u8; 32],
+                )
+                .unwrap();
+                let lock = TimedLock::new(terms, outputs(42), Msat::ZERO).unwrap();
+                let body = Proposal::new(
+                    &keyset,
+                    inputs.iter().map(|n| n.message().clone()).collect(),
+                    point(43),
+                    outputs(41),
+                    Msat::ZERO,
+                    Some(lock),
+                )
+                .unwrap();
+                SignedProposal::sign(&keyset, body, Authorization::Plain, &owners).unwrap()
+            })
+            .collect();
+        let whole =
+            licash::recovery::by_signature(&signed[0], None, &(0..MAX_INPUTS).collect()).unwrap();
+        let whole = licash::recovery::evidence_to_bytes(&[whole]).len();
+        let evidence: Vec<_> = signed
+            .iter()
+            .map(|s| licash::recovery::by_signature(s, None, &[0].into()).unwrap())
+            .collect();
+        let parts = claim::Parts {
+            items: ds.iter().map(settled).collect(),
+            sources: vec![],
+            activations: vec![],
+            authorizations: sorted(&ds),
+        };
+        let witness = Witness {
+            notes,
+            sources: vec![],
+            activations: vec![],
+            funded: vec![],
+        };
+        let f = file(issuer, base, parts, &ds, 4 * n, witness);
+        let signing = signed_request(3, &f.e, f.b).1;
+        let leaf = licash_statement::testing::leaf_published;
+        let x = carried_exit(&f.base, &signing, &f.bytes, 0, leaf);
+        let through = lineage(&f.base, &x).height_of(&x.respond.header).unwrap();
+        let chain = chain_id();
+        let (input, _) = on_chain(chain, &f.base, &x, &evidence, through);
+        assert_eq!(decided_on(chain, &input).unwrap().0.owed, 0);
+        let bodies = (evidence.iter())
+            .map(|e| match e {
+                Evidence::Signed { body, .. } => body.len(),
+                _ => 0,
+            })
+            .sum();
+        (input, bodies, whole)
+    }
+
+    /// With `LICASH_HP_INPUTS` set, the chained inputs of graph 20's worst
+    /// cases (docs/sp1.md "Measured"), which `licash-sp1 hp-exec` runs the
+    /// pinned program on: `worst-tx-64.bin`, the most evidence of the most a
+    /// spend may be; and the claims of a transaction lock's outputs on a
+    /// chain, of locks of 8 outputs a branch and 8 named a lock, and of 64
+    /// and 32 (`-64`: 64 items), each case of
+    /// [`tx_input`] as `tx-<case><suffix>.bin`. Printed: their bytes, of
+    /// which the filing's against `MAX_PUBLICATION_BYTES`, and the spends'
+    /// bodies.
+    #[test]
+    fn export_txlock_inputs() {
+        let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
+            return;
+        };
+        let write = |name: &str, input: &HubInput, note: &str| {
+            let bytes = input.to_bytes();
+            let read = HubInput::from_bytes(&bytes).unwrap();
+            assert_eq!(
+                licash_hp::check_on(&read, &program_of(chain_id())).unwrap(),
+                contract(&read.base).journal(),
+                "{name}"
+            );
+            println!(
+                "{name}: {} input bytes, {} headers, {note}",
+                bytes.len(),
+                input.exit.headers.len()
+            );
+            std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
+        };
+        let (worst, bodies, whole) = worst_tx_input();
+        write(
+            "worst-tx-64",
+            &worst,
+            &format!("{bodies} of spends' bodies, a spend cited whole {whole} bytes"),
+        );
+        for (outs, k, suffix) in [(8, 8, ""), (64, 32, "-64")] {
+            for case in ["early", "default", "refund", "evidence"] {
+                let (input, filing) = tx_input(outs, k, case);
+                write(
+                    &format!("tx-{case}{suffix}"),
+                    &input,
+                    &format!(
+                        "filing {filing} of {} bytes",
+                        licash::recovery::MAX_PUBLICATION_BYTES
+                    ),
+                );
+            }
         }
     }
 }
