@@ -290,6 +290,11 @@ struct Desk {
     key: SecretKey,
     terms: Mutex<Option<swaps::Chain>>,
     decline: AtomicBool,
+    /// Whether it names the release of locks it will not use, and gives
+    /// up the lock it declined.
+    releases: AtomicBool,
+    /// Whether it refuses to give a lock up, which it may still use.
+    holds: AtomicBool,
     /// Whether it answers a share of a scan key not its refund key's.
     false_share: AtomicBool,
     /// The timeout it names, if not the lock's expiry less its margin.
@@ -318,8 +323,21 @@ impl Desk {
             donations: None,
             receive: None,
             deposits: None,
-            features: Vec::new(),
+            features: match self.releases.load(Ordering::Relaxed) {
+                true => vec![swaps::FEATURE_RELEASE.to_owned()],
+                false => Vec::new(),
+            },
         }
+    }
+
+    async fn release(&self, request: swaps::ReleaseRequest) -> Result<Vec<u8>, Problem> {
+        let lock = hex::encode(&request.lock.0);
+        if self.holds.load(Ordering::Relaxed) {
+            return Err(Problem::new(Code::Declined, "the lock is in use"));
+        }
+        let release = (self.wallet.release_incoming(A, &lock).await)
+            .map_err(|e| Problem::new(Code::Declined, e.to_string()))?;
+        Ok(serde_json::to_vec(&swaps::Released::new(&release)).unwrap())
     }
 
     async fn take(&self, request: ChainRequest) -> Result<ChainSwap, Problem> {
@@ -394,6 +412,9 @@ impl Desk {
                 self.take(request)
                     .await
                     .map(|swap| serde_json::to_vec(&swap).unwrap())
+            }
+            (swaps::RELEASE, Some(body)) if self.releases.load(Ordering::Relaxed) => {
+                self.release(serde_json::from_slice(&body).unwrap()).await
             }
             _ => Err(Problem::invalid("no such route")),
         };
@@ -531,6 +552,8 @@ impl Eco {
             key: SecretKey::from_slice(&[0x5e; 32]).unwrap(),
             terms: Mutex::new(Some(TERMS)),
             decline: AtomicBool::new(false),
+            releases: AtomicBool::new(false),
+            holds: AtomicBool::new(false),
             false_share: AtomicBool::new(false),
             timeout: Mutex::default(),
             taken: Mutex::default(),
@@ -1126,6 +1149,78 @@ async fn a_provider_declining_fails_the_payout_before_any_coin() {
     eco.mine_to(lock.expiry + 1);
     eco.client.resume().await.unwrap();
     assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
+}
+
+/// A provider declining a payout, and naming that it gives up what it will
+/// not use, has its client's lock refunded at once, long before it expires.
+#[tokio::test]
+async fn a_declined_payouts_lock_is_refunded_at_once_by_a_provider_releasing_it() {
+    let eco = Eco::new().await;
+    eco.desk.decline.store(true, Ordering::Relaxed);
+    eco.desk.releases.store(true, Ordering::Relaxed);
+    let payout = eco.pay_out(1000).await;
+    failed(&payout, "the provider declined");
+    let lock = eco.client.locks().unwrap().remove(0);
+    assert_eq!(lock.state, LockState::Refunded);
+    assert!(eco.view.height() < lock.expiry);
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
+    // Followed again, nothing changes: the lock was refunded once.
+    eco.follow(&payout).await.unwrap();
+    eco.client.resume().await.unwrap();
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
+}
+
+/// A provider that does not name the release leaves the lock to expire.
+#[tokio::test]
+async fn a_provider_without_release_leaves_a_declined_payouts_lock_waiting() {
+    let eco = Eco::new().await;
+    eco.desk.decline.store(true, Ordering::Relaxed);
+    let payout = eco.pay_out(1000).await;
+    failed(&payout, "the provider declined");
+    let lock = eco.client.locks().unwrap().remove(0);
+    assert_eq!(lock.state, LockState::Locked);
+    assert!(eco.desk.wallet.locks().unwrap().is_empty());
+    eco.follow(&payout).await.unwrap();
+    assert_eq!(eco.client.locks().unwrap()[0].state, LockState::Locked);
+    eco.mine_to(lock.expiry + 1);
+    eco.client.resume().await.unwrap();
+    assert_eq!(eco.client.locks().unwrap()[0].state, LockState::Refunded);
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
+}
+
+/// A hub that does not refund on a release leaves the lock to expire, though
+/// its provider gave its part up.
+#[tokio::test]
+async fn a_hub_without_early_refunds_leaves_a_released_payouts_lock_waiting() {
+    let eco = Eco::new().await;
+    eco.desk.decline.store(true, Ordering::Relaxed);
+    eco.desk.releases.store(true, Ordering::Relaxed);
+    eco.net.without_early_refund.store(true, Ordering::SeqCst);
+    let payout = eco.pay_out(1000).await;
+    failed(&payout, "the provider declined");
+    let lock = eco.client.locks().unwrap().remove(0);
+    assert_eq!(lock.state, LockState::Locked);
+    assert!(!eco.desk.wallet.gave_up(&lock.id).unwrap());
+    eco.mine_to(lock.expiry + 1);
+    eco.client.resume().await.unwrap();
+    assert_eq!(eco.client.locks().unwrap()[0].state, LockState::Refunded);
+    assert_eq!(eco.held(), Msat::sats(3000) - SPLIT - FEE.base);
+}
+
+/// A provider that refuses to release (it may still use the lock) leaves
+/// the lock to expire, and the payout's failure stands.
+#[tokio::test]
+async fn a_provider_refusing_the_release_leaves_the_lock_waiting() {
+    let eco = Eco::new().await;
+    eco.desk.releases.store(true, Ordering::Relaxed);
+    eco.desk.decline.store(true, Ordering::Relaxed);
+    eco.desk.holds.store(true, Ordering::Relaxed);
+    let payout = eco.pay_out(1000).await;
+    failed(&payout, "the provider declined");
+    assert_eq!(eco.client.locks().unwrap()[0].state, LockState::Locked);
+    let again = eco.follow(&payout).await.unwrap();
+    failed(&again, "the provider declined");
+    assert_eq!(eco.client.locks().unwrap()[0].state, LockState::Locked);
 }
 
 /// The client's record of the payout provider, if its file keeps any:

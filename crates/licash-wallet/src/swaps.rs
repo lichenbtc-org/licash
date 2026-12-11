@@ -323,13 +323,38 @@ impl<T: Transport> Wallet<T> {
     }
 
     pub(crate) async fn advance_swap(&self, hash: &[u8; 32]) -> Result<Swap, Error> {
-        match self.advance_swap_from(hash).await {
+        let advanced = self.advance_swap_from(hash).await;
+        self.release_declined_swap(hash).await;
+        match advanced {
             Ok(()) => self.swap_record(hash),
             Err(e @ (Error::Pending { .. } | Error::UnknownPayment(_))) => Err(e),
             Err(e) => Err(Error::Pending {
                 id: hex::encode(hash),
                 reason: e.to_string(),
             }),
+        }
+    }
+
+    /// Once the provider declined the swap of `hash` or gave it up, have its
+    /// lock, if still waiting, refunded at once ([`Wallet::release_early`]),
+    /// each time the swap is advanced until it is.
+    async fn release_declined_swap(&self, hash: &[u8; 32]) {
+        let asked: Result<Option<(String, [u8; 32])>, Error> = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT s.provider, l.id FROM swaps s
+                 JOIN locks l ON l.hash = s.hash AND l.hub = s.from_hub
+                 WHERE s.hash = ?1 AND s.done_at IS NULL
+                   AND (s.failed LIKE 'the provider declined%'
+                        OR s.failed LIKE 'the provider gave the swap up%')
+                 ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        });
+        if let Ok(Some((provider, lock))) = asked {
+            self.release_early(&ProposalId::from_bytes(lock), &provider)
+                .await;
         }
     }
 

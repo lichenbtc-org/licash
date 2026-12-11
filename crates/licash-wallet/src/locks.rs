@@ -22,6 +22,7 @@ use licash::{
     value::Issued as Issuance,
 };
 use licash_api::{
+    swaps::{self, ReleaseRequest, Released, FEATURE_RELEASE, RELEASE},
     Code, Info, Issued, Locked, Refund, RefundReleased, Settle, Settled, FEATURE_REFUND_RELEASED,
     REFUND_RELEASED,
 };
@@ -630,7 +631,13 @@ impl<T: Transport> Wallet<T> {
             (Some(Settled::Pay), None) => {
                 return Err(unavailable(&url, "a lock paid without its preimage"));
             }
-            (None, None) => self.refund_deep(&url, id, &terms, height).await?,
+            (None, None) => match self.refund_deep(&url, id, &terms, height).await? {
+                Some(settlement) => Some(settlement),
+                None => {
+                    self.release_failed_route(id).await;
+                    None
+                }
+            },
         };
         let Some(settlement) = settled else {
             return Ok(());
@@ -993,6 +1000,72 @@ impl<T: Transport> Wallet<T> {
             .await?;
         self.keep_settlement(&url, keyset, proposal, (Branch::Refund, issued, None))?;
         self.lock_record(&id)
+    }
+
+    /// Have the lock `id`, certified and unsettled, refunded at once: the
+    /// provider at `provider`, which will not use it, gives up its part
+    /// ([`swaps::FEATURE_RELEASE`]), and the hub refunds on that and the
+    /// wallet's own ([`Wallet::refund_released`]). The refunded lock, or
+    /// `None` if the lock is not waiting, the provider or the hub does not
+    /// know the feature, or any step failed: the lock then waits for its
+    /// expiry, as before.
+    pub(crate) async fn release_early(&self, id: &ProposalId, provider: &str) -> Option<Lock> {
+        let key = hex::encode(id.as_bytes());
+        match self.try_release_early(id, provider).await {
+            Ok(refunded) => refunded,
+            Err(e) => {
+                tracing::debug!(id = %key, %provider, error = %e, "no early release");
+                None
+            }
+        }
+    }
+
+    async fn try_release_early(
+        &self,
+        id: &ProposalId,
+        provider: &str,
+    ) -> Result<Option<Lock>, Error> {
+        let lock = self.lock_record(id)?;
+        if lock.state != LockState::Locked {
+            return Ok(None);
+        }
+        let (_, hub) = self.hub(&lock.hub)?;
+        if !hub.features.iter().any(|f| f == FEATURE_REFUND_RELEASED) {
+            return Ok(None);
+        }
+        let knows = |info: &swaps::Info| match info.features.iter().any(|f| f == FEATURE_RELEASE) {
+            true => Ok(()),
+            false => Err(Error::Invalid(format!(
+                "provider {provider} does not release locks ({FEATURE_RELEASE})"
+            ))),
+        };
+        if self.quoted_terms(provider, knows).await.is_err() {
+            return Ok(None);
+        }
+        let asked = ReleaseRequest::new(&hub.address, id);
+        let released: Released = self.post(provider, RELEASE, &asked).await?;
+        let release = released.decode().map_err(|p| unavailable(provider, p))?;
+        let refunded = self.refund_released(&lock.id, vec![release]).await?;
+        tracing::info!(id = %lock.id, %provider, "lock refunded on its early release");
+        Ok(Some(refunded))
+    }
+
+    /// [`Wallet::release_early`] for the lock `id` whose provider failed it
+    /// ([`Lock::failure`] of a route through one), if it did.
+    pub(crate) async fn release_failed_route(&self, id: &ProposalId) -> Option<Lock> {
+        let provider: Option<String> = self
+            .store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT v.provider FROM lock_routes v JOIN locks l ON l.id = v.id
+                     WHERE v.id = ?1 AND l.failure IS NOT NULL",
+                    [id.as_bytes()],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+            .ok()?;
+        self.release_early(id, &provider?).await
     }
 
     /// Take the notes the lock `id` at the hub at `url` pays this wallet,

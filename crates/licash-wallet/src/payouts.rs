@@ -609,6 +609,7 @@ impl<T: Transport> Wallet<T> {
         {
             tracing::debug!(hash = %hex::encode(hash), reason = %e, "payout waits");
         }
+        self.release_declined_payout(&hash).await;
         self.payout_record(&hash)
     }
 
@@ -873,6 +874,35 @@ impl<T: Transport> Wallet<T> {
     }
 
     async fn advance_payout(&self, hash: &[u8; 32], chain: &impl Blocks) -> Result<(), Error> {
+        let advanced = self.advance_payout_from(hash, chain).await;
+        self.release_declined_payout(hash).await;
+        advanced
+    }
+
+    /// Once the provider declined the payout of `hash` or gave it up, have
+    /// its lock, if still waiting, refunded at once ([`Wallet::release_early`]),
+    /// each time the payout is advanced until it is.
+    async fn release_declined_payout(&self, hash: &[u8; 32]) {
+        let asked: Result<Option<(String, [u8; 32])>, Error> = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT p.provider, l.id FROM payouts p
+                 JOIN locks l ON l.hash = p.hash AND l.hub = p.from_hub
+                 WHERE p.hash = ?1 AND p.done_at IS NULL
+                   AND (p.failed LIKE 'the provider declined%'
+                        OR p.failed LIKE 'the provider gave the payout up%')
+                 ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        });
+        if let Ok(Some((provider, lock))) = asked {
+            self.release_early(&ProposalId::from_bytes(lock), &provider)
+                .await;
+        }
+    }
+
+    async fn advance_payout_from(&self, hash: &[u8; 32], chain: &impl Blocks) -> Result<(), Error> {
         let mut record = self.payout_row(hash)?;
         if !record.open {
             if !self.recheck_payout(hash, chain).await? {
