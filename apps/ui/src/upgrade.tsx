@@ -1,0 +1,67 @@
+// A wallet of a build before value notes does not open. Its owner may keep
+// its coins on Bitcoin and give its notes up: what is kept and what is given
+// up is said first, and what is worth something or under way asks twice.
+
+import { useState } from "preact/hooks";
+import { useAction } from "./action";
+import { useCore } from "./app";
+import { msat, sat, shortHost } from "./format";
+import { Actions, Button, Group, Line, Notice, Problem, Say, Toggle } from "./parts";
+import type { UpgradeCount, UpgradeSummary } from "./types";
+
+export const UPGRADE_TITLE = "This wallet is from before value notes";
+export const UPGRADE_COPY = "A copy of the old wallet is kept beside it, for a build from before value notes to read.";
+
+const counted = (c: UpgradeCount) => `${c.count.toLocaleString("en-US")}, ${sat(c.total)}`;
+
+/** What stays of the wallet, as label and value rows. */
+export function keptLines(s: UpgradeSummary): [string, string][] {
+  const lines: [string, string][] = [["Coins on Bitcoin", counted(s.coins)]];
+  if (s.cold) lines.push(["Cold storage coins", counted(s.cold)]);
+  if (s.unconfirmed_spends > 0) lines.push(["Transactions not yet confirmed, sent again", String(s.unconfirmed_spends)]);
+  return lines;
+}
+
+/** What is given up, as label and value rows: none when nothing is worth anything or under way. */
+export function givenUpLines(s: UpgradeSummary): [string, string][] {
+  const lines: [string, string][] = s.notes.map((n) => [`Notes at ${shortHost(n.hub)}`, `${n.count.toLocaleString("en-US")}, ${msat(n.msat)}`]);
+  if (s.contracts.count > 0) lines.push(["Contracts not known to be ended", counted(s.contracts)]);
+  if (s.payouts > 0) lines.push(["Payouts under way", String(s.payouts)]);
+  if (s.deposits > 0) lines.push(["Deposits under way", String(s.deposits)]);
+  if (s.owed_locks > 0) lines.push(["Payments owed", String(s.owed_locks)]);
+  return lines;
+}
+
+export function UpgradeWallet(props: { summary: UpgradeSummary }) {
+  const core = useCore();
+  const { summary } = props;
+  const [understood, setUnderstood] = useState(false);
+  const { failure, run } = useAction();
+  const given = givenUpLines(summary);
+  return (
+    <div class="stack" data-testid="upgrade-wallet">
+      <Notice title={UPGRADE_TITLE} text="Its coins on Bitcoin can be kept. Its notes cannot be read by this build: they would have to be given up." strong />
+      <Group title="Kept">
+        {keptLines(summary).map(([label, value]) => (
+          <Line label={label} value={value} />
+        ))}
+      </Group>
+      <Group title="Given up">
+        {given.length ? given.map(([label, value]) => <Line label={label} value={value} />) : <Say text="Nothing: it holds no notes, and nothing is under way." />}
+      </Group>
+      <Say text={UPGRADE_COPY} />
+      {summary.pending ? <Toggle title="I understand what is given up" on={understood} set={setUnderstood} testid="upgrade-understood" /> : null}
+      {failure ? <Problem title="Couldn't keep the coins" failure={failure} /> : null}
+      <Actions>
+        <Button
+          label="Keep the coins, give up the notes"
+          disabled={summary.pending && !understood}
+          onClick={async () => {
+            await run(() => core.call("give_up_notes", {}));
+          }}
+          testid="give-up-notes"
+        />
+      </Actions>
+    </div>
+  );
+}

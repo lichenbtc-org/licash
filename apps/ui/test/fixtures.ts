@@ -59,6 +59,7 @@ import type {
   Stats,
   Storage,
   TorStatus,
+  UpgradeSummary,
 } from "../src/types";
 
 export const state: HostState = {
@@ -90,6 +91,7 @@ export const state: HostState = {
   ],
   "exits": [],
   "problem": "the mailbox: unreachable",
+  "upgrade": null,
   "connections": [
     {
       "kind": "bitcoin",
@@ -142,6 +144,33 @@ export const history: Activity[] = [
     "code": null
   }
 ];
+export const upgrade: UpgradeSummary = {
+  "network": "mutinynet",
+  "notes": [
+    {
+      "hub": "https://hub.example",
+      "count": 3,
+      "msat": 12500000
+    }
+  ],
+  "contracts": {
+    "count": 1,
+    "total": 200000
+  },
+  "payouts": 1,
+  "deposits": 0,
+  "owed_locks": 0,
+  "unconfirmed_spends": 0,
+  "coins": {
+    "count": 2,
+    "total": 150000
+  },
+  "cold": {
+    "count": 1,
+    "total": 40000
+  },
+  "pending": true
+};
 export const balance: Balance = {
   "notes_msat": 1000000,
   "notes_pending_msat": 0,

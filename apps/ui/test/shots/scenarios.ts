@@ -37,6 +37,7 @@ import {
   recovery,
   state,
   torStatus,
+  upgrade,
 } from "../fixtures";
 import type { Activity, Connection, Details, HostState } from "../../src/types";
 import { scenariosU5 } from "./scenarios-u5";
@@ -176,6 +177,11 @@ export const scenarios: Record<string, Scenario> = {
     },
   },
   unlock: { state: { ...open, open: false, stored: "locked", network: "mutinynet" } as HostState, caps: "web", answers: {} },
+  "upgrade-wallet": { state: { ...open, open: false, network: null, problem: "wallet schema 7, this build reads 8", upgrade } as HostState, answers: {} },
+  "upgrade-wallet-nothing": {
+    state: { ...open, open: false, network: null, problem: "wallet schema 7, this build reads 8", upgrade: { ...upgrade, notes: [], contracts: { count: 0, total: 0 }, payouts: 0, pending: false } } as HostState,
+    answers: {},
+  },
   "home-empty": { state: open, answers: { ...wallet, balance: { ...balance, notes_msat: 0, onchain: 0 }, history: [] } },
   "home-funded": {
     state: { ...open, incoming: [funded[1]!] },

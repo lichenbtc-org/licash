@@ -66,6 +66,33 @@ export interface Connection {
   url: string | null;
 }
 
+/** Things worth `total` sat. */
+export interface UpgradeCount {
+  count: number;
+  total: number;
+}
+
+/** What a wallet of a build before value notes holds, and so what giving its notes up keeps and gives up. */
+export interface UpgradeSummary {
+  network: string;
+  /** Given up: its notes, by hub (`msat` as notes are counted). */
+  notes: { hub: string; count: number; msat: number }[];
+  /** Given up: contracts not known to be ended. */
+  contracts: UpgradeCount;
+  /** Given up: what was under way. */
+  payouts: number;
+  deposits: number;
+  owed_locks: number;
+  /** Kept, sent again: transactions not in a block. */
+  unconfirmed_spends: number;
+  /** Kept: its coins on Bitcoin. */
+  coins: UpgradeCount;
+  /** Kept: its cold storage, if it has one. */
+  cold: UpgradeCount | null;
+  /** Giving its notes up gives up something worth something or under way: asked twice. */
+  pending: boolean;
+}
+
 /** What the host or the web worker says of itself, pushed as it changes. */
 export interface HostState {
   open: boolean;
@@ -81,6 +108,8 @@ export interface HostState {
   backup?: FolderBackup | null;
   /** Only what the person must act on: a connection not answering is in `connections`. */
   problem: string | null;
+  /** The wallet did not open because it is of a build before value notes: what its owner may keep of it (`give_up_notes`). */
+  upgrade?: UpgradeSummary | null;
   connections: Connection[];
   /** A refresh was asked and the round it asks for is not over. */
   checking: boolean;

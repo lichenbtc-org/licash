@@ -16,12 +16,14 @@ import { Phrase } from "./settings-backup";
 import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
 import { HUB_MEANS, aboutHub } from "./settings-hubs";
 import { Tour } from "./tour";
+import { UpgradeWallet } from "./upgrade";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
 type Page = "welcome" | "restore" | "backup" | "words" | "hub";
 
-export function setupPage(state: Pick<HostState, "open" | "stored">) {
+export function setupPage(state: Pick<HostState, "open" | "stored" | "upgrade">) {
   if (state.open) return "home";
+  if (state.upgrade) return "partial";
   if (state.stored === "locked") return "unlock";
   if (state.stored === "partial") return "partial";
   return "welcome";
@@ -50,13 +52,16 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
     return <Restore back={() => setReset(false)} reset={{ network: props.state.network }} />;
   }
   if (props.page === "partial") {
+    const upgrade = props.state.upgrade;
     return (
       <main class="page" data-testid="partial-wallet">
-        <TopBar title="Restore your wallet" />
-        <Problem title="Couldn't open the wallet" failure={props.state.problem ?? "Part of the saved wallet is missing."} />
-        <Actions>
-          <Button label="Restore with the 24 words" onClick={restore} />
-        </Actions>
+        <TopBar title={upgrade ? "Your wallet" : "Restore your wallet"} />
+        {upgrade ? <UpgradeWallet summary={upgrade} /> : <Problem title="Couldn't open the wallet" failure={props.state.problem ?? "Part of the saved wallet is missing."} />}
+        {upgrade && !core.caps.lock ? null : (
+          <Actions>
+            <Button label="Restore with the 24 words" kind={upgrade ? "quiet" : "primary"} onClick={restore} />
+          </Actions>
+        )}
         {core.caps.lock ? <EraseWallet /> : null}
       </main>
     );
