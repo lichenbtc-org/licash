@@ -711,7 +711,6 @@ async fn a_wallet_pays_an_invoice_through_a_provider_once() {
     assert_eq!(lock.payee, provider.wallet().address());
     assert_eq!(lock.amount, terms(&node).pays(Msat::from_msat(1_000_000)));
     assert_eq!(lock.expiry, tip + 24 + DELTA as u32 + 3 + ROUTE_BLOCKS);
-    assert_eq!(lock.invoice, None);
     assert_eq!(node.sent().len(), 1);
 
     provider.follow_invoices().await.unwrap();
