@@ -61,8 +61,11 @@ impl Desk {
             receive: None,
             deposits: None,
             features: match self.releases.load(Ordering::Relaxed) {
-                true => vec![swaps::FEATURE_RELEASE.to_owned()],
-                false => Vec::new(),
+                true => vec![
+                    swaps::FEATURE_RELEASE.to_owned(),
+                    swaps::FEATURE_POINT_SWAPS.to_owned(),
+                ],
+                false => vec![swaps::FEATURE_POINT_SWAPS.to_owned()],
             },
         }
     }
@@ -125,6 +128,7 @@ impl Eco {
             .store(!early_refunds, Ordering::SeqCst);
         for url in [A, B] {
             net.start_timed(url, SpendFee { base: FEE.base }, TIMED);
+            net.open_point_locks(url);
         }
         let (provider_dir, client_dir) =
             (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
