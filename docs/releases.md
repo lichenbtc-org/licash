@@ -4,7 +4,8 @@ Licash is in public beta on Mutinynet and signet, released from `main`:
 each push to `main` whose CI passes publishes. `main` changes every day,
 so every change keeps working with the builds already out
 ([Compatibility](#compatibility)), and with the contracts they opened
-([Contract generations](#contract-generations)).
+([Contract generations](#contract-generations)), but for the one that
+[breaks it on purpose](#hubs-that-issue-notes-only).
 
 Value notes are a reset: a hub or wallet (an app's, or a service's) of a
 build before them is refused by the builds since, left as it is, and played
@@ -71,6 +72,34 @@ given up), then upgrade.
   bridge, nor upgraded apps a bridge from before. Upgrade a public bridge as
   its apps move to `main`.
 
+## Hubs that issue notes only
+
+This change breaks the promise above on purpose: hubs now issue notes and
+serve locks, and swap providers do everything else. Licash is in public beta
+on Mutinynet with no users to keep, so everything moves at once, with no
+period of serving both ways. What stops working with a build before it:
+
+- A hub takes no deposits (plain or close deposits, so no close root) and
+  runs no Lightning gateway (no `/v1/ln/pay` or `/v1/ln/receive`), no forward
+  engine and no read of a provider's file. An older wallet that asks a hub
+  for a deposit or the gateway is refused; it asks a swap provider instead.
+  `LICASH_HUB_NOTIFY_KINDS` no longer takes `forwarded`.
+- A swap of notes between hubs is of point locks only, with no hash
+  fallback: a wallet or a provider of a build before, asking or offering one
+  under a hash, is declined, and a wallet refuses a provider or a hub that
+  names no `point-locks`. Payouts, Lightning and deposits through providers
+  stay on hash locks.
+- A contract before graph 18 (the ones with a reserve of the holder's) is no
+  longer opened by a build since, which refuses it as holder and quotes 18 or
+  later as hub. Play one out with the build before (its `sha-<commit>` image).
+- Wallets no longer follow a hub's deposits, close deposits or Lightning
+  gateway, and `licash-wallet contract recover` (finding a contract's
+  reserve from the seed) is removed.
+- A provider no longer issues notes at a hub of its own.
+
+Upgrade hubs and providers first, then the apps, as in "Changing a
+generation", and expect an app from before to fail against them.
+
 ## Compatibility
 
 Wallets, hubs, swap providers, bridges and observatories of any build still
@@ -100,9 +129,7 @@ the hub's ledger 6 to 7 (early releases of locks) and 7 to 8 (point locks),
 the wallet 8 to 9 (early releases), 9 to 10 (transaction locks) and 10 to 11
 (point locks, the tweaks of swaps, the parts of a payment from several hubs),
 the provider 3 to 4 (point swaps and parts). A file of the build before
-reads, once stepped, as having released, pointed and split nothing. A hub
-reads the provider's file beside it (`--swaps`) at 3 or 4, so either may
-start first.
+reads, once stepped, as having released, pointed and split nothing.
 
 A failing test of a contract above (a fixture, a stored layout, a quoted
 field) is a break of a build in use: change the code, not the test, unless
