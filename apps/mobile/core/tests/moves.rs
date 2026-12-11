@@ -57,8 +57,9 @@ const TIMING: Timing = Timing {
 
 /// The response window of the first hub, moved from: a provider's lock at
 /// the second, of [`TIMING`]'s window of 20, expires 35 blocks before the
-/// phone's with [`TERMS`], and leaves room to claim it.
-const SOURCE_WINDOW: u32 = 46;
+/// phone's with [`TERMS`], and leaves room to claim a point lock's scalar
+/// with protection's margin left.
+const SOURCE_WINDOW: u32 = 100;
 
 /// A provider's terms: a fee of 1 and 1%, swapping 5 to 5000, 6 blocks to
 /// claim its client's lock and 4 to get a refund request confirmed.
@@ -115,6 +116,10 @@ impl Hubs {
                 timing: Timing { window, ..TIMING },
             };
             let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
+            // Swaps of notes are of point locks only.
+            hub.read_with(Arc::new(|| {
+                licash_hub::Reads::wide(100_000).with_point_locks()
+            }));
             hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
             let services = Services {
                 deposits: None,
