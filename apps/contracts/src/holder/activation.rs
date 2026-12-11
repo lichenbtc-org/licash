@@ -15,14 +15,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{anyhow, ensure, Context as _, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::hashes::Hash as _;
 use bitcoin::{FeeRate, ScriptBuf};
 use licash::amount::Msat;
 use licash::base::Base;
 use licash::chain::{activation_script, Activation, ActivationRef, Chain as Headers, Inclusion};
 use licash::recovery::SourceWitness;
-use licash::spend::ProposalId;
+use licash::spend::{LockTerms, ProposalId};
 use licash_contract::opening::{Context, Holder};
 use licash_wallet::{LockClaim, OwedLock, Protection, Revealing, Transport, TxWatch, Wallet};
 
@@ -338,6 +338,7 @@ pub(super) fn claimant<T: Transport>(
         depth: o.depth,
         tip,
         tx: None,
+        point: o.point.is_some(),
     };
     let seed = wallet.contract_secrets().seed;
     Ok(
@@ -371,6 +372,7 @@ pub(super) fn claimant_tx<T: Transport>(
         depth: w.terms.depth(),
         tip,
         tx: Some(w.value),
+        point: false,
     };
     let seed = wallet.contract_secrets().seed;
     Ok(
@@ -394,6 +396,9 @@ struct Claimed<'a> {
     /// What a lock of a transaction's terms pays her: only a contract of a
     /// graph that reads such locks, with a cap that covers it, claims it.
     tx: Option<Msat>,
+    /// Whether it is a point lock: only a contract of a graph that reads
+    /// them ([`licash::recovery::point_locks`]) claims it.
+    point: bool,
 }
 
 /// What claims a lock paying her once activated ([`claimant_of`]).
@@ -458,6 +463,14 @@ fn claimant_of(
             ));
             continue;
         }
+        if lock.point && !licash::recovery::point_locks(parts.graph.id) {
+            why.push(format!(
+                "contract {id} reads graph {}, before {} which reads point locks",
+                parts.graph.id,
+                licash::recovery::POINT_LOCKS_FROM
+            ));
+            continue;
+        }
         if let Some(amount) = lock.tx {
             let graph = parts.graph.id;
             if !licash::recovery::tx_locks(graph) {
@@ -494,13 +507,19 @@ fn claimant_of(
 /// Reveal the preimage of a lock paying `wallet` for a deposit or a
 /// protected invoice only where a contract of hers in `wallet_file` claims
 /// it once activated (`claimant_of`), or where none protects notes at
-/// its hub ([`Wallet::guard_reveals`]). Its anchor is checked against
-/// the chain [`see_chain`] tells the wallet of.
+/// its hub ([`Wallet::guard_reveals`]); and the scalar of a point lock only
+/// where one of graph 21 or later does ([`Wallet::guard_point_locks`]), the
+/// others not counted. Their anchors are checked against the chain
+/// [`see_chain`] tells the wallet of.
 pub fn guard_reveals<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) {
     let (seed, network) = (wallet.contract_secrets().seed, wallet.network());
-    let wallet_file = wallet_file.to_path_buf();
+    let file = wallet_file.to_path_buf();
     wallet.guard_reveals(Arc::new(move |r: &Revealing<'_>| {
-        protection_of(&seed, network, &wallet_file, r).map_err(|e| format!("{e:#}"))
+        protection_of(&seed, network, &file, r, false).map_err(|e| format!("{e:#}"))
+    }));
+    let file = wallet_file.to_path_buf();
+    wallet.guard_point_locks(Arc::new(move |r: &Revealing<'_>| {
+        protection_of(&seed, network, &file, r, true).map_err(|e| format!("{e:#}"))
     }));
 }
 
@@ -512,7 +531,18 @@ pub fn protection<T: Transport>(
     r: &Revealing<'_>,
 ) -> Result<Protection> {
     let seed = wallet.contract_secrets().seed;
-    protection_of(&seed, wallet.network(), wallet_file, r)
+    protection_of(&seed, wallet.network(), wallet_file, r, false)
+}
+
+/// What [`guard_reveals`] answers of point lock `r` paying `wallet`: as
+/// [`protection`], of the contracts of graph 21 or later alone.
+pub fn point_protection<T: Transport>(
+    wallet: &Wallet<T>,
+    wallet_file: &Path,
+    r: &Revealing<'_>,
+) -> Result<Protection> {
+    let seed = wallet.contract_secrets().seed;
+    protection_of(&seed, wallet.network(), wallet_file, r, true)
 }
 
 fn protection_of(
@@ -520,6 +550,7 @@ fn protection_of(
     network: licash::spend::ChainProfile,
     wallet_file: &Path,
     r: &Revealing<'_>,
+    point: bool,
 ) -> Result<Protection> {
     let Some(store) = Store::existing(wallet_file)? else {
         return Ok(Protection::NoContract);
@@ -532,6 +563,7 @@ fn protection_of(
         depth: r.depth,
         tip: r.tip,
         tx: r.tx,
+        point,
     };
     Ok(
         match claimant_of(seed, network, wallet_file, &store, &lock)? {
@@ -646,10 +678,12 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     let SourceWitness::Certified { proposal, .. } = &claim.witness else {
         return Err(anyhow!("not a lock paying her"));
     };
-    let terms = (proposal.lock().context("a lock of no terms")?)
-        .terms()
-        .hash()
-        .context("a transaction lock is not activated by a preimage")?;
+    let terms = proposal.lock().context("a lock of no terms")?.terms();
+    let depth = match terms {
+        LockTerms::Hash(terms) => terms.depth(),
+        LockTerms::Point(terms) => terms.depth(),
+        LockTerms::Tx(_) => bail!("a transaction lock is not activated by a secret"),
+    };
     ensure!(
         anchor.height() >= from,
         "its anchor, block {}, precedes the contract's checkpoint, block {from}",
@@ -662,7 +696,7 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     );
     // Through the block that buries it at its depth.
     let last = (record.reference.height)
-        .saturating_add(terms.depth())
+        .saturating_add(depth)
         .saturating_sub(1);
     let mut headers = Vec::new();
     for height in anchor.height() + 1..=last {
@@ -673,11 +707,15 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     }
     let count = headers.len();
     let headers = Headers::verify(ours, &anchor.commitment(), headers, count)?;
-    Activation {
+    let activation = Activation {
         reference: record.reference,
         inclusion: witness.inclusion.clone(),
-    }
-    .verify(&headers, anchor, terms, max)?;
+    };
+    match terms {
+        LockTerms::Hash(terms) => activation.verify(&headers, anchor, terms, max),
+        LockTerms::Point(terms) => activation.verify_point(&headers, anchor, terms, max),
+        LockTerms::Tx(_) => bail!("a transaction lock is not activated by a secret"),
+    }?;
     Ok(())
 }
 
@@ -755,7 +793,7 @@ mod tests {
                 tip,
                 tx: None,
             };
-            protection_of(&saved.seed, regtest, &file, &r).unwrap()
+            protection_of(&saved.seed, regtest, &file, &r, false).unwrap()
         };
         // No contract ever opened: her hub trusted.
         assert_eq!(
@@ -823,8 +861,13 @@ mod tests {
             tip,
             tx: Some(Msat::sats(1)),
         };
-        let judged = protection_of(&saved.seed, regtest, &file, &tx).unwrap();
+        let judged = protection_of(&saved.seed, regtest, &file, &tx, false).unwrap();
         unclaimable(judged, "reads graph");
+        // A point lock, by graph 21 or later: a contract of this earlier
+        // graph claims none.
+        let plain = Revealing { tx: None, ..tx };
+        let point = protection_of(&saved.seed, regtest, &file, &plain, true).unwrap();
+        unclaimable(point, "reads point locks");
         // Being forced closed: what the hub keeps is not left to it.
         assert!(store.start_recovery(&id, 1, "requested", b"state").unwrap());
         unclaimable(judge(&at, keyset, &checkpoint, last), "being forced closed");
@@ -858,7 +901,79 @@ mod tests {
             tip,
             tx: None,
         };
-        assert!(protection_of(&saved.seed, regtest, &file, &r).is_err());
+        assert!(protection_of(&saved.seed, regtest, &file, &r, false).is_err());
+    }
+
+    /// A point lock paying her is claimable by a live contract of graph 21 or
+    /// later, as a hash lock is by one of any graph; none of an earlier graph
+    /// counts, at a hub where it alone protects notes.
+    #[test]
+    fn a_point_lock_paying_her_is_claimable_only_by_a_contract_of_graph_21_or_later() {
+        use bitcoin::hashes::Hash as _;
+        use licash::spend::ChainProfile;
+
+        use super::super::store::New;
+
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let at = vec!["http://hub.example/".to_owned()];
+        let judged = |saved: &crate::testing::Opened| {
+            let dir = tempfile::tempdir().unwrap();
+            let file = crate::testing::wallet_file(dir.path());
+            let ctx = Context {
+                tip: 0,
+                trust: crate::trust(regtest).unwrap(),
+            };
+            let o = Holder::load(&saved.holder, &saved.seed, &ctx)
+                .unwrap()
+                .signed()
+                .unwrap();
+            let parts = o.base.parts();
+            let id = parts.nonce;
+            let store = Store::open(&file).unwrap();
+            let deposit = o.base.deposit_outpoint();
+            store
+                .insert(&New {
+                    id,
+                    hub: "http://hub.example",
+                    mock: true,
+                    deposit: bitcoin::OutPoint {
+                        txid: bitcoin::Txid::from_byte_array(deposit.txid),
+                        vout: deposit.index,
+                    },
+                    value: 60_000,
+                    price: 23_000,
+                    cap: parts.cap,
+                    assert_height: parts.graph.request_height,
+                    close_height: parts.graph.close_height,
+                    since: 0,
+                    state: &saved.holder,
+                })
+                .unwrap();
+            store.set_fate(&id, super::super::Fate::Live).unwrap();
+            let tip = parts.chain.checkpoint.height();
+            let last = exit::planned_force_at(&saved.seed, regtest, &file, &id, tip).unwrap() - 1;
+            let anchor = parts.chain.checkpoint.clone();
+            let r = Revealing {
+                urls: &at,
+                keyset: *parts.keyset.id(),
+                anchor: &anchor,
+                expiry: last,
+                depth: 1,
+                tip,
+                tx: None,
+            };
+            let judge = |point| protection_of(&saved.seed, regtest, &file, &r, point).unwrap();
+            (judge(false), judge(true))
+        };
+        let (hash, point) = judged(crate::testing::opened_points());
+        assert_eq!(hash, Protection::Claimable);
+        assert_eq!(point, Protection::Claimable);
+        let (hash, point) = judged(crate::testing::opened_wide());
+        assert_eq!(hash, Protection::Claimable);
+        assert!(
+            matches!(&point, Protection::Unclaimable(r) if r.contains("reads point locks")),
+            "{point:?}"
+        );
     }
 
     /// A lock of a transaction's terms paying her is a stake of the contract
