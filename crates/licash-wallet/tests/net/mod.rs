@@ -248,6 +248,7 @@ impl Net {
 
     /// Every contract of the hub at `url` reads transaction locks and
     /// branches of 64 outputs: the hub takes them and says so.
+    #[allow(dead_code)]
     pub fn open_gate(&self, url: &str) {
         let hub = self.hub(url);
         hub.read_with(Arc::new(|| licash_hub::Reads::wide(100_000)));
