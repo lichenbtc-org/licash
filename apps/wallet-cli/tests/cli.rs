@@ -395,6 +395,116 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     assert_eq!(available(&backup), (8, 0));
 }
 
+/// A transaction of no use but its id and an input to conflict with.
+fn coinjoin(n: u8) -> (String, String) {
+    use bitcoin::{
+        absolute::LockTime, hashes::Hash, transaction, Amount, OutPoint, ScriptBuf, Sequence,
+        Transaction, TxIn, TxOut, Txid, Witness,
+    };
+    let tx = Transaction {
+        version: transaction::Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: Txid::from_byte_array([n; 32]),
+                vout: 0,
+            },
+            script_sig: ScriptBuf::new(),
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(1000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+        }],
+    };
+    (
+        hex::encode(bitcoin::consensus::serialize(&tx)),
+        hex::encode(tx.compute_txid().to_byte_array()),
+    )
+}
+
+#[test]
+fn a_transaction_lock_hands_each_payee_a_handover_a_wallet_without_contracts_refuses() {
+    let hub = Server::start(FEE);
+    hub.hub
+        .read_with(std::sync::Arc::new(|| licash_hub::Reads::wide(100_000)));
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
+    let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
+    let (_, carol_at) = party(dir.path(), "carol", Some(&hub));
+    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
+    let (tx, txid) = coinjoin(1);
+
+    let made = json(
+        &alice,
+        &[
+            "tx-lock",
+            "new",
+            &tx,
+            &format!("{bob_at}=10"),
+            &format!("{carol_at}=7"),
+            "--depth",
+            "1",
+        ],
+    );
+    assert_eq!(made["lock"]["state"], "locked");
+    let handovers = made["handovers"].as_array().unwrap();
+    assert_eq!(handovers.len(), 2);
+    let id = made["lock"]["id"].as_str().unwrap();
+    let shown = json(&alice, &["tx-lock", "show"]);
+    assert_eq!(shown["made"][0]["id"], id);
+
+    // Bob has no contract of graph 20 or later to protect it: refused.
+    let blob = handovers[0].as_str().unwrap();
+    let refused = wallet(
+        &bob,
+        &[
+            "tx-lock", "accept", blob, "--txid", &txid, "--amount", "10", "--depth", "1",
+            "--expiry", "1000",
+        ],
+        None,
+    );
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("unprotected"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(json(&bob, &["tx-lock", "show"])["owed"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Undecided until the transaction or a conflict of it is buried.
+    let decided = json(&alice, &["tx-lock", "decide", id]);
+    assert_eq!(decided["state"], "locked");
+
+    // Written to files instead of printed.
+    let more = serde_json::to_string(&hub.pay(&address(&alice_at), 16)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&more)));
+    let (other, _) = coinjoin(2);
+    let out = dir.path().join("handovers");
+    let again = json(
+        &alice,
+        &[
+            "tx-lock",
+            "new",
+            &other,
+            &format!("{bob_at}=1"),
+            "--depth",
+            "1",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert!(again["handovers"].is_null());
+    assert!(!std::fs::read_to_string(out.join("handover-0.hex"))
+        .unwrap()
+        .is_empty());
+}
+
 #[test]
 fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
     let hub = Server::start(FEE);

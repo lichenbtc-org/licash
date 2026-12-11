@@ -278,6 +278,19 @@ on Bitcoin, its payer's signatures and the checkpoint it names, both served
 with the lock's state (`/v1/lock/{id}`): a hub leaving either out is
 retried, and learns nothing.
 
+A transaction lock pays several payees (a CoinJoin's makers) atomically with
+the transaction. The payer runs `tx-lock new <tx-hex> <address>=<amount>...`
+(`--start`, `--expiry`, `--depth`, default 6 blocks) at a hub naming
+`tx-locks`, and gets one handover per payee in the order given (hex, or
+files with `--out DIR`). A payee runs `tx-lock accept <handover|@file> --txid
+--amount --depth --expiry`: refused unless it pays exactly that, for that
+transaction, buried at least that deep and expiring by that block, and a
+contract of the wallet's of graph 20 or later protects it. Once the
+transaction is buried in the lock's window the hub pays each payee; once a
+conflict of it is, it refunds the payer; with neither by the expiry at depth
+it pays. `tx-lock show` lists the locks of both roles, `tx-lock decide <id>`
+asks the hub for its decision, and `resume` does it for all.
+
 Hubs pay and make no Lightning invoices: swap providers do, from their own
 nodes. `receive <amount> --lightning` has a provider taking payments for
 wallets (`licash-swaps run --receive`) make an invoice paying the wallet:

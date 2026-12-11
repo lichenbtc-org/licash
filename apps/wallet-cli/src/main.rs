@@ -106,7 +106,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "bearer", "code", "swap", "lock", "onchain", "payment", "notes",
+            "bearer", "code", "swap", "lock", "tx-lock", "onchain", "payment", "notes",
         ],
     ),
     ("Contracts", &["contract"]),
@@ -335,6 +335,12 @@ enum Command {
         #[command(subcommand)]
         command: LockCommand,
     },
+    /// Payments locked to a transaction: a CoinJoin's makers, paid with it.
+    #[command(name = "tx-lock")]
+    TxLock {
+        #[command(subcommand)]
+        command: TxLockCommand,
+    },
     /// Coins on Bitcoin: scan, spend, move to notes.
     ///
     /// The coins paid on Bitcoin to the wallet's silent payment and
@@ -497,6 +503,60 @@ enum LockCommand {
         #[arg(long)]
         hub: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum TxLockCommand {
+    /// Lock what PAYEES are paid until TX is in a block, or a conflict is.
+    ///
+    /// TX is the CoinJoin's transaction in hex, without witnesses. Each
+    /// payee is ADDRESS=AMOUNT. Prints each payee's handover, in the order
+    /// given, to hand it: a file of hex it accepts with `tx-lock accept`.
+    /// The lock pays them all, or refunds you, once the hub decides it
+    /// (`resume` asks it).
+    New {
+        tx: String,
+        #[arg(required = true, value_name = "ADDRESS=AMOUNT")]
+        payees: Vec<String>,
+        /// Through this hub [default: the one holding the most].
+        #[arg(long)]
+        hub: Option<String>,
+        /// The block above which the transaction counts [default: the
+        /// hub's height now].
+        #[arg(long)]
+        start: Option<u32>,
+        /// The block below which it counts [default: the latest the hub
+        /// admits].
+        #[arg(long)]
+        expiry: Option<u32>,
+        /// Blocks it must be buried at, the hub's least at least.
+        #[arg(long, default_value_t = 6)]
+        depth: u32,
+        /// Write each handover to DIR/handover-N.hex instead of printing it.
+        #[arg(long, value_name = "DIR")]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Take the lock a payer handed over, if it pays exactly what you expect.
+    ///
+    /// HANDOVER is its hex, or `@FILE` holding it. Refused unless it pays
+    /// AMOUNT for the transaction TXID, buried at DEPTH blocks at least,
+    /// expiring by block EXPIRY at most, and a contract of yours of graph 20
+    /// or later protects it.
+    Accept {
+        handover: String,
+        #[arg(long)]
+        txid: String,
+        #[arg(long)]
+        amount: Msat,
+        #[arg(long, default_value_t = 6)]
+        depth: u32,
+        #[arg(long)]
+        expiry: u32,
+    },
+    /// The transaction locks you made and those that pay you.
+    Show,
+    /// Ask the hub to decide lock ID, and keep what it pays you.
+    Decide { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1335,6 +1395,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 .await?;
             show(json, lock_json(&lock), lock_line(&lock));
         }
+        Command::TxLock { command } => tx_lock(&wallet, command, json).await?,
         Command::History {
             kind: Some(HistoryKind::Locks),
         } => {
@@ -2741,6 +2802,134 @@ fn only_hub(wallet: &Wallet<Http>) -> anyhow::Result<String> {
         [] => bail!("no hub: `licash-wallet hub add URL` trusts one"),
         _ => bail!("several hubs trusted: name one with --hub"),
     }
+}
+
+async fn tx_lock(wallet: &Wallet<Http>, command: TxLockCommand, json: bool) -> anyhow::Result<()> {
+    match command {
+        TxLockCommand::New {
+            tx,
+            payees,
+            hub,
+            start,
+            expiry,
+            depth,
+            out,
+        } => {
+            let tx = hex::decode(tx.trim()).context("a transaction is hex")?;
+            let payees = (payees.iter())
+                .map(|p| {
+                    let (address, amount) = p.split_once('=').context("ADDRESS=AMOUNT")?;
+                    let amount: Msat = amount.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+                    Ok((decode(address)?, amount))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let hub = match hub {
+                Some(hub) => hub,
+                None => richest(wallet)?,
+            };
+            let terms = licash_wallet::TxLockTerms {
+                start,
+                expiry,
+                depth: Some(depth),
+            };
+            let (lock, handovers) = wallet.lock_tx(&hub, &payees, &tx, terms).await?;
+            let handovers: Vec<String> = handovers
+                .iter()
+                .map(|h| hex::encode(h.to_bytes()))
+                .collect();
+            if let Some(dir) = &out {
+                std::fs::create_dir_all(dir)?;
+                for (i, h) in handovers.iter().enumerate() {
+                    std::fs::write(dir.join(format!("handover-{i}.hex")), h)?;
+                }
+            }
+            let shown = out.is_none().then_some(&handovers);
+            show(
+                json,
+                json!({ "lock": lock_json(&lock), "handovers": shown }),
+                match shown {
+                    Some(hs) => format!("{}\n{}", lock_line(&lock), hs.join("\n")),
+                    None => lock_line(&lock),
+                },
+            );
+        }
+        TxLockCommand::Accept {
+            handover,
+            txid,
+            amount,
+            depth,
+            expiry,
+        } => {
+            let hex = match handover.strip_prefix('@') {
+                Some(file) => std::fs::read_to_string(file).context("the handover file")?,
+                None => handover,
+            };
+            let blob = hex::decode(hex.trim()).context("a handover is hex")?;
+            let expected = licash_wallet::TxExpected {
+                txid: bytes(&txid)?,
+                amount,
+                min_depth: depth,
+                latest_expiry: expiry,
+            };
+            let owed = wallet.accept_tx_lock(&blob, &expected).await?;
+            show(json, owed_json(&owed), owed_line(&owed));
+        }
+        TxLockCommand::Show => {
+            let made: Vec<_> = wallet.locks()?.into_iter().filter(|l| l.tx).collect();
+            let owed = wallet.owed_tx_locks()?;
+            let mut lines: Vec<String> = made.iter().map(lock_line).collect();
+            lines.extend(owed.iter().map(owed_line));
+            show(
+                json,
+                json!({
+                    "made": made.iter().map(lock_json).collect::<Vec<_>>(),
+                    "owed": owed.iter().map(owed_json).collect::<Vec<_>>(),
+                }),
+                lines.join("\n"),
+            );
+        }
+        TxLockCommand::Decide { id } => {
+            match wallet.owed_tx_locks()?.iter().any(|o| o.id == id) {
+                true => {
+                    let owed = wallet.follow_owed_tx_lock(&id).await?;
+                    show(json, owed_json(&owed), owed_line(&owed));
+                }
+                false => {
+                    let lock = wallet.follow_lock(&id).await?;
+                    show(json, lock_json(&lock), lock_line(&lock));
+                }
+            };
+        }
+    }
+    Ok(())
+}
+
+fn owed_state(owed: &licash_wallet::TxOwed) -> &'static str {
+    match owed.settled {
+        None => "owed",
+        Some(licash_api::Settled::Pay) => "paid",
+        Some(licash_api::Settled::Refund) => "refunded",
+    }
+}
+
+fn owed_json(owed: &licash_wallet::TxOwed) -> serde_json::Value {
+    json!({
+        "id": owed.id, "hub": owed.hub, "txid": hex::encode(owed.txid),
+        "amount": say::json_sat(owed.amount), "start": owed.start, "expiry": owed.expiry,
+        "depth": owed.depth, "state": owed_state(owed), "created_at": owed.created_at,
+    })
+}
+
+fn owed_line(owed: &licash_wallet::TxOwed) -> String {
+    format!(
+        "{}  tx lock {}  {}  until block {}  via {}  {}",
+        say::when(owed.created_at),
+        owed_state(owed),
+        say::sat(owed.amount),
+        owed.expiry,
+        owed.hub,
+        owed.id
+    )
 }
 
 fn lock_state(state: &LockState) -> String {
