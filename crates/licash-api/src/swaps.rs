@@ -820,25 +820,29 @@ impl Request {
     /// [`MAX_PARTS`], each with a lock of 32 bytes and a tweak if it names
     /// one, a nonzero scalar.
     pub fn all_parts(&self) -> Result<Vec<Part>, Problem> {
-        if self.parts.len() >= MAX_PARTS {
-            return Err(Problem::invalid(format!(
-                "a swap is paid by {MAX_PARTS} locks at most"
-            )));
-        }
         let first = Part {
             from: self.from,
             lock: self.lock.clone(),
             tweak: self.tweak.clone(),
         };
-        let all: Vec<Part> = std::iter::once(first)
-            .chain(self.parts.iter().cloned())
-            .collect();
-        for part in &all {
-            part.lock()?;
-            part.tweak()?;
-        }
-        Ok(all)
+        all_of(first, &self.parts)
     }
+}
+
+/// `first` and the `rest` beside it, each checked as [`Request::all_parts`]
+/// says.
+fn all_of(first: Part, rest: &[Part]) -> Result<Vec<Part>, Problem> {
+    if rest.len() >= MAX_PARTS {
+        return Err(Problem::invalid(format!(
+            "a swap is paid by {MAX_PARTS} locks at most"
+        )));
+    }
+    let all: Vec<Part> = std::iter::once(first).chain(rest.iter().cloned()).collect();
+    for part in &all {
+        part.lock()?;
+        part.tweak()?;
+    }
+    Ok(all)
 }
 
 /// Where a swap stands, by the client's lock.
@@ -898,6 +902,13 @@ pub enum State {
 /// the payout stands. For a claim paying a silent payment address, `scan`,
 /// its scan key blinded (33 bytes), which the provider answers its
 /// [`Share`] of.
+///
+/// As a swap of notes ([`Request::parts`]), a payout may be paid by several
+/// locks, `from` and `lock` the first and `parts` the others, each at a hub
+/// of its own and under the one hash, with no tweak: together they pay
+/// `value` and the provider's fees on it. The provider funds one coin and,
+/// once the client's claim of it shows the preimage, claims every part with
+/// it. A provider takes parts only if it names [`FEATURE_PARTS`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChainRequest {
     pub from: Address,
@@ -906,6 +917,8 @@ pub struct ChainRequest {
     pub value: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
 }
 
 /// The provider's share of a client's blinded scan key `B'`: `x_r B'`,
@@ -927,7 +940,25 @@ impl ChainRequest {
             claim: Hex(claim.to_vec()),
             value,
             scan: None,
+            parts: Vec::new(),
         }
+    }
+
+    /// This request paid also by `part`, a lock at another hub.
+    pub fn with_part(mut self, part: Part) -> Self {
+        self.parts.push(part);
+        self
+    }
+
+    /// Every part paying the payout, the request's own lock first, as
+    /// [`Request::all_parts`] checks them.
+    pub fn all_parts(&self) -> Result<Vec<Part>, Problem> {
+        let first = Part {
+            from: self.from,
+            lock: self.lock.clone(),
+            tweak: None,
+        };
+        all_of(first, &self.parts)
     }
 
     /// Asking the provider's share of `scan`, a blinded scan key.
@@ -991,11 +1022,20 @@ impl ChainSwap {
 /// which pays the provider the invoice's amount and its fee on the preimage
 /// of the invoice's hash. The same request again answers where the payment
 /// stands.
+///
+/// As a swap of notes ([`Request::parts`]), an invoice may be paid by
+/// several locks, `from` and `lock` the first and `parts` the others, each
+/// at a hub of its own and under the invoice's hash, with no tweak:
+/// together they pay the invoice and the provider's fee on it. The provider
+/// makes one payment and, once it shows the preimage, claims every part
+/// with it. A provider takes parts only if it names [`FEATURE_PARTS`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LightningRequest {
     pub from: Address,
     pub lock: Hex,
     pub request: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
 }
 
 impl LightningRequest {
@@ -1004,7 +1044,25 @@ impl LightningRequest {
             from: *from,
             lock: Hex(lock.as_bytes().to_vec()),
             request: request.to_owned(),
+            parts: Vec::new(),
         }
+    }
+
+    /// This request paid also by `part`, a lock at another hub.
+    pub fn with_part(mut self, part: Part) -> Self {
+        self.parts.push(part);
+        self
+    }
+
+    /// Every part paying the invoice, the request's own lock first, as
+    /// [`Request::all_parts`] checks them.
+    pub fn all_parts(&self) -> Result<Vec<Part>, Problem> {
+        let first = Part {
+            from: self.from,
+            lock: self.lock.clone(),
+            tweak: None,
+        };
+        all_of(first, &self.parts)
     }
 
     pub fn lock(&self) -> Result<ProposalId, Problem> {

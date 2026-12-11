@@ -804,6 +804,26 @@ fn payout_bodies_name_their_fields_on_the_wire() {
     names.sort();
     assert_eq!(names, ["claim", "from", "lock", "value"]);
     assert_eq!(value["claim"], json!("ab".repeat(32)));
+    // Paid by several locks: the request's own first, the others listed.
+    let second = ProposalId::from_bytes([0xce; 32]);
+    let other = OwnerKeys::from_seed(&[2; 32]).unwrap();
+    let split = request
+        .clone()
+        .with_part(swaps::Part::new(&other.address(), &second));
+    assert_eq!(json(&split), split);
+    let locks: Vec<_> = split
+        .all_parts()
+        .unwrap()
+        .iter()
+        .map(|p| p.lock().unwrap())
+        .collect();
+    assert_eq!(locks, [id, second]);
+    assert_eq!(request.all_parts().unwrap().len(), 1);
+    let many = ChainRequest {
+        parts: vec![swaps::Part::new(&other.address(), &second); swaps::MAX_PARTS],
+        ..request.clone()
+    };
+    assert_eq!(many.all_parts().unwrap_err().code, Code::Invalid);
     // Paying a silent payment address: its scan key blinded, 33 bytes.
     let silent = request.clone().with_scan([0x02; 33]);
     assert_eq!(json(&silent), silent);
@@ -912,6 +932,17 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     let mut names: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     names.sort();
     assert_eq!(names, ["from", "lock", "request"]);
+    let second = ProposalId::from_bytes([0xce; 32]);
+    let other = OwnerKeys::from_seed(&[2; 32]).unwrap();
+    let split = request
+        .clone()
+        .with_part(swaps::Part::new(&other.address(), &second));
+    assert_eq!(json(&split), split);
+    assert_eq!(split.all_parts().unwrap().len(), 2);
+    assert_eq!(request.all_parts().unwrap().len(), 1);
+    let mut bad = split.clone();
+    bad.parts[0].lock = Hex(vec![1; 31]);
+    assert_eq!(bad.all_parts().unwrap_err().code, Code::Invalid);
 
     // Paying: no preimage yet, and nothing said of one.
     let paying = LightningSwap {
