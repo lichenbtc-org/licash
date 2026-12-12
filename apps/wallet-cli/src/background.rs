@@ -12,7 +12,7 @@ use std::{
 use anyhow::{bail, Context};
 use licash_wallet::{Msat, Wallet};
 
-use crate::{collection_warnings, route, say, transport_at, Cli};
+use crate::{collection_warnings, route, transport_at, Cli};
 
 const WARNING_BYTES: u64 = 4096;
 
@@ -262,7 +262,7 @@ fn status_path(wallet: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn warn(message: &str) {
-    eprintln!("warning: {}", say::terminal(message));
+    eprintln!("warning: {}", licash_api::text::terminal(message));
 }
 
 #[cfg(test)]

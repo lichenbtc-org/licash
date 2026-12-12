@@ -1420,6 +1420,35 @@ fn an_older_hubs_lightning_gateway_in_its_info_is_ignored() {
     assert_eq!(refusal.code, Code::Unknown);
 }
 
+#[test]
+fn a_refusal_read_from_the_wire_is_cleaned_and_capped() {
+    let hostile = "no\u{1b}[2J\u{1b}]8;;http://evil\u{7}link\u{1b}]8;;\u{7}\u{1b}]52;c;AAAA\u{7}\r\u{9b}x\u{202e}y";
+    let wire = serde_json::json!({"code": "spent", "message": hostile}).to_string();
+    let problem: Problem = serde_json::from_str(&wire).unwrap();
+    assert_eq!(problem.code, Code::Spent);
+    assert!(
+        problem
+            .message
+            .chars()
+            .all(|c| !c.is_control() && c != '\u{202e}'),
+        "{:?}",
+        problem.message
+    );
+    assert!(problem.message.starts_with("no"), "{:?}", problem.message);
+    let long = serde_json::json!({"code": "spent", "message": "x".repeat(100_000)}).to_string();
+    let problem: Problem = serde_json::from_str(&long).unwrap();
+    assert_eq!(
+        problem.message.chars().count(),
+        licash_api::text::MAX_REMOTE
+    );
+    assert!(problem.message.ends_with('…'));
+    let ours = Problem::invalid("an invalid\nthing");
+    assert_eq!(
+        serde_json::to_value(&ours).unwrap()["message"],
+        "an invalid\nthing"
+    );
+}
+
 /// A hub's info as one following signet would advertise it: two keysets,
 /// a Nostr key, proved by `signer`'s spend key.
 fn proved_info(owner: &OwnerKeys, signer: &OwnerKeys) -> Info {

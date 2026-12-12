@@ -956,7 +956,7 @@ async fn fund(
                 "warning: {}: no payout of {} for its fees ({}): its coins pay as they can",
                 id,
                 crate::say::sat(amount),
-                crate::say::terminal(&format!("{e:#}"))
+                licash_api::text::terminal(&format!("{e:#}"))
             ),
         }
     }

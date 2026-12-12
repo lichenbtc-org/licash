@@ -137,7 +137,9 @@ fn main() -> std::process::ExitCode {
     if cli.log_json {
         logs.json().init();
     } else {
-        logs.with_writer(std::io::stderr).init();
+        logs.with_ansi(false)
+            .with_writer(|| licash_api::text::TerminalWriter(std::io::stderr()))
+            .init();
     }
     match run(cli) {
         Ok(()) => std::process::ExitCode::SUCCESS,

@@ -1138,10 +1138,14 @@ fn logging(format: Log) {
     });
     let logs = tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .with_ansi(false)
         .with_writer(std::io::stderr);
     match format {
-        Log::Text => logs.without_time().with_target(false).init(),
+        Log::Text => logs
+            .with_writer(|| licash_api::text::TerminalWriter(std::io::stderr()))
+            .without_time()
+            .with_target(false)
+            .init(),
         Log::Json => logs.json().init(),
     }
 }

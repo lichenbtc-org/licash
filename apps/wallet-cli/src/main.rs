@@ -839,7 +839,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let pending = matches!(e.downcast_ref(), Some(Error::Pending { .. }));
-            eprintln!("error: {}", say::terminal(&format!("{e:#}")));
+            eprintln!("error: {}", licash_api::text::terminal(&format!("{e:#}")));
             if pending {
                 ExitCode::from(PENDING)
             } else {
@@ -872,7 +872,7 @@ fn logging(format: Option<Log>) {
     match format.unwrap_or(Log::Text) {
         Log::Text => logs
             .with_ansi(false)
-            .with_writer(|| say::TerminalWriter(std::io::stderr()))
+            .with_writer(|| licash_api::text::TerminalWriter(std::io::stderr()))
             .without_time()
             .with_target(false)
             .init(),
@@ -1008,7 +1008,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 lines.push(format!(
                     "{}  {}  received {} in {} payments, {} in fees  {}",
                     code.index,
-                    say::terminal(&code.label),
+                    licash_api::text::terminal(&code.label),
                     say::sat(received),
                     at.received.len(),
                     say::sat(fees),
@@ -1241,7 +1241,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     let said = notes
                         .get(&s.id)
                         .and_then(|n| n.text.as_deref())
-                        .map_or_else(String::new, |text| format!("  \"{}\"", say::terminal(text)));
+                        .map_or_else(String::new, |text| {
+                            format!("  \"{}\"", licash_api::text::terminal(text))
+                        });
                     let line = format!(
                         "{}  {amount}  via {}  {}{said}",
                         state(&s.state),
@@ -1675,7 +1677,10 @@ pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Resul
     };
     let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !json && terminal {
-        eprint!("{}. Pay {asked} in fees? [y/N] ", say::terminal(&reason));
+        eprint!(
+            "{}. Pay {asked} in fees? [y/N] ",
+            licash_api::text::terminal(&reason)
+        );
         std::io::stderr().flush()?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
@@ -2097,7 +2102,7 @@ async fn init(
                 eprintln!(
                     "warning: no chain tip ({}): the first `onchain scan` looks from the \
                      first block its hubs serve tweaks of",
-                    say::terminal(&format!("{e:#}"))
+                    licash_api::text::terminal(&format!("{e:#}"))
                 );
                 None
             }
@@ -2244,7 +2249,7 @@ async fn pay(
             format!("{swapping}; {} is not a hub you added: what the swap brings past the payment stays there", plan.hub)
         };
         if json || details || !plan.trusted {
-            eprintln!("{}", say::terminal(&swapping));
+            eprintln!("{}", licash_api::text::terminal(&swapping));
         }
         swapping
     } else {
@@ -2327,7 +2332,7 @@ async fn pay(
                 eprintln!(
                     "warning: not sent to the payee's mailbox ({}): hand it over, or \
                      `licash-wallet payment deliver` mails it again later",
-                    say::terminal(reason)
+                    licash_api::text::terminal(reason)
                 );
             }
             write_payment(&paid.paid.payment, out)?;
@@ -2353,16 +2358,19 @@ fn collection_warnings(collected: &licash_nostr::wallet::Collected, mut warn: im
     for (index, reason) in &collected.codes.failed {
         warn(format!(
             "extra code {index} not collected ({}): again next time",
-            say::terminal(reason)
+            licash_api::text::terminal(reason)
         ));
     }
     for (id, reason) in &collected.skipped {
-        warn(format!("{id} in the mailbox {}", say::terminal(reason)));
+        warn(format!(
+            "{id} in the mailbox {}",
+            licash_api::text::terminal(reason)
+        ));
     }
     for relay in &collected.full {
         warn(format!(
             "mailbox relay {} holds more mail than a look reads through: newer mail, junk perhaps, may hide an older payment to you there",
-            say::terminal(relay)
+            licash_api::text::terminal(relay)
         ));
     }
     for (at, reason) in &collected.failed {
@@ -2372,7 +2380,7 @@ fn collection_warnings(collected: &licash_nostr::wallet::Collected, mut warn: im
         };
         warn(format!(
             "{at} not looked through ({}): looked through again next time",
-            say::terminal(reason)
+            licash_api::text::terminal(reason)
         ));
     }
 }
@@ -2446,7 +2454,7 @@ async fn watch(
             Err(e) => {
                 eprintln!(
                     "warning: nothing received ({})",
-                    say::terminal(&format!("{e:#}"))
+                    licash_api::text::terminal(&format!("{e:#}"))
                 );
                 Vec::new()
             }
@@ -2511,7 +2519,7 @@ async fn deliver_due(wallet: &Wallet<Http>, route: &Route) -> Vec<(String, usize
         Err(e) => {
             eprintln!(
                 "warning: payments due not mailed ({})",
-                say::terminal(&e.to_string())
+                licash_api::text::terminal(&e.to_string())
             );
             return Vec::new();
         }
@@ -2526,7 +2534,7 @@ async fn deliver_due(wallet: &Wallet<Http>, route: &Route) -> Vec<(String, usize
         Err(e) => {
             eprintln!(
                 "warning: payments due not mailed ({})",
-                say::terminal(&format!("{e:#}"))
+                licash_api::text::terminal(&format!("{e:#}"))
             );
             Vec::new()
         }
@@ -2536,7 +2544,7 @@ async fn deliver_due(wallet: &Wallet<Http>, route: &Route) -> Vec<(String, usize
 fn not_mailed(id: &str, why: &str) {
     eprintln!(
         "warning: payment {id} not mailed to its payee ({}): mailed again later",
-        say::terminal(why)
+        licash_api::text::terminal(why)
     );
 }
 
@@ -2628,7 +2636,7 @@ fn at_codes(
             let line = format!(
                 "received {} at extra code {index} ({}){}",
                 say::sat(r.amount),
-                say::terminal(label),
+                licash_api::text::terminal(label),
                 note_said(note)
             );
             (row, line)
@@ -2660,7 +2668,7 @@ fn note_said(note: Option<&PaymentNote>) -> String {
     let Some(note) = note else {
         return String::new();
     };
-    let text = (note.text.as_deref()).map(|t| format!("  \"{}\"", say::terminal(t)));
+    let text = (note.text.as_deref()).map(|t| format!("  \"{}\"", licash_api::text::terminal(t)));
     let from = (note.from.as_ref()).map(|c| format!("  from {c}"));
     text.unwrap_or_default() + &from.unwrap_or_default()
 }
@@ -2683,7 +2691,7 @@ async fn refresh(wallet: &Wallet<Http>) -> Option<usize> {
         Err(e) => {
             eprintln!(
                 "warning: some notes stay known to their hub for now ({}); resume refreshes them",
-                say::terminal(&e.to_string())
+                licash_api::text::terminal(&e.to_string())
             );
             None
         }
@@ -3117,7 +3125,7 @@ fn show(json: bool, value: serde_json::Value, text: String) {
     if json {
         println!("{value}");
     } else if !text.is_empty() {
-        println!("{}", say::terminal(&text));
+        println!("{}", licash_api::text::terminal(&text));
     }
 }
 

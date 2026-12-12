@@ -426,7 +426,7 @@ pub(crate) fn confirm(what: &str, ask: bool) -> anyhow::Result<()> {
 
 /// Ask the owner on the terminal whether to go ahead with `what`.
 pub(crate) fn agree(what: &str) -> anyhow::Result<()> {
-    eprint!("{}. Go ahead? [y/N] ", say::terminal(what));
+    eprint!("{}. Go ahead? [y/N] ", licash_api::text::terminal(what));
     std::io::stderr().flush()?;
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;

@@ -211,7 +211,7 @@ async fn hand_over(
         crate::show(true, object, String::new());
         return Ok(());
     }
-    eprintln!("{}", say::terminal(&summary(bearer, fee)));
+    eprintln!("{}", licash_api::text::terminal(&summary(bearer, fee)));
     if how.qr && std::io::stdout().is_terminal() {
         match frames.as_slice() {
             [one] => crate::show_qr(true, one),
@@ -342,7 +342,7 @@ fn now() -> i64 {
 fn line(bearer: &Bearer, now: i64) -> String {
     let kind = if bearer.made { "made" } else { "taken" };
     let why = match (&bearer.reason, bearer.state) {
-        (Some(reason), BearerState::Failed) => format!(" ({})", say::terminal(reason)),
+        (Some(reason), BearerState::Failed) => format!(" ({})", licash_api::text::terminal(reason)),
         _ => String::new(),
     };
     format!(
@@ -397,7 +397,10 @@ pub fn note_from(text: &str) -> anyhow::Result<BearerNote> {
             BearerRead::Complete(note) => return Ok(note),
             BearerRead::Progress { percent: p } => percent = p,
             BearerRead::Invalid(e) => return Err(e.into()),
-            BearerRead::NotAFrame => bail!("not a part of a bearer note: {}", say::terminal(line)),
+            BearerRead::NotAFrame => bail!(
+                "not a part of a bearer note: {}",
+                licash_api::text::terminal(line)
+            ),
         }
     }
     match lines.is_empty() {

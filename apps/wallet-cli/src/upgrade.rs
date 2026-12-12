@@ -73,7 +73,7 @@ fn print_summary(summary: &UpgradeSummary) {
     for hub in &summary.notes {
         println!(
             "  notes at {} ({}): {}",
-            say::terminal(&hub.hub),
+            licash_api::text::terminal(&hub.hub),
             hub.count,
             say::sat(Msat::from_msat(hub.msat))
         );

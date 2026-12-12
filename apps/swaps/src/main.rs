@@ -1031,10 +1031,14 @@ fn logging(format: Log) {
     });
     let logs = tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .with_ansi(false)
         .with_writer(std::io::stderr);
     match format {
-        Log::Text => logs.without_time().with_target(false).init(),
+        Log::Text => logs
+            .with_writer(|| licash_api::text::TerminalWriter(std::io::stderr()))
+            .without_time()
+            .with_target(false)
+            .init(),
         Log::Json => logs.json().init(),
     }
 }
@@ -1701,21 +1705,28 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
         println!();
     }
     for (s, amount) in swaps.iter().zip(&amounts) {
-        let stage = serde_json::to_value(s.stage)?;
-        let stage = stage.as_str().unwrap_or_default();
-        let reason = s
-            .reason
-            .as_deref()
-            .map(|r| format!(" ({r})"))
-            .unwrap_or_default();
-        println!(
-            "{}…  {stage:<8}  {amount:<wide$}  {} → {}{reason}",
-            &s.id[..8],
-            dashboard::short(&s.from),
-            dashboard::short(&s.to),
-        );
+        println!("{}", swap_line(s, amount, wide)?);
     }
     Ok(())
+}
+
+/// A swap's line in the human status. Its reason and hubs are text a peer
+/// supplied: shown escaped.
+fn swap_line(s: &licash_swaps::Record, amount: &str, wide: usize) -> anyhow::Result<String> {
+    let stage = serde_json::to_value(s.stage)?;
+    let stage = stage.as_str().unwrap_or_default();
+    let reason = s
+        .reason
+        .as_deref()
+        .map(|r| format!(" ({r})"))
+        .unwrap_or_default();
+    let line = format!(
+        "{}…  {stage:<8}  {amount:<wide$}  {} → {}{reason}",
+        &s.id[..8],
+        dashboard::short(&s.from),
+        dashboard::short(&s.to),
+    );
+    Ok(licash_api::text::terminal(&line))
 }
 
 fn events(data: &Path, mut after: u64, limit: u32, follow: bool) -> anyhow::Result<()> {
@@ -1756,6 +1767,36 @@ mod tests {
         assert_eq!(critical.stopped().await, "the keeper panicked");
         let waited = tokio::time::timeout(Duration::from_millis(50), critical.stopped());
         assert!(waited.await.is_err(), "the one that runs on stopped");
+    }
+
+    #[test]
+    fn a_status_line_shows_what_a_peer_said_escaped() {
+        let record = licash_swaps::Record {
+            id: "0123456789abcdef".into(),
+            hash: String::new(),
+            from: "https://hub.example\u{1b}]8;;http://evil\u{7}".into(),
+            to: "https://\u{202e}to.example".into(),
+            amount: Msat::sats(1_000),
+            fee: Msat::sats(1),
+            paid: Msat::sats(1_001),
+            lock: None,
+            expiry: 0,
+            stage: licash_swaps::Stage::Failed,
+            reason: Some("its hub refused the lock: \u{1b}[2J\u{9b}x\r\u{7}".into()),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let line = swap_line(&record, "1,000 sat", 9).unwrap();
+        assert!(line.starts_with("01234567…  failed"), "{line:?}");
+        assert!(
+            line.contains("refused the lock: \\u{1b}[2J\\u{9b}x\\r\\u{7})"),
+            "{line:?}"
+        );
+        assert!(line.contains("\\u{202e}to.example"), "{line:?}");
+        assert!(
+            !line.chars().any(|c| c.is_control() || c == '\u{202e}'),
+            "{line:?}"
+        );
     }
 
     fn announcing(route: Route) -> Option<Announcing> {

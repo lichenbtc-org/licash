@@ -315,7 +315,10 @@ pub async fn run(
                 expires_at: None,
             };
             let connected = wallet.bridge_connect(&url, &connect).await?;
-            eprintln!("{}", say::terminal(&connection_line(&connected.connection)));
+            eprintln!(
+                "{}",
+                licash_api::text::terminal(&connection_line(&connected.connection))
+            );
             eprintln!(
                 "The URI carries the connection's secret: shown once, give it to the app only."
             );
@@ -483,14 +486,14 @@ pub async fn top_up_due(wallet: &Wallet<Http>, json: bool) {
                     ),
                     Err(e) => eprintln!(
                         "warning: a top-up of {url} is due but not made ({})",
-                        say::terminal(&e.to_string())
+                        licash_api::text::terminal(&e.to_string())
                     ),
                 }
             }
         }
         Err(e) => eprintln!(
             "warning: no bridge topped up ({})",
-            say::terminal(&format!("{e:#}"))
+            licash_api::text::terminal(&format!("{e:#}"))
         ),
     }
 }

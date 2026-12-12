@@ -39,6 +39,7 @@ pub mod bridge;
 pub mod host;
 pub mod inbox;
 pub mod swaps;
+pub mod text;
 
 use licash::{
     address::Address,
@@ -1002,11 +1003,30 @@ impl Code {
     }
 }
 
+/// What a hub or provider refused with. One read from the wire has its
+/// message cleaned by [`text::remote`]: whoever said it is not trusted, and
+/// the message is shown to people and kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(from = "WireProblem")]
 #[error("{code:?}: {message}")]
 pub struct Problem {
     pub code: Code,
     pub message: String,
+}
+
+#[derive(Deserialize)]
+struct WireProblem {
+    code: Code,
+    message: String,
+}
+
+impl From<WireProblem> for Problem {
+    fn from(wire: WireProblem) -> Self {
+        Self {
+            code: wire.code,
+            message: text::remote(&wire.message),
+        }
+    }
 }
 
 impl Problem {

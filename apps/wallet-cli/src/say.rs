@@ -4,89 +4,8 @@
 
 use licash_wallet::Msat;
 
-/// Human output must not execute control sequences supplied by a peer,
-/// nor reorder or hide what it shows: bidirectional overrides and
-/// isolates, and characters of no width, are shown escaped as controls
-/// are. Preserve the layout's newlines and tabs, and ordinary Unicode text.
-pub fn terminal(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if (c.is_control() && c != '\n' && c != '\t') || unseen(c) {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// Whether `c` changes the order text shows in, or shows as nothing.
-fn unseen(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}'
-    )
-}
-
-/// The text tracing formatter writes UTF-8 chunks. Keep warnings visible
-/// without allowing peer-supplied fields to execute terminal controls.
-pub struct TerminalWriter<W>(pub W);
-
-impl<W: std::io::Write> std::io::Write for TerminalWriter<W> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let text = std::str::from_utf8(bytes)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        self.0.write_all(terminal(text).as_bytes())?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
 #[cfg(test)]
 mod terminal_tests {
-    #[test]
-    fn peer_controls_are_literal_but_unicode_and_layout_survive() {
-        assert_eq!(super::terminal("José\n\tpaid"), "José\n\tpaid");
-        assert_eq!(
-            super::terminal("\u{1b}[2J\r\u{7}\u{9b}"),
-            "\\u{1b}[2J\\r\\u{7}\\u{9b}"
-        );
-    }
-
-    #[test]
-    fn text_reordered_or_unseen_is_shown_escaped() {
-        assert_eq!(
-            super::terminal("pay \u{202e}tas 0001\u{202c} to a\u{200b}b\u{2067}c\u{feff}"),
-            "pay \\u{202e}tas 0001\\u{202c} to a\\u{200b}b\\u{2067}c\\u{feff}"
-        );
-        assert_eq!(
-            super::terminal("שלום مرحبا 1 000 sat"),
-            "שלום مرحبا 1 000 sat"
-        );
-    }
-
-    #[test]
-    fn diagnostic_text_is_escaped_without_suppressing_warnings() {
-        use std::io::Write;
-        let mut writer = super::TerminalWriter(Vec::new());
-        writer
-            .write_all("WARN José: \u{1b}[2J\u{9b}clear\n".as_bytes())
-            .unwrap();
-        writer.flush().unwrap();
-        assert_eq!(
-            String::from_utf8(writer.0).unwrap(),
-            "WARN José: \\u{1b}[2J\\u{9b}clear\n"
-        );
-    }
-
     #[test]
     fn tracing_display_fields_pass_through_the_terminal_writer() {
         use std::io::{Read, Seek, SeekFrom};
@@ -97,7 +16,7 @@ mod terminal_tests {
             .with_ansi(false)
             .without_time()
             .with_target(false)
-            .with_writer(move || super::TerminalWriter(output.try_clone().unwrap()))
+            .with_writer(move || licash_api::text::TerminalWriter(output.try_clone().unwrap()))
             .finish();
         tracing::subscriber::with_default(subscriber, || {
             let reason = "José: \u{1b}[2J\u{9b}clear";
