@@ -155,6 +155,25 @@ pub fn payments(
     mail
 }
 
+/// What the bearer drops among `events`, the gift wraps relays returned for
+/// a drop's mailbox, say, opened by its `keys`: each distinct content once,
+/// newest first, at most [`mailbox::MAX_DROPS`]. Payments and what is not
+/// for `keys` are left out.
+pub fn drops(events: impl IntoIterator<Item = Event>, keys: &Keys, now: Timestamp) -> Vec<String> {
+    let mut opened: Vec<Mail> = events
+        .into_iter()
+        .filter_map(|event| mailbox::open_drop(keys, &event, now))
+        .collect();
+    opened.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    let mut contents: Vec<String> = Vec::new();
+    for mail in opened {
+        if !contents.contains(&mail.content) && contents.len() < mailbox::MAX_DROPS {
+            contents.push(mail.content);
+        }
+    }
+    contents
+}
+
 /// `relays` usable for a WebSocket, each once, at most [`MAX_RELAYS`], in
 /// order. A page reaches `wss://` ones; `ws://` ones only on a local host or
 /// an onion service, where nothing in the clear passes over a network.
@@ -210,6 +229,26 @@ mod tests {
     }
 
     const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn drops_are_opened_newest_first_each_once() {
+        let keys = Keys::generate();
+        let to = keys.public_key();
+        let at = |secs: u64| Timestamp::from_secs(NOW + secs);
+        let sealer = Keys::generate();
+        let drop =
+            |content: &str, secs: u64| mailbox::wrap_drop(to, content, &sealer, at(secs)).unwrap();
+        let events = vec![
+            drop("old", 1),
+            drop("new", 3),
+            drop("new", 2),
+            mailbox::wrap(to, "a payment", &sealer, at(4)).unwrap(),
+            drop("mid", 2),
+        ];
+        let others = Keys::generate();
+        assert!(drops(events.clone(), &others, at(5)).is_empty());
+        assert_eq!(drops(events, &keys, at(5)), ["new", "mid", "old"]);
+    }
 
     #[test]
     fn a_short_page_ends_a_look_and_a_full_one_asks_the_one_before() {

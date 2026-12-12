@@ -17,7 +17,7 @@ use licash_nostr::{
     announce::{self, Found, Role},
     mailbox::{self, COMMON_MAX_EVENT},
 };
-use licash_wallet::{Error, Received};
+use licash_wallet::{bearer_drop::drop_mailbox_secret, BearerDrop, BearerNote, Error, Received};
 use nostr::prelude::{Event, Keys, PublicKey, SecretKey, Timestamp};
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -371,6 +371,81 @@ async fn look(
             return Ok((looking.into_events(), full));
         }
     }
+}
+
+/// The mailbox relays the hub of `note` names that this page reaches.
+pub fn drop_relays(wallet: &WebWallet, note: &BearerNote) -> Result<Vec<String>, Failure> {
+    let mut urls = wallet.hub_urls(&note.url())?;
+    urls.push(note.url());
+    let mut relays = Vec::new();
+    for (url, info) in wallet.hubs()? {
+        if urls.iter().any(|known| known.trim_end_matches('/') == url) {
+            relays.extend(info.mailbox_relays(wallet.network()));
+        }
+    }
+    Ok(mail::usable(relays))
+}
+
+/// Leave `note` encrypted for its drop mailbox on `relays`: the relays that
+/// took it, and why none did if none did. The relays see a gift wrap to a
+/// one-off key, sealed by another, never the note or its code.
+pub async fn leave_drop(note: &BearerNote, relays: &[String]) -> Result<Vec<String>, Failure> {
+    let to = mailbox::drop_keys(&drop_mailbox_secret(note)).map_err(Failure::failed)?;
+    let wrapped = mailbox::wrap_drop(to.public_key(), &note.to_string(), &Keys::generate(), now())
+        .map_err(|e| Failure::failed(format!("{e:#}")))?;
+    let sends = relays.iter().map(|url| {
+        let wrapped = &wrapped;
+        async move {
+            Relay::connect(url, LOOK, None)
+                .await?
+                .publish(wrapped)
+                .await
+        }
+    });
+    let results = join_all(sends).await;
+    let took: Vec<String> = relays
+        .iter()
+        .zip(&results)
+        .filter(|(_, result)| result.is_ok())
+        .map(|(url, _)| url.clone())
+        .collect();
+    if !took.is_empty() {
+        return Ok(took);
+    }
+    let size = mailbox::size(&wrapped);
+    Err(Failure::unavailable(if size > COMMON_MAX_EVENT {
+        mailbox::too_large(size)
+    } else {
+        results
+            .into_iter()
+            .find_map(Result::err)
+            .unwrap_or_else(|| "no relay took the bearer note".into())
+    }))
+}
+
+/// What the bearer drops `drop` names hold on `relays`, newest first, each
+/// once: asked as the drop's key, one answer of each relay. Unavailable if no
+/// relay answered.
+pub async fn read_drop(drop: &BearerDrop, relays: &[String]) -> Result<Vec<String>, Failure> {
+    let keys = mailbox::drop_keys(&drop.mailbox_secret()).map_err(Failure::failed)?;
+    let filter = mailbox::drop_filter(keys.public_key());
+    let looks = relays.iter().map(|url| {
+        let (keys, filter) = (keys.clone(), &filter);
+        async move {
+            let mut relay = Relay::connect(url, LOOK, Some(keys)).await?;
+            Ok::<_, String>(
+                relay
+                    .events(filter, mailbox::MAX_DROPS * COMMON_MAX_EVENT)
+                    .await?
+                    .0,
+            )
+        }
+    });
+    let answers: Vec<Vec<Event>> = join_all(looks).await.into_iter().flatten().collect();
+    if answers.is_empty() {
+        return Err(Failure::unavailable("no relay of this code answered"));
+    }
+    Ok(mail::drops(answers.into_iter().flatten(), &keys, now()))
 }
 
 /// Mail the payments `wallet` has due to their payees' mailboxes, on the

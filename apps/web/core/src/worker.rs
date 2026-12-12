@@ -1864,6 +1864,28 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let _ = wallet.refresh().await;
             taken
         };
+        "bearer_drop" false (id: String) => {
+            let wallet = w()?;
+            let note = wallet.bearer_to_drop(&id)?;
+            let relays = crate::nostr_ops::drop_relays(wallet.as_ref(), &note)?;
+            if relays.is_empty() {
+                Err(Failure::invalid("its hub names no relay this page reaches"))?;
+            }
+            let took = crate::nostr_ops::leave_drop(&note, &relays).await?;
+            let expires_at = now() + licash_nostr::mailbox::DROP_KEPT.as_secs();
+            bearers::drop_code(&note, &took, expires_at).map_err(Failure::from)?
+        };
+        "open_bearer_drop" false (text: String) => {
+            let wallet = w()?;
+            let drop: licash_wallet::BearerDrop = text.parse()?;
+            drop.check(wallet.network())?;
+            let relays = crate::mail::usable(drop.relays().to_vec());
+            if relays.is_empty() {
+                Err(Failure::invalid("the relays of this code cannot be reached from a browser"))?;
+            }
+            let contents = crate::nostr_ops::read_drop(&drop, &relays).await?;
+            bearers::drop_opened(wallet.as_ref(), &drop, &contents).map_err(Failure::from)?
+        };
         "recover_bearer" true (id: String) => {
             let wallet = w()?;
             let taken = bearers::recover(wallet.as_ref(), &id).await.map_err(Failure::from)?;
