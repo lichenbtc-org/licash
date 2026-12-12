@@ -899,8 +899,8 @@ impl Wallet {
 
     /// How paying all the notes the wallet holds at one hub the payment
     /// code `code` names, the one holding the most, goes: the amount is the
-    /// most whole sat they pay with the hub's fee, under a sat left
-    /// behind as change once the fee settles. Never a swap from another
+    /// balance less the fee when the notes can be spent together,
+    /// otherwise a smaller payment. Never a swap from another
     /// hub. Refused if the code asks for an amount, or names no hub
     /// trusted. [`Wallet::pay`] pays it, with `amount_msat` as quoted: held to
     /// the fee quoted, else refused with nothing paid if the notes or the

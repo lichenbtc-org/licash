@@ -4,11 +4,8 @@
 //! browser's to share.
 //!
 //! Only the notes at one hub are spent, never swapped from another. A
-//! payment spends whole notes and its change is kept, so the amount is
-//! solved in whole sat from the fee the wallet itself says
-//! ([`licash_wallet::Wallet::send_fee`]): what stays behind is under a sat
-//! when the fee settles, more only if the notes cannot be spent together
-//! (more than one keyset, or more notes than a payment spends).
+//! payment with no change makes just one output. Try that exact amount
+//! first, then fit a smaller payment if the notes cannot be spent together.
 
 use licash_wallet::{HubId, Msat, PaymentCode, Transport, Wallet};
 
@@ -26,7 +23,7 @@ pub struct All {
 }
 
 /// What paying all the notes the wallet holds at one hub the code names,
-/// the one holding the most, takes: `amount` in whole sat, the most the
+/// the one holding the most, takes: `amount` in millisatoshis, the most the
 /// notes pay with the fee. Refused if the code asks for an amount
 /// already, names no hub the wallet trusts, or its notes pay no fee.
 pub fn all<T: Transport>(wallet: &Wallet<T>, code: &PaymentCode) -> Result<All, LicashError> {
@@ -58,7 +55,7 @@ pub fn all<T: Transport>(wallet: &Wallet<T>, code: &PaymentCode) -> Result<All, 
     Ok(All { hub, amount, fee })
 }
 
-/// The most whole sat of `held` a payment at `hub` pays with its fee: from
+/// The most of `held` a payment at `hub` pays with its fee: from
 /// a first guess that surely fits, then each time what the fee paid leaves
 /// added, until nothing whole is left; shortened where the notes lack.
 /// The best that fitted, as the fee is not exactly a function of the
@@ -73,7 +70,16 @@ fn fit<T: Transport>(
         .into_iter()
         .find(|(url, _)| url == hub)
         .ok_or_else(|| LicashError::invalid(format!("no hub trusted is {hub}")))?;
-    let most = wallet.code_spending(&info).due(2);
+    let spending = wallet.code_spending(&info);
+    let exact = held.saturating_sub(spending.due(1));
+    if !exact.is_zero() {
+        match wallet.send_fee(hub, exact) {
+            Ok(fee) if fee == held.saturating_sub(exact) => return Ok((exact, fee)),
+            Ok(_) | Err(licash_wallet::Error::Insufficient { .. }) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let most = spending.due(2);
     let sats = |n: u64| Msat::from_sat(n).unwrap_or(Msat::ZERO);
     let mut amount = sats(held.saturating_sub(most).sat_floor());
     let mut best: Option<(Msat, Msat)> = None;

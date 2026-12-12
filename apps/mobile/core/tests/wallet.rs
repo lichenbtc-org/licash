@@ -1199,6 +1199,25 @@ fn a_phone_pays_all_its_notes_at_a_hub_to_a_code_leaving_under_a_sat() {
 }
 
 #[test]
+fn a_phone_sweeps_fractional_notes_without_rounding_or_inventing_a_shortfall() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let code = bob.payment_code(None).unwrap().qr;
+    alice.pay(code.clone(), Some(500_100), None, None).unwrap();
+    let held = notes(&alice);
+    assert_ne!(held % 1_000, 0);
+    let quote = alice.pay_all_quote(code.clone()).unwrap();
+    assert_eq!(quote.amount_msat + quote.fee_msat, held);
+    alice
+        .pay(code.clone(), Some(quote.amount_msat), None, None)
+        .unwrap();
+    assert_eq!(notes(&alice), 0);
+    assert!(invalid(alice.pay_all_quote(code)).contains("after fees"));
+}
+
+#[test]
 fn paying_all_as_quoted_is_refused_with_nothing_paid_if_the_notes_changed() {
     let net = Net::new(true);
     let light = Light::new(&net);

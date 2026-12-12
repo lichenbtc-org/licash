@@ -442,13 +442,11 @@ pub(crate) const fn onchain(sat: u64) -> licash_wallet::Msat {
     msat(onchain_msat(sat))
 }
 
-/// Refused for holding `held` at a hub, which pays nothing of what was
-/// asked.
+/// No viable amount after fees. Only a real quote can establish a shortfall.
 pub(crate) fn insufficient(held: licash_wallet::Msat) -> LicashError {
-    LicashError::Insufficient {
-        needed_msat: held.msat().saturating_add(1),
-        available_msat: held.msat(),
-    }
+    LicashError::invalid(format!(
+        "Can't send from the {held} at this hub after fees."
+    ))
 }
 
 /// What opening a contract within `range` protecting up to `cap` sat over
