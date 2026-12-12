@@ -99,9 +99,10 @@ const CLOSE_COIN = 70_000;
 async function coinsForForcedClose(page: Page) {
   const silent = await silentAddress(page);
   vaultHelper("two_coins_for_a_forced_close_are_paid_to_a_web_wallets_silent_address", silent);
-  await expect
-    .poll(async () => (mine(1), sats(await onchain(page))), { timeout: 5 * MINUTE, intervals: [10_000] })
-    .toBe(2 * CLOSE_COIN);
+  // One block, however long the page takes to find them: each block past F eats the window in which the forced
+  // close made next is revocable (`mineToFunded`), and the helper's payments are all in the mempool already.
+  mine(1);
+  await expect.poll(async () => sats(await onchain(page)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe(2 * CLOSE_COIN);
 }
 
 /** A wallet made, reading Bitcoin through the stack's Esplora, and holding a coin for a first vault, found in a block. */
