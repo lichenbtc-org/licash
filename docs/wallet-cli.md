@@ -784,7 +784,8 @@ counting top-ups still paying. `bridge connect NAME --pay --receive
 [--max-payment] [--budget --period] [--qr]` shows an app's
 `nostr+walletconnect://` URI once; `bridge revoke KEY` ends it. `bridge
 address NAME` gives the account a Lightning Address at a bridge with a
-public URL. `bridge show` lists the balance, the apps and the latest
+public URL, and `bridge zap-key NPUB` (or `--clear`) names the one Nostr
+key whose zaps it takes: without it, none. `bridge show` lists the balance, the apps and the latest
 payments, and the wallet's key there. Custodial: the bridge holds what the
 account does.
 

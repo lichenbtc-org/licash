@@ -223,6 +223,7 @@ pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
         .route(bridge::WITHDRAW, post(withdraw::<T>))
         .route(bridge::PAYOUT, post(payout::<T>))
         .route(bridge::USERNAME, post(username::<T>))
+        .route(bridge::ZAP_KEY, post(zap_key::<T>))
         .route(bridge::EXPORT, post(export::<T>))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(shared.clone())
@@ -362,6 +363,15 @@ async fn username<T: Transport>(
     let (admitted, named): (_, bridge::Username) = s.open(bridge::USERNAME, body)?;
     let key = admitted.key;
     json(s.bridge.set_username(&key, named.username.as_deref()))
+}
+
+async fn zap_key<T: Transport>(
+    State(s): State<Arc<Shared<T>>>,
+    body: Result<Json<Signed>, JsonRejection>,
+) -> Answer<bridge::Account> {
+    let (admitted, set): (_, bridge::ZapKey) = s.open(bridge::ZAP_KEY, body)?;
+    let key = admitted.key;
+    json(s.bridge.set_zap_key(&key, set.zap_key.as_deref()))
 }
 
 async fn export<T: Transport>(

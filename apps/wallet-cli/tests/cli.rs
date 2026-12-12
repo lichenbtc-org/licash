@@ -3203,6 +3203,24 @@ fn owners_top_up_a_bridge_and_connect_apps_on_the_command_line() {
         1,
         "a-z",
     );
+    {
+        use nostr_sdk::prelude::{Keys, ToBech32};
+        let zapper = Keys::generate().public_key();
+        let hex = zapper.to_hex();
+        let by_hex = json(&alice, &["bridge", "zap-key", &hex]);
+        assert_eq!(by_hex["zap_key"], hex);
+        assert_eq!(json(&alice, &["bridge", "show"])["zap_key"], hex);
+        let other = Keys::generate().public_key();
+        let by_npub = json(&alice, &["bridge", "zap-key", &other.to_bech32().unwrap()]);
+        assert_eq!(by_npub["zap_key"], other.to_hex());
+        failed(
+            wallet(&alice, &["bridge", "zap-key", "npub1nothing"], None),
+            1,
+            "a Nostr public key",
+        );
+        let cleared = json(&alice, &["bridge", "zap-key", "--clear"]);
+        assert_eq!(cleared["zap_key"], serde_json::Value::Null);
+    }
     let key = connected["connection"]["key"].as_str().unwrap();
     let revoked = json(&alice, &["bridge", "revoke", key]);
     assert_eq!(revoked["revoked"], true);

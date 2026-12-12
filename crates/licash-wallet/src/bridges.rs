@@ -10,7 +10,7 @@
 use licash::{amount::Msat, crypto::tagged_hash};
 use licash_api::bridge::{
     self, Account, Connect, Connected, Connection, Deposit, Deposited, Empty, Exported, Info,
-    PaidOut, Payout, Register, Revoke, Signed, State, Username,
+    PaidOut, Payout, Register, Revoke, Signed, State, Username, ZapKey,
 };
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
@@ -614,6 +614,17 @@ impl<T: Transport> Wallet<T> {
             username: name.map(str::to_owned),
         };
         self.bridge_call(&added.url, &added.info, bridge::USERNAME, &named)
+            .await
+    }
+
+    /// Set the Nostr key, `zap_key` in hex, that the account's Lightning
+    /// Address at `url` takes zaps for, or none: until set, it takes none.
+    pub async fn bridge_zap_key(&self, url: &str, zap_key: Option<&str>) -> Result<Account, Error> {
+        let added = self.bridge(url)?;
+        let set = ZapKey {
+            zap_key: zap_key.map(str::to_owned),
+        };
+        self.bridge_call(&added.url, &added.info, bridge::ZAP_KEY, &set)
             .await
     }
 

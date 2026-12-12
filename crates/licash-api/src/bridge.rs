@@ -35,6 +35,8 @@ pub const DEPOSIT: &str = "/v1/bridge/deposit";
 pub const PAYOUT: &str = "/v1/bridge/payout";
 /// [`Username`]: the account named, [`Account`].
 pub const USERNAME: &str = "/v1/bridge/username";
+/// [`ZapKey`]: the account's zap key set or cleared, [`Account`].
+pub const ZAP_KEY: &str = "/v1/bridge/zap-key";
 /// [`Empty`]: the bridge frozen for good, paying nothing out, and its
 /// notes sealed to the signing key, its owner's, for its wallet to claim
 /// in a recovery should its hub stop cooperating: [`Exported`]. Of a
@@ -307,6 +309,10 @@ pub struct Account {
     /// Its Lightning Address, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightning_address: Option<String>,
+    /// The Nostr key, in hex, whose zaps its Lightning Address takes, if
+    /// the owner set one: without, it takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zap_key: Option<String>,
 }
 
 /// Where a payment or an invoice stands.
@@ -481,6 +487,16 @@ pub struct Payment {
 pub struct Username {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+}
+
+/// Set the Nostr key, `zap_key` in hex (32 bytes, x-only), that the
+/// account's Lightning Address takes zaps for, or none. A zap request
+/// naming another key is refused, and the address is offered for zaps only
+/// while a key is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZapKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zap_key: Option<String>,
 }
 
 /// A refusal for an account's reasons: not registered, not its

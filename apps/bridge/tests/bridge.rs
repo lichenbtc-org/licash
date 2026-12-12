@@ -1118,7 +1118,7 @@ async fn a_connection_lists_and_looks_up_only_its_own_payments_and_invoices() {
         .into_iter()
         .map(|t| t.payment_hash)
         .collect();
-    assert_eq!(seen, [b_invoice.clone()]);
+    assert_eq!(seen, std::slice::from_ref(&b_invoice));
 
     let lookup = |hash: &str| {
         nip47::Request::lookup_invoice(LookupInvoiceRequest {
@@ -2095,10 +2095,46 @@ async fn a_lightning_address_is_paid_and_zapped() {
     assert_eq!(pay["tag"], "payRequest");
     assert_eq!(pay["callback"], "https://Pay.test/lnurlp/alice/callback");
     // 1 sat of notes at least, the hub's 1 on top.
-    assert_eq!(
-        (pay["minSendable"].as_u64(), pay["allowsNostr"].as_bool()),
-        (Some(2_000), Some(true))
+    assert_eq!(pay["minSendable"].as_u64(), Some(2_000));
+    // Without a zap key of its owner's, it is not offered for zaps.
+    assert!(pay.get("allowsNostr").is_none() && pay.get("nostrPubkey").is_none());
+    let (zapper, recipient) = (Keys::generate(), Keys::generate());
+    let request = EventBuilder::new(Kind::ZapRequest, "Great post")
+        .tags([
+            Tag::public_key(recipient.public_key()),
+            Tag::custom("relays", ["wss://zaps.test"]),
+            Tag::custom("amount", ["5000"]),
+        ])
+        .finalize(&zapper)
+        .unwrap();
+    let json = request.as_json();
+    let zap = format!(
+        "/lnurlp/alice/callback?amount=5000&nostr={}",
+        encoded(&json)
     );
+    let invoices = |net: &Net| net.bridge.account(&owner).unwrap().activity.len();
+    assert_eq!(get_json(&app, &zap).await["status"], "ERROR");
+    assert_eq!(invoices(&net), 0);
+    let stranger = key(9);
+    let refused = net
+        .bridge
+        .set_zap_key(&stranger, Some(&recipient.public_key().to_hex()));
+    assert!(
+        matches!(refused, Err(Error::Unauthorized(_))),
+        "{refused:?}"
+    );
+    assert!(net.bridge.set_zap_key(&owner, Some("not a key")).is_err());
+    assert!(net
+        .bridge
+        .set_zap_key(&owner, Some(&"ab".repeat(31)))
+        .is_err());
+    let account = net
+        .bridge
+        .set_zap_key(&owner, Some(&recipient.public_key().to_hex()))
+        .unwrap();
+    assert_eq!(account.zap_key, Some(recipient.public_key().to_hex()));
+    let pay = get_json(&app, "/.well-known/lnurlp/alice").await;
+    assert_eq!(pay["allowsNostr"], true);
     assert_eq!(pay["nostrPubkey"], net.bridge.keys().public_key().to_hex());
     let metadata = pay["metadata"].as_str().unwrap();
     assert!(metadata.contains("alice@pay.test"));
@@ -2125,25 +2161,26 @@ async fn a_lightning_address_is_paid_and_zapped() {
 
     // Zapped: the invoice commits to the zap request, whose receipt is
     // published once paid, to the relays it names.
-    let (zapper, recipient) = (Keys::generate(), Keys::generate());
-    let request = EventBuilder::new(Kind::ZapRequest, "Great post")
-        .tags([
-            Tag::public_key(recipient.public_key()),
-            Tag::custom("relays", ["wss://zaps.test"]),
-            Tag::custom("amount", ["5000"]),
-        ])
-        .finalize(&zapper)
-        .unwrap();
-    let json = request.as_json();
     let wrong = format!(
         "/lnurlp/alice/callback?amount=6000&nostr={}",
         encoded(&json)
     );
     assert_eq!(get_json(&app, &wrong).await["status"], "ERROR");
-    let zap = format!(
+    // Naming another key than the account's: refused, no invoice made.
+    let other = EventBuilder::new(Kind::ZapRequest, "Not for it")
+        .tags([
+            Tag::public_key(Keys::generate().public_key()),
+            Tag::custom("relays", ["wss://zaps.test"]),
+        ])
+        .finalize(&zapper)
+        .unwrap()
+        .as_json();
+    let elsewhere = format!(
         "/lnurlp/alice/callback?amount=5000&nostr={}",
-        encoded(&json)
+        encoded(&other)
     );
+    assert_eq!(get_json(&app, &elsewhere).await["status"], "ERROR");
+    assert_eq!(invoices(&net), 1);
     let zapped = get_json(&app, &zap).await;
     let pr = zapped["pr"].as_str().unwrap();
     let invoice: lightning_invoice::Bolt11Invoice = pr.parse().unwrap();
@@ -2190,8 +2227,12 @@ async fn a_zap_request_is_fresh_for_this_address_and_used_once() {
     .await;
     let owner = net.owner(0).await;
     net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let recipient = Keys::generate();
+    net.bridge
+        .set_zap_key(&owner, Some(&recipient.public_key().to_hex()))
+        .unwrap();
     let app = licash_bridge::router(net.bridge.clone());
-    let (zapper, recipient) = (Keys::generate(), Keys::generate());
+    let (zapper, recipient) = (Keys::generate(), recipient);
     let lnurl = |url: &str| {
         let hrp = bitcoin::bech32::Hrp::parse("lnurl").unwrap();
         bitcoin::bech32::encode::<bitcoin::bech32::Bech32>(hrp, url.as_bytes()).unwrap()
@@ -2258,6 +2299,125 @@ async fn a_zap_request_is_fresh_for_this_address_and_used_once() {
     assert_eq!(balance(&net, &owner), 4_000);
 }
 
+/// Setting the zap key is the owner's, signed, and clearing it ends zaps:
+/// an invoice a zap made before is paid but gets no receipt.
+#[tokio::test]
+async fn the_zap_key_is_set_by_the_owner_signing_and_clearing_it_ends_zaps() {
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+    let net = Net::with(Config {
+        public_urls: vec!["https://pay.test/".into()],
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let app = licash_bridge::router(net.bridge.clone());
+    let recipient = Keys::generate();
+    let set = |zap_key: Option<String>, by: u8| {
+        let request = serde_json::to_string(&bridge::ZapKey { zap_key }).unwrap();
+        let at = licash_store::now();
+        let body = Signed::sign(
+            &secret(by),
+            "https://pay.test",
+            bridge::ZAP_KEY,
+            at,
+            request,
+        )
+        .unwrap();
+        serde_json::to_vec(&body).unwrap()
+    };
+    let r = call(
+        &app,
+        bridge::ZAP_KEY,
+        Some(set(Some(recipient.public_key().to_hex()), 4)),
+    )
+    .await;
+    assert_eq!(r.status, 409, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(net.bridge.account(&owner).unwrap().zap_key, None);
+    let r = call(
+        &app,
+        bridge::ZAP_KEY,
+        Some(set(Some(recipient.public_key().to_hex()), 3)),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let account: bridge::Account = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(account.zap_key, Some(recipient.public_key().to_hex()));
+
+    let request = EventBuilder::new(Kind::ZapRequest, "")
+        .tags([
+            Tag::public_key(recipient.public_key()),
+            Tag::custom("relays", ["wss://zaps.test"]),
+        ])
+        .finalize(&Keys::generate())
+        .unwrap()
+        .as_json();
+    let zapped = get_json(
+        &app,
+        &format!(
+            "/lnurlp/alice/callback?amount=5000&nostr={}",
+            encoded(&request)
+        ),
+    )
+    .await;
+    let invoice: lightning_invoice::Bolt11Invoice = zapped["pr"].as_str().unwrap().parse().unwrap();
+    let r = call(&app, bridge::ZAP_KEY, Some(set(None, 3))).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let pay = get_json(&app, "/.well-known/lnurlp/alice").await;
+    assert!(pay.get("allowsNostr").is_none());
+    net.pay_in(&hex::encode(invoice.payment_hash().as_ref() as &[u8]))
+        .await;
+    assert_eq!(balance(&net, &owner), 4_000);
+    assert!(net.bridge.zap_receipts().unwrap().is_empty());
+    net.bridge
+        .set_zap_key(&owner, Some(&recipient.public_key().to_hex()))
+        .unwrap();
+    assert!(net.bridge.zap_receipts().unwrap().is_empty());
+}
+
+/// The records of a bridge of the version before, whose accounts keep no
+/// zap key, open at the next with none: they take no zaps until it is set.
+#[tokio::test]
+async fn records_without_zap_keys_open_and_take_no_zaps() {
+    let net = Net::with(Config {
+        public_urls: vec!["https://pay.test/".into()],
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    net.bridge
+        .set_zap_key(&owner, Some(&"ab".repeat(32)))
+        .unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("ALTER TABLE bridge_accounts DROP COLUMN zap_key", [])
+            .unwrap();
+        db.execute(
+            "UPDATE schema_versions SET version = 2 WHERE component = 'bridge'",
+            [],
+        )
+        .unwrap();
+    }
+    let reaches = reaching(&net.app, &net.provider);
+    let wallet = Wallet::open(&path, reaches).unwrap();
+    let reopened = Arc::new(Bridge::open(wallet, net.bridge.config().clone()).unwrap());
+    reopened.round().await.unwrap();
+    assert_eq!(reopened.account(&owner).unwrap().zap_key, None);
+    let pay = reopened.pay_request("alice").unwrap();
+    assert!(pay.get("allowsNostr").is_none());
+    let version: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'bridge'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 3);
+}
+
 /// The records of a bridge of an earlier release, whose invoices keep no
 /// zap request's id, open, and take zaps.
 #[tokio::test]
@@ -2270,6 +2430,10 @@ async fn records_without_zap_ids_open_and_take_zaps() {
     .await;
     let owner = net.owner(0).await;
     net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let recipient = Keys::generate();
+    net.bridge
+        .set_zap_key(&owner, Some(&recipient.public_key().to_hex()))
+        .unwrap();
     let path = net.dir.path().join("bridge.sqlite");
     {
         let db = rusqlite::Connection::open(&path).unwrap();
@@ -2283,7 +2447,7 @@ async fn records_without_zap_ids_open_and_take_zaps() {
     reopened.round().await.unwrap();
     let request = EventBuilder::new(Kind::ZapRequest, "")
         .tags([
-            Tag::public_key(Keys::generate().public_key()),
+            Tag::public_key(recipient.public_key()),
             Tag::custom("relays", ["wss://zaps.test"]),
         ])
         .finalize(&Keys::generate())
@@ -2386,13 +2550,17 @@ async fn a_zap_request_asked_at_once_makes_one_invoice() {
     .await;
     let owner = net.owner(0).await;
     net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let recipient = Keys::generate();
+    net.bridge
+        .set_zap_key(&owner, Some(&recipient.public_key().to_hex()))
+        .unwrap();
     let path = net.dir.path().join("bridge.sqlite");
     let gate = Arc::new((std::sync::Mutex::new(0), tokio::sync::Notify::new()));
     let reaches = reaching(&net.app, &net.provider);
     let wallet = Wallet::open(&path, Gated(reaches, gate.clone())).unwrap();
     let gated = Bridge::open(wallet, net.bridge.config().clone()).unwrap();
     gated.round().await.unwrap();
-    let (zapper, recipient) = (Keys::generate(), Keys::generate());
+    let (zapper, recipient) = (Keys::generate(), recipient);
     let now = licash_store::now() as u64;
     let request = |content: &str| {
         EventBuilder::new(Kind::ZapRequest, content)

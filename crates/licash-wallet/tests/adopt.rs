@@ -93,6 +93,7 @@ fn account() -> Account {
         connections: Vec::new(),
         activity: Vec::new(),
         lightning_address: None,
+        zap_key: None,
     }
 }
 

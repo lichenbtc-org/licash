@@ -786,6 +786,7 @@ impl<T: Transport> Bridge<T> {
                     (Some(name), Some(domain)) => Some(format!("{name}@{domain}")),
                     _ => None,
                 },
+                zap_key: account.zap_key.map(hex::encode),
             })
         })
     }

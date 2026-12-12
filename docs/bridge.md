@@ -122,6 +122,15 @@ a key signs and strangers cannot fill its places.
 At its first `--public-url https://domain`, the bridge serves LNURL-pay at
 `/.well-known/lnurlp/NAME` for each account that picked a name
 (`licash-wallet bridge address NAME`), so payers reach it at `NAME@domain`.
+The bridge signs zap receipts with its own key, so an address takes zaps
+only for the Nostr public key its owner set for the account
+(`licash-wallet bridge zap-key NPUB`, `--clear` to remove it, a signed
+request to `/v1/bridge/zap-key`): without one, it does not offer zaps
+(`allowsNostr` is false) and refuses a zap request, and with one, it
+refuses a request whose single `p` tag names another key before making an
+invoice. A receipt is published only while the account's key is still the
+request's `p`. Accounts of an earlier release have none, so their addresses
+take plain payments alone until the owner sets one.
 It accepts NIP-57 zap requests made within the last 10 minutes (and not
 more than a minute ahead of its clock), naming no other address's `lnurl`
 if they name one, and takes each request once: the same one again, for the

@@ -110,8 +110,15 @@ fn metadata(address: &str) -> String {
 /// The zap request `nostr` pays, if one, for `amount` msat at `now`, to
 /// the address whose LNURL is the URL `pay_url`: valid as NIP-57 has it,
 /// made within [`ZAP_MAX_AGE`] and not past [`ZAP_MAX_AHEAD`], and if it
-/// names an LNURL, this address's; or why not.
-fn zap_request(nostr: &str, amount: u64, pay_url: &str, now: i64) -> Result<Event, Error> {
+/// names an LNURL, this address's, and naming `recipient`, the key the
+/// address takes zaps for, and no other; or why not.
+fn zap_request(
+    nostr: &str,
+    amount: u64,
+    pay_url: &str,
+    recipient: &[u8; 32],
+    now: i64,
+) -> Result<Event, Error> {
     let invalid = |why: &str| Error::Invalid(format!("not a zap request: {why}"));
     let event = Event::from_json(nostr).map_err(|_| invalid("no event"))?;
     if event.kind != Kind::ZapRequest {
@@ -137,6 +144,15 @@ fn zap_request(nostr: &str, amount: u64, pay_url: &str, now: i64) -> Result<Even
     };
     if tags("p") != 1 {
         return Err(invalid("not of one recipient"));
+    }
+    let names_recipient = event.tags.iter().any(|t| {
+        let t = t.as_slice();
+        t.first().is_some_and(|k| k == "p")
+            && t.get(1)
+                .is_some_and(|p| p.eq_ignore_ascii_case(&hex::encode(recipient)))
+    });
+    if !names_recipient {
+        return Err(invalid("not for the key of this address"));
     }
     if tags("e") > 1 {
         return Err(invalid("of several events"));
@@ -285,6 +301,26 @@ impl<T: Transport> Bridge<T> {
         self.account(key)
     }
 
+    /// Set the Nostr key, in hex, that the zaps of `key`'s account are for,
+    /// or none: until set, its address takes no zaps.
+    pub fn set_zap_key(
+        &self,
+        key: &[u8; 32],
+        zap_key: Option<&str>,
+    ) -> Result<licash_api::bridge::Account, Error> {
+        let owned = self.owned(key)?;
+        let zap_key = zap_key
+            .map(|k| {
+                nostr::prelude::PublicKey::from_hex(k.trim())
+                    .map(|k| k.to_bytes())
+                    .map_err(|_| Error::Invalid("a Nostr public key of 32 bytes in hex".into()))
+            })
+            .transpose()?;
+        self.store
+            .write(|tx| crate::store::set_zap_key(tx, owned.still(tx)?, zap_key.as_ref()))?;
+        self.account(key)
+    }
+
     /// The account of `name`, and its address.
     fn addressed(&self, name: &str) -> Result<(i64, String), Error> {
         let domain = self
@@ -312,20 +348,24 @@ impl<T: Transport> Bridge<T> {
 
     /// The LNURL-pay request of the address of `name` (LUD-06).
     pub fn pay_request(&self, name: &str) -> Result<Value, Error> {
-        let (_, address) = self.addressed(name)?;
+        let (id, address) = self.addressed(name)?;
+        let zap_key = self.store.read(|c| crate::store::account(c, id))?.zap_key;
         let (least, most) = self.sendable()?;
         let base = self.lightning_base().unwrap_or_default();
         let name = username(name)?;
-        Ok(json!({
+        let mut request = json!({
             "tag": "payRequest",
             "callback": format!("{}/lnurlp/{name}/callback", base.trim_end_matches('/')),
             "minSendable": least,
             "maxSendable": most.max(least),
             "metadata": metadata(&address),
             "commentAllowed": COMMENT,
-            "allowsNostr": true,
-            "nostrPubkey": self.keys.public_key().to_hex(),
-        }))
+        });
+        if zap_key.is_some() {
+            request["allowsNostr"] = json!(true);
+            request["nostrPubkey"] = json!(self.keys.public_key().to_hex());
+        }
+        Ok(request)
     }
 
     /// An invoice of `amount` msat paying the address of `name`, for the
@@ -338,6 +378,7 @@ impl<T: Transport> Bridge<T> {
         comment: Option<&str>,
     ) -> Result<Value, Error> {
         let (id, address) = self.addressed(name)?;
+        let zap_key = self.store.read(|c| crate::store::account(c, id))?.zap_key;
         let name = username(name)?;
         let base = self
             .lightning_base()
@@ -349,7 +390,10 @@ impl<T: Transport> Bridge<T> {
         let zap = match nostr {
             Some(nostr) => {
                 let pay_url = format!("{base}/.well-known/lnurlp/{name}");
-                let event = zap_request(nostr, amount, &pay_url, crate::now())?;
+                let zap_key = zap_key.ok_or_else(|| {
+                    Error::Invalid("this address takes no zaps: its owner set no key".into())
+                })?;
+                let event = zap_request(nostr, amount, &pay_url, &zap_key, crate::now())?;
                 turn = Some(self.zap_turn(event.id.to_bytes())?);
                 // Once: its invoice again while unpaid, for the same
                 // amount, as a payer asking twice has it; no other
@@ -427,6 +471,10 @@ impl<T: Transport> Bridge<T> {
         let mut receipts = Vec::new();
         for receipt in due {
             let Some(zap) = &receipt.zap else { continue };
+            let bound = self
+                .store
+                .read(|c| crate::store::account(c, receipt.account))?
+                .zap_key;
             let settled_at = receipt.settled_at.unwrap_or(receipt.created_at);
             let request = match Event::from_json(zap) {
                 Ok(request) => request,
@@ -435,6 +483,18 @@ impl<T: Transport> Bridge<T> {
                     continue;
                 }
             };
+            let for_key = request.tags.iter().any(|t| {
+                let t = t.as_slice();
+                t.first().is_some_and(|k| k == "p")
+                    && bound.is_some_and(|key| {
+                        t.get(1)
+                            .is_some_and(|p| p.eq_ignore_ascii_case(&hex::encode(key)))
+                    })
+            });
+            if !for_key {
+                self.zap_published(&receipt.hash)?;
+                continue;
+            }
             // The description as the request came, which the invoice
             // commits to, not as parsed and written again.
             let mut tags = vec![

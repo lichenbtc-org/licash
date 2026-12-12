@@ -93,6 +93,17 @@ pub enum BridgeCommand {
         #[arg(long)]
         qr: bool,
     },
+    /// The Nostr key, an npub or in hex, whose zaps the Lightning Address
+    /// takes, or none with --clear: without one it takes no zaps, and
+    /// refuses any request naming another key.
+    ZapKey {
+        #[arg(required_unless_present = "clear")]
+        key: Option<String>,
+        #[arg(long)]
+        bridge: Option<String>,
+        #[arg(long, conflicts_with = "key")]
+        clear: bool,
+    },
     /// Revoke the app connected under KEY, its key in hex, for good.
     Revoke {
         key: String,
@@ -179,6 +190,18 @@ impl From<Every> for Period {
             Every::Year => Period::Yearly,
             Every::Never => Period::Never,
         }
+    }
+}
+
+/// The Nostr public key `key`, an npub (NIP-19) or 64 hex digits, in hex.
+fn nostr_key_hex(key: &str) -> anyhow::Result<String> {
+    let key = key.trim();
+    if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(key.to_ascii_lowercase());
+    }
+    match bitcoin::bech32::decode(key) {
+        Ok((hrp, bytes)) if hrp.as_str() == "npub" && bytes.len() == 32 => Ok(hex::encode(bytes)),
+        _ => bail!("a Nostr public key: an npub, or 64 hex digits"),
     }
 }
 
@@ -316,6 +339,19 @@ pub async fn run(
                 json,
                 json!({ "lightning_address": address }),
                 address.unwrap_or_else(|| "no Lightning Address".into()),
+            );
+        }
+        BridgeCommand::ZapKey { key, bridge, clear } => {
+            let url = which(wallet, bridge)?;
+            let key = match (clear, key) {
+                (false, Some(key)) => Some(nostr_key_hex(&key)?),
+                _ => None,
+            };
+            let account = wallet.bridge_zap_key(&url, key.as_deref()).await?;
+            show(
+                json,
+                json!({ "zap_key": account.zap_key }),
+                account.zap_key.unwrap_or_else(|| "no zap key".into()),
             );
         }
         BridgeCommand::Revoke { key, bridge } => {
@@ -528,6 +564,9 @@ fn account_text(account: &Account) -> String {
     }
     if let Some(address) = &account.lightning_address {
         lines.push(format!("Address  {address}"));
+    }
+    if let Some(zap_key) = &account.zap_key {
+        lines.push(format!("Zaps for {zap_key}"));
     }
     let live: Vec<_> = account.connections.iter().filter(|c| !c.revoked).collect();
     if !live.is_empty() {

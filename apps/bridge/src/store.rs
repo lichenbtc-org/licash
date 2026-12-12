@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::Error;
 
 pub(crate) const COMPONENT: &str = "bridge";
-pub(crate) const VERSION: i64 = 2;
+pub(crate) const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 -- The bridge itself: one row.
@@ -39,6 +39,9 @@ CREATE TABLE bridge_accounts (
     balance INTEGER NOT NULL CHECK (balance >= 0),
     -- The name of its Lightning Address, if it has one.
     username TEXT UNIQUE,
+    -- The Nostr key (x-only) its zaps are for, if it takes any: the one
+    -- its owner set.
+    zap_key BLOB CHECK (length(zap_key) = 32),
     -- A Licash code it is swept to, keeping `keep` at most.
     sweep_to TEXT,
     keep INTEGER CHECK (keep >= 0),
@@ -111,6 +114,15 @@ CREATE INDEX bridge_invoices_pending ON bridge_invoices (state) WHERE state = 'p
 CREATE UNIQUE INDEX bridge_invoices_zap ON bridge_invoices (zap_id) WHERE zap_id IS NOT NULL;
 ";
 
+/// The steps forward to [`VERSION`]: accounts of version 2 have no zap key,
+/// so take none.
+const STEPS: &[licash_store::Step] = &[licash_store::Step {
+    from: 2,
+    run: licash_store::Run::Sql(
+        "ALTER TABLE bridge_accounts ADD COLUMN zap_key BLOB CHECK (length(zap_key) = 32);",
+    ),
+}];
+
 /// Give the invoices of an earlier release of this version their zap
 /// request's id, if they lack it: those it made have none, so that none of
 /// them is refused as used.
@@ -168,7 +180,7 @@ impl Store {
     /// they are of this version.
     pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         let mut conn = licash_store::open(path, licash_store::Kind::Wallet).map_err(setup)?;
-        match licash_store::component_version(&conn, COMPONENT).map_err(setup)? {
+        match licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS).map_err(setup)? {
             Some(VERSION) => {
                 // Those of an earlier release, without payments in notes,
                 // gain their tables.
@@ -251,15 +263,18 @@ pub(crate) struct Account {
     pub id: i64,
     pub balance: u64,
     pub username: Option<String>,
+    /// The Nostr key its zaps are for: none, none are taken.
+    pub zap_key: Option<[u8; 32]>,
 }
 
-const ACCOUNT: &str = "SELECT id, balance, username FROM bridge_accounts";
+const ACCOUNT: &str = "SELECT id, balance, username, zap_key FROM bridge_accounts";
 
 fn account_row(r: &Row<'_>) -> rusqlite::Result<Account> {
     Ok(Account {
         id: r.get(0)?,
         balance: r.get::<_, i64>(1)? as u64,
         username: r.get(2)?,
+        zap_key: r.get(3)?,
     })
 }
 
@@ -295,6 +310,19 @@ pub(crate) fn set_username(
     tx.execute(
         "UPDATE bridge_accounts SET username = ?2 WHERE id = ?1",
         params![id, username],
+    )?;
+    Ok(())
+}
+
+/// Set the Nostr key the zaps of account `id` are for, or none.
+pub(crate) fn set_zap_key(
+    tx: &Transaction<'_>,
+    id: i64,
+    zap_key: Option<&[u8; 32]>,
+) -> Result<(), Error> {
+    tx.execute(
+        "UPDATE bridge_accounts SET zap_key = ?2 WHERE id = ?1",
+        params![id, zap_key],
     )?;
     Ok(())
 }
