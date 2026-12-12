@@ -1674,8 +1674,15 @@ async fn toured(phone: &Phone, offered: bool) -> anyhow::Result<()> {
     );
     phone.tap("Settings").await?;
     phone.tap_id("how-it-works").await?;
-    phone.tap_id("tour-skip").await?;
-    phone.by_id("tour-done", 10).await?;
+    // Skip leaves a replay: its last page is come to a page at a time.
+    until("the tour's last page", 30, || async {
+        if phone.has("tour-done").await? {
+            return Ok(Some(()));
+        }
+        phone.tap_id("tour-next").await?;
+        Ok(None)
+    })
+    .await?;
     ensure!(
         phone.has("guide-start").await? == offered,
         "the guide to a vault offered: {}, expected {offered}",
