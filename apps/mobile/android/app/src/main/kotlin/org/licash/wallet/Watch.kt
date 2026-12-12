@@ -272,6 +272,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
             Kind.CONTRACT -> "Contract ready"
+            Kind.DUST_DONATION -> "Donated $amount"
             Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.REFRESHED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
         }
         State.FAILED -> when (activity.kind) {
@@ -282,6 +283,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "Adding $amount to your balance"
             Kind.INVOICE -> "Receiving $amount over Lightning"
             Kind.CONTRACT -> "Opening a contract"
+            Kind.DUST_DONATION -> "Donating $amount"
             Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.REFRESHED, Kind.CLOSED, Kind.BEARER, Kind.SENT_TO_SELF -> null
         }?.let { "$it failed" }
     }

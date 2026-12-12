@@ -259,4 +259,15 @@ class DetailsTest {
         // Never seen: the first step is where it stopped.
         assertEquals(listOf(Mark.FAILED, Mark.NEXT, Mark.FAILED), moveSteps(State.FAILED, deposit(null)).map { it.mark })
     }
+
+    @Test
+    fun a_dust_donation_is_a_payment_out_with_no_fee_that_says_it_was_given() {
+        val given = line(Kind.DUST_DONATION, State.DONE)
+        assertEquals("Dust donation", title(given, coming = false))
+        assertTrue(paid(given))
+        assertFalse(costOnly(given))
+        assertEquals("Donated", status(given, false, Details.Notes("https://hub.example")))
+        assertEquals("Under way", status(line(Kind.DUST_DONATION), false, Details.Notes("https://hub.example")))
+        assertEquals("The hub refused", status(line(Kind.DUST_DONATION, State.FAILED), false, null))
+    }
 }

@@ -74,5 +74,6 @@ internal fun doing(activity: Activity, coming: Boolean): String = when {
         Kind.REFRESHED -> "Refreshing notes"
         Kind.BEARER -> "Making a bearer note"
         Kind.SENT_TO_SELF -> "Paying yourself"
+        Kind.DUST_DONATION -> "Donating ${msat(activity.amountMsat)}"
     }
 }

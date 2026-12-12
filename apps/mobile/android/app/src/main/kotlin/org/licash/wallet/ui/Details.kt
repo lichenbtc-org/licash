@@ -247,6 +247,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.REFRESHED -> "Refreshing notes"
         Kind.SENT_TO_SELF -> "Paid to yourself"
         Kind.CLOSED -> "Contract closed"
+        Kind.DUST_DONATION -> "Dust donation"
         Kind.BEARER -> if (activity.state == State.PENDING) "Bearer note, waiting" else "Bearer note"
     }
 }
@@ -255,7 +256,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 internal fun paid(activity: Activity): Boolean =
     activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
         activity.kind == Kind.CONTRACT || activity.kind == Kind.REFRESHED || activity.kind == Kind.BEARER ||
-        activity.kind == Kind.SENT_TO_SELF
+        activity.kind == Kind.SENT_TO_SELF || activity.kind == Kind.DUST_DONATION
 
 /** Whether it costs its fee and pays nothing away: it shows that cost, not an amount. */
 internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.REFRESHED || activity.kind == Kind.SENT_TO_SELF
@@ -312,6 +313,7 @@ internal fun status(
         }
         else -> when {
             activity.state == State.PENDING -> "Under way"
+            activity.kind == Kind.DUST_DONATION -> "Donated"
             paid(activity) -> "Paid"
             else -> "Received"
         }
@@ -582,6 +584,9 @@ private fun Summary(
         if (activity.kind == Kind.CLOSED) {
             Line("From", "Contract at ${name(activity.detail)}", tag = "closed-from")
             Line("To", "Onchain", tag = "closed-to")
+        } else if (activity.kind == Kind.DUST_DONATION) {
+            costs(recordedFee(activity.amountMsat, activity.feeMsat))
+            Line("To", name((details as? Details.Notes)?.hub ?: activity.detail), tag = "donated-to")
         } else when (details) {
             is Details.Moved -> {
                 // Taken by a swap provider, or by the hub itself before hubs left that to providers.

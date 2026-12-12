@@ -1,12 +1,15 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Bridge
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
+import org.licash.core.Dust
+import org.licash.core.DustPlace
 import org.licash.core.ImportedNotes
 import org.licash.core.LicashException
 import org.licash.core.State
@@ -186,5 +189,19 @@ class BridgesTest {
     fun a_lightning_address_is_a_way_only_once_named() {
         assertEquals(false, Way.ADDRESS in ways(lightning = true, silent = true, donations = true))
         assertEquals(Way.ADDRESS, ways(lightning = false, silent = false, address = true).last())
+    }
+
+    @Test
+    fun dust_is_named_by_who_holds_it_and_a_stale_donation_is_told_from_other_failures() {
+        assertEquals("hub", dustRole(DustPlace.HUB))
+        assertEquals("bridge operator", dustRole(DustPlace.BRIDGE))
+        assertTrue(dustChanged(LicashException.Invalid("that is not the dust the hub offers")))
+        assertTrue(dustChanged(LicashException.Failed("It is not the dust now")))
+        assertFalse(dustChanged(LicashException.Unavailable("hub not reached")))
+        val dust = Dust(DustPlace.BRIDGE, "https://bridge.example", "Bridge", 500uL)
+        assertEquals("Donated 0.5 sat to Bridge. It is in Activity.", dustDonated(dust, "Bridge"))
+        assertEquals(DUST_CHANGED, dustFailed(dust, LicashException.Invalid("0.5 sat is not the dust the account offers")))
+        assertEquals(DUST_UNANSWERED, dustFailed(dust, LicashException.Unavailable("bridge not reached")))
+        assertEquals(null, dustFailed(dust.copy(place = DustPlace.HUB), LicashException.Unavailable("hub not reached")))
     }
 }

@@ -64,6 +64,8 @@ import org.licash.core.ContractQuote
 import org.licash.core.ContractState
 import org.licash.core.Details
 import org.licash.core.DonationAddress
+import org.licash.core.Dust
+import org.licash.core.DustPlace
 import org.licash.core.ExitConsent
 import org.licash.core.ExportedNotes
 import org.licash.core.ExtraCode
@@ -1832,6 +1834,21 @@ class Engine(context: Context) {
     suspend fun withdrawBridge(url: String, amountMsat: ULong): Result<State> = io {
         try {
             locked { it.withdrawBridge(url, amountMsat) }
+        } finally {
+            refresh()
+        }
+    }
+
+    /** What the wallet may donate: balances at hubs and bridges too little to pay out, as each offers it. */
+    suspend fun dust(): Result<List<Dust>> = io { local { it.dust() } }
+
+    /**
+     * Give the hub or bridge at `url` all `amountMsat` the wallet holds there, no fee, as [dust]
+     * listed it: refused if it is no longer that. Only for the owner to ask, once shown who gets how much.
+     */
+    suspend fun donateDust(place: DustPlace, url: String, amountMsat: ULong): Result<Unit> = io {
+        try {
+            locked { it.donateDust(place, url, amountMsat) }
         } finally {
             refresh()
         }

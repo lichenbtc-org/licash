@@ -153,7 +153,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
                 overflow = TextOverflow.Ellipsis,
             )
             // Whom it was paid to, or by: a contact.
-            counterpart(activity.kind, contact)?.let {
+            (counterpart(activity.kind, contact) ?: donatedTo(activity))?.let {
                 Text(
                     it,
                     modifier = Modifier.testTag("row-contact"),
@@ -232,7 +232,7 @@ private fun glyph(activity: Activity, coming: Boolean, failed: Boolean): ImageVe
         Kind.LIGHTNING, Kind.INVOICE -> Glyphs.bolt
         Kind.SWAP, Kind.REFRESHED, Kind.SENT_TO_SELF -> Glyphs.swap
         Kind.CONTRACT, Kind.CLOSED -> Glyphs.shield
-        Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN, Kind.BEARER -> Glyphs.up
+        Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN, Kind.BEARER, Kind.DUST_DONATION -> Glyphs.up
         Kind.RECEIVED, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> Glyphs.down
     }
 }

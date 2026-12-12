@@ -298,7 +298,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
         }
     }
     error?.let { Problem(it) }
-    Group("Move") { BridgeMoves(engine, bridge, account?.balanceMsat) { reload() } }
+    Group("Move") { BridgeMoves(engine, bridge, account?.balanceMsat, account?.withdrawableMsat) { reload() } }
     Group("Automatic top-ups") {
         RulesEditor(bridge.rules) { rules ->
             engine.setBridgeRules(url, rules).onSuccess { bridge = bridge.copy(rules = rules) }
@@ -418,17 +418,19 @@ internal fun withdrawSaid(state: State): Result<String> = when (state) {
 /**
  * Top up and withdraw, two rows each opening a sheet of its own, where the
  * amount is typed and whatever goes wrong is said in that sheet.
- * `balanceMsat` is the account's, if known; `moved` is called once a move
+ * `balanceMsat` is the account's, if known, and `withdrawableMsat` the most a
+ * withdrawal can take now, if the bridge says, which "Withdraw all" fills in
+ * exactly; `moved` is called once a move
  * is tried, whatever came of it, for the account to be read again.
  */
 @Composable
-internal fun BridgeMoves(engine: Engine, bridge: Bridge, balanceMsat: ULong?, moved: () -> Unit) {
+internal fun BridgeMoves(engine: Engine, bridge: Bridge, balanceMsat: ULong?, withdrawableMsat: ULong?, moved: () -> Unit) {
     var open by remember { mutableStateOf<Move?>(null) }
     Entry(Move.TOP_UP.title, tag = Move.TOP_UP.tag, onClick = { open = Move.TOP_UP })
     Divider()
     Entry(Move.WITHDRAW.title, tag = Move.WITHDRAW.tag, onClick = { open = Move.WITHDRAW })
     open?.let { move ->
-        MoveSheet(engine, move, bridge, balanceMsat, dismiss = { open = null }, moved = moved)
+        MoveSheet(engine, move, bridge, balanceMsat, withdrawableMsat, dismiss = { open = null }, moved = moved)
     }
 }
 
@@ -439,6 +441,7 @@ private fun MoveSheet(
     move: Move,
     bridge: Bridge,
     balanceMsat: ULong?,
+    withdrawableMsat: ULong?,
     dismiss: () -> Unit,
     moved: () -> Unit,
 ) {
@@ -461,6 +464,13 @@ private fun MoveSheet(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             shape = RoundedCornerShape(14.dp),
         )
+        withdrawableMsat?.takeIf { move == Move.WITHDRAW && it > 0uL }?.let { all ->
+            TextButton(
+                onClick = { typed = msatDigits(all).replace(",", "") },
+                enabled = !busy,
+                modifier = Modifier.testTag("${move.tag}-all"),
+            ) { Text("Withdraw all, ${msat(all)}") }
+        }
         BigButton(
             move.title,
             Modifier.fillMaxWidth().padding(top = 8.dp).testTag("${move.tag}-confirm"),

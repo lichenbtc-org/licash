@@ -119,6 +119,18 @@ does not withdraw anything or check a bearer note with its hub. Review
 each item separately. Wait for recoveries to finish before spending
 their fee coins. Cold storage is not part of this wallet.
 
+Exact sweeps come first: "Send all" for the notes, and "Withdraw all" in a
+bridge's Withdraw sheet, which fills in exactly the most the bridge can pay
+out now, leaving nothing. What is left at a hub or a bridge that is too
+little to pay out at all appears under "Dust", with the exact amount, as
+the hub or bridge offers it; old servers offer none, and their funds stay
+shown and untouched. Tapping one shows who gets it (the hub, or the
+bridge's operator), the exact amount, fee 0, nothing left there, and that
+it can't be undone; only "Donate" gives it, once, never by itself. It is
+a "Dust donation" in Activity, outgoing with no fee, pending if a bridge
+did not answer until a later top-up round settles it. If the balance
+changed meanwhile it is refused and the list is read again.
+
 Receive identifies compatible senders. Contract coverage is shown on
 Money and on each hub's page, not on Receive.
 
@@ -680,7 +692,9 @@ specific bridge" adds one by its URL instead, with the pairing code its
 operator printed if it is its owner's only; one of plain HTTP across a
 network only with "Allow plain HTTP" turned on. Each bridge's page shows the
 balance in sat, tops it up from the hub holding the most or withdraws to
-it, and sets the top-up rules (below so much, up to so much, at most so
+it ("Withdraw all" takes exactly what the bridge can pay out, leaving
+nothing; what is too little even for that is dust, donated from Empty
+wallet), and sets the top-up rules (below so much, up to so much, at most so
 much a day, the most fee), which each sync applies after moving notes,
 a failure logged without failing the sync. An app connected gets a
 `nostr+walletconnect://` URI, as a QR code on a screen that cannot be

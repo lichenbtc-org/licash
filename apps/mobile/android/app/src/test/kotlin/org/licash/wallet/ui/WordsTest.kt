@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.State
+import org.licash.core.Activity
 import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractState
@@ -452,5 +454,14 @@ class WordsTest {
         assertEquals(SafeSplit(110_000uL, 50_000uL), safeSplit(Protection(160_000uL, 0uL), 110_000uL))
         // Never more on Bitcoin than what is protected.
         assertEquals(SafeSplit(5uL, 0uL), safeSplit(Protection(5uL, 1uL), 9uL))
+    }
+
+    @Test
+    fun a_dust_donation_says_whom_it_went_to_from_its_line() {
+        fun donation(detail: String, kind: Kind = Kind.DUST_DONATION) =
+            Activity("a", kind, State.DONE, 500uL, 0uL, detail, null)
+        assertEquals("To hub.example", donatedTo(donation("https://hub.example")))
+        assertNull(donatedTo(donation("")))
+        assertNull(donatedTo(donation("https://hub.example", Kind.SENT)))
     }
 }
