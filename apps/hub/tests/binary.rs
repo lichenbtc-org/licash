@@ -153,10 +153,10 @@ fn a_hub_is_created_run_watched_and_stopped() {
     let body = info.split("\r\n\r\n").nth(1).unwrap();
     let info: licash_api::Info = serde_json::from_str(body).unwrap();
     assert_eq!(info.fees.spend.base, Msat::from_msat(3_500));
-    // What it is not told, it charges as by default: a tenth of a sat flat,
-    // and a tenth of a sat for each note made for others.
+    // What it is not told, it charges as by default: a sat flat, and a
+    // tenth of a sat for each note made for others.
     let usual = licash_api::SpendFee {
-        base: Msat::from_msat(100),
+        base: Msat::sats(1),
     };
     assert_eq!((info.fees.lock, info.fees.refund), (usual, usual));
     assert_eq!(info.fees.output_msat, Msat::from_msat(100));

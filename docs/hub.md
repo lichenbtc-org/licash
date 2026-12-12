@@ -19,7 +19,7 @@ branch of a lock, pays `base + a fee for each note made for others than the
 hub`, flat: the same whatever it moves, as the hub cannot read the amounts
 of the notes it spends. It is a public number in the spend (its `fee`), the
 hub counts it as its income in a table, and no note is paid to it. By
-default it is 0.1 sat and 0.1 sat a note, to the millisatoshi.
+default it is 1 sat and 0.1 sat a note, to the millisatoshi.
 `--spend-fee-base` sets the first on a payment, `--lock-fee-base` and
 `--refund-fee-base` in a lock's pay and refund branches, `--output-fee-msat`
 the fee on a note, in thousandths of a sat, for all three. A base is in

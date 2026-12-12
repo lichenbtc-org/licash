@@ -788,9 +788,9 @@ struct Announcing {
 }
 
 /// The fee a hub charges on each spend and branch of a lock unless told
-/// otherwise: a tenth of a sat, flat, as it cannot read what moves.
+/// otherwise: a sat, flat, as it cannot read what moves.
 const FEE: SpendFee = SpendFee {
-    base: Msat::from_msat(100),
+    base: Msat::sats(1),
 };
 
 /// And, on a spend or a branch of a lock, a tenth of a sat for each note
