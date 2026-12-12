@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { blockDnAsked, ESPLORA, redirectFollowed, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
+import { workerCall } from "../vault-stack";
 
 const HUB = "http://127.0.0.1:38338";
 const HUB2 = "http://127.0.0.1:38339";
@@ -991,7 +992,10 @@ test("15. an onion service the page cannot reach is asked once, and the wallet g
     const first = asked.length;
     // Again: the page knows it is not reachable, and says so without asking.
     await page.getByTestId("add-hub-button").click();
-    await expect(page.getByTestId("problem")).toContainText(/could not reach/i, { timeout: MINUTE });
+    await expect(page.getByTestId("problem")).toContainText("Couldn't reach the hub", { timeout: MINUTE });
+    // The page says both tries alike: the wallet's own words tell the second from the first.
+    const again = (await workerCall(page, "add_hub", { url: onion })) as { failed?: { message?: string } };
+    expect(again.failed?.message, "the wallet's own words").toMatch(/could not reach/i);
     expect(asked.length, "the second try asks nothing").toBe(first);
     // The hub at the stack's address is added all the same, and goes green.
     await page.getByTestId("hub-url").fill(HUB);
