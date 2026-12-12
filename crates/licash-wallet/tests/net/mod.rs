@@ -341,6 +341,17 @@ impl Net {
         self.sites.lock().unwrap()[url].hub.clone().unwrap()
     }
 
+    /// The fees the hub at `url` has counted as its income.
+    #[allow(dead_code)]
+    pub fn income(&self, url: &str) -> Msat {
+        let db = self.sites.lock().unwrap()[url].db.clone();
+        licash_hub::Ledger::open(&db)
+            .unwrap()
+            .stats()
+            .unwrap()
+            .income
+    }
+
     /// The issuer keys of the hub at `url`, from its seed file.
     fn issuer(&self, url: &str) -> (IssuerKeys, Keyset) {
         let text = std::fs::read_to_string(&self.sites.lock().unwrap()[url].seed).unwrap();

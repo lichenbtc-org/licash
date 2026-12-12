@@ -213,7 +213,7 @@ fn component_version(c: &rusqlite::Connection) -> Result<Option<i64>, Error> {
     licash_store::component_version(c, COMPONENT).map_err(stored)
 }
 
-fn stored(e: licash_store::Error) -> Error {
+pub(crate) fn stored(e: licash_store::Error) -> Error {
     match e {
         licash_store::Error::Sqlite(e) => Error::Storage(e),
         e => Error::Setup(e.to_string()),
@@ -333,7 +333,7 @@ impl<T: Transport> Wallet<T> {
     /// `path`, signed by the wallet's key there, for `url` alone: what a
     /// bridge serving `info` while at another URL got signed is of no use
     /// at the bridge it names.
-    async fn bridge_call<A: DeserializeOwned>(
+    pub(crate) async fn bridge_call<A: DeserializeOwned>(
         &self,
         url: &str,
         info: &Info,

@@ -3373,3 +3373,192 @@ async fn a_frozen_bridge_takes_no_dust_donation() {
     assert!(matches!(&refused, Err(Error::Frozen)), "{refused:?}");
     assert_eq!(balance(&net, &owner), 500);
 }
+
+/// A transport losing what the bridge is asked to take as a dust donation:
+/// not heard at all (1), or heard and made but not answered (2).
+#[derive(Clone)]
+struct Mute(Both, Arc<std::sync::atomic::AtomicU8>);
+
+impl Transport for Mute {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let mode = self.1.load(std::sync::atomic::Ordering::SeqCst);
+        let asked = url.ends_with(bridge::DUST_DONATION);
+        let heard = (asked && mode == 1).then_some(());
+        let reached = self.0.request(url, body);
+        async move {
+            match (asked, mode) {
+                _ if heard.is_some() => Err("the bridge is down".into()),
+                (true, 2) => {
+                    reached.await?;
+                    Err("the bridge did not answer".into())
+                }
+                _ => reached.await,
+            }
+        }
+    }
+}
+
+/// A wallet of `seed` holding 200 sat, reaching the bridge through a
+/// [`Mute`] set by the second, and an account at the bridge of 500 msat:
+/// dust, as a payout costs 1 sat.
+async fn dusty_wallet(net: &Net, seed: u8) -> (Wallet<Mute>, Arc<std::sync::atomic::AtomicU8>) {
+    let both = Both {
+        hub: net.app.clone(),
+        bridge: licash_bridge::router(net.bridge.clone()),
+        deaf: Arc::default(),
+        unheard: Arc::default(),
+    };
+    let mode = Arc::<std::sync::atomic::AtomicU8>::default();
+    let path = net.dir.path().join(format!("dusty-{seed}.sqlite"));
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let wallet = Wallet::create(&path, &[seed; 32], regtest, Mute(both, mode.clone())).unwrap();
+    wallet.add_hub(HUB).await.unwrap();
+    let paid = mint::pay(&net.hub, &net.seed, HUB, &wallet.address(), Msat::sats(200));
+    wallet.receive(&paid).unwrap();
+    wallet.add_bridge(BRIDGE, None, true).await.unwrap();
+    wallet
+        .top_up_bridge(BRIDGE, Msat::sats(30), None)
+        .await
+        .unwrap();
+    wallet
+        .withdraw_bridge(BRIDGE, Msat::from_msat(28_500))
+        .await
+        .unwrap();
+    let account = wallet.bridge_account(BRIDGE).await.unwrap();
+    assert_eq!((account.balance, account.dust), (500, Some(500)));
+    (wallet, mode)
+}
+
+fn donations(account: &bridge::Account) -> usize {
+    account.activity.iter().filter(|a| a.dust_donation).count()
+}
+
+/// A wallet donates the dust its account offers, exactly: refused unless
+/// it is what the account offers, and made once, shown in the account's
+/// activity and the wallet's list.
+#[tokio::test]
+async fn a_wallet_donates_the_dust_its_account_offers_and_nothing_else() {
+    let net = Net::new(true).await;
+    let (wallet, _) = dusty_wallet(&net, 9).await;
+    assert!(wallet.bridge_dust().unwrap().is_empty());
+
+    for stale in [400, 1_000] {
+        let refused = wallet
+            .donate_bridge_dust(BRIDGE, Msat::from_msat(stale))
+            .await;
+        assert!(
+            matches!(&refused, Err(licash_wallet::Error::Invalid(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(wallet.bridge_dust().unwrap().is_empty());
+    assert_eq!(wallet.bridge_account(BRIDGE).await.unwrap().balance, 500);
+
+    let donated = wallet
+        .donate_bridge_dust(BRIDGE, Msat::from_msat(500))
+        .await
+        .unwrap();
+    assert_eq!(donated.amount, Msat::from_msat(500));
+    assert_eq!(donated.url, BRIDGE);
+    assert_eq!(donated.state, licash_wallet::DustState::Done);
+    assert_eq!(
+        wallet.bridge_dust().unwrap(),
+        std::slice::from_ref(&donated)
+    );
+    let account = wallet.bridge_account(BRIDGE).await.unwrap();
+    assert_eq!((account.balance, account.dust), (0, None));
+    let line = account.activity.iter().find(|a| a.dust_donation).unwrap();
+    assert_eq!(
+        (line.hash.as_str(), line.amount),
+        (donated.id.as_str(), 500)
+    );
+
+    let again = wallet
+        .donate_bridge_dust(BRIDGE, Msat::from_msat(500))
+        .await;
+    assert!(
+        matches!(&again, Err(licash_wallet::Error::Invalid(_))),
+        "{again:?}"
+    );
+    assert_eq!(wallet.bridge_dust().unwrap().len(), 1);
+}
+
+/// A donation whose answer was lost stays pending, and is settled by
+/// asking the bridge again under its id: the bridge made it once.
+#[tokio::test]
+async fn a_donation_made_but_not_answered_is_settled_without_a_second_one() {
+    let net = Net::new(true).await;
+    let (wallet, mode) = dusty_wallet(&net, 9).await;
+    mode.store(2, std::sync::atomic::Ordering::SeqCst);
+    let lost = wallet
+        .donate_bridge_dust(BRIDGE, Msat::from_msat(500))
+        .await;
+    assert!(
+        matches!(&lost, Err(licash_wallet::Error::Unavailable { .. })),
+        "{lost:?}"
+    );
+    let kept = wallet.bridge_dust().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, licash_wallet::DustState::Pending);
+    wallet.settle_bridge_dust(None).await.unwrap();
+    assert_eq!(
+        wallet.bridge_dust().unwrap()[0].state,
+        licash_wallet::DustState::Pending
+    );
+
+    mode.store(0, std::sync::atomic::Ordering::SeqCst);
+    wallet.settle_bridge_dust(Some(BRIDGE)).await.unwrap();
+    let kept = wallet.bridge_dust().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, licash_wallet::DustState::Done);
+    let account = wallet.bridge_account(BRIDGE).await.unwrap();
+    assert_eq!((account.balance, donations(&account)), (0, 1));
+}
+
+/// A donation the bridge never heard is made when asked again, if the
+/// account is still exactly that dust; refused and failed if not.
+#[tokio::test]
+async fn a_donation_never_heard_is_made_later_only_while_the_account_is_still_that_dust() {
+    let net = Net::new(true).await;
+    let (wallet, mode) = dusty_wallet(&net, 9).await;
+    mode.store(1, std::sync::atomic::Ordering::SeqCst);
+    let lost = wallet
+        .donate_bridge_dust(BRIDGE, Msat::from_msat(500))
+        .await;
+    assert!(
+        matches!(&lost, Err(licash_wallet::Error::Unavailable { .. })),
+        "{lost:?}"
+    );
+    assert_eq!(wallet.bridge_account(BRIDGE).await.unwrap().balance, 500);
+    mode.store(0, std::sync::atomic::Ordering::SeqCst);
+    wallet.settle_bridge_dust(None).await.unwrap();
+    assert_eq!(
+        wallet.bridge_dust().unwrap()[0].state,
+        licash_wallet::DustState::Done
+    );
+    let account = wallet.bridge_account(BRIDGE).await.unwrap();
+    assert_eq!((account.balance, donations(&account)), (0, 1));
+
+    let (other, mode) = dusty_wallet(&net, 10).await;
+    mode.store(1, std::sync::atomic::Ordering::SeqCst);
+    other
+        .donate_bridge_dust(BRIDGE, Msat::from_msat(500))
+        .await
+        .unwrap_err();
+    mode.store(0, std::sync::atomic::Ordering::SeqCst);
+    other
+        .top_up_bridge(BRIDGE, Msat::sats(5), None)
+        .await
+        .unwrap();
+    other.settle_bridge_dust(None).await.unwrap();
+    assert_eq!(
+        other.bridge_dust().unwrap()[0].state,
+        licash_wallet::DustState::Failed
+    );
+    let account = other.bridge_account(BRIDGE).await.unwrap();
+    assert_eq!((account.balance, donations(&account)), (5_500, 0));
+}

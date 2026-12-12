@@ -633,6 +633,7 @@ mod tests {
             state,
             created_at: at,
             maintenance: false,
+            dust_donation: false,
         };
         // Nothing taken: nothing to wait for.
         assert_eq!(sweep_due(&seed, hub, &[], &[], &me), None);
