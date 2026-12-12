@@ -5,6 +5,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.LicashException
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class HandoverTest {
     private val payment = """
@@ -86,6 +91,84 @@ class HandoverTest {
         }
         assertEquals(Handed.Other, handed(endless))
         assertEquals(MOST_READ + 1L, served)
+    }
+
+    private fun file(): () -> InputStream? = { ByteArrayInputStream(payment.toByteArray()) }
+
+    /** Hands a normal file until the stuck opens of other tests are gone (they end once released). */
+    private fun handedOnceFree(): Handed {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < until) {
+            handedAlone(file(), 5_000)?.let { return it }
+            Thread.sleep(20)
+        }
+        throw AssertionError("the stuck opens were not freed")
+    }
+
+    @Test
+    fun an_open_that_never_returns_does_not_hold_the_slot_past_its_deadline() {
+        val never = CountDownLatch(1)
+        try {
+            val started = System.nanoTime()
+            val held = handedAlone({ never.await(); null }, 200)
+            assertEquals(Handed.Other, held)
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 5_000)
+            assertEquals(Handed.Payment(payment.trim()), handedAlone(file(), 5_000))
+        } finally {
+            never.countDown()
+        }
+        assertEquals(Handed.Payment(payment.trim()), handedOnceFree())
+    }
+
+    @Test
+    fun a_file_opened_after_its_deadline_is_closed_and_not_read() {
+        val late = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val read = AtomicBoolean(false)
+        val input = object : InputStream() {
+            override fun read(): Int = (-1).also { read.set(true) }
+            override fun close() = closed.countDown()
+        }
+        assertEquals(Handed.Other, handedAlone({ late.await(); input }, 100))
+        late.countDown()
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+        assertFalse(read.get())
+    }
+
+    @Test
+    fun a_read_that_stalls_is_closed_at_its_deadline() {
+        val closed = CountDownLatch(1)
+        val stalled = object : InputStream() {
+            override fun read(): Int {
+                closed.await()
+                return -1
+            }
+            override fun close() = closed.countDown()
+        }
+        assertEquals(Handed.Other, handedAlone({ stalled }, 100))
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+        assertEquals(Handed.Payment(payment.trim()), handedOnceFree())
+    }
+
+    @Test
+    fun opens_left_stuck_are_few_and_the_next_is_refused() {
+        val never = CountDownLatch(1)
+        try {
+            val answers = (1..6).map { handedAlone({ never.await(); null }, 50) }
+            assertEquals(4, answers.count { it == Handed.Other })
+            assertEquals(listOf(null, null), answers.takeLast(2))
+            assertEquals(null, handedAlone(file(), 5_000))
+        } finally {
+            never.countDown()
+        }
+        assertEquals(Handed.Payment(payment.trim()), handedOnceFree())
+    }
+
+    @Test
+    fun a_failed_open_is_thrown_to_the_caller() {
+        val failed = runCatching { handedAlone({ throw java.io.FileNotFoundException("gone") }, 5_000) }
+        assertTrue(failed.exceptionOrNull() is java.io.FileNotFoundException)
+        assertEquals(Handed.Payment(payment.trim()), handedOnceFree())
     }
 
     @Test

@@ -11,9 +11,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -71,39 +75,82 @@ internal fun handed(head: ByteArray, more: Boolean = false): Handed {
     return if (text.startsWith("{") && parts.all { it in text }) Handed.Payment(text) else Handed.Other
 }
 
-/** How long a file handed to the app is read at most: its provider stalling, it is no file. */
+/** How long a file handed to the app is opened and read at most: its provider stalling, it is no file. */
 internal const val READ_MS = 10_000L
+
+/** The most opens and reads left running past their deadline: a provider that never answers holds a thread each. */
+private const val MOST_STUCK = 4
 
 /** One file handed to the app read at a time: the others while it is, left ([handedAlone]). */
 private val reading = Semaphore(1)
 
-/** Closes the files read past [READ_MS], their reads failing then. */
-private val stopper = Executors.newSingleThreadScheduledExecutor { Thread(it, "file-read-deadline").apply { isDaemon = true } }
+/** The threads opening or reading a file, each held until it ends, whether or not anyone still waits on it. */
+private val workers = Semaphore(MOST_STUCK)
 
 /**
- * What the file at `uri` holds, read on the caller's thread, if no other
- * is: null while one is. Any app may hand the app files, as many as it
- * likes, of providers that never answer: one read at a time, for at most
- * [READ_MS], holds what they take of the app.
+ * What the file at `uri` holds, if no other is being read: null while one
+ * is, or while [MOST_STUCK] opens of files are stuck. Any app may hand the
+ * app files, as many as it likes, of providers that never answer: one read
+ * at a time, for at most [READ_MS], holds what they take of the app.
  */
-internal fun handedAlone(resolver: ContentResolver, uri: Uri): Handed? {
+internal fun handedAlone(resolver: ContentResolver, uri: Uri): Handed? =
+    handedAlone({ resolver.openInputStream(uri) }, READ_MS)
+
+/** [handedAlone] of a file `open` opens, waited for at most `deadlineMs`. */
+internal fun handedAlone(open: () -> InputStream?, deadlineMs: Long): Handed? {
     if (!reading.tryAcquire()) return null
     try {
-        return handedWithin(resolver, uri)
+        return readWithin(open, deadlineMs)
     } finally {
         reading.release()
     }
 }
 
-/** What the file at `uri` holds, read on the caller's thread for at most [READ_MS]. */
-internal fun handedWithin(resolver: ContentResolver, uri: Uri): Handed {
-    val input = resolver.openInputStream(uri) ?: return Handed.Other
-    // Closed from another thread, a read blocked on it fails at once.
-    val stop = stopper.schedule({ runCatching { input.close() } }, READ_MS, TimeUnit.MILLISECONDS)
+/** What the file at `uri` holds, waited for at most [READ_MS]: none if its read cannot start, as one stuck. */
+internal fun handedWithin(resolver: ContentResolver, uri: Uri): Handed =
+    readWithin({ resolver.openInputStream(uri) }, READ_MS) ?: Handed.Other
+
+/**
+ * What the file `open` opens holds, opened and read on a thread of its own
+ * that `deadlineMs` after is no longer waited for: [Handed.Other] then, its
+ * file closed when it is opened and a late answer dropped. Android has no
+ * way to abort an open, so a thread whose provider never answers is left
+ * until it does. Null if [MOST_STUCK] are left already.
+ */
+private fun readWithin(open: () -> InputStream?, deadlineMs: Long): Handed? {
+    if (!workers.tryAcquire()) return null
+    val answer = CompletableFuture<Handed>()
+    val opened = AtomicReference<InputStream?>()
+    val given = AtomicBoolean(false)
     try {
-        return input.use { handed(it) }
-    } finally {
-        stop.cancel(false)
+        Thread({
+            try {
+                val input = open()
+                if (input == null) {
+                    answer.complete(Handed.Other)
+                } else {
+                    opened.set(input)
+                    if (given.get()) runCatching { input.close() } else answer.complete(input.use { handed(it) })
+                }
+            } catch (e: Throwable) {
+                answer.completeExceptionally(e)
+            } finally {
+                workers.release()
+            }
+        }, "file-read").apply { isDaemon = true }.start()
+    } catch (e: Throwable) {
+        workers.release()
+        throw e
+    }
+    try {
+        return answer.get(deadlineMs, TimeUnit.MILLISECONDS)
+    } catch (e: TimeoutException) {
+        // Closed from here, a read blocked on it fails at once; one not yet opened closes it as it is.
+        given.set(true)
+        opened.get()?.let { runCatching { it.close() } }
+        return Handed.Other
+    } catch (e: ExecutionException) {
+        throw e.cause ?: e
     }
 }
 
