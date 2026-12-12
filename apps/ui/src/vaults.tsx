@@ -75,7 +75,7 @@ import {
   setupSays,
   openingBar,
   stepNumber,
-  timeLeft,
+  contractTimeLeft,
   stageSays,
   stepDetail,
   stepTitle,
@@ -336,7 +336,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const heldSat = Math.floor((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000);
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
   const step = c.step && (c.seconds_left ?? 0) > 0 ? c.step : null;
-  const left = step ? timeLeft(c.seconds_left ?? 0) : null;
+  const left = step ? contractTimeLeft(c) : null;
   const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
   // Where nothing watches the vault closed: when to open the app, once its deadline is near and she has not let it be exited.
   const core = useCore();
@@ -1161,7 +1161,7 @@ function OpeningProgress(props: { vault: Contract | null }) {
   if (!props.vault || !step) return <progress class="bar" aria-label="Setting up" />;
   const transfer = props.vault.transfer;
   const busy = step.type === "preparing";
-  const left = (props.vault.seconds_left ?? 0) > 0 ? timeLeft(props.vault.seconds_left ?? 0) : null;
+  const left = (props.vault.seconds_left ?? 0) > 0 ? contractTimeLeft(props.vault) : null;
   return (
     <div class="stack">
       <progress class="bar" value={openingBar(props.vault)} max={1} aria-label="Setting up" data-testid="setup-progress" />

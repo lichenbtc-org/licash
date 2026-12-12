@@ -50,6 +50,7 @@ import {
   sized,
   stepNumber,
   timeLeft,
+  contractTimeLeft,
   suggestProtecting,
   transferred,
   vaultStep,
@@ -120,6 +121,11 @@ describe("a vault as a card", () => {
     expect(timeLeft(89 * 60)).toBe("About 89 min left");
     expect(timeLeft(90 * 60)).toBe("About 2 hours left");
     expect(timeLeft(3 * 3600)).toBe("About 3 hours left");
+  });
+  test("a funding waiting past a block says any minute, not a figure (Words.kt timeLeft(c))", () => {
+    const waiting = { ...protecting(), seconds_left: 1, state: { type: "confirming" } } as Contract;
+    expect(contractTimeLeft(waiting)).toBe("Less than a minute left");
+    expect(contractTimeLeft({ ...waiting, overdue: true })).toBe("Waiting for Bitcoin, any minute");
   });
   test("the bar is the core's progress (Words.kt openingBar)", () => {
     const opening = { ...protecting(), progress: 0, state: { type: "opening" } } as Contract;

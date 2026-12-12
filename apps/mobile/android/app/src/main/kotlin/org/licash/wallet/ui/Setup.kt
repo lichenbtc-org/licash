@@ -565,7 +565,7 @@ private fun Opening(engine: Engine, vault: Contract?, see: (hub: String) -> Unit
         }
         vault?.takeIf { step != null && it.secondsLeft > 0uL }?.let {
             Text(
-                timeLeft(it.secondsLeft),
+                timeLeft(it),
                 modifier = Modifier.testTag("setup-left"),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,

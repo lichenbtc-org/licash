@@ -236,6 +236,12 @@ export function timeLeft(seconds: number): string {
   return seconds < 60 ? "Less than a minute left" : seconds < 90 * 60 ? `About ${Math.floor((seconds + 30) / 60)} min left` : `About ${Math.floor((seconds + 1800) / 3600)} hours left`;
 }
 
+/** Said of a funding that waits on Bitcoin's next block longer than a block takes, in place of a figure (Words.kt `WAITING_FOR_BITCOIN`). */
+export const WAITING_FOR_BITCOIN = "Waiting for Bitcoin, any minute";
+
+/** What is said of how long `c`, being set up, takes still: `timeLeft` of the core's estimate, or `WAITING_FOR_BITCOIN` once overdue (Words.kt `timeLeft(c)`). */
+export const contractTimeLeft = (c: Contract): string => (c.overdue ? WAITING_FOR_BITCOIN : timeLeft(c.seconds_left ?? 0));
+
 /** How far `c`, being set up, is, from 0 to 1: the core's, by the same estimate as its time left (Words.kt `openingBar`). */
 export const openingBar = (c: Contract): number => Math.min(1, Math.max(0, (c.progress ?? 0) / 1000));
 

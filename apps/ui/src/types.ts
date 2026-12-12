@@ -531,6 +531,8 @@ export interface Contract {
   seconds_left?: number;
   /** How far setting it up is, in thousandths, by the same estimate (Contract::progress). */
   progress?: number;
+  /** Its funding has waited on a block longer than a block takes: say "any minute", not a figure (Contract::overdue). */
+  overdue?: boolean;
 }
 
 export interface ContractRange {

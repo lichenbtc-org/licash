@@ -812,6 +812,11 @@ pub struct Contract {
     #[cfg_attr(feature = "native", uniffi(default = 0))]
     #[serde(default)]
     pub progress: u32,
+    /// While it is confirming: its funding has waited on a block longer
+    /// than a block takes, so its time left is "any minute", not a figure.
+    #[cfg_attr(feature = "native", uniffi(default = false))]
+    #[serde(default)]
+    pub overdue: bool,
 }
 
 /// What an opening sent to and got from its hub so far: `bytes` in

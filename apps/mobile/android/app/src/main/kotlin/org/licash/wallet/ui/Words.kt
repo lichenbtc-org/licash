@@ -655,6 +655,12 @@ fun timeLeft(seconds: ULong): String {
     }
 }
 
+/** Said of a funding that waits on Bitcoin's next block longer than a block takes, in place of a figure. */
+const val WAITING_FOR_BITCOIN = "Waiting for Bitcoin, any minute"
+
+/** What is said of how long `c`, being set up, takes still: [timeLeft] of the core's estimate, or [WAITING_FOR_BITCOIN] once overdue. */
+fun timeLeft(c: Contract): String = if (c.overdue) WAITING_FOR_BITCOIN else timeLeft(c.secondsLeft)
+
 /** How far `c`, being set up, is, from 0 to 1: the core's, by the same estimate as its time left. */
 fun openingBar(c: Contract): Float = (c.progress.toFloat() / 1000f).coerceIn(0f, 1f)
 

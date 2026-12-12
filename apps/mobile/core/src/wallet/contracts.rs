@@ -845,6 +845,7 @@ pub fn contract_record<T: Transport>(
         transfer,
         seconds_left: eta.map_or(0, |e| e.seconds_left),
         progress: eta.map_or(0, |e| e.permille),
+        overdue: eta.is_some_and(|e| e.overdue),
         mock: c.mock,
         cap: u64::from(c.cap),
         covers_msat: crate::onchain_msat(covers),

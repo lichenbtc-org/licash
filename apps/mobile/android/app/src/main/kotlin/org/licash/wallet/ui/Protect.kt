@@ -137,7 +137,7 @@ internal fun CoverRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Up to ${sat(c.cap)}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                (forcing?.says ?: step?.let { timeLeft(c.secondsLeft) } ?: cover.left)?.let {
+                (forcing?.says ?: step?.let { timeLeft(c) } ?: cover.left)?.let {
                     Text(
                         it,
                         modifier = if (step != null) Modifier.testTag("contract-step") else Modifier,

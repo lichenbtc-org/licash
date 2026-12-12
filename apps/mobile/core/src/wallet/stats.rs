@@ -611,6 +611,7 @@ mod tests {
             step: None,
             transfer: None,
             seconds_left: 0,
+            overdue: false,
             progress: 0,
         }
     }

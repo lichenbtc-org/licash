@@ -323,6 +323,17 @@ class WordsTest {
     }
 
     @Test
+    fun a_funding_waiting_past_a_block_says_any_minute_not_a_figure() {
+        val c = Contract(
+            id = "c0", hub = "https://hub.example", state = ContractState.Confirming, mock = false, cap = 131_071uL, price = 1_000uL,
+            funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
+            funding = null, createdAt = 0L, coversMsat = 0uL, step = null, transfer = null, secondsLeft = 1uL,
+        )
+        assertEquals("Less than a minute left", timeLeft(c))
+        assertEquals("Waiting for Bitcoin, any minute", timeLeft(c.copy(overdue = true)))
+    }
+
+    @Test
     fun a_setup_says_how_much_it_sent_and_how_fast_for_advanced_mode() {
         assertEquals("0.0 MB of about 100 MB", transferred(Transfer(0uL, 0uL, 100_100_000uL, true)))
         assertEquals("12 MB of about 100 MB · 1.5 MB/s", transferred(Transfer(12_000_000uL, 8uL, 100_100_000uL, true)))

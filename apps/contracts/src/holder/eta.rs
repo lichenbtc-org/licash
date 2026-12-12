@@ -58,6 +58,9 @@ pub struct Eta {
     pub seconds_left: u64,
     /// How far it is, in thousandths: never back, never all.
     pub permille: u32,
+    /// Its funding has waited on a block longer than a block takes: the
+    /// time left is then no figure but "any minute", said so.
+    pub overdue: bool,
 }
 
 /// What its upload has done: `bytes` of about `expected` in `seconds`, at
@@ -177,6 +180,8 @@ struct Track {
     last: Option<Instant>,
     pace: Option<Pace>,
     shown: Option<Shown>,
+    /// When the funding was first seen waiting on its block.
+    confirming: Option<Instant>,
 }
 
 impl Track {
@@ -208,12 +213,25 @@ impl Track {
                     speed: Some(speed),
                 }
             });
-        let target = target(stage, elapsed, block_seconds, upload);
+        let waiting = matches!(stage, Stage::Confirming { confirmations } if u64::from(confirmations) < BLOCKS);
+        let waited = match waiting {
+            true => {
+                let since = *self.confirming.get_or_insert(now);
+                now.saturating_duration_since(since).as_secs()
+            }
+            false => {
+                self.confirming = None;
+                0
+            }
+        };
+        let target = target(stage, elapsed, block_seconds, upload).saturating_sub(waited);
         let shown = settle(self.shown, target, elapsed);
         self.shown = Some(shown);
+        let overdue = waiting && waited > block_seconds;
         Eta {
             seconds_left: shown.left,
             permille: shown.permille,
+            overdue,
         }
     }
 }
@@ -464,6 +482,29 @@ mod tests {
         for pair in shown.windows(2) {
             assert!(pair[1].permille >= pair[0].permille);
         }
+    }
+
+    #[test]
+    fn a_funding_waiting_past_a_block_is_overdue_not_a_frozen_figure() {
+        let t0 = Instant::now();
+        let mut track = Track::default();
+        let mut at = |second: u64, confirmations: u32| {
+            let now = t0 + Duration::from_secs(second);
+            let stage = Stage::Confirming { confirmations };
+            track.eta((now, 700 + second), stage, 30, None, 0)
+        };
+        let fresh = at(0, 0);
+        assert!(!fresh.overdue);
+        assert_eq!(fresh.seconds_left, 30);
+        assert_eq!(at(10, 0).seconds_left, 20);
+        assert!(!at(30, 0).overdue);
+        let late = at(31, 0);
+        assert!(late.overdue);
+        assert_eq!(late.seconds_left, 1);
+        assert!(at(500, 0).overdue);
+        let buried = at(501, 1);
+        assert!(!buried.overdue);
+        assert!(!at(520, 0).overdue);
     }
 
     #[test]
