@@ -124,11 +124,11 @@ func start(cfg node.Config) (*Chain, error) {
 	c := &Chain{done: make(chan struct{})}
 	cfg.Progress = func(done, total int64) {
 		c.total.Store(total)
-		c.downloaded.Store(done)
+		raise(&c.downloaded, done)
 	}
 	cfg.Stored = func(done, total int64) {
 		c.toStore.Store(total)
-		c.stored.Store(done)
+		raise(&c.stored, done)
 	}
 	if !node.ImportDue(cfg) {
 		defer close(c.done)
@@ -153,6 +153,17 @@ func start(cfg node.Config) (*Chain, error) {
 		c.toStore.Store(0)
 	}()
 	return c, nil
+}
+
+// raise sets n to v unless it is more already: a file fetched again after
+// a failure counts from its start, and the progress told never goes back.
+func raise(n *atomic.Int64, v int64) {
+	for {
+		was := n.Load()
+		if v <= was || n.CompareAndSwap(was, v) {
+			return
+		}
+	}
 }
 
 // running is the started node, or why there is none.

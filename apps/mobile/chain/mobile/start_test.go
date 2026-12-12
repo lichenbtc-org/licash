@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,5 +96,17 @@ func TestAClientWithNothingToDownloadIsStarted(t *testing.T) {
 	}
 	if _, err := c.Hash(0); err != nil {
 		t.Fatalf("genesis: %v", err)
+	}
+}
+
+func TestTheProgressOfADownloadNeverGoesBack(t *testing.T) {
+	var n atomic.Int64
+	best := int64(0)
+	for _, done := range []int64{10, 88, 85, 0, 90} {
+		raise(&n, done)
+		best = max(best, done)
+		if got := n.Load(); got != best {
+			t.Fatalf("shows %d after %d, want %d", got, done, best)
+		}
 	}
 }
