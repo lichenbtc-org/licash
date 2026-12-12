@@ -332,6 +332,10 @@ owners' signatures: `Spent` if one is spent by another proposal. A grant of
 it left unreleased is deleted after a day. Only a held offer, verified
 first, is refused `Spent` at its offer.
 
+An offer or a release asked again, once its proofs are verified, is answered
+from the ledger by a read: no grant is derived again and nothing is
+committed.
+
 The hub reads no file but its own: it keeps no record of a provider's
 swaps, and runs beside a swap provider (`licash-swaps`, see
 [swaps](swaps.md)) on its own data, which it never opens. The `--lnd`,

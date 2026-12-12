@@ -63,6 +63,7 @@ fn a_note_a_claim_on_bitcoin_names_is_retired_for_good() {
         Msat::ZERO,
     );
     assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(early.offer_held(&hub)), Refusal::Spent);
     // A note the claim does not name is spent as ever.
     Spend::new(&keyset, &[other], &[(bob.address(), sats(4))], Msat::ZERO).complete(&hub);
     // Across a restart, still retired.

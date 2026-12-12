@@ -306,6 +306,13 @@ pub fn rows(db: &Path, table: &str) -> i64 {
         .unwrap()
 }
 
+/// The ledger's write count: what each commit raises.
+pub fn commits(db: &Path) -> i64 {
+    sql(db)
+        .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+        .unwrap()
+}
+
 pub fn unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -1157,6 +1157,19 @@ fn read_seed(path: &Path) -> Result<[u8; 32], Error> {
     Ok(seed)
 }
 
+/// Whether any of `ys` is claimed on Bitcoin or spent by a proposal other
+/// than `id`.
+fn taken(c: &Connection, id: &ProposalId, ys: &[[u8; 64]]) -> Result<bool, Error> {
+    let mut spent = claims::claimed(c, ys)?;
+    for y in ys {
+        let by: Option<[u8; 32]> = c
+            .query_row("SELECT proposal FROM spent WHERE y = ?1", [y], |r| r.get(0))
+            .optional()?;
+        spent |= by.is_some_and(|by| &by != id.as_bytes());
+    }
+    Ok(spent)
+}
+
 /// Spends.
 impl Hub {
     /// The grant for `proposal`, whose inputs `witness` shows issued and
@@ -1223,6 +1236,16 @@ impl Hub {
         if holds.is_some() && self.spent_by_other(&id, &ys)? {
             return Err(Refusal::Spent.into());
         }
+        if let Some(grant) = self.granted(&id, holds.map(|_| ys.as_slice()))? {
+            tracing::debug!(
+                inputs = ys.len(),
+                outputs = proposal.outputs().len(),
+                new = false,
+                verified_us,
+                "offer timed"
+            );
+            return Ok(grant);
+        }
         let checked_us = lap(&mut at);
         let counted = match holds {
             Some(_) => &self.held_offers,
@@ -1247,17 +1270,8 @@ impl Hub {
         let offer = grant.to_bytes()?;
         let derived_us = lap(&mut at);
         let (grant, new) = self.store.write(|tx| {
-            if holds.is_some() {
-                let mut spent = claims::claimed(tx, &ys)?;
-                for y in &ys {
-                    let by: Option<[u8; 32]> = tx
-                        .query_row("SELECT proposal FROM spent WHERE y = ?1", [y], |r| r.get(0))
-                        .optional()?;
-                    spent |= by.is_some_and(|by| &by != id.as_bytes());
-                }
-                if spent {
-                    return Err(Refusal::Spent.into());
-                }
+            if holds.is_some() && taken(tx, &id, &ys)? {
+                return Err(Refusal::Spent.into());
             }
             let offered: Option<Vec<u8>> = tx
                 .query_row(
@@ -1308,6 +1322,35 @@ impl Hub {
             "offer timed"
         );
         Ok(grant)
+    }
+
+    /// The grant already made for proposal `id`, read without a write or
+    /// a derivation, and from a database only this hub changed: one a replayed offer is answered with. `held` is the
+    /// notes of an offer signed by their hold keys, which is not answered
+    /// if one is spent by another proposal or claimed on Bitcoin; an
+    /// unheld offer's read touches no spent state. Not a grant left
+    /// unreleased [`UNRELEASED_FOR`] and due to be deleted
+    /// ([`Hub::forget_unreleased`]), which the offer then goes on to find
+    /// gone or kept.
+    fn granted(&self, id: &ProposalId, held: Option<&[[u8; 64]]>) -> Result<Option<Grant>, Error> {
+        let before = now() - UNRELEASED_FOR;
+        let offered: Option<Vec<u8>> = self.store.read_current(|c| {
+            if let Some(ys) = held {
+                if taken(c, id, ys)? {
+                    return Ok(None);
+                }
+            }
+            Ok(c.prepare_cached(
+                "SELECT g.offer FROM grants g LEFT JOIN proposals p ON p.id = g.id
+                 WHERE g.id = ?1 AND (g.released_at IS NOT NULL
+                   OR p.double_spent_at IS NOT NULL OR p.created_at >= ?2)",
+            )?
+            .query_row(params![id.as_bytes(), before], |r| r.get(0))
+            .optional()?)
+        })?;
+        offered
+            .map(|offered| Ok(Grant::from_bytes(&offered)?))
+            .transpose()
     }
 
     /// Delete the grants left unreleased [`UNRELEASED_FOR`], with their
@@ -1377,8 +1420,21 @@ impl Hub {
         Grant::from_bytes(&offer)?.verify_release(keyset, signed, &unlock)?;
         witness.verify(keys.value(), proposal)?;
         let verified_us = lap(&mut at);
-        // Refused once known not to be released already: one released gets
-        // its unlock again, whatever this release would admit.
+        // One released gets its unlock again, whatever this release would
+        // admit: answered with nothing written, once verified.
+        let released_before: Option<i64> = self.store.read_current(|c| {
+            Ok(c.query_row(
+                "SELECT released_at FROM grants WHERE id = ?1",
+                [id.as_bytes()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+        })?;
+        if released_before.is_some() {
+            return Ok(unlock);
+        }
+        // Refused once known not to be released already.
         let citable = citable::Citable::check(keyset, signed, Some(unlock));
         let citable_us = lap(&mut at);
         let ys: Vec<[u8; 64]> = proposal.inputs().iter().map(Message::to_bytes).collect();

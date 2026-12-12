@@ -725,6 +725,56 @@ fn grants_left_unreleased_a_day_are_deleted_and_offered_again() {
 }
 
 #[test]
+fn an_offer_or_a_release_asked_again_commits_nothing() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let keys = issuer(&files);
+    let keyset = keys.keyset().clone();
+    let (alice, bob) = (owner(1), owner(2));
+    let pay = || {
+        let coin = mint(&keys, &alice, sats(8));
+        Spend::new(&keyset, &[coin], &[(bob.address(), sats(8))], Msat::ZERO)
+    };
+    let (plain, held, done) = (pay(), pay(), pay());
+    let (plain_grant, held_grant) = (plain.offer(&hub).unwrap(), held.offer_held(&hub).unwrap());
+    let done_grant = done.offer(&hub).unwrap();
+    let signed = done.sign(Authorization::Granted(Box::new(done_grant.clone())));
+    let unlock = hub.release(&signed, &done.witness()).unwrap();
+
+    let before = commits(&files.db);
+    assert_eq!(plain.offer(&hub).unwrap(), plain_grant);
+    assert_eq!(held.offer_held(&hub).unwrap(), held_grant);
+    assert_eq!(held.offer(&hub).unwrap(), held_grant);
+    assert_eq!(done.offer(&hub).unwrap(), done_grant);
+    assert_eq!(hub.release(&signed, &done.witness()).unwrap(), unlock);
+    assert_eq!(commits(&files.db), before);
+}
+
+#[test]
+fn a_grant_due_to_be_deleted_is_not_answered_to_the_first_offer_after_a_restart() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let keys = issuer(&files);
+    let keyset = keys.keyset().clone();
+    let (alice, bob) = (owner(1), owner(2));
+    let coin = mint(&keys, &alice, sats(8));
+    let left = Spend::new(&keyset, &[coin], &[(bob.address(), sats(8))], Msat::ZERO);
+    let grant = left.offer(&hub).unwrap();
+    sql(&files.db)
+        .execute(
+            "UPDATE proposals SET created_at = created_at - ?1",
+            [UNRELEASED_FOR + 1],
+        )
+        .unwrap();
+    drop(hub);
+    let hub = open(&files, Policy::default());
+    let again = left.offer(&hub).unwrap();
+    assert_ne!(again, grant);
+    let signed = left.sign(Authorization::Granted(Box::new(again)));
+    hub.release(&signed, &left.witness()).unwrap();
+}
+
+#[test]
 fn offers_survive_a_restart_and_release_after_it() {
     let files = files();
     let hub = open(&files, Policy::default());
