@@ -28,8 +28,8 @@ use licash_lightning::fake::{Fake, Outcome};
 use licash_swaps::{Provider, ReceiveTerms};
 use licash_wallet::{Response, Transport, Wallet};
 use nostr::nips::nip47::{
-    self, ErrorCode, LookupInvoiceRequest, MakeInvoiceRequest, Nip47Ciphers, NostrWalletConnectUri,
-    PayInvoiceRequest, ResponseResult, TransactionState,
+    self, ErrorCode, ListTransactionsRequest, LookupInvoiceRequest, MakeInvoiceRequest,
+    Nip47Ciphers, NostrWalletConnectUri, PayInvoiceRequest, ResponseResult, TransactionState,
 };
 use tower::ServiceExt;
 
@@ -822,7 +822,7 @@ async fn nwc_pays_within_its_connections_budget_in_either_cipher() {
     let Some(ResponseResult::GetBalance(b)) = balance_.result else {
         panic!("{balance_:?}");
     };
-    assert_eq!(b.balance, 27_000);
+    assert_eq!(b.balance, 8_000);
 
     // Revoked: refused.
     net.bridge
@@ -1033,6 +1033,197 @@ async fn a_receiving_connection_makes_invoices_and_pays_none() {
     assert_eq!(refused.error.unwrap().code, ErrorCode::Restricted);
     assert!(net.node.sent().is_empty());
     assert_eq!(balance(&net, &owner), 20_000);
+}
+
+/// A connection reads what it made and no more: not what the owner or
+/// another connection paid or invoiced, nor their proofs.
+#[tokio::test]
+async fn a_connection_lists_and_looks_up_only_its_own_payments_and_invoices() {
+    let net = Net::new(false).await;
+    let owner = net.owner(80_000).await;
+    let both = [Permission::Pay, Permission::Receive];
+    let mut uris = Vec::new();
+    for _ in 0..2 {
+        let connected = net.bridge.connect(&owner, &connect(&both, None)).unwrap();
+        uris.push(NostrWalletConnectUri::parse(&connected.uri).unwrap());
+    }
+    let (a, b) = (&uris[0], &uris[1]);
+    let pay = |invoice: String| {
+        nip47::Request::pay_invoice(PayInvoiceRequest {
+            id: None,
+            invoice,
+            amount: None,
+        })
+    };
+    let owners_topup = net.bridge.account(&owner).unwrap().activity[0].hash.clone();
+
+    let owners = [7; 32];
+    let request = net
+        .node
+        .invoice(10_000, lock_hash(&owners), 18, Outcome::Pay(owners));
+    let withdraw = bridge::Withdraw {
+        invoice: request,
+        max_fee: None,
+    };
+    let withdrawn = net.bridge.withdraw(&owner, &withdraw).await.unwrap();
+    assert_eq!(withdrawn.state, State::Settled);
+    let owners_payment = hex::encode(lock_hash(&owners));
+
+    let preimage = [5; 32];
+    let request = net
+        .node
+        .invoice(10_000, lock_hash(&preimage), 18, Outcome::Pay(preimage));
+    let paid = ask(&net, a, pay(request), Nip47Ciphers::NIP44V2).await;
+    assert!(matches!(paid.result, Some(ResponseResult::PayInvoice(_))));
+    let a_payment = hex::encode(lock_hash(&preimage));
+    let make = |amount| {
+        nip47::Request::make_invoice(MakeInvoiceRequest {
+            amount,
+            description: None,
+            description_hash: None,
+            expiry: None,
+        })
+    };
+    let hash_of = |answer: nip47::Response| match answer.result {
+        Some(ResponseResult::MakeInvoice(made)) => made.payment_hash.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let a_invoice = hash_of(ask(&net, a, make(3_000), Nip47Ciphers::NIP44V2).await);
+    let b_invoice = hash_of(ask(&net, b, make(4_000), Nip47Ciphers::NIP44V2).await);
+
+    let listed = |answer: nip47::Response| match answer.result {
+        Some(ResponseResult::ListTransactions(listed)) => listed,
+        other => panic!("{other:?}"),
+    };
+    let list = || {
+        nip47::Request::list_transactions(ListTransactionsRequest {
+            unpaid: Some(true),
+            ..Default::default()
+        })
+    };
+    let mut seen: Vec<_> = listed(ask(&net, a, list(), Nip47Ciphers::NIP44V2).await)
+        .into_iter()
+        .map(|t| t.payment_hash)
+        .collect();
+    seen.sort();
+    let mut expected = vec![a_payment.clone(), a_invoice.clone()];
+    expected.sort();
+    assert_eq!(seen, expected);
+    let proofs: Vec<_> = listed(ask(&net, a, list(), Nip47Ciphers::NIP04).await)
+        .into_iter()
+        .filter_map(|t| t.preimage)
+        .collect();
+    assert_eq!(proofs, [hex::encode(preimage)]);
+    let seen: Vec<_> = listed(ask(&net, b, list(), Nip47Ciphers::NIP44V2).await)
+        .into_iter()
+        .map(|t| t.payment_hash)
+        .collect();
+    assert_eq!(seen, [b_invoice.clone()]);
+
+    let lookup = |hash: &str| {
+        nip47::Request::lookup_invoice(LookupInvoiceRequest {
+            payment_hash: Some(hash.to_owned()),
+            invoice: None,
+        })
+    };
+    for own in [&a_payment, &a_invoice] {
+        let found = ask(&net, a, lookup(own), Nip47Ciphers::NIP44V2).await;
+        assert!(matches!(
+            found.result,
+            Some(ResponseResult::LookupInvoice(_))
+        ));
+    }
+    for (asker, hash) in [
+        (b, &a_payment),
+        (b, &a_invoice),
+        (a, &b_invoice),
+        (a, &owners_payment),
+        (a, &owners_topup),
+        (b, &owners_payment),
+    ] {
+        let refused = ask(&net, asker, lookup(hash), Nip47Ciphers::NIP44V2).await;
+        assert!(refused.result.is_none(), "{refused:?}");
+        assert_eq!(refused.error.unwrap().code, ErrorCode::NotFound);
+    }
+}
+
+/// What a connection asks the balance of is what it may still spend: the
+/// lower of its account's and its budget's left. One that only receives
+/// is not told, nor offered it.
+#[tokio::test]
+async fn a_connections_balance_is_what_it_may_still_spend() {
+    let net = Net::new(false).await;
+    let owner = net.owner(50_000).await;
+    let ask_balance = |uri: NostrWalletConnectUri| {
+        let net = &net;
+        async move {
+            let answer = ask(
+                net,
+                &uri,
+                nip47::Request::get_balance(),
+                Nip47Ciphers::NIP44V2,
+            )
+            .await;
+            match answer.result {
+                Some(ResponseResult::GetBalance(b)) => Ok(b.balance),
+                _ => Err(answer.error.unwrap().code),
+            }
+        }
+    };
+    let uri_of = |permissions: &[Permission], budget| {
+        let connected = net
+            .bridge
+            .connect(&owner, &connect(permissions, budget))
+            .unwrap();
+        NostrWalletConnectUri::parse(&connected.uri).unwrap()
+    };
+    let budget = |amount| Budget {
+        amount,
+        period: Period::Daily,
+    };
+    assert_eq!(
+        ask_balance(uri_of(&[Permission::Pay], Some(budget(30_000)))).await,
+        Ok(30_000)
+    );
+    assert_eq!(
+        ask_balance(uri_of(&[Permission::Pay], Some(budget(90_000)))).await,
+        Ok(49_000)
+    );
+    assert_eq!(
+        ask_balance(uri_of(&[Permission::Pay], None)).await,
+        Ok(49_000)
+    );
+
+    let receiving = uri_of(&[Permission::Receive], None);
+    assert_eq!(
+        ask_balance(receiving.clone()).await,
+        Err(ErrorCode::Restricted)
+    );
+    let info = ask(
+        &net,
+        &receiving,
+        nip47::Request::get_info(),
+        Nip47Ciphers::NIP44V2,
+    )
+    .await;
+    let Some(ResponseResult::GetInfo(info)) = info.result else {
+        panic!("{info:?}");
+    };
+    assert!(!info.methods.contains(&nip47::Method::GetBalance));
+    assert!(info.methods.contains(&nip47::Method::LookupInvoice));
+    assert!(info.methods.contains(&nip47::Method::ListTransactions));
+    let paying = uri_of(&[Permission::Pay], None);
+    let info = ask(
+        &net,
+        &paying,
+        nip47::Request::get_info(),
+        Nip47Ciphers::NIP44V2,
+    )
+    .await;
+    let Some(ResponseResult::GetInfo(info)) = info.result else {
+        panic!("{info:?}");
+    };
+    assert!(info.methods.contains(&nip47::Method::GetBalance));
 }
 
 /// An invoice asked over NWC says at most [`nwc::MAX_DESCRIPTION`] bytes:

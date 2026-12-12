@@ -557,6 +557,19 @@ pub(crate) fn payments_of(c: &Connection, account: i64, limit: u32) -> Result<Ve
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The payments the connection of `key` made, newest first.
+pub(crate) fn payments_by(
+    c: &Connection,
+    key: &[u8; 32],
+    limit: u32,
+) -> Result<Vec<Payment>, Error> {
+    let mut stmt = c.prepare(&format!(
+        "{PAYMENT} WHERE connection = ?1 ORDER BY created_at DESC, hash LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![key, limit], payment_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Record `payment`, under way, or start it again after it failed, what
 /// the failed attempt cost kept apart ([`spent`]).
 pub(crate) fn put_payment(tx: &Transaction<'_>, payment: &Payment) -> Result<(), Error> {
@@ -698,6 +711,19 @@ pub(crate) fn receipts_of(c: &Connection, account: i64, limit: u32) -> Result<Ve
         "{RECEIPT} WHERE account = ?1 ORDER BY created_at DESC, hash LIMIT ?2"
     ))?;
     let rows = stmt.query_map(params![account, limit], receipt_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The invoices the connection of `key` made, newest first.
+pub(crate) fn receipts_by(
+    c: &Connection,
+    key: &[u8; 32],
+    limit: u32,
+) -> Result<Vec<Receipt>, Error> {
+    let mut stmt = c.prepare(&format!(
+        "{RECEIPT} WHERE connection = ?1 ORDER BY created_at DESC, hash LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![key, limit], receipt_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

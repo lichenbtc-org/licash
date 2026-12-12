@@ -892,22 +892,49 @@ impl<T: Transport> Bridge<T> {
         Ok(self.store.read(|c| store::account(c, id))?.balance)
     }
 
-    /// The payments and invoices of account `id`, newest first, at most
-    /// 1000.
-    pub(crate) fn activity_of(&self, id: i64) -> Result<Vec<Activity>, Error> {
-        self.store.read(|c| activity(c, id, 1000))
+    /// What `link` may still spend, in msat: its account's balance, or
+    /// less if its budget's left is. A connection that does not pay has
+    /// none to ask for.
+    pub(crate) fn spendable_by(&self, link: &Link) -> Result<u64, Error> {
+        if !link.pay {
+            return Err(Error::Restricted("this connection only receives".into()));
+        }
+        self.store.read(|c| {
+            let balance = store::account(c, link.account)?.balance;
+            Ok(match link.budget {
+                Some(budget) => {
+                    let spent = store::spent(c, &link.key, link.period_start(now()))?;
+                    balance.min(budget.amount.saturating_sub(spent))
+                }
+                None => balance,
+            })
+        })
     }
 
-    /// A payment or invoice of account `id`, by its hash.
-    pub(crate) fn lookup(&self, id: i64, hash: &[u8; 32]) -> Result<Activity, Error> {
+    /// The payments and invoices `link` made, newest first, at most 1000.
+    pub(crate) fn activity_by(&self, link: &Link) -> Result<Vec<Activity>, Error> {
         self.store.read(|c| {
-            if let Some(p) = store::payment(c, hash)?.filter(|p| p.account == id) {
+            let mut activity: Vec<Activity> = store::payments_by(c, &link.key, 1000)?
+                .iter()
+                .map(outgoing)
+                .chain(store::receipts_by(c, &link.key, 1000)?.iter().map(incoming))
+                .collect();
+            activity.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+            activity.truncate(1000);
+            Ok(activity)
+        })
+    }
+
+    /// A payment or invoice `link` made, by its hash.
+    pub(crate) fn lookup(&self, link: &Link, hash: &[u8; 32]) -> Result<Activity, Error> {
+        self.store.read(|c| {
+            if let Some(p) = store::payment(c, hash)?.filter(|p| p.connection == Some(link.key)) {
                 return Ok(outgoing(&p));
             }
-            if let Some(r) = store::receipt(c, hash)?.filter(|r| r.account == id) {
+            if let Some(r) = store::receipt(c, hash)?.filter(|r| r.connection == Some(link.key)) {
                 return Ok(incoming(&r));
             }
-            Err(Error::NotFound("no such invoice of this account".into()))
+            Err(Error::NotFound("no such invoice of this connection".into()))
         })
     }
 }

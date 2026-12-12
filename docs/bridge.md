@@ -213,6 +213,12 @@ another, a large one included. One that only receives has none. Existing
 connections keep what they have. The bridge answers `pay_invoice`, `make_invoice`, `lookup_invoice`,
 `list_transactions`, `get_balance` and `get_info`, encrypted with NIP-44
 or NIP-04 as the request was, and publishes its info event hourly. A
+connection reads only its own activity: `lookup_invoice` and
+`list_transactions` return the payments and invoices that connection
+made, their proofs included, and never the owner's or another
+connection's. `get_balance` is what the connection may still spend, the
+lower of the account's balance and its budget's left; one that only
+receives is refused it and is not offered it. A
 payment reserves its amount and the most fee first; what it did not spend
 returns once settled. A failed payment may still cost a fee (its lock's
 refund): paid again, its connection's budget counts each attempt's cost.

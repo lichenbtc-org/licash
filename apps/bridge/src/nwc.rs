@@ -268,10 +268,13 @@ async fn serve<T: Transport>(
 ) -> Result<ResponseResult, Error> {
     match params {
         RequestParams::GetInfo => {
-            let mut methods = vec![Method::GetBalance, Method::GetInfo];
-            methods.push(Method::LookupInvoice);
-            methods.push(Method::ListTransactions);
+            let mut methods = vec![
+                Method::GetInfo,
+                Method::LookupInvoice,
+                Method::ListTransactions,
+            ];
             if link.pay {
+                methods.push(Method::GetBalance);
                 methods.push(Method::PayInvoice);
             }
             if link.receive {
@@ -289,7 +292,7 @@ async fn serve<T: Transport>(
             }))
         }
         RequestParams::GetBalance => Ok(ResponseResult::GetBalance(GetBalanceResponse {
-            balance: bridge.balance_of(link.account)?,
+            balance: bridge.spendable_by(link)?,
         })),
         RequestParams::PayInvoice(PayInvoiceRequest {
             invoice, amount, ..
@@ -374,7 +377,7 @@ async fn serve<T: Transport>(
                 (None, Some(invoice)) => *crate::decode(&invoice)?.payment_hash().as_ref(),
                 (None, None) => return Err(Error::Invalid("a payment hash or an invoice".into())),
             };
-            let activity = bridge.lookup(link.account, &hash)?;
+            let activity = bridge.lookup(link, &hash)?;
             Ok(ResponseResult::LookupInvoice(lookup(activity)))
         }
         RequestParams::ListTransactions(ListTransactionsRequest {
@@ -385,7 +388,7 @@ async fn serve<T: Transport>(
             unpaid,
             transaction_type,
         }) => {
-            let all = bridge.activity_of(link.account)?;
+            let all = bridge.activity_by(link)?;
             let listed = all
                 .into_iter()
                 .filter(|a| from.is_none_or(|from| a.created_at as u64 >= from.as_secs()))
