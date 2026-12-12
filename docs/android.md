@@ -119,10 +119,8 @@ does not withdraw anything or check a bearer note with its hub. Review
 each item separately. Wait for recoveries to finish before spending
 their fee coins. Cold storage is not part of this wallet.
 
-Receive identifies compatible senders and estimates remaining protection
-at the receiving hub. A contract still opening or at a different hub does
-not cover an incoming payment. When the destination or current coverage
-is unknown, don't rely on the payment being protected.
+Receive identifies compatible senders. Contract coverage is shown on
+Money and on each hub's page, not on Receive.
 
 Contracts of graph 18 and later, the only ones hubs quote and the app opens,
 hold no reserve of hers; what is said of a reserve here and below is of

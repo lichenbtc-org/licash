@@ -6,8 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Activity
-import org.licash.core.Contract
-import org.licash.core.ContractState
 import org.licash.core.DonationAddress
 import org.licash.core.Kind
 import org.licash.core.LightningInvoice
@@ -233,25 +231,19 @@ class ReceiveTest {
         assertEquals(50_000L, satAsked(50_000_000L))
     }
 
-    private fun contract(state: ContractState) = Contract(
-        id = "c", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, price = 1_000uL,
-        funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
-        funding = null, createdAt = 1L, coversMsat = 0uL, step = null, transfer = null,
-    )
-
     @Test
-    fun what_a_hub_is_paid_with_no_vault_is_said_unprotected_each_time() {
-        fun protected(way: Way, contracts: List<Contract>) =
-            receiveCover(way, "https://hub.example", null, Look.FRESH, null, emptyList(), contracts, null, Arriving(0, 0uL))?.promises
-        for (way in listOf(Way.CODE, Way.LIGHTNING, Way.DONATIONS)) {
-            assertEquals(false, protected(way, emptyList()))
-            for (state in listOf(ContractState.Closed, ContractState.Opening, ContractState.Confirming)) {
-                assertEquals(false, protected(way, listOf(contract(state))))
-            }
-            assertEquals(true, protected(way, listOf(contract(ContractState.Protecting))))
+    fun every_way_says_who_can_pay_it_and_none_claims_anonymity() {
+        for (way in Way.values()) {
+            val words = senderWords(way)
+            assertFalse("$way", words.contains("anonymous", ignoreCase = true))
+            assertFalse("$way", way.says.contains("private", ignoreCase = true))
         }
-        // On Bitcoin it is hers; a bridge account says whose word it is held on.
-        for (way in listOf(Way.BITCOIN, Way.SILENT, Way.ADDRESS)) assertNull(protected(way, emptyList()))
+        assertTrue(senderWords(Way.CODE).startsWith("Licash wallets only"))
+        assertTrue(senderWords(Way.CODE).contains("Lightning or Onchain tab"))
+        assertTrue(senderWords(Way.LIGHTNING).startsWith("Any Lightning wallet"))
+        assertTrue(senderWords(Way.BITCOIN).contains("onchain"))
+        assertFalse(SEPARATE_WORDS.contains("anonymous", ignoreCase = true))
+        assertFalse(SEPARATE_WORDS.contains("no one can tell"))
     }
 
     @Test
