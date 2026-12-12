@@ -203,8 +203,10 @@ impl Announcements {
     where
         Fut: Future<Output = Result<Q, Error>>,
     {
+        let mut tried = HashSet::new();
         if let Some(found) = self.kept(relays, network) {
             let found = self.chosen(found, used);
+            tried.extend(found.iter().flat_map(|f| f.announcement.urls.clone()));
             let answered = self
                 .asked(found, &ask, nostr, Some(QUOTE_GRACE_LEAST))
                 .await?;
@@ -214,7 +216,8 @@ impl Announcements {
             tracing::info!("no swap provider kept answered: looking for them again");
         }
         let found = crate::discover(relays, route, Role::Swaps, network).await?;
-        let found = self.chosen(crate::reachable(found, route), used);
+        let found = untried(crate::reachable(found, route), &tried);
+        let found = self.chosen(found, used);
         Ok(self
             .asked(found, &ask, nostr, Some(QUOTE_GRACE_LEAST))
             .await?)
@@ -1727,6 +1730,14 @@ fn hub_scope(url: &str) -> &str {
     url.trim().trim_end_matches('/')
 }
 
+/// The services of `found` that announce a URL not in `tried`: one that
+/// did not answer in time is not waited on again within the same look.
+fn untried(found: Vec<Found>, tried: &HashSet<String>) -> Vec<Found> {
+    (found.into_iter())
+        .filter(|f| f.announcement.urls.iter().any(|u| !tried.contains(u)))
+        .collect()
+}
+
 /// Each service of `found` at the first URL it announced whose answer to
 /// `ask` names the key that announced it (as `nostr` reads it), with that
 /// answer: only then may its URL be used. The others are skipped, as are
@@ -2295,6 +2306,21 @@ mod tests {
         assert!(keep(Vec::new(), Instant::now())
             .kept(&relays, "regtest")
             .is_none());
+    }
+
+    #[test]
+    fn a_provider_that_did_not_answer_is_not_asked_again_in_the_same_look() {
+        let mut silent = provider(now());
+        silent.announcement.urls = vec!["http://silent.onion".into()];
+        let mut moved = provider(now());
+        moved.announcement.urls = vec!["http://silent.onion".into(), "https://new.example".into()];
+        let mut fresh = provider(now());
+        fresh.announcement.urls = vec!["https://other.example".into()];
+        let tried: HashSet<String> = ["http://silent.onion".to_owned()].into();
+        let found = untried(vec![silent, moved, fresh], &tried);
+        let urls: Vec<_> = found.iter().map(|f| f.announcement.urls.len()).collect();
+        assert_eq!(urls, vec![2, 1]);
+        assert!(untried(Vec::new(), &tried).is_empty());
     }
 
     #[tokio::test]

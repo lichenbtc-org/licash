@@ -14,6 +14,10 @@ use crate::{
     Activity, ChainSource, LicashError, PayoutQuote, PayoutRange,
 };
 
+/// How long [`Wallet::payout_range`] waits on the providers: it only says what
+/// would be paid out, after a quote found none, which waited on them already.
+const RANGE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Payouts on Bitcoin.
 #[uniffi::export]
 impl Wallet {
@@ -49,7 +53,9 @@ impl Wallet {
         let _timed = crate::log::timed("payout_range");
         let hub = payouts::hub_of(&self.wallet, hub)?;
         let relays = hub_relays(&self.wallet)?;
-        let infos = self.operation(self.announced.infos(&self.wallet, &relays))?;
+        let asking = self.announced.infos(&self.wallet, &relays);
+        let infos = self.operation(tokio::time::timeout(RANGE_WAIT, asking));
+        let infos = infos.unwrap_or_else(|_| Ok(Vec::new()))?;
         payouts::range(&self.wallet, &infos, &hub, &address)
     }
 
