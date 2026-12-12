@@ -804,7 +804,7 @@ pub const PEERS_RETRY: Duration = Duration::from_secs(30);
 /// [`PEERS_EVERY`] ([`PEERS_RETRY`] after one did not answer), for good,
 /// first learning those announced on `announced`'s
 /// relays, reached through its route, for its wallet's network, if given
-/// ([`Provider::learn_peer`]).
+/// ([`Provider::learn_peers`]).
 pub async fn follow_peers<T: Transport + 'static>(
     provider: Arc<Provider<T>>,
     announced: Option<(Vec<String>, Route)>,
@@ -827,11 +827,15 @@ pub async fn follow_peers<T: Transport + 'static>(
         if let Some(watch) = &watch {
             match watch.found().await {
                 Ok(found) => {
-                    for found in found {
-                        for url in &found.announcement.urls {
-                            provider.learn_peer(url, &found.key);
-                        }
-                    }
+                    let announced: Vec<(String, String)> = (found.iter())
+                        .flat_map(|f| {
+                            f.announcement
+                                .urls
+                                .iter()
+                                .map(|url| (url.clone(), f.key.clone()))
+                        })
+                        .collect();
+                    provider.learn_peers(&announced);
                 }
                 Err(e) => tracing::debug!("looking for peers on Nostr: {e:#}"),
             }

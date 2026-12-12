@@ -31,6 +31,8 @@ const B: &str = "http://b.test";
 const T: &str = "http://t.test";
 /// The provider whose node made the invoice, at B.
 const R: &str = "http://r.test";
+/// The Nostr key R answers as.
+const R_KEY: &str = "7272727272727272727272727272727272727272727272727272727272727272";
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
 };
@@ -125,6 +127,9 @@ impl Transport for Routes {
                 let answer = match (path.as_str(), body) {
                     (swaps::SWAPS_INFO, None) => {
                         let mut info = provider.info().unwrap();
+                        if url.starts_with(R) {
+                            info.nostr = Some(R_KEY.to_owned());
+                        }
                         info.lightning = provider.lightning_now().await;
                         Ok(serde_json::to_vec(&info).unwrap())
                     }
@@ -649,4 +654,61 @@ async fn a_quote_with_all_places_for_peers_held_is_made_as_with_no_peer() {
         let problem = w.await.unwrap().unwrap_err();
         assert!(problem.message.contains("did not answer"), "{problem:?}");
     }
+}
+
+fn announced(urls: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
+    urls.into_iter().map(|url| (url, "11".repeat(32))).collect()
+}
+
+fn squatters(n: usize) -> Vec<(String, String)> {
+    announced((0..n).map(|i| format!("http://squat{i}.test")))
+}
+
+fn r_announced() -> (String, String) {
+    (R.to_owned(), R_KEY.to_owned())
+}
+
+#[tokio::test]
+async fn peers_announced_and_expired_do_not_keep_a_new_one_from_being_learned() {
+    let eco = Eco::new(None).await;
+    eco.t().learn_peers(&squatters(64));
+    assert_eq!(eco.t().refresh_peers().await.len(), 64);
+    eco.t().learn_peers(&[r_announced()]);
+    assert!(eco.t().refresh_peers().await.is_empty());
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+}
+
+#[tokio::test]
+async fn of_more_peers_announced_than_kept_those_that_answered_are_kept() {
+    let eco = Eco::new(None).await;
+    eco.t().learn_peers(&[r_announced()]);
+    assert!(eco.t().refresh_peers().await.is_empty());
+    let mut round = squatters(100);
+    round.push(r_announced());
+    eco.t().learn_peers(&round);
+    let failed = eco.t().refresh_peers().await;
+    assert_eq!(failed.len(), 63);
+    assert!(failed.iter().all(|(url, _)| url != R));
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+}
+
+#[tokio::test]
+async fn a_peer_no_longer_announced_is_not_paid_through() {
+    let eco = Eco::new(Some("http://named.test")).await;
+    eco.t().learn_peers(&[r_announced()]);
+    eco.t().refresh_peers().await;
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+    eco.t().learn_peers(&[]);
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+    eco.t().refresh_peers().await;
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+}
+
+#[tokio::test]
+async fn a_peer_named_stays_through_a_round_that_announces_nothing() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    eco.t().learn_peers(&[r_announced()]);
+    eco.t().learn_peers(&[]);
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
 }

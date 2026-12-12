@@ -27,7 +27,7 @@
 //! nothing over Lightning.
 //!
 //! Peers are named by the operator ([`Provider::chain_via`]) or learned
-//! from their announcements ([`Provider::learn_peer`]), unless the operator
+//! from their announcements ([`Provider::learn_peers`]), unless the operator
 //! keeps to those named ([`Provider::chain_named_only`]): either way, a
 //! peer is only ever paid by a lock it claims with the preimage.
 
@@ -62,7 +62,7 @@ pub const CHAIN_QUOTES: usize = 4;
 /// The longest a peer is given to answer a quote: past it, the peer declines.
 pub const QUOTE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The most peers learned from announcements kept at once.
+/// The most peers learned from the announcements of one round kept.
 const MOST_LEARNED: usize = 64;
 
 /// The most nodes of each peer paid through: a provider's own node, and
@@ -191,18 +191,33 @@ impl<T: Transport> Provider<T> {
         self
     }
 
-    /// A provider announced at `url` by the Nostr key `key`, x-only in
-    /// hex: paid through as a peer once it answers as that key, unless the
-    /// operator keeps to those named.
-    pub fn learn_peer(&self, url: &str, key: &str) {
-        let url = url.trim_end_matches('/');
-        if self.peers.only_named || self.peers.named.iter().any(|n| n == url) {
+    /// The providers announced now, each by `(url, key)`, the Nostr key
+    /// x-only in hex, newest first: paid through as peers once they answer
+    /// as those keys, unless the operator keeps to those named. They
+    /// replace those learned before: a peer no longer announced is not paid
+    /// through. No more than 64 are kept, those that answered
+    /// as their keys first.
+    pub fn learn_peers(&self, announced: &[(String, String)]) {
+        if self.peers.only_named {
             return;
         }
+        let mut known = (self.peers.known.lock()).unwrap_or_else(PoisonError::into_inner);
         let mut learned = (self.peers.learned.lock()).unwrap_or_else(PoisonError::into_inner);
-        if learned.len() < MOST_LEARNED || learned.contains_key(url) {
-            learned.insert(url.to_owned(), key.to_owned());
+        let mut fresh: Vec<(String, &str)> = Vec::new();
+        for (url, key) in announced {
+            let url = url.trim_end_matches('/');
+            if !self.peers.named.iter().any(|n| n == url) && !fresh.iter().any(|(u, _)| u == url) {
+                fresh.push((url.to_owned(), key));
+            }
         }
+        let (answered, rest): (Vec<_>, Vec<_>) = fresh
+            .into_iter()
+            .partition(|(url, _)| known.contains_key(url));
+        *learned = (answered.into_iter().chain(rest))
+            .take(MOST_LEARNED)
+            .map(|(url, key)| (url, key.to_owned()))
+            .collect();
+        known.retain(|url, _| learned.contains_key(url) || self.peers.named.contains(url));
     }
 
     /// Ask each peer what it says of itself now, and keep it: a peer not
