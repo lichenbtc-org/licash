@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { titleOf, refreshCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
+import { useDonees } from "./dust";
 import { failureOf } from "./core";
 import { ShowBearer } from "./bearer";
 import { costOnly, keyOf, paidOut, signOf } from "./everyday";
@@ -60,6 +61,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
   if (a.state === "failed") {
     if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : "Nothing was taken."}`;
     if (d?.type === "swap") return `${a.detail}. ${d.lock === null ? "Nothing was taken." : "Your money comes back by itself."}`;
+    if (a.kind === "dust_donation") return "Not donated";
     if (d?.type === "contract" && d.funding === null) return `${a.detail}. Nothing was taken.`;
     if (d?.type === "moved") return failedMove(d, secs);
     return a.detail;
@@ -87,7 +89,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
     case "contract":
       return done ? "Set up" : d.funding === null ? "Being set up" : CONFIRMING;
     default:
-      return a.state === "pending" ? "Under way" : paidOut(a.kind) ? "Paid" : "Received";
+      return a.state === "pending" ? "Under way" : a.kind === "dust_donation" ? "Donated" : paidOut(a.kind) ? "Paid" : "Received";
   }
 }
 
@@ -170,7 +172,7 @@ export function DetailsPage() {
   const history = useAnswer<Activity[]>("history");
   const coming = state?.incoming.find((a) => a.id === id) ?? null;
   const activity = coming ?? history?.find((a) => a.kind === kind && a.id === id) ?? null;
-  const names = useContactNames(activity ? [activity] : null);
+  const names = { ...useContactNames(activity ? [activity] : null), ...useDonees(activity ? [activity] : null) };
   const [details, setDetails] = useState<Details | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const notes = useAnswer<NotesOf>("notes_of", { kind, id });
@@ -408,7 +410,14 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
         );
         break;
       default:
-        if (a.kind === "sent" || a.kind === "bearer" || a.kind === "sent_to_self") {
+        if (a.kind === "dust_donation") {
+          rows = (
+            <>
+              <Line label="To" value={props.contact ?? shortHost(a.detail)} testid="dust-to" />
+              <Line label="Fee" value={msat(0)} testid="fee" />
+            </>
+          );
+        } else if (a.kind === "sent" || a.kind === "bearer" || a.kind === "sent_to_self") {
           rows = (
             <>
               {costs()}

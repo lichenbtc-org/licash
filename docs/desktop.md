@@ -127,6 +127,10 @@ Whoever has the text or the code can take the money, so the wallet shows it only
 
 A note too long for one QR code is shown as an animated code, its frames in turn (`bearer_frames`, `bearer_frame_ms`); Send's scanner reads them until the text is whole ("Reading animated code, 40%") and any other code once, as before. Pasted text goes through Send as any payment; a wallet holding nothing, whose Home has no Send, opens it from Receive's Other tab, "Take a bearer note" (beside "Open a payment file"). A note taken shows what it gives, the hub (asked to be trusted first if it is not one the wallet uses) and is taken on a tap; a note of the wallet's own offers "Take back". A bearer note's line in Activity links to the list.
 
+## Emptying the wallet
+
+Sending everything and a bridge's "Withdraw all" (the most its account can pay out, its fee within the balance) leave nothing behind. What a hub or a bridge holds that is too small to pay out at all is listed on Balance under "Too small to send", each with its exact amount. "Donate" gives it to the hub, or to the bridge's operator, only on a confirmation that shows to whom, the exact amount, no fee and nothing left there, and says it can't be undone; each is asked separately and nothing is ever donated by itself. It is recorded in Activity as a "Dust donation" (a bridge's also in its own account activity), pending until a bridge that could not be reached takes it. A hub or bridge too old to take donations lists nothing, and its funds stay as they are.
+
 ## What the 24 words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,

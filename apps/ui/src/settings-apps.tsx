@@ -6,6 +6,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore } from "./app";
+import { DonateSheet } from "./dust";
+import { bridgeLineTitle, satsText } from "./dust-logic";
 import { host, msat, msatOf, parseSats, sat, shortHost } from "./format";
 import { URI_COPIED } from "./secret-copy";
 import { Button, Copy, Entry, Field, Group, Line, Problem, Qr, Say, Segmented, Sheet, Toggle } from "./parts";
@@ -282,7 +284,8 @@ export function BridgePage(props: { url: string; gone: () => void }) {
   const refresh = () => setAgain((n) => n + 1);
   const bridge = useAnswer<Bridge[]>("bridges", undefined, again)?.find((b) => b.url === props.url) ?? null;
   const account = useAnswer<BridgeAccount>("bridge_account", { url: props.url }, again);
-  const [sheet, setSheet] = useState<"connect" | "remove" | "export" | "zap" | { revoke: BridgeApp } | null>(null);
+  const [sheet, setSheet] = useState<"connect" | "remove" | "export" | "zap" | "donate" | { revoke: BridgeApp } | null>(null);
+  const dust = account?.dust_msat ?? 0;
   return (
     <>
       <Group>
@@ -308,13 +311,30 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <AmountAction
           action="Withdraw"
           testid="bridge-withdraw"
+          all={account?.withdrawable_msat ?? null}
           run={async (amount) => {
             const state = await core.call<string>("withdraw_bridge", { url: props.url, amount_msat: amount });
             return state === "done" ? "Withdrawn" : state === "pending" ? "Withdrawing" : "The bridge could not pay it";
           }}
           done={refresh}
         />
+        {dust > 0 ? (
+          <Entry title="Donate what is too small to withdraw" sub="To the bridge's operator" value={msat(dust)} onClick={() => setSheet("donate")} testid="bridge-dust" />
+        ) : null}
       </Group>
+      {account?.activity.length ? (
+        <Group title="Account activity">
+          {account.activity.map((l, i) => (
+            <Line
+              key={`${l.created_at}-${i}`}
+              label={bridgeLineTitle(l)}
+              value={`${l.incoming ? "+" : "\u2212"}${msat(l.amount_msat)}`}
+              quiet={l.state === "pending" ? "Pending" : l.state === "failed" ? "Failed" : undefined}
+              testid="bridge-line"
+            />
+          ))}
+        </Group>
+      ) : null}
       <Group title="Automatic top-ups">
         <RulesEditor url={props.url} rules={bridge?.rules ?? null} done={refresh} />
       </Group>
@@ -331,6 +351,13 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         {advanced ? <Entry title="Freeze and export its notes" danger onClick={() => setSheet("export")} testid="export-bridge" /> : null}
         <Entry title="Remove bridge" danger onClick={() => setSheet("remove")} testid="remove-bridge" />
       </Group>
+      {sheet === "donate" && dust > 0 ? (
+        <DonateSheet
+          dust={{ place: "bridge", url: props.url, name: bridge?.name ?? shortHost(props.url), amount_msat: dust }}
+          close={() => setSheet(null)}
+          done={refresh}
+        />
+      ) : null}
       {sheet === "connect" ? <ConnectApp url={props.url} close={() => { setSheet(null); refresh(); }} /> : null}
       {sheet === "zap" ? <ZapKeySheet url={props.url} zapKey={account?.zap_key ?? null} close={() => { setSheet(null); refresh(); }} /> : null}
       {sheet === "remove" ? (
@@ -395,7 +422,7 @@ function Confirm(props: { title: string; text: string; action: string; close: ()
   );
 }
 
-function AmountAction(props: { action: string; testid: string; run: (amountMsat: number) => Promise<string>; done: () => void }) {
+function AmountAction(props: { action: string; testid: string; run: (amountMsat: number) => Promise<string>; done: () => void; all?: number | null }) {
   const [text, setText] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const { failure, run } = useAction();
@@ -405,6 +432,9 @@ function AmountAction(props: { action: string; testid: string; run: (amountMsat:
       <Field label={`${props.action}: amount, sat`}>
         <input inputMode="decimal" value={text} onInput={(e) => (setText(e.currentTarget.value), setSaid(null))} data-testid={`${props.testid}-amount`} />
       </Field>
+      {props.all != null && props.all > 0 ? (
+        <Button label={`${props.action} all`} kind="text" onClick={() => (setText(satsText(props.all!)), setSaid(null))} testid={`${props.testid}-all`} />
+      ) : null}
       {said ? <p class="hint">{said}</p> : null}
       {failure ? <Problem title={`Couldn't ${props.action.toLowerCase()}`} failure={failure} /> : null}
       <Button

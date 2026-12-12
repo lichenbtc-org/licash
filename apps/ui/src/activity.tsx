@@ -7,8 +7,9 @@ import { useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
+import { useDonees } from "./dust";
 import { costOnly, day, keyOf, shownHistory, signOf } from "./everyday";
-import { middle, msat } from "./format";
+import { middle, msat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { BearerLine } from "./bearer";
 import { Segmented, TopBar, Value } from "./parts";
@@ -36,6 +37,7 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
     sent_to_self: "Paid to yourself",
+    dust_donation: "Dust donation",
   };
   return words[a.kind];
 }
@@ -65,6 +67,7 @@ function glyph(a: Item, coming: boolean): IconName {
     case "payout":
     case "sent_onchain":
     case "bearer":
+    case "dust_donation":
       return "up";
     default:
       return "down";
@@ -95,7 +98,8 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
   // The amount is the text's own color unless it is incoming, failed or still under way (History.kt).
   const amountTone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : "";
   const lines: { text: string; testid?: string; tone?: "error" | "pending" }[] = [];
-  if (props.contact) lines.push({ text: `${a.kind === "sent" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
+  if (props.contact) lines.push({ text: `${a.kind === "sent" || a.kind === "dust_donation" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
+  else if (a.kind === "dust_donation") lines.push({ text: `To ${shortHost(a.detail)}`, testid: "row-contact" });
   if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
   if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
   if (ended) lines.push({ text: failedState, tone: failed ? "error" : undefined });
@@ -149,7 +153,7 @@ export function Activity() {
   const state = useHostState();
   const history = useAnswer<Item[]>("history");
   const incoming = state?.incoming ?? [];
-  const names = useContactNames(history);
+  const names = { ...useContactNames(history), ...useDonees(history) };
   const now = Date.now() / 1000;
   const open = core.caps.details ? (a: Item) => () => router.push({ page: "details", sub: keyOf(a) }) : () => undefined;
   const [advanced] = useAdvanced();

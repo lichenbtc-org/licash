@@ -15,6 +15,7 @@ import { PullToLook } from "./pull";
 import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
+import { useDonees } from "./dust";
 import { keyOf, nextStep, protection, shownHistory } from "./everyday";
 import { msatDigits, sat } from "./format";
 import { Icon } from "./icons";
@@ -157,7 +158,7 @@ export function Home(props: { state: HostState }) {
   // Grayed with nothing to send, but still taking a tap: it says what is missing (Funding.kt `canSend`).
   const canSend = !balance || totalMsat(balance) > 0 || hasVault(contracts);
   const recent = [...props.state.incoming, ...shownHistory(history ?? [], advanced)];
-  const names = useContactNames(history);
+  const names = { ...useContactNames(history), ...useDonees(history) };
   const balanceArea = (
     <div class="balance-area">
       <Total balance={balance} opening={openingHub(contracts) !== null} />

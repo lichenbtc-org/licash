@@ -31,6 +31,8 @@ export function finishedWords(a: Activity): string | null {
         return `${amount} added to your balance`;
       case "invoice":
         return `Received ${amount} over Lightning`;
+      case "dust_donation":
+        return `Donated ${amount}`;
       case "contract":
         return "Contract ready";
       default:
@@ -45,6 +47,7 @@ export function finishedWords(a: Activity): string | null {
     swap: `Moving ${amount} between hubs`,
     moved: `Adding ${amount} to your balance`,
     invoice: `Receiving ${amount} over Lightning`,
+    dust_donation: `Donating ${amount}`,
     contract: "Opening a contract",
   };
   const words = failed[a.kind];

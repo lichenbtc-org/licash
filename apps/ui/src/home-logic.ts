@@ -119,6 +119,8 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<A
       return "Making a bearer note";
     case "sent_to_self":
       return "Paying yourself";
+    case "dust_donation":
+      return `Donating ${msat(a.amount_msat)}`;
   }
 }
 

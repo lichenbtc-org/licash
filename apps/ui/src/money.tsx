@@ -12,6 +12,8 @@ import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, percent, protection } from "./everyday";
 import { OPENING_ROW, onTheWay, onchainRows, openingHub, safeSplit, settingUpContract } from "./home-logic";
 import { digits, msat, msatDigits, msatGroup, sat, shortHost } from "./format";
+import { DUST_MEANS, dustName, dustRole } from "./dust-logic";
+import { DonateSheet } from "./dust";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar, Value } from "./parts";
 import { COINS_GROUP, coinRow } from "./coin-send-logic";
@@ -25,7 +27,7 @@ import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, heldOf, heldSub, hubCover, i
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
+import type { Balance, Contract, Dust, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
 
 const PROTECTED_MEANS =
   "Your Licash balance that you can recover onchain from a live contract, should its hub fail you. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
@@ -118,6 +120,8 @@ function Summary() {
   const visited = useAnswer<Holding[]>("visited", undefined, again);
   const notes = useAnswer<Notes[]>("notes");
   const allContracts = useAnswer<Contract[]>("contracts");
+  const dust = useAnswer<Dust[]>("dust", undefined, again);
+  const [donating, setDonating] = useState<Dust | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
@@ -194,6 +198,22 @@ function Summary() {
           ))}
         </Group>
       ) : null}
+      {dust && dust.length ? (
+        <Group title="Too small to send">
+          <p class="quiet" data-testid="dust-means">{DUST_MEANS}</p>
+          {dust.map((d) => (
+            <Entry
+              key={`${d.place}:${d.url}`}
+              title={dustName(d)}
+              sub={`Donate to the ${dustRole(d)}`}
+              value={msat(d.amount_msat)}
+              onClick={() => setDonating(d)}
+              testid="dust"
+            />
+          ))}
+        </Group>
+      ) : null}
+      {donating ? <DonateSheet dust={donating} close={() => setDonating(null)} done={() => setAgain((n) => n + 1)} /> : null}
       {adding ? (
         <Sheet title="Add this hub" close={() => setAdding(null)} busy={joining}>
           <Say text="Left over from paying someone at this hub. Add the hub to use it." />

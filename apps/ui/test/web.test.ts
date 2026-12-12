@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 
 // The web view serves a payment's details and Advanced mode: every call the
 // Details page makes there is one the web core answers.
@@ -105,6 +106,18 @@ describe("the web wallet's payment details", () => {
     // The recovery device's protected side is served; its vault side (recoveries) only with vaults.
     for (const call of ["pairing_code", "export_hub", "exported_hubs", "unfreeze_hub"]) expect(dispatch).toContain(`"${call}" `);
     expect(dispatch).not.toContain(`"recoveries" `);
+  });
+
+  test("the web core answers the dust calls, named and flagged as the desktop host's", async () => {
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const [call, flag] of [["dust", "false"], ["donate_dust", "true"]]) {
+      expect(host).toContain(`"${call}" ${flag} (`);
+      expect(dispatch).toContain(`"${call}" ${flag} (`);
+    }
+    // A donation is asked only by the sheet that confirms it.
+    const asking = readdirSync("src").filter((f) => /\.tsx?$/.test(f) && readFileSync(`src/${f}`, "utf8").includes('"donate_dust"'));
+    expect(asking).toEqual(["dust.tsx"]);
   });
 
   test("the web core answers the calls only the desktop host served, each as the host says whether it changes the wallet", async () => {

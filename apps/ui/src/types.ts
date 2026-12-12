@@ -20,7 +20,8 @@ export type Kind =
   | "closed"
   | "sent_onchain"
   | "bearer"
-  | "sent_to_self";
+  | "sent_to_self"
+  | "dust_donation";
 
 export type Stage = "done" | "pending" | "failed";
 
@@ -861,6 +862,14 @@ export interface BridgeApp {
   expires_at: number | null;
   revoked: boolean;
   created_at: number;
+}
+
+/** A balance too small to pay out at all, which can only be donated to the hub or the bridge's operator (the core's `dust`). */
+export interface Dust {
+  place: "hub" | "bridge";
+  url: string;
+  name: string;
+  amount_msat: number;
 }
 
 export interface BridgeLine {
