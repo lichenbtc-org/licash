@@ -676,7 +676,7 @@ impl<T: Transport> Wallet<T> {
                     let opened = match self.open_payment(&payment) {
                         // A keyset the hub added since the wallet last asked:
                         // asked again once, the other takes waiting for it.
-                        Err(Error::UnknownHub(_)) => {
+                        Err(Error::UnknownHub(_) | Error::ForeignKeyset(_)) => {
                             let mut done = refreshed.lock().await;
                             if !*done {
                                 *done = true;

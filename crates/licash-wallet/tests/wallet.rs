@@ -618,6 +618,28 @@ async fn an_owner_gives_up_an_unsigned_send_only() {
 }
 
 #[tokio::test]
+async fn a_payment_naming_a_hub_added_under_a_keyset_it_never_showed_is_foreign() {
+    const OTHER: &str = "http://other.test";
+    let net = network();
+    net.start(OTHER, FEE);
+    let bob = party(&net, 2).await;
+    let mut payment = net.pay(OTHER, &bob.address(), 8);
+    payment.hub = format!("{HUB}/");
+    assert!(matches!(bob.receive(&payment), Err(Error::ForeignKeyset(hub)) if hub == payment.hub));
+    assert!(matches!(
+        bob.receive_once(&payment),
+        Err(Error::ForeignKeyset(_))
+    ));
+    // Not trusting it, the hub the payer names is still to add.
+    payment.hub = "http://elsewhere.test".into();
+    assert!(matches!(bob.receive(&payment), Err(Error::UnknownHub(_))));
+    payment.hub = OTHER.into();
+    assert!(matches!(bob.receive(&payment), Err(Error::UnknownHub(_))));
+    bob.add_hub(OTHER).await.unwrap();
+    assert_eq!(bob.receive(&payment).unwrap().amount, Msat::sats(8));
+}
+
+#[tokio::test]
 async fn only_hubs_added_are_trusted() {
     const OTHER: &str = "http://other.test";
     let net = network();

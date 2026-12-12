@@ -649,7 +649,9 @@ pub(crate) fn refused(e: licash_wallet::Error) -> Problem {
             declined(format!("hub {hub} refused: {}", problem.message))
         }
         licash_wallet::Error::PaysNothing => declined("the lock pays the provider nothing"),
-        licash_wallet::Error::UnknownHub(hub) => declined(format!("no swaps at hub {hub}")),
+        licash_wallet::Error::UnknownHub(hub) | licash_wallet::Error::ForeignKeyset(hub) => {
+            declined(format!("no swaps at hub {hub}"))
+        }
         licash_wallet::Error::Invalid(why) => Problem::invalid(why),
         e => unavailable(e),
     }

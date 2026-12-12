@@ -225,6 +225,12 @@ pub enum Error {
     /// names: add it only if the owner trusts it.
     #[error("unknown hub {0}: add it first")]
     UnknownHub(String),
+    /// A payment naming a hub added, under a keyset it never showed this
+    /// wallet: one of the hub before it was made anew, say, or of another
+    /// hub its payer named wrong. Never taken: a hub's keysets are those it
+    /// first proved, for good ([`Wallet::disputes`]).
+    #[error("hub {0} never issued under this payment's keyset: it can't be taken")]
+    ForeignKeyset(String),
     #[error("no payment {0}")]
     UnknownPayment(String),
     #[error("{needed} needed, {available} available in one payment")]
@@ -2826,7 +2832,12 @@ impl<T: Transport> Wallet<T> {
             )
             .optional()?)
         })?;
-        let (keyset, url) = known.ok_or_else(|| Error::UnknownHub(payment.hub.clone()))?;
+        let Some((keyset, url)) = known else {
+            return Err(match self.trusts(&payment.hub)? {
+                true => Error::ForeignKeyset(payment.hub.clone()),
+                false => Error::UnknownHub(payment.hub.clone()),
+            });
+        };
         let keyset = Keyset::from_bytes(&keyset)?;
         let (signed, unlock) = payment
             .decode(|id| (id == keyset.id()).then_some(&keyset))
@@ -2837,6 +2848,22 @@ impl<T: Transport> Wallet<T> {
             url,
             signed,
             ours,
+        })
+    }
+
+    /// Whether `url` is one of a hub added: false for a hub only visited,
+    /// or for what is no hub URL.
+    fn trusts(&self, url: &str) -> Result<bool, Error> {
+        let Ok(url) = hub_url(url) else {
+            return Ok(false);
+        };
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM hub_urls u JOIN hubs h ON h.id = u.hub
+                 WHERE u.url = ?1 AND h.trusted = 1)",
+                [url],
+                |r| r.get(0),
+            )?)
         })
     }
 
