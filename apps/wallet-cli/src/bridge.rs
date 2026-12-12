@@ -193,18 +193,6 @@ impl From<Every> for Period {
     }
 }
 
-/// The Nostr public key `key`, an npub (NIP-19) or 64 hex digits, in hex.
-fn nostr_key_hex(key: &str) -> anyhow::Result<String> {
-    let key = key.trim();
-    if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Ok(key.to_ascii_lowercase());
-    }
-    match bitcoin::bech32::decode(key) {
-        Ok((hrp, bytes)) if hrp.as_str() == "npub" && bytes.len() == 32 => Ok(hex::encode(bytes)),
-        _ => bail!("a Nostr public key: an npub, or 64 hex digits"),
-    }
-}
-
 /// The bridge at `url`, or the only one added.
 fn which(wallet: &Wallet<Http>, url: Option<String>) -> anyhow::Result<String> {
     if let Some(url) = url {
@@ -346,10 +334,7 @@ pub async fn run(
         }
         BridgeCommand::ZapKey { key, bridge, clear } => {
             let url = which(wallet, bridge)?;
-            let key = match (clear, key) {
-                (false, Some(key)) => Some(nostr_key_hex(&key)?),
-                _ => None,
-            };
+            let key = if clear { None } else { key };
             let account = wallet.bridge_zap_key(&url, key.as_deref()).await?;
             show(
                 json,

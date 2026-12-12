@@ -99,7 +99,8 @@ use serde::{de::DeserializeOwned, Serialize};
 pub use bearer::{BearerNote, BearerRead, BearerReader};
 pub use bearers::{Bearer, BearerPreview, BearerQuote, BearerState, BearersResumed, Taken};
 pub use bridges::{
-    plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, MOST_CANDIDATES,
+    nostr_key_hex, npub, plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp,
+    MOST_CANDIDATES,
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use code::{

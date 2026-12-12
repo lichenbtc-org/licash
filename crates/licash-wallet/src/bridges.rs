@@ -617,13 +617,14 @@ impl<T: Transport> Wallet<T> {
             .await
     }
 
-    /// Set the Nostr key, `zap_key` in hex, that the account's Lightning
-    /// Address at `url` takes zaps for, or none: until set, it takes none.
+    /// Set the Nostr key, `zap_key` an npub or in hex ([`nostr_key_hex`]),
+    /// that the account's Lightning Address at `url` takes zaps for, or
+    /// none: until set, it takes none. Refused before the bridge is asked
+    /// if it is no key.
     pub async fn bridge_zap_key(&self, url: &str, zap_key: Option<&str>) -> Result<Account, Error> {
+        let zap_key = zap_key.map(nostr_key_hex).transpose()?;
         let added = self.bridge(url)?;
-        let set = ZapKey {
-            zap_key: zap_key.map(str::to_owned),
-        };
+        let set = ZapKey { zap_key };
         self.bridge_call(&added.url, &added.info, bridge::ZAP_KEY, &set)
             .await
     }
@@ -976,9 +977,60 @@ impl<T: Transport> Wallet<T> {
     }
 }
 
+/// The Nostr public key `key`, an npub (NIP-19) or 64 hex digits, in hex.
+pub fn nostr_key_hex(key: &str) -> Result<String, Error> {
+    let key = key.trim();
+    if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(key.to_ascii_lowercase());
+    }
+    match bitcoin::bech32::decode(key) {
+        Ok((hrp, bytes)) if hrp.as_str() == "npub" && bytes.len() == 32 => Ok(hex::encode(bytes)),
+        _ => Err(Error::Invalid(
+            "a Nostr public key: an npub, or 64 hex digits".into(),
+        )),
+    }
+}
+
+/// The Nostr public key `hex`, 64 hex digits, as an npub (NIP-19); none if
+/// it is not that.
+pub fn npub(hex: &str) -> Option<String> {
+    let bytes: [u8; 32] = hex::decode(hex).ok()?.try_into().ok()?;
+    let hrp = bitcoin::bech32::Hrp::parse("npub").ok()?;
+    bitcoin::bech32::encode::<bitcoin::bech32::Bech32>(hrp, &bytes).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::plain_http;
+    use super::{nostr_key_hex, npub, plain_http};
+
+    #[test]
+    fn a_nostr_key_is_an_npub_or_hex_and_shown_as_an_npub() {
+        let hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+        let npub_of = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        assert_eq!(npub(hex).as_deref(), Some(npub_of));
+        assert_eq!(nostr_key_hex(npub_of).unwrap(), hex);
+        assert_eq!(
+            nostr_key_hex(&format!(" {} ", hex.to_uppercase())).unwrap(),
+            hex
+        );
+        let nsec = bitcoin::bech32::encode::<bitcoin::bech32::Bech32>(
+            bitcoin::bech32::Hrp::parse("nsec").unwrap(),
+            &hex::decode(hex).unwrap(),
+        )
+        .unwrap();
+        for not in [
+            "",
+            "  ",
+            "npub1nothing",
+            &hex[2..],
+            &format!("{hex}00"),
+            &nsec,
+        ] {
+            assert!(nostr_key_hex(not).is_err(), "{not:?}");
+        }
+        assert_eq!(npub("not hex"), None);
+        assert_eq!(npub(&hex[2..]), None);
+    }
 
     #[test]
     fn plain_http_is_that_across_a_network() {
