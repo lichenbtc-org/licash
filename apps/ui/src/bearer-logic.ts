@@ -3,8 +3,8 @@
 // the scanner does with what `bearer_scan` made of a frame.
 
 import { failureOf } from "./core";
-import { ago, msat, share } from "./format";
-import type { Activity, BearerItem, BearerQuote, BearerScanned, BearerState, Failure, ScanRead } from "./types";
+import { ago, host, msat, share } from "./format";
+import type { Activity, BearerDropCode, BearerItem, BearerQuote, BearerScanned, BearerState, Failure, ScanRead, Scanned } from "./types";
 
 /** Said before a bearer note is made, and again where it is shown. Plain: it is money in the open. */
 export const BEARER_WARNING = "Whoever has this note can take the money. Until someone does, you can take it back. It never expires.";
@@ -129,5 +129,48 @@ export async function attemptTake(work: () => Promise<Activity>): Promise<Taken>
   } catch (e) {
     const failure = failureOf(e);
     return failure.kind === "bearer_claimed" ? { type: "claimed" } : { type: "failed", failure };
+  }
+}
+
+/** Said beside a small code: it is money in the open until taken, and the note itself needs no relay. */
+export const BEARER_DROP_WARNING = "Anyone with this code can take the money until it is taken. The note's own code, text and tap still work without relays.";
+
+/** Said to whoever reads a small code, before any relay is asked: fetching tells the relays this device's address. */
+export const dropFetchWords = (relays: string[]): string =>
+  `A bearer note was left on ${dropHosts(relays).join(", ") || "relays"}. Fetching it tells ${relays.length === 1 ? "that relay" : "those relays"} this device's address.`;
+
+/** The relays as hosts only, each once. */
+export const dropHosts = (relays: string[]): string[] => [...new Set(relays.map(host))];
+
+/** When the relays may forget a small code, as `Kept on relays until Dec 26`. */
+export function dropExpiry(expiresAt: number): string {
+  const at = new Date(expiresAt * 1000);
+  const sameYear = at.getFullYear() === new Date().getFullYear();
+  return `Kept on relays until ${at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })}`;
+}
+
+/** A small code made, or why not. */
+export type Dropped = { type: "dropped"; code: BearerDropCode } | { type: "failed"; failure: Failure };
+
+/** Leave note `id` on relays, encrypted (`bearer_drop`): every call leaves it again. */
+export async function attemptDrop(work: () => Promise<BearerDropCode>): Promise<Dropped> {
+  try {
+    return { type: "dropped", code: await work() };
+  } catch (e) {
+    return { type: "failed", failure: failureOf(e) };
+  }
+}
+
+/** A small code fetched, or why not. */
+export type Fetched = { type: "fetched"; scanned: BearerScanned } | { type: "failed"; failure: Failure };
+
+/** Fetch the note a small code names (`open_bearer_drop`): what comes back is a bearer note, or it is a failure. */
+export async function attemptFetch(work: () => Promise<Scanned>): Promise<Fetched> {
+  try {
+    const scanned = await work();
+    if (scanned.type === "bearer") return { type: "fetched", scanned };
+    return { type: "failed", failure: { kind: "invalid", message: "The relays gave no bearer note for this code." } };
+  } catch (e) {
+    return { type: "failed", failure: failureOf(e) };
   }
 }

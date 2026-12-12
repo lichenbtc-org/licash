@@ -206,7 +206,8 @@ export type Scanned =
   | { type: "payment" }
   | { type: "invoice"; amount_msat: number; description: string | null }
   | { type: "lnurl"; payee: string }
-  | BearerScanned;
+  | BearerScanned
+  | BearerDropScanned;
 
 /** What making a bearer note of an amount costs now (`quote_bearer`), and what taking it will cost its receiver. */
 export interface BearerQuote {
@@ -230,6 +231,24 @@ export interface BearerScanned {
   state: BearerState | null;
   /** The note as read, to take. */
   text: string;
+}
+
+/** A small code read: a bearer note left encrypted on relays, not asked for yet (`scanned`). */
+export interface BearerDropScanned {
+  type: "bearer_drop";
+  relays: string[];
+  /** The code as read, to fetch the note with (`open_bearer_drop`). */
+  text: string;
+}
+
+/** A bearer note's small code (`bearer_drop`): the note left encrypted on relays, and what is to be scanned or shared to fetch it. */
+export interface BearerDropCode {
+  text: string;
+  /** The code to draw: one static frame. */
+  qr: string;
+  relays: string[];
+  /** Seconds since the epoch: when the relays may forget it. */
+  expires_at: number;
 }
 
 export type BearerState = "making" | "waiting" | "taking" | "taken_back" | "received" | "claimed" | "failed";

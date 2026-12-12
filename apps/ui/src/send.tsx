@@ -4,6 +4,7 @@
 // payment pasted is taken.
 
 import { useEffect, useState } from "preact/hooks";
+import { attemptFetch, dropFetchWords } from "./bearer-logic";
 import { BearerTake, MakeBearer } from "./bearer";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
@@ -52,6 +53,7 @@ import { AddFirst, NothingYet, OutsideRange, TypedAmount } from "./send-short";
 import type {
   Activity,
   Balance,
+  BearerDropScanned,
   BearerScanned,
   ContractOffer,
   ContractQuote,
@@ -92,6 +94,8 @@ type Step =
   | { at: "trust"; hub: string }
   /** A bearer note read: what taking it gives. */
   | { at: "bearer"; scanned: BearerScanned }
+  /** A bearer note left on relays, not fetched yet: fetching tells them this device's address. */
+  | { at: "bearer-drop"; scanned: BearerDropScanned }
   /** A question, or a failure that has its own page: what to do about it, or leave. */
   | { at: "ask"; title: string; why: string; action: string; act: () => void }
   | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
@@ -238,7 +242,7 @@ export function Send() {
         return fail({ kind: "invalid", message: "To cash out, scan or paste an onchain address." }, "Not an onchain address");
       }
       // Taking a bearer note: nothing else is read.
-      if (bearerOnly && scanned.type !== "bearer") return fail({ kind: "invalid", message: "This is not a bearer note." }, "Not a bearer note");
+      if (bearerOnly && scanned.type !== "bearer" && scanned.type !== "bearer_drop") return fail({ kind: "invalid", message: "This is not a bearer note." }, "Not a bearer note");
       switch (scanned.type) {
         case "visit":
           // Their hub is not one of this wallet's: asked first.
@@ -275,6 +279,8 @@ export function Send() {
           return payoutStep(scanned.address, scanned.amount ?? (asked === null ? null : satsOf(asked)), scanned.amount !== null || asked !== null);
         case "bearer":
           return setStep({ at: "bearer", scanned });
+        case "bearer_drop":
+          return setStep({ at: "bearer-drop", scanned });
         case "payment": {
           try {
             const taken = await core.call<Activity>("receive", { payment: pasted, trust: false });
@@ -750,6 +756,25 @@ export function Send() {
       );
     case "bearer":
       return <BearerTake header={header} scanned={step.scanned} back={back} />;
+    case "bearer-drop": {
+      const drop = step.scanned;
+      const fetch = async () => {
+        setFailure(null);
+        const found = await attemptFetch(() => core.call<Scanned>("open_bearer_drop", { text: drop.text }));
+        if (found.type === "fetched") setStep({ at: "bearer", scanned: found.scanned });
+        else fail(found.failure, "Couldn't fetch the note");
+      };
+      return (
+        <main class="page" data-testid="send-bearer-drop">
+          {header}
+          <Outcome mark="ask" title="A bearer note was left for you" line={dropFetchWords(drop.relays)}>
+            <Button label="Fetch note" onClick={fetch} testid="bearer-drop-fetch" />
+            <Button label="Cancel" kind="quiet" onClick={back} testid="cancel" />
+          </Outcome>
+          {problem}
+        </main>
+      );
+    }
     case "trust":
       return (
         <main class="page" data-testid="send-trust">

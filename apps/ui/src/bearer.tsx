@@ -13,10 +13,10 @@ import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
 import { msat, msatOf, shortHost } from "./format";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet } from "./parts";
-import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { BEARER_CLAIMED, BEARER_DROP_WARNING, BEARER_WARNING, attemptDrop, attemptTake, dropExpiry, dropHosts, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { useRouter } from "./router";
 import { explain } from "./send-logic";
-import type { Activity, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
+import type { Activity, BearerDropCode, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
 
 /** The most characters a lone frame may have and still be drawn as a code. */
 const MOST_STATIC = 1500;
@@ -53,9 +53,38 @@ function useFrame(text: string): { frame: string | null; animated: boolean } {
   return { frame: frames?.[frameIndex(tick, count)] ?? null, animated: count > 1 };
 }
 
-/** A note waiting: its code to be scanned, its text to copy or share. */
-function BearerNote(props: { text: string }) {
+/** A note waiting, `id`: its code to be scanned, its text to copy or share, and a small code left on relays instead. */
+function BearerNote(props: { id: string; text: string }) {
+  const core = useCore();
   const { frame, animated } = useFrame(props.text);
+  const [drop, setDrop] = useState<BearerDropCode | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const leave = async () => {
+    setFailure(null);
+    const left = await attemptDrop(() => core.call<BearerDropCode>("bearer_drop", { id: props.id }));
+    if (left.type === "dropped") setDrop(left.code);
+    else setFailure(left.failure);
+  };
+  if (drop) {
+    return (
+      <div class="address" data-testid="bearer-drop-note">
+        <div data-testid="bearer-drop-code">
+          <Qr text={drop.qr} />
+        </div>
+        <Copy text={drop.text} testid="bearer-drop-text" />
+        <p class="quiet center wrap" data-testid="bearer-drop-relays">
+          {dropHosts(drop.relays).join(", ")}
+        </p>
+        <p class="quiet center wrap" data-testid="bearer-drop-expiry">
+          {dropExpiry(drop.expires_at)}
+        </p>
+        <p class="line-text center wrap" data-testid="bearer-drop-warning">
+          {BEARER_DROP_WARNING}
+        </p>
+        <Button label="Back to the note" kind="quiet" onClick={() => setDrop(null)} testid="bearer-drop-back" />
+      </div>
+    );
+  }
   return (
     <div class="address" data-testid="bearer-note">
       {frame ? <Qr text={frame} /> : <p class="loading">Making the code…</p>}
@@ -65,6 +94,12 @@ function BearerNote(props: { text: string }) {
         </p>
       ) : null}
       <Copy text={props.text} testid="bearer-text" />
+      {failure ? (
+        <p class="quiet center wrap" role="alert" data-testid="bearer-drop-error">
+          Couldn't leave a small code on relays: {explain(failure)}
+        </p>
+      ) : null}
+      <Button label="Small code" kind="quiet" onClick={leave} testid="bearer-drop" />
     </div>
   );
 }
@@ -177,7 +212,7 @@ function MadeNote(props: { item: BearerItem; done: () => void }) {
         cheer
         detail={
           <>
-            <BearerNote text={item.text!} />
+            <BearerNote id={item.id} text={item.text!} />
             <p class="line-text center wrap" data-testid="bearer-warning">
               {BEARER_WARNING}
             </p>
@@ -298,7 +333,7 @@ function WaitingSheet(props: { item: BearerItem; close: () => void; changed: () 
       {at === "show" ? (
         <>
           <Figures msat={item.amount_msat} testid="bearer-amount-shown" />
-          <BearerNote text={item.text!} />
+          <BearerNote id={item.id} text={item.text!} />
           <p class="line-text center wrap">{BEARER_WARNING}</p>
           <Button label="Done" onClick={props.close} testid="done" />
           <Button label="Take back" kind="quiet" onClick={() => setAt("confirm")} testid="take-back" />
