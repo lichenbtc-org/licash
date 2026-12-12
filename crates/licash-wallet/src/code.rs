@@ -47,7 +47,7 @@ use bitcoin::{
 use licash::{address::Address, amount::Msat, crypto::tagged_hash, spend::ChainProfile};
 use licash_onchain::silent::SpAddress;
 
-use crate::{unavailable, Error, Transport, Wallet};
+use crate::{unavailable, Error, PaymentNote, Transport, Wallet};
 
 /// The most hubs a code names that a payer reads.
 pub const MAX_HUBS: usize = 8;
@@ -759,7 +759,10 @@ impl<T: Transport> Wallet<T> {
     /// name costs there ([`licash_api::swaps::Donations::name_fee`]), at
     /// most `most`, the hub's fee on top: paid once under `key`, which the
     /// caller keeps before calling, and handed over again by any call
-    /// under it, never paid twice. Paid at a hub the provider swaps at
+    /// under it, never paid twice. The payment carries a note proving
+    /// `code` its payer's, which the provider requires, so that no hub
+    /// seeing the payment can have it taken for a name of another code:
+    /// `code` must be this wallet's own or one of its extra codes. Paid at a hub the provider swaps at
     /// that this wallet trusts and holds that much at; nothing paid where
     /// names are free.
     pub async fn buy_donation_name(
@@ -786,13 +789,25 @@ impl<T: Transport> Wallet<T> {
                     reason: format!("{provider} asks {fee} for a Lightning Address, not {most}"),
                 });
             }
+            let proof = self.own_note(&PaymentNote {
+                text: None,
+                from: Some(code.clone()),
+            })?;
             let swapped: Vec<HubId> = info.hubs.iter().map(|h| HubId::of(&h.address)).collect();
             for (url, hub) in self.hubs()? {
                 if !swapped.contains(&HubId::of(&hub.address)) {
                     continue;
                 }
                 let paid = self
-                    .send_once(&url, &info.address, fee, None, Some(key), None, None)
+                    .send_once(
+                        &url,
+                        &info.address,
+                        fee,
+                        None,
+                        Some(key),
+                        Some(&proof),
+                        None,
+                    )
                     .await;
                 match paid {
                     Err(Error::Insufficient { .. }) => continue,

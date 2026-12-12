@@ -12,6 +12,12 @@
 //! the request: anyone may make codes, so names for free would let one
 //! client with many sources take them all.
 //!
+//! The payment is the payer's alone to spend on a name: a hub that released
+//! it knows its spend and could ask the same name request first, for a code
+//! of its own, so its note must prove the code asked
+//! ([`licash_wallet::Wallet::payer_code`]), which neither the hub nor
+//! anyone seeing the payment can make.
+//!
 //! A payment is released by its hub before the provider sees it, so no
 //! refusal after it is taken may strand it: each payment is bound to one
 //! name before it is taken (`provider_name_fees`), and the same request
@@ -115,7 +121,8 @@ impl<T: Transport> Provider<T> {
     /// if a new name costs anything: its name. Again and again, as kept,
     /// paid nothing more. Unavailable past [`crate::PER_SOURCE`] new from
     /// `source` within an hour, or [`MAX_NAMES`] in all, nothing taken;
-    /// declined, nothing taken, unpaid or paid too little, or paid by a
+    /// declined, nothing taken, unpaid or paid too little, paid by a
+    /// payment whose note does not prove `code` its payer's, or by a
     /// payment for another name; refused if the provider serves no names,
     /// or another code has the name.
     pub fn register_name(
@@ -154,6 +161,14 @@ impl<T: Transport> Provider<T> {
                     return Err(crate::declined(format!(
                         "a Lightning Address costs {fee} here, paid {amount}"
                     )));
+                }
+                let payer = self.wallet.payer_code(payment).map_err(|e| {
+                    crate::declined(format!("a payment the provider cannot take: {e}"))
+                })?;
+                if payer.is_none_or(|payer| donation_name(&payer) != name) {
+                    return Err(crate::declined(
+                        "a payment not shown, by its note, paid by the code asked",
+                    ));
                 }
                 Some((hex::decode(id).map_err(unavailable)?, payment))
             }

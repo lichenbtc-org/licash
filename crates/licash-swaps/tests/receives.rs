@@ -678,6 +678,11 @@ struct Client {
     provider: Arc<Provider<Link>>,
     lie: Arc<Mutex<Option<Receiving>>>,
     lose: Arc<AtomicBool>,
+    /// A code, once set, that the next request for a name is raced for: as
+    /// a hub knowing the payment would, with the payment it can rebuild.
+    thief: Arc<Mutex<Option<String>>>,
+    /// What the provider answered the race.
+    raced: Arc<Mutex<Option<Result<String, Code>>>>,
 }
 
 impl Client {
@@ -687,6 +692,14 @@ impl Client {
             (swaps::SWAPS_INFO, None) => Ok(json(&provider.info().unwrap())),
             (swaps::NAMES, Some(body)) => {
                 let request: swaps::NameRequest = serde_json::from_slice(&body).unwrap();
+                if let Some(thief) = self.thief.lock().unwrap().take() {
+                    let bare = request
+                        .payment
+                        .clone()
+                        .map(|p| licash_api::Payment { note: None, ..p });
+                    let got = provider.register_name(&thief, bare.as_ref(), None);
+                    *self.raced.lock().unwrap() = Some(got.map_err(|p| p.code));
+                }
                 let name = provider.register_name(&request.code, request.payment.as_ref(), None)?;
                 Ok(json(&swaps::Named { name }))
             }
@@ -744,6 +757,8 @@ impl Eco {
             provider: self.provider.clone().unwrap(),
             lie: Arc::default(),
             lose: Arc::default(),
+            thief: Arc::default(),
+            raced: Arc::default(),
         };
         let wallet = Wallet::create(
             &self.dir.path().join(format!("client-{seed}.sqlite")),
@@ -829,6 +844,63 @@ async fn a_wallet_buys_its_lightning_address_once() {
         .unwrap();
     assert_eq!(registered, address);
     assert_eq!(provider_held(), theirs + Msat::sats(50));
+}
+
+/// A hub that released the payment for a Lightning Address knows enough to
+/// ask the provider for the name of a code of its own first: declined, as
+/// it cannot prove its code the payer's, so that the wallet's own request
+/// registers its name, its fee spent on it.
+#[tokio::test]
+async fn a_hub_cannot_race_a_wallet_for_the_name_it_paid_for() {
+    let mut eco = Eco::new().await;
+    drop(eco.provider.take());
+    let wallet =
+        Wallet::open(&eco.dir.path().join("wallet.sqlite"), Link(eco.net.clone())).unwrap();
+    let provider = Provider::open(wallet, Config::default())
+        .unwrap()
+        .take_donations(
+            eco.node.clone(),
+            DonationTerms {
+                name_fee: Msat::sats(50),
+                ..DonationTerms::default()
+            },
+            "https://swaps.test",
+        )
+        .unwrap();
+    eco.provider = Some(Arc::new(provider));
+    let (wallet, client) = eco.client(0x66).await;
+    wallet
+        .receive(&eco.net.pay(A, &wallet.address(), 500))
+        .unwrap();
+    let code = wallet.payment_code(&[A.into()]).unwrap().licash.unwrap();
+    let thief = licash_wallet::LicashCode {
+        address: licash::address::OwnerKeys::from_seed(&[0x77; 32])
+            .unwrap()
+            .address(),
+        ..code.clone()
+    };
+    // A code of another wallet cannot be proved, so is not paid for.
+    let held = || -> Msat { wallet.balance().unwrap().iter().map(|b| b.available).sum() };
+    let before = held();
+    let foreign = wallet
+        .buy_donation_name(PROVIDER, &thief, "swaps.test", [0x44; 32], Msat::sats(50))
+        .await;
+    assert!(
+        matches!(foreign, Err(licash_wallet::Error::Invalid(_))),
+        "{foreign:?}"
+    );
+    assert_eq!(held(), before);
+    *client.thief.lock().unwrap() = Some(thief.to_string());
+    let bought = wallet
+        .buy_donation_name(PROVIDER, &code, "swaps.test", [0x43; 32], Msat::sats(50))
+        .await
+        .unwrap();
+    let name = licash_wallet::donation_name(&code);
+    assert_eq!(bought, format!("{name}@swaps.test"));
+    let raced = client.raced.lock().unwrap().take();
+    assert_eq!(raced, Some(Err(Code::Declined)));
+    let theirs = licash_wallet::donation_name(&thief);
+    assert!(eco.provider().named(&theirs).is_err());
 }
 
 #[tokio::test]

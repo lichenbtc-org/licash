@@ -105,6 +105,29 @@ impl Eco {
         self.provider.as_ref().unwrap()
     }
 
+    /// A payment of `sat` to the provider from the payee, its note proving
+    /// the payee's code its payer's.
+    async fn paid_as_payee(&self, sat: u64) -> licash_api::Payment {
+        let funds = self.net.pay(A, &self.payee.address(), sat + 10);
+        self.payee.receive(&funds).unwrap();
+        let provider = licash_wallet::LicashCode {
+            network: ChainProfile::Core30DefaultRegtest,
+            address: self.provider().wallet().address(),
+            mailbox: None,
+            hubs: Vec::new(),
+            locations: Vec::new(),
+        };
+        let note = licash_wallet::PaymentNote {
+            text: None,
+            from: Some(self.code.parse().unwrap()),
+        };
+        let paid = (self.payee)
+            .pay_code_within(A, &provider, Msat::sats(sat), &note, None)
+            .await
+            .unwrap();
+        paid.payment
+    }
+
     /// The provider, stopped and opened again over the same node.
     fn restart(&mut self) {
         self.restart_with(TERMS);
@@ -775,18 +798,17 @@ async fn a_new_name_is_paid_for_once() {
     assert_eq!(donations.name_fee, Msat::sats(50));
     let code: licash_wallet::LicashCode = eco.code.parse().unwrap();
     let name = licash_wallet::donation_name(&code);
-    let to = eco.provider().wallet().address();
     let before = eco.held();
     // Unpaid, or paid too little: declined, nothing taken.
     let unpaid = eco.provider().register_name(&eco.code, None, None);
     assert_eq!(unpaid.unwrap_err().code, Code::Declined);
-    let little = eco.net.pay(A, &to, 40);
+    let little = eco.paid_as_payee(40).await;
     let short = eco.provider().register_name(&eco.code, Some(&little), None);
     assert_eq!(short.unwrap_err().code, Code::Declined);
     assert_eq!(eco.held(), before);
     assert!(eco.provider().named(&name).is_err());
     // Paid: registered, the fee taken once however often handed over.
-    let paid = eco.net.pay(A, &to, 50);
+    let paid = eco.paid_as_payee(50).await;
     let registered = eco.provider().register_name(&eco.code, Some(&paid), None);
     assert_eq!(registered.unwrap(), name);
     assert_eq!(eco.held(), before + Msat::sats(50));
@@ -827,6 +849,61 @@ async fn a_new_name_is_paid_for_once() {
     assert_eq!(resumed.unwrap(), name);
     assert_eq!(eco.held(), before + Msat::sats(50));
     assert_eq!(eco.provider().named(&name).unwrap().0, eco.code);
+}
+
+/// A payment is the payer's to spend on a name: a hub or anyone holding it,
+/// with its note or without, cannot have it taken for the name of another
+/// code, nothing taken or bound, and the payer's own request then registers
+/// hers. A payment without a note proving the code asked is declined too.
+#[tokio::test]
+async fn a_payment_for_a_name_is_taken_for_its_payers_code_only() {
+    let mut eco = Eco::new().await;
+    eco.restart_with(DonationTerms {
+        name_fee: Msat::sats(50),
+        ..TERMS
+    });
+    let code: licash_wallet::LicashCode = eco.code.parse().unwrap();
+    let name = licash_wallet::donation_name(&code);
+    let thief = {
+        let owner = licash::address::OwnerKeys::from_seed(&[0x66; 32]).unwrap();
+        licash_wallet::LicashCode {
+            address: owner.address(),
+            ..code.clone()
+        }
+    };
+    let thief_name = licash_wallet::donation_name(&thief);
+    let before = eco.held();
+    let paid = eco.paid_as_payee(50).await;
+    assert!(paid.note.is_some());
+    // The hub rebuilds the payment without its note, and asks first, for
+    // a code of its own; so may anyone with the payment as it is.
+    let bare = licash_api::Payment {
+        note: None,
+        ..paid.clone()
+    };
+    let stolen = eco
+        .provider()
+        .register_name(&thief.to_string(), Some(&bare), None);
+    assert_eq!(stolen.unwrap_err().code, Code::Declined);
+    let stolen = eco
+        .provider()
+        .register_name(&thief.to_string(), Some(&paid), None);
+    assert_eq!(stolen.unwrap_err().code, Code::Declined);
+    // Without a note, for the payer's own code: declined all the same.
+    let unproved = eco.provider().register_name(&eco.code, Some(&bare), None);
+    assert_eq!(unproved.unwrap_err().code, Code::Declined);
+    // A payment of a hub's own making, no note at all.
+    let blank = eco.net.pay(A, &eco.provider().wallet().address(), 50);
+    let unproved = eco.provider().register_name(&eco.code, Some(&blank), None);
+    assert_eq!(unproved.unwrap_err().code, Code::Declined);
+    assert_eq!(eco.held(), before);
+    assert!(eco.provider().named(&thief_name).is_err());
+    assert!(eco.provider().named(&name).is_err());
+    // Nothing was bound: the payer's own request registers her name.
+    let registered = eco.provider().register_name(&eco.code, Some(&paid), None);
+    assert_eq!(registered.unwrap(), name);
+    assert_eq!(eco.held(), before + Msat::sats(50));
+    assert!(eco.provider().named(&thief_name).is_err());
 }
 
 /// New names are bounded by source: past those, unavailable to it, others

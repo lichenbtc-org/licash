@@ -613,7 +613,10 @@ async fn a_codes_lightning_address_is_registered_and_answered_through_the_api() 
     let (_, info) = call(&router, swaps::SWAPS_INFO, None).await;
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
     assert_eq!(info["donations"]["names"], "swaps.test", "{info}");
-    assert!(info["donations"].get("name_fee_msat").is_none(), "{info}");
+    assert!(
+        info["donations"].get("bound_name_fee_msat").is_none(),
+        "{info}"
+    );
     let lnurl = |path: String| {
         let router = router.clone();
         async move {
@@ -691,7 +694,10 @@ async fn a_new_lightning_address_is_paid_for_by_default() {
     let router = licash_swaps_service::router(Arc::new(provider), Default::default());
     let (_, info) = call(&router, swaps::SWAPS_INFO, None).await;
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
-    assert_eq!(info["donations"]["name_fee_msat"], 1_000_000, "{info}");
+    assert_eq!(
+        info["donations"]["bound_name_fee_msat"], 1_000_000,
+        "{info}"
+    );
     let body = serde_json::to_string(&swaps::NameRequest {
         code,
         payment: None,

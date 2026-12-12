@@ -132,8 +132,11 @@ pub struct NameRequest {
     pub code: String,
     /// A payment to the provider's address of at least its
     /// [`Donations::name_fee`], for a new name: none for one registered
-    /// already, or where names are free. The same payment again registers
-    /// the same name, never another.
+    /// already, or where names are free. Its note must prove the code
+    /// asked, which only the payer's wallet of that code can make: the
+    /// payment is declined, nothing taken, for any other code, so that a
+    /// hub or anyone seeing it cannot spend it on a name of their own.
+    /// The same payment again registers the same name, never another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment: Option<crate::Payment>,
 }
@@ -376,8 +379,16 @@ pub struct Donations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
     /// What a new name costs ([`NameRequest::payment`]): none if free, as
-    /// of a provider of an older version.
-    #[serde(rename = "name_fee_msat", default, skip_serializing_if = "is_free")]
+    /// of a provider of an older version. Said under a name of its own
+    /// since a paid name is bound to the code its payer's note proves: a
+    /// wallet that does not know the name reads no fee, asks unpaid and is
+    /// declined, where it would pay a fee a hub could have its payment
+    /// taken for another code with.
+    #[serde(
+        rename = "bound_name_fee_msat",
+        default,
+        skip_serializing_if = "is_free"
+    )]
     pub name_fee: Msat,
 }
 

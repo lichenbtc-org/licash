@@ -1156,8 +1156,16 @@ fn a_provider_says_the_domain_of_the_lightning_addresses_it_serves() {
         ..serving.clone()
     };
     let value = serde_json::to_value(&paid).unwrap();
-    assert_eq!(value["name_fee_msat"], json!(1_000_000));
+    assert_eq!(value["bound_name_fee_msat"], json!(1_000_000));
+    assert!(value.get("name_fee_msat").is_none(), "{value}");
     assert_eq!(json(&paid), paid);
+    // A wallet of before names were bound to their payers' codes reads
+    // no fee, so asks unpaid and is declined, where it would pay.
+    let mut old = value;
+    old["name_fee_msat"] = old["bound_name_fee_msat"].take();
+    old.as_object_mut().unwrap().remove("bound_name_fee_msat");
+    let read: swaps::Donations = serde_json::from_value(old).unwrap();
+    assert_eq!(read.name_fee, Msat::ZERO);
     let asked = swaps::NameRequest {
         code: "licash1abc".into(),
         payment: None,

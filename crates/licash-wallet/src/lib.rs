@@ -1848,7 +1848,9 @@ impl<T: Transport> Wallet<T> {
     /// (`delivered`) goes with a note, sealed to the size of any other and
     /// saying `note` if any, unless the wallet's file keeps another
     /// version of notes: kept by its hub with it too if the hub says it
-    /// does.
+    /// does. One not to a code goes with a note only if `note` is given,
+    /// which the payee needs to take it: refused if the wallet's file
+    /// keeps another version of notes.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn send_once(
         &self,
@@ -1930,10 +1932,16 @@ impl<T: Transport> Wallet<T> {
             note,
             maintenance,
         } = sending;
-        let noted = delivered.is_some() && self.notes_on()?;
-        let shared = match delivered {
-            Some(_) => Some(ephemeral.shared(&payee)?),
-            None => None,
+        let required = delivered.is_none() && note.is_some();
+        if required && !self.notes_on()? {
+            return Err(Error::Invalid(
+                "a note, the wallet's file keeping notes as a later version does".into(),
+            ));
+        }
+        let noted = required || (delivered.is_some() && self.notes_on()?);
+        let shared = match delivered.is_some() || required {
+            true => Some(ephemeral.shared(&payee)?),
+            false => None,
         };
         let note = note.cloned().unwrap_or_default();
         let sealed = match shared {
@@ -1960,7 +1968,7 @@ impl<T: Transport> Wallet<T> {
                 delivery::record(tx, &id, mailbox, &shared)?;
             }
             if let Some(sealed) = &sealed {
-                let keep = payment_note::kept_by(info);
+                let keep = delivered.is_some() && payment_note::kept_by(info);
                 payment_note::record_sent(tx, &id, sealed, keep, &note)?;
             }
             take(tx, &id, Spender::Send, &selection.inputs)

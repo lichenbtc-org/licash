@@ -385,6 +385,23 @@ impl<T: Transport> Wallet<T> {
         }
     }
 
+    /// The code the note of `payment` proves its payer's, if it comes with
+    /// one that opens and proves one, taking nothing: only the wallets of
+    /// the code and of this payee can make that proof, so that no one
+    /// holding the payment can show it as paid by another code.
+    pub fn payer_code(&self, payment: &licash_api::Payment) -> Result<Option<LicashCode>, Error> {
+        let opened = self.open_payment(payment)?;
+        let Some(sealed) = &payment.note else {
+            return Ok(None);
+        };
+        let proposal = opened.signed.proposal();
+        let scan = self.owner.scan_key();
+        let shared = scan.shared(&proposal.ephemeral())?;
+        let id = proposal.id();
+        let note = open(&sealed.0, &shared, &id, &self.address(), scan, self.network);
+        Ok(note.and_then(|note| note.from))
+    }
+
     /// What the note of the payment made or taken `id` (in hex) says, if
     /// it was sent or taken with one saying anything.
     pub fn payment_note(&self, id: &str) -> Result<Option<PaymentNote>, Error> {

@@ -349,10 +349,18 @@ domain under `donations.names` in its info. A wallet registers its code
 digits of a hash of the code, made by the provider itself, so that no one
 registers a name paying another wallet. Registering again is answered the
 same. A new name costs `--name-fee` sat (`LICASH_SWAPS_NAME_FEE`, 1,000 by
-default, 0 for free), said as `donations.name_fee_msat` in the info: the
+default, 0 for free), said as `donations.bound_name_fee_msat` in the info (a name of its own, so
+that a wallet that does not bind its payment to its code reads no fee, asks
+unpaid and is declined without paying): the
 request carries a payment of at least that much to the provider's address
 (`{"code": CODE, "payment": PAYMENT}`, as a note payment is handed over),
-and is declined, nothing taken, without one. Each payment is bound to its
+and is declined, nothing taken, without one. The payment's sealed note must
+prove CODE its payer's (the note of a payment, proved by the code's keys and
+the provider's, which only the payer's wallet makes): the hub that released
+the payment knows its spend, and without that proof could ask the name of a
+code of its own first and leave the payer's fee spent on it. Declined,
+nothing taken, for a payment without that note or whose note proves another
+code. Each payment is bound to its
 name before it is taken, so the same request again (a lost answer) resumes
 and registers the same name, never another. Names registered before stay
 free, as does registering one again; a provider upgraded from a version
