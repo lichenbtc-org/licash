@@ -149,7 +149,7 @@ class NextStepTest {
     fun each_step_says_what_to_do_in_a_line() {
         assertNull(stepWords(Next.Fund))
         assertEquals(
-            StepWords("Renew your contract at One within 7 days", "Open a new one to keep paying there.", "Renew"),
+            StepWords("Renew your contract at One within 7 days", "Open a new one so what you hold there stays protected.", "Renew"),
             stepWords(Next.Renew(one, 1_008u), "One"),
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)

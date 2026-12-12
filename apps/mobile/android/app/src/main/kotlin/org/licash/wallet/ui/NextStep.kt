@@ -136,7 +136,7 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
     )
     is Next.Renew -> StepWords(
         if (next.blocks == 0u) "Renew your contract at $hub now" else "Renew your contract at $hub within ${span(next.blocks.toLong(), blockSecs)}",
-        "Open a new one to keep paying there.",
+        "Open a new one so what you hold there stays protected.",
         "Renew",
     )
     is Next.Protect -> StepWords(

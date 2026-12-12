@@ -181,7 +181,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
     case "backup":
       return { title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" };
     case "renew":
-      return { title: next.blocks === 0 ? `Renew your contract at ${shortHost(next.hub)} now` : `Renew your contract at ${shortHost(next.hub)} within ${blocksSpanOf(next.blocks)}`, line: "Open a new one to keep paying there.", action: "Renew" };
+      return { title: next.blocks === 0 ? `Renew your contract at ${shortHost(next.hub)} now` : `Renew your contract at ${shortHost(next.hub)} within ${blocksSpanOf(next.blocks)}`, line: "Open a new one so what you hold there stays protected.", action: "Renew" };
     case "protect":
       return {
         title: `${sat(next.missing)} at ${shortHost(next.hub)} not protected`,
