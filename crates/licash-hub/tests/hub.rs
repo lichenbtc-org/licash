@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use licash::{
-    address::Ephemeral,
+    address::{Address, Ephemeral},
     amount::Msat,
     authorization::Authorization,
     claim::Branch,
@@ -264,6 +264,95 @@ fn a_fee_below_what_the_hub_owes_is_refused_and_one_above_is_counted() {
     );
     let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
     assert_eq!(stats.income, due + sats(5));
+}
+
+/// A spend of notes worth `value` to `outputs`, the rest its fee.
+fn dust_spend(files: &Files, hub: &Hub, outputs: &[(Address, Msat)], value: Msat) -> Spend {
+    let keys = issuer(files);
+    let alice = owner(1);
+    let coin = mint(&keys, &alice, value);
+    let paid = outputs.iter().fold(Msat::ZERO, |t, (_, a)| t + *a);
+    let spend = Spend::new(keys.keyset(), &[coin], outputs, value - paid);
+    assert!(spend.proposal.fee() < hub.info().policy.fees().spending().due(outputs.len()));
+    spend
+}
+
+#[test]
+fn a_dust_donation_below_the_fee_is_taken_and_counted_as_income() {
+    let files = files();
+    let hub = open(&files, flat(1));
+    let to_hub = hub.info().address;
+    let dust = Msat::from_msat(700);
+    let spend = dust_spend(&files, &hub, &[(to_hub, Msat::ZERO)], dust);
+    assert_eq!(spend.proposal.fee(), dust);
+    spend.offer_held(&hub).unwrap();
+    spend.complete(&hub);
+    assert_eq!(
+        hub.spent(&[spend.inputs[0].note.message().clone()])
+            .unwrap(),
+        [true]
+    );
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!(stats.income, dust);
+    assert_eq!(hub.fee_paid(&spend.proposal).unwrap(), dust);
+    assert_eq!(hub.paid_beyond_fee(&spend.proposal).unwrap(), Msat::ZERO);
+}
+
+#[test]
+fn a_spend_below_the_fee_is_no_dust_donation_unless_it_pays_the_hub_nothing_once() {
+    let files = files();
+    let hub = open(&files, flat(1));
+    let (to_hub, bob) = (hub.info().address, owner(2).address());
+    let dust = Msat::from_msat(700);
+    let due = hub.info().policy.fees().spending().due(1);
+    let fee_short = |paid| Refusal::Fee { due, paid };
+
+    let elsewhere = dust_spend(&files, &hub, &[(bob, Msat::ZERO)], dust);
+    assert_eq!(refused(elsewhere.offer(&hub)), fee_short(dust));
+    assert_eq!(refused(elsewhere.offer_held(&hub)), fee_short(dust));
+
+    let some = dust_spend(&files, &hub, &[(to_hub, Msat::from_msat(1))], dust);
+    assert_eq!(
+        refused(some.offer(&hub)),
+        fee_short(dust - Msat::from_msat(1))
+    );
+
+    let two_due = hub.info().policy.fees().spending().due(2);
+    let two = dust_spend(
+        &files,
+        &hub,
+        &[(to_hub, Msat::ZERO), (to_hub, Msat::ZERO)],
+        dust,
+    );
+    assert_eq!(
+        refused(two.offer(&hub)),
+        Refusal::Fee {
+            due: two_due,
+            paid: dust
+        }
+    );
+
+    let keys = issuer(&files);
+    let free = Spend::new(
+        keys.keyset(),
+        &[mint(&keys, &owner(1), Msat::ZERO)],
+        &[(to_hub, Msat::ZERO)],
+        Msat::ZERO,
+    );
+    assert_eq!(refused(free.offer(&hub)), fee_short(Msat::ZERO));
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!(stats.offers, 0);
+}
+
+#[test]
+fn a_hub_advertises_that_it_takes_dust_donations() {
+    let files = files();
+    let hub = open(&files, flat(1));
+    assert!(hub
+        .advertise()
+        .unwrap()
+        .features
+        .contains(&licash_api::FEATURE_DUST_DONATIONS.to_owned()));
 }
 
 /// A spend of `n` outputs of 1 sat paid with the fee `fee`.

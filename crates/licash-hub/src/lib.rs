@@ -900,6 +900,9 @@ impl Hub {
                 .features
                 .push(licash_api::FEATURE_POINT_LOCKS.into());
         }
+        advertised
+            .features
+            .push(licash_api::FEATURE_DUST_DONATIONS.into());
         advertised.max_outputs =
             Some(self.max_outputs() as u32).filter(|&n| n as usize > LEGACY_MAX_OUTPUTS);
         if let Some(checkpoint) = self.checkpoint() {
@@ -1208,7 +1211,7 @@ impl Hub {
         }
         self.check_outputs(proposal.outputs().len())?;
         let due = self.policy.fees().spending().due(proposal.outputs().len());
-        if proposal.fee() < due {
+        if proposal.fee() < due && !self.is_dust_donation(proposal)? {
             return Err(Refusal::Fee {
                 due,
                 paid: proposal.fee(),
@@ -1553,6 +1556,20 @@ impl Hub {
                 })
                 .collect()
         })
+    }
+
+    /// Whether `proposal`, whose fee is below what the hub asks, is a dust
+    /// donation, which the hub takes whatever its fee: a wallet's way to give
+    /// it a remainder too small to pay out. A fee of 0 is no donation, for
+    /// the hub records no fee of it (`count_fee` skips a zero fee) and a
+    /// spend with none would be free and unrecorded. One output bounds what is scanned
+    /// before the witness is verified. That output pays the hub's own address
+    /// 0 msat, so the whole value of the inputs, which the witness proves
+    /// balanced, is the fee the hub counts as income.
+    fn is_dust_donation(&self, proposal: &Proposal) -> Result<bool, Error> {
+        Ok(proposal.fee() > Msat::ZERO
+            && proposal.outputs().len() == 1
+            && self.pays_hub(proposal)? == Some(Msat::ZERO))
     }
 
     /// What `proposal`, no lock, pays the hub: its public fee.

@@ -27,6 +27,11 @@ sat, of up to three decimals (`--spend-fee-base 0.25`); 0 on each keeps the
 hub free (`run` logs what it charges as it starts). The fees of the swap
 providers keep their base and parts per million.
 
+A hub takes a dust donation below its fee: a spend whose single output pays
+the hub's own address 0 msat, all its value its fee. A wallet so gives the
+hub a remainder too small to pay out, and the hub counts it as income. It
+names `dust-donations` in the `features` of `/v1/info`.
+
 A branch makes at most 64 notes, and it is the fee on each that prices them,
 flat: each costs its own range proof, so work grows with their number alone.
 A hub takes more than 16 only while every contract it has not ended is of

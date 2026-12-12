@@ -91,6 +91,13 @@ pub const FEATURE_TX_LOCKS: &str = "tx-locks";
 /// paid by a scalar of a point, not a preimage of a hash, which every one of
 /// its contracts reads. A wallet makes such a lock only at a hub naming it.
 pub const FEATURE_POINT_LOCKS: &str = "point-locks";
+/// Named by a hub that takes a dust donation: a spend whose one output pays
+/// the hub's own address 0 msat, all its inputs its fee, whatever that fee
+/// is, below what its fees ask.
+pub const FEATURE_DUST_DONATIONS: &str = "dust-donations";
+/// Most a wallet or bridge offers to donate as dust, so that a hub or bridge
+/// raising its fees cannot make real balances dust.
+pub const DUST_DONATION_MOST: Msat = Msat::sats(10);
 /// The [`BlockTweaks`] of the blocks a [`TweaksQuery`] names, as a list,
 /// up to the newest the hub indexed.
 pub const TWEAKS: &str = "/v1/chain/tweaks";
@@ -297,7 +304,7 @@ pub struct SpendFee {
 
 /// What a hub charges for the spends and locks it records: flat, public in
 /// each branch of the proposal (`Proposal::fee`), and no note paid to the
-/// hub.
+/// hub, but for a dust donation ([`FEATURE_DUST_DONATIONS`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fees {
