@@ -12,8 +12,8 @@ use nostr_sdk::prelude::{
 };
 
 use super::{
-    keep_newest, open, size, too_large, upcoming, wrap, Mail, Paging, COMMON_MAX_EVENT, MAX_HELD,
-    MAX_MAIL,
+    drop_filter, drop_keys, keep_newest, open, open_drop, size, too_large, upcoming, wrap,
+    wrap_drop, Mail, Paging, COMMON_MAX_EVENT, MAX_HELD, MAX_MAIL,
 };
 use crate::{
     keys,
@@ -65,6 +65,83 @@ pub async fn send(
         false => "no relay took the payment".to_owned(),
     })?;
     Ok(sent.len())
+}
+
+/// Send `content`, a bearer note, as a drop for the one-off key of
+/// `secret` on `relays`, reached through `route`: the relays that took it,
+/// as given and in their order, at least one.
+pub async fn send_drop(
+    secret: &[u8; 32],
+    content: &str,
+    relays: &[String],
+    route: &Route,
+) -> anyhow::Result<Vec<String>> {
+    let to = drop_keys(secret)?.public_key();
+    let sealer = Keys::generate();
+    let content = content.to_owned();
+    let sealer_keys = sealer.clone();
+    let now = Timestamp::now();
+    let wrap = tokio::task::spawn_blocking(move || wrap_drop(to, &content, &sealer_keys, now))
+        .await
+        .context("mine the gift wrap")??;
+    let size = wrap.as_json().len();
+    let client = client(relays, route, Some(sealer)).await?;
+    let sent = ask_each(client.relays().await, route, GRACE, |relay| {
+        let wrap = wrap.clone();
+        async move {
+            relay.send_event(&wrap).await?;
+            Ok(relay.url().clone())
+        }
+    })
+    .await;
+    client.shutdown().await;
+    let took = sent.with_context(|| match size > COMMON_MAX_EVENT {
+        true => too_large(size),
+        false => "no relay took the drop".to_owned(),
+    })?;
+    Ok((relays.iter())
+        .filter(|url| RelayUrl::parse(url.as_str()).is_ok_and(|url| took.contains(&url)))
+        .cloned()
+        .collect())
+}
+
+/// The bearer notes dropped for the one-off key of `secret` on `relays`,
+/// asked through `route`, newest first: each once, whatever relays hold
+/// it. Relays that do not answer in time are skipped; fails only if none
+/// answered.
+pub async fn fetch_drop(
+    secret: &[u8; 32],
+    relays: &[String],
+    route: &Route,
+) -> anyhow::Result<Vec<String>> {
+    let keys = drop_keys(secret)?;
+    // Relays may serve gift wraps only to their addressee (NIP-42).
+    let client = client(relays, route, Some(keys.clone())).await?;
+    let ask = drop_filter(keys.public_key());
+    let timeout = route.timeout();
+    let answers = ask_each(client.relays().await, route, MIN_GRACE, |relay| {
+        let ask = ask.clone();
+        async move {
+            let mut answer = relay.stream_events(ask).timeout(timeout).await?;
+            let mut events = Vec::new();
+            while let Some(event) = answer.next().await {
+                events.push(event?);
+            }
+            Ok(events)
+        }
+    })
+    .await;
+    client.shutdown().await;
+    let now = Timestamp::now();
+    let mut drops: Vec<Mail> = (answers?.into_iter().flatten())
+        .filter_map(|event| open_drop(&keys, &event, now))
+        .collect();
+    drops.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    let mut seen = HashSet::new();
+    Ok((drops.into_iter())
+        .filter(|drop| seen.insert(drop.content.clone()))
+        .map(|drop| drop.content)
+        .collect())
 }
 
 /// The payments in the mailbox of `secret` on `relays`, asked through
@@ -538,6 +615,29 @@ mod tests {
         assert_eq!(taken.len(), 2);
         assert_eq!(kept.full(), relays);
         kept.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_drop_sent_is_fetched_by_its_secret_only() {
+        let relay = MockRelay::run().await.unwrap();
+        let relays = [relay.url().await.to_string()];
+        let secret = [3; 32];
+        let note = "licash:tlicashbearer1abc";
+        let took = send_drop(&secret, note, &relays, &Route::Direct)
+            .await
+            .unwrap();
+        assert_eq!(took, relays);
+        // Uploaded again: still one.
+        send_drop(&secret, note, &relays, &Route::Direct)
+            .await
+            .unwrap();
+        let found = fetch_drop(&secret, &relays, &Route::Direct).await.unwrap();
+        assert_eq!(found, [note]);
+        let other = fetch_drop(&[4; 32], &relays, &Route::Direct).await.unwrap();
+        assert!(other.is_empty());
+        // Not mail: the mailbox of the same key holds no payment.
+        let mail = fetch(&secret, &relays, &Route::Direct).await.unwrap();
+        assert!(mail.is_empty());
     }
 
     #[test]

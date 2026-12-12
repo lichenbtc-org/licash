@@ -8,6 +8,10 @@
 //! Nothing says a payment arrived: a payer sends it again until its payee
 //! has it, or hands it over otherwise, and the payee takes each once.
 //!
+//! A bearer drop is the same gift wrap around a rumor of kind [`DROP`]
+//! holding a bearer note, addressed to a one-off key whose secret travels
+//! in a QR code beside where to look: relays see mail to a key.
+//!
 //! The protocol, on the `nostr` crate alone, is in its `envelope` module,
 //! exported here; the relays' side, with the `relays` feature.
 
@@ -16,8 +20,9 @@ mod envelope;
 mod relays;
 
 pub use envelope::{
-    filter, keep_newest, open, size, too_large, upcoming, wrap, Mail, Paging, COMMON_MAX_EVENT,
-    KEEP, LOOKED_BACK, MAX_HELD, MAX_MAIL, MAX_PAGES, MAX_WRAP, PAYMENT, POW,
+    drop_filter, drop_keys, filter, keep_newest, open, open_drop, size, too_large, upcoming, wrap,
+    wrap_drop, Mail, Paging, COMMON_MAX_EVENT, DROP, DROP_KEPT, KEEP, LOOKED_BACK, MAX_DROPS,
+    MAX_HELD, MAX_MAIL, MAX_PAGES, MAX_WRAP, PAYMENT, POW,
 };
 #[cfg(feature = "relays")]
-pub use relays::{fetch, send, Mailbox};
+pub use relays::{fetch, fetch_drop, send, send_drop, Mailbox};

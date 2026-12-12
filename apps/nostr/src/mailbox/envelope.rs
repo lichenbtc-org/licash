@@ -19,9 +19,21 @@ use nostr::prelude::{
 /// The kind of the rumors: a payment, in JSON.
 pub const PAYMENT: u16 = 8338;
 
+/// The kind of the rumors of a bearer drop: a bearer note, as text, left
+/// for whoever holds the one-off key it is addressed to.
+pub const DROP: u16 = 8339;
+
 /// How long relays keep a payment sent: past this, two days less at most,
 /// it expires (NIP-40).
 pub const KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The least time relays keep a drop: [`KEEP`] less the two days its gift
+/// wrap's time may be early. Past it, a drop not found has expired.
+pub const DROP_KEPT: Duration = Duration::from_secs(KEEP.as_secs() - 2 * 24 * 60 * 60);
+
+/// The most gift wraps asked of each relay for a drop: a one-off key
+/// receives its own alone, and its uploads again.
+pub const MAX_DROPS: usize = 16;
 
 /// The most gift wraps asked of each relay at once: a page of its mail.
 pub const MAX_MAIL: usize = 500;
@@ -85,12 +97,34 @@ pub struct Mail {
 /// each try hashes the whole wrap, 50 ms or so for one of 14 KB. Mined
 /// here, on the thread that calls: one that must not wait calls it apart.
 pub fn wrap(to: PublicKey, content: &str, sealer: &Keys, now: Timestamp) -> anyhow::Result<Event> {
-    let rumor = EventBuilder::new(Kind::Custom(PAYMENT), content)
+    wrap_kind(PAYMENT, to, content, sealer, now)
+}
+
+/// `content`, a bearer note, gift wrapped to `to` as [`wrap`] wraps a
+/// payment, but in a rumor of kind [`DROP`]: the wrap is no different from
+/// mail to a relay, in its kind, tags, proof of work and expiry.
+pub fn wrap_drop(
+    to: PublicKey,
+    content: &str,
+    sealer: &Keys,
+    now: Timestamp,
+) -> anyhow::Result<Event> {
+    wrap_kind(DROP, to, content, sealer, now)
+}
+
+fn wrap_kind(
+    kind: u16,
+    to: PublicKey,
+    content: &str,
+    sealer: &Keys,
+    now: Timestamp,
+) -> anyhow::Result<Event> {
+    let rumor = EventBuilder::new(Kind::Custom(kind), content)
         .custom_created_at(now)
         .finalize_unsigned(sealer.public_key());
     let seal = GiftWrapSealBuilder::new(rumor, to)
         .finalize(sealer)
-        .context("seal the payment")?;
+        .context("seal the rumor")?;
     let keys = Keys::generate();
     let sealed = nip44::encrypt(
         keys.secret_key(),
@@ -98,7 +132,7 @@ pub fn wrap(to: PublicKey, content: &str, sealer: &Keys, now: Timestamp) -> anyh
         seal.as_json(),
         nip44::Version::default(),
     )
-    .context("gift wrap the payment")?;
+    .context("gift wrap the rumor")?;
     // Random, of a key of its own: up to two days early, as NIP-59 has it.
     let random = Keys::generate().secret_key().to_secret_bytes();
     let early = u64::from_le_bytes(random[..8].try_into()?) % (2 * 24 * 60 * 60);
@@ -114,11 +148,21 @@ pub fn wrap(to: PublicKey, content: &str, sealer: &Keys, now: Timestamp) -> anyh
 /// `event`, if a payment gift wrapped to `keys` and sealed by its sender,
 /// not expired at `now`.
 pub fn open(keys: &Keys, event: &Event, now: Timestamp) -> Option<Mail> {
+    open_kind(PAYMENT, keys, event, now)
+}
+
+/// `event`, if a bearer note gift wrapped to `keys` by [`wrap_drop`] and
+/// sealed by its sender, not expired at `now`. A payment is none.
+pub fn open_drop(keys: &Keys, event: &Event, now: Timestamp) -> Option<Mail> {
+    open_kind(DROP, keys, event, now)
+}
+
+fn open_kind(kind: u16, keys: &Keys, event: &Event, now: Timestamp) -> Option<Mail> {
     if event.kind != Kind::GiftWrap || event.content.len() > MAX_WRAP || event.is_expired_at(now) {
         return None;
     }
     let gift = UnwrappedGift::from_gift_wrap(keys, event).ok()?;
-    if gift.rumor.kind != Kind::Custom(PAYMENT) {
+    if gift.rumor.kind != Kind::Custom(kind) {
         return None;
     }
     Some(Mail {
@@ -135,6 +179,21 @@ pub fn filter(to: PublicKey) -> Filter {
         .kind(Kind::GiftWrap)
         .pubkey(to)
         .limit(MAX_MAIL)
+}
+
+/// The filter that asks a relay for the drop of the one-off key `to`: it
+/// receives its own drop alone, and uploads of it again, so [`MAX_DROPS`]
+/// gift wraps are asked at once, never paged.
+pub fn drop_filter(to: PublicKey) -> Filter {
+    Filter::new()
+        .kind(Kind::GiftWrap)
+        .pubkey(to)
+        .limit(MAX_DROPS)
+}
+
+/// The keys of the one-off `secret` a drop is addressed to.
+pub fn drop_keys(secret: &[u8; 32]) -> anyhow::Result<Keys> {
+    crate::announce::keys(secret)
 }
 
 /// The filter that asks a relay to push the mail of mailbox `to` from now
@@ -264,6 +323,62 @@ mod tests {
             .finalize(&sealer)
             .unwrap();
         assert!(open(&payee, &plain, now).is_none());
+    }
+
+    #[test]
+    fn a_drop_is_wrapped_as_mail_but_opened_as_a_drop_only() {
+        let (key, other, sealer) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let now = Timestamp::from_secs(1_800_000_000);
+        let note = format!("licash:tlicashbearer1{}", "q".repeat(8_000));
+        let dropped = wrap_drop(key.public_key(), &note, &sealer, now).unwrap();
+        let paid = wrap(key.public_key(), &note, &sealer, now).unwrap();
+        // The outer shape of mail: kind, proof of work, expiry, one p tag.
+        assert_eq!(dropped.kind, Kind::GiftWrap);
+        assert!(dropped.verify().is_ok());
+        assert!(dropped.id.check_pow(POW.get()));
+        assert_eq!(
+            dropped.tags.expiration(),
+            Some(dropped.created_at + KEEP),
+            "expires KEEP after its time"
+        );
+        assert!(now.as_secs() - dropped.created_at.as_secs() < 2 * 24 * 60 * 60);
+        let tags = |event: &Event| {
+            (event.tags.iter())
+                .map(|tag| tag.as_slice()[0].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tags(&dropped), tags(&paid));
+        assert_eq!(
+            dropped.tags.public_keys().collect::<Vec<_>>(),
+            [key.public_key()]
+        );
+        // Opened by its key only, as a drop only.
+        let mail = open_drop(&key, &dropped, now).unwrap();
+        assert_eq!(mail.content, note);
+        assert_eq!(mail.id, dropped.id.to_hex());
+        assert_eq!(mail.at, now.as_secs());
+        assert!(open_drop(&other, &dropped, now).is_none());
+        assert!(open(&key, &dropped, now).is_none());
+        assert!(open_drop(&key, &paid, now).is_none());
+        assert!(open(&key, &paid, now).is_some());
+        // Kept at least DROP_KEPT, gone after KEEP.
+        assert!(open_drop(&key, &dropped, now + DROP_KEPT).is_some());
+        assert!(open_drop(&key, &dropped, now + KEEP + KEEP).is_none());
+        assert_eq!(DROP_KEPT, KEEP - Duration::from_secs(2 * 24 * 60 * 60));
+    }
+
+    #[test]
+    fn a_drop_is_asked_for_once_of_keys_from_a_secret() {
+        let secret = [7; 32];
+        let (a, b) = (drop_keys(&secret).unwrap(), drop_keys(&secret).unwrap());
+        assert_eq!(a.public_key(), b.public_key());
+        assert_ne!(a.public_key(), drop_keys(&[8; 32]).unwrap().public_key());
+        assert!(drop_keys(&[0; 32]).is_err());
+        let ask = drop_filter(a.public_key());
+        assert_eq!(ask.limit, Some(MAX_DROPS));
+        assert_eq!(ask.kinds, filter(a.public_key()).kinds);
+        assert_eq!(ask.generic_tags, filter(a.public_key()).generic_tags);
+        assert!(ask.until.is_none());
     }
 
     #[test]
