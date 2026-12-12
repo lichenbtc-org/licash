@@ -36,6 +36,7 @@ import {
   noHub,
   noPayout,
   nearestAllowed,
+  nothingAfterFees,
   payoutFailedSaid,
   payoutLeastSaid,
   payoutOffer,
@@ -193,7 +194,7 @@ export function Send() {
   const tooLittle = async (failure: Failure, coins = false): Promise<Step | null> => {
     const b = await core.call<Balance>("balance").catch(() => null);
     if (!b) return null;
-    const insufficient = failure.kind === "insufficient";
+    const insufficient = failure.kind === "insufficient" || nothingAfterFees(failure);
     const offer = core.caps.vaults ? await core.call<ContractOffer | null>("contract_offer").catch(() => null) : null;
     const contracts = core.caps.vaults ? await core.call<Contract[]>("contracts").catch(() => []) : [];
     const opening = contracts.some((c) => c.state.type === "opening");

@@ -231,6 +231,10 @@ export const noPayout = (f: Failure): boolean => f.kind === "invalid" && NO_PAYO
 /** Whether `f` says the wallet has no hub it trusts that holds notes: nothing in Licash to pay an address from. */
 export const noNotesHeld = (f: Failure): boolean => f.kind === "invalid" && reasonOf(f) === "no hub trusted holds notes";
 
+/** Whether `f` says the notes at the hub pay nothing once its fee is taken, none held included: too little, as Android's `coinFallback` reads it. */
+export const nothingAfterFees = (f: Failure): boolean =>
+  f.kind === "invalid" && reasonOf(f).startsWith("Can't send from the ") && reasonOf(f).endsWith(" at this hub after fees.");
+
 /** Whether `f` says no hub the code names holds the amount and its fee: the payer holds too little there. */
 export const noHub = (f: Failure): boolean => f.kind === "invalid" && NO_HUB.test(reasonOf(f));
 

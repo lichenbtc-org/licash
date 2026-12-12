@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADDING, RECEIVE_FIRST, addFirst, addable, contractEndsSoonSaid, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, payingUpTo, payoutFailedSaid, payoutLeastSaid, payoutRangeSaid, plain } from "../src/send-logic";
+import { ADDING, RECEIVE_FIRST, addFirst, addable, contractEndsSoonSaid, explain, heldBack, lack, noHub, noPayout, notEnough, nothingAfterFees, nearestAllowed, payingUpTo, payoutFailedSaid, payoutLeastSaid, payoutRangeSaid, plain } from "../src/send-logic";
 import { balance } from "./fixtures";
 import type { Failure } from "../src/types";
 
@@ -38,6 +38,10 @@ describe("what the core says, in the app's words", () => {
     expect(noHub(invalid(NO_HUB))).toBe(true);
     expect(noHub(invalid("no hub it names is one trusted holding 12.5 sat and the fee"))).toBe(true);
     expect(noHub(invalid(NO_PAYOUT))).toBe(false);
+    expect(nothingAfterFees(invalid("Can't send from the 0 msat at this hub after fees."))).toBe(true);
+    expect(nothingAfterFees(invalid("Can't send from the 0.9 sat at this hub after fees."))).toBe(true);
+    expect(nothingAfterFees({ kind: "unavailable", message: "Can't send from the 0.9 sat at this hub after fees." })).toBe(false);
+    expect(nothingAfterFees(invalid(NO_PAYOUT))).toBe(false);
   });
 });
 
