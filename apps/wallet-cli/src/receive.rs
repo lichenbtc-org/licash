@@ -102,7 +102,7 @@ pub async fn run(
                 if args.lightning || args.deposit || args.onchain || args.address {
                     bail!("{what}: an AMOUNT in sat");
                 }
-                return take(wallet, what, args.trust, json).await;
+                return take(wallet, &route, what, args.trust, json).await;
             }
         },
     };
@@ -171,12 +171,22 @@ pub async fn run(
     Ok(())
 }
 
-/// Take what `what` hands over: the text of a bearer note, or the file at
+/// Take what `what` hands over: the text of a bearer note, a bearer drop
+/// code (the note is fetched from the relays it names), or the file at
 /// that path (stdin for `-`) holding a payment, or a bearer note's text or
 /// the parts of its animated QR code, one a line. Its hub is trusted if
 /// `trust` and it is not yet.
-async fn take(wallet: &Wallet<Http>, what: &str, trust: bool, json: bool) -> anyhow::Result<()> {
+async fn take(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    what: &str,
+    trust: bool,
+    json: bool,
+) -> anyhow::Result<()> {
     let path = Path::new(what);
+    if let Ok(code) = what.trim().parse::<licash_wallet::BearerDrop>() {
+        return crate::bearer::take_drop(wallet, route, &code, trust, json).await;
+    }
     match what.trim().parse::<licash_wallet::BearerNote>() {
         Ok(note) => return crate::bearer::take(wallet, note, trust, json).await,
         // Meant as a note's text, not as a file's name.
@@ -186,6 +196,9 @@ async fn take(wallet: &Wallet<Http>, what: &str, trust: bool, json: bool) -> any
         Err(_) => {}
     }
     let text = crate::read(path)?;
+    if let Ok(code) = text.trim().parse::<licash_wallet::BearerDrop>() {
+        return crate::bearer::take_drop(wallet, route, &code, trust, json).await;
+    }
     if !text.trim_start().starts_with('{') {
         let note = crate::bearer::note_from(&text)
             .context("not a payment, and not a bearer note either")?;

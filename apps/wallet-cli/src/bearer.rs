@@ -8,10 +8,14 @@ use std::{
 };
 
 use anyhow::{bail, Context};
+use licash_nostr::{
+    mailbox::{fetch_drop, send_drop, DROP_KEPT},
+    Route,
+};
 use licash_transport::Http;
 use licash_wallet::{
-    frames::FRAME_MS, in_lane, Bearer, BearerNote, BearerRead, BearerReader, BearerState, Error,
-    Lane, Msat, Taken, Wallet,
+    bearer_drop::drop_mailbox_secret, frames::FRAME_MS, in_lane, Bearer, BearerDrop, BearerNote,
+    BearerRead, BearerReader, BearerState, Error, Lane, Msat, Taken, Wallet,
 };
 use serde_json::json;
 
@@ -62,6 +66,21 @@ pub enum BearerCommand {
         #[command(flatten)]
         handover: Handover,
     },
+    /// Leave a bearer note made, encrypted, on its hub's mailbox relays.
+    ///
+    /// Prints a short code on stdout alone, which a small static QR code
+    /// holds: `receive` takes the note from the relays with it, which never
+    /// see the note. Each call uploads it again, for the same code. The
+    /// relays keep it for about two weeks; whoever has the code can take
+    /// the money until then, and the note's own text, QR code or NFC tag
+    /// works without any relay.
+    Drop {
+        /// Its ID, or its first characters if they are enough.
+        id: String,
+        /// Also draw the code as a QR code, on a terminal.
+        #[arg(long)]
+        qr: bool,
+    },
     /// Take back a bearer note made, if no one has taken it.
     Recover {
         /// Its ID, or its first characters if they are enough.
@@ -69,7 +88,12 @@ pub enum BearerCommand {
     },
 }
 
-pub async fn run(wallet: &Wallet<Http>, command: BearerCommand, json: bool) -> anyhow::Result<()> {
+pub async fn run(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    command: BearerCommand,
+    json: bool,
+) -> anyhow::Result<()> {
     match command {
         BearerCommand::Make {
             amount,
@@ -110,6 +134,10 @@ pub async fn run(wallet: &Wallet<Http>, command: BearerCommand, json: bool) -> a
             };
             hand_over(&bearer, None, &handover, json).await
         }
+        BearerCommand::Drop { id, qr } => {
+            let id = resolve(&wallet.bearers()?, &id)?;
+            drop_off(wallet, route, &id, qr, json).await
+        }
         BearerCommand::Recover { id } => {
             let id = resolve(&wallet.bearers()?, &id)?;
             let taken = in_lane(Lane::Operation, wallet.recover_bearer(&id)).await;
@@ -123,6 +151,68 @@ pub async fn run(wallet: &Wallet<Http>, command: BearerCommand, json: bool) -> a
             Ok(())
         }
     }
+}
+
+/// Leave the bearer note `id` (in full) on the mailbox relays of its hub and
+/// print the code that finds it: on stdout alone, or an object with `--json`.
+async fn drop_off(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    id: &str,
+    qr: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let note = wallet.bearer_to_drop(id)?;
+    let hub = wallet.hub_info(&note.url()).await?;
+    let relays = hub.mailbox_relays(wallet.network());
+    if relays.is_empty() {
+        bail!("bearer note {id}: its hub names no mailbox relay to leave it on");
+    }
+    let secret = drop_mailbox_secret(&note);
+    let took = send_drop(&secret, &note.to_string(), &relays, route).await?;
+    let code = BearerDrop::new(&note, &took)?;
+    let text = code.to_string();
+    let until = now().saturating_add_unsigned(DROP_KEPT.as_secs());
+    if json {
+        let object = json!({
+            "id": id, "code": text, "relays": code.relays(), "expires_at": until,
+        });
+        crate::show(true, object, String::new());
+        return Ok(());
+    }
+    eprintln!(
+        "{}",
+        licash_api::text::terminal(&format!(
+            "bearer note {id} left on {}, kept until about {}\nanyone holding this code can \
+             take the money while the note waits; `licash-wallet bearer recover {id}` takes it \
+             back until someone does. The note's own text still works without the relays.",
+            code.relays().join(", "),
+            say::when(until)
+        ))
+    );
+    crate::show_qr(qr, &text.to_ascii_uppercase());
+    println!("{text}");
+    Ok(())
+}
+
+/// Take the bearer note a drop `code` leads to, from the relays it names,
+/// into this wallet, trusting its hub if `trust` and it is not trusted yet.
+pub async fn take_drop(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    code: &BearerDrop,
+    trust: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    code.check(wallet.network())?;
+    let contents = fetch_drop(&code.mailbox_secret(), code.relays(), route).await?;
+    let note = code.open(&contents).map_err(|_| {
+        anyhow::anyhow!(
+            "the relays hold no bearer note for this code: it may have expired, two weeks \
+             after it was left"
+        )
+    })?;
+    take(wallet, note, trust, json).await
 }
 
 /// Take the bearer note `note` handed over, into this wallet, trusting its

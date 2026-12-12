@@ -271,11 +271,12 @@ enum Command {
         )]
         amount: Msat,
     },
-    /// Money as text, to hand over: make, list, recover.
+    /// Money as text, to hand over: make, list, drop, recover.
     ///
     /// A bearer note is money written as text (or an animated QR code):
     /// whoever holds it can take it, with `receive`. It has no expiry and no
-    /// cap; until someone takes it, its maker can take it back.
+    /// cap; until someone takes it, its maker can take it back. `bearer drop`
+    /// leaves it, encrypted, on relays for a short static QR code instead.
     Bearer {
         #[command(subcommand)]
         command: bearer::BearerCommand,
@@ -990,7 +991,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let route = route(tor.clone(), cli.proxy.as_deref())?;
             return pay::run(&wallet, route, args, &note, json).await;
         }
-        Command::Bearer { command } => return bearer::run(&wallet, command, json).await,
+        Command::Bearer { command } => {
+            let route = route(tor.clone(), cli.proxy.as_deref())?;
+            return bearer::run(&wallet, &route, command, json).await;
+        }
         Command::Code {
             command: CodeCommand::List,
         } => {

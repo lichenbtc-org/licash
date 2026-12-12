@@ -3539,6 +3539,105 @@ fn the_parts_of_a_big_bearer_note_are_lines_that_receive_reads_back() {
     );
 }
 
+#[test]
+fn a_bearer_note_dropped_on_the_hubs_relay_is_taken_with_its_code() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let hub = Server::with_relays(FEE, vec![relay.clone()]);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 200);
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+
+    let made = json(&alice, &["bearer", "make", "20"]);
+    let id = made["id"].as_str().unwrap().to_owned();
+    let text = made["text"].as_str().unwrap().to_owned();
+
+    // The code alone on stdout, what it means on stderr; never the note.
+    let output = wallet(&alice, &["bearer", "drop", &id[..8]], None);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    let code = ok(output);
+    let code = code.strip_suffix('\n').unwrap();
+    assert!(
+        code.starts_with("licash:") && !code.contains('\n'),
+        "{code}"
+    );
+    assert!(code.len() < text.len() / 2, "{code}");
+    assert!(
+        said.contains(&relay) && said.contains("kept until") && said.contains("anyone holding"),
+        "{said}"
+    );
+    assert!(!said.contains(code) && !said.contains(&text), "{said}");
+
+    // Uploaded again for the same code, as an object with --json.
+    let dropped = json(&alice, &["bearer", "drop", &id]);
+    assert_eq!(dropped["code"], code);
+    assert_eq!(dropped["id"], id.as_str());
+    assert_eq!(dropped["relays"], serde_json::json!([relay]));
+    let until = dropped["expires_at"].as_i64().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(
+        (now + 10 * 86_400..now + 14 * 86_400).contains(&until),
+        "{until}"
+    );
+    // The note's text still shows, and it is still waiting.
+    assert_eq!(
+        json(&alice, &["bearer", "show", &id])["text"],
+        text.as_str()
+    );
+
+    // Bob takes it with the code, as with the text; upper case as a QR
+    // code reads back.
+    failed(
+        wallet(&bob, &["receive", "licash:nonsense"], None),
+        1,
+        "not a bearer note",
+    );
+    let taken = json(&bob, &["receive", &code.to_ascii_uppercase()]);
+    assert_eq!(
+        (
+            &taken["id"],
+            &taken["amount"],
+            &taken["net"],
+            &taken["recovered"]
+        ),
+        (&id.as_str().into(), &20.into(), &19.into(), &false.into())
+    );
+    assert_eq!(available(&bob), (19, 0));
+    failed(wallet(&bob, &["receive", code], None), 1, "taken already");
+    let after = ok(wallet(&alice, &["bearer", "list", "--check"], None));
+    assert!(after.contains("claimed by someone"), "{after}");
+    failed(wallet(&alice, &["bearer", "drop", &id], None), 1, "claimed");
+
+    // A code for a note never left on the relay finds nothing.
+    let other = ok(wallet(&alice, &["bearer", "make", "20"], None));
+    let note: licash_wallet::BearerNote = other.trim().parse().unwrap();
+    let lost = licash_wallet::BearerDrop::new(&note, &[relay]).unwrap();
+    failed(
+        wallet(&bob, &["receive", &lost.to_string()], None),
+        1,
+        "hold no bearer note for this code",
+    );
+    assert_eq!(available(&bob), (19, 0));
+
+    // A note taken from someone else, or from a hub naming no relay, is
+    // not left anywhere.
+    let bare = Server::start(FEE);
+    let carol = funded(dir.path(), "carol", &bare, 200);
+    let made = json(&carol, &["bearer", "make", "20"]);
+    failed(
+        wallet(
+            &carol,
+            &["bearer", "drop", made["id"].as_str().unwrap()],
+            None,
+        ),
+        1,
+        "names no mailbox relay",
+    );
+}
+
 /// `args` with `--json`, `input` on stdin.
 fn json_in(file: &Path, args: &[&str], input: &str) -> Value {
     let mut all = vec!["--json"];
