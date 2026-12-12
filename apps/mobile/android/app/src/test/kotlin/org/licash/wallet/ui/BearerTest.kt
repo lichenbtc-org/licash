@@ -109,6 +109,23 @@ class BearerTest {
     }
 
     @Test
+    fun a_small_code_names_its_relays_by_host_once() {
+        assertEquals(
+            listOf("relay.example", "other.example:8080"),
+            bearerDropRelays(listOf("https://relay.example/", "wss://relay.example", "https://other.example:8080/x")),
+        )
+        assertEquals(emptyList<String>(), bearerDropRelays(emptyList()))
+    }
+
+    @Test
+    fun a_small_code_says_how_long_it_is_kept_and_what_it_risks() {
+        assertTrue(bearerDropKept(1_700_000_000uL).startsWith("Kept on relays until "))
+        assertTrue(BEARER_DROP_WARNING.contains("Anyone with this code can take the money until it is taken"))
+        assertTrue(BEARER_DROP_WARNING.contains("without relays"))
+        assertTrue(BEARER_DROP_FETCH_TELLS.contains("this device's address"))
+    }
+
+    @Test
     fun what_the_camera_reads_of_a_frame_maps_to_what_is_shown() {
         assertEquals(Reading.Plain, reading(ScanRead.NotAFrame))
         assertEquals(Reading.Progress(42), reading(ScanRead.Progress(42u)))

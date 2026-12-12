@@ -36,11 +36,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.licash.core.BearerDropCode
 import org.licash.core.BearerItem
 import org.licash.core.BearerStatus
 import org.licash.core.LicashException
@@ -52,8 +54,10 @@ import org.licash.wallet.AppLog
 import org.licash.wallet.BEARER_CLAIMED
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
+import org.licash.wallet.at
 import org.licash.wallet.explain
 import org.licash.wallet.feeAfter
+import org.licash.wallet.host
 import org.licash.wallet.msat
 import org.licash.wallet.plain
 import org.licash.wallet.sharePaymentText
@@ -202,42 +206,153 @@ internal fun BearerCode(text: String) {
     }
 }
 
-/**
- * A bearer note of `amount` to hand over: its code, Copy and Share, then
- * `buttons`. The note is money: what is copied is marked sensitive.
- */
+/** What a small code says to whoever shows it: it is as good as the note while the note waits. */
+internal const val BEARER_DROP_WARNING =
+    "Anyone with this code can take the money until it is taken. The note's own code, text and tap still work without relays."
+
+/** What fetching a note by its small code tells the relays. */
+internal const val BEARER_DROP_FETCH_TELLS =
+    "Fetching asks these relays for the note, and tells them this device's address."
+
+/** The relays a small code names, by host, each once: no scheme. */
+internal fun bearerDropRelays(relays: List<String>): List<String> = relays.map(::host).distinct()
+
+/** Until when the relays keep a note left on them, `expiresAt` in seconds since 1970. */
+internal fun bearerDropKept(expiresAt: ULong): String = "Kept on relays until ${at(expiresAt.toLong())}"
+
+/** Copy and Share of a bearer `text`, sensitive as it is money; `tag` names the buttons `tag-copy` and `tag-share`. */
 @Composable
-internal fun BearerNote(text: String, amount: ULong, buttons: @Composable () -> Unit) {
+private fun CopyShare(text: String, tag: String) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember(text) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BigButton(if (copied) "Copied" else "Copy", Modifier.weight(1f).testTag("$tag-copy"), quiet = true) {
+            scope.launch {
+                val clip = ClipData.newPlainText("Bearer note", text)
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                clipboard.setClipEntry(ClipEntry(clip))
+                copied = true
+            }
+        }
+        BigButton("Share", Modifier.weight(1f).testTag("$tag-share"), quiet = true) {
+            context.startActivity(sharePaymentText(text))
+        }
+    }
+}
+
+/** The small code `code` of a note: its static code, its text, where it is kept and until when, and what it risks. */
+@Composable
+private fun BearerDrop(code: BearerDropCode, back: () -> Unit) {
+    val bitmap by produceState<Result<ImageBitmap>?>(null, code.qr) {
+        value = withContext(Dispatchers.Default) { runCatching { qrBitmap(code.qr) } }
+    }
+    val drawn = bitmap
+    LaunchedEffect(drawn) { drawn?.exceptionOrNull()?.let { AppLog.warn("showing a small bearer code", it) } }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        when {
+            drawn == null -> Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            drawn.isFailure -> Text(
+                "Can't draw this code. Copy or share its text instead.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+            else -> QrCode(drawn.getOrThrow(), description = "Small bearer note code", modifier = Modifier.testTag("bearer-drop-code"))
+        }
+        Text(
+            code.text,
+            modifier = Modifier.padding(top = 16.dp).testTag("bearer-drop-text"),
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(12.dp))
+        CopyShare(code.text, "bearer-drop")
+        Text(
+            bearerDropRelays(code.relays).joinToString(", "),
+            modifier = Modifier.padding(top = 16.dp).testTag("bearer-drop-relays"),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            bearerDropKept(code.expiresAt),
+            modifier = Modifier.testTag("bearer-drop-kept"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = muted,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            BEARER_DROP_WARNING,
+            modifier = Modifier.padding(top = 12.dp).testTag("bearer-drop-warning"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = muted,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        BigButton("Back to the full note", Modifier.fillMaxWidth().testTag("bearer-drop-back"), quiet = true, onClick = back)
+    }
+}
+
+/**
+ * A bearer note of `amount` to hand over: its code, Copy and Share, then
+ * `buttons`. The note is money: what is copied is marked sensitive. If
+ * `drop` is given, a small code can be had instead, the note left, encrypted,
+ * on relays: a failure is said in place, the note stays as it is.
+ */
+@Composable
+internal fun BearerNote(
+    text: String,
+    amount: ULong,
+    drop: (suspend () -> Result<BearerDropCode>)? = null,
+    buttons: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var code by remember(text) { mutableStateOf<BearerDropCode?>(null) }
+    var leaving by remember(text) { mutableStateOf(false) }
+    var failure by remember(text) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(16.dp))
         Text(msat(amount), modifier = Modifier.testTag("bearer-amount"), style = Heading)
         Spacer(Modifier.height(16.dp))
-        BearerCode(text)
-        Text(
-            BEARER_SHOWN,
-            modifier = Modifier.padding(top = 16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigButton(if (copied) "Copied" else "Copy", Modifier.weight(1f).testTag("bearer-copy"), quiet = true) {
-                scope.launch {
-                    val clip = ClipData.newPlainText("Bearer note", text)
-                    clip.description.extras = PersistableBundle().apply {
-                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+        val left = code
+        if (left != null) {
+            BearerDrop(left) { code = null }
+        } else {
+            BearerCode(text)
+            Text(
+                BEARER_SHOWN,
+                modifier = Modifier.padding(top = 16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            CopyShare(text, "bearer")
+            if (drop != null) {
+                Spacer(Modifier.height(12.dp))
+                BigButton("Small code", Modifier.fillMaxWidth().testTag("bearer-drop"), quiet = true, busy = leaving) {
+                    failure = null
+                    leaving = true
+                    scope.launch {
+                        drop().fold({ code = it }, { failure = explain(it) })
+                        leaving = false
                     }
-                    clipboard.setClipEntry(ClipEntry(clip))
-                    copied = true
                 }
-            }
-            BigButton("Share", Modifier.weight(1f).testTag("bearer-share"), quiet = true) {
-                context.startActivity(sharePaymentText(text))
+                failure?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.padding(top = 8.dp).testTag("bearer-drop-error"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -301,7 +416,7 @@ fun Bearers(engine: Engine, ui: Ui, id: String, back: () -> Unit) {
         failure?.let { Problem(it, error = false) }
         val text = note?.text
         if (note != null && text != null) {
-            BearerNote(text, note.amountMsat) {
+            BearerNote(text, note.amountMsat, drop = { engine.bearerDrop(note.id) }) {
                 PresentedNote(engine, note)
                 BigButton("Take back", Modifier.fillMaxWidth().testTag("bearer-take-back"), danger = true) {
                     error = null

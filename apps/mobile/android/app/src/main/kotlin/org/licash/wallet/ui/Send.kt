@@ -139,6 +139,8 @@ private sealed interface Step {
     data class BearerMade(val item: BearerItem) : Step
     /** A bearer note read, to take, or take back if made here. */
     data class TakeBearer(val note: Scanned.Bearer) : Step
+    /** A small code read, the note it points to on `relays`, not fetched yet: fetching tells them this device's address. */
+    data class BearerDrop(val relays: List<String>, val text: String) : Step
     /** A payment handed over that the wallet holds already: said plainly, not as a failure. */
     data object AlreadyHeld : Step
     data class Trust(val payment: String, val hub: String) : Step
@@ -321,6 +323,17 @@ fun Send(
         }
     }
 
+    // Fetched from the relays only once agreed to, then taken as any bearer note read.
+    fun fetchBearer(drop: Step.BearerDrop) {
+        step = Step.Busy("Fetching the note")
+        scope.launch {
+            step = engine.openBearerDrop(drop.text).fold(
+                { if (it is Scanned.Bearer) Step.TakeBearer(it) else Step.Failed("This is not a bearer note.", "Not a bearer note") },
+                { Step.Failed(explain(it), "Couldn't fetch it") },
+            )
+        }
+    }
+
     suspend fun quoting(address: String, amount: ULong?): Step {
         step = Step.Quoting
         return engine.payoutQuote(address, amount, cashOut).fold(
@@ -377,6 +390,7 @@ fun Send(
                         // Taking a bearer note: nothing else is read.
                         bearerOnly -> when (scanned) {
                             is Scanned.Bearer -> Step.TakeBearer(scanned)
+                            is Scanned.BearerDrop -> Step.BearerDrop(scanned.relays, scanned.text)
                             else -> Step.Failed("This is not a bearer note.", "Not a bearer note")
                         }
                         scanned is Scanned.Code -> when {
@@ -390,6 +404,7 @@ fun Send(
                         }
                         scanned is Scanned.Payment -> taking(text, false)
                         scanned is Scanned.Bearer -> Step.TakeBearer(scanned)
+                        scanned is Scanned.BearerDrop -> Step.BearerDrop(scanned.relays, scanned.text)
                         scanned is Scanned.Invoice -> engine.invoiceQuote(text).fold(
                             { Step.Invoice(text, it) },
                             { Step.Failed(explain(it)) },
@@ -712,11 +727,26 @@ fun Send(
                                 back,
                                 if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null,
                             )
-                            is Step.BearerMade -> BearerNote(s.item.text.orEmpty(), s.item.amountMsat) {
+                            is Step.BearerMade -> BearerNote(
+                                s.item.text.orEmpty(),
+                                s.item.amountMsat,
+                                drop = { engine.bearerDrop(s.item.id) },
+                            ) {
                                 PresentedNote(engine, s.item)
                                 BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
                             }
                             is Step.TakeBearer -> TakeBearer(s.note, { takeBearer(s.note) }, back)
+                            is Step.BearerDrop -> Outcome(
+                                Tone.ASK,
+                                "Fetch the note?",
+                                "${bearerDropRelays(s.relays).joinToString(", ")}\n\n$BEARER_DROP_FETCH_TELLS",
+                                titleTag = "send-bearer-drop",
+                                detailTag = "ask",
+                            ) {
+                                BigButton("Fetch note", Modifier.fillMaxWidth().testTag("bearer-drop-fetch")) { fetchBearer(s) }
+                                Spacer(Modifier.height(12.dp))
+                                BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
+                            }
                             Step.AlreadyHeld -> Done("Already received", back, ALREADY_RECEIVED)
                             is Step.NoNote -> Ask(
                                 "Send without the note?",

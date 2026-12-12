@@ -40,6 +40,7 @@ import org.licash.core.AppTerms
 import org.licash.core.BackupFound
 import org.licash.core.BackupStep
 import org.licash.core.Balance
+import org.licash.core.BearerDropCode
 import org.licash.core.BearerItem
 import org.licash.core.BearerQuote
 import org.licash.core.BearerStatus
@@ -2476,6 +2477,16 @@ class Engine(context: Context) {
         refresh()
         got
     }
+
+    /**
+     * Leave the bearer note `id`, waiting, on the relays its hub names,
+     * encrypted, and give a small code to fetch it by. Each call leaves it
+     * again; the note itself stays as it was.
+     */
+    suspend fun bearerDrop(id: String): Result<BearerDropCode> = io { locked { it.bearerDrop(id) } }
+
+    /** The note a small code `text` points to, fetched from its relays: as a scanned bearer note. */
+    suspend fun openBearerDrop(text: String): Result<Scanned> = io { locked { it.openBearerDrop(text) } }
 
     /** The bearer notes made or taken here, newest first: what the wallet knows, asking no hub. */
     suspend fun bearers(): Result<List<BearerItem>> = io { local { it.bearers() } }
