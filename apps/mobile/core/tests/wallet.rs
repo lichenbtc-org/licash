@@ -35,9 +35,9 @@ use licash_hub_service::{
 };
 use licash_mobile::{
     activity_json, bearers::bearer_frames, default_relays, set_logger, wallet_exists, Activity,
-    Balance, BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Fees,
-    FeesRaised, Kind, LicashError, Logger, Network, Onchain, PaidTo, PayOffer, PayQuote, Rate,
-    ScanRead, Scanned, State, TorClient, Wallet, BEARER_MEMO, BEARER_TAKEN_BACK,
+    Balance, BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Dust,
+    DustPlace, Fees, FeesRaised, Kind, LicashError, Logger, Network, Onchain, PaidTo, PayOffer,
+    PayQuote, Rate, ScanRead, Scanned, State, TorClient, Wallet, BEARER_MEMO, BEARER_TAKEN_BACK,
     BEARER_TAKEN_BACK_MEMO,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
@@ -1196,6 +1196,69 @@ fn a_phone_pays_all_its_notes_at_a_hub_to_a_code_leaving_under_a_sat() {
     let asked = bob.payment_code(Some(500_000)).unwrap();
     assert!(alice.pay_all_quote(asked.qr).is_err());
     assert!(alice.pay_all_quote("garbage".into()).is_err());
+}
+
+#[test]
+fn a_phone_donates_what_is_too_little_to_send_to_its_hub_with_no_fee() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let hub = bob.hubs().unwrap()[0].url.clone();
+    let open = bob.payment_code(None).unwrap();
+    assert_eq!(alice.dust().unwrap(), []);
+
+    // Paid down to 500 msat, under what any payment costs: sending all has
+    // nothing to send.
+    let held = notes(&alice);
+    alice
+        .pay(open.qr.clone(), Some(held - 1_500), None, None)
+        .unwrap();
+    assert!(alice.pay_all_quote(open.qr).is_err());
+    let left = notes(&alice);
+    assert_eq!(left, 500);
+    let offered = alice.dust().unwrap();
+    assert_eq!(
+        offered,
+        [Dust {
+            place: DustPlace::Hub,
+            url: hub.clone(),
+            name: hub.clone(),
+            amount_msat: left
+        }]
+    );
+
+    let stale = alice.donate_dust(DustPlace::Hub, hub.clone(), left + 1);
+    assert!(invalid(stale).contains("not the dust"));
+    assert_eq!(notes(&alice), left);
+    assert!(!alice
+        .history()
+        .unwrap()
+        .iter()
+        .any(|a| a.kind == Kind::DustDonation));
+
+    alice
+        .donate_dust(DustPlace::Hub, hub.clone(), left)
+        .unwrap();
+    assert_eq!(notes(&alice), 0);
+    assert_eq!(alice.dust().unwrap(), []);
+    let history = alice.history().unwrap();
+    let donations: Vec<&Activity> = (history.iter())
+        .filter(|a| a.kind == Kind::DustDonation)
+        .collect();
+    assert_eq!(donations.len(), 1, "{history:?}");
+    let line = donations[0];
+    assert_eq!(
+        (line.amount_msat, line.fee_msat, line.state, &line.detail),
+        (left, 0, State::Done, &hub)
+    );
+    assert!(matches!(
+        alice.details(Kind::DustDonation, line.id.clone()).unwrap(),
+        Details::Notes { hub: h } if h == hub
+    ));
+    let notes_of = alice.notes_of(Kind::DustDonation, line.id.clone()).unwrap();
+    assert!(!notes_of.spent.is_empty());
+    assert!(alice.donate_dust(DustPlace::Hub, hub, left).is_err());
 }
 
 #[test]

@@ -51,6 +51,7 @@ pub mod contacts;
 mod contracts;
 mod devices;
 mod donations;
+pub mod dust;
 mod exits;
 mod fees;
 mod moves;
@@ -71,6 +72,7 @@ pub use bridges::{
 };
 pub use contacts::Contact;
 pub use devices::{FrozenHub, HubExport};
+pub use dust::{Dust, DustPlace};
 pub use recoveries::DisputeTrial;
 pub use samples::BalanceSample;
 pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Way};

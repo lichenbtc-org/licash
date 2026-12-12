@@ -872,6 +872,7 @@ export interface BridgeLine {
   description: string | null;
   created_at: number;
   settled_at: number | null;
+  dust_donation: boolean;
 }
 
 export interface BridgeAccount {
@@ -881,6 +882,8 @@ export interface BridgeAccount {
   activity: BridgeLine[];
   lightning_address: string | null;
   zap_key: string | null;
+  withdrawable_msat: number | null;
+  dust_msat: number | null;
 }
 
 export interface AppTerms {

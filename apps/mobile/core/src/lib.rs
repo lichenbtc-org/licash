@@ -34,6 +34,7 @@ mod wallet {
     #[cfg(feature = "vaults")]
     pub mod contracts;
     pub mod devices;
+    pub mod dust;
     #[cfg(feature = "vaults")]
     pub mod exits;
     #[cfg(feature = "vaults")]
@@ -45,7 +46,7 @@ mod wallet {
 }
 #[cfg(not(feature = "native"))]
 pub use wallet::devices;
-pub use wallet::{bridges, cold, contacts, samples, stats};
+pub use wallet::{bridges, cold, contacts, dust, samples, stats};
 #[cfg(all(feature = "vaults", not(feature = "native")))]
 pub use wallet::{contracts, exits, recoveries, safety};
 
@@ -68,9 +69,9 @@ pub use tor::TorClient;
 pub use wallet::{
     backup_file_most, find_backup, give_up_notes, state_bundle_most, upgrade_summary,
     wallet_exists, AppTerms, BalancePoint, BalanceSample, Bridge, BridgeAccount, BridgeApp,
-    BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, DisputeTrial, ExportedNotes,
-    Flow, FoundBridge, FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes, StatEvent,
-    Stats, TopUpRules, UpgradeCount, UpgradeHub, UpgradeSummary, Wallet, Way,
+    BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, DisputeTrial, Dust, DustPlace,
+    ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes,
+    StatEvent, Stats, TopUpRules, UpgradeCount, UpgradeHub, UpgradeSummary, Wallet, Way,
 };
 
 pub use bearers::{BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
@@ -1569,6 +1570,13 @@ pub enum Kind {
     /// [`Kind::Refreshed`], which the wallet did for itself (a refresh or a
     /// reshaping).
     SentToSelf,
+    /// A balance too small to pay out, given whole to the hub or bridge
+    /// that held it ([`Wallet::donate_dust`]): its `amount` what was
+    /// given, its `fee` 0, its `detail` the URL of the hub or bridge.
+    /// Pending until made; failed if the bridge refused it. One to a hub
+    /// is a line per spend, by the payment's id, and has notes; one to a
+    /// bridge has none, and its `id` is the donation's.
+    DustDonation,
 }
 
 /// The `detail` of the line of a bearer note made here and taken back.

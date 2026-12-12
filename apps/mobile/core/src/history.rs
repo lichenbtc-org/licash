@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use bitcoin::{OutPoint, Txid};
 use licash_wallet::{
-    Bearer, BearerState, CodeActivity, DepositState, Msat, PartTo, PaymentCode, PaymentNote,
-    PayoutProgress, PayoutState, Swap, SwapState, Transport,
+    Bearer, BearerState, BridgeDust, CodeActivity, DepositState, DustState, Msat, PartTo,
+    PaymentCode, PaymentNote, PayoutProgress, PayoutState, Swap, SwapState, Transport,
 };
 
 use crate::{
@@ -87,6 +87,7 @@ pub fn history<T: Transport>(
         let bearer = made.get(sent.id.as_str());
         let to_self = sent.payee == me;
         let kind = match bearer {
+            _ if sent.dust_donation => Kind::DustDonation,
             Some(_) => Kind::Bearer,
             None if to_self && sent.maintenance => Kind::Refreshed,
             None if to_self => Kind::SentToSelf,
@@ -101,12 +102,17 @@ pub fn history<T: Transport>(
             },
         };
         let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
+        // A donation is all fee to its hub: shown as what was given.
+        let (amount, fee) = match sent.dust_donation {
+            true => (sent.fee, Msat::ZERO),
+            false => (sent.amount, sent.fee),
+        };
         history.push(Activity {
             id: sent.id,
             kind,
             state,
-            amount_msat: sent.amount.msat(),
-            fee_msat: sent.fee.msat(),
+            amount_msat: amount.msat(),
+            fee_msat: fee.msat(),
             detail,
             at: Some(sent.created_at),
             memo,
@@ -114,6 +120,7 @@ pub fn history<T: Transport>(
             code: None,
         });
     }
+    history.extend(wallet.bridge_dust()?.into_iter().map(bridge_dust_activity));
     let deposits = wallet.deposits()?;
     let invoices = wallet.invoices()?;
     // A move's notes, and an invoice's, are received under its lock:
@@ -235,6 +242,28 @@ pub fn history<T: Transport>(
     Ok(history)
 }
 
+/// A donation to a bridge's operator as a line: the bridge's URL its
+/// `detail`, nothing paid on top.
+fn bridge_dust_activity(d: BridgeDust) -> Activity {
+    let state = match d.state {
+        DustState::Pending => State::Pending,
+        DustState::Done => State::Done,
+        DustState::Failed => State::Failed,
+    };
+    Activity {
+        id: d.id,
+        kind: Kind::DustDonation,
+        state,
+        amount_msat: d.amount.msat(),
+        fee_msat: 0,
+        detail: d.url,
+        at: Some(d.created_at),
+        memo: None,
+        from: None,
+        code: None,
+    }
+}
+
 /// Of `deposits`, the coins contracts' fundings spent, each with its value
 /// and block, as the wallet's journal found it: the coin is listed no more
 /// once its spend is in a block, but the journal keeps every coin found.
@@ -273,6 +302,10 @@ pub fn notes_of<T: Transport>(
         | Kind::Refreshed
         | Kind::SentToSelf
         | Kind::Bearer => vec![id.clone()],
+        Kind::DustDonation => match wallet.sends()?.iter().any(|s| s.id == id) {
+            true => vec![id.clone()],
+            false => Vec::new(),
+        },
         Kind::Moved => {
             let deposit = wallet.deposits()?.into_iter().find(|d| d.hash == id);
             deposit.ok_or_else(unknown)?.lock.into_iter().collect()
@@ -356,6 +389,18 @@ pub fn details<T: Transport>(
         Kind::Sent | Kind::Refreshed | Kind::SentToSelf | Kind::Bearer => {
             let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
             let hub = sent.ok_or_else(unknown)?.hub;
+            Ok(Details::Notes { hub })
+        }
+        Kind::DustDonation => {
+            let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
+            let hub = match sent {
+                Some(sent) => sent.hub,
+                None => {
+                    (wallet.bridge_dust()?.into_iter().find(|d| d.id == id))
+                        .ok_or_else(unknown)?
+                        .url
+                }
+            };
             Ok(Details::Notes { hub })
         }
         Kind::Received | Kind::Funded => {
@@ -1008,5 +1053,38 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: 
         memo: note.and_then(|n| n.text.clone()),
         from,
         code: Some(at.code.label.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_donation_to_a_bridge_is_a_line_of_what_was_given_by_its_state_with_no_fee() {
+        let line = |state| {
+            bridge_dust_activity(BridgeDust {
+                id: "ab".repeat(32),
+                url: "https://bridge.example".into(),
+                amount: Msat::from_msat(800),
+                created_at: 7,
+                state,
+            })
+        };
+        for (dust, shown) in [
+            (DustState::Pending, State::Pending),
+            (DustState::Done, State::Done),
+            (DustState::Failed, State::Failed),
+        ] {
+            let line = line(dust);
+            assert_eq!(line.state, shown);
+            assert_eq!(line.kind, Kind::DustDonation);
+            assert_eq!(
+                (line.amount_msat, line.fee_msat, line.at),
+                (800, 0, Some(7))
+            );
+            assert_eq!(line.detail, "https://bridge.example");
+            assert_eq!(line.id, "ab".repeat(32));
+        }
     }
 }

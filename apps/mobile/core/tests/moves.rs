@@ -1651,6 +1651,12 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     );
     assert_eq!(held(&hubs, &alice, 1), before + 100_000);
     assert_eq!(balance(&alice), 399_000);
+    // What a payout of all of it pays exactly: no dust to donate of that.
+    let account = alice.bridge_account(url.clone()).unwrap();
+    let all = account.withdrawable_msat.expect("a bridge that says it");
+    assert!(0 < all && all < 399_000, "{all}");
+    assert_eq!(account.dust_msat, None);
+    assert!(account.activity.iter().all(|a| !a.dust_donation));
 
     // An app, paying at most 100 a week; revoked.
     let terms = licash_mobile::AppTerms {

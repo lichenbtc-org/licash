@@ -35,8 +35,8 @@ use licash_blockdn::Named;
 use licash_chain_client::Source;
 use licash_mobile::{
     bearers, upgrade_summary, wallet_exists, Activity, AppTerms, BearerScan, ChainSource, Contract,
-    ContractRange, ContractTerms, DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote,
-    Network, PayoutQuote, Scan, TopUpRules, TorClient, UpgradeSummary, Wallet,
+    ContractRange, ContractTerms, DisputeTrial, DustPlace, Fees, Kind, LicashError, LnurlPay,
+    MoveQuote, Network, PayoutQuote, Scan, TopUpRules, TorClient, UpgradeSummary, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1172,6 +1172,9 @@ impl Host {
             "withdraw_bridge" true (url: String, amount_msat: u64) =>
                 w.withdraw_bridge(url, amount_msat);
             "top_up_bridges" true () => w.top_up_bridges();
+            "dust" false () => w.dust();
+            "donate_dust" true (place: DustPlace, url: String, amount_msat: u64) =>
+                w.donate_dust(place, url, amount_msat);
             // The notes of the bridge as text to import elsewhere.
             "export_bridge" true (url: String) => w.export_bridge(url);
             "import_notes" true (export: String) => w.import_notes(export);

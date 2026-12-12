@@ -948,6 +948,7 @@ export const bridgeAccount: BridgeAccount = {
       "app": null,
       "created_at": 1700000000,
       "description": "top up",
+      "dust_donation": false,
       "fee_msat": 0,
       "incoming": true,
       "settled_at": null,
@@ -970,8 +971,10 @@ export const bridgeAccount: BridgeAccount = {
     }
   ],
   "balance_msat": 5000,
+  "dust_msat": null,
   "lightning_address": "me@bridge.example",
   "reserved_msat": 0,
+  "withdrawable_msat": null,
   "zap_key": "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6"
 };
 export const appTerms: AppTerms = {

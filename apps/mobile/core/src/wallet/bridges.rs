@@ -80,6 +80,16 @@ pub struct BridgeAccount {
     pub balance_msat: u64,
     /// Held for payments under way.
     pub reserved_msat: u64,
+    /// What a payout to the wallet of notes pays exactly now: all it can,
+    /// the hub's fee on top within the balance, so that it leaves nothing.
+    /// None if the bridge does not say.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub withdrawable_msat: Option<u64>,
+    /// What the account holds that is too little to pay out, and may be
+    /// donated to the bridge's operator ([`Wallet::donate_dust`]): none if
+    /// the bridge does not offer it, or the account does not qualify.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub dust_msat: Option<u64>,
     pub apps: Vec<BridgeApp>,
     /// Its payments and invoices, newest first.
     pub activity: Vec<BridgeLine>,
@@ -156,6 +166,10 @@ pub struct BridgeLine {
     pub description: Option<String>,
     pub created_at: i64,
     pub settled_at: Option<i64>,
+    /// A donation of the whole account to the bridge's operator.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = false))]
+    pub dust_donation: bool,
 }
 
 /// A top-up made, by hand or by the rules ([`Wallet::top_up_bridges`]):
@@ -441,14 +455,19 @@ pub async fn withdraw<T: Transport>(
 }
 
 /// Top up each bridge whose rules say so, in notes at its hub: none if no
-/// bridge has rules.
+/// bridge has rules. First, as each round does, the donations to bridges
+/// the owner approved and whose answer did not come are asked again, best
+/// effort: no new one is ever made.
 pub async fn top_up_all<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
 ) -> Result<Vec<BridgeTopUp>, LicashError> {
+    let _background = licash_wallet::Background::enter();
+    if let Err(e) = wallet.settle_bridge_dust(None).await {
+        tracing::info!("donations to bridges not settled: {e}");
+    }
     if !wallet.bridges()?.iter().any(|b| b.rules.is_some()) {
         return Ok(Vec::new());
     }
-    let _background = licash_wallet::Background::enter();
     let done = wallet.top_up_bridges().await?;
     Ok(done
         .into_iter()
@@ -535,6 +554,8 @@ pub fn account_of(account: bridge::Account) -> BridgeAccount {
     BridgeAccount {
         balance_msat: account.balance,
         reserved_msat: account.reserved,
+        withdrawable_msat: account.withdrawable,
+        dust_msat: account.dust,
         apps: account.connections.into_iter().map(app_of).collect(),
         activity: (account.activity.into_iter())
             .map(|a| BridgeLine {
@@ -546,6 +567,7 @@ pub fn account_of(account: bridge::Account) -> BridgeAccount {
                 description: a.description,
                 created_at: a.created_at,
                 settled_at: a.settled_at,
+                dust_donation: a.dust_donation,
             })
             .collect(),
         lightning_address: account.lightning_address,

@@ -1716,6 +1716,9 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             licash_mobile::bridges::withdraw(w()?.as_ref(), &url, amount_msat).await.map_err(Failure::from)?;
         "top_up_bridges" true () =>
             licash_mobile::bridges::top_up_all(w()?.as_ref()).await.map_err(Failure::from)?;
+        "dust" false () => licash_mobile::dust::list(w()?.as_ref()).await.map_err(Failure::from)?;
+        "donate_dust" true (place: licash_mobile::dust::DustPlace, url: String, amount_msat: u64) =>
+            licash_mobile::dust::donate(w()?.as_ref(), place, &url, amount_msat).await.map_err(Failure::from)?;
         "export_bridge" true (url: String) =>
             licash_mobile::bridges::export(w()?.as_ref(), &url).await.map_err(Failure::from)?;
         "import_notes" true (export: String) =>

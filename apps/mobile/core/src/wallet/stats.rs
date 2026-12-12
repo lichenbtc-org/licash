@@ -463,8 +463,8 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
     match line.kind {
         Kind::Onchain | Kind::Closed | Kind::SentOnchain => return None,
         // A bearer note made leaves the wallet as a payment does: what
-        // comes back is a receipt.
-        Kind::Sent | Kind::Bearer => {
+        // comes back is a receipt. A dust donation leaves it whole, no fee.
+        Kind::Sent | Kind::Bearer | Kind::DustDonation => {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
@@ -689,6 +689,19 @@ mod tests {
         assert_eq!(at(Kind::Received, State::Done, 0).fee_msat, 0);
         // A coin is the journal's, not the history's.
         assert!(line_event(&line("c", Kind::Onchain, State::Done, 5, 0, 1), &records).is_none());
+    }
+
+    #[test]
+    fn a_dust_donation_is_money_sent_whole_with_no_fee() {
+        let records = records();
+        let event = line_event(
+            &line("d", Kind::DustDonation, State::Done, 800, 0, 10),
+            &records,
+        )
+        .unwrap();
+        assert_eq!(event.flow, Flow::Sent);
+        assert_eq!(event.amount_msat, 800);
+        assert_eq!((event.fee_msat, event.hub_fee_msat), (0, Some(0)));
     }
 
     #[test]
