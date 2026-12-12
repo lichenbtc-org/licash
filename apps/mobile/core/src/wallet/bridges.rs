@@ -84,6 +84,9 @@ pub struct BridgeAccount {
     /// Its payments and invoices, newest first.
     pub activity: Vec<BridgeLine>,
     pub lightning_address: Option<String>,
+    /// The Nostr key, as an npub, whose zaps its Lightning Address takes
+    /// ([`Wallet::bridge_zap_key`]): none, it takes no zaps.
+    pub zap_key: Option<String>,
 }
 
 /// An app connected to a bridge account over NWC.
@@ -397,6 +400,19 @@ pub async fn address<T: Transport>(
     ))
 }
 
+/// Set the Nostr key, `key` an npub or in hex, whose zaps the account's
+/// Lightning Address at the bridge at `url` takes, or none: the account as
+/// it then is. A blank key is refused, not taken for none.
+pub async fn zap_key<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    url: &str,
+    key: Option<String>,
+) -> Result<BridgeAccount, LicashError> {
+    Ok(account_of(
+        wallet.bridge_zap_key(url, key.as_deref()).await?,
+    ))
+}
+
 /// Top the account at the bridge at `url` up by `amount_msat`, in notes at
 /// its hub, the hub's fee at most `max_fee_msat` on top if given: credited
 /// whole.
@@ -533,6 +549,9 @@ pub fn account_of(account: bridge::Account) -> BridgeAccount {
             })
             .collect(),
         lightning_address: account.lightning_address,
+        zap_key: account
+            .zap_key
+            .map(|k| licash_wallet::npub(&k).unwrap_or(k)),
     }
 }
 
@@ -729,6 +748,17 @@ impl Wallet {
         name: Option<String>,
     ) -> Result<BridgeAccount, LicashError> {
         self.operation(address(&self.wallet, &url, name))
+    }
+
+    /// Set the Nostr key, `key` an npub or in hex, whose zaps the account's
+    /// Lightning Address at the bridge at `url` takes, or none: the account
+    /// as it then is.
+    pub fn bridge_zap_key(
+        &self,
+        url: String,
+        key: Option<String>,
+    ) -> Result<BridgeAccount, LicashError> {
+        self.operation(zap_key(&self.wallet, &url, key))
     }
 
     /// Top the account at the bridge at `url` up by `amount_msat`, in notes

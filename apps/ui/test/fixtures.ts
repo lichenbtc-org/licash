@@ -971,7 +971,8 @@ export const bridgeAccount: BridgeAccount = {
   ],
   "balance_msat": 5000,
   "lightning_address": "me@bridge.example",
-  "reserved_msat": 0
+  "reserved_msat": 0,
+  "zap_key": "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6"
 };
 export const appTerms: AppTerms = {
   "budget_msat": 10000000,

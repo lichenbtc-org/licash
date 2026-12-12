@@ -1165,6 +1165,8 @@ impl Host {
             "revoke_app" true (url: String, key: String) => w.revoke_app(url, key);
             "bridge_address" true (url: String, name: Option<String>) =>
                 w.bridge_address(url, name);
+            "bridge_zap_key" true (url: String, key: Option<String>) =>
+                w.bridge_zap_key(url, key);
             "top_up_bridge" true (url: String, amount_msat: u64, max_fee_msat: Option<u64>) =>
                 w.top_up_bridge(url, amount_msat, max_fee_msat);
             "withdraw_bridge" true (url: String, amount_msat: u64) =>

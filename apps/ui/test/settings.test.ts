@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords } from "../src/settings-apps";
+import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -105,6 +105,11 @@ describe("connected apps", () => {
     const budgeted = { ...app, budget_msat: 100_000, spent_msat: 20_000 };
     expect(appWords({ ...budgeted, period: "weekly" })).toBe("Pays, 20 sat of 100 sat a week");
     expect(appWords({ ...budgeted, period: "never" })).toBe("Pays, 20 sat of 100 sat");
+  });
+
+  test("words a zap key short, or none", () => {
+    expect(zapKeyWords(null)).toBe("None");
+    expect(zapKeyWords("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6")).toBe("npub180cvv07…yjh6w6");
   });
 
   test("connects an app that pays with 10,000 sat a week unless another budget is typed, never unlimited", () => {

@@ -15,6 +15,8 @@ const HUB2 = "http://127.0.0.1:38339";
 const BRIDGE = "http://127.0.0.1:38341";
 const PASSWORD = "correct horse battery";
 const MINUTE = 60_000;
+const ZAP_NPUB = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+const ZAP_SHORT = "npub180cvv07…yjh6w6";
 
 test.describe.configure({ mode: "serial" });
 
@@ -510,6 +512,14 @@ test("5h. a bridge is chosen by the wallet from the relay, topped up, and paid a
   await a.getByTestId("to-bridges").click();
   await a.getByTestId("bridge").first().click();
   await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d(\.\d{1,3})? sat/, { timeout: 2 * MINUTE });
+  // A zap key: one that is no key refused, then its npub set and shown short.
+  await a.getByTestId("bridge-zap-key").click();
+  await a.getByTestId("zap-key").fill("npub1nothing");
+  await a.getByTestId("save-zap-key").click();
+  await expect(a.getByTestId("problem").filter({ hasText: "Couldn't set the zap key" })).toContainText("a Nostr public key", { timeout: MINUTE });
+  await a.getByTestId("zap-key").fill(ZAP_NPUB);
+  await a.getByTestId("save-zap-key").click();
+  await expect(a.getByTestId("bridge-zap-key-value")).toHaveText(ZAP_SHORT, { timeout: MINUTE });
   // An app connected to it is given its URI once.
   await a.getByTestId("connect-app").click();
   await a.getByTestId("app-name").fill("A test app");
@@ -532,6 +542,11 @@ test("5i. a bridge is forgotten, and added again by its address: its account is 
   await a.getByTestId("bridge-url").fill(BRIDGE);
   await a.getByTestId("add-bridge").click();
   await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d(\.\d{1,3})? sat/, { timeout: 2 * MINUTE });
+  // Its zap key, kept by the bridge, then cleared.
+  await expect(a.getByTestId("bridge-zap-key-value")).toHaveText(ZAP_SHORT, { timeout: MINUTE });
+  await a.getByTestId("bridge-zap-key").click();
+  await a.getByTestId("clear-zap-key").click();
+  await expect(a.getByTestId("bridge-zap-key-value")).toHaveText("None", { timeout: MINUTE });
   await a.getByRole("button", { name: "Home" }).click();
 });
 

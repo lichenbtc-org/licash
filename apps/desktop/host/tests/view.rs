@@ -687,7 +687,8 @@ fn more() -> String {
         "balance_msat": 5_000, "reserved_msat": 0, "apps": [app.clone()],
         "activity": [{"incoming": true, "state": "done", "amount_msat": 1_000, "fee_msat": 0,
             "app": null, "description": "top up", "created_at": 1_700_000_000, "settled_at": null}],
-        "lightning_address": "me@bridge.example"}))),
+        "lightning_address": "me@bridge.example",
+        "zap_key": "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6"}))),
     );
     add(
         "appTerms",

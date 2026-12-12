@@ -1717,6 +1717,30 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     let cleared = alice.bridge_address(url.clone(), None).unwrap();
     assert_eq!(cleared.lightning_address, None);
 
+    // Its zap key, set as hex or an npub and shown as an npub; a key refused,
+    // blank or not, leaves it as it was; then cleared.
+    let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+    let hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    assert_eq!(cleared.zap_key, None);
+    let by_hex = alice.bridge_zap_key(url.clone(), Some(hex.into())).unwrap();
+    assert_eq!(by_hex.zap_key.as_deref(), Some(npub));
+    let by_npub = alice
+        .bridge_zap_key(url.clone(), Some(format!(" {npub} ")))
+        .unwrap();
+    assert_eq!(by_npub.zap_key.as_deref(), Some(npub));
+    for refused in ["npub1nothing", "", "  "] {
+        assert!(
+            alice
+                .bridge_zap_key(url.clone(), Some(refused.into()))
+                .is_err(),
+            "{refused:?}"
+        );
+    }
+    let kept = alice.bridge_account(url.clone()).unwrap().zap_key;
+    assert_eq!(kept.as_deref(), Some(npub));
+    let unzapped = alice.bridge_zap_key(url.clone(), None).unwrap();
+    assert_eq!(unzapped.zap_key, None);
+
     // Frozen for good, its notes the phone's to claim; nothing paid out
     // from then on, until discarded and unfrozen.
     let exported = alice.export_bridge(url.clone()).unwrap();

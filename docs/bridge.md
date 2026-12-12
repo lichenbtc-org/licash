@@ -124,7 +124,8 @@ At its first `--public-url https://domain`, the bridge serves LNURL-pay at
 (`licash-wallet bridge address NAME`), so payers reach it at `NAME@domain`.
 The bridge signs zap receipts with its own key, so an address takes zaps
 only for the Nostr public key its owner set for the account
-(`licash-wallet bridge zap-key NPUB`, `--clear` to remove it, a signed
+(`licash-wallet bridge zap-key NPUB`, `--clear` to remove it, or "Zap
+key" on the bridge's page in the Android, desktop and web apps; a signed
 request to `/v1/bridge/zap-key`): without one, it does not offer zaps
 (`allowsNostr` is false) and refuses a zap request, and with one, it
 refuses a request whose single `p` tag names another key before making an

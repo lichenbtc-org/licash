@@ -692,7 +692,12 @@ a public URL gives the account a Lightning Address, which Receive shows
 in its Other tab: one named at random (two words and two digits,
 `amber-falcon-27`) as the bridge is added, if the account has none yet,
 renamed or cleared by a tap. One the account already has is kept, and
-bridges added before are left as they are. Custodial: the bridge holds what the account does.
+bridges added before are left as they are. Its "Zap key" row sets the
+Nostr key (an npub, or 64 hex digits) the address takes zaps for, or
+clears it: without one, the address takes plain payments only (see
+[docs/bridge.md](bridge.md#lightning-addresses-and-zaps)). A key refused
+leaves the one set as it was. The desktop app and the web wallet have the
+same row. Custodial: the bridge holds what the account does.
 
 Should the bridge's hub stop cooperating, "Freeze and export its notes"
 freezes an owner bridge for good and imports its notes; those an open

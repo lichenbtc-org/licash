@@ -880,6 +880,7 @@ export interface BridgeAccount {
   apps: BridgeApp[];
   activity: BridgeLine[];
   lightning_address: string | null;
+  zap_key: string | null;
 }
 
 export interface AppTerms {

@@ -1708,6 +1708,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             licash_mobile::bridges::revoke(w()?.as_ref(), &url, &key).await.map_err(Failure::from)?;
         "bridge_address" true (url: String, name: Option<String>) =>
             licash_mobile::bridges::address(w()?.as_ref(), &url, name).await.map_err(Failure::from)?;
+        "bridge_zap_key" true (url: String, key: Option<String>) =>
+            licash_mobile::bridges::zap_key(w()?.as_ref(), &url, key).await.map_err(Failure::from)?;
         "top_up_bridge" true (url: String, amount_msat: u64, max_fee_msat: Option<u64>) =>
             licash_mobile::bridges::top_up(w()?.as_ref(), &url, amount_msat, max_fee_msat).await.map_err(Failure::from)?;
         "withdraw_bridge" true (url: String, amount_msat: u64) =>

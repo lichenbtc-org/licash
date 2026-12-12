@@ -98,6 +98,16 @@ internal fun rulesWords(rules: TopUpRules?): String = when (rules) {
     else -> "Below ${msat(rules.belowMsat)}, up to ${msat(rules.upToMsat)}, ${msat(rules.dailyMsat)} a day at most"
 }
 
+internal const val ZAP_KEY_MEANS =
+    "Zaps to your Lightning Address are receipted on Nostr for this key, your profile's npub. Without one, it takes no zaps."
+
+/** A zap key, an npub, in a line. */
+internal fun zapKeyWords(key: String?): String = when {
+    key.isNullOrEmpty() -> "None"
+    key.length > 20 -> "${key.take(12)}…${key.takeLast(6)}"
+    else -> key
+}
+
 /** What an app may do and has spent, in words. */
 internal fun appWords(app: BridgeApp): String {
     if (app.revoked) return "Revoked"
@@ -250,6 +260,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     var account by remember { mutableStateOf<BridgeAccount?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
+    var zapping by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var revoking by remember { mutableStateOf<BridgeApp?>(null) }
     var exporting by remember { mutableStateOf(false) }
@@ -277,6 +288,12 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
                 account?.lightningAddress ?: "None",
                 tag = "bridge-address",
                 onClick = { naming = true },
+            )
+            Line(
+                "Zap key",
+                zapKeyWords(account?.zapKey),
+                tag = "bridge-zap-key",
+                onClick = { zapping = true },
             )
         }
     }
@@ -308,6 +325,10 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     if (naming) NameAddress(engine, url, account?.lightningAddress) { named ->
         naming = false
         named?.let { account = it }
+    }
+    if (zapping) ZapKey(engine, url, account?.zapKey) { set ->
+        zapping = false
+        set?.let { account = it }
     }
     if (connecting) ConnectApp(engine, url) { connecting = false; reload() }
     revoking?.let { app ->
@@ -521,6 +542,36 @@ private fun NameAddress(engine: Engine, url: String, address: String?, done: (Br
             }
             if (address != null) {
                 TextButton(enabled = !busy, onClick = { name(null) }) { Text("Clear") }
+            }
+        }
+        Waited(rememberWait(busy, failed = error != null))
+        error?.let { Problem(it) }
+    }
+}
+
+/** The Nostr key the account's zaps are for, set or cleared: the account as it then is, or none if left. A key refused leaves the one set as it was. */
+@Composable
+private fun ZapKey(engine: Engine, url: String, key: String?, done: (BridgeAccount?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var typed by remember { mutableStateOf(key.orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun set(to: String?) {
+        busy = true
+        scope.launch {
+            engine.setBridgeZapKey(url, to).onSuccess { done(it) }.onFailure { error = explain(it) }
+            busy = false
+        }
+    }
+    Sheet("Zap key", dismiss = { done(null) }, dismissable = !busy) {
+        Say(ZAP_KEY_MEANS)
+        Field(typed, "Nostr public key (npub)", "zap-key") { typed = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(enabled = typed.isNotBlank() && !busy, onClick = { set(typed.trim()) }, modifier = Modifier.testTag("save-zap-key")) {
+                Text("Save")
+            }
+            if (key != null) {
+                TextButton(enabled = !busy, onClick = { set(null) }, modifier = Modifier.testTag("clear-zap-key")) { Text("Clear") }
             }
         }
         Waited(rememberWait(busy, failed = error != null))

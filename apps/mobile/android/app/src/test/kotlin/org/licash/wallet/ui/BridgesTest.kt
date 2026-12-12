@@ -64,6 +64,15 @@ class BridgesTest {
     }
 
     @Test
+    fun a_zap_key_is_said_short_or_none() {
+        assertEquals("None", zapKeyWords(null))
+        assertEquals(
+            "npub180cvv07…yjh6w6",
+            zapKeyWords("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6"),
+        )
+    }
+
+    @Test
     fun an_app_that_pays_starts_with_ten_thousand_sat_a_week() {
         assertEquals("10000", DEFAULT_APP_BUDGET_SAT)
         assertEquals(10_000_000uL, msatOf(DEFAULT_APP_BUDGET_SAT))

@@ -83,6 +83,15 @@ export function appBudget(pay: boolean, typed: string, period: BudgetPeriod): { 
   return budget === null ? null : { budget_msat: budget, period };
 }
 
+export const ZAP_KEY_MEANS =
+  "Zaps to your Lightning Address are receipted on Nostr for this key, your profile's npub. Without one, it takes no zaps.";
+
+/** A zap key, an npub, in a line (Android's `zapKeyWords`). */
+export function zapKeyWords(key: string | null): string {
+  if (!key) return "None";
+  return key.length > 20 ? `${key.slice(0, 12)}…${key.slice(-6)}` : key;
+}
+
 /** What top-up rules say, in a line (Android's `rulesWords`). */
 export function rulesWords(rules: TopUpRules | null): string {
   return rules ? `Below ${msat(rules.below_msat)}, up to ${msat(rules.up_to_msat)}, ${msat(rules.daily_msat)} a day at most` : "Topped up by hand";
@@ -273,7 +282,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
   const refresh = () => setAgain((n) => n + 1);
   const bridge = useAnswer<Bridge[]>("bridges", undefined, again)?.find((b) => b.url === props.url) ?? null;
   const account = useAnswer<BridgeAccount>("bridge_account", { url: props.url }, again);
-  const [sheet, setSheet] = useState<"connect" | "remove" | "export" | { revoke: BridgeApp } | null>(null);
+  const [sheet, setSheet] = useState<"connect" | "remove" | "export" | "zap" | { revoke: BridgeApp } | null>(null);
   return (
     <>
       <Group>
@@ -285,6 +294,9 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <Line label="Balance" value={account ? msat(account.balance_msat) : "…"} testid="bridge-balance" />
         {account && account.reserved_msat > 0 ? <Line label="Held for payments" value={msat(account.reserved_msat)} /> : null}
         {account ? <Line label="Lightning Address" value={account.lightning_address ?? "None"} /> : null}
+        {account && bridge?.addresses ? (
+          <Entry title="Zap key" value={zapKeyWords(account.zap_key)} tooltip={account.zap_key ?? undefined} onClick={() => setSheet("zap")} testid="bridge-zap-key" valueTestid="bridge-zap-key-value" />
+        ) : null}
       </Group>
       <Group title="Move">
         <AmountAction
@@ -320,6 +332,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <Entry title="Remove bridge" danger onClick={() => setSheet("remove")} testid="remove-bridge" />
       </Group>
       {sheet === "connect" ? <ConnectApp url={props.url} close={() => { setSheet(null); refresh(); }} /> : null}
+      {sheet === "zap" ? <ZapKeySheet url={props.url} zapKey={account?.zap_key ?? null} close={() => { setSheet(null); refresh(); }} /> : null}
       {sheet === "remove" ? (
         <Confirm
           title="Remove bridge"
@@ -434,6 +447,31 @@ function RulesEditor(props: { url: string; rules: TopUpRules | null; done: () =>
       <Button label="Save" kind="quiet" disabled={!rules} onClick={() => save(rules)} testid="rules-save" />
       {props.rules ? <Button label="Turn off" kind="quiet" onClick={() => save(null)} testid="rules-off" /> : null}
     </div>
+  );
+}
+
+/** The Nostr key the account's zaps are for, set or cleared (Bridges.kt `ZapKey`); a key refused leaves the one set as it was. */
+function ZapKeySheet(props: { url: string; zapKey: string | null; close: () => void }) {
+  const core = useCore();
+  const [typed, setTyped] = useState(props.zapKey ?? "");
+  const [busy, setBusy] = useState(false);
+  const { failure, run } = useAction();
+  const set = async (key: string | null) => {
+    setBusy(true);
+    const done = await run(() => core.call<BridgeAccount>("bridge_zap_key", { url: props.url, key }));
+    setBusy(false);
+    if (done) props.close();
+  };
+  return (
+    <Sheet title="Zap key" close={props.close} busy={busy}>
+      <Say text={ZAP_KEY_MEANS} />
+      <Field label="Nostr public key (npub)">
+        <input value={typed} onInput={(e) => setTyped(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="zap-key" />
+      </Field>
+      {failure ? <Problem title="Couldn't set the zap key" failure={failure} /> : null}
+      <Button label="Save" disabled={!typed.trim() || busy} onClick={() => set(typed.trim())} testid="save-zap-key" />
+      {props.zapKey ? <Button label="Clear" kind="quiet" disabled={busy} onClick={() => set(null)} testid="clear-zap-key" /> : null}
+    </Sheet>
   );
 }
 

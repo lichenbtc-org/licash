@@ -1806,6 +1806,10 @@ class Engine(context: Context) {
     suspend fun nameBridgeAddress(url: String, name: String?): Result<BridgeAccount> =
         io { local { it.bridgeAddress(url, name) } }
 
+    /** Set the Nostr key, an npub or in hex, whose zaps the account's Lightning Address at `url` takes, or none. */
+    suspend fun setBridgeZapKey(url: String, key: String?): Result<BridgeAccount> =
+        io { local { it.bridgeZapKey(url, key) } }
+
     /** The first Lightning Address of an account at a bridge, if any: none asked of bridges serving none. */
     suspend fun bridgeAddress(): Result<String?> = io {
         local { w ->

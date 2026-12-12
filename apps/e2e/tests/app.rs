@@ -1669,6 +1669,18 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone
         .tagged("bridge-address", &format!("phone@{host}"), 30)
         .await?;
+    // A zap key set by its npub, shown short: the address takes zaps for it.
+    phone.tap_id("bridge-zap-key").await?;
+    phone
+        .fill_id(
+            "zap-key",
+            "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6",
+        )
+        .await?;
+    phone.tap_id("save-zap-key").await?;
+    phone
+        .tagged("bridge-zap-key", "npub180cvv07…yjh6w6", 30)
+        .await?;
     // Shown on Receive, under its Other tab.
     phone.back_past_sheet_to("bridge").await?;
     phone.tap("Back").await?;
@@ -1688,6 +1700,7 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         .get_json(&format!("{bridge}/.well-known/lnurlp/phone"))
         .await?;
     ensure!(pay["tag"] == "payRequest", "{pay}");
+    ensure!(pay["allowsNostr"] == true, "{pay} takes no zaps");
     let callback = pay["callback"].as_str().context("a callback")?;
     let invoice = eco.get_json(&format!("{callback}?amount=1000000")).await?;
     let pr = invoice["pr"]
