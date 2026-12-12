@@ -61,6 +61,12 @@ describe("installing the web page (Add to Dock, Add to Home Screen)", () => {
   test("the policy lets the page read its manifest, from itself only", async () => {
     expect(await pagesPolicy()).toContain("manifest-src 'self'");
   });
+  test("a web page's tab says it is the web wallet, the desktop window keeps the index's title", async () => {
+    const build = await Bun.file("build.ts").text();
+    expect(await Bun.file("index.html").text()).toContain("<title>Licash</title>");
+    expect(build).toContain('const webTitle = "<title>Licash web wallet</title>"');
+    expect(build).toContain("const html = web ? index.replace(sharedTitle, webTitle) : index;");
+  });
   test("the build copies them beside a web page, not into the desktop's", async () => {
     const build = await Bun.file("build.ts").text();
     expect(build).toContain('"manifest.webmanifest"');

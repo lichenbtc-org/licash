@@ -18,6 +18,9 @@ const installFiles = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "a
 // The wasm package's files: the glue, the module, and the garbling workers' script, which the wallet's worker starts.
 const wasmFiles = ["licash_web.js", "licash_web_bg.wasm", "garble-worker.js"];
 const wasmPackage = "../web/core/pkg";
+// The browser tab's title: the desktop window keeps the index's, a web page says it is the web wallet.
+const sharedTitle = "<title>Licash</title>";
+const webTitle = "<title>Licash web wallet</title>";
 
 // Preact's generic renderer ships a raw HTML fast path. The web wallet
 // only renders nodes and text. Disable that branch in the pinned build,
@@ -111,8 +114,13 @@ for (const target of targets.length ? targets : ["desktop"]) {
       }
     }
   }
-  if (target === "pages") await Bun.write(`${out}/index.html`, withPolicy(await Bun.file("index.html").text(), await pagesPolicy()));
-  else await cp("index.html", `${out}/index.html`);
+  const index = await Bun.file("index.html").text();
+  if (!index.includes(sharedTitle)) {
+    console.error(`index.html no longer has ${sharedTitle}, which the web build renames.`);
+    process.exit(1);
+  }
+  const html = web ? index.replace(sharedTitle, webTitle) : index;
+  await Bun.write(`${out}/index.html`, target === "pages" ? withPolicy(html, await pagesPolicy()) : html);
   await cp("src/style.css", `${out}/style.css`);
   await cp("icon.svg", `${out}/icon.svg`);
   // What makes the web page installable (Add to Dock, Add to Home Screen: a standalone app, which Safari keeps the data of).
