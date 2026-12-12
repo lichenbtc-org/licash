@@ -2,18 +2,35 @@
 
 ![Licash](assets/brand/banner.png)
 
-**Bitcoin ecash you can take back onchain.**
+**Bitcoin for everyday life.**
 
-Ecash is fast, private and works on any phone, but the mint can always run
-off with your sats. Licash fixes that. Next to your notes you hold your own
-Bitcoin contract with the hub: if the hub disappears or cheats, you claim
-your notes on Bitcoin, up to the amount you chose to protect. You prove
-nothing. The hub has to prove you already spent them, with a payment you
-signed, or pay.
+Get paid in bitcoin, pay a friend instantly or scan a Lightning invoice.
+Everyday Licash payments stay off the public blockchain. You don't need
+to manage channels, combine coins or deal with change.
 
-Like custodial ecash, but the mint can't rug you. Like an LSP, but your
-payments are private and you don't need to be online. No soft fork needed:
-built on
+**Keep spending money on your phone and savings in cold storage.** Say
+you get paid every Friday. On Android you can set Licash to move money
+to cold storage when your spending balance exceeds 1,000,000 sat, aiming
+to keep 200,000 sat before fees. Each withdrawal uses a fresh address
+and waits for an available swap within your fee limit.
+
+[Try the Mutinynet beta](#try-it) · [Android wallet](docs/android.md) · [Paper](paper/licash.pdf)
+
+![Licash Android beta on Mutinynet: spending balance and Lightning payment review](assets/android.png)
+
+## Bitcoin ecash you can take back onchain
+
+A hub issues digital cash. Swap providers connect it to Lightning,
+onchain Bitcoin and other hubs. You choose how much of your balance to
+protect with a Bitcoin contract. If the hub disappears, you can recover
+the protected amount onchain without it. You sign a claim. The hub has
+to prove you spent the money or pay.
+
+Without a live contract, or above its limit, you trust the hub. Come
+back before the renewal deadline, keep a current backup and leave
+bitcoin onchain for recovery fees. [How recovery works](docs/faq.md#your-money).
+
+No soft fork needed: built on
 [Lichen](https://github.com/lichenbtc-org/lichen) contracts, enforced on
 Bitcoin with BABE.
 
@@ -24,9 +41,10 @@ Bitcoin with BABE.
 - **Your exit, nobody else's.** The contract's bitcoin is locked for you
   alone, and only you can start a recovery: nobody can force you onchain.
   An old backup is paid exactly what is still unspent, never punished.
-- **Private.** The hub cannot link a note's spending to its issuance, so it
-  sees neither your balance, nor what a payment is worth, nor who pays whom. Each coin you receive is
-  swapped in on its own: no consolidation, no change onchain.
+- **Private.** The hub cannot link a note's spending to its issuance.
+  Incoming coins can be swapped separately, without consolidating them
+  onchain. [What the hub sees](docs/faq.md#what-does-the-hub-see) explains
+  the limits, including timing and network addresses.
 - **Built for a phone.** Payments are instant and almost free, and you get
   paid while offline. The phone only signs, and it can hand its contracts
   to your laptop or server.
@@ -51,9 +69,6 @@ A hub charges a fee to open a contract, and interest on any bitcoin it
 locks up beside yours when you protect more than you put in. Each hub
 sets its own prices, and the wallet shows them before you open. A recovery
 on Bitcoin, if you ever need one, is paid from your own coins there.
-
-Think of it as a checking account: keep your savings in cold storage, and
-spend from Licash.
 
 ## Try it
 

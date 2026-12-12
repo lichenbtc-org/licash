@@ -8,21 +8,13 @@ under a Jetpack Compose UI.
 
 ### First run
 
-With no wallet, the app opens on a five-slide tour, skippable, that tells
-Licash with gold: bitcoin is like gold, too slow, costly and public to pay
-a baker with, so people pay with digital cash a hub issues, alone only a
-promise (an IOU); Licash's is backed by a contract ("Real bitcoin is locked
-for you alone. If the hub fails, you take your balance back onchain."); and
-that contract protects her balance ("Your contract protects your balance"):
-she chooses how much, locks bitcoin in it, her hub can add its own, and her
-balance is protected up to that amount (said as what it protects, so what
-is beyond it is plainly not, and never as insurance, which pays at an
-insurer's discretion, not for sure). No page says token or vault. Skip
-goes to the last slide at the first run, and leaves the tour in Settings'
-replay.
+With no wallet, the app opens on three slides: Pay like cash, Keep
+payments private and Stay in control. Skip goes to the last slide.
+Settings keeps the five-slide explanation of digital cash, hubs and
+contracts, where Skip leaves the tour.
 Its last slide creates or restores the wallet (and picks a test network,
 "Use mainnet" going back). It never shows for a wallet already there.
-Settings replays it as "How Licash works", ending on "Guide me to a contract"
+Settings' "How Licash works" ends on "Guide me to a contract"
 while no contract is opening or protecting, which sets a contract up as below
 even for a wallet in use, until a contract asked for since protects or "Hide
 guide" is tapped. With a contract already, it ends on "Done" alone. The pictures are drawn
@@ -39,7 +31,11 @@ screen (`ui/Setup.kt`), in Home's place:
    words' own sheet says the second fact again: "To restore you need the
    backup and your 24 words." The automatic backup sheet says once what it does ("Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.") Its sheet
    here has no "Back up now": the first backup is written at once. "Later" puts it off; Home still suggests the words once
-   the wallet holds something.
+   the wallet holds something. Viewing or copying the words does not
+   dismiss that reminder. "I wrote them down" does. This does not verify
+   a backup: check the last successful write and that the folder syncs
+   off the phone. Restored wallets and earlier installations keep their
+   existing reminder state.
 2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
    for now), each is asked what it says of itself: the first with room
    for a contract is "Recommended" and added in a tap, one saying it has
@@ -111,21 +107,30 @@ several coins at once), as does a tap on what Receive says it received.
 
 ### Home
 
-Home is the balance, a gauge of how much of it is protected, one line while
-something is going on, at most one suggested next step, Receive and Send.
-Less than 512 sat on credit beside what is protected reads as all
-protected, as on a hub's page (512 sat is the least a payout pays, so a
-claim on Bitcoin could not pay it: `LEAST_PAYOUT`); 512 sat or more on
-credit never reads as 100%. With nothing protected, any amount is not
-protected.
+Home shows the available Licash balance, with onchain bitcoin separate.
+When only onchain bitcoin remains, it is the main figure, labeled
+"Held onchain". Only available Licash funds count toward the contract
+coverage gauge. Tap the amount for **Balance**, which includes pending
+amounts and shows the contract coverage, uncovered funds and onchain coins.
+
+**Balance > Empty wallet** reviews outstanding payments, connected
+accounts, unclaimed bearer notes, contracts and coins. Opening the page
+does not withdraw anything or check a bearer note with its hub. Review
+each item separately. Wait for recoveries to finish before spending
+their fee coins. Cold storage is not part of this wallet.
+
+Receive identifies compatible senders and estimates remaining protection
+at the receiving hub. A contract still opening or at a different hub does
+not cover an incoming payment. When the destination or current coverage
+is unknown, don't rely on the payment being protected.
+
 Contracts of graph 18 and later, the only ones hubs quote and the app opens,
 hold no reserve of hers; what is said of a reserve here and below is of
 earlier contracts, which the app now refuses.
 The balance counts the reserve of each contract whose price is paid (its
 funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until
-it ends, so opening a contract takes only its cost from the balance. Home
-counts it as protected without saying it apart; behind the balance it is a
+it ends, so opening a contract takes only its cost from the total. It is a
 row of its own, "In reserve", in its own color (blue) on the bar there,
 apart from what contracts cover (green) and bitcoin held onchain (amber). The part of a contract's cap she funded herself counts
 as protected too, from its funding's block until her wallet holds the notes
@@ -327,12 +332,14 @@ scanned from the start.
 Its state lives in `files/tor`; an earlier version's, in the wallet's
 directory, moves there once (left where it is if it cannot).
 
-Cold storage, in advanced mode (or once set up), is a page of its own in
-Settings: the extended public key of an external wallet's account (a zpub,
+Cold storage is available in Settings without Advanced mode. Scan or
+enter the extended public key of an external wallet's account (a zpub,
 or an xpub with native segwit or taproot addresses chosen), a threshold,
 an amount kept and a fee limit in percent (1,000,000 sat, 200,000 and 1% at
 first), and an optional wallet birthday (by default the chain's height
-then). Each withdrawal is at least the threshold over what is kept: with
+then). Compare the full public key and address type against your cold
+storage before enabling withdrawals. A withdrawal can start on the next
+sync. Each withdrawal is at least the threshold over what is kept: with
 less than that at one hub, it waits. On each sync, once the notes exceed
 the threshold, all but what is kept is paid out from the hub holding the
 most (those frozen for a recovery device, below, neither counted nor
@@ -443,9 +450,10 @@ an amount chosen. A `licash:` code is paid in notes only, through a swap to
 a hub it names if the app trusts none. A `licash:` code that
 names no amount also offers "Send all" under the amount: all the notes at the
 one hub of the code the wallet trusts and holds most at (never a swap), the
-amount solved to whole sat so that the hub's fee, notes made included, takes
-the rest. Under a sat stays behind as change (more only where the notes cannot
-be spent together: another keyset, or more notes than one payment spends); it
+amount calculated to the millisatoshi after the fee for a payment without
+change. When the notes cannot be spent together, a smaller whole-sat
+payment can leave a remainder. The review shows the hub and, when known,
+what will remain available there. It
 is reviewed as any payment, held to the amount and fee quoted, and refused
 with nothing paid if the notes or the hub's terms changed. The web and desktop
 wallets offer it too (`pay_all_quote`). Lightning invoices carry their amounts
@@ -461,6 +469,12 @@ typed `ContractEndsSoon`, and the app says "Your contract at HUB ends too soon
 for this. Renew it first." with a Renew button, in place of the review. A
 payout that fails otherwise says one sentence and Try again; the core's reason
 is shown in Advanced mode only.
+
+When a provider cannot quote a payment, or the amount is out of range,
+Send can offer a direct onchain transfer if the wallet has coins. It keeps
+the address and shows the fee and difference from the requested amount.
+One whole coin goes to that address minus the fee, with no change. Never
+use a different amount for a recipient that requires exact payment.
 
 Payouts and moves on Bitcoin claim their coins by the taproot key path when
 the provider (or hub) names the `cosign` feature: the app and the provider
@@ -859,16 +873,18 @@ asked when a payment there is refused for it (old beside new, then paid)
 and on the hub's page in Settings. A contract may be closed early with its
 hub, never without what it covers: Close says what the hub pays, the notes
 held there up to its cap, in one transaction on Bitcoin,
-and how much beyond the cap stays at the hub unprotected, which cashing out
-first takes too. The hub is asked whether anything spent those notes, then
+and how much beyond the cap stays at the hub. Cash out is a separate
+action on the hub page and uses a swap provider. Closing with the hub
+requires no swap provider. The hub is asked whether anything spent those notes, then
 retires them as it signs the fold; they leave the balance as the close is
 signed, and the row says it is closing until the fold is in a block. Should
 the hub not fold, the app files the same claim on Bitcoin by itself a little
 before its request's last block: a forced close on the notes already
 claimed. A contract that locks owed to the app depend on, or one too near
 its end, is forced closed instead; so is one whose hub does not take a claim
-with its fold yet. In advanced mode, a contract whose hub stopped
-answering can be forced closed: the notes it covers are claimed on Bitcoin
+with its fold yet. "Hub not responding?" in a live contract opens the
+force close review without Advanced mode. The claim is public and the
+wallet must stay online for deadlines. The notes it covers are claimed on Bitcoin
 (a note worth more than its cap for the cap, its excess lost) and paid back
 there once the hub's window to answer passed. On a test network, the
 force close sheet in advanced mode also offers to try a dispute, each off
