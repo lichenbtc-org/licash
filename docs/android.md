@@ -625,7 +625,7 @@ Off unless turned on in Settings, Advanced, "Tap phones to send". The
 sender's phone, showing a waiting bearer note (just made, or opened from
 Bearer notes) and in sight, presents it over NFC as a read-only NFC Forum Type 4
 tag (host card emulation, the NDEF application `D2760000850101`, the
-phone unlocked): one NDEF URI record, the note's text as it is. It does so
+phone unlocked): one NDEF URI record, the note's full text as it is, never a small code. It does so
 for 5 minutes at most and until the note is read once, nothing otherwise;
 opening the note again presents it again. Once read, it says so and asks
 the hubs every 5 seconds, for a minute at most, whether it was taken.
@@ -675,6 +675,35 @@ took it first, the app says so. Nothing is taken back by itself, however
 old the note is. The app asks the hubs whether a waiting note was taken
 when the list opens or is refreshed, and in a round at most once an hour,
 so its line in the history turns done once someone has taken it.
+
+A waiting note can also be handed over as a small code, in place of an
+animated one: "Small code", under the note's code (just made, or opened
+from Bearer notes), leaves the note on the Nostr relays its hub names for
+mailboxes, encrypted, and shows a short static QR code (one relay makes
+about 85 characters), its text with Copy and Share, the relays and until
+when they keep it; "Back to the full note" returns to the note's own code.
+The code holds the secret of a one-off key, made from the note's seed, and
+the relays (at most two); the relays hold a gift wrap to that key, sealed
+by a throwaway key, never the note or the code, as they hold mail. Every
+press leaves the note again, for the same code. The note's own code, text
+and tap still work and stay the default: a small code never replaces them,
+and a bearer note never depends on a relay.
+
+Relays learn the network addresses of the sender and of the one who
+fetches (unless through Tor), when, and that something was left for a key;
+the hub learns nothing it did not. The code is as good as the money while
+the note waits: show it as you would the note. There is no fee. Relays
+keep the note at least 12 days (it expires after 14 days, NIP-40, and its
+time may be up to 2 days early), and it carries the same 12-bit proof of work as
+for mail; nothing is deleted early. After that the code finds nothing, but
+the note still waits, to show again or take back.
+
+A small code scanned in Send's first step, or pasted, asks nothing of any
+relay: it says which relays it names, and "Fetch note" asks them, which
+tells them this device's address. The note fetched is checked against the
+code (it must be the note whose seed made it), then shown and taken as any
+bearer note scanned. A relay is named only if a hub could name it
+(`wss://` of a public host, or an onion service; any on regtest).
 
 ### Connected apps
 

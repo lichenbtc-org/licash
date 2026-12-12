@@ -99,6 +99,30 @@ given by its first characters. `bearer recover` of a note someone took
 fails (exit 1): the money is theirs. `resume` finishes a note whose making
 or taking was interrupted.
 
+`bearer drop ID` is another way to hand a waiting note over, in place of an
+animated QR code: it leaves the note, encrypted, on the Nostr relays its hub
+names for mailboxes (at most two it can write into a code: `wss://` of a
+public host, or an onion service) and prints on stdout alone a short code
+(`licash:licashdrop1...`, `tlicashdrop` on other networks), which is a small
+static QR code (`--qr` draws it on a terminal). The code holds the secret of
+a one-off key, made from the note's seed, and the relays; they hold a gift
+wrap to that key, sealed by a throwaway key, never the note or the code, as
+they hold mail. Each call leaves the note again, for the same code, and the
+note stays waiting: its text, QR code and NFC tag still work and stay the
+default. `receive` takes a drop code as it takes the note (argument, FILE or
+stdin), asks the relays it names for the note, checks it against the code,
+and takes it as any bearer note, with the same `--trust` and output. It
+fails with a message if the relays hold nothing for the code.
+Relays learn the network addresses of both sides (unless through Tor), when,
+and that something was left for a key; the hub learns nothing it did not.
+The code is as good as the money while the note waits. There is no fee.
+Relays keep the note at least 12 days (it expires after 14 days, NIP-40, and
+its time may be up to 2 days early) and it carries the same 12-bit proof of work as
+for mail; after that the code finds nothing, but the note still waits, to
+show again with `bearer show` or take back. `bearer drop --json` gives
+`{"id", "code", "relays", "expires_at"}` (`expires_at` in seconds since
+1970, the least time the relays keep it) and prints no QR code.
+
 A note that fits is a single QR code; a longer one is shown as an animated
 QR code, its parts shown in turn, as Cashu does. `--qr` draws it on a
 terminal (animated in place until Enter or Ctrl-C, then the text is

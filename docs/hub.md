@@ -481,8 +481,9 @@ any other on its network; wallets and observatories skip it too, and an
 announced URL of a host that is not public (a loopback, private or
 link-local address, `localhost`, or a local-only name). `/v1/info` also
 names the
-relays of its wallets' mailboxes, where payers send them payments: those
-of `--nostr-relay` unless `--mailbox-relay` names others. Wallets read the
+relays of its wallets' mailboxes, where payers send them payments and
+wallets leave bearer drops (a bearer note, encrypted, for a small QR code):
+those of `--nostr-relay` unless `--mailbox-relay` names others. Wallets read the
 first 8 of them only and, outside regtest, reach those among them that are
 `wss://` of a public host, or onion services. Reaching a hub, a provider or
 a relay directly (not through Tor or a proxy), a wallet resolves a public

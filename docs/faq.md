@@ -36,7 +36,11 @@ wallet, less the hub's fee to move it, so hand it over as you would cash.
 Until someone does, it is in limbo: counted in no balance, listed under
 Bearer notes, and you can take it back. It never expires, has no cap, and
 is never taken back by itself. Checking whether it was taken tells its hub
-that its notes belong together. See [Android](android.md#bearer-notes),
+that its notes belong together. Instead of the animated code it can be
+left, encrypted, on Nostr relays and handed over as a small static QR code,
+which is as good as the note while it waits and expires after about two
+weeks (the note then waits as before); the note's own code and text always
+work. See [Android](android.md#bearer-notes),
 [web](web.md#bearer-notes), [desktop](desktop.md#bearer-notes) and the
 [CLI](wallet-cli.md#bearer-notes).
 
