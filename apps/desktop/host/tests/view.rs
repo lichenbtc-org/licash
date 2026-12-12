@@ -915,6 +915,19 @@ fn the_host_answers_the_bearer_calls_as_the_other_hosts_do() {
     assert_eq!(taken.unwrap_err()["kind"], "invalid");
     let recovered = host.call("recover_bearer", json!({"id": "00"}));
     assert_eq!(recovered.unwrap_err()["kind"], "invalid");
+    let left = host.call("bearer_drop", json!({"id": "00"}));
+    assert_eq!(left.unwrap_err()["kind"], "invalid");
+    let opened = host.call("open_bearer_drop", json!({"text": "not a drop"}));
+    assert_eq!(opened.unwrap_err()["kind"], "invalid");
+    assert!(host.call("bearer_drop", json!({})).is_err());
+    assert_eq!(
+        serde_json::to_value(Scanned::BearerDrop {
+            relays: vec!["wss://relay.example".into()],
+            text: "licash-drop1...".into(),
+        })
+        .unwrap(),
+        json!({"type": "bearer_drop", "relays": ["wss://relay.example"], "text": "licash-drop1..."})
+    );
     let claimed = failure(LicashError::BearerClaimed);
     assert_eq!(claimed["kind"], "bearer_claimed");
     assert_eq!(claimed["message"], "someone already took this bearer note");

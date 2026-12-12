@@ -2038,6 +2038,100 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
 }
 
 #[test]
+fn a_phone_leaves_a_bearer_note_on_its_hubs_relays_for_a_code_another_opens() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let relay = net.runtime.block_on(net.relay.as_ref().unwrap().url());
+    let relay = relay.to_string();
+    let first = alice.make_bearer(None, 500_000).unwrap();
+    let second = alice.make_bearer(None, 300_000).unwrap();
+    let note_text = first.text.clone().unwrap();
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let code = alice.bearer_drop(first.id.clone()).unwrap();
+    let parsed: licash_wallet::BearerDrop = code.text.parse().unwrap();
+    assert_eq!(parsed.relays(), [relay.trim_end_matches('/')]);
+    assert_eq!(code.relays, parsed.relays());
+    assert_eq!(code.qr, code.text.to_ascii_uppercase());
+    assert!(code.text.len() < note_text.len() / 4, "{}", code.text.len());
+    let twelve_days = 12 * 86_400;
+    assert!(
+        (now + twelve_days - 60..=now + twelve_days + 60).contains(&code.expires_at),
+        "{} from {now}",
+        code.expires_at
+    );
+    assert!(!code.text.contains(&note_text));
+    assert_eq!(
+        alice
+            .bearers()
+            .unwrap()
+            .iter()
+            .find(|b| b.id == first.id)
+            .unwrap()
+            .state,
+        BearerStatus::Waiting,
+        "the note keeps waiting"
+    );
+
+    let Scanned::BearerDrop { relays, text } = bob.scanned(code.text.clone()).unwrap() else {
+        panic!("not a bearer drop")
+    };
+    assert_eq!((relays, text), (code.relays.clone(), code.text.clone()));
+    let Scanned::Bearer {
+        text: opened,
+        amount_msat,
+        ..
+    } = bob.open_bearer_drop(code.text.clone()).unwrap()
+    else {
+        panic!("not a bearer note")
+    };
+    assert_eq!(
+        (opened.as_str(), amount_msat),
+        (note_text.as_str(), 500_000)
+    );
+    let taken = bob.take_bearer(opened, false).unwrap();
+    assert_eq!((taken.kind, taken.state), (Kind::Received, State::Done));
+    assert_eq!(taken.amount_msat, 500_000);
+
+    // Left again on a second tap, the same code.
+    let again = alice.bearer_drop(second.id.clone()).unwrap();
+    assert_ne!(again.text, code.text);
+    assert_eq!(
+        alice.bearer_drop(second.id.clone()).unwrap().text,
+        again.text
+    );
+
+    // A code for a note never left finds nothing; one for a note taken is
+    // refused, and so is one taken back.
+    let unleft = alice.make_bearer(None, 200_000).unwrap();
+    let note: licash_wallet::BearerNote = unleft.text.clone().unwrap().parse().unwrap();
+    let drop = licash_wallet::BearerDrop::new(&note, std::slice::from_ref(&relay)).unwrap();
+    let reason = invalid(bob.open_bearer_drop(drop.to_string()));
+    assert!(reason.contains("hold no bearer note"), "{reason}");
+    alice.check_bearers().unwrap();
+    assert!(alice.bearer_drop(first.id.clone()).is_err());
+    alice.recover_bearer(unleft.id.clone()).unwrap();
+    assert!(alice.bearer_drop(unleft.id).is_err());
+    assert!(alice.bearer_drop("00".into()).is_err());
+    assert!(bob.open_bearer_drop("not a drop".into()).is_err());
+}
+
+#[test]
+fn a_hub_naming_no_relay_leaves_a_bearer_note_nowhere() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let made = alice.make_bearer(None, 500_000).unwrap();
+    let reason = invalid(alice.bearer_drop(made.id));
+    assert!(reason.contains("names no relay"), "{reason}");
+}
+
+#[test]
 fn bearer_notes_show_in_the_history_as_such_and_not_as_sent_or_received_alone() {
     let net = Net::new(true);
     let light = Light::new(&net);

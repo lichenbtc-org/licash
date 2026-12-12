@@ -975,6 +975,8 @@ impl Host {
                 w.make_bearer(hub, amount_msat);
             "take_bearer" true (text: String, trust: bool) => w.take_bearer(text, trust);
             "recover_bearer" true (id: String) => w.recover_bearer(id);
+            "bearer_drop" true (id: String) => w.bearer_drop(id);
+            "open_bearer_drop" true (text: String) => w.open_bearer_drop(text);
             "bearers" false () => w.bearers();
             "check_bearers" true () => w.check_bearers();
             "collect" true () => w.clone().collect_now();

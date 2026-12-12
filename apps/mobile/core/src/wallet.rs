@@ -14,7 +14,8 @@ use licash_nostr::{
 };
 use licash_transport::Http;
 use licash_wallet::{
-    in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin, REFERENCE_AMOUNT,
+    in_lane, BearerDrop, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin,
+    REFERENCE_AMOUNT,
 };
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -27,10 +28,10 @@ use crate::{
     },
     msat, onchain_msat,
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
-    Activity, Balance, BearerItem, BearerQuote, ChainError, ChainSource, Code, ContractTerms,
-    Details, FoundHub, Holding, Hub, HubWays, HubsFound, InvoiceQuote, Kind, LicashError,
-    LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Rate, Scan, Scanned,
-    State, TorClient,
+    Activity, Balance, BearerDropCode, BearerItem, BearerQuote, ChainError, ChainSource, Code,
+    ContractTerms, Details, FoundHub, Holding, Hub, HubWays, HubsFound, InvoiceQuote, Kind,
+    LicashError, LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Rate, Scan,
+    Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -1330,6 +1331,52 @@ impl Wallet {
         let taken = self.operation(bearers::recover(&self.wallet, &id))?;
         self.refresh();
         Ok(taken)
+    }
+
+    /// Leave the bearer note `id` this wallet made, still waiting, on the
+    /// relays its hub names, encrypted: the code that finds it again, a
+    /// small static QR code, never reveals it to them. Left again at each
+    /// call; the note stays waiting and its own text works as before.
+    pub fn bearer_drop(&self, id: String) -> Result<BearerDropCode, LicashError> {
+        let _timed = crate::log::timed("bearer_drop");
+        let note = self.wallet.bearer_to_drop(&id)?;
+        let hub = self.operation(self.wallet.hub_info(&note.url()))?;
+        let relays = hub.mailbox_relays(self.wallet.network());
+        if relays.is_empty() {
+            return Err(LicashError::invalid(
+                "its hub names no relay to leave it on",
+            ));
+        }
+        let (secret, text) = (
+            licash_wallet::bearer_drop::drop_mailbox_secret(&note),
+            note.to_string(),
+        );
+        let left = licash_nostr::mailbox::send_drop(&secret, &text, &relays, &self.route);
+        let took = self
+            .operation(left)
+            .map_err(|e| LicashError::from_any(e, |reason| LicashError::Unavailable { reason }))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        bearers::drop_code(
+            &note,
+            &took,
+            now + licash_nostr::mailbox::DROP_KEPT.as_secs(),
+        )
+    }
+
+    /// The bearer note the bearer drop code `text` finds on its relays, as
+    /// scanned ([`Scanned::Bearer`]), to take as any other.
+    pub fn open_bearer_drop(&self, text: String) -> Result<Scanned, LicashError> {
+        let _timed = crate::log::timed("open_bearer_drop");
+        let drop: BearerDrop = text.trim().parse()?;
+        drop.check(self.wallet.network())?;
+        let secret = drop.mailbox_secret();
+        let fetched = licash_nostr::mailbox::fetch_drop(&secret, drop.relays(), &self.route);
+        let contents = self
+            .operation(fetched)
+            .map_err(|e| LicashError::from_any(e, |reason| LicashError::Unavailable { reason }))?;
+        bearers::drop_opened(&self.wallet, &drop, &contents)
     }
 
     /// The bearer notes the wallet made or took, newest first, the ones
