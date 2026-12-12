@@ -17,6 +17,8 @@ const FIRST = 5_000;
 const SECOND = 2_999.5;
 /** A third note, read over NFC. */
 const TAPPED = 3_000;
+/** A fourth note, left on a relay under a small code. */
+const DROPPED = 2_000;
 
 test.describe.configure({ mode: "serial" });
 
@@ -331,4 +333,56 @@ test("7. a note held against the second phone is read over NFC and taken", async
 
 test("8. no page broke its content security policy", async () => {
   expect(problems).toEqual([]);
+});
+
+test("9. a note is left on a relay under a small static code, which the second wallet pastes, fetches and takes", async () => {
+  test.setTimeout(8 * MINUTE);
+  await makeNote(a, DROPPED);
+  await a.getByTestId("bearer-drop").click();
+  await expect(a.getByTestId("bearer-drop-note")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("bearer-drop-error")).toHaveCount(0);
+  await expect(a.getByTestId("bearer-drop-code").locator("svg.qr")).toBeVisible();
+  const code = ((await a.getByTestId("bearer-drop-text").textContent()) ?? "").trim();
+  expect(code).not.toMatch(/\s/);
+  expect(code.length).toBeGreaterThan(20);
+  expect(code.length).toBeLessThan(150);
+  await expect(a.getByTestId("bearer-drop-relays")).toBeVisible();
+  await expect(a.getByTestId("bearer-drop-expiry")).toBeVisible();
+  await expect(a.getByTestId("bearer-drop-warning")).toBeVisible();
+  // A code that does not change: the drawing is the same a moment later.
+  const drawing = a.getByTestId("bearer-drop-code").locator("svg.qr path");
+  const first = await drawing.getAttribute("d");
+  await a.waitForTimeout(2_000);
+  expect(await drawing.getAttribute("d")).toBe(first);
+  // The note itself is still there, to hand over as before.
+  await a.getByTestId("bearer-drop-back").click();
+  await expect(a.getByTestId("bearer-note").locator("svg.qr")).toBeVisible();
+  const text = ((await a.getByTestId("bearer-text").textContent()) ?? "").trim();
+  expect(text.length).toBeGreaterThan(code.length * 3);
+  console.log(`bearer note of ${DROPPED} sat: a code of ${code.length} characters for a note of ${text.length}`);
+  await a.getByTestId("done").click();
+
+  const before = await balanceOf(b);
+  await b.getByRole("button", { name: "Home" }).click();
+  await b.getByTestId("to-send").click();
+  await b.getByTestId("pay-to").fill(code);
+  await b.getByTestId("continue").click();
+  await expect(b.getByTestId("send-bearer-drop")).toBeVisible({ timeout: MINUTE });
+  await b.getByTestId("bearer-drop-fetch").click();
+  await expect(b.getByTestId("send-bearer")).toBeVisible({ timeout: MINUTE });
+  await expect(b.getByTestId("bearer-take-warning")).toBeVisible();
+  expect(satsIn(await b.getByTestId("review-amount").textContent())).toBe(DROPPED);
+  await b.getByTestId("take").click();
+  await expect(b.getByTestId("send-done")).toBeVisible({ timeout: 3 * MINUTE });
+  await expect(b.getByTestId("outcome")).toContainText("Received");
+  await expect(b.getByTestId("outcome")).toContainText("2,000 sat");
+  await b.getByTestId("done").click();
+  await b.getByRole("button", { name: "Home" }).click();
+  await expect.poll(async () => (await balanceOf(b)) - before, { timeout: 3 * MINUTE }).toBeGreaterThan(DROPPED - 300);
+
+  // The first wallet finds the note claimed.
+  await openPending(a);
+  await a.getByTestId("activity").filter({ hasText: "Waiting" }).click();
+  await expect(a.getByTestId("bearer-gone")).toContainText("Claimed by someone", { timeout: 3 * MINUTE });
+  await a.getByTestId("done").click();
 });
