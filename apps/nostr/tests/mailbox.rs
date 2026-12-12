@@ -260,6 +260,34 @@ async fn mail_done_with_is_not_returned_again_by_the_mailbox_kept() {
     kept.close().await;
 }
 
+#[tokio::test]
+async fn mail_skipped_is_said_skipped_once_by_the_mailbox_kept_yet_returned_again() {
+    let relay = MockRelay::run().await.unwrap();
+    let relays = [relay.url().await.to_string()];
+    let alice = [1; 32];
+    mailbox::send(&mailbox(alice), r#"{"paid":1}"#, &relays, &Route::Direct)
+        .await
+        .unwrap();
+    let kept = mailbox::Mailbox::open(&alice, &relays, &Route::Direct)
+        .await
+        .unwrap();
+    let mail = kept.fetch().await.unwrap();
+    assert_eq!(mail.len(), 1);
+    assert!(kept.first_skip(&mail[0].id));
+    assert!(!kept.first_skip(&mail[0].id));
+    assert_eq!(kept.fetch().await.unwrap(), mail);
+    assert!(!kept.first_skip(&mail[0].id));
+    assert!(kept.first_skip("not an identifier"));
+    assert!(kept.first_skip("not an identifier"));
+    kept.close().await;
+    // A mailbox opened anew says it again.
+    let anew = mailbox::Mailbox::open(&alice, &relays, &Route::Direct)
+        .await
+        .unwrap();
+    assert!(anew.first_skip(&mail[0].id));
+    anew.close().await;
+}
+
 /// A relay answering a full page of mail is asked the page before it, and
 /// so on: newer junk, anyone's to gift wrap, many of it in one second,
 /// hides no older payment there, and the relay read through is not said

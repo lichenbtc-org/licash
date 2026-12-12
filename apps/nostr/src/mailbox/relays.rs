@@ -100,6 +100,9 @@ pub struct Mailbox {
     /// returned again by the next, whether the relays are asked or not.
     /// The newest [`MAX_MAIL`] at most ([`keep_newest`]).
     returned: Mutex<BTreeSet<Event>>,
+    /// The mail said skipped once ([`Mailbox::first_skip`]): looked at
+    /// again, not said again. [`MAX_DONE`] at most.
+    told: Mutex<Done>,
     /// What the relays pushed since the last look, and which push.
     pushed: Arc<Mutex<Pushed>>,
     /// Told of each push: [`Mailbox::arrivals`].
@@ -219,6 +222,7 @@ impl Mailbox {
             route: route.clone(),
             done: Mutex::default(),
             returned: Mutex::default(),
+            told: Mutex::default(),
             pushed,
             arrived,
             listening,
@@ -391,6 +395,21 @@ impl Mailbox {
         if let Ok(id) = EventId::from_hex(id) {
             lock(&self.done).insert(id);
         }
+    }
+
+    /// Whether the mail of identifier `id` is skipped for the first time
+    /// since it was opened: looked at again at each look, until done with,
+    /// it is said skipped once. True for what is no identifier.
+    pub fn first_skip(&self, id: &str) -> bool {
+        let Ok(id) = EventId::from_hex(id) else {
+            return true;
+        };
+        let mut told = lock(&self.told);
+        let first = !told.contains(&id);
+        if first {
+            told.insert(id);
+        }
+        first
     }
 
     /// Disconnect from its relays.

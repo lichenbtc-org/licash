@@ -888,7 +888,9 @@ pub struct Collected {
     /// The payments taken: those the hubs kept first ([`Wallet::collect_inbox`]),
     /// then those mailed, oldest first.
     pub received: Vec<Received>,
-    /// Mail not taken, by its identifier, and why.
+    /// Mail not taken, by its identifier, and why: given up for good, or
+    /// looked at again, but said once while its mailbox is kept
+    /// ([`collect_kept`]).
     pub skipped: Vec<(String, String)>,
     /// Where payments were not looked for, a hub's URL or [`MAILBOX`], and
     /// why: looked for again next time.
@@ -917,7 +919,7 @@ pub async fn collect<T: Transport>(wallet: &Wallet<T>, route: &Route) -> anyhow:
         mail
     };
     let (inboxed, mail) = join(wallet.collect_inbox(), fetch).await;
-    collected(wallet, inboxed?, mail, |_| {})
+    collected(wallet, inboxed?, mail, |_| {}, |_| true)
 }
 
 /// [`collect`], looking through `kept`, the mailbox kept connected between
@@ -953,11 +955,17 @@ pub async fn collect_kept<T: Transport>(
     };
     let (inboxed, mail) = join(wallet.collect_inbox(), fetch).await;
     let mailbox = kept.as_ref();
-    collected(wallet, inboxed?, mail, |id| {
-        if let Some(mailbox) = mailbox {
-            mailbox.done(id);
-        }
-    })
+    collected(
+        wallet,
+        inboxed?,
+        mail,
+        |id| {
+            if let Some(mailbox) = mailbox {
+                mailbox.done(id);
+            }
+        },
+        |id| mailbox.is_none_or(|mailbox| mailbox.first_skip(id)),
+    )
 }
 
 /// What `inboxed` took, and the payments of `mail` taken as [`take`] does:
@@ -967,6 +975,7 @@ fn collected<T: Transport>(
     inboxed: licash_wallet::Inboxed,
     mail: anyhow::Result<(Vec<mailbox::Mail>, Vec<String>)>,
     done: impl FnMut(&str),
+    first_skip: impl FnMut(&str) -> bool,
 ) -> anyhow::Result<Collected> {
     let mut collected = Collected {
         received: inboxed.received,
@@ -978,7 +987,7 @@ fn collected<T: Transport>(
     match mail {
         Ok((mail, full)) => {
             collected.full = full;
-            take(wallet, mail, done, &mut collected)
+            take(wallet, mail, done, first_skip, &mut collected)
         }
         Err(e) if inboxed.served == 0 => return Err(e),
         Err(e) => collected.failed.push((MAILBOX.into(), format!("{e:#}"))),
@@ -996,12 +1005,15 @@ fn mailbox_relays<T: Transport>(wallet: &Wallet<T>) -> anyhow::Result<Vec<String
 }
 
 /// The payments of `mail` `wallet` takes, each once, into `collected`,
-/// told to `done` by their mail's identifier as are those taken before and
-/// those that are no payment: none of which to take again.
+/// told to `done` by their mail's identifier as are those taken before,
+/// those that are no payment and those that can never be taken: none of
+/// which to take again. The rest are taken again at the next look, said
+/// skipped only where `first_skip` says it is their first.
 fn take<T: Transport>(
     wallet: &Wallet<T>,
     mail: Vec<mailbox::Mail>,
     mut done: impl FnMut(&str),
+    mut first_skip: impl FnMut(&str) -> bool,
     collected: &mut Collected,
 ) {
     for mail in mail {
@@ -1022,8 +1034,16 @@ fn take<T: Transport>(
                 tracing::info!(id = %mail.id, %least, "mail paying less than the least collected");
             }
             Err(Error::AlreadyReceived) => done(&mail.id),
-            // Perhaps once its hub is trusted, say.
-            Err(e) => collected.skipped.push((mail.id, format!("not taken: {e}"))),
+            Err(e @ Error::ForeignKeyset(_)) => {
+                done(&mail.id);
+                collected.skipped.push((mail.id, format!("given up: {e}")));
+            }
+            // Perhaps once its hub is trusted, say: told the first time.
+            Err(e) => {
+                if first_skip(&mail.id) {
+                    collected.skipped.push((mail.id, format!("not taken: {e}")));
+                }
+            }
         }
     }
 }
