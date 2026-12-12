@@ -52,6 +52,18 @@ class FormatTest {
     }
 
     @Test
+    fun a_close_too_near_the_end_is_said_plainly_with_what_to_do() {
+        for (refusal in listOf(
+            "too near the end of this contract to close it with the hub",
+            "Couldn't close it: Too near the end of this contract to close it with the hub",
+        )) {
+            assertEquals(refusal, CLOSE_TOO_LATE, closeFailure(refusal))
+        }
+        assertTrue(CLOSE_TOO_LATE.contains("Cash out"))
+        for (word in listOf("fold", "force", "claim")) assertFalse(word, CLOSE_TOO_LATE.contains(word))
+    }
+
+    @Test
     fun no_bridge_to_keep_is_said_briefly() {
         assertEquals("No bridge found. Add one by its address below.", explain(LicashException.NoBridge()))
     }

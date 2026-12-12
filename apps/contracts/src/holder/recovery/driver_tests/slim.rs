@@ -192,6 +192,27 @@ async fn a_forced_close_without_coins_of_hers_is_refused_before_anything_is_made
     assert!(w.chain.sent.lock().unwrap().is_empty());
 }
 
+/// A contract ending (the tip at its request deadline) is forced closed by
+/// no one: refused before her recovery is kept or anything is sent, so the
+/// apps offer no forced close of it, and its reserve comes back at its close.
+#[tokio::test]
+async fn an_ending_contract_cannot_be_forced_closed() {
+    let w = World::slim();
+    let file = w.file();
+    let deadline = w.holder.signed().unwrap().base.parts().graph.request_height;
+    w.chain.to(deadline);
+    let refused = force_close(&w.wallet, &w.chain, &file, &w.id, rate())
+        .await
+        .unwrap_err();
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains(&format!("its protection ended at block {deadline}")),
+        "{refused}"
+    );
+    assert!(w.store.recovery(&w.id).unwrap().is_none());
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+}
+
 /// Coins that pay her publication are not enough without one besides for a
 /// challenge's fee, which the gate counts, nor is a coin that pays only that.
 #[tokio::test]

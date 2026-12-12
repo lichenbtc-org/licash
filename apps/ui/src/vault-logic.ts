@@ -519,7 +519,19 @@ export const NOTES_UNRECEIVED = "This contract's notes are still being received.
 const UNRECEIVED = /the notes she funded it with are not received yet/i;
 
 /** Why a vault was not closed, `reason` as the wallet says it: that refusal said as to wait, what to do about it; any other as it was (Format.kt `closeFailure`). */
-export const closeFailure = (reason: string): string => (UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : reason);
+export const closeFailure = (reason: string): string => (UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : TOO_NEAR_THE_END.test(reason) ? CLOSE_TOO_LATE : reason);
+
+/** Said of a contract too near its end to close with its hub (Format.kt `CLOSE_TOO_LATE`). */
+export const CLOSE_TOO_LATE = "This contract is too close to its end to close with the hub. Cash out what you hold there instead.";
+
+/** The core's refusal to close a contract that near its end: holder/fold.rs. */
+const TOO_NEAR_THE_END = /too near the end of this contract to close it with the hub/i;
+
+/** What an ending contract says in place of a close, `held` sat being at its hub (Words.kt `endedSays`): nothing can close it early, so what is held is told to be cashed out. */
+export const endedSays = (held: number): string =>
+  held > 0
+    ? "Its protection has ended, so it can't be closed early. What you hold at this hub is not protected: cash out to keep it safe."
+    : "Its protection has ended. Your reserve comes back by itself.";
 
 /** Whether the notes a vault was funded with are not in the balance yet: the core's driver records their receipt, and a close before it would lose them (Funding.kt `notesPending`). */
 export const notesPending = (c: Contract): boolean => c.funded > 0 && !c.funded_received;

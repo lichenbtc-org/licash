@@ -186,8 +186,17 @@ internal fun openFailure(reason: String): String =
  * funded it with not received yet, which a close would lose, said as that
  * and what to do about it. Anything else as it was.
  */
-internal fun closeFailure(reason: String): String =
-    if (UNRECEIVED.containsMatchIn(reason)) NOTES_UNRECEIVED else reason
+internal fun closeFailure(reason: String): String = when {
+    UNRECEIVED.containsMatchIn(reason) -> NOTES_UNRECEIVED
+    TOO_NEAR_THE_END.containsMatchIn(reason) -> CLOSE_TOO_LATE
+    else -> reason
+}
+
+/** Said of a contract too near its end to close with its hub (the hub could not be left time to fold). */
+internal const val CLOSE_TOO_LATE = "This contract is too close to its end to close with the hub. Cash out what you hold there instead."
+
+/** The core's refusal to close a contract that near its end (holder/fold.rs). */
+private val TOO_NEAR_THE_END = Regex("too near the end of this contract to close it with the hub", RegexOption.IGNORE_CASE)
 
 /** Said of a vault whose funded notes are not in the balance yet: closing waits for them. */
 internal const val NOTES_UNRECEIVED = "This contract's notes are still being received. Try closing it again in a moment."

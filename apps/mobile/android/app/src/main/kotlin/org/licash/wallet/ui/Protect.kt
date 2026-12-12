@@ -86,6 +86,7 @@ internal fun CoverRow(
     end: () -> Unit,
     forceClose: () -> Unit,
     giveUp: () -> Unit,
+    held: ULong = 0uL,
     allowFee: () -> Unit = {},
     safety: suspend () -> ContractSafety? = { null },
     inspection: suspend () -> ContractInspection? = { null },
@@ -187,7 +188,7 @@ internal fun CoverRow(
                 if (recovery != null) {
                     Forced(recovery, c.reserve, developer, giveUp, allowFee, height, copy, link, view)
                 } else {
-                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy)
+                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy, held)
                 }
                 details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs), copy = copy) }
             }
@@ -315,6 +316,7 @@ private fun Unfolded(
     height: Int,
     network: Network,
     copy: (String, String) -> Unit,
+    held: ULong = 0uL,
 ) {
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
@@ -371,7 +373,14 @@ private fun Unfolded(
     // Its id and funding: to quote to the hub or to look up, copied whole on a tap.
     Fact("Vault id", short(c.id), copy, copied = c.id, tag = "contract-id")
     if (developer) c.funding?.let { Fact("Funding transaction", it, copy, tag = "contract-funding") }
-    if (cover.held) {
+    if (state == ContractState.Ending) {
+        Text(
+            endedSays(held),
+            modifier = Modifier.testTag("ended-says"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else if (cover.held) {
         // Closing before the notes funded with it are received would lose them: it waits, and says so.
         val waiting = notesPending(c)
         if (waiting) {

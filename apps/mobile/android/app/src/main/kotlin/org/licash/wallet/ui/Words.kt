@@ -469,6 +469,19 @@ fun cover(
 }
 
 /**
+ * What an ending contract says in place of a close: neither a close with
+ * the hub nor a forced close is left once its protection ended, so what is
+ * `held` (sat) at its hub is told to be cashed out, and else that its
+ * reserve comes back by itself.
+ */
+fun endedSays(held: ULong): String =
+    if (held > 0uL) {
+        "Its protection has ended, so it can't be closed early. What you hold at this hub is not protected: cash out to keep it safe."
+    } else {
+        "Its protection has ended. Your reserve comes back by itself."
+    }
+
+/**
  * A protection forced closed, or closed with its hub and awaiting the
  * fold that pays it, as its row says it: where it `stands`, in a
  * word, and what it waits for (`says`), at the chain's `height`, 0 while

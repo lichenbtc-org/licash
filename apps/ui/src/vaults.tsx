@@ -45,6 +45,7 @@ import {
   checkInHours,
   CLOSE_WHEN,
   closeFailure,
+  endedSays,
   closeGets,
   closeMeans,
   cover,
@@ -331,6 +332,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const [sheet, setSheet] = useState<Sheets>(null);
   const [planning, setPlanning] = useState(false);
   const here = cover(c, height, secs);
+  const holdings = useAnswer<Holding[]>("holdings");
+  const heldSat = Math.floor((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000);
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
   const step = c.step && (c.seconds_left ?? 0) > 0 ? c.step : null;
   const left = step ? timeLeft(c.seconds_left ?? 0) : null;
@@ -441,7 +444,11 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                 </p>
               ) : null}
               <Copy compact label="Vault id" text={c.id} testid="contract-id" />
-              {here.held ? (
+              {c.state.type === "ending" ? (
+                <p class="hint" data-testid="ended-says">
+                  {endedSays(heldSat)}
+                </p>
+              ) : here.held ? (
                 <div class="vault-actions">
                   <Button label="Close contract" kind="quiet" small disabled={notesPending(c)} onClick={() => setSheet("end")} testid="close-contract" />
                   {advanced && here.on ? <Button label="Force close contract" kind="danger" small onClick={() => setSheet("force")} testid="force-close" /> : null}

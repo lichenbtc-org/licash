@@ -278,6 +278,7 @@ internal fun HubPage(
                     end = { ending = c },
                     forceClose = { forcing = c },
                     giveUp = { canceling = c.id },
+                    held = held / MSAT_PER_SAT,
                     allowFee = { allowing = c.id },
                 )
             }

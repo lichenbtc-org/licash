@@ -82,6 +82,12 @@ pub async fn close<T: Transport, C: Chain>(
     bail!("the hub kept refusing notes of hers: force the contract closed")
 }
 
+/// Why a close of a contract holding notes of hers is refused near the end
+/// of its protection, when only a forced close leaves time to file her
+/// claim (none is left once it ended). The apps match this sentence to say
+/// it in their words.
+const TOO_NEAR_THE_END: &str = "too near the end of this contract to close it with the hub";
+
 /// Most times a close is made again, her claim made anew each time.
 const RETRIES: usize = 4;
 
@@ -196,7 +202,7 @@ async fn close_once<T: Transport, C: Chain>(
     if claim.as_ref().is_some_and(|c| c.fresh) {
         // Her notes back before she is told why not: nothing is spent.
         let why = if near_end {
-            Some("too near the end of its protection to fold, with time left to force it closed on her claim: force it closed")
+            Some(TOO_NEAR_THE_END)
         } else if contract.folded.is_some() {
             // A fold signed before, of no claim, may still confirm: it pays
             // none, and would end her contract with her notes retired.

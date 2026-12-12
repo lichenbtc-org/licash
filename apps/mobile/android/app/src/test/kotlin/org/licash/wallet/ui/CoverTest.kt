@@ -107,6 +107,16 @@ class CoverTest {
     }
 
     @Test
+    fun an_ending_contract_says_what_it_holds_is_unprotected_or_that_the_reserve_returns() {
+        assertTrue(endedSays(185_679uL).contains("cash out"))
+        assertTrue(endedSays(185_679uL).contains("not protected"))
+        assertEquals("Its protection has ended. Your reserve comes back by itself.", endedSays(0uL))
+        for (said in listOf(endedSays(1uL), endedSays(0uL))) {
+            for (word in listOf("fold", "force", "claim")) assertFalse(word, said.contains(word))
+        }
+    }
+
+    @Test
     fun no_time_is_said_while_the_height_is_unknown() {
         val on = cover(contract(ContractState.Protecting), height = 0)
         assertNull(on.left)

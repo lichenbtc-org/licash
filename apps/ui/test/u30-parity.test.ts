@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Contract } from "../src/types";
-import { NOTES_UNRECEIVED, closeFailure, notesPending } from "../src/vault-logic";
+import { CLOSE_TOO_LATE, NOTES_UNRECEIVED, closeFailure, endedSays, notesPending } from "../src/vault-logic";
 
 const REFUSAL = "the notes she funded it with are not received yet: closed early, they would be lost";
 const vault = (over: Partial<Contract>): Contract => ({ funded: 0, funded_received: false, ...over }) as Contract;
@@ -19,6 +19,21 @@ describe("the core's refusal to close", () => {
     expect(closeFailure("its F is not buried in the chain yet")).toBe("its F is not buried in the chain yet");
     expect(closeFailure("")).toBe("");
     expect(closeFailure("the notes are lost")).toBe("the notes are lost");
+  });
+});
+
+describe("the core's refusal to close too near the end", () => {
+  test("is said plainly with what to do, however it is worded around", () => {
+    const refusal = "too near the end of this contract to close it with the hub";
+    for (const reason of [refusal, `Couldn't close it: ${refusal.toUpperCase()}`]) expect(closeFailure(reason)).toBe(CLOSE_TOO_LATE);
+    expect(CLOSE_TOO_LATE).toContain("Cash out");
+    expect(CLOSE_TOO_LATE).not.toMatch(/fold|force|claim/);
+  });
+  test("an ending contract offers cashing out what is held, or says its reserve returns by itself", () => {
+    expect(endedSays(185_679)).toContain("not protected");
+    expect(endedSays(185_679)).toContain("cash out");
+    expect(endedSays(0)).toBe("Its protection has ended. Your reserve comes back by itself.");
+    expect(endedSays(1) + endedSays(0)).not.toMatch(/fold|force|claim/);
   });
 });
 
