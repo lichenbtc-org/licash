@@ -54,7 +54,7 @@ impl Wallet {
         let hub = payouts::hub_of(&self.wallet, hub)?;
         let relays = hub_relays(&self.wallet)?;
         let asking = self.announced.infos(&self.wallet, &relays);
-        let infos = self.operation(tokio::time::timeout(RANGE_WAIT, asking));
+        let infos = self.operation(async { tokio::time::timeout(RANGE_WAIT, asking).await });
         let infos = infos.unwrap_or_else(|_| Ok(Vec::new()))?;
         payouts::range(&self.wallet, &infos, &hub, &address)
     }
