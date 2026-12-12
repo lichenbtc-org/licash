@@ -146,8 +146,8 @@ describe("a forced close", () => {
     expect(forcing({ ...recovery, stage: "done", received: 500 }, 0)).toMatchObject({ stands: "Recovered", says: "500 sat back onchain" });
     expect(forcing({ ...recovery, stage: "lost" }, 0).failed).toBe(true);
     // A closing waits on the hub's transaction: with no reserve, nothing of it comes back, and her coins carry it on.
-    expect(forcing({ ...recovery, stage: "folding", reserve: 25_000 }, 0).says).toContain("your notes and reserve come back onchain");
-    expect(forcing({ ...recovery, stage: "folding", reserve: null }, 0).says).toContain("your notes and reserve come back onchain");
+    expect(forcing({ ...recovery, stage: "folding", reserve: 25_000 }, 0).says).toBe("Waiting for the hub. Back onchain once it confirms");
+    expect(forcing({ ...recovery, stage: "folding", reserve: null }, 0).says).toBe("Waiting for the hub. Back onchain once it confirms");
     const none = forcing({ ...recovery, stage: "folding", reserve: 0 }, 0).says!;
     expect(none).not.toContain("and reserve");
     expect(none).toContain("coins of yours onchain");
@@ -318,14 +318,14 @@ describe("Home's next step about vaults", () => {
     expect(roomFor(coin, room)).toBe(true);
     const step = vaultStep({ ...base, contracts: live, balance: coin, offered: true, room });
     expect(step).toEqual({ type: "onchain", coin: 32_331, why: null, roomy: true });
-    expect(stepWords(step!)).toEqual({ title: "32,331 sat ready to move", line: ROOMY, action: "Move it" });
+    expect(stepWords(step!)).toEqual({ title: "32,331 sat not in Licash yet", line: ROOMY, action: "Open a contract" });
     // Not enough room for all of it: offered still.
     expect(vaultStep({ ...base, contracts: live, balance: coin, offered: true, room: 32_330 })).toEqual({ type: "confirm" });
     // Only the wallet's own change onchain: nothing waits.
     expect(vaultStep({ ...base, balance: bal({ onchain: 55_000, kept: 55_000 }) })).toBeNull();
   });
   test("the card says what it offers, not a second onchain figure", () => {
-    expect(stepWords({ type: "onchain", coin: 105_898, why: null })).toMatchObject({ title: "105,898 sat ready to move", action: "Move it" });
+    expect(stepWords({ type: "onchain", coin: 105_898, why: null })).toMatchObject({ title: "105,898 sat not in Licash yet", action: "Open a contract" });
   });
   test("renew a vault ending within two weeks of blocks, unless renewed", () => {
     const c = protecting({ hub: "https://hub.example", renew_by: 1000 + 1500, protects_until: 1000 + 20_000 });
@@ -350,16 +350,16 @@ describe("Home's next step about vaults", () => {
   });
   test("words for why no vault is offered", () => {
     const name = (h: string) => h;
-    expect(notOffered(null, name)).toBe("Not in Licash yet. Open a contract with it, or move it to Licash to use it there.");
+    expect(notOffered(null, name)).toBe("Open a contract with it to use it in Licash.");
     expect(notOffered({ type: "no_coin" }, name)).toBe(notOffered(null, name));
-    expect(notOffered({ type: "no_hub" }, name)).toBe("None of your hubs opens contracts. Move it to Licash to use it there.");
-    expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toBe("Your contract at x is still closing. Move it to Licash, or protect it once that is over.");
-    expect(notOffered({ type: "busy", hub: "x", closing: false }, name)).toBe("You have a contract at x already. Move it to Licash to use it there.");
-    expect(notOffered({ type: "too_little" }, name)).toBe("Too little for a contract. Move it to Licash to use it there.");
-    expect(notOffered({ type: "costly" }, name)).toBe("A contract would cost more than half of it. Move it to Licash to use it there.");
+    expect(notOffered({ type: "no_hub" }, name)).toBe("None of your hubs opens contracts. Try another hub.");
+    expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toBe("Your contract at x is still closing. Open a new one once that is over.");
+    expect(notOffered({ type: "busy", hub: "x", closing: false }, name)).toBe("You have a contract at x already. Try another hub.");
+    expect(notOffered({ type: "too_little" }, name)).toBe("Too little for a contract.");
+    expect(notOffered({ type: "costly" }, name)).toBe("A contract would cost more than half of it.");
     expect(notOffered({ type: "no_fit" }, name)).toBe("No contract takes this coin whole. See what each hub offers.");
-    expect(notOffered({ type: "too_short" }, name)).toBe("No hub offers a contract long enough to be of use. Move it to Licash to use it there.");
-    expect(notOffered({ type: "unanswered", hub: "x" }, name)).toBe("x offers no contract right now. Try later, or move it to Licash.");
+    expect(notOffered({ type: "too_short" }, name)).toBe("No hub offers a contract long enough to be of use.");
+    expect(notOffered({ type: "unanswered", hub: "x" }, name)).toBe("x offers no contract right now. Try later.");
   });
   test("a coin that arrived is said as one to use in Licash, not as one added to the balance", () => {
     expect(stepWords({ type: "confirm" })).toEqual({ title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" });

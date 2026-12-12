@@ -412,7 +412,7 @@ test("5e. the silent payment address is shown under More, and a payment to it is
     // The scan finds the coin in a block, and Home says it is on Bitcoin.
     await expect
       .poll(async () => (mine(1), (await a.getByTestId("next-step").textContent().catch(() => "")) ?? ""), { timeout: 5 * MINUTE, intervals: [10_000] })
-      .toContain("20,000 sat ready to move");
+      .toContain("20,000 sat not in Licash yet");
   } finally {
     esplora.close();
   }

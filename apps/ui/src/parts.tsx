@@ -11,7 +11,7 @@ import { Cheer } from "./cheer";
 import { amountText, host, middle, msatDigits, shortHost, splitFraction } from "./format";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
-import { isLicashCode, shortCode } from "./send-logic";
+import { hubTrouble, isLicashCode, shortCode } from "./send-logic";
 import { ticking } from "./vault-logic";
 import { waitLines } from "./waited-logic";
 import { copySecret } from "./secret-copy";
@@ -398,7 +398,8 @@ export function Sheet(props: { title: string; close: () => void; busy?: boolean;
 
 /** What failed (a title), why (a line), and what to do, if anything. */
 export function Problem(props: { title: string; failure: Failure | string; children?: ComponentChildren }) {
-  const why = typeof props.failure === "string" ? props.failure : props.failure.message;
+  const said = typeof props.failure === "string" ? props.failure : props.failure.message;
+  const why = hubTrouble(said) ?? said;
   return (
     <div class="problem" role="alert" data-testid="problem">
       <strong>{props.title}</strong>

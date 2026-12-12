@@ -8,12 +8,15 @@ export const WORDS_NOT_VAULT = "The 24 words don't restore a contract. A backup 
 /** The two facts of a backup, each said once, where it is made (Setup.kt `BACKUP_SYNC`): the folder must leave the device (`where`: phone, computer...); with no folder to back up to, a backup file must. */
 export const BACKUP_SYNC = (folder: boolean, where: string): string =>
   folder
-    ? `Keep this folder synced off your ${where} (a cloud or another device).`
+    ? `Save a backup to a folder that syncs off your ${where} (a cloud or another device).`
     : `Keep your backup file off your ${where} (a cloud or another device): Settings, Backup makes one.`;
 
 /** ...and that restoring takes it and the words (Setup.kt `BACKUP_BOTH`). */
 export const BACKUP_BOTH = (folder: boolean): string =>
-  `To restore you need this ${folder ? "folder" : "file"} and your 24 words.`;
+  `To restore you need the ${folder ? "backup" : "backup file"} and your 24 words.`;
+
+/** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed (Setup.kt `BACKUP_SAVES`). */
+export const BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.";
 
 /** Said where a file holding everything is made or restored (Backup.kt `ONE_COPY`). */
 export const ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money.";

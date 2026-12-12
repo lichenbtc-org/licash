@@ -5,6 +5,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
 import { HUB_SAYS, noRoomWhy, pick, recommendedHubs, type Known, type Room } from "./first-hub-logic";
 import { failureOf } from "./core";
+import { explain } from "./send-logic";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
@@ -302,7 +303,7 @@ function FirstHub(props: { onDone: () => void }) {
     }
     // Not reached: the others to choose from instead. Else all are full, and say so.
     if (last) {
-      setError(`${from.name} did not answer: ${failureOf(last).message}`);
+      setError(`${from.name}: ${explain(failureOf(last))}`);
       setOthers(true);
     }
     setAdding(false);

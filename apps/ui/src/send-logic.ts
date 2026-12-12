@@ -188,8 +188,29 @@ export function plain(reason: string): string {
   if (NO_SWAP.test(reason)) return "Your money is at another hub than the payee's, and no one can move it there right now. Try later.";
   m = no(NO_HUB);
   if (m) return `Your balance can't pay ${said(m[1]!)} and its fee here.`;
+  const trouble = hubTrouble(reason);
+  if (trouble) return trouble;
   const out = onchain(reason.replace(AMOUNT, (_, n: string) => said(n)));
   return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+/** Said of a hub that cannot be reached (Format.kt `HUB_UNREACHABLE`). */
+export const HUB_UNREACHABLE = "Couldn't reach the hub. Try again.";
+/** Said of an address that is no hub (Format.kt `NO_HUB_THERE`). */
+export const NO_HUB_THERE = "No hub at that address. Check it.";
+/** Said of a hub that speaks another version of the protocol (Format.kt `HUB_OTHER_VERSION`). */
+export const HUB_OTHER_VERSION = "This hub runs a different version.";
+
+const BAD_ADDRESS = /hostname lookup|failed to lookup|\bdns\b|name or service not known|no such host|invalid (url|uri|host|port)|relative url without a base|empty host|unsupported scheme/i;
+const OTHER_VERSION = /keyset framing|unsupported .*version|protocol version/i;
+const UNREACHABLE = /timed out|timeout|hidden service circuit|over Tor:|connection (refused|reset|closed|failed)|unreachable|error sending request|is unavailable|no route to host|could not connect/i;
+
+/** What a failure to reach a hub says, said plainly, or null if `reason` is no such failure (Format.kt `hubTrouble`). */
+export function hubTrouble(reason: string): string | null {
+  if (BAD_ADDRESS.test(reason)) return NO_HUB_THERE;
+  if (OTHER_VERSION.test(reason)) return HUB_OTHER_VERSION;
+  if (UNREACHABLE.test(reason)) return HUB_UNREACHABLE;
+  return null;
 }
 
 /** What went wrong, for the user (Format.kt `explain`). */
@@ -274,9 +295,9 @@ export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 
 export function addFirst(canAdd: boolean, offered: boolean): string {
   if (!canAdd) return "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived.";
   if (offered) {
-    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Moving a coin without protection is under More.";
+    return "You pay from your balance. Open a contract with your bitcoin: it joins your balance, covered by a contract at your hub, for a fee.";
   }
-  return "You pay from your balance. Move a coin to Licash now, held at your hub without protection.";
+  return "You pay from your balance. Open a contract with a coin of yours to use it here.";
 }
 
 /** A coin being added to the balance, before it can be paid with. */

@@ -25,7 +25,7 @@ import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
-const NO_VAULTS = "Not in Licash yet. Move it to Licash to use it there.";
+const NO_VAULTS = "Open a contract with it to use it in Licash.";
 
 /** The `moved` lines under way whose payment on Bitcoin was never sent: Home leaves them out (Watch.kt `unpaid`). */
 function useUnpaid(history: Activity[] | null): ReadonlySet<string> {

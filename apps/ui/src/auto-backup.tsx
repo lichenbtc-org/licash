@@ -12,7 +12,7 @@ import { useHostState } from "./app";
 import { Button, Line, Problem, Say, Sheet } from "./parts";
 import type { FolderBackup } from "./types";
 import { useCore } from "./app";
-import { BACKUP_BOTH, BACKUP_SYNC } from "./backup-says";
+import { BACKUP_SAVES, BACKUP_SYNC } from "./backup-says";
 
 /** A moment, in the person's own language and zone. */
 const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
@@ -64,12 +64,8 @@ export function AutoBackupSheet(props: { close: () => void; first?: boolean }) {
   };
   return (
     <Sheet title="Automatic backup" close={props.close} busy={working}>
-      {props.first ? null : (
-        <>
-          <Say text={BACKUP_SYNC(true, core.kind === "web" ? "device" : "computer")} />
-          <Say text={BACKUP_BOTH(true)} />
-        </>
-      )}
+      <Say text={BACKUP_SAVES} />
+      {props.first ? null : <Say text={BACKUP_SYNC(true, core.kind === "web" ? "device" : "computer")} />}
       {core.kind === "web" && !props.first ? <Say text="Written while Licash is open in this tab, and the browser may ask you to allow the folder again: Back up now does." /> : null}
       {backup ? (
         <>

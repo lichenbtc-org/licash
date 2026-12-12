@@ -32,7 +32,7 @@ import type {
 export const bridgeSub = (url: string) => `bridge:${encodeURIComponent(url)}`;
 
 export const BRIDGES_MEANS =
-  "A bridge keeps an account apps pay and are paid through over Nostr Wallet Connect, topped up from this wallet and withdrawn back.";
+  "Use Licash in other apps. A bridge holds the money they use, and rests on its operator's word: keep little there.";
 
 export const BRIDGE_CUSTODIAL = "Custodial: the bridge holds what the account does, and what it holds is only as safe as its operator.";
 
@@ -119,7 +119,7 @@ export function Bridges(props: { open: (sub: string) => void }) {
       <Group title="Use a specific bridge">
         <AddBridge open={props.open} />
       </Group>
-      <Group title="Notes imported">
+      <Group title="Imported from a bridge">
         <ImportedPage />
       </Group>
     </>
@@ -160,7 +160,7 @@ function ImportedPage() {
         <Entry key={s.source} title={`${s.source.slice(0, 16)}…`} sub={importedSays(s)} onClick={() => setDiscarding(s)} testid="imported" />
       ))}
       <div class="stack">
-        <Field label="Export from a bridge's operator">
+        <Field label="Paste an export from a bridge">
           <input value={typed} onInput={(e) => setTyped(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="import-text" />
         </Field>
         <Button
@@ -491,7 +491,7 @@ function ConnectApp(props: { url: string; close: () => void }) {
 // ---- Recovery device ----
 
 export const RECOVERY_MEANS =
-  "Another wallet of yours with a contract at a hub, on a laptop or a server, can protect this wallet's notes there. Show it a pairing code and export a hub's notes to it. Should the hub stop cooperating, that recovery device's contract claims them on Bitcoin.";
+  "A second wallet of yours, on a computer or server, can claim this wallet's money onchain if a hub stops working. Show it this pairing code, then export a hub to it.";
 
 export function RecoveryDevice() {
   const core = useCore();

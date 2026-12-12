@@ -7,7 +7,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { FeeLine } from "./fee-sheet";
 import { breakdown } from "./fees";
 import { msat, msatOf, sat, shortHost } from "./format";
-import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
+import { Actions, AmountField, Button, Group, Line, Outcome } from "./parts";
 import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo, payoutRangeSaid } from "./send-logic";
 import { OfferSheet } from "./choose";
@@ -124,8 +124,8 @@ export function AddFirst(props: {
   const protectable = props.offered !== null;
   const add = (
     <Button
-      label="Move to Licash"
-      kind={protectable ? "quiet" : "primary"}
+      label="Open a contract"
+      kind="primary"
       onClick={() => setMoving(true)}
       disabled={!coins?.length}
       testid="add-to-balance"
@@ -140,7 +140,6 @@ export function AddFirst(props: {
         </p>
         }>
         {protectable ? <Button label="Open a contract with it" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
-        {props.canAdd && protectable ? <More>{add}</More> : null}
         {props.canAdd && !protectable ? add : null}
         {props.seeCoins ? <Button label={SEE_COINS} kind="quiet" onClick={props.seeCoins} testid="see-coins" /> : null}
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />

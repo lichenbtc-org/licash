@@ -8,7 +8,8 @@ import { useState } from "preact/hooks";
 import { useAnswer, useCore } from "./app";
 import { keyOf } from "./everyday";
 import { sat } from "./format";
-import { MOVE_COIN_NO_HUB, MOVE_COIN_SAYS } from "./move-in-logic";
+import { MOVE_COIN_NO_HUB } from "./move-in-logic";
+import { COIN_USE_SAYS } from "./coin-send-logic";
 import { MoveCoinSheet } from "./move-in";
 import { Actions, Button, Say, Sheet } from "./parts";
 import { SendCoinSheet } from "./send-coin";
@@ -42,10 +43,10 @@ export function CoinSheet(props: { coin: SendableCoin; close: () => void }) {
   return (
     <Sheet title={sat(coin.value)} close={close}>
       <div data-testid="coin-sheet">
-        <Say text={hubless ? MOVE_COIN_NO_HUB : MOVE_COIN_SAYS} />
+        <Say text={hubless ? MOVE_COIN_NO_HUB : COIN_USE_SAYS} />
         <Actions>
           <Button label="Send onchain" kind="quiet" onClick={() => setView("send")} testid="coin-send" />
-          {core.caps.onchain ? <Button label="Move to Licash" kind="quiet" disabled={hubless} onClick={() => setView("move")} testid="move-in" /> : null}
+          {core.caps.onchain ? <Button label="Open a contract" kind="quiet" disabled={hubless} onClick={() => setView("move")} testid="move-in" /> : null}
         </Actions>
       </div>
     </Sheet>

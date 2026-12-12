@@ -303,10 +303,12 @@ export function UnfreezeSheet(props: { hub: string; close: () => void }) {
   const core = useCore();
   const [sure, setSure] = useState(false);
   const { failure, run } = useAction();
+  const [advanced] = useAdvanced();
   return (
     <Sheet title={`Unfreeze ${shortHost(props.hub)}`} close={props.close}>
-      <Say text="Only once the recovery device discarded these notes (licash-wallet device discard): the same notes at two contracts are void in both." />
-      <Toggle title="The recovery device discarded them" on={sure} set={setSure} testid="unfreeze-sure" />
+      <Say text="Only once the other wallet gave this money up: if both claim it, neither gets it, and what you spend here is lost to its claim." />
+      {advanced ? <Say text="On the other wallet: licash-wallet device discard" /> : null}
+      <Toggle title="The other wallet gave it up" on={sure} set={setSure} testid="unfreeze-sure" />
       {failure ? <Problem title="Couldn't unfreeze" failure={failure} /> : null}
       <Button
         label="Unfreeze"
@@ -327,11 +329,13 @@ export function ExportSheet(props: { hub: string; code: string; close: () => voi
   const [exported, setExported] = useState<HubExport | null>(null);
   const [scanning, setScanning] = useState(false);
   const { failure, run } = useAction();
+  const [advanced] = useAdvanced();
   return (
     <Sheet title="Export to your recovery device" close={props.close}>
       {exported ? (
         <>
-          <Say text="Send this file to the recovery device and import it there (licash-wallet device import FILE)." />
+          <Say text="Send this file to the other wallet and import it there." />
+          {advanced ? <Say text="On the other wallet: licash-wallet device import FILE" /> : null}
           <Button label="Save file" onClick={() => saveFile(`${host(exported.hub)}.licash-export`, btoa(exported.export), "text/plain")} testid="save-export" />
           {canShare() ? <Button label="Share file" kind="quiet" onClick={() => void shareFile(`${host(exported.hub)}.licash-export`, btoa(exported.export), "text/plain")} testid="share-export" /> : null}
           <Button label="Done" kind="quiet" onClick={props.close} testid="export-done" />

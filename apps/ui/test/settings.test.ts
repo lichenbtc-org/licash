@@ -128,17 +128,18 @@ describe("connected apps", () => {
 describe("the tour", () => {
   test("has Android's five slides", () => {
     expect(SLIDES.map((s) => s.title)).toEqual([
-      "Bitcoin is gold in a vault",
+      "Bitcoin is like gold",
       "A gold bar for a loaf of bread?",
-      "So people pay with ecash tokens",
-      "Licash tokens come with your own vault",
-      "Your contract protects your tokens",
+      "So people pay with digital cash",
+      "Yours is backed by a contract",
+      "Your contract protects your balance",
     ]);
   });
   test("says a token is only a promise, and what the contract does for the balance (TourTest.kt)", () => {
     expect(SLIDES[1]!.line).toBe("Paying onchain is slow, costs a fee, and is public.");
     expect(SLIDES[2]!.line).toContain("only a promise (an IOU)");
+    expect(SLIDES.some((s) => /token|vault/i.test(`${s.title} ${s.line}`))).toBe(false);
     expect(SLIDES.some((s) => s.line.includes("only its promise"))).toBe(false);
-    expect(SLIDES[3]!.line).toBe("In Bitcoin, that vault is a contract: real bitcoin locked for you alone. If the hub fails, it lets you take your balance back onchain.");
+    expect(SLIDES[3]!.line).toBe("Real bitcoin is locked for you alone. If the hub fails, you take your balance back onchain.");
   });
 });

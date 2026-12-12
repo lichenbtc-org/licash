@@ -171,7 +171,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
     case "confirm":
       return { title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" };
     case "onchain":
-      return { title: `${sat(next.coin)} ready to move`, line: next.roomy ? ROOMY : notOffered(next.why, shortHost), action: "Move it" };
+      return { title: `${sat(next.coin)} not in Licash yet`, line: next.roomy ? ROOMY : notOffered(next.why, shortHost), action: "Open a contract" };
     case "birthday":
       return {
         title: "Write down your wallet's birthday",
@@ -568,7 +568,7 @@ function Forced(props: { r: Recovery; reserve: number | null; advanced: boolean;
   const steps = r.steps.length > 0;
   return (
     <>
-      <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />
+      {steps ? null : <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />}
       {r.corrected !== null ? (
         <>
           <Line label="Owed, the hub says" value={sat(r.corrected)} testid="recovery-corrected" />

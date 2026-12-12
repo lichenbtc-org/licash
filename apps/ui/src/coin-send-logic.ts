@@ -44,9 +44,12 @@ export function coinSentOutcome(sent: CoinSent, q: CoinSendQuote): { mark: "done
 
 // ---- Send: when no provider pays out ----
 
-export const COINS_INSTEAD_TITLE = "Can't send onchain from Licash right now";
-export const COINS_INSTEAD_SAYS = "Your bitcoin onchain can be sent from Money, one coin at a time.";
+export const COINS_INSTEAD_TITLE = "Can't send onchain from Licash now";
+export const COINS_INSTEAD_SAYS = "No one can pay out onchain right now. Try later, or send a coin you hold onchain from the Onchain page.";
 export const COINS_INSTEAD_ACTION = "See coins";
+
+/** What a coin held onchain can do in Licash, said on its sheet (CoinSend.kt `COIN_USE_SAYS`). */
+export const COIN_USE_SAYS = "Open a contract with it to use it in Licash.";
 
 /** The button, on a page about a payment to an address that Licash cannot make now, to the coins that can be sent whole instead. */
 export const SEE_COINS = "Send a coin onchain instead";

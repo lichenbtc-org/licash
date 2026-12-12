@@ -316,7 +316,7 @@ export function Send() {
       const range = said ?? held;
       const nearest = nearestAllowed(asked, held);
       if (range !== null && (said !== null || nearest !== null)) return setStep({ at: "outside-range", range, address, asked, nearest });
-      // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address.
+      // The coins held onchain can still be sent, one at a time, from the Onchain page, whatever stops Licash paying this address.
       const coins = core.caps.onchain ? await core.call<SendableCoin[]>("sendable_coins").catch(() => []) : [];
       // Nothing in Licash to pay from, or no provider to pay it out: the coins are the way.
       if (coinsInstead(failure, coins.length)) {

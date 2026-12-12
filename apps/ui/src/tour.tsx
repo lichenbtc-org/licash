@@ -17,21 +17,21 @@ export interface Slide {
 }
 
 export const SLIDES: Slide[] = [
-  { icon: "vault", title: "Bitcoin is gold in a vault", line: "Real and safe, but heavy to move." },
+  { icon: "vault", title: "Bitcoin is like gold", line: "Real and safe, but heavy to move." },
   { icon: "history", title: "A gold bar for a loaf of bread?", line: "Paying onchain is slow, costs a fee, and is public." },
-  { icon: "bolt", title: "So people pay with ecash tokens", line: "Instant and private. A hub, like a vault company, issues them. Alone, a token is only a promise (an IOU)." },
-  { icon: "lock", title: "Licash tokens come with your own vault", line: "In Bitcoin, that vault is a contract: real bitcoin locked for you alone. If the hub fails, it lets you take your balance back onchain." },
+  { icon: "bolt", title: "So people pay with digital cash", line: "Instant and private. But it is only a promise (an IOU) from the hub that issues it." },
+  { icon: "lock", title: "Yours is backed by a contract", line: "Real bitcoin is locked for you alone. If the hub fails, you take your balance back onchain." },
   {
     icon: "shield",
-    title: "Your contract protects your tokens",
-    line: "You choose how much it protects. You lock bitcoin in it, and your hub can add its own. Your tokens are protected up to that amount.",
+    title: "Your contract protects your balance",
+    line: "You choose how much. You lock bitcoin in it, and your hub can add its own. Your balance is protected up to that amount.",
   },
 ];
 
 /**
  * The tour, a slide a step. `onboarding`, as Android's first run: the wordmark
  * and Skip over it, Next under, and on its last slide its `finale` (make a
- * wallet) in place of Done. Else (Settings' replay) Done, and Skip under Next.
+ * wallet) in place of Done. Else (Settings' replay) Done, and Skip under Next, which leaves.
  */
 export function Tour(props: { done?: () => void; onboarding?: { finale: ComponentChildren } }) {
   const [at, setAt] = useState(0);
@@ -62,7 +62,7 @@ export function Tour(props: { done?: () => void; onboarding?: { finale: Componen
       ) : (
         <Actions>
           {end && !first ? <ReplayEnd done={() => props.done?.()} /> : end ? <Button label="Done" onClick={() => props.done?.()} testid="tour-done" /> : <Button label="Next" onClick={() => setAt(at + 1)} testid="tour-next" />}
-          {end || first ? null : <Button label="Skip" kind="quiet" onClick={() => setAt(SLIDES.length - 1)} testid="tour-skip" />}
+          {end || first ? null : <Button label="Skip" kind="quiet" onClick={() => props.done?.()} testid="tour-skip" />}
         </Actions>
       )}
     </div>

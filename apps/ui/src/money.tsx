@@ -34,11 +34,11 @@ const NOT_PROTECTED_MEANS =
 const SAFE_ONCHAIN_MEANS =
   "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your balance at that hub, and adds the rest of the coin to it.";
 const ON_BITCOIN_MEANS =
-  "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
+  "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or open a contract with it to pay in Licash.";
 /** What bitcoin being opened into a contract is, said on a tap (Money.kt `OPENING_MEANS`). */
 const OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting.";
-const ADD_ONCHAIN = "Move it to Licash";
-const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
+const ADD_ONCHAIN = "Open a contract with it";
+const NOTHING_ONCHAIN = "Receive at an onchain address, then open a contract with it";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 

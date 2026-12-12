@@ -247,8 +247,8 @@ describe("the page of a payment that finds too little to pay with says the same 
   test("its buttons and the way to the coins", async () => {
     const kotlin = await Bun.file(`${ANDROID}/Send.kt`).text();
     const view = await Bun.file("src/send-short.tsx").text();
-    expect(kotlin).toContain('"Move to Licash"');
-    expect(view).toContain('"Move to Licash"');
+    expect(kotlin).toContain('"Open a contract"');
+    expect(view).toContain('"Open a contract"');
     expect(kotlin).not.toContain("Move without protection");
     expect(view).not.toContain("Move without protection");
     // The coins button beside them, tagged the same.
@@ -261,7 +261,7 @@ describe("a coin's sheet says the same on both", () => {
   test("its buttons and tags", async () => {
     const kotlin = await Bun.file(`${ANDROID}/CoinSend.kt`).text();
     const view = await Bun.file("src/coin-sheet.tsx").text();
-    for (const label of ["Send onchain", "Move to Licash"]) {
+    for (const label of ["Send onchain", "Open a contract"]) {
       expect(view).toContain(`"${label}"`);
       expect(kotlin).toContain(`"${label}"`);
     }

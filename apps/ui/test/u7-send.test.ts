@@ -114,8 +114,8 @@ describe("words of the too-little pages", () => {
 
   test("what to do about bitcoin held", () => {
     expect(addFirst(false, false)).toContain("still on its way");
-    expect(addFirst(true, true)).toContain("Moving a coin without protection is under More.");
-    expect(addFirst(true, false)).toBe("You pay from your balance. Move a coin to Licash now, held at your hub without protection.");
+    expect(addFirst(true, true)).not.toContain("More");
+    expect(addFirst(true, false)).toBe("You pay from your balance. Open a contract with a coin of yours to use it here.");
     expect(notEnough(1)).toBe("Not enough in your balance");
     expect(notEnough(0)).toBe("Your bitcoin isn't in Licash yet");
     expect(ADDING).toBe("It joins your balance once confirmed onchain, in about an hour. Pay then.");
@@ -140,5 +140,22 @@ describe("Send all on a code with no amount (Send.kt `all`)", () => {
     expect(short).toMatch(/props\.visit \? null : <Button label="Send all"/);
     expect(send).toContain('core.call<PayQuote>("pay_all_quote", { code: pasted })');
     expect(send).toContain('setStep({ at: "code", quote: all, amountMsat: all.amount_msat })');
+  });
+});
+
+describe("what a person is told of a hub that fails", () => {
+  const said = (reason: string) => plain(reason);
+  test("a timeout over Tor is said as unreachable, never in the transport's words", () => {
+    const raw = "Http://qydin6.onion: over Tor: tor: tor operation timed out: Failed to obtain hidden service circuit to x";
+    expect(said(raw)).toBe("Couldn't reach the hub. Try again.");
+  });
+  test("an address with no host is said as no hub there", () => {
+    expect(said("Hub https://notahub is unavailable: over Tor: tor: remote hostname lookup failed")).toBe("No hub at that address. Check it.");
+  });
+  test("a hub of another version is said so", () => {
+    expect(said("Hub https://hub.example: keyset framing")).toBe("This hub runs a different version.");
+  });
+  test("other reasons are left as they were", () => {
+    expect(said("not enough funds")).toBe("Not enough funds");
   });
 });

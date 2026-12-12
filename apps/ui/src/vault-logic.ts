@@ -311,7 +311,7 @@ export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
   const [stands, says]: [string, string | null] = (() => {
     switch (r.stage) {
       case "folding":
-        return ["Closing with the hub", r.reserve === 0 ? "Waiting for the hub's transaction: your notes come back onchain. If the hub does not make it in time, it needs coins of yours onchain to go on, as this contract has no reserve to pay for it" : "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
+        return ["Closing with the hub", r.reserve === 0 ? "Waiting for the hub. If it is late, it needs coins of yours onchain to go on" : "Waiting for the hub. Back onchain once it confirms"];
       case "claimed":
         return ["Forcing closed", wait ? `Final in ${wait}: it can be given up until then` : null];
       case "requesting":
@@ -662,26 +662,26 @@ export const coinWaiting = (b: Balance): number => Math.max(0, b.onchain - b.kep
 export const roomFor = (b: Balance, room: number): boolean => coinWaiting(b) > 0 && coinWaiting(b) <= room;
 
 /** What is said of bitcoin onchain that the live contracts have room to cover (NextStep.kt `ROOMY`). */
-export const ROOMY = "Move it to Licash: your contract covers it there.";
+export const ROOMY = "Open a contract with it to use it in Licash.";
 
 /** What is said of bitcoin onchain that no vault is offered for (NextStep.kt `notOffered`). */
 export function notOffered(why: NoOffer | null, name: (hub: string) => string): string {
-  if (!why || why.type === "no_coin") return "Not in Licash yet. Open a contract with it, or move it to Licash to use it there.";
+  if (!why || why.type === "no_coin") return "Open a contract with it to use it in Licash.";
   switch (why.type) {
     case "no_hub":
-      return "None of your hubs opens contracts. Move it to Licash to use it there.";
+      return "None of your hubs opens contracts. Try another hub.";
     case "busy":
-      return why.closing ? `Your contract at ${name(why.hub)} is still closing. Move it to Licash, or protect it once that is over.` : `You have a contract at ${name(why.hub)} already. Move it to Licash to use it there.`;
+      return why.closing ? `Your contract at ${name(why.hub)} is still closing. Open a new one once that is over.` : `You have a contract at ${name(why.hub)} already. Try another hub.`;
     case "too_little":
-      return "Too little for a contract. Move it to Licash to use it there.";
+      return "Too little for a contract.";
     case "costly":
-      return "A contract would cost more than half of it. Move it to Licash to use it there.";
+      return "A contract would cost more than half of it.";
     case "no_fit":
       return "No contract takes this coin whole. See what each hub offers.";
     case "unanswered":
-      return `${name(why.hub)} offers no contract right now. Try later, or move it to Licash.`;
+      return `${name(why.hub)} offers no contract right now. Try later.`;
     case "too_short":
-      return "No hub offers a contract long enough to be of use. Move it to Licash to use it there.";
+      return "No hub offers a contract long enough to be of use.";
   }
 }
 

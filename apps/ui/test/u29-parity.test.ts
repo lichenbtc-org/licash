@@ -50,22 +50,24 @@ describe("what closing the app would interrupt", () => {
 describe("the page after a wallet is made (Setup.kt BackupFirst)", () => {
   test("says two short facts, each once: sync the folder off the device, and restoring takes it and the words", async () => {
     // Android's, in Setup.kt, with its "phone".
-    expect(BACKUP_SYNC(true, "phone")).toBe("Keep this folder synced off your phone (a cloud or another device).");
-    expect(BACKUP_BOTH(true)).toBe("To restore you need this folder and your 24 words.");
+    expect(BACKUP_SYNC(true, "phone")).toBe("Save a backup to a folder that syncs off your phone (a cloud or another device).");
+    expect(BACKUP_BOTH(true)).toBe("To restore you need the backup and your 24 words.");
     const kotlin = await Bun.file(`${ANDROID}/Setup.kt`).text();
-    expect(kotlin).toContain('BACKUP_SYNC = "Keep this folder synced off your phone (a cloud or another device)."');
-    expect(kotlin).toContain('BACKUP_BOTH = "To restore you need this folder and your 24 words."');
+    expect(kotlin).toContain('BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."');
+    expect(kotlin).toContain('BACKUP_BOTH = "To restore you need the backup and your 24 words."');
   });
   test("without a folder to back up to, names the backup file and not the automatic backup", () => {
     expect(BACKUP_SYNC(false, "device")).toContain("Keep your backup file off your device");
-    expect(BACKUP_BOTH(false)).toBe("To restore you need this file and your 24 words.");
+    expect(BACKUP_BOTH(false)).toBe("To restore you need the backup file and your 24 words.");
     expect(BACKUP_SYNC(false, "device")).not.toContain("automatic backup");
   });
-  test("the sheet opened from that page says none of it again, and has no Back up now", async () => {
+  test("the sheet opened from that page says only what it saves, not the facts again, and has no Back up now", async () => {
     const view = await Bun.file("src/auto-backup.tsx").text();
     expect(view).toContain("props.first ? null : <Button");
-    expect(view).toContain("{props.first ? null : (");
+    expect(view).toContain("<Say text={BACKUP_SAVES} />");
+    expect(view).toContain("{props.first ? null : <Say text={BACKUP_SYNC(");
     const kotlin = await Bun.file(`${ANDROID}/Backup.kt`).text();
+    expect(kotlin).toContain("Say(BACKUP_SAVES)\n        if (!first) Say(BACKUP_SYNC)");
     expect(kotlin).toContain("if (!first) {\n            BigButton(if (busy)");
     expect(await Bun.file(`${ANDROID}/Setup.kt`).text()).toContain("AutoBackupSheet(engine, ui, first = true)");
   });
