@@ -9,7 +9,9 @@
 
 use std::sync::Mutex;
 
-use licash_wallet::{Bearer, BearerNote, BearerRead, BearerReader, BearerState, Msat, Transport};
+use licash_wallet::{
+    Bearer, BearerDrop, BearerNote, BearerRead, BearerReader, BearerState, Msat, Transport,
+};
 
 use crate::{
     history::{received_activity, swept_activity},
@@ -174,6 +176,62 @@ pub fn scanned<T: Transport>(
         state: preview.state.map(|state| status(state, preview.made_here)),
         text: note.to_string(),
     })
+}
+
+/// A bearer note left on Nostr relays: the code that finds it again, as
+/// text and as its static QR code (upper case), the relays it names, and
+/// the time, in seconds since the epoch, until which they keep it at
+/// least. The note itself stays waiting, and its own text and code work as
+/// before.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct BearerDropCode {
+    pub text: String,
+    pub qr: String,
+    pub relays: Vec<String>,
+    pub expires_at: u64,
+}
+
+/// What the bearer drop code `drop` is, asking no relay yet.
+pub fn drop_scanned(drop: &BearerDrop) -> Scanned {
+    Scanned::BearerDrop {
+        relays: drop.relays().to_vec(),
+        text: drop.to_string(),
+    }
+}
+
+/// The code of `note` left on `took`, the relays that took it, kept until
+/// `expires_at`.
+pub fn drop_code(
+    note: &BearerNote,
+    took: &[String],
+    expires_at: u64,
+) -> Result<BearerDropCode, LicashError> {
+    let drop = BearerDrop::new(note, took)?;
+    let text = drop.to_string();
+    Ok(BearerDropCode {
+        qr: text.to_ascii_uppercase(),
+        relays: drop.relays().to_vec(),
+        text,
+        expires_at,
+    })
+}
+
+/// The note of `drop` among `contents`, what its relays returned, as a
+/// bearer note scanned ([`scanned`]).
+pub fn drop_opened<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    drop: &BearerDrop,
+    contents: &[String],
+) -> Result<Scanned, LicashError> {
+    let note = drop.open(contents).map_err(|_| {
+        LicashError::invalid(
+            "the relays hold no bearer note for this code: it may have expired, two weeks after \
+             it was left",
+        )
+    })?;
+    note.check(wallet.network())?;
+    scanned(wallet, &note)
 }
 
 /// What making a bearer note costs ([`quote`]).

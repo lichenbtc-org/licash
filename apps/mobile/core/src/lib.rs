@@ -74,7 +74,7 @@ pub use wallet::{
     StatEvent, Stats, TopUpRules, UpgradeCount, UpgradeHub, UpgradeSummary, Wallet, Way,
 };
 
-pub use bearers::{BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
+pub use bearers::{BearerDropCode, BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
 
 #[cfg(feature = "native")]
 uniffi::setup_scaffolding!();
@@ -1319,6 +1319,11 @@ pub enum Scanned {
         state: Option<BearerStatus>,
         text: String,
     },
+    /// A bearer drop code: a bearer note left encrypted on Nostr `relays`,
+    /// fetched only on the owner's word ([`Wallet::open_bearer_drop`]),
+    /// which tells those relays this device's address. `text` is the code,
+    /// as to fetch it.
+    BearerDrop { relays: Vec<String>, text: String },
 }
 
 /// What the payee of an LNURL-pay code or a Lightning Address takes, as its

@@ -203,6 +203,9 @@ pub async fn run(
             )
         }
         Target::Payment => bail!("a payment to take, not to pay: `licash-wallet receive` takes it"),
+        Target::Drop(_) => {
+            bail!("a bearer drop code is taken, not paid: `licash-wallet receive` takes it")
+        }
     }
 }
 

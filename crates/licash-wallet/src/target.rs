@@ -1,7 +1,7 @@
 //! What a text a payer scanned or pasted asks to pay: one reading shared by
 //! the app and the command line, so that both pay the same text alike.
 
-use crate::{BearerNote, Error, HubId, Msat, Payable, PaymentCode, Transport, Wallet};
+use crate::{BearerDrop, BearerNote, Error, HubId, Msat, Payable, PaymentCode, Transport, Wallet};
 
 /// What a text scanned or pasted is ([`Wallet::target`]).
 #[derive(Clone, Debug)]
@@ -29,11 +29,14 @@ pub enum Target {
     Lnurl { payee: String },
     /// A bearer note: money as text, to sweep into this wallet.
     Bearer(BearerNote),
+    /// A bearer note left on Nostr relays: to fetch, then take.
+    Drop(BearerDrop),
 }
 
 impl<T: Transport> Wallet<T> {
-    /// What `text`, scanned or pasted, is: a bearer note if it is one (of
-    /// this wallet's network, else refused), else a code to pay in notes
+    /// What `text`, scanned or pasted, is: a bearer note if it is one, else
+    /// a bearer drop code (each of this wallet's network, else refused),
+    /// else a code to pay in notes
     /// if it can be, else a Lightning invoice if it is or names one, else
     /// an address on Bitcoin to pay out to if it is or names one, else a
     /// payment, else an LNURL-pay code or a Lightning Address.
@@ -42,6 +45,10 @@ impl<T: Transport> Wallet<T> {
         if let Ok(note) = text.parse::<BearerNote>() {
             note.check(self.network())?;
             return Ok(Target::Bearer(note));
+        }
+        if let Ok(drop) = text.parse::<BearerDrop>() {
+            drop.check(self.network())?;
+            return Ok(Target::Drop(drop));
         }
         let code = text.parse::<PaymentCode>();
         if let Ok(code) = &code {

@@ -450,6 +450,21 @@ impl<T: Transport> Wallet<T> {
         }
     }
 
+    /// The bearer note `id` (in hex) this wallet made and which is still
+    /// pending, to leave on relays ([`crate::BearerDrop`]).
+    pub fn bearer_to_drop(&self, id: &str) -> Result<BearerNote, Error> {
+        let mut bytes = [0; 32];
+        hex::decode_to_slice(id, &mut bytes)
+            .map_err(|_| Error::Invalid(format!("not a bearer note's id: {id}")))?;
+        let row = self.row(&bytes)?;
+        let row = row.ok_or_else(|| Error::Invalid(format!("no bearer note {id}")))?;
+        match (row.made, row.state, row.text.as_deref()) {
+            (false, _, _) => Err(Error::Invalid("a bearer note made by someone else".into())),
+            (_, BearerState::Pending, Some(text)) => BearerNote::from_str(text),
+            (_, state, _) => Err(Error::Invalid(format!("a bearer note {}", state.name()))),
+        }
+    }
+
     /// The bearer notes this wallet made or took, newest first.
     pub fn bearers(&self) -> Result<Vec<Bearer>, Error> {
         self.rows()?

@@ -12,7 +12,7 @@ use licash::{
 use licash_api::SpendFee;
 use licash_wallet::{
     bearer::{BearerEntry, BearerGroup},
-    BearerNote, BearerRead, BearerReader, Error, HubId, Msat, Target, Wallet,
+    BearerDrop, BearerNote, BearerRead, BearerReader, Error, HubId, Msat, Target, Wallet,
 };
 use net::{Link, Net, HUB};
 
@@ -139,6 +139,42 @@ fn a_damaged_tail_a_wrong_seed_or_a_wrong_keyset_fail() {
     let other = with(SEED, [9; 32], group);
     let err = other.notes(&keyset).unwrap_err();
     assert!(matches!(err, Error::Invalid(why) if why.contains("keyset")));
+}
+
+#[tokio::test]
+async fn a_wallet_reads_a_bearer_drop_code_of_its_network_only() {
+    let net = start();
+    let (note, _) = bearer(&net, 100);
+    let dir = tempfile::tempdir().unwrap();
+    let wallet =
+        Wallet::create(&dir.path().join("w.sqlite"), &[1; 32], REGTEST, Link(net)).unwrap();
+
+    let relays = ["ws://127.0.0.1:7777".to_owned()];
+    let drop = BearerDrop::new(&note, &relays).unwrap();
+    for text in [
+        drop.to_string(),
+        format!(" {} ", drop.to_string().to_uppercase()),
+        drop.to_string()[7..].to_owned(),
+    ] {
+        match wallet.target(&text).unwrap() {
+            Target::Drop(found) => assert_eq!(found, drop),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    let relays = ["wss://relay.example.com".to_owned()];
+    let signet = BearerNote::new(
+        ChainProfile::Core30Signet,
+        SEED,
+        "https://hub.example.com",
+        HubId([1; 16]),
+        [5; 32],
+        note.groups().to_vec(),
+    )
+    .unwrap();
+    let foreign = BearerDrop::new(&signet, &relays).unwrap();
+    let err = wallet.target(&foreign.to_string()).unwrap_err();
+    assert!(matches!(err, Error::Invalid(why) if why.contains("not on")));
 }
 
 #[tokio::test]

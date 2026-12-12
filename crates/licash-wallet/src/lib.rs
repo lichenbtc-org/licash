@@ -34,6 +34,7 @@
 
 mod backup;
 pub mod bearer;
+pub mod bearer_drop;
 mod bearers;
 mod bridges;
 mod claims;
@@ -98,6 +99,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub use bearer::{BearerNote, BearerRead, BearerReader};
+pub use bearer_drop::BearerDrop;
 pub use bearers::{Bearer, BearerPreview, BearerQuote, BearerState, BearersResumed, Taken};
 pub use bridges::{
     nostr_key_hex, npub, plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp,

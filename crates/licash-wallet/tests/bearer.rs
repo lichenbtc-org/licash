@@ -210,6 +210,24 @@ async fn alice_recovers_her_own_bearer_note_less_fees_and_bob_finds_it_claimed()
 }
 
 #[tokio::test]
+async fn only_a_pending_note_made_here_is_given_to_drop() {
+    let Pair { alice, bob, .. } = pair().await;
+    let made = alice.make_bearer(HUB, Msat::sats(20)).await.unwrap();
+    let note = text_of(&made);
+    assert_eq!(alice.bearer_to_drop(&made.id).unwrap(), note);
+    assert!(alice.bearer_to_drop("not hex").is_err());
+    assert!(alice.bearer_to_drop(&hex::encode([1u8; 32])).is_err());
+
+    bob.take_bearer(&note).await.unwrap();
+    assert!(
+        bob.bearer_to_drop(&made.id).is_err(),
+        "made by someone else"
+    );
+    alice.check_bearers().await.unwrap();
+    assert!(alice.bearer_to_drop(&made.id).is_err(), "no longer pending");
+}
+
+#[tokio::test]
 async fn a_hub_not_trusted_is_asked_of_its_owner_first() {
     let Pair {
         net, dir, alice, ..

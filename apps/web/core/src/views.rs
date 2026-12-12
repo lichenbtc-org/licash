@@ -365,6 +365,7 @@ pub fn scanned<T: licash_wallet::Transport>(
         },
         Target::Lnurl { payee } => Scanned::Lnurl { payee },
         Target::Bearer(note) => licash_mobile::bearers::scanned(wallet, &note)?,
+        Target::Drop(drop) => licash_mobile::bearers::drop_scanned(&drop),
     })
 }
 

@@ -729,6 +729,7 @@ impl Wallet {
             },
             Target::Lnurl { payee } => Scanned::Lnurl { payee },
             Target::Bearer(note) => return bearers::scanned(&self.wallet, &note),
+            Target::Drop(drop) => bearers::drop_scanned(&drop),
         })
     }
 
