@@ -6,7 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blockDnAsked, ESPLORA, serveEsplora } from "../esplora";
+import { blockDnAsked, ESPLORA, redirectFollowed, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
@@ -384,6 +384,26 @@ test("5d. notes are paid out on Bitcoin through a swap provider, and the payout 
     await expect(a.getByTestId("details")).toBeVisible();
     await expect(a.getByTestId("state")).toContainText("Arrived");
     await a.getByTestId("back").click();
+  } finally {
+    esplora.close();
+  }
+});
+
+test("5d1. a chain source that redirects is refused and its redirect is not followed", async () => {
+  const esplora = await serveEsplora();
+  redirectFollowed.hits = 0;
+  try {
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("to-network").click();
+    await a.getByTestId("to-bitcoin").click();
+    await a.getByTestId("chain").fill(`${ESPLORA}/redirected/api`);
+    await a.getByTestId("save-chain").click();
+    await expect(a.getByTestId("problem")).toBeVisible({ timeout: MINUTE });
+    expect(redirectFollowed.hits).toBe(0);
+    await a.getByTestId("chain").fill(ESPLORA);
+    await a.getByTestId("save-chain").click();
+    await expect(a.getByTestId("problem")).toHaveCount(0);
+    await a.getByRole("button", { name: "Home" }).click();
   } finally {
     esplora.close();
   }

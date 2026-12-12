@@ -258,6 +258,11 @@ and what it cannot:
   the address; the onion address is announced with `Onion-Location`.
 - **Hubs and providers** are trusted as in every Licash wallet: no more,
   no less.
+- **Redirects**: the web wallet follows none. A browser sends a redirected
+  request wherever the answer points, a private network's address among
+  them, and the page cannot check it as the native wallets do at every hop.
+  A hub, service or Lightning Address that redirects fails in the web
+  wallet; name its final address.
 
 ## Tor Browser
 

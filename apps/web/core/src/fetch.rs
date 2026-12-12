@@ -185,6 +185,10 @@ async fn fetch_inner(
     // max-age=14400`): the scan then believes the chain stopped, is "caught
     // up" at the old tip, and never looks in the blocks since.
     init.set_cache(web_sys::RequestCache::NoStore);
+    // A redirect is refused, not followed: the browser would send the request
+    // wherever a hub or a service points it, a private network's address
+    // among them, which the page's content security policy cannot tell.
+    init.set_redirect(web_sys::RequestRedirect::Error);
     let abort = AbortController::new().map_err(said)?;
     init.set_signal(Some(&abort.signal()));
     let stop = Closure::once(move || abort.abort());
@@ -199,12 +203,14 @@ async fn fetch_inner(
             .await
             .map_err(|e| {
                 // A `TypeError` is the network's: blocked as mixed content, no
-                // such name, refused. Not our own timer's abort, which says
-                // only that an onion service is slow.
+                // such name, refused, or a redirect, which the browser does
+                // not tell apart. Not our own timer's abort, which says only
+                // that an onion service is slow.
                 if e.dyn_ref::<js_sys::Error>()
                     .is_some_and(|e| e.name() == "TypeError")
                 {
                     crate::onion::failed(&url);
+                    return format!("{url}: {} (no redirect is followed)", said(e));
                 }
                 format!("{url}: {}", said(e))
             })?;

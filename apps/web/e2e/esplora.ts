@@ -14,6 +14,9 @@ export const BLOCK_DN = `${ESPLORA}/cdn`;
 /** What the page asked of the block-dn stand-in, to tell the filters were used. */
 export const blockDnAsked = { status: 0, files: 0, singles: 0, ranges: 0 };
 
+/** How many times the redirect of `/redirected/...` was followed to its target, a stand-in for a private network's address. */
+export const redirectFollowed = { hits: 0 };
+
 async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
   const auth = Buffer.from("licash:licash").toString("base64");
   const response = await fetch(`http://${coreRpc()}/`, {
@@ -164,6 +167,15 @@ export async function serveEsplora(): Promise<Server> {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       const path = new URL(request.url ?? "/", ESPLORA).pathname;
+      if (path.startsWith("/redirected/")) {
+        response.writeHead(302, { ...CORS, location: `${ESPLORA}/private/hit` }).end();
+        return;
+      }
+      if (path === "/private/hit") {
+        redirectFollowed.hits += 1;
+        response.writeHead(200, { ...CORS, "content-type": "text/plain" }).end("private");
+        return;
+      }
       answer(request.method ?? "GET", path, Buffer.concat(chunks).toString(), request.headers.range)
         .then((a) => response.writeHead(a.status, { ...CORS, "content-type": a.type, "cache-control": kept(path) }).end(a.body))
         .catch((e: Error) => response.writeHead(500, CORS).end(String(e.message)));
