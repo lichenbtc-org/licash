@@ -46,4 +46,33 @@ class TourTest {
             }
         }
     }
+
+    @Test
+    fun the_full_tour_keeps_its_five_pictures_in_order() {
+        assertEquals(listOf(0, 1, 2, 3, 4), SLIDES.map { it.picture })
+    }
+
+    @Test
+    fun a_fresh_install_is_told_in_three_pages_on_the_tours_own_pictures() {
+        assertEquals(listOf("Pay like cash", "Keep payments private", "Stay in control"), ONBOARDING_SLIDES.map { it.title })
+        assertEquals(listOf(2, 5, 3), ONBOARDING_SLIDES.map { it.picture })
+        assertTrue(ONBOARDING_SLIDES.all { it.picture in 0..5 })
+    }
+
+    @Test
+    fun the_short_tour_leads_with_payments_and_limits_recovery_to_the_protected_balance() {
+        assertTrue(ONBOARDING_SLIDES[0].line.contains("Lightning"))
+        assertTrue(ONBOARDING_SLIDES.last().line.contains("cold storage"))
+        assertTrue(ONBOARDING_SLIDES.last().line.contains("recover your protected balance"))
+    }
+
+    @Test
+    fun the_short_tour_has_no_figures_jargon_or_hardware_wallets() {
+        for (slide in ONBOARDING_SLIDES) {
+            val said = "${slide.title} ${slide.line}"
+            assertFalse(said, said.any(Char::isDigit))
+            val avoided = Regex("insur|claim|token|vault|hardware|expir|block|\\bsat\\b", RegexOption.IGNORE_CASE)
+            assertFalse(said, avoided.containsMatchIn(said))
+        }
+    }
 }

@@ -2,11 +2,16 @@ package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Bridge
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
 import org.licash.core.ImportedNotes
+import org.licash.core.LicashException
+import org.licash.core.State
+import org.licash.wallet.NO_BRIDGE
+import org.licash.wallet.explain
 import org.licash.wallet.msatOf
 import org.licash.core.TopUpRules
 
@@ -99,6 +104,73 @@ class BridgesTest {
         assertNull(msatOf("1.0001"))
         assertNull(msatOf("1.2.3"))
         assertNull(msatOf("99999999999999999999"))
+    }
+
+    private val hub = "https://hub.example"
+
+    @Test
+    fun a_top_up_short_at_the_bridges_hub_says_where_and_that_other_hubs_do_not_count() {
+        val said = moveFailure(Move.TOP_UP, LicashException.Insufficient(5_000uL, 1_000uL), hub)
+        assertTrue(said.startsWith("Not enough at hub.example: 5 sat needed with the fee, 1 sat there."))
+        assertTrue(said.contains("another hub is not used"))
+        val refused = LicashException.Invalid(
+            "a top-up of 50 sat in notes at the bridge's hub, https://hub.example: the wallet uses it and holds that much there, its fee on top",
+        )
+        assertTrue(moveFailure(Move.TOP_UP, refused, hub).startsWith("You don't hold that much at hub.example"))
+    }
+
+    @Test
+    fun a_withdrawal_the_account_cannot_cover_says_so_not_that_the_network_failed() {
+        val refused = LicashException.Invalid("bridge https://b.example refused: insufficient balance: 21000 msat asked, fee included")
+        assertEquals(
+            "The account holds too little for this and the hub's fee. Try a little less.",
+            moveFailure(Move.WITHDRAW, refused, hub),
+        )
+    }
+
+    @Test
+    fun a_move_that_did_not_reach_the_bridge_or_hub_says_to_check_the_balance() {
+        val said = moveUnreachable(hub)
+        assertTrue(said.contains("hub.example"))
+        assertTrue(said.contains("Check the balance"))
+        assertEquals(said, moveFailure(Move.TOP_UP, LicashException.Unavailable("connection refused"), hub))
+        assertEquals(said, moveFailure(Move.WITHDRAW, LicashException.Invalid("error sending request: timed out"), hub))
+        assertEquals(said, moveFailure(Move.WITHDRAW, LicashException.Failed("request timed out"), hub))
+    }
+
+    @Test
+    fun other_failures_are_said_as_everywhere_else() {
+        assertEquals(
+            explain(LicashException.Invalid("a top-up of more than 0 sat")),
+            moveFailure(Move.TOP_UP, LicashException.Invalid("a top-up of more than 0 sat"), hub),
+        )
+        assertEquals(NO_BRIDGE, moveFailure(Move.WITHDRAW, LicashException.NoBridge(), hub))
+        assertEquals(
+            explain(LicashException.Insufficient(5_000uL, 1_000uL)),
+            moveFailure(Move.WITHDRAW, LicashException.Insufficient(5_000uL, 1_000uL), hub),
+        )
+    }
+
+    @Test
+    fun a_withdrawal_the_bridge_could_not_pay_is_a_failure_in_the_sheet() {
+        assertEquals("Withdrawn", withdrawSaid(State.DONE).getOrNull())
+        assertEquals("Withdrawing", withdrawSaid(State.PENDING).getOrNull())
+        val failed = withdrawSaid(State.FAILED).exceptionOrNull()
+        assertTrue(failed is LicashException.Failed)
+        assertEquals(
+            "The bridge could not pay it. Check its balance, then try again.",
+            moveFailure(Move.WITHDRAW, failed!!, hub),
+        )
+    }
+
+    @Test
+    fun a_move_says_which_hub_it_is_at_and_that_a_withdrawal_needs_room_for_the_fee() {
+        assertTrue(moveMeans(Move.TOP_UP, hub, 7_000uL).contains("notes at hub.example"))
+        assertTrue(moveMeans(Move.TOP_UP, hub, null).contains("another hub is not used"))
+        val withdraw = moveMeans(Move.WITHDRAW, hub, 7_000uL)
+        assertTrue(withdraw.startsWith("The account holds 7 sat. "))
+        assertTrue(withdraw.contains("a little more"))
+        assertTrue(!moveMeans(Move.WITHDRAW, hub, null).startsWith("The account holds"))
     }
 
     @Test

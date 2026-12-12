@@ -354,7 +354,7 @@ internal fun averaged(samples: List<BalanceSample>, span: Span, now: Long): Aver
         val end = minOf(until, to)
         if (end <= begin) return@forEachIndexed
         val secs = (end - begin).toDouble()
-        val p = protection(a.balance)
+        val p = licashProtection(a.balance)
         recorded += end - begin
         protectedSecs += p.protected.toDouble() * secs
         unprotectedSecs += p.open.toDouble() * secs

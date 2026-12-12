@@ -159,7 +159,7 @@ data class Protection(
     /** In a word or two, as Home says it. */
     val label: String?
         get() = when (shield) {
-            null -> null
+            null -> if (onchainOnly) HELD_ONCHAIN else null
             Shield.ALL -> if (onchainOnly) HELD_ONCHAIN else PROTECTED
             Shield.NONE -> NOT_PROTECTED
             Shield.SOME -> "$percent% protected"
@@ -188,10 +188,23 @@ fun anyNoReserve(contracts: List<Contract>): Boolean = contracts.any {
 const val IN_RESERVE = "in reserve"
 
 /**
- * The protection Home says beside the balance: none while one is being set
- * up (`opening`), which Home says instead, so it never says both.
+ * How much of what is available in Licash, its notes, contracts cover, in
+ * msat: pending notes, bitcoin onchain and reserves are not part of it.
+ * What is not covered stays [Protection.open], and what is under
+ * [LEAST_PAYOUT] of it beside a cover is never counted as covered. Only
+ * bitcoin onchain and nothing in Licash is [Protection.onchainOnly].
  */
-fun homeProtection(balance: Balance, opening: Boolean): Protection? = if (opening) null else protection(balance)
+fun licashProtection(balance: Balance): Protection {
+    val covered = minOf(balance.coveredMsat, balance.notesMsat)
+    return Protection(covered, balance.notesMsat - covered, onchainOnly = protection(balance).onchainOnly)
+}
+
+/**
+ * The protection Home says beside what is available in Licash
+ * ([licashProtection]): none while one is being set up (`opening`), which
+ * Home says instead, so it never says both.
+ */
+fun homeProtection(balance: Balance, opening: Boolean): Protection? = if (opening) null else licashProtection(balance)
 
 const val PROTECTED = "Protected"
 const val PROTECTED_BY_CONTRACTS = "Protected by contracts"

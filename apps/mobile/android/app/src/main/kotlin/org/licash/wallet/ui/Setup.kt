@@ -287,7 +287,7 @@ fun Setup(
 }
 
 /** What a vault is, said over the one offered: the tour's last page, in a line. */
-internal const val VAULT_MEANS = "Your contract protects your tokens: you choose how much."
+internal const val VAULT_MEANS = "Choose how much of your Licash balance to protect."
 
 /**
  * A wallet made here backed up before anything is in it: its words, and
@@ -313,14 +313,14 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
         Say(BACKUP_SYNC)
         Say(BACKUP_BOTH)
         Group("") {
-            Entry("Recovery words", sub = if (saved) "Shown" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
+            Entry("Recovery words", sub = if (saved) "Written down" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
                 words = true
             }
             Divider()
             Entry("Automatic backup", sub = autoBackupState(ui.backup), icon = Glyphs.shield, tag = "setup-auto") { auto = true }
         }
     }
-    val done = saved && ui.backup != null
+    val done = saved && ui.backup?.let { it.at != null && it.problem == null } == true
     BigButton(
         if (saved || ui.backup != null) "Continue" else "Later",
         Modifier.fillMaxWidth().testTag("backup-later"),
@@ -640,7 +640,7 @@ private fun ColumnScope.Ready(engine: Engine, vault: Contract?, done: () -> Unit
 /** What a vault ready says: how much it protects, `cap` sat at `hub`, if known. */
 internal fun readySays(cap: ULong?, hub: String?): String =
     if (cap != null && hub != null) {
-        "Your tokens at $hub are protected up to ${sat(cap)}. Pay and receive in a tap."
+        "Your balance at $hub is protected up to ${sat(cap)}. Pay and receive in a tap."
     } else {
         "Protected. Pay and receive in a tap."
     }

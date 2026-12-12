@@ -64,7 +64,8 @@ import org.licash.wallet.msatFeeOf
  */
 
 /** What a hub is, said where one is chosen. */
-const val HUB_MEANS = "A hub holds your balance and moves it for you. The amount your contract protects there, " +
+const val HUB_MEANS = "A hub issues your digital cash and holds your balance. Swap providers move it to and from " +
+    "bitcoin, so with them you can also pay and be paid in bitcoin. The amount your contract protects there, " +
     "you can take back onchain without the hub. You can add more hubs later."
 
 /** What a contract at a hub does for an amount, said where a hub is picked to be added. */

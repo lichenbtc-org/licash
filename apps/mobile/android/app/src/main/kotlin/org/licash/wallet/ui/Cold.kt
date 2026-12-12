@@ -4,6 +4,7 @@ import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
@@ -58,13 +61,40 @@ private const val COLD_KEEP = 200_000uL
 private const val COLD_FEE_PERCENT = "1"
 
 private const val COLD_MEANS =
-    "Once your notes exceed the threshold, all but what you keep is swapped out to your own wallet " +
-        "(cold storage) through a swap provider, within your fee limit, each time to a new address of it. " +
-        "Licash only sees its public key: it can count what is there, never spend it."
+    "Automatically send extra bitcoin to a fresh cold storage address. Licash can see that account's balance but can't spend it. Never enter private keys."
 
 private const val BRING_BACK =
-    "To bring funds back, send them from your cold wallet to an onchain address shown in Receive. " +
+    "To bring funds back, send them from your cold storage to an onchain address shown in Receive. " +
         "Licash finds the coin and offers to protect it or move it into notes."
+
+private const val VERIFY_MEANS =
+    "Open your cold storage and compare its public key and address type with the ones below. " +
+        "Funds withdrawn to a key you do not control cannot be recovered."
+
+private const val ADDRESS_LATER =
+    "Licash shows the first address only once this is saved, and a withdrawal can follow at once if your notes " +
+        "already exceed the threshold. This review checks the public key and address type, not an address."
+
+private val KEY_IN_TEXT = Regex("[xztv]pub[1-9A-HJ-NP-Za-km-z]{100,115}")
+
+internal fun coldKeyIn(text: String): String? = text.trim().takeIf { KEY_IN_TEXT.matches(it) }
+
+/** The kind of address `key` names, given the `chosen` one: a zpub or vpub's is native segwit alone. */
+internal fun coldScriptFor(key: String, chosen: String): String = if (needsScript(key)) chosen else "wpkh"
+
+/** The name of the kind of address `script`, as the setup shows it. */
+internal fun coldScriptName(script: String): String = COLD_SCRIPTS.firstOrNull { it.first == script }?.second ?: script
+
+/** Whether saving sends withdrawals somewhere other than before: no cold storage yet, or another key or kind. */
+internal fun destinationChanged(beforeKey: String?, beforeScript: String?, key: String, script: String): Boolean =
+    beforeKey == null || beforeKey != key.trim() || beforeScript != script
+
+internal fun coldRulePreview(f: ColdForm): String {
+    val least = f.threshold - f.keep
+    val minimum = if (least > 0uL) " Minimum withdrawal: ${sat(least)}." else ""
+    return "Above ${sat(f.threshold)} in Licash, send the excess over ${sat(f.keep)} to cold storage, before fees.$minimum " +
+        "Wait if fees exceed ${f.maxFeePercent}% or no single hub can cover the withdrawal and fees."
+}
 
 /**
  * Cold storage: what the external wallet holds and where the next
@@ -126,51 +156,134 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
     var percent by remember { mutableStateOf(before?.maxFeePercent?.toString() ?: COLD_FEE_PERCENT) }
     var birthday by remember { mutableStateOf(before?.birthday?.toString() ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
+    val birthdaySet = remember { birthday.isNotBlank() }
+    var scanning by remember { mutableStateOf(false) }
+    var reviewing by remember { mutableStateOf(false) }
     val form = coldForm(threshold, keep, percent)
     val born = birthday.trim().ifEmpty { null }?.let { it.toUIntOrNull() ?: return@let null }
     val bornOk = birthday.isBlank() || born != null
+    if (reviewing && form != null) {
+        val kind = coldScriptFor(key, script)
+        ColdReview(
+            key.trim(),
+            kind,
+            form,
+            changed = destinationChanged(before?.key, before?.script, key, kind),
+            error = error,
+            back = { reviewing = false; error = null },
+        ) {
+            scope.launch {
+                engine.setCold(key.trim(), if (needsScript(key)) script else null, form.threshold, form.keep, form.maxFeePercent, born)
+                    .onSuccess { done() }
+                    .onFailure { error = explain(it) }
+            }
+        }
+        return
+    }
     Say(COLD_MEANS)
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (scanning) {
+            Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) { text ->
+                scanning = false
+                val found = coldKeyIn(text)
+                if (found != null) {
+                    key = found
+                    error = null
+                } else {
+                    key = ""
+                    error = "Scan just the account public key (xpub, zpub, tpub or vpub)."
+                }
+            }
+        }
         ColdField(key, { key = it; error = null }, "Extended public key", "zpub, or xpub with its kind of address", "cold-key")
+        TextButton(onClick = { scanning = !scanning }, modifier = Modifier.testTag("cold-scan")) {
+            Text(if (scanning) "Stop scanning" else "Scan its QR code")
+        }
         if (needsScript(key)) {
             Segmented(COLD_SCRIPTS.map { it.second }, COLD_SCRIPTS.indexOfFirst { it.first == script }.coerceAtLeast(0)) {
                 script = COLD_SCRIPTS[it].first
             }
             Spacer(Modifier.height(8.dp))
         }
-        ColdField(threshold, { threshold = it }, "Withdraw past (sat)", "When your notes exceed this", "cold-threshold", number = true)
-        // What is withdrawn is at least the threshold over what is kept.
-        val least = form?.let { "Left in notes after a withdrawal: each at least ${sat(it.threshold - it.keep)}" }
-        ColdField(keep, { keep = it }, "Keep (sat)", least ?: "Left in notes after a withdrawal, at most the threshold", "cold-keep", number = true)
-        ColdField(percent, { percent = it }, "Most in fees (%)", "Of each withdrawal; skipped while it costs more", "cold-fee", number = true)
-        ColdField(
-            birthday,
-            { birthday = it },
-            "Wallet birthday (block, optional)",
-            "Where to start counting its coins; empty for now",
-            "cold-birthday",
-            number = true,
-            failed = !bornOk,
-        )
+        ColdField(threshold, { threshold = it }, "Withdraw above (sat)", "Based on your available Licash balance", "cold-threshold", number = true)
+        ColdField(keep, { keep = it }, "Keep for spending (sat)", "Before fees, no more than the threshold", "cold-keep", number = true)
+        ColdField(percent, { percent = it }, "Maximum fee (%)", "Between 0 and 100%, excluding zero", "cold-fee", number = true)
+        val birthdayField: @Composable () -> Unit = {
+            ColdField(
+                birthday,
+                { birthday = it },
+                "Wallet birthday (block)",
+                "Where to start counting its coins; empty for now",
+                "cold-birthday",
+                number = true,
+                failed = !bornOk,
+            )
+        }
+        if (!birthdaySet) {
+            More("Wallet birthday (optional)", Modifier.testTag("cold-more")) { birthdayField() }
+        } else {
+            birthdayField()
+        }
     }
+    form?.let { Say(coldRulePreview(it)) }
     error?.let { Problem(it) }
     BigButton(
-        "Save",
-        Modifier.fillMaxWidth().testTag("cold-save"),
-        enabled = key.isNotBlank() && form != null && bornOk,
+        "Review",
+        Modifier.fillMaxWidth().testTag("cold-review"),
+        enabled = !scanning && key.isNotBlank() && form != null && bornOk,
     ) {
-        val f = form ?: return@BigButton
-        val chosen = if (needsScript(key)) script else null
-        scope.launch {
-            engine.setCold(key.trim(), chosen, f.threshold, f.keep, f.maxFeePercent, born)
-                .onSuccess { done() }
-                .onFailure { error = explain(it) }
-        }
+        error = null
+        reviewing = true
     }
     if (before != null) {
         Spacer(Modifier.height(12.dp))
         BigButton("Cancel", Modifier.fillMaxWidth(), quiet = true) { done() }
     }
+}
+
+/**
+ * What saving would do, before it does: the public key and kind of address
+ * to compare with the cold storage itself (confirmed by the switch when
+ * the destination is new or changed), and the rules. Nothing is saved
+ * until `save`.
+ */
+@Composable
+private fun ColdReview(
+    key: String,
+    script: String,
+    form: ColdForm,
+    changed: Boolean,
+    error: String?,
+    back: () -> Unit,
+    save: () -> Unit,
+) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val copy: (String, String) -> Unit = { label, text ->
+        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, text))) }
+    }
+    var matches by remember { mutableStateOf(false) }
+    Say(if (changed) VERIFY_MEANS else "Withdrawals keep going to the same cold storage; only the rules change.")
+    Group("Check against your cold storage") {
+        Fact("Public key", key, copy, tag = "cold-review-key")
+        Divider()
+        Line("Address type", coldScriptName(script), tag = "cold-review-script")
+    }
+    Say(coldRulePreview(form))
+    if (changed) {
+        Say(ADDRESS_LATER)
+        Toggle("Matches my cold storage", matches, sub = "The public key and address type are the same there") { matches = it }
+    }
+    error?.let { Problem(it) }
+    Spacer(Modifier.height(12.dp))
+    BigButton(
+        "Save and start withdrawing",
+        Modifier.fillMaxWidth().testTag("cold-save"),
+        enabled = matches || !changed,
+        onClick = save,
+    )
+    Spacer(Modifier.height(12.dp))
+    BigButton("Back", Modifier.fillMaxWidth().testTag("cold-review-back"), quiet = true, onClick = back)
 }
 
 @Composable

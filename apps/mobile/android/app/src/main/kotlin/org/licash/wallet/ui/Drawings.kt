@@ -125,7 +125,7 @@ private val Crust = Color(0xFF8A5A2B)
 private enum class Bar { GOLD, HUB }
 
 /**
- * The five pictures, `t` from 0 to 1 as one comes in: what is drawn last
+ * The six pictures, `t` from 0 to 1 as one comes in: what is drawn last
  * shows last.
  */
 private class Pictures(val d: DrawScope, val p: Palette, val t: Float, val words: TextMeasurer) {
@@ -134,7 +134,8 @@ private class Pictures(val d: DrawScope, val p: Palette, val t: Float, val words
         1 -> paying()
         2 -> issued()
         3 -> own()
-        else -> net()
+        4 -> net()
+        else -> hidden()
     }
 
     /** How far part `i` of `n` has come in: one after the other. */
@@ -247,18 +248,32 @@ private class Pictures(val d: DrawScope, val p: Palette, val t: Float, val words
         line(Offset(140f, 432f), Offset(140f, 432f + 64f * fee), p.dim, 4f, fee, floatArrayOf(4f, 8f))
         bar(116f, 500f + 30f * fee, Bar.GOLD, 0.5f, fee)
         val seen = part(2, 3)
-        val eye = Path().apply {
-            moveTo(270f, 160f)
-            quadraticTo(340f, 96f, 410f, 160f)
-            quadraticTo(340f, 224f, 270f, 160f)
-            close()
-        }
-        d.drawPath(eye, p.strong, alpha = seen, style = stroke(6f))
-        d.drawCircle(p.strong, 17f, Offset(340f, 160f), alpha = seen)
+        eye(340f, 160f, seen)
         // Each symbol named, so that the picture reads without the words beside it.
         caption("Slow", 340f, 452f, part(0, 3))
         caption("Fee", 139f, 572f, fee)
         caption("Public", 340f, 56f, seen)
+    }
+
+    /** An eye centered on (`cx`, `cy`), 140 wide. */
+    private fun eye(cx: Float, cy: Float, alpha: Float) {
+        val outline = Path().apply {
+            moveTo(cx - 70f, cy)
+            quadraticTo(cx, cy - 64f, cx + 70f, cy)
+            quadraticTo(cx, cy + 64f, cx - 70f, cy)
+            close()
+        }
+        d.drawPath(outline, p.strong, alpha = alpha, style = stroke(6f))
+        d.drawCircle(p.strong, 17f, Offset(cx, cy), alpha = alpha)
+    }
+
+    /** Tokens passing under an eye struck through: paid, and not watched. */
+    private fun hidden() {
+        eye(360f, 200f, part(0, 5))
+        val struck = part(1, 5)
+        line(Offset(270f, 272f), Offset(270f + 180f * struck, 272f - 144f * struck), p.mine, 12f, struck)
+        for (i in 0 until 3) token(250f + i * 110f, 440f, p.mine, alpha = part(2 + i, 5), r = 40f)
+        caption("Private", 360f, 530f, part(4, 5))
     }
 
     /** A word under a symbol of the picture, centered on `cx`, its top at `y`. */

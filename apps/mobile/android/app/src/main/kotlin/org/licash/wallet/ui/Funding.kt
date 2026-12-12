@@ -223,8 +223,5 @@ internal const val CATCHING_UP_FIRST = "Catching up with Bitcoin first. It opens
 /** Said in a line where a vault turning on does not take her away from: paying or being paid. */
 internal const val VAULT_ON = "Your contract is ready"
 
-/** Said under what is paid into a hub with no vault there ([hasVault]): each time, as it is true each time. */
-internal const val RECEIVED_UNPROTECTED = "No contract yet: what you receive is held by your hub, not protected."
-
 /** Said where Send was asked for with nothing to send. */
 internal const val NOTHING_TO_SEND = "Nothing to send yet. Fund your contract first."

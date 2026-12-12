@@ -36,7 +36,7 @@ import org.licash.wallet.Ui
 import org.licash.wallet.explain
 
 /**
- * No wallet yet: the tour, then on its last page make one, on Bitcoin
+ * No wallet yet: the short tour ([ONBOARDING_SLIDES]), then on its last page make one, on Bitcoin
  * unless a test network is chosen first ([networksShown]): the network is
  * the wallet's for good. A wallet that could not be opened says why
  * instead, and nothing is made over it.
@@ -55,7 +55,7 @@ fun Onboarding(engine: Engine, ui: Ui) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var restoring by remember { mutableStateOf(false) }
-    Tour {
+    Tour(slides = ONBOARDING_SLIDES) {
         val shown = networksShown(testing, ui)
         if (shown) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {

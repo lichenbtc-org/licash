@@ -40,10 +40,14 @@ import org.licash.core.BudgetPeriod
 import org.licash.core.ConnectedApp
 import org.licash.core.ImportSource
 import org.licash.core.ImportedNotes
+import org.licash.core.LicashException
 import org.licash.core.State
 import org.licash.core.TopUpRules
 import org.licash.wallet.Engine
+import org.licash.wallet.HUB_UNREACHABLE
 import org.licash.wallet.explain
+import org.licash.wallet.host
+import org.licash.wallet.hubTrouble
 import org.licash.wallet.msat
 import org.licash.wallet.msatDigits
 import org.licash.wallet.msatOf
@@ -277,21 +281,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
         }
     }
     error?.let { Problem(it) }
-    Group("Move") {
-        AmountAction("Top up", "bridge-top-up") { amount ->
-            engine.topUpBridge(url, amount, null).map { "Topped up: ${msat(it.creditsMsat)}" }
-                .also { reload() }
-        }
-        AmountAction("Withdraw", "bridge-withdraw") { amount ->
-            engine.withdrawBridge(url, amount).map {
-                when (it) {
-                    State.DONE -> "Withdrawn"
-                    State.PENDING -> "Withdrawing"
-                    State.FAILED -> "The bridge could not pay it"
-                }
-            }.also { reload() }
-        }
-    }
+    Group("Move") { BridgeMoves(engine, bridge, account?.balanceMsat) { reload() } }
     Group("Automatic top-ups") {
         RulesEditor(bridge.rules) { rules ->
             engine.setBridgeRules(url, rules).onSuccess { bridge = bridge.copy(rules = rules) }
@@ -342,47 +332,139 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     }
 }
 
-/** An amount typed, in sat with up to three decimals, and `action` done with it in msat: what it came to said under it. */
+/** The two ways money goes between the wallet's notes and a bridge account. */
+internal enum class Move(val title: String, val tag: String) {
+    TOP_UP("Top up", "bridge-top-up"),
+    WITHDRAW("Withdraw", "bridge-withdraw"),
+}
+
+/** What a move does, in words: where the money comes from and goes, and what else it costs. */
+internal fun moveMeans(move: Move, hub: String, balanceMsat: ULong?): String {
+    val at = host(hub)
+    return when (move) {
+        Move.TOP_UP ->
+            "Paid from your notes at $at, the hub of this bridge, with its fee on top. " +
+                "Money you hold at another hub is not used: move it to $at first."
+        Move.WITHDRAW ->
+            (balanceMsat?.let { "The account holds ${msat(it)}. " } ?: "") +
+                "Paid back into your notes at $at. The hub's fee comes out of the account too, " +
+                "so it must hold the amount and a little more."
+    }
+}
+
+/** Said of a bridge that could not reach the hub, or could not be reached, mid-move: the move may have gone through. */
+internal fun moveUnreachable(hub: String): String =
+    "Couldn't reach the bridge or its hub, ${host(hub)}. Check the balance before you try again: the move may have gone through."
+
+private val HUB_HOLDS_TOO_LITTLE = Regex("holds that much there, its fee on top", RegexOption.IGNORE_CASE)
+private val ACCOUNT_HOLDS_TOO_LITTLE = Regex("insufficient balance", RegexOption.IGNORE_CASE)
+
+/**
+ * Why a move failed, in words that tell too little money at the bridge's
+ * hub (or in the account) from a hub or bridge not reached: what the error
+ * says is all the evidence, nothing here asks the hub again.
+ */
+internal fun moveFailure(move: Move, e: Throwable, hub: String): String {
+    val at = host(hub)
+    val reason = when (e) {
+        is LicashException.Invalid -> e.reason
+        is LicashException.Unavailable -> e.reason
+        is LicashException.Failed -> e.reason
+        else -> null
+    }
+    return when {
+        move == Move.TOP_UP && e is LicashException.Insufficient ->
+            "Not enough at $at: ${msat(e.neededMsat)} needed with the fee, ${msat(e.availableMsat)} there. " +
+                "Money you hold at another hub is not used here: move it to $at, or try less."
+        move == Move.TOP_UP && reason != null && HUB_HOLDS_TOO_LITTLE.containsMatchIn(reason) ->
+            "You don't hold that much at $at with the fee on top. " +
+                "Money you hold at another hub is not used here: move it to $at, or try less."
+        move == Move.WITHDRAW && reason != null && ACCOUNT_HOLDS_TOO_LITTLE.containsMatchIn(reason) ->
+            "The account holds too little for this and the hub's fee. Try a little less."
+        e is LicashException.Unavailable || (reason != null && hubTrouble(reason) == HUB_UNREACHABLE) ->
+            moveUnreachable(hub)
+        else -> explain(e)
+    }
+}
+
+/** Where a withdrawal stands, said; one the bridge could not pay is a failure. */
+internal fun withdrawSaid(state: State): Result<String> = when (state) {
+    State.DONE -> Result.success("Withdrawn")
+    State.PENDING -> Result.success("Withdrawing")
+    State.FAILED -> Result.failure(LicashException.Failed("The bridge could not pay it. Check its balance, then try again."))
+}
+
+/**
+ * Top up and withdraw, two rows each opening a sheet of its own, where the
+ * amount is typed and whatever goes wrong is said in that sheet.
+ * `balanceMsat` is the account's, if known; `moved` is called once a move
+ * is tried, whatever came of it, for the account to be read again.
+ */
 @Composable
-private fun AmountAction(action: String, tag: String, run: suspend (ULong) -> Result<String>) {
+internal fun BridgeMoves(engine: Engine, bridge: Bridge, balanceMsat: ULong?, moved: () -> Unit) {
+    var open by remember { mutableStateOf<Move?>(null) }
+    Entry(Move.TOP_UP.title, tag = Move.TOP_UP.tag, onClick = { open = Move.TOP_UP })
+    Divider()
+    Entry(Move.WITHDRAW.title, tag = Move.WITHDRAW.tag, onClick = { open = Move.WITHDRAW })
+    open?.let { move ->
+        MoveSheet(engine, move, bridge, balanceMsat, dismiss = { open = null }, moved = moved)
+    }
+}
+
+/** An amount typed, in sat with up to three decimals, and `move` made with it in msat. */
+@Composable
+private fun MoveSheet(
+    engine: Engine,
+    move: Move,
+    bridge: Bridge,
+    balanceMsat: ULong?,
+    dismiss: () -> Unit,
+    moved: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var said by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val amount = msatOf(typed)?.takeIf { it > 0uL }
+    Sheet(move.title, dismiss = dismiss, dismissable = !busy) {
+        Say(moveMeans(move, bridge.hub, balanceMsat))
         OutlinedTextField(
             value = typed,
             onValueChange = { typed = it },
-            modifier = Modifier.weight(1f).testTag("$tag-amount"),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("${move.tag}-amount"),
             singleLine = true,
+            enabled = !busy,
             label = { Text("Amount, sat") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             shape = RoundedCornerShape(14.dp),
         )
-        FilledTonalButton(
-            enabled = msatOf(typed)?.let { it > 0uL } == true && !busy,
-            onClick = {
-                val amount = msatOf(typed) ?: return@FilledTonalButton
-                busy = true
-                scope.launch {
-                    run(amount)
-                        .onSuccess { said = it; error = null; typed = ""; feel.confirm() }
-                        .onFailure { error = explain(it); said = null; feel.reject() }
-                    busy = false
+        BigButton(
+            move.title,
+            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("${move.tag}-confirm"),
+            enabled = amount != null,
+            busy = busy,
+        ) {
+            val asked = amount ?: return@BigButton
+            busy = true
+            said = null
+            error = null
+            scope.launch {
+                val done = when (move) {
+                    Move.TOP_UP -> engine.topUpBridge(bridge.url, asked, null).map { "Topped up: ${msat(it.creditsMsat)}" }
+                    Move.WITHDRAW -> engine.withdrawBridge(bridge.url, asked).fold({ withdrawSaid(it) }, { Result.failure<String>(it) })
                 }
-            },
-            modifier = Modifier.testTag(tag),
-        ) { Text(if (busy) "…" else action) }
+                done.onSuccess { said = it; typed = ""; feel.confirm() }
+                    .onFailure { error = moveFailure(move, it, bridge.hub); feel.reject() }
+                busy = false
+                moved()
+            }
+        }
+        Waited(rememberWait(busy, failed = error != null))
+        said?.let { Text(it, Modifier.testTag("${move.tag}-said"), style = MaterialTheme.typography.bodyLarge) }
+        error?.let { Problem(it) }
     }
-    Waited(rememberWait(busy, failed = error != null))
-    said?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-    error?.let { Problem(it) }
 }
 
 /** The rules topping a bridge up each round, typed; saved, or turned off. */

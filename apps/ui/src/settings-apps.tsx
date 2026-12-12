@@ -584,9 +584,9 @@ export const COLD_SCRIPTS = [
 ] as const;
 
 export const COLD_MEANS =
-  "Once your notes exceed the threshold, all but what you keep is swapped out to your own wallet (cold storage) through a swap provider, within your fee limit, each time to a new address of it. Licash only sees its public key: it can count what is there, never spend it.";
+  "Automatically send extra bitcoin to a fresh cold storage address. Licash can see that account's balance but can't spend it. Never enter private keys.";
 export const BRING_BACK =
-  "To bring funds back, send them from your cold wallet to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into notes.";
+  "To bring funds back, send them from your cold storage to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into notes.";
 
 /** Whether `key` is an extended key whose kind of address must be said. */
 export const needsScript = (key: string) => /^[xt]pub/.test(key.trim());

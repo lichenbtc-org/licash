@@ -100,11 +100,66 @@ class CoinSendTest {
     }
 
     @Test
+    fun a_coin_answers_only_a_payout_that_could_not_be_made_not_one_under_way_or_any_other_failure() {
+        assertTrue(coinFallback(LicashException.Insufficient(5_000uL, 1_000uL)))
+        assertTrue(coinFallback(LicashException.OutsideRange(10_000uL, 100_000uL)))
+        assertTrue(coinFallback(LicashException.Invalid("no swap provider found pays 5000 sat out on Bitcoin now")))
+        assertTrue(coinFallback(LicashException.Invalid("no hub trusted holds notes")))
+        assertTrue(coinFallback(LicashException.Invalid("Can't send from the 0.9 sat at this hub after fees.")))
+        assertTrue(coinFallback(LicashException.Invalid("no hub it names is one trusted holding 5000 sat and the fee")))
+        assertFalse(coinFallback(LicashException.Pending("a payment is under way")))
+        assertFalse(coinFallback(LicashException.Invalid("That is not a Bitcoin address.")))
+        assertFalse(coinFallback(LicashException.Unavailable("hub unreachable")))
+    }
+
+    @Test
+    fun a_coin_is_set_against_what_was_asked_never_passed_for_it() {
+        assertEquals(CoinGap("None", null), coinGap(50_000uL, 50_000uL))
+        assertEquals(
+            CoinGap("1,000 sat more", "This sends 1,000 sat more than the 49,000 sat you asked."),
+            coinGap(50_000uL, 49_000uL),
+        )
+        assertEquals(
+            CoinGap("5,000 sat less", "This sends 5,000 sat less than the 55,000 sat you asked."),
+            coinGap(50_000uL, 55_000uL),
+        )
+        // Everything asked: one coin is never that, said so.
+        assertEquals(
+            CoinGap("Only this coin", "You asked to send everything. This sends only this coin, 50,000 sat."),
+            coinGap(50_000uL, null),
+        )
+    }
+
+    @Test
+    fun a_coin_to_choose_says_what_the_address_gets_its_fee_and_the_difference() {
+        val pick = CoinPick(coin, quote)
+        assertEquals(
+            CoinRow("120,000 sat", "From a 123,456 sat coin, fee 3,456 sat. Difference: 20,000 sat more"),
+            coinPickRow(pick, 100_000uL),
+        )
+        assertEquals(
+            CoinRow("120,000 sat", "From a 123,456 sat coin, fee 3,456 sat. Difference: None"),
+            coinPickRow(pick, 120_000uL),
+        )
+        assertEquals("Only this coin", coinGap(quote.pays, null).value)
+    }
+
+    @Test
+    fun the_target_keeps_the_address_and_the_amount_asked_as_they_were() {
+        val target = CoinTarget(quote.to, 100_000uL)
+        assertEquals(quote.to, target.address)
+        assertEquals(100_000uL, target.asked)
+        assertNull(CoinTarget(quote.to, null).asked)
+        assertEquals("Everything", COIN_ASKED_ALL)
+        assertTrue(COIN_INSTEAD_SAYS.contains("more or less than you asked"))
+        assertTrue(COINS_INSTEAD_SAYS.contains("no hub or provider"))
+        assertEquals("See coins", COINS_INSTEAD_ACTION)
+    }
+
+    @Test
     fun the_words_are_the_views() {
         assertEquals("Send this coin onchain", COIN_SEND_TITLE)
         assertEquals("Can't send onchain from Licash now", COINS_INSTEAD_TITLE)
-        assertEquals("No one can pay out onchain right now. Try later, or send a coin you hold onchain from the Onchain page.", COINS_INSTEAD_SAYS)
-        assertEquals("See coins", COINS_INSTEAD_ACTION)
     }
 
     private val quote2 = ContractQuote(

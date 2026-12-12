@@ -49,6 +49,19 @@ class CoverageTest {
     }
 
     @Test
+    fun contracts_cover_only_the_notes_available_never_the_pending() {
+        // 1,000 sat available, 4,000 pending; the contract reports 5,000 covered: no more than what is available.
+        val cover = hubCover(one, Holding(one, 1_000_000uL, 4_000_000uL), listOf(contract(one, 8_192uL, 5_000_000uL)), emptyList())
+        assertEquals(HubCover(held = 5_000uL, covered = 1_000uL, caps = 8_192uL, notes = 0uL), cover)
+        assertEquals(4_000uL, cover.missing)
+        assertEquals("1,000 of 5,000 sat protected, 4,000 sat not", cover.says)
+        // Nothing available: nothing covered, all of it on the hub's word.
+        val pending = hubCover(one, Holding(one, 0uL, 2_000_000uL), listOf(contract(one, 8_192uL, 2_000_000uL)), emptyList())
+        assertEquals(0uL, pending.covered)
+        assertEquals(2_000uL, pending.exposed)
+    }
+
+    @Test
     fun it_says_what_is_missing_or_the_room_left() {
         assertNull(HubCover(0uL, 0uL, 0uL, 0uL).says)
         assertEquals("Not protected", HubCover(900uL, 0uL, 0uL, 2uL).says)

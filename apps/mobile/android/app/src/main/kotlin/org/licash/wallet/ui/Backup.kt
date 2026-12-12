@@ -159,7 +159,6 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
                 scope.launch {
                     engine.backupPhrase().onSuccess {
                         words = it
-                        engine.prefs.wordsDue = false
                     }.onFailure { error = explain(it) }
                     birthday = engine.birthday().getOrNull()
                 }
@@ -188,7 +187,14 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
             }
             Spacer(Modifier.height(4.dp))
             if (copied) Say(WORDS_COPIED)
-            BigButton("Done", Modifier.fillMaxWidth().testTag("words-done"), onClick = dismiss)
+            val due = engine.prefs.wordsDue
+            if (due) {
+                BigButton("I wrote them down", Modifier.fillMaxWidth().testTag("words-recorded")) {
+                    engine.prefs.wordsDue = false
+                    dismiss()
+                }
+            }
+            BigButton("Done", Modifier.fillMaxWidth().testTag("words-done"), quiet = due, onClick = dismiss)
             Spacer(Modifier.height(8.dp))
             // Once copied, the button says so and rests: tapped again it would ask the same warning again.
             BigButton(

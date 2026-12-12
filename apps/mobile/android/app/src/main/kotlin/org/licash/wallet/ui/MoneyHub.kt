@@ -280,6 +280,13 @@ internal fun HubPage(
                     giveUp = { canceling = c.id },
                     held = held / MSAT_PER_SAT,
                     allowFee = { allowing = c.id },
+                    ready = {
+                        forceReadiness(
+                            c.reserve,
+                            engine.forceCloseFees(c.id).getOrNull(),
+                            engine.sendableCoins().getOrNull(),
+                        )
+                    },
                 )
             }
             if (opening && !stepping) {
@@ -380,9 +387,10 @@ internal fun HubPage(
             busy = closing,
             error = closeError,
             wait = closeWait,
-            cashOut = {
+            silent = {
                 ending = null
-                cashOut(c.hub, null)
+                closeError = null
+                forcing = c
             },
             close = {
                 closing = true

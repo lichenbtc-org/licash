@@ -142,6 +142,91 @@ async fn mine(eco: &Eco) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Home, from Home, with `coin` sat onchain and nothing in notes: its
+/// balance, in msat, is what is onchain, as nothing else is held. Found
+/// by mining what waits.
+async fn only_onchain(eco: &Eco, phone: &Phone, coin: u64) -> anyhow::Result<()> {
+    let shown = std::cell::Cell::new(0);
+    until(
+        &format!("{coin} sat onchain alone on Home"),
+        300,
+        || async {
+            mine(eco).await?;
+            shown.set(phone.balance_msat().await?);
+            Ok((shown.get() == coin * 1_000).then_some(()))
+        },
+    )
+    .await
+    .with_context(|| format!("{} msat shown", shown.get()))
+}
+
+/// Home, from Home, with `coin` sat onchain beside notes: the balance keeps
+/// to the notes, the coin is a row of its own saying `<N> sat onchain`, and
+/// the Balance page's total is both, to the msat, less what keeping the
+/// notes few may have cost between the two reads. Found by mining what
+/// waits; Home again after.
+async fn mixed_balance(eco: &Eco, phone: &Phone, coin: u64) -> anyhow::Result<()> {
+    let held = std::cell::Cell::new(None);
+    until(&format!("{coin} sat onchain on Home"), 300, || async {
+        mine(eco).await?;
+        held.set(phone.onchain_held().await?);
+        Ok((held.get() == Some(coin)).then_some(()))
+    })
+    .await
+    .with_context(|| format!("{:?} onchain said", held.get()))?;
+    let row = phone.by_id("onchain-balance", 10).await?;
+    ensure!(
+        row.text == format!("{} sat onchain", digits(coin)),
+        "{:?} said of {coin} sat onchain",
+        row.text
+    );
+    let notes = phone.balance_msat().await?;
+    phone.tap_id("balance").await?;
+    let total = msat_amount(&phone.by_id("wallet-total", 30).await?.text);
+    let onchain = amount(&phone.by_id("onchain", 10).await?.text);
+    ensure!(
+        onchain == coin,
+        "{onchain} onchain on the Balance page, {coin} on Home"
+    );
+    let in_notes = total.checked_sub(coin * 1_000);
+    ensure!(
+        in_notes.is_some_and(|n| (notes.saturating_sub(NOTES_UPKEEP * 1_000)..=notes).contains(&n)),
+        "{total} msat in all on the Balance page, {coin} sat onchain and {notes} msat of notes on Home"
+    );
+    phone.back_to("receive").await?;
+    Ok(())
+}
+
+/// Empty wallet, opened from the Balance page and left for it: what is
+/// available in Licash, led to Send, and the `coin` sat onchain, led to
+/// the Onchain page, each back to Empty wallet.
+async fn emptied(phone: &Phone, coin: u64) -> anyhow::Result<()> {
+    let notes = phone.balance().await?;
+    phone.tap_id("balance").await?;
+    let entry = phone.scroll_to_id("empty-wallet").await?;
+    phone.tap_view(&entry).await?;
+    let available = amount(&phone.by_id("empty-available", 30).await?.text);
+    ensure!(
+        (notes.saturating_sub(NOTES_UPKEEP)..=notes).contains(&available),
+        "{available} available in Empty wallet, {notes} on Home"
+    );
+    phone.tap_id("empty-available").await?;
+    phone.by_id("segment Bearer note", 30).await?;
+    phone.back_to("empty-available").await?;
+    let coins = phone.scroll_to_id("empty-coins").await?;
+    ensure!(
+        amount(&coins.text) == coin,
+        "{:?} in coins in Empty wallet, {coin} sat onchain",
+        coins.text
+    );
+    phone.tap_view(&coins).await?;
+    phone.by_id("coin-row", 60).await?;
+    phone.back_to("empty-available").await?;
+    phone.back_to("wallet-total").await?;
+    phone.back_to("receive").await?;
+    Ok(())
+}
+
 /// The history, opened from Home: what it shows.
 async fn history(phone: &Phone) -> anyhow::Result<Vec<View>> {
     phone.tap_id("activity").await?;
@@ -677,6 +762,9 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.home(30).await?;
     phone.tagged("status", "Receiving 30,000 sat", 60).await?;
     eco.mine(1).await?;
+    // Found on Bitcoin, all it holds: Home's balance is those sat, not
+    // yet in notes.
+    only_onchain(eco, phone, 30_000).await?;
     move_in(eco, phone).await?;
     settle(eco, phone, 1).await?;
     let moved = phone.balance().await?;
@@ -718,6 +806,8 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Paid at its silent payment address: found and moved in too.
     eco.pay_silent(&silent, 20_000).await?;
     eco.mine(1).await?;
+    // Beside notes now: kept apart from the balance, said as onchain.
+    mixed_balance(eco, phone, 20_000).await?;
     move_in(eco, phone).await?;
     settle(eco, phone, 2).await?;
     let held = phone.balance().await?;
@@ -1256,6 +1346,19 @@ async fn withdrawn_to_cold(
     phone.retype_id("cold-keep", &KEEP.to_string()).await?;
     phone.scroll_to_id("cold-fee").await?;
     phone.retype_id("cold-fee", "20").await?;
+    // Reviewed before it is saved: the key and kind of address to compare
+    // with the cold wallet's own, saved only once they are said to match.
+    let review = phone.scroll_to_id("cold-review").await?;
+    ensure!(
+        !phone.has("cold-save").await?,
+        "saved before it was reviewed"
+    );
+    phone.tap_view(&review).await?;
+    let shown = phone.by_id("cold-review-key", 30).await?;
+    ensure!(shown.text == key, "{:?} to review, {key} typed", shown.text);
+    phone.tagged("cold-review-script", "Taproot", 10).await?;
+    let matches = phone.scroll_to_id("toggle Matches my cold storage").await?;
+    phone.tap_view(&matches).await?;
     let save = phone.scroll_to_id("cold-save").await?;
     phone.tap_view(&save).await?;
     // Set, and withdrawing at once past the threshold: the next address
@@ -1312,10 +1415,11 @@ async fn withdrawn_to_cold(
     );
     counted(phone, paid + again).await?;
 
-    // Stopped: its form shown again, what it holds left there.
+    // Stopped: its empty form shown again, to review, what it holds left there.
     let stop = phone.scroll_to_id("cold-clear").await?;
     phone.tap_view(&stop).await?;
-    phone.by_id("cold-save", 30).await?;
+    phone.by_id("cold-review", 30).await?;
+    ensure!(!phone.has("cold-save").await?, "saved with an empty form");
     phone.back_to("cold").await?;
     phone.back_to("receive").await?;
     Ok(())
@@ -1504,10 +1608,15 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Added, its page open: nothing in the account yet.
     phone.tagged("bridge-balance", "0 sat", 60).await?;
 
-    // Topped up in notes at hub 1: credited whole.
-    phone.fill_id("bridge-top-up-amount", "2000").await?;
+    // Topped up in notes at hub 1, from a sheet of its own which says where
+    // the money comes from: credited whole.
     phone.tap_id("bridge-top-up").await?;
-    phone.wait("Topped up", 60).await?;
+    phone.wait("Paid from your notes at", 10).await?;
+    phone.fill_id("bridge-top-up-amount", "2000").await?;
+    phone.tap_id("bridge-top-up-confirm").await?;
+    phone.tagged("bridge-top-up-said", "Topped up", 60).await?;
+    phone.back().await?;
+    phone.gone("bridge-top-up-confirm", 10).await?;
     let topped = bridge_balance(phone, 0).await?;
     ensure!(topped == 2_000, "{topped} sat credited of 2000");
 
@@ -1712,6 +1821,9 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
             Ok(word.with_context(|| format!("no word {i}"))?.text.clone())
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    // Made here, their being written down not yet said: asked once, apart
+    // from Done, which only closes them.
+    phone.by_id("words-recorded", 10).await?;
     // Copied too, to keep them elsewhere: only past a warning recommending
     // paper, which back leaves without copying.
     phone.tap_id("copy-words").await?;
@@ -1728,6 +1840,22 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
         "Copied asks the warning again"
     );
     phone.tap_id("words-done").await?;
+    phone.gone("words-done", 10).await?;
+    // Done left them not acknowledged: shown again, still asking; "I wrote
+    // them down" acknowledges them, and they are not asked again.
+    phone.tap_id("backup-words").await?;
+    phone.tap_id("show-words").await?;
+    phone.tap_id("words-recorded").await?;
+    phone.gone("words-recorded", 10).await?;
+    phone.tap_id("backup-words").await?;
+    phone.tap_id("show-words").await?;
+    phone.by_id("words-done", 10).await?;
+    ensure!(
+        !phone.has("words-recorded").await?,
+        "the words asked to be acknowledged again"
+    );
+    phone.tap_id("words-done").await?;
+    phone.gone("words-done", 10).await?;
     phone.tap_id("backup-file").await?;
     phone.tap_id("save-backup").await?;
     // The system's file picker, the file's name suggested.
@@ -1978,6 +2106,13 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         cashed >= half && cashed < held * 6 / 10,
         "{cashed} kept once {half} of {held} cashed out"
     );
+    // Beside the notes left, the coin is said apart on Home and the Balance
+    // page, and reviewed from Empty wallet.
+    phone.back_to("onchain").await?;
+    phone.back_to("receive").await?;
+    mixed_balance(eco, phone, cashed).await?;
+    emptied(phone, cashed).await?;
+    on_bitcoin(phone).await?;
     // Rounds later, not moved back in by itself.
     tokio::time::sleep(Duration::from_secs(20)).await;
     mine(eco).await?;
@@ -2301,8 +2436,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         .find(|v| v.id == "credit")
         .map_or(0, |v| amount(&v.text));
     phone.back_to("receive").await?;
+    // The coin beside the notes: its own row on Home, not in the balance.
+    mixed_balance(eco, phone, coin).await?;
     let before = phone.balance().await?;
-    eprintln!("a coin of {coin} kept, {before} held, {credit} on credit");
+    eprintln!("a coin of {coin} kept, {before} in notes, {credit} on credit");
 
     // Paid from it now: the cover offered for it, of her part (the least,
     // it being less), its price as hub1 prices it, all the rest of the coin
@@ -2453,12 +2590,19 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.scroll_to_id("force-close").await?;
     let end = phone.scroll_to_id("close-contract").await?;
     phone.tap_view(&end).await?;
-    // Closing pays what is held there, up to its cap; cashing out first
-    // takes what is beyond it too. Neither pressed: the contract stays.
+    // Closing pays what is held there, up to its cap, onchain by the hub
+    // itself; what is beyond it stays at the hub, cashed out from its page,
+    // not from here. Not pressed: the contract stays.
     phone.by_id("end-close", 10).await?;
-    phone.by_id("end-cash-out", 10).await?;
+    phone.tagged("end-gets", "You get about", 10).await?;
+    phone.wait("The hub pays you onchain itself", 10).await?;
+    ensure!(
+        !phone.has("end-cash-out").await?,
+        "cashing out first offered in the sheet closing a contract"
+    );
+    phone.by_id("end-back", 10).await?;
     phone.back().await?;
-    phone.gone("end-cash-out", 10).await?;
+    phone.gone("end-close", 10).await?;
     phone.scroll_to_id("close-contract").await?;
     phone.back_to("onchain").await?;
 
@@ -2482,17 +2626,22 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Said ready once: Home, not again.
     phone.back_to("receive").await?;
     ensure!(!phone.has("setup-ready").await?, "said ready again");
-    let after = phone.balance().await?;
-    // Less its coin, but her part back in notes and her reserve still
-    // counted, hers: its cost and what less than dust it left, and what
-    // keeping its notes few may have cost meanwhile (a few sat, at times).
-    let gone = coin - funded - RESERVE;
-    let spent = before.checked_sub(after);
+    // Its coin spent whole, none said onchain on Home any more.
     ensure!(
-        spent.is_some_and(|s| (gone..=gone + NOTES_UPKEEP).contains(&s)),
-        "{after} held, {before} before, a coin of {coin} funding {funded}, {RESERVE} reserved"
+        phone.onchain_held().await?.is_none(),
+        "bitcoin said onchain on Home, its coin spent whole"
     );
-    eprintln!("{after} held, {protected} protected, {now} on credit");
+    let after = phone.balance().await?;
+    // Notes alone: her part of the coin back in them, less what keeping
+    // them few may have cost meanwhile (a few sat, at times). Its cost, and
+    // what less than dust it left, went from the coin, and any reserve of
+    // hers is no part of the balance.
+    let gained = after.checked_sub(before);
+    ensure!(
+        gained.is_some_and(|g| (funded.saturating_sub(NOTES_UPKEEP)..=funded).contains(&g)),
+        "{after} in notes, {before} before, a coin of {coin} funding {funded}, {RESERVE} reserved"
+    );
+    eprintln!("{after} in notes, {protected} protected, {now} on credit");
     // A claim names so many notes at most, `MAX_ITEMS` (64): the smallest past
     // them are on credit, which the many payments before, and her part's
     // notes, leave a few of, unless the wallet made its notes few first,
@@ -2501,10 +2650,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         now * 100 <= protected,
         "{now} on credit, {protected} protected, {credit} on credit before"
     );
-    // Home says it is protected: all of it with none said on credit (the
-    // Balance page says none under 512 sat, which no claim pays), else its share.
+    // Home says it is protected, of the notes available alone: all of it
+    // with under 512 sat on credit, which no claim pays (the Balance page
+    // still lists it), else its share.
     let share = phone.by_id("protection", 10).await?;
-    let says = if now_msat == 0 {
+    let says = if now_msat < 512_000 {
         share.text == "Protected"
     } else {
         share.text.ends_with("% protected")

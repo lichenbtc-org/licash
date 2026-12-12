@@ -54,18 +54,24 @@ import kotlinx.coroutines.withContext
 import org.licash.core.Activity
 import org.licash.core.Code
 import org.licash.core.Contract
+import org.licash.core.ContractState
 import org.licash.core.DonationAddress
 import org.licash.core.ExtraCode
+import org.licash.core.Holding
 import org.licash.core.Kind
 import org.licash.core.LightningInvoice
+import org.licash.core.Notes
 import org.licash.core.State
 import org.licash.wallet.AppLog
 import org.licash.wallet.BACKUP_OPENED
 import org.licash.wallet.Engine
 import org.licash.wallet.Handed
+import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.NOT_LICASH
+import org.licash.wallet.digits
 import org.licash.wallet.explain
 import org.licash.wallet.handedWithin
+import org.licash.wallet.key
 import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
@@ -85,7 +91,7 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
     LIGHTNING("Lightning invoice", "Any Lightning wallet, for an amount", "way-lightning"),
 
     /** The wallet's code, called its address, as what one is paid at is: paid in notes. */
-    CODE("Licash address", "Licash wallets, cheaper and more private", "way-code"),
+    CODE("Licash address", "Licash wallets only, paid in notes", "way-code"),
 
     /** The code on Bitcoin: an address any wallet pays, handed out once asked for, and the silent payment address. */
     BITCOIN("Onchain address", "Any Bitcoin wallet, onchain", "way-bitcoin"),
@@ -100,14 +106,119 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
     ADDRESS("Lightning Address", "Any Lightning wallet, again and again, into your bridge account", "way-address"),
 }
 
+/** Whether what is paid `way` lands as notes at a hub, on its word: not on Bitcoin, not in a bridge account. */
+internal fun paidIntoHub(way: Way): Boolean = way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS
+
 /**
- * Whether what is received `way` is held on a hub's word alone: paid into
- * a hub, as its notes, with no vault protecting or being set up
- * ([hasVault]). Not what is paid on Bitcoin, hers, nor into a bridge
- * account, which says of itself whose word it is held on.
+ * Who can pay `way`, and what they pay: said plainly under it, so a payer is
+ * never sent to the wrong tab. Nothing about who can see or link a payment.
  */
-internal fun unprotectedWay(way: Way, contracts: List<Contract>): Boolean =
-    (way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS) && !hasVault(contracts)
+internal fun senderWords(way: Way): String = when (way) {
+    Way.CODE -> "Licash wallets only. Others: use the Lightning or Onchain tab."
+    Way.LIGHTNING -> "Any Lightning wallet, once, for this amount."
+    Way.BITCOIN -> "Any Bitcoin wallet or exchange that sends onchain."
+    Way.SILENT -> "Silent payment wallets only, onchain."
+    Way.DONATIONS -> "Any Lightning wallet, again and again."
+    Way.ADDRESS -> "Any Lightning wallet, again and again, into your bridge account."
+}
+
+/** The most notes a recovery counts, at most: a contract may have signed fewer. */
+internal const val RECEIVE_NOTE_LIMIT = 64uL
+
+/** How far what a hub holds and covers is known: only [FRESH] may be built on. */
+internal enum class Look { CHECKING, FAILED, STALE, FRESH }
+
+/**
+ * `load`, how reading the hub's holdings and notes went, and `reached`, whether the hub
+ * answered when last asked (null before it was): only a finished read of a hub
+ * that answered is [Look.FRESH].
+ */
+internal fun lookAt(load: Look, reached: Boolean?): Look =
+    if (load == Look.FRESH && reached != true) Look.STALE else load
+
+/**
+ * The hub that takes what is paid `way`, if it can be told: the one hub
+ * trusted, or the hub of the invoice made. Null where several could take it,
+ * or the way is not paid into one.
+ */
+internal fun receivingHub(way: Way, hubs: List<String>, invoiceHub: String?): String? {
+    if (!paidIntoHub(way)) return null
+    if (way == Way.LIGHTNING && invoiceHub != null) return hubs.firstOrNull { sameHub(it, invoiceHub) }
+    return hubs.singleOrNull()
+}
+
+/** Payments to the wallet under way: `count` of them, `msat` in all, in no balance yet. */
+internal data class Arriving(val count: Int, val msat: ULong)
+
+private val RECEIPTS = setOf(Kind.RECEIVED, Kind.INVOICE, Kind.MOVED, Kind.FUNDED)
+
+/** The receipts pending in `history` and `incoming`, each once. */
+internal fun arriving(history: List<Activity>, incoming: List<Activity>): Arriving {
+    val lines = (history + incoming).filter { it.state == State.PENDING && it.kind in RECEIPTS }.distinctBy { it.key }
+    return Arriving(lines.size, lines.sumOf { it.amountMsat })
+}
+
+/** What Receive says of the hub's cover, `promises` whether it says any of what is paid would be covered. */
+internal data class ReceiveCover(val lines: List<String>, val promises: Boolean)
+
+internal const val UNKNOWN_HUB_WORDS =
+    "Hub unknown, so no cover is promised. See each hub's page."
+
+/**
+ * What the contract at the hub taking what is paid `way` covers of it, for
+ * `amountMsat` if one is asked, or null where no hub holds it. Only the hub's
+ * live (protecting, not mock) contracts count, never one being set up or
+ * another hub's. Nothing is promised unless `look` is [Look.FRESH], the hub
+ * is known (`hub`), and a recovery's note limit leaves room for the
+ * notes held and arriving. `opening` is the hub a contract is being opened at.
+ */
+internal fun receiveCover(
+    way: Way,
+    hub: String?,
+    amountMsat: Long?,
+    look: Look,
+    holding: Holding?,
+    notes: List<Notes>,
+    contracts: List<Contract>,
+    opening: String?,
+    arriving: Arriving,
+): ReceiveCover? {
+    if (!paidIntoHub(way)) return null
+    if (hub == null) return ReceiveCover(listOf(UNKNOWN_HUB_WORDS), false)
+    val at = name(hub)
+    when (look) {
+        Look.CHECKING -> return ReceiveCover(listOf("Checking cover at $at. Assume none until then."), false)
+        Look.FAILED -> return ReceiveCover(listOf("Couldn't check cover at $at. Assume none."), false)
+        Look.STALE -> return ReceiveCover(listOf("$at isn't answering, so figures may be old. Assume no cover."), false)
+        Look.FRESH -> {}
+    }
+    val live = contracts.filter { !it.mock }
+    val cover = hubCover(hub, holding, live, notes)
+    if (cover.caps == 0uL) {
+        val settingUp = opening?.let { sameHub(it, hub) } == true ||
+            live.any { sameHub(it.hub, hub) && (it.state == ContractState.Opening || it.state == ContractState.Confirming) }
+        val line = "No contract at $at: held on the hub's word alone."
+        return ReceiveCover(listOf(if (settingUp) "$line One is being set up." else line), false)
+    }
+    val due = (arriving.msat + MSAT_PER_SAT - 1uL) / MSAT_PER_SAT
+    val head = "Contract at $at covers up to ${sat(cover.caps)}, ${sat(cover.held)} held" +
+        (if (cover.exposed > 0uL) ", ${sat(cover.exposed)} of it not covered." else ".")
+    val coming = if (arriving.count == 0) null else "${digits(arriving.count.toULong())} arriving (${sat(due)}), counted against room."
+    val held = "${digits(cover.notes)} notes held, $RECEIVE_NOTE_LIMIT counted at most."
+    if (cover.notes + arriving.count.toULong() >= RECEIVE_NOTE_LIMIT) {
+        return ReceiveCover(listOfNotNull(head, coming, "Too many notes: new payments may not be covered. $held"), false)
+    }
+    val used = cover.held + due + if (holding != null && (holding.availableMsat + holding.pendingMsat) % MSAT_PER_SAT != 0uL) 1uL else 0uL
+    val room = if (cover.caps > used) cover.caps - used else 0uL
+    val asked = amountMsat?.let { satAsked(it).toULong() }
+    val fit = when {
+        room == 0uL -> "No room left: new payments aren't covered."
+        asked == null -> "Room for ${sat(room)} more. Any excess isn't covered."
+        asked <= room -> "This ${sat(asked)} fits within cover."
+        else -> "${sat(room)} of ${sat(asked)} fits; ${sat(asked - room)} isn't covered."
+    }
+    return ReceiveCover(listOfNotNull(head, coming, fit), room > 0uL && (asked == null || asked <= room))
+}
 
 /** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
@@ -329,6 +440,22 @@ internal fun Receive(
     LaunchedEffect(ui.hubs) {
         providerLightning = engine.providerTakesLightning().getOrDefault(false)
     }
+    // What hubs hold, and the notes: read again as anything changes, and not built on while it is.
+    var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
+    var heldNotes by remember { mutableStateOf<List<Notes>>(emptyList()) }
+    var load by remember { mutableStateOf(Look.CHECKING) }
+    LaunchedEffect(ui.balance, ui.contracts, ui.hubs, received) {
+        load = Look.CHECKING
+        val held = engine.holdings()
+        val notes = engine.notes()
+        if (held.isSuccess && notes.isSuccess) {
+            holdings = held.getOrThrow()
+            heldNotes = notes.getOrThrow()
+            load = Look.FRESH
+        } else {
+            load = Look.FAILED
+        }
+    }
     val lookingForLightning = providerLightning == null
     val takesLightning = lightningOpen(providerLightning)
     val invoicedBy = "the provider"
@@ -419,7 +546,7 @@ internal fun Receive(
         shownDonations?.let { lnurl -> engine.keepDonationAddress(lnurl).onSuccess { registered = lnurl to it } }
     }
     // Always through the wallet's own, whichever identity the Licash tab shows: an invoice
-    // is paid to a one-time address, which no identity could make more private.
+    // is paid to a one-time address, which no identity changes.
     val memoed = memo?.takeIf { lightning }
     LaunchedEffect(lightning, lightningAmount, memoed) {
         invoice = null
@@ -488,7 +615,7 @@ internal fun Receive(
                     pickIdentity(extra.index.toInt())
                 }
             }
-            Entry("New anonymous identity", sub = "No one can tell it's yours", tag = "new-code") {
+            Entry("New separate identity", sub = "An address kept apart from your others", tag = "new-code") {
                 pickingCode = false
                 typedLabel = ""
                 createError = null
@@ -498,7 +625,7 @@ internal fun Receive(
     }
     if (naming) {
         // Open while it is made, which asks its hubs: closed once made, or why not said under the button.
-        Sheet("New anonymous identity", dismiss = { naming = false }, dismissable = !creating) {
+        Sheet("New separate identity", dismiss = { naming = false }, dismissable = !creating) {
             val create = {
                 labelOf(typedLabel)?.takeIf { !creating }?.let { label ->
                     creating = true
@@ -761,7 +888,7 @@ internal fun Receive(
             val waits = invoice?.reason?.takeIf { lightning && amount != null && request == null }
             val says = when (way) {
                 Way.SILENT -> "Found once in a block. Each payment lands at an address of its own."
-                Way.BITCOIN -> "Any Bitcoin wallet or exchange. Arrives once in a block, about 10 minutes."
+                Way.BITCOIN -> "Arrives once in a block, about 10 minutes."
                 Way.DONATIONS -> donations?.let { donationWords(it) }
                 Way.ADDRESS -> "Paid into your bridge account, held on its operator's word."
                 else -> paying ?: waits
@@ -774,15 +901,36 @@ internal fun Receive(
                     textAlign = TextAlign.Center,
                 )
             }
-            // Paid into a hub, with no vault: said each time, not on what is paid on Bitcoin or into a bridge.
-            if (!editing && unprotectedWay(way, ui.contracts)) {
+            if (!editing) {
                 Text(
-                    RECEIVED_UNPROTECTED,
-                    modifier = Modifier.padding(top = 8.dp).testTag("receive-unprotected"),
+                    senderWords(way),
+                    modifier = Modifier.padding(top = 8.dp).testTag("receive-senders"),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+                // Paid into a hub: what its contract covers of it, never said unless known; not on Bitcoin or into a bridge.
+                val hub = receivingHub(way, ui.hubs.map { it.url }, invoice?.hub?.takeIf { lightning })
+                val covers = receiveCover(
+                    way = way,
+                    hub = hub,
+                    amountMsat = made?.amountMsat?.toLong() ?: amount.takeIf { way == Way.CODE || lightning },
+                    look = lookAt(load, hub?.let { url -> ui.hubsReached.entries.find { sameHub(it.key, url) }?.value }),
+                    holding = hub?.let { url -> holdings.find { sameHub(it.hub, url) } },
+                    notes = heldNotes,
+                    contracts = ui.contracts,
+                    opening = ui.opening,
+                    arriving = arriving(ui.history, ui.incoming),
+                )
+                covers?.let {
+                    Text(
+                        it.lines.joinToString("\n"),
+                        modifier = Modifier.padding(top = 8.dp).testTag("receive-cover"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (it.promises) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         Row(Modifier.padding(vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -849,7 +997,8 @@ private fun MemoField(memo: String, by: String, onMemo: (String) -> Unit, done: 
 
 /** What a separate code is, said where one is made. */
 internal const val SEPARATE_WORDS =
-    "An address of its own to be paid at: no one can tell it's yours, or link it to your other identities. " +
+    "An address of its own to be paid at, kept apart from your other identities by the wallet. " +
+        "Your hub still handles every payment to it, and whoever you give it to may link it to you. " +
         "Payments to it move to your balance, less a hub fee."
 
 /** The wallet's own code, as an identity: the one its contacts know. */

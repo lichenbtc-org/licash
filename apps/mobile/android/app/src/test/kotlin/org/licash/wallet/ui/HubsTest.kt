@@ -1,7 +1,9 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.ContractRange
 import org.licash.core.ContractTerms
@@ -189,5 +191,13 @@ class HubsTest {
         assertEquals("evil hub", shownName("evil\u202E hub"))
         assertEquals(40, shownName("x".repeat(100))!!.length)
         assertNull(shownName(" \u200B "))
+    }
+
+    @Test
+    fun a_hub_is_said_to_issue_cash_and_swap_providers_to_move_it_to_bitcoin() {
+        assertTrue(HUB_MEANS.contains("A hub issues your digital cash and holds your balance."))
+        assertTrue(HUB_MEANS.contains("Swap providers move it to and from bitcoin"))
+        assertTrue(HUB_MEANS.contains("take back onchain without the hub"))
+        assertFalse(HUB_MEANS.contains("payment provider", ignoreCase = true))
     }
 }

@@ -73,6 +73,53 @@ class WordsTest {
     }
 
     @Test
+    fun home_says_cover_only_against_the_notes_available_in_licash() {
+        // 10,000 sat available, 4,000 covered; 3,000 pending, 50,000 onchain and 25,000 in reserve are not part of it.
+        val held = balance(notes = 10_000_000uL, onchain = 50_000uL, covered = 4_000_000uL, pending = 3_000_000uL).copy(reserved = 25_000uL)
+        val home = homeProtection(held, opening = false)!!
+        assertEquals(4_000_000uL, home.protected)
+        assertEquals(6_000_000uL, home.open)
+        assertEquals(0uL, home.reserved)
+        assertEquals(10_000_000uL, home.total)
+        assertEquals("40% protected", home.label)
+        // A cover reported beyond the notes available is no more than those.
+        val over = homeProtection(balance(notes = 1_000_000uL, covered = 4_000_000uL, pending = 9_000_000uL), opening = false)!!
+        assertEquals(1_000_000uL, over.protected)
+        assertEquals(0uL, over.open)
+        assertEquals("Protected", over.label)
+        // Pending notes alone: nothing available, nothing to say.
+        assertNull(homeProtection(balance(pending = 5_000_000uL, covered = 5_000_000uL), opening = false)?.label)
+    }
+
+    @Test
+    fun home_never_counts_what_is_not_protected_under_the_least_payout_as_covered() {
+        val almost = homeProtection(balance(notes = 8_000_000uL, covered = 7_489_000uL), opening = false)!!
+        assertEquals(7_489_000uL, almost.protected)
+        assertEquals(511_000uL, almost.open)
+        assertEquals(0uL, almost.exposed)
+        assertEquals("Protected", almost.label)
+        val least = homeProtection(balance(notes = 8_000_000uL, covered = 7_488_000uL), opening = false)!!
+        assertEquals(7_488_000uL, least.protected)
+        assertEquals("94% protected", least.label)
+        // Nothing covered: any amount is said not protected, never covered.
+        val none = homeProtection(balance(notes = 300_000uL), opening = false)!!
+        assertEquals(0uL, none.protected)
+        assertEquals("Not protected", none.label)
+    }
+
+    @Test
+    fun home_says_held_onchain_for_bitcoin_alone_and_nothing_for_an_empty_wallet() {
+        val only = homeProtection(balance(onchain = 500_000uL), opening = false)!!
+        assertEquals(HELD_ONCHAIN, only.label)
+        assertEquals(0uL, only.total)
+        assertNull(homeProtection(balance(), opening = false)?.label)
+        // Any note in Licash: its own cover is said, not bitcoin held.
+        assertEquals("Not protected", homeProtection(balance(notes = 500_000uL, onchain = 500_000uL), opening = false)?.label)
+        // A contract being opened: Home says that instead.
+        assertNull(homeProtection(balance(onchain = 500_000uL), opening = true))
+    }
+
+    @Test
     fun bitcoin_paid_to_the_wallet_with_nothing_done_about_it_is_said_waiting() {
         // Paid on Bitcoin, no offer for it, nothing under way: waiting, less what the wallet keeps on purpose.
         assertEquals(10_000uL, waiting(balance(onchain = 10_000uL).copy(kept = 0uL), offered = false, opening = false))

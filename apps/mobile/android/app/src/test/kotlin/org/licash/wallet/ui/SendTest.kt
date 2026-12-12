@@ -8,7 +8,9 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.Activity
 import org.licash.core.Kind
+import org.licash.core.Holding
 import org.licash.core.LnurlPay
+import org.licash.core.PayQuote
 import org.licash.core.State
 
 class SendTest {
@@ -33,6 +35,30 @@ class SendTest {
         assertTrue(offersAll(null, visit = false))
         assertFalse(offersAll(500_000uL, visit = false))
         assertFalse(offersAll(null, visit = true))
+    }
+
+    private fun payQuote(hub: String = "https://a.example", swapFrom: String? = null) = PayQuote(
+        hub = hub, amountMsat = 90_000uL, feeMsat = 1_000uL, swapFrom = swapFrom,
+        swappedMsat = 0uL, swapFeeMsat = 0uL, trusted = true,
+    )
+
+    private fun held(hub: String, available: ULong) = Holding(hub, available, 0uL)
+
+    @Test
+    fun send_all_says_what_stays_at_its_hub_from_what_was_read_there() {
+        val all = allScope(payQuote(), listOf(held("https://b.example", 7_000uL), held("https://a.example/", 100_000uL)), others = true)
+        assertEquals(9_000uL, all.left)
+        assertTrue(all.others)
+        // Nothing left once all of it goes.
+        assertEquals(0uL, allScope(payQuote(), listOf(held("https://a.example", 91_000uL)), others = false).left)
+        assertEquals(0uL, allScope(payQuote(), listOf(held("https://a.example", 50_000uL)), others = false).left)
+    }
+
+    @Test
+    fun send_all_claims_no_remainder_it_does_not_know() {
+        assertNull(allScope(payQuote(), null, others = false).left)
+        assertNull(allScope(payQuote(), listOf(held("https://other.example", 5_000uL)), others = false).left)
+        assertNull(allScope(payQuote(swapFrom = "https://b.example"), listOf(held("https://a.example", 5_000uL)), others = false).left)
     }
 
     @Test

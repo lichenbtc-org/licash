@@ -183,14 +183,14 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
                 open(Page.RecoveryDevice)
             }
         }
-        // An advanced feature: shown in advanced mode, or once set up.
         val cold = ui.cold
-        if (ui.wallet && (ui.developer || cold != null)) {
+        if (ui.wallet) {
             Divider()
             Entry(
                 "Cold storage",
                 value = cold?.let { org.licash.wallet.sat(it.balance) } ?: "Off",
-                sub = cold?.let { "Withdraws past ${org.licash.wallet.sat(it.threshold)}" },
+                sub = cold?.let { "Withdraws past ${org.licash.wallet.sat(it.threshold)}" }
+                    ?: "Keep savings in a wallet only you hold",
                 icon = Icons.Filled.Lock,
                 tag = "cold",
             ) { open(Page.Cold) }

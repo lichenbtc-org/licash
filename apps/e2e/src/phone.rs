@@ -63,6 +63,16 @@ pub fn msat_amount(text: &str) -> u64 {
     sat.saturating_mul(1_000).saturating_add(thousandths)
 }
 
+/// The whole sat of Home's row of bitcoin held onchain beside the balance
+/// (`12,345 sat onchain`); none for any other words.
+pub fn onchain_amount(text: &str) -> Option<u64> {
+    let digits = text.strip_suffix(" sat onchain")?;
+    digits
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ',')
+        .then(|| amount(digits))
+}
+
 /// The port of a URL or an address, after its last colon.
 fn port(url: &str) -> anyhow::Result<u16> {
     let rest = url.rsplit(':').next().context("no port")?;
@@ -677,6 +687,18 @@ impl Phone {
         Ok(msat_amount(&self.by_id("balance", 30).await?.text))
     }
 
+    /// The bitcoin Home says is held onchain, apart from the balance of
+    /// notes, in whole sat: none where Home says nothing of it.
+    pub async fn onchain_held(&self) -> anyhow::Result<Option<u64>> {
+        let views = self.views().await?;
+        let Some(row) = views.iter().find(|v| v.id == "onchain-balance") else {
+            return Ok(None);
+        };
+        let held = onchain_amount(&row.text)
+            .with_context(|| format!("{:?} said of what is held onchain", row.text))?;
+        Ok(Some(held))
+    }
+
     /// Wait up to `secs` for Home to show a balance within `sat`.
     pub async fn wait_balance(&self, sat: RangeInclusive<u64>, secs: u64) -> anyhow::Result<()> {
         let shown = Cell::new(0);
@@ -711,13 +733,15 @@ impl Phone {
     /// only, chosen behind "Use a test network", then turn on advanced
     /// mode in Settings, for the views the tests read. It is then set up
     /// a screen at a time: its backup, put off, then a hub asked for. The
-    /// tour comes first: a page of it, then skipped.
+    /// short tour of a fresh install comes first: its three pages, the last
+    /// one ending on making the wallet.
     pub async fn onboard(&self) -> anyhow::Result<()> {
-        self.tagged("tour-title", "Bitcoin is like gold", 60)
+        self.tagged("tour-title", "Pay like cash", 60).await?;
+        self.tap_id("tour-next").await?;
+        self.tagged("tour-title", "Keep payments private", 30)
             .await?;
         self.tap_id("tour-next").await?;
-        self.tagged("tour-title", "A gold bar for a loaf of bread?", 30)
-            .await?;
+        self.tagged("tour-title", "Stay in control", 30).await?;
         self.past_tour().await?;
         // Advanced mode, kept from a wallet deleted before, shows them already.
         if !self.has("network regtest").await? {
@@ -877,6 +901,15 @@ mod tests {
         // A point after words is a sentence's, not a decimal one.
         assert_eq!(msat_amount("Under way. 1,000 sat"), 1_000_000);
         assert_eq!(msat_amount("none"), 0);
+    }
+
+    #[test]
+    fn what_is_held_onchain_is_read_from_its_row_on_home() {
+        assert_eq!(onchain_amount("12,345 sat onchain"), Some(12_345));
+        assert_eq!(onchain_amount("0 sat onchain"), Some(0));
+        assert_eq!(onchain_amount("12,345 sat"), None);
+        assert_eq!(onchain_amount("1.5 sat onchain"), None);
+        assert_eq!(onchain_amount("Held onchain"), None);
     }
 
     #[test]

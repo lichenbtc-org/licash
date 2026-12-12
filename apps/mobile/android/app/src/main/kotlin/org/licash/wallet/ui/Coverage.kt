@@ -73,11 +73,14 @@ data class HubCover(val held: ULong, val covered: ULong, val caps: ULong, val no
  * What `contracts` protect at `hub` of what `holding` holds there, and how
  * many of `notes` are there. In whole sat: a claim on Bitcoin pays no part
  * of one, so what is held under a sat more is left out, never said missing.
+ * Contracts cover only the notes available there: what is pending is held
+ * and never covered.
  */
 fun hubCover(hub: String, holding: Holding?, contracts: List<Contract>, notes: List<Notes>): HubCover {
     val held = holding?.let { (it.availableMsat + it.pendingMsat) / MSAT_PER_SAT } ?: 0uL
+    val available = (holding?.availableMsat ?: 0uL) / MSAT_PER_SAT
     val protecting = contracts.filter { sameHub(it.hub, hub) && it.state == ContractState.Protecting }
-    val covered = (protecting.sumOf { it.coversMsat } / MSAT_PER_SAT).coerceAtMost(held)
+    val covered = (protecting.sumOf { it.coversMsat } / MSAT_PER_SAT).coerceAtMost(available)
     return HubCover(
         held = held,
         covered = covered,

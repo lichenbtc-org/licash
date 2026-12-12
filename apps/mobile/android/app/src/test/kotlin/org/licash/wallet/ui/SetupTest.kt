@@ -145,7 +145,7 @@ class SetupTest {
     @Test
     fun the_vault_is_said_ready_with_what_it_protects() {
         assertEquals(
-            "Your tokens at hub.example are protected up to 131,071 sat. Pay and receive in a tap.",
+            "Your balance at hub.example is protected up to 131,071 sat. Pay and receive in a tap.",
             readySays(131_071uL, "hub.example"),
         )
         assertEquals("Protected. Pay and receive in a tap.", readySays(null, null))

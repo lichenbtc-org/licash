@@ -122,9 +122,8 @@ class Prefs(context: Context) {
         set(at) = prefs.edit().putLong("guide_since", at ?: -1L).apply()
 
     /**
-     * Whether the wallet was made here and its recovery words never shown
-     * since: Home suggests saving them. Unset, as for a wallet of an
-     * earlier version or one restored, suggests nothing.
+     * Whether to remind the owner to record the words. Older versions
+     * dismissed this on viewing them; false does not prove a backup.
      */
     var wordsDue: Boolean
         get() = prefs.getBoolean("words_due", false)

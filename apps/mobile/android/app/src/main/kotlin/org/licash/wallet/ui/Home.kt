@@ -53,13 +53,15 @@ import org.licash.core.Holding
 import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
-import org.licash.wallet.total
+import org.licash.wallet.sat
+import org.licash.wallet.digits
 import org.licash.wallet.msatDigits
 
 /**
- * Home, at a glance: what the wallet holds, how much of it is protected,
- * and what is going on, if anything; to receive and to send. The rest is a
- * tap away: where the money is behind the balance, the history behind
+ * Home, at a glance: what is available in Licash, how much of it contracts
+ * cover, the bitcoin held onchain beside it, and what is going on, if
+ * anything; to receive and to send. The rest is a tap away: where the money
+ * is behind the balance, the Onchain page behind its row, the history behind
  * Activity, or a swipe up. Of a wallet with a hub: before, it is set up
  * ([Setup]), which `setup` goes back to, with why if sent. Send, with
  * nothing to send ([canSend]), is grayed and says so there.
@@ -123,7 +125,7 @@ fun Home(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Total(ui) { money(null) }
+                Total(ui, open = { money(null) }, onchain = { money(ON_BITCOIN) })
                 Going(ui, money, history, open)
                 // One thing to do next, if any: a first vault guided.
                 Suggested(engine, ui, money, protect, open) { setup(null) }
@@ -183,11 +185,16 @@ internal fun FirstCatchUp(engine: Engine, ui: Ui) {
 /** How faint what is grayed but still taps is drawn: as what is disabled. */
 private const val GRAYED = 0.38f
 
-/** What the wallet holds, and how much of it is protected: both open where it is. */
+/**
+ * What is available in Licash, and how much of it contracts cover: both open
+ * where it is. Bitcoin onchain, if any, is a row of its own, opening the
+ * Onchain page.
+ */
 @Composable
-private fun Total(ui: Ui, open: () -> Unit) {
+private fun Total(ui: Ui, open: () -> Unit, onchain: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val figure = msatDigits(ui.balance.total)
+    val onlyBitcoin = protection(ui.balance).onchainOnly
+    val figure = if (onlyBitcoin) digits(ui.balance.onchain) else msatDigits(ui.balance.notesMsat)
     Row(
         Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = open).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.Bottom,
@@ -211,7 +218,29 @@ private fun Total(ui: Ui, open: () -> Unit) {
             color = colors.onSurfaceVariant,
         )
     }
+    if (!onlyBitcoin) Text(
+        "Available in Licash",
+        modifier = Modifier.testTag("balance-label"),
+        style = MaterialTheme.typography.labelLarge,
+        color = colors.onSurfaceVariant,
+    )
     homeProtection(ui.balance, ui.opening != null)?.let { VaultGauge(it, open) }
+    if (!onlyBitcoin && ui.balance.onchain > 0uL) {
+        Row(
+            Modifier.padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onchain)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Glyphs.bitcoin, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${sat(ui.balance.onchain)} onchain",
+                modifier = Modifier.testTag("onchain-balance"),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** What is going on, in a line: see [glance]. */
@@ -301,6 +330,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         Next.Backup -> Glyphs.key to "backup-due"
         is Next.Renew -> Glyphs.shield to "renew"
         is Next.Protect -> Glyphs.shieldOff to "unprotected"
+        is Next.Onchain -> Glyphs.bitcoin to "held-onchain"
         Next.Fund -> return
     }
     StepCard(words, icon, tag) {
@@ -309,6 +339,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
             is Next.OnBitcoin -> if (coins.isEmpty()) money(ON_BITCOIN) else moving = true
             is Next.Renew -> money(next.hub)
             is Next.Protect -> protect(next.hub)
+            is Next.Onchain -> money(ON_BITCOIN)
             else -> sheet = next
         }
     }

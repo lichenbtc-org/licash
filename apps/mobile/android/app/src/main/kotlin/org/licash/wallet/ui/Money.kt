@@ -49,6 +49,7 @@ import org.licash.wallet.msat
 import org.licash.wallet.msatGroup
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
+import org.licash.wallet.total
 
 /** Where [Money] is `at`, for what is on Bitcoin: a hub's page is at its URL. */
 const val ON_BITCOIN = "bitcoin"
@@ -73,6 +74,7 @@ fun Money(
     go: (String?) -> Unit,
     cashOut: (hub: String, amount: ULong?) -> Unit,
     payOwn: (link: String, address: String) -> Unit,
+    empty: () -> Unit,
     open: (Activity) -> Unit,
     // On a hub's page: to receive bitcoin onchain, which pays a contract.
     receiveOnchain: (() -> Unit)? = null,
@@ -110,7 +112,10 @@ fun Money(
         }
         val fail = { why: String -> error = why }
         when (at) {
-            null -> Summary(engine, ui, held, notes, visited, go) { changed++ }
+            null -> {
+                Summary(engine, ui, held, notes, visited, go) { changed++ }
+                Entry("Empty wallet", sub = "Review remaining funds and withdrawals", tag = "empty-wallet", onClick = empty)
+            }
             ON_BITCOIN -> OnBitcoin(engine, ui, open, toHub = go)
             else -> HubPage(
                 engine,
@@ -147,7 +152,6 @@ private fun Summary(
 ) {
     val colors = MaterialTheme.colorScheme
     val b = ui.balance
-    val share = protection(b)
     val scope = rememberCoroutineScope()
     // A hub only visited the owner asks about, by its URL.
     var adding by remember { mutableStateOf<String?>(null) }
@@ -155,33 +159,27 @@ private fun Summary(
     var joinError by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
     val joinWait = rememberWait(joining)
-    Text(figureFraction(msat(share.total)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
-    if (share.total > 0uL) {
-        // Licash first: what contracts protect, then what is not; then Bitcoin held, safe apart from
-        // protected by contracts (bitcoin held protects once it pays for a contract) and what a
-        // contract being opened takes, in the onchain color, fainter; the reserve last. What is
-        // not protected and under the least payout reads as protected: it is in that row.
+    Text(figureFraction(msat(b.total)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("wallet-total"), style = Heading)
+    if (b.total > 0uL) {
         val coming = onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))
-        val split = safeSplit(share, satToMsat(b.onchain), satToMsat(coming?.second ?: 0uL))
-        val contracts = split.contracts + (share.open - share.exposed)
+        val contracts = minOf(b.coveredMsat, b.notesMsat)
+        val exposed = b.notesMsat - contracts
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
                 .background(colors.surfaceContainerHighest),
         ) {
             // One color for each of what contracts protect, what is not, what is onchain, and a reserve held in them.
             Part(contracts, colors.primary)
-            Part(share.exposed, colors.outline)
-            Part(split.bitcoin, colors.onchain)
-            Part(split.opening, colors.onchain.copy(alpha = OPENING_FAINT))
-            Part(split.reserved, colors.reserve)
+            Part(exposed, colors.outline)
+            Part(b.notesPendingMsat, colors.outlineVariant)
+            Part(b.onchain * MSAT_PER_SAT, colors.onchain)
+            Part((coming?.second ?: 0uL) * MSAT_PER_SAT, colors.onchain.copy(alpha = OPENING_FAINT))
+            Part(b.reserved * MSAT_PER_SAT, colors.reserve)
         }
-        // The rows of one card, read against each other: all to the same decimals (a row not shown holds none).
-        val said = msatGroup(listOf(contracts, share.exposed, split.bitcoin, split.opening, split.reserved))
-        // A share holding nothing is not a row: nothing to read there.
-        if (contracts > 0uL) Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, said[0], "protected", PROTECTED_MEANS)
-        if (share.exposed > 0uL) Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, said[1], "credit", NOT_PROTECTED_MEANS)
-        // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
-        if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
+        if (contracts > 0uL) Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, msat(contracts), "protected", PROTECTED_MEANS)
+        if (exposed > 0uL) Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, msat(exposed), "credit", NOT_PROTECTED_MEANS)
+        if (b.notesPendingMsat > 0uL) Line("Pending", msat(b.notesPendingMsat), tag = "pending-notes")
+        if (exposed >= LEAST_PAYOUT * MSAT_PER_SAT && b.onchain > 0uL && ui.opening == null) {
             Entry(
                 "Protect it with your bitcoin",
                 sub = "A contract paid with an onchain coin covers it",
@@ -189,14 +187,14 @@ private fun Summary(
                 onClick = { go(ON_BITCOIN) },
             )
         }
-        if (split.bitcoin > 0uL) {
-            Share(Glyphs.bitcoin, colors.onchain, "Onchain", said[2], "safe-onchain", SAFE_ONCHAIN_MEANS)
+        if (b.onchain > 0uL) {
+            Share(Glyphs.bitcoin, colors.onchain, "Onchain", sat(b.onchain), "safe-onchain", SAFE_ONCHAIN_MEANS)
         }
-        if (split.opening > 0uL) {
-            Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming?.first ?: OPENING_ROW, said[3], "safe-opening", OPENING_MEANS)
+        if (coming != null) {
+            Share(Glyphs.bitcoin, colors.onchain.copy(alpha = OPENING_FAINT), coming.first, sat(coming.second), "safe-opening", OPENING_MEANS)
         }
-        if (split.reserved > 0uL) {
-            Share(Glyphs.vault, colors.reserve, RESERVE_HELD, said[4], "reserve-held", RESERVE_MEANS)
+        if (b.reserved > 0uL) {
+            Share(Glyphs.vault, colors.reserve, RESERVE_HELD, sat(b.reserved), "reserve-held", RESERVE_MEANS)
         }
     }
     // Notes are how it is held, not what: counted in advanced mode only.

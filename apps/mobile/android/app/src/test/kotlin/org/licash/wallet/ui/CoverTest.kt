@@ -239,20 +239,27 @@ class CoverTest {
     }
 
     @Test
-    fun closing_says_what_it_brings_and_when_to_choose_it_over_cashing_out() {
-        assertEquals("You get about 3,000 sat onchain, in one transaction.", closeGets(3_000uL))
-        assertEquals("Your part of the contract's cost comes back onchain.", closeGets(0uL))
+    fun closing_says_what_it_brings_and_only_a_reserve_that_exists_comes_back() {
+        assertEquals("You get about 3,000 sat onchain, in one transaction.", closeGets(3_000uL, 25_000uL))
+        assertEquals("You get your reserve of 25,000 sat back onchain.", closeGets(0uL, 25_000uL))
+        assertEquals("Nothing comes back: you hold nothing there and have no reserve in this contract.", closeGets(0uL, 0uL))
+        assertEquals("Any reserve of yours in the contract comes back onchain.", closeGets(0uL, null))
         assertEquals(
-            "Hub pays you what you hold there, up to 4,096 sat, and your part of the contract's cost comes back with it, " +
-                "in one transaction. It protects nothing from then on. Otherwise it ends by itself in 3 days.",
-            closeMeans("Hub", 4_096uL, 3_000uL, "3 days"),
+            "Hub pays you what you hold there, up to 4,096 sat, in one transaction. " +
+                "Your reserve of 25,000 sat comes back to you. It protects nothing from then on. " +
+                "Otherwise it ends by itself in 3 days.",
+            closeMeans("Hub", 4_096uL, 3_000uL, "3 days", 25_000uL),
         )
         assertEquals(
-            "You hold nothing at Hub: closing brings your part of the contract's cost back onchain. It protects nothing from then on.",
-            closeMeans("Hub", 4_096uL, 0uL, null),
+            "You hold nothing at Hub, so it pays you nothing. This contract holds no reserve of yours. It protects nothing from then on.",
+            closeMeans("Hub", 4_096uL, 0uL, null, 0uL),
         )
-        assertEquals("If you just want to be done with it.", CLOSE_WHEN)
-        assertEquals("If you are in no hurry: the contract stays open, its reserve still yours.", CASH_OUT_WHEN)
+        assertEquals(
+            "Hub pays you what you hold there, up to 4,096 sat, in one transaction. " +
+                "Any reserve of yours in the contract comes back to you. It protects nothing from then on.",
+            closeMeans("Hub", 4_096uL, 3_000uL, null),
+        )
+        assertEquals("The hub pays you onchain itself: no swap provider is needed.", CLOSE_NO_SWAP)
     }
 
     @Test

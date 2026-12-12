@@ -57,10 +57,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.licash.wallet.ui.ActivityDetails
 import org.licash.wallet.ui.Bearers
+import org.licash.wallet.ui.EmptyWallet
 import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
 import org.licash.wallet.ui.Home
-import org.licash.wallet.ui.ON_BITCOIN
 import org.licash.wallet.ui.LocalBlockSeconds
 import org.licash.wallet.ui.LicashTheme
 import org.licash.wallet.ui.Money
@@ -111,6 +111,7 @@ internal sealed interface Screen {
 
     /** A bearer note waiting, opened from `from`: its code, to hand over, and taking it back. `id` is its id. */
     data class Bearers(val from: Screen, val id: String) : Screen
+    data class Empty(val from: Money) : Screen
 
     /**
      * Where the money is, opened from `from`: all of it, or `at` one
@@ -146,6 +147,7 @@ internal fun parent(screen: Screen): Screen = when (screen) {
     is Screen.Money -> if (screen.at != null && !screen.direct) screen.copy(at = null, protect = false) else screen.from
     is Screen.Details -> screen.from
     is Screen.Bearers -> screen.from
+    is Screen.Empty -> screen.from
     Screen.Stats -> Screen.History
     else -> Screen.Home
 }
@@ -153,7 +155,7 @@ internal fun parent(screen: Screen): Screen = when (screen) {
 /** How deep in the app `screen` is: Home, a page of it, what a page opens. */
 private fun depth(screen: Screen): Int = when (screen) {
     Screen.Home -> 0
-    is Screen.Details, Screen.Stats, is Screen.Bearers -> 2
+    is Screen.Details, Screen.Stats, is Screen.Bearers, is Screen.Empty -> 2
     is Screen.Send -> if (screen.from is Screen.Money) 2 else 1
     else -> 1
 }
@@ -440,7 +442,6 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.own,
                                 s.amount,
                                 toReceive = { screen = Screen.Receive() },
-                                toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
                                 toHub = { screen = Screen.Money(from = s.from, at = it, direct = true) },
                                 progress = { screen = Screen.Details(it, s.from) },
                                 bearerOnly = s.bearerOnly,
@@ -463,9 +464,18 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 go = { screen = s.copy(at = it, protect = false, direct = false) },
                                 cashOut = { hub, amount -> screen = Screen.Send(null, hub, s, amount = amount) },
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
+                                empty = { screen = Screen.Empty(s) },
                                 open = { screen = Screen.Details(it, s) },
                                 receiveOnchain = { screen = Screen.Receive(Way.BITCOIN) },
                             ) { screen = s.from }
+                            is Screen.Empty -> EmptyWallet(
+                                engine, ui,
+                                money = { screen = Screen.Money(from = s, at = it, direct = true) },
+                                send = { screen = Screen.Send(null, from = s) },
+                                bearer = { screen = Screen.Bearers(s, it) },
+                                activity = { screen = Screen.Details(it, s) },
+                                back = { screen = s.from },
+                            )
                             is Screen.Details -> ActivityDetails(
                                 engine,
                                 ui,

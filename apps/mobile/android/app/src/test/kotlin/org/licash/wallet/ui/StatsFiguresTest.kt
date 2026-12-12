@@ -304,10 +304,9 @@ class AveragedTest {
     }
 
     @Test
-    fun what_is_on_bitcoin_is_protected_as_home_says_and_nothing_held_has_no_share() {
-        // Bitcoin held is the wallet's own: all protected, as Home counts it, in msat beside notes.
+    fun onchain_coins_are_outside_contract_coverage_and_nothing_held_has_no_share() {
         val a = averaged(listOf(sample(0, 100_000uL, 0uL, onchain = 100uL)), EVER, now = hour)!!
-        assertEquals(100_000uL, a.protected)
+        assertEquals(0uL, a.protected)
         assertEquals(100_000uL, a.unprotected)
         val none = averaged(listOf(sample(0, 0uL, 0uL)), EVER, now = hour)!!
         assertEquals(0L, none.ppm)

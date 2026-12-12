@@ -55,9 +55,11 @@ import org.licash.core.ForceCloseFees
 import org.licash.core.Network
 import org.licash.core.OpeningStep
 import org.licash.core.Recovery
+import org.licash.core.SendableCoin
 import org.licash.core.StepMark
 import org.licash.core.RecoveryStage
 import org.licash.core.blockSeconds
+import org.licash.wallet.HUB_UNREACHABLE
 import org.licash.wallet.NOTES_UNRECEIVED
 import kotlinx.coroutines.launch
 import org.licash.wallet.digits
@@ -92,6 +94,7 @@ internal fun CoverRow(
     inspection: suspend () -> ContractInspection? = { null },
     explorer: (String) -> String? = { null },
     link: (String) -> String? = { null },
+    ready: suspend () -> String? = { null },
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -114,6 +117,11 @@ internal fun CoverRow(
             if (recovery == null) plan = safety()
             details = inspection()
         }
+    }
+    // What a forced close would still lack, read apart: the fee check may wait on the explorer.
+    var readiness by remember(c.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(open, c.id, c.state) {
+        readiness = if (open && cover.on && recovery == null) ready() else null
     }
     // While it is set up: the step it is at.
     val step = c.step?.takeIf { c.secondsLeft > 0uL }
@@ -188,7 +196,7 @@ internal fun CoverRow(
                 if (recovery != null) {
                     Forced(recovery, c.reserve, developer, giveUp, allowFee, height, copy, link, view)
                 } else {
-                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy, held)
+                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy, held, readiness)
                 }
                 details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs), copy = copy) }
             }
@@ -317,6 +325,7 @@ private fun Unfolded(
     network: Network,
     copy: (String, String) -> Unit,
     held: ULong = 0uL,
+    readiness: String? = null,
 ) {
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
@@ -391,12 +400,24 @@ private fun Unfolded(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (cover.on && readiness != null) {
+            Text(
+                readiness,
+                modifier = Modifier.testTag("force-ready"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Row {
             TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close contract") }
-            // Its hub silent: what it holds claimed on Bitcoin, unilaterally.
-            if (developer && cover.on) {
+            // Its hub silent: what it holds claimed on Bitcoin, unilaterally, after the sheet's confirmation.
+            if (cover.on) {
                 TextButton(onClick = forceClose, modifier = Modifier.testTag("force-close")) {
-                    Text("Force close contract", color = MaterialTheme.colorScheme.error)
+                    if (developer) {
+                        Text("Force close contract", color = MaterialTheme.colorScheme.error)
+                    } else {
+                        Text("Hub not responding?")
+                    }
                 }
             }
         }
@@ -608,19 +629,9 @@ internal fun ForceSheet(
     val back = exitBlocks?.takeIf { it > 0u }?.let { "within ${span(it.toLong(), LocalBlockSeconds.current)}" }
         ?: "in days"
     Sheet("Force close contract", dismiss) {
-        Say(
-            "Only if ${name(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. " +
-                "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
-                "back onchain $back if the hub stays silent. " +
-                if (c.reserve == 0uL) {
-                    "Its fees come from your own onchain coins, as this contract holds no reserve of yours: " +
-                        "without them it can't be started."
-                } else {
-                    "Its fees come from your reserve in the contract."
-                },
-        )
+        forceSays(name(c.hub), claimed, back, c.reserve).forEach { Say(it) }
         if (feesRead) forceFeeWarnings(fees, elsewhere, c.reserve).forEach { Say(it) }
-        Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
+        Say(FORCE_FINAL)
         if (trying) {
             // Tests of disputes, on a test network only: each loses
             // someone money on purpose.
@@ -655,10 +666,61 @@ internal fun ForceSheet(
             val trial = DisputeTrial(dispute && trying, overclaim && trying, contestAnyway && trying)
             force(trial)
         }
+        TextButton(onClick = dismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("force-close-back")) { Text("Back") }
         Waited(wait, leave = true)
         error?.let { Problem(it) }
     }
 }
+
+/** Said last before a force close is confirmed: what cannot be undone. */
+internal const val FORCE_FINAL = "Once its request is signed, it cannot be canceled, even before it is onchain."
+
+/**
+ * What a force close of the contract at `hub` does, before it is confirmed:
+ * what leaves her balance (`claimed`, sat) and when it is back (`back`), what
+ * pays its fees by the contract's `reserve` (0: none, her onchain coins pay;
+ * null: not known, as in a contract older than reserves are told), and what
+ * it makes public and asks of her until it is over.
+ */
+internal fun forceSays(hub: String, claimed: ULong, back: String, reserve: ULong?): List<String> = listOf(
+    "Only if $hub stopped answering: while it answers, close with it instead, which pays the same. " +
+        "Your ${sat(claimed)} there leave your balance and are claimed onchain, back onchain $back if the hub stays silent.",
+    when {
+        reserve == 0uL -> "Its fees come from your own onchain coins, as this contract holds no reserve of yours: " +
+            "without them it can't be started."
+        reserve == null -> "Its fees come from your reserve in the contract if it holds one, and from your own onchain " +
+            "coins otherwise: without either it can't be started."
+        else -> "Its fees come from your reserve in the contract, your own onchain coins adding to it if need be."
+    },
+    "It is published on Bitcoin, where anyone can see it, and it runs on deadlines: stay online until it is over, " +
+        "as your wallet must answer a wrong proof from the hub in time.",
+)
+
+/** Said at a contract with no reserve of hers and no coin on Bitcoin to pay a forced close's fees from. */
+internal const val NO_FEE_COINS_SAYS = "Before the hub stops answering: you have no reserve in this contract and no onchain " +
+    "coin, and a forced close is paid from your own onchain coins. Add one now, or Licash won't start it."
+
+/**
+ * What a forced close of a contract still lacks, if anything, read before it
+ * is wanted: no coin for fees where the contract holds no reserve of hers
+ * (`reserve` 0; a reserve not known proves nothing), or a coin to keep for a
+ * challenge's fee (`fees`). Null where all is read and ready, or not read.
+ */
+internal fun forceReadiness(reserve: ULong?, fees: ForceCloseFees?, coins: List<SendableCoin>?): String? {
+    if (reserve == 0uL && coins != null && coins.isEmpty()) return NO_FEE_COINS_SAYS
+    return fees?.challengeShortfall?.let {
+        "Keep a coin of at least ${sat(it)} onchain besides your others: should the hub prove falsely during a " +
+            "forced close, your challenge's fee comes from it."
+    }
+}
+
+/**
+ * Whether a close with the hub that failed with `error` (as told to her) is
+ * offered the forced close instead: not for the refusals that say to wait or
+ * that the contract is too near its end, which a silent hub does not cause.
+ */
+internal fun offersForce(error: String?): Boolean =
+    error == HUB_UNREACHABLE || error.equals("The hub did not answer", ignoreCase = true)
 
 /**
  * What to warn of before forcing a protection closed, of its [fees] as
@@ -788,42 +850,38 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
     }
 }
 
-/** When to close and receive: to be done with the contract and all it holds. */
-internal const val CLOSE_WHEN = "If you just want to be done with it."
+/** Said in the close sheet: how it pays, and that no swap provider is part of it. */
+internal const val CLOSE_NO_SWAP = "The hub pays you onchain itself: no swap provider is needed."
 
-/** When to cash out first: the contract is then left open, its reserve still hers until it ends. */
-internal const val CASH_OUT_WHEN = "If you are in no hurry: the contract stays open, its reserve still yours."
-
-/** What closing brings, in a line: about `claimed` sat onchain, or her part of the cost alone. */
-internal fun closeGets(claimed: ULong): String =
-    if (claimed > 0uL) "You get about ${sat(claimed)} onchain, in one transaction." else "Your part of the contract's cost comes back onchain."
-
-/** What closing does, once asked: what the hub pays, what protects no more, when it would end by itself. */
-internal fun closeMeans(hub: String, cap: ULong, claimed: ULong, ends: String?): String =
-    (if (claimed > 0uL) {
-        "$hub pays you what you hold there, up to ${sat(cap)}, and your part of the contract's cost comes back with it, in one transaction."
-    } else {
-        "You hold nothing at $hub: closing brings your part of the contract's cost back onchain."
-    }) + " It protects nothing from then on." + (ends?.let { " Otherwise it ends by itself in $it." } ?: "")
-
-/** The line under a button of the close sheet: when to choose it. */
-@Composable
-private fun ChooseWhen(text: String) {
-    Text(
-        text,
-        Modifier.padding(top = 4.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+/** What closing brings, in a line: about `claimed` sat onchain, or what of her reserve (sat; null: not known) alone. */
+internal fun closeGets(claimed: ULong, reserve: ULong? = null): String = when {
+    claimed > 0uL -> "You get about ${sat(claimed)} onchain, in one transaction."
+    reserve == null -> "Any reserve of yours in the contract comes back onchain."
+    reserve > 0uL -> "You get your reserve of ${sat(reserve)} back onchain."
+    else -> "Nothing comes back: you hold nothing there and have no reserve in this contract."
 }
+
+/** What closing does, once asked: what the hub pays, what of her reserve returns, what protects no more, when it would end by itself. */
+internal fun closeMeans(hub: String, cap: ULong, claimed: ULong, ends: String?, reserve: ULong? = null): String =
+    (if (claimed > 0uL) {
+        "$hub pays you what you hold there, up to ${sat(cap)}, in one transaction."
+    } else {
+        "You hold nothing at $hub, so it pays you nothing."
+    }) + when {
+        reserve == null -> " Any reserve of yours in the contract comes back to you."
+        reserve > 0uL -> " Your reserve of ${sat(reserve)} comes back to you."
+        else -> " This contract holds no reserve of yours."
+    } + " It protects nothing from then on." + (ends?.let { " Otherwise it ends by itself in $it." } ?: "")
 
 /**
  * Closing a protection early with its hub: the hub folds it with you, and
  * what you hold there comes to you on Bitcoin, up to what it covers, with
  * your reserve. Never without what it covers: a protection that ends
  * leaves nothing unclaimed that it could have paid. What is held beyond
- * its cap stays at the hub, unprotected, and cashing it out first is what
- * takes it too.
+ * its cap stays at the hub, unprotected: cashing it out is a separate
+ * choice, on the hub's page. Where it failed for a reason a silent hub
+ * may cause ([offersForce]) and the contract still runs, `silent` leads on
+ * to the forced close.
  */
 @Composable
 internal fun EndSheet(
@@ -833,28 +891,30 @@ internal fun EndSheet(
     busy: Boolean,
     error: String?,
     wait: Wait,
-    cashOut: () -> Unit,
     close: () -> Unit,
+    silent: () -> Unit,
     dismiss: () -> Unit,
 ) {
-    val ends = cover(c, height, LocalBlockSeconds.current).ends
+    val cover = cover(c, height, LocalBlockSeconds.current)
     val claimed = if (held < c.cap) held else c.cap
     Sheet("Close contract with ${name(c.hub)}", dismiss) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                closeGets(claimed),
-                Modifier.weight(1f),
+                closeGets(claimed, c.reserve),
+                Modifier.weight(1f).testTag("end-gets"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Info("Closing", closeMeans(name(c.hub), c.cap, claimed, ends), Modifier.testTag("end-info"))
+            Info("Closing", closeMeans(name(c.hub), c.cap, claimed, cover.ends, c.reserve), Modifier.testTag("end-info"))
         }
+        Say(CLOSE_NO_SWAP)
         if (held > claimed) {
             Say(
-                "${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name(c.hub)}, " +
-                    "unprotected. Cash out first to take it too.",
+                "${sat(held - claimed)} of what you hold there is beyond what it covers: closing does not pay it. " +
+                    "It stays at ${name(c.hub)}, unprotected, until you cash it out from the hub's page.",
             )
         }
+        Say("Closing ends this contract's protection.")
         val waiting = notesPending(c)
         if (waiting) Say(NOTES_UNRECEIVED)
         BigButton(
@@ -863,16 +923,11 @@ internal fun EndSheet(
             busy = busy,
             enabled = !waiting,
         ) { close() }
-        ChooseWhen(CLOSE_WHEN)
-        if (held > 0uL) {
-            Spacer(Modifier.height(12.dp))
-            BigButton(
-                "Cash out ${sat(held)} first",
-                Modifier.fillMaxWidth().testTag("end-cash-out"),
-                enabled = !busy,
-                quiet = true,
-            ) { cashOut() }
-            ChooseWhen(CASH_OUT_WHEN)
+        TextButton(onClick = dismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("end-back")) { Text("Back") }
+        if (cover.on && offersForce(error)) {
+            TextButton(onClick = silent, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("end-hub-silent")) {
+                Text("Hub not responding?")
+            }
         }
         Waited(wait, leave = true)
         error?.let { Problem(it) }

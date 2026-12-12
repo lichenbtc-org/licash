@@ -241,18 +241,17 @@ class ReceiveTest {
 
     @Test
     fun what_a_hub_is_paid_with_no_vault_is_said_unprotected_each_time() {
-        assertTrue(RECEIVED_UNPROTECTED.contains("not protected"))
-        // Paid into a hub: its notes, on its word alone.
+        fun protected(way: Way, contracts: List<Contract>) =
+            receiveCover(way, "https://hub.example", null, Look.FRESH, null, emptyList(), contracts, null, Arriving(0, 0uL))?.promises
         for (way in listOf(Way.CODE, Way.LIGHTNING, Way.DONATIONS)) {
-            assertTrue("$way", unprotectedWay(way, emptyList()))
-            assertTrue("$way", unprotectedWay(way, listOf(contract(ContractState.Closed))))
-            // A vault protecting, or being set up to: not said.
-            for (state in listOf(ContractState.Opening, ContractState.Confirming, ContractState.Protecting)) {
-                assertFalse("$way $state", unprotectedWay(way, listOf(contract(state))))
+            assertEquals(false, protected(way, emptyList()))
+            for (state in listOf(ContractState.Closed, ContractState.Opening, ContractState.Confirming)) {
+                assertEquals(false, protected(way, listOf(contract(state))))
             }
+            assertEquals(true, protected(way, listOf(contract(ContractState.Protecting))))
         }
         // On Bitcoin it is hers; a bridge account says whose word it is held on.
-        for (way in listOf(Way.BITCOIN, Way.SILENT, Way.ADDRESS)) assertFalse("$way", unprotectedWay(way, emptyList()))
+        for (way in listOf(Way.BITCOIN, Way.SILENT, Way.ADDRESS)) assertNull(protected(way, emptyList()))
     }
 
     @Test

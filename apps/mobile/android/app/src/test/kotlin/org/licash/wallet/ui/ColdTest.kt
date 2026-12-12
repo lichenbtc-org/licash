@@ -27,4 +27,42 @@ class ColdTest {
         assertNull(coldForm("", "0", "1"))
         assertNull(coldForm("five", "0", "1"))
     }
+
+    private val tpub =
+        "tpubD6NzVbkrYhZ4XgiXtGrdW5XDAPFCL9h7we1vwNCpn8tGbBcgfVYjXyhWo4E1xkh56hjod1RhGjxbaTLV3X4FyWuejifB9jusQ46QzG87VKp"
+
+    @Test
+    fun a_scanned_code_must_be_a_single_public_key() {
+        assertEquals(tpub, coldKeyIn(tpub))
+        assertNull(coldKeyIn("wsh(sortedmulti(2,$tpub/0/*,$tpub/1/*))"))
+        assertNull(coldKeyIn("tr($tpub/0/*)"))
+        assertNull(coldKeyIn("bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"))
+        assertNull(coldKeyIn("xpub6BgBgses"))
+    }
+
+    @Test
+    fun a_zpub_names_native_segwit_whatever_was_chosen_and_an_xpub_what_was_chosen() {
+        assertEquals("wpkh", coldScriptFor("zpub6rFR7y4Q", "tr"))
+        assertEquals("tr", coldScriptFor("xpub6BgBgses", "tr"))
+        assertEquals("Taproot (bc1p)", coldScriptName("tr"))
+        assertEquals("Native segwit (bc1q)", coldScriptName("wpkh"))
+    }
+
+    @Test
+    fun the_destination_is_to_be_checked_unless_the_same_key_and_kind_stay() {
+        assertTrue(destinationChanged(null, null, "xpubA", "wpkh"))
+        assertTrue(destinationChanged("xpubA", "wpkh", "xpubB", "wpkh"))
+        assertTrue(destinationChanged("xpubA", "wpkh", "xpubA", "tr"))
+        assertFalse(destinationChanged("xpubA", "wpkh", " xpubA ", "wpkh"))
+    }
+
+    @Test
+    fun the_rules_say_when_withdrawals_start_and_what_pauses_them() {
+        val preview = coldRulePreview(ColdForm(1_000_000uL, 200_000uL, 1.0))
+        assertTrue(preview.contains("Above 1,000,000 sat"))
+        assertTrue(preview.contains("over 200,000 sat"))
+        assertTrue(preview.contains("Minimum withdrawal: 800,000 sat"))
+        assertTrue(preview.contains("fees exceed 1.0%"))
+        assertTrue(preview.contains("no single hub"))
+    }
 }

@@ -137,6 +137,37 @@ class NextStepTest {
     }
 
     @Test
+    fun only_bitcoin_kept_after_a_close_or_payout_is_offered_to_send_not_to_reopen() {
+        // All onchain is the wallet's own payout or change, nothing in Licash: send it, from the Onchain page.
+        val payout = Balance(0uL, 0uL, 40_000uL, 0uL, 40_000uL, 0uL, 0uL)
+        val ui = held.copy(balance = payout)
+        val closed = org.licash.core.Activity("close", org.licash.core.Kind.CLOSED, org.licash.core.State.DONE, 40_000_000uL, 0uL, one, null)
+        assertEquals(Next.Onchain(40_000uL), heldOnchain(ui.copy(balance = payout.copy(kept = 0uL), history = listOf(closed))))
+        val next = nextStep(ui, false, waiting(payout, offered = false, opening = false), false, null)
+        assertEquals(Next.Onchain(40_000uL), next)
+        assertEquals(
+            StepWords("40,000 sat held onchain", "Yours to send. Open a contract only when you want it in Licash.", "Send"),
+            stepWords(next!!),
+        )
+        // More urgent steps first: a backup due, a vault to renew, a hub's unprotected money.
+        assertEquals(Next.Backup, nextStep(ui, false, null, true, null))
+        val protect = Next.Protect(one, 5_000uL)
+        assertEquals(protect, nextStep(ui, false, null, false, protect))
+        // A coin that arrived beyond what is kept is waiting, as before: moved into Licash.
+        val arrived = payout.copy(onchain = 70_000uL)
+        assertEquals(
+            Next.OnBitcoin(30_000uL),
+            nextStep(held.copy(balance = arrived), false, waiting(arrived, offered = false, opening = false), false, null),
+        )
+        // Not while a contract opens, a coin is being added, or anything is in Licash or reserved.
+        assertNull(heldOnchain(ui.copy(opening = one)))
+        assertNull(heldOnchain(held.copy(balance = payout.copy(moving = 1_000uL))))
+        assertNull(heldOnchain(held.copy(balance = payout.copy(notesMsat = 1_000uL))))
+        assertNull(heldOnchain(held.copy(balance = payout.copy(reserved = 5_000uL))))
+        assertNull(heldOnchain(held.copy(balance = Balance(0uL, 0uL, 0uL, 0uL, 0uL, 0uL, 0uL))))
+    }
+
+    @Test
     fun a_coin_that_arrived_is_said_as_one_to_use_in_licash() {
         assertEquals(
             StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review"),

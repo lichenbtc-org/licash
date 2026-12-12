@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
@@ -59,11 +60,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
+import org.licash.core.Balance
 import org.licash.core.BearerItem
 import org.licash.core.BearerQuote
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
+import org.licash.core.Holding
 import org.licash.core.InvoiceQuote
 import org.licash.core.Kind
 import org.licash.core.LicashException
@@ -113,6 +116,7 @@ private sealed interface Step {
         val quote: PayQuote,
         val provider: String? = null,
         val through: String? = null,
+        val all: Boolean = false,
     ) : Step
     data class Visit(val code: String, val asked: ULong?) : Step
     data class Invoice(val text: String, val quote: InvoiceQuote) : Step
@@ -148,13 +152,21 @@ private sealed interface Step {
         val title: String = "Couldn't pay",
         val raw: String? = null,
         val again: (() -> Unit)? = null,
+        val coin: CoinTarget? = null,
     ) : Step
 
     /**
      * The amount `asked` is outside what providers pay out: `range` said,
-     * `nearest` allowed offered instead, if the notes held pay it.
+     * `nearest` allowed offered instead, if the notes held pay it; `coin`,
+     * a coin sent whole to the address instead, if one can.
      */
-    data class OutsideRange(val range: PayoutRange, val address: String, val asked: ULong?, val nearest: ULong?) : Step
+    data class OutsideRange(
+        val range: PayoutRange,
+        val address: String,
+        val asked: ULong?,
+        val nearest: ULong?,
+        val coin: CoinTarget? = null,
+    ) : Step
 
     /** The contract at `hub` ends too soon for the payout: renewed first. */
     data class ContractEnds(val hub: String) : Step
@@ -165,13 +177,13 @@ private sealed interface Step {
      * Too little to pay with, but bitcoin held or on its way, not in the
      * balance yet: added now if `addable`, or protected first if `offered`.
      */
-    data class AddFirst(val why: String, val addable: Boolean, val offered: Boolean, val coins: Boolean = false) : Step
+    data class AddFirst(val why: String, val addable: Boolean, val offered: Boolean, val coin: CoinTarget? = null) : Step
 
     /** Too little to pay with, and nothing held at all. */
     data class NothingYet(val why: String) : Step
 
-    /** No provider pays an address out, but a coin held onchain can be sent whole from Money. */
-    data object CoinsInstead : Step
+    /** No provider pays an address out, but a coin held onchain can be sent whole to it, from here. */
+    data class CoinsInstead(val coin: CoinTarget) : Step
 
     /** A coin on Bitcoin of `amount` being added to the balance. */
     data class Adding(val amount: ULong) : Step
@@ -192,8 +204,6 @@ fun Send(
     ownAddress: String? = null,
     cashOutAmount: ULong? = null,
     toReceive: (() -> Unit)? = null,
-    // Money's onchain page, where a coin is sent whole.
-    toCoins: (() -> Unit)? = null,
     // A hub's page, where a contract is renewed.
     toHub: ((String) -> Unit)? = null,
     // A payment under way, opened to follow it.
@@ -234,6 +244,14 @@ fun Send(
             progress?.invoke(it) ?: run { step = Step.Adding(it.amountMsat) }
         }
     }
+    // A coin sent whole to the address of a payout Licash could not make.
+    var coinTarget by remember { mutableStateOf<CoinTarget?>(null) }
+    coinTarget?.let { target ->
+        SendCoinInstead(engine, target, dismiss = { coinTarget = null }) {
+            coinTarget = null
+            back()
+        }
+    }
     // What providers pay out to the address being paid, once known: said on the amount step.
     var addressRange by remember { mutableStateOf<PayoutRange?>(null) }
     val addressing = (step as? Step.Address)?.address
@@ -253,16 +271,16 @@ fun Send(
     // Too little to pay with: protection offered first, if a coin pays for
     // one, its rest joining the balance; else bitcoin held or coming, to
     // open, or nothing held, to receive; else why.
-    fun tooLittle(e: Throwable, title: String = "Couldn't pay", coins: Boolean = false): Step {
+    fun tooLittle(e: Throwable, title: String = "Couldn't pay", coin: CoinTarget? = null): Step {
         val b = ui.balance
         val why = listOfNotNull(explain(e), heldBack(e is LicashException.Insufficient, b.reserved)).joinToString(" ")
         val bitcoin = satToMsat(b.onchain + b.moving + b.opening) + ui.incoming.sumOf { it.amountMsat }
         val addable = addable(b, ui.opening != null)
         return when (lack(e is LicashException.Insufficient, noHub(e), b.notesMsat, bitcoin, ui.offer != null)) {
-            Lack.OFFER -> Step.AddFirst(why, addable, offered = true, coins = coins)
-            Lack.BITCOIN -> Step.AddFirst(why, addable, offered = false, coins = coins)
+            Lack.OFFER -> Step.AddFirst(why, addable, offered = true, coin = coin)
+            Lack.BITCOIN -> Step.AddFirst(why, addable, offered = false, coin = coin)
             Lack.NOTHING -> Step.NothingYet(why)
-            Lack.OTHER -> Step.Failed(why, title)
+            Lack.OTHER -> Step.Failed(why, title, coin = coin)
         }
     }
 
@@ -313,13 +331,14 @@ fun Send(
                 val held = if (said != null || noPayout(e)) engine.payoutRange(address, cashOut).getOrNull() else null
                 val range = said?.let { PayoutRange(it.least, it.most) } ?: held
                 val nearest = nearestAllowed(amount, held)
+                // The coins held onchain can still be sent, one at a time, to this very address, whatever stops Licash paying it:
+                // an amount outside what providers pay, no provider or no notes to pay it from, or too little in the balance.
+                val coins = if (cashOut == null && coinFallback(e)) engine.sendableCoins().getOrDefault(emptyList()).size else 0
+                val coin = CoinTarget(address, amount).takeIf { coins > 0 }
                 if (e is LicashException.ContractEndsSoon) Step.ContractEnds(e.hub)
-                else if (range != null && (said != null || nearest != null)) Step.OutsideRange(range, address, amount, nearest) else run {
-                    // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address:
-                    // no provider or no notes to pay it from, they are the way; too little in the balance, they are the other.
-                    val coins = engine.sendableCoins().getOrDefault(emptyList()).size
-                    if (coinsInstead(e, coins)) Step.CoinsInstead else tooLittle(e, "Can't send onchain", coins > 0)
-                }
+                else if (range != null && (said != null || nearest != null)) Step.OutsideRange(range, address, amount, nearest, coin)
+                else if (coin != null && coinsInstead(e, coins)) Step.CoinsInstead(coin)
+                else tooLittle(e, "Can't send onchain", coin)
             },
         )
     }
@@ -440,7 +459,7 @@ fun Send(
         step = Step.Planning
         scope.launch {
             step = engine.payAllQuote(s.code).fold(
-                { quote -> Step.Review(s.code, quote.amountMsat, quote) },
+                { quote -> Step.Review(s.code, quote.amountMsat, quote, all = true) },
                 { e -> tooLittle(e) },
             )
         }
@@ -471,7 +490,7 @@ fun Send(
                 { e ->
                     if (e is LicashException.ContractEndsSoon) return@fold Step.ContractEnds(e.hub)
                     when (val failed = unpaid(e, { quote(quote.address, asked) }) { payOut(quote, asked) }) {
-                        is Step.Failed -> Step.Failed(payoutFailedSaid(e), failed.title, failed.why) { quote(quote.address, asked) }
+                        is Step.Failed -> Step.Failed(payoutFailedSaid(e), failed.title, failed.why, again = { quote(quote.address, asked) })
                         else -> failed
                     }
                 },
@@ -586,7 +605,13 @@ fun Send(
                             }, { planAll(s) }) { amount, shown -> plan(s, amount, shown) }
                             is Step.Busy -> Middle("${s.doing}…")
                             Step.Planning -> Middle("Getting the price…")
-                            is Step.Review -> Review(s.quote, payee(engine, s.code), s.through.takeIf { ui.developer }, { pay(s.code, s.amount) }) {
+                            is Step.Review -> Review(
+                                s.quote,
+                                payee(engine, s.code),
+                                s.through.takeIf { ui.developer },
+                                if (s.all) allScope(s.quote, known(engine, ui.balance, s), ui.hubs.size > 1) else null,
+                                { pay(s.code, s.amount) },
+                            ) {
                                 // A swap first: any provider that could, to choose.
                                 if (ui.developer && s.quote.swapFrom != null) {
                                     Providers {
@@ -605,7 +630,7 @@ fun Send(
                                                     step = Step.Planning
                                                     scope.launch {
                                                         step = engine.choosePayOffer(s.code, s.amount, provider).fold(
-                                                            { Step.Review(s.code, s.amount, it, provider, name) },
+                                                            { Step.Review(s.code, s.amount, it, provider, name, s.all) },
                                                             { Step.Failed(explain(it)) },
                                                         )
                                                     }
@@ -733,6 +758,7 @@ fun Send(
                                 s.again ?: { step = Step.Looking },
                                 back,
                                 failed = true,
+                                instead = s.coin?.let { target -> { coinTarget = target } },
                             )
                             is Step.ContractEnds -> Ask(
                                 "Can't send yet",
@@ -770,8 +796,8 @@ fun Send(
                                     // The contract offered is the way in; with none offered, the coin sheet says what can be done.
                                     if (s.addable && !protectable) add()
                                     // An address being paid: a coin held onchain can go there whole, with no hub.
-                                    if (s.coins) {
-                                        BigButton(SEE_COINS, Modifier.fillMaxWidth().testTag("see-coins"), quiet = true, onClick = toCoins ?: back)
+                                    s.coin?.let { target ->
+                                        BigButton(SEE_COINS, Modifier.fillMaxWidth().testTag("see-coins"), quiet = true) { coinTarget = target }
                                         Spacer(Modifier.height(12.dp))
                                     }
                                     BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
@@ -790,13 +816,17 @@ fun Send(
                                     }
                                     Spacer(Modifier.height(12.dp))
                                 }
+                                s.coin?.let { target ->
+                                    BigButton(SEE_COINS, Modifier.fillMaxWidth().testTag("see-coins"), quiet = true) { coinTarget = target }
+                                    Spacer(Modifier.height(12.dp))
+                                }
                                 BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                             }
-                            Step.CoinsInstead -> Ask(
+                            is Step.CoinsInstead -> Ask(
                                 COINS_INSTEAD_TITLE,
                                 COINS_INSTEAD_SAYS,
                                 COINS_INSTEAD_ACTION,
-                                toCoins ?: back,
+                                { coinTarget = s.coin },
                                 back,
                             )
                             is Step.NothingYet -> Ask(
@@ -988,7 +1018,7 @@ private fun Paying(
  * notes to its hub first, and whether that hub is one not added.
  */
 @Composable
-private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Unit, more: @Composable () -> Unit) {
+private fun Review(quote: PayQuote, to: String, through: String?, all: AllScope?, pay: () -> Unit, more: @Composable () -> Unit) {
     val swap = quote.swapFrom
     Confirm(
         quote.amountMsat,
@@ -996,10 +1026,21 @@ private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Uni
             costs(quote.amountMsat, quote.feeMsat, if (swap == null) "Instantly" else "Shortly") + listOfNotNull(
             swap?.let { Fact("Moved first", "${msat(quote.swappedMsat)} from ${name(it)}", "moves") },
             through?.let { Fact("Through", it, "through") },
+            all?.let { Fact("From", name(quote.hub), "from") },
+            all?.left?.let { Fact("Left there", if (it == 0uL) "None" else msat(it), "left") },
         ),
         "Pay",
         pay,
         head = {
+            if (all != null && all.others) {
+                Text(
+                    ALL_AT_ONE_HUB,
+                    modifier = Modifier.padding(top = 8.dp).testTag("all-scope"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             if (!quote.trusted) {
                 Text(
                     "At ${name(quote.hub)}, a hub you have not added",
@@ -1022,6 +1063,30 @@ private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Uni
         },
         more = more,
     )
+}
+
+/** Said of a "Send all" with several hubs: it takes the notes at one only. */
+internal const val ALL_AT_ONE_HUB = "Send all sends the notes at this hub only. Notes at your other hubs stay where they are."
+
+/** What a "Send all" review adds: what stays at its hub once paid, if known, and whether other hubs hold notes too. */
+internal class AllScope(val left: ULong?, val others: Boolean)
+
+/**
+ * What the wallet is left holding at the hub of `quote` after paying it, from
+ * `holdings` read with the balance now: none known (null) with no reading, a hub
+ * missing from it, or a swap bringing notes first, which makes the rest unknown.
+ */
+internal fun allScope(quote: PayQuote, holdings: List<Holding>?, others: Boolean): AllScope {
+    val held = holdings?.find { sameHub(it.hub, quote.hub) }?.availableMsat
+    val left = held?.takeIf { quote.swapFrom == null }?.let { (it - minOf(it, quote.amountMsat + quote.feeMsat)) }
+    return AllScope(left, others)
+}
+
+@Composable
+private fun known(engine: Engine, balance: Balance, key: Any): List<Holding>? {
+    var read by remember(key, balance) { mutableStateOf<List<Holding>?>(null) }
+    LaunchedEffect(key, balance) { read = engine.holdings().getOrNull() }
+    return read
 }
 
 /** A provider's offer, in a list to choose from, by what it `cost`s (its fee and share): `choose` takes it. */
@@ -1356,6 +1421,7 @@ private fun Outcome(
     val tint = when (tone) {
         Tone.FAILED -> colors.error
         Tone.ASK -> colors.onSurfaceVariant
+        Tone.HANDED -> colors.tertiary
         else -> colors.primary
     }
     // Felt once, as it shows: done or handed over, or failed. A wait or a question is not.
@@ -1376,7 +1442,9 @@ private fun Outcome(
             when (tone) {
                 Tone.BUSY -> CircularProgressIndicator(Modifier.size(40.dp), color = tint, strokeWidth = 3.dp)
                 // Drawn once as it shows: what the owner was waiting for.
-                Tone.DONE, Tone.HANDED -> Cheer(size = 64.dp, sparks = tone == Tone.DONE, color = tint)
+                Tone.DONE -> Cheer(size = 64.dp, sparks = true, color = tint)
+                // Not done: handed over to finish, shown as under way, not as a check.
+                Tone.HANDED -> Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(40.dp).testTag("handed"), tint = tint)
                 Tone.ASK -> Icon(Icons.Outlined.Info, contentDescription = null, Modifier.size(44.dp), tint = tint)
                 Tone.FAILED -> Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(40.dp), tint = tint)
             }
@@ -1588,8 +1656,13 @@ private fun Ask(
     act: () -> Unit,
     back: () -> Unit,
     failed: Boolean = false,
+    instead: (() -> Unit)? = null,
 ) = Outcome(if (failed) Tone.FAILED else Tone.ASK, title, why, detailTag = "ask") {
     BigButton(action, Modifier.fillMaxWidth().testTag("confirm"), onClick = act)
     Spacer(Modifier.height(12.dp))
+    instead?.let {
+        BigButton(SEE_COINS, Modifier.fillMaxWidth().testTag("see-coins"), quiet = true, onClick = it)
+        Spacer(Modifier.height(12.dp))
+    }
     BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
 }

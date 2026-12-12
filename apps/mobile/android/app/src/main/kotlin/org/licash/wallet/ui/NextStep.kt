@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractState
+import org.licash.core.Kind
+import org.licash.core.State
 import org.licash.core.NoOffer
 import org.licash.wallet.Ui
 import org.licash.wallet.sat
@@ -36,7 +38,7 @@ import org.licash.wallet.total
  * The one thing Home suggests doing next, the most pressing first: fund a
  * first vault; open one for bitcoin that arrived; back up a wallet made
  * here; renew a vault about to end; protect what a hub holds beyond its
- * vaults. Nothing if all is well.
+ * vaults; send what is held onchain. Nothing if all is well.
  */
 internal sealed interface Next {
     /** No vault yet: Home guides the first funding. */
@@ -63,6 +65,25 @@ internal sealed interface Next {
      * the `first` vault, if none is open or being opened.
      */
     data class Protect(val hub: String, val missing: ULong, val first: Boolean = false) : Next
+
+    /**
+     * `coin` sat held onchain and nothing in Licash, all of it the wallet's
+     * own payouts and change: sent from the Onchain page, not offered a
+     * contract at once.
+     */
+    data class Onchain(val coin: ULong) : Next
+}
+
+/**
+ * What is held onchain when that is all the wallet holds and all of it is
+ * its own payouts and change (a contract closed, a payment sent out), none
+ * on its way anywhere: [Next.Onchain]. Not while a contract is being opened.
+ */
+internal fun heldOnchain(ui: Ui): Next.Onchain? {
+    val b = ui.balance
+    if (b.onchain == 0uL || b.moving != 0uL || ui.opening != null || !protection(b).onchainOnly) return null
+    val returned = ui.history.firstOrNull { it.state == State.DONE && (it.kind == Kind.CLOSED || it.kind == Kind.ONCHAIN) }
+    return Next.Onchain(b.onchain).takeIf { b.onchain <= b.kept || returned?.kind == Kind.CLOSED }
 }
 
 /** The block a vault is to be renewed by: where its terms are not read, the block it stops protecting. */
@@ -115,10 +136,11 @@ internal fun nextStep(
     room: ULong = 0uL,
 ): Next? = when {
     guided -> Next.Fund
+    heldOnchain(ui) != null && !hasVault(ui.contracts) -> if (backupDue) Next.Backup else unprotected ?: heldOnchain(ui)
     ui.offer != null && !ui.offerDeclined && ui.opening == null && !roomFor(ui.balance, room) -> Next.Confirm
     onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer, roomFor(ui.balance, room))
     backupDue && ui.balance.total > 0uL -> Next.Backup
-    else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening) ?: unprotected
+    else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening) ?: unprotected ?: heldOnchain(ui)
 }
 
 /** What a step says: its title and a line under it, and its button. */
@@ -144,6 +166,7 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         if (next.first) "Open a contract paid from your balance: no deposit needed." else "Beyond your contract, you trust the hub.",
         "Protect",
     )
+    is Next.Onchain -> StepWords("${sat(next.coin)} held onchain", "Yours to send. Open a contract only when you want it in Licash.", "Send")
 }
 
 /** What is said of bitcoin onchain that the live contracts have room to cover. */
@@ -201,10 +224,10 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, progress
 }
 
 /**
- * How much of the balance is protected, as a gauge: gold for what the
- * vaults protect, their reserves with it (said apart only behind the
- * balance), the rest of the track what the hubs hold on their word. Its
- * words, under it, tagged `protection`.
+ * How much of what is available in Licash its contracts cover, as a gauge:
+ * gold for what they cover, the rest of the track what the hubs hold on
+ * their word. Its words, under it, tagged `protection`. With only bitcoin
+ * onchain held, no gauge: it says so ([HELD_ONCHAIN]).
  */
 @Composable
 internal fun VaultGauge(held: Protection, onClick: () -> Unit) {
