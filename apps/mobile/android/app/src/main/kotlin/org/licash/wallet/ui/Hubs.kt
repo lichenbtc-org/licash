@@ -491,7 +491,7 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
             feel.reject()
             // Not reached: the others to choose from instead. Else all are full, and say so.
             last?.let {
-                error = "${name(from.url)} did not answer: ${explain(it)}"
+                error = "${name(from.url)}: ${explain(it)}"
                 others = true
             }
             adding = false

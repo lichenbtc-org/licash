@@ -80,11 +80,14 @@ internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Bool
     }
 }
 
-/** The two facts of a backup, each said once, where it is made: the folder must leave the phone... */
-internal const val BACKUP_SYNC = "Keep this folder synced off your phone (a cloud or another device)."
+/** The two facts of a backup, each said once, where it is made: its folder must leave the phone... */
+internal const val BACKUP_SYNC = "Save a backup to a folder that syncs off your phone (a cloud or another device)."
 
 /** ...and restoring takes it and the words. */
-internal const val BACKUP_BOTH = "To restore you need this folder and your 24 words."
+internal const val BACKUP_BOTH = "To restore you need the backup and your 24 words."
+
+/** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed. */
+internal const val BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words."
 
 /** Said of a deposit before it is in a block. */
 internal const val ONE_BLOCK = "One block is enough."
@@ -412,11 +415,11 @@ private fun ColumnScope.Fund(
                     Say(DEPOSIT_MORE)
                 }
                 address?.let { shown ->
-                    QrCode("bitcoin:$shown".uppercase(), size = 220.dp, description = "Onchain address as a QR code")
+                    QrCode("bitcoin:$shown".uppercase(), size = 180.dp, description = "Onchain address as a QR code")
                     SelectionContainer {
                         Text(
                             shown,
-                            modifier = Modifier.padding(vertical = 12.dp).testTag("funding-address"),
+                            modifier = Modifier.padding(vertical = 8.dp).testTag("funding-address"),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
                             textAlign = TextAlign.Center,

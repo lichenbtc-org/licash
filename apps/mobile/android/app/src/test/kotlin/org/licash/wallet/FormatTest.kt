@@ -255,4 +255,14 @@ class FormatTest {
         assertEquals("The payment didn't go through.", payoutFailedSaid(core))
         assertEquals("Couldn't reach the provider. Try again in a moment.", payoutFailedSaid(LicashException.Unavailable("down")))
     }
+
+    @Test
+    fun a_hub_that_fails_is_said_plainly_and_never_in_the_transports_words() {
+        val timeout = "Http://qydin6.onion: over Tor: tor: tor operation timed out: Failed to obtain hidden service circuit to x"
+        assertEquals("Couldn't reach the hub. Try again.", explain(LicashException.Unavailable(timeout)))
+        val lookup = "hub https://notahub is unavailable: over Tor: tor: remote hostname lookup failed"
+        assertEquals("No hub at that address. Check it.", explain(LicashException.Unavailable(lookup)))
+        assertEquals("This hub runs a different version.", explain(LicashException.Invalid("Hub https://h.example: keyset framing")))
+        assertEquals("Not enough funds", explain(LicashException.Invalid("not enough funds")))
+    }
 }

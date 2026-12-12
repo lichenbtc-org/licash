@@ -40,17 +40,19 @@ import org.licash.wallet.msat
 import org.licash.wallet.shareExport
 
 private const val RECOVERY_DEVICE_MEANS =
-    "Another wallet of yours with a contract at a hub, on a laptop or a server, can protect this phone's notes there: " +
-        "show its pairing code (licash-wallet device pair), then export the phone's notes at that hub to it. " +
-        "Should the hub stop cooperating, that recovery device's contract claims them on Bitcoin."
+    "A second wallet of yours, on a computer or server, can claim this phone's money onchain if a hub stops working. " +
+        "Scan its pairing code, then export a hub to it."
+
+private const val RECOVERY_DEVICE_COMMAND = "On the other wallet: licash-wallet device pair"
 
 private const val FROZEN_MEANS =
     "Exported, the hub is frozen here: the phone pays nothing there, and still receives. " +
         "Export again to hand over what arrived since. A backup made before the export does not know of it."
 
 private const val UNFREEZE_MEANS =
-    "Only once the recovery device discarded these notes (licash-wallet device discard): " +
-        "a note both wallets claim is void for both, and one spent here is lost to its claim."
+    "Only once the other wallet gave this money up: if both claim it, neither gets it, and what you spend here is lost to its claim."
+
+private const val UNFREEZE_COMMAND = "On the other wallet: licash-wallet device discard"
 
 /**
  * The phone's notes at a hub handed to a recovery device, a wallet with contracts:
@@ -68,6 +70,7 @@ fun RecoveryDevicePage(engine: Engine, ui: Ui) {
     }
     LaunchedEffect(Unit) { load() }
     Say(RECOVERY_DEVICE_MEANS)
+    if (ui.developer) Say(RECOVERY_DEVICE_COMMAND)
     if (frozen.isNotEmpty()) {
         Group("Frozen") {
             frozen.forEachIndexed { i, f ->
@@ -90,7 +93,7 @@ fun RecoveryDevicePage(engine: Engine, ui: Ui) {
         ExportSheet(engine, hub, code) { exporting = null; load() }
     }
     unfreezing?.let { f ->
-        UnfreezeSheet(engine, f) { unfreezing = null; load() }
+        UnfreezeSheet(engine, f, ui.developer) { unfreezing = null; load() }
     }
 }
 
@@ -200,16 +203,17 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
     }
 }
 
-/** The hub of `frozen` unfrozen, once confirmed the recovery device discarded its notes. */
+/** The hub of `frozen` unfrozen, once confirmed the other wallet gave its money up. */
 @Composable
-private fun UnfreezeSheet(engine: Engine, frozen: FrozenHub, dismiss: () -> Unit) {
+private fun UnfreezeSheet(engine: Engine, frozen: FrozenHub, developer: Boolean, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     Sheet("Unfreeze ${host(frozen.hub)}", dismiss = dismiss, dismissable = !busy) {
         Say(UNFREEZE_MEANS)
+        if (developer) Say(UNFREEZE_COMMAND)
         BigButton(
-            "The recovery device discarded them",
+            "The other wallet gave it up",
             Modifier.fillMaxWidth().testTag("confirm-unfreeze"),
             danger = true,
             enabled = !busy,

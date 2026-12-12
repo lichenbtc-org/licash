@@ -128,9 +128,8 @@ class NextStepTest {
         val next = nextStep(ui, false, waiting(coin, offered = false, opening = false), false, null, room)
         assertEquals(Next.OnBitcoin(32_331uL, null, roomy = true), next)
         val words = stepWords(next!!)!!
-        assertEquals("32,331 sat ready to move", words.title)
+        assertEquals("32,331 sat not in Licash yet", words.title)
         assertEquals(ROOMY, words.line)
-        assertFalse(words.line.contains("contract with it"))
         // Not enough room for all of it: the offer stays.
         assertEquals(Next.Confirm, nextStep(ui, false, null, false, null, room = 32_330uL))
         // An offer declined says nothing more, room or not.
@@ -165,27 +164,27 @@ class NextStepTest {
     fun bitcoin_no_vault_is_offered_for_says_only_the_reason_the_wallet_found() {
         // Not looked yet, or looking: no reason claimed, "too little" least of all.
         val unknown = stepWords(Next.OnBitcoin(105_898uL))
-        assertEquals("105,898 sat ready to move", unknown?.title)
-        assertEquals("Move it", unknown?.action)
-        assertEquals("Not in Licash yet. Open a contract with it, or move it to Licash to use it there.", unknown?.line)
+        assertEquals("105,898 sat not in Licash yet", unknown?.title)
+        assertEquals("Open a contract", unknown?.action)
+        assertEquals("Open a contract with it to use it in Licash.", unknown?.line)
         assertFalse(unknown!!.line.contains("little"))
         assertEquals(unknown.line, notOffered(NoOffer.NoCoin))
         // Each reason found, in its own words.
-        assertEquals("Too little for a contract. Move it to Licash to use it there.", notOffered(NoOffer.TooLittle))
-        assertEquals("None of your hubs opens contracts. Move it to Licash to use it there.", notOffered(NoOffer.NoHub))
+        assertEquals("Too little for a contract.", notOffered(NoOffer.TooLittle))
+        assertEquals("None of your hubs opens contracts. Try another hub.", notOffered(NoOffer.NoHub))
         assertEquals(
-            "You have a contract at hub.example already. Move it to Licash to use it there.",
+            "You have a contract at hub.example already. Try another hub.",
             notOffered(NoOffer.Busy("https://hub.example", closing = false)),
         )
         assertEquals(
-            "Your contract at hub.example is still closing. Move it to Licash, or protect it once that is over.",
+            "Your contract at hub.example is still closing. Open a new one once that is over.",
             notOffered(NoOffer.Busy("https://hub.example/", closing = true)),
         )
-        assertEquals("No hub offers a contract long enough to be of use. Move it to Licash to use it there.", notOffered(NoOffer.TooShort))
-        assertEquals("A contract would cost more than half of it. Move it to Licash to use it there.", notOffered(NoOffer.Costly))
+        assertEquals("No hub offers a contract long enough to be of use.", notOffered(NoOffer.TooShort))
+        assertEquals("A contract would cost more than half of it.", notOffered(NoOffer.Costly))
         assertEquals("No contract takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
         assertEquals(
-            "hub.example offers no contract right now. Try later, or move it to Licash.",
+            "hub.example offers no contract right now. Try later.",
             notOffered(NoOffer.Unanswered("https://hub.example")),
         )
         assertEquals(notOffered(NoOffer.Costly), stepWords(Next.OnBitcoin(40_000uL, NoOffer.Costly))?.line)

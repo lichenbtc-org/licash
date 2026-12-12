@@ -66,9 +66,12 @@ internal fun coinWarning(coin: SendableCoin, noReserve: Boolean = false): String
 /** The group of the coins that can be sent, on the onchain page. */
 internal const val COINS_GROUP = "Coins"
 
-internal const val COINS_INSTEAD_TITLE = "Can't send onchain from Licash right now"
-internal const val COINS_INSTEAD_SAYS = "Your bitcoin onchain can be sent from Money, one coin at a time."
+internal const val COINS_INSTEAD_TITLE = "Can't send onchain from Licash now"
+internal const val COINS_INSTEAD_SAYS = "No one can pay out onchain right now. Try later, or send a coin you hold onchain from the Onchain page."
 internal const val COINS_INSTEAD_ACTION = "See coins"
+
+/** What a coin held onchain can do in Licash, said on its sheet. */
+internal const val COIN_USE_SAYS = "Open a contract with it to use it in Licash."
 
 /** A coin's row: its amount, and under it "Arriving" while it is in no block (the core lists only coins found in one). */
 internal data class CoinRow(val title: String, val sub: String?)
@@ -204,7 +207,7 @@ private enum class CoinView { COIN, SEND, MOVE }
 
 /**
  * A coin's sheet, opened from its row on the onchain page: two ways to use
- * it, sending it onchain or moving it to Licash ([MoveCoinSheet]), which
+ * it, sending it onchain or opening a contract with it ([MoveCoinSheet]), which
  * asks where and how. A move made opens its page, to follow it (`open`); a
  * contract opened shows its hub's page (`toHub`).
  */
@@ -228,12 +231,12 @@ internal fun CoinSheet(
             Column(Modifier.testTag("coin-sheet")) {
                 // With no hub to move it to, there is no way left: said instead.
                 val hubless = ui.hubs.isEmpty()
-                Say(if (hubless) MOVE_COIN_NO_HUB else MOVE_COIN_SAYS)
+                Say(if (hubless) MOVE_COIN_NO_HUB else COIN_USE_SAYS)
                 BigButton("Send onchain", Modifier.fillMaxWidth().testTag("coin-send"), quiet = true) {
                     view = CoinView.SEND
                 }
                 Spacer(Modifier.height(8.dp))
-                BigButton("Move to Licash", Modifier.fillMaxWidth().testTag("move-in"), enabled = !hubless, quiet = true) {
+                BigButton("Open a contract", Modifier.fillMaxWidth().testTag("move-in"), enabled = !hubless, quiet = true) {
                     view = CoinView.MOVE
                 }
             }

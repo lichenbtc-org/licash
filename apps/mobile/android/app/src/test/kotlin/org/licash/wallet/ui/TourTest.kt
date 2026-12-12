@@ -9,12 +9,11 @@ class TourTest {
     @Test
     fun the_tour_tells_the_vault_in_five_pages() {
         assertEquals(5, SLIDES.size)
-        assertEquals("Bitcoin is gold in a vault", SLIDES.first().title)
-        // The gold analogy keeps the vault; the fourth page says that in Bitcoin it is a contract.
-        assertEquals("Licash tokens come with your own vault", SLIDES[3].title)
-        assertTrue(SLIDES[3].line.startsWith("In Bitcoin, that vault is a contract:"))
+        assertEquals("Bitcoin is like gold", SLIDES.first().title)
+        assertEquals("Yours is backed by a contract", SLIDES[3].title)
+        assertTrue(SLIDES[3].line.startsWith("Real bitcoin is locked for you alone."))
         // Its last page says the vault by what it protects: what is beyond it is plainly not.
-        assertEquals("Your contract protects your tokens", SLIDES.last().title)
+        assertEquals("Your contract protects your balance", SLIDES.last().title)
         assertTrue(SLIDES.last().line.contains("protected up to that amount"))
         // Never insurance, which pays at an insurer's discretion: the vault pays for sure.
         assertTrue(SLIDES.none { "${it.title} ${it.line}".contains("insur", ignoreCase = true) })
@@ -22,8 +21,8 @@ class TourTest {
         // Not as room to be paid, nor in notes and reserves.
         assertTrue(SLIDES.none { "${it.title} ${it.line}".contains("room", ignoreCase = true) })
         assertTrue(SLIDES.none { "${it.title} ${it.line}".contains("reserve", ignoreCase = true) })
-        // Tokens, never claims.
-        assertTrue(SLIDES.none { "${it.title} ${it.line}".contains("claim", ignoreCase = true) })
+        // Never claims, tokens or a vault: a person has not met them yet.
+        assertTrue(SLIDES.none { "${it.title} ${it.line}".contains(Regex("claim|token|vault", RegexOption.IGNORE_CASE)) })
     }
 
     @Test
@@ -31,7 +30,7 @@ class TourTest {
         assertTrue(SLIDES[2].line.contains("only a promise (an IOU)"))
         assertFalse(SLIDES.any { it.line.contains("only its promise") })
         // What the contract does for the balance, said once, on the page that names it.
-        assertTrue(SLIDES[3].line.contains("If the hub fails, it lets you take your balance back onchain."))
+        assertTrue(SLIDES[3].line.contains("If the hub fails, you take your balance back onchain."))
     }
 
     @Test

@@ -49,7 +49,11 @@ object AppLog : Logger {
     fun info(line: String) = log("INFO", line)
 
     fun warn(line: String, e: Throwable? = null) =
-        log("WARN", if (e == null) line else "$line: ${explain(e)}")
+        log("WARN", if (e == null) line else "$line: ${explain(e)}${rawOf(e)}")
+
+    /** The transport's own words behind a hub that could not be reached, which the screens do not show. */
+    private fun rawOf(e: Throwable): String =
+        e.message?.takeIf { hubTrouble(it) != null }?.let { " ($it)" } ?: ""
 
     fun recent(): List<String> = synchronized(this) { recent.toList() }
 

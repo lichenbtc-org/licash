@@ -422,7 +422,7 @@ private fun Forced(
 ) {
     // A core older than its steps says none: the transactions are rows, as before.
     val timeline = r.steps.isNotEmpty()
-    Line("Claimed", sat(r.claimed), tag = "recovery-claimed")
+    if (!timeline) Line("Claimed", sat(r.claimed), tag = "recovery-claimed")
     r.corrected?.let {
         Line("Owed, the hub says", sat(it), tag = "recovery-corrected")
         Say(if (reserve == 0uL) "Before Bitcoin fees." else "Before reserves and Bitcoin fees.")

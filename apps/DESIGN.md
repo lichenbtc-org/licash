@@ -125,7 +125,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
 | --- | --- |
 | Balance | Notes, holdings |
 | Protected, Not protected, for the state | Covered by a contract, on credit (said only inside the (i)) |
-| Contract, for what protects notes: Open a contract, Close contract, Protected by contracts | Vault (said only in the tour's gold analogy), recovery contract, protection (Technical details and advanced mode aside) |
+| Contract, for what protects notes: Open a contract, Close contract, Protected by contracts | Vault, recovery contract, protection (Technical details and advanced mode aside) |
 | Setting up, Confirming, Protecting / Live, Ending, Ended, Failed | Opening, funding, asserting |
 | How long a contract is of use, as `N left · renew by Dec 12` while it protects, `Reserve back around Dec 12` once ending, `Renew by Dec 12.` before it opens | Protects until, Ends by itself in, Open the app before (those, with their blocks, only in advanced mode) |
 | Hub, named by its host | URL, keyset, mint |
@@ -137,7 +137,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
 | Protected amount, for how much a contract covers | Size, cap |
 | One block is enough | Confirmations (how deep is under Details) |
 | Address, Licash address, for what a wallet is paid at | Code, payment code (the CLI and the protocol keep `code`) |
-| Tokens, ecash tokens, in the tour | Claims |
+| Digital cash, in the tour | Tokens, ecash tokens, claims |
 
 Core error reasons pass through `explain()` and `plain()` (Android,
 `Format.kt`): a sentence, amounts grouped, swap providers unnamed.

@@ -105,7 +105,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
     }
     BackHandler(enabled = page != null || touring, onBack = up)
     if (touring) {
-        Tour {
+        Tour(leave = { touring = false }) {
             // The rest of the onboarding again: a vault set up step by step, for a wallet holding already
             // too, unless one protects or is being set up.
             val offered = guideOffered(ui)
@@ -170,13 +170,13 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
         Entry("Hubs", value = "${ui.hubs.size}", icon = Glyphs.bank, tag = "hubs") { open(Page.Hubs) }
         if (ui.wallet) {
             Divider()
-            Entry("Connected apps", sub = "Nostr Wallet Connect, through a bridge", icon = Glyphs.code, tag = "bridges") {
+            Entry("Connected apps", sub = "Use Licash in other apps", icon = Glyphs.code, tag = "bridges") {
                 open(Page.Bridges)
             }
             Divider()
             Entry(
                 "Recovery device",
-                sub = "Another wallet's contract protects this phone's notes",
+                sub = "A second wallet of yours guards this one",
                 icon = Glyphs.shield,
                 tag = "recovery-device",
             ) {

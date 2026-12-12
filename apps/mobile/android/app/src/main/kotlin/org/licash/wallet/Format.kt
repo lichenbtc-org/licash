@@ -226,7 +226,37 @@ internal fun plain(reason: String): String {
         return "Your money is at another hub than the payee's, and no one can move it there right now. Try later."
     }
     NO_HUB.matchEntire(reason)?.let { return "Your balance can't pay ${amount(it)} and its fee here." }
+    hubTrouble(reason)?.let { return it }
     return onchain(AMOUNT.replace(reason, ::amount)).replaceFirstChar { it.uppercase() }
+}
+
+/** Said of a hub that cannot be reached: the transport's words stay in the log. */
+internal const val HUB_UNREACHABLE = "Couldn't reach the hub. Try again."
+
+/** Said of an address that is no hub. */
+internal const val NO_HUB_THERE = "No hub at that address. Check it."
+
+/** Said of a hub that speaks another version of the protocol. */
+internal const val HUB_OTHER_VERSION = "This hub runs a different version."
+
+private val BAD_ADDRESS = Regex(
+    "hostname lookup|failed to lookup|\\bdns\\b|name or service not known|no such host|invalid (url|uri|host|port)|" +
+        "relative url without a base|empty host|unsupported scheme",
+    RegexOption.IGNORE_CASE,
+)
+private val OTHER_VERSION = Regex("keyset framing|unsupported .*version|protocol version", RegexOption.IGNORE_CASE)
+private val UNREACHABLE = Regex(
+    "timed out|timeout|hidden service circuit|over Tor:|connection (refused|reset|closed|failed)|unreachable|" +
+        "error sending request|is unavailable|no route to host|could not connect",
+    RegexOption.IGNORE_CASE,
+)
+
+/** What a failure to reach a hub says, said plainly, or null if `reason` is no such failure. */
+internal fun hubTrouble(reason: String): String? = when {
+    BAD_ADDRESS.containsMatchIn(reason) -> NO_HUB_THERE
+    OTHER_VERSION.containsMatchIn(reason) -> HUB_OTHER_VERSION
+    UNREACHABLE.containsMatchIn(reason) -> HUB_UNREACHABLE
+    else -> null
 }
 
 /**

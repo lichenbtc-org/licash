@@ -120,8 +120,8 @@ class SetupTest {
 
     @Test
     fun the_backup_says_two_short_facts() {
-        assertEquals("Keep this folder synced off your phone (a cloud or another device).", BACKUP_SYNC)
-        assertEquals("To restore you need this folder and your 24 words.", BACKUP_BOTH)
+        assertEquals("Save a backup to a folder that syncs off your phone (a cloud or another device).", BACKUP_SYNC)
+        assertEquals("To restore you need the backup and your 24 words.", BACKUP_BOTH)
     }
 
     @Test

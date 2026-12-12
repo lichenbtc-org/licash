@@ -102,8 +102,8 @@ class CoinSendTest {
     @Test
     fun the_words_are_the_views() {
         assertEquals("Send this coin onchain", COIN_SEND_TITLE)
-        assertEquals("Can't send onchain from Licash right now", COINS_INSTEAD_TITLE)
-        assertEquals("Your bitcoin onchain can be sent from Money, one coin at a time.", COINS_INSTEAD_SAYS)
+        assertEquals("Can't send onchain from Licash now", COINS_INSTEAD_TITLE)
+        assertEquals("No one can pay out onchain right now. Try later, or send a coin you hold onchain from the Onchain page.", COINS_INSTEAD_SAYS)
         assertEquals("See coins", COINS_INSTEAD_ACTION)
     }
 

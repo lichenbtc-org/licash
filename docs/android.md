@@ -9,17 +9,17 @@ under a Jetpack Compose UI.
 ### First run
 
 With no wallet, the app opens on a five-slide tour, skippable, that tells
-Licash with gold: bitcoin is gold in a vault, too slow, costly and public
-to pay a baker with, so people pay with ecash tokens a hub (a vault
-company) issues, alone only a promise (an IOU); Licash tokens come with your own
-vault ("Licash tokens come with your own vault"), which in Bitcoin is a
-contract ("In Bitcoin, that vault is a contract: real bitcoin locked for you
-alone. If the hub fails, it lets you take your balance back onchain."); and that contract protects her tokens ("Your contract
-protects your tokens"): she chooses how much, locks bitcoin in it, her
-hub can add its own, and her tokens are protected up to that amount (said
-as what it protects, so what is beyond it is plainly not, and never as
-insurance, which pays at an insurer's discretion, not for sure). The vault
-is only the tour's gold analogy: everywhere else it is a contract.
+Licash with gold: bitcoin is like gold, too slow, costly and public to pay
+a baker with, so people pay with digital cash a hub issues, alone only a
+promise (an IOU); Licash's is backed by a contract ("Real bitcoin is locked
+for you alone. If the hub fails, you take your balance back onchain."); and
+that contract protects her balance ("Your contract protects your balance"):
+she chooses how much, locks bitcoin in it, her hub can add its own, and her
+balance is protected up to that amount (said as what it protects, so what
+is beyond it is plainly not, and never as insurance, which pays at an
+insurer's discretion, not for sure). No page says token or vault. Skip
+goes to the last slide at the first run, and leaves the tour in Settings'
+replay.
 Its last slide creates or restores the wallet (and picks a test network,
 "Use mainnet" going back). It never shows for a wallet already there.
 Settings replays it as "How Licash works", ending on "Guide me to a contract"
@@ -36,8 +36,8 @@ screen (`ui/Setup.kt`), in Home's place:
    phone, and restoring takes it and the 24 words), over the recovery words
    and the automatic backup, which saves the balance (hubs hold it, so the
    words alone do not bring it back) encrypted with the words. The recovery
-   words' own sheet says the second fact again: "To restore you need this
-   folder and your 24 words." Its sheet
+   words' own sheet says the second fact again: "To restore you need the
+   backup and your 24 words." The automatic backup sheet says once what it does ("Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.") Its sheet
    here has no "Back up now": the first backup is written at once. "Later" puts it off; Home still suggests the words once
    the wallet holds something.
 2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
@@ -200,19 +200,19 @@ Protection is offered for a coin at a trusted hub that takes it whole in
 the smallest contract it fills, its fee and interest (not its reserve, which
 stays hers, in the balance) no more than half the coin: the largest contract first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
-balance and no protection is offered for it ("N sat ready to move", its card's
-button "Move it"), and why, as far as the wallet found: none of its hubs
+balance and no protection is offered for it ("N sat not in Licash yet", its card's
+button "Open a contract"), and why, as far as the wallet found: none of its hubs
 opens contracts, each has one of hers already (or one still closing), the
 coin is too little for the least contract, a contract would cost more than half
 of it, no contract takes it whole, or the best hub did not answer. Before the
 wallet has looked (after a start, until it has caught up with Bitcoin), it
 gives no reason. Bitcoin that
 the live contracts have room to cover whole (`liveRoom`) is never offered a
-contract: its card says to move it to Licash. It
+contract: its card says to open one with it. It
 opens the page for what is on Bitcoin: its amount, where it stands, and
 its coins. Each coin's row opens that coin's sheet, which acts on that
-coin only: "Send onchain" and "Move to Licash", with one line over them.
-"Move to Licash" opens one chooser: the hub (the first whose live contracts
+coin only: "Send onchain" and "Open a contract", with one line over them.
+"Open a contract" opens one chooser: the hub (the first whose live contracts
 have room for the coin, else the first, changeable among the hubs that
 open contracts), then "Add to balance" or "Open
 a contract", one recommended with a line why ("Your contract covers it" when
@@ -223,10 +223,10 @@ that coin, and once it is confirmed the hub's page shows (where Home's
 the move's page, which lists its steps (the coin sent, confirmed, added to the
 balance), as a cash-out's does. It warns first if the coin is held back for a
 forced close's fees. With no hub to move it to, the coin's sheet says so and
-"Move to Licash" is grayed. The card Home shows for bitcoin ready to move opens the same
+"Open a contract" is grayed. The card Home shows for bitcoin not in Licash yet opens the same
 chooser, and the card for a protection offered for bitcoin that arrived does the same:
 accepting it shows the hub's page. That
-page is always one tap from the balance: its row says "Move it to Licash"
+page is always one tap from the balance: its row says "Open a contract with it"
 while bitcoin is held and nothing is being added, and the Bitcoin address in
 Receive points there. Its rows explain its total, none shown at zero: in the
 wallet, of it going into your contract (the coin a contract being opened will
@@ -236,7 +236,7 @@ contracts, not protected) that holds nothing. A payment that finds too little to
 bitcoin is held or coming, says so in plain words and offers to fix it:
 "Add to balance, protected" opens a contract for it first, whenever a hub
 opening them takes a coin held (offered unasked, or asked there and then),
-and "Move to Licash", folded under More (or not, with no contract to open),
+and "Open a contract", when none is offered for it,
 opens the chooser for the coin she chooses, the largest at first; a coin still on its way gets no button, and with
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.

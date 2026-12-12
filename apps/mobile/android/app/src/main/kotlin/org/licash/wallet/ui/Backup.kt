@@ -83,7 +83,7 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
 /**
  * Automatic backups: a folder chosen, written to whenever the wallet changes.
  * `first`, from the page a new wallet is backed up on (which says what a
- * backup needs): no words of its own, and no Back up now.
+ * backup needs): no more words than what it saves, and no Back up now.
  */
 @Composable
 internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dismiss: () -> Unit) {
@@ -104,10 +104,8 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
     val backup = ui.backup
     Sheet("Automatic backup", dismiss, dismissable = !busy) {
         // First run: the page under says both facts; here, the only place.
-        if (!first) {
-            Say(BACKUP_SYNC)
-            Say(BACKUP_BOTH)
-        }
+        Say(BACKUP_SAVES)
+        if (!first) Say(BACKUP_SYNC)
         if (backup != null) {
             Line("Last backup", backup.at?.let { at(it / 1000) } ?: "None yet", tag = "backup-at")
             backup.problem?.let { Problem(it) }

@@ -280,7 +280,7 @@ private fun Summary(
 }
 
 /** How bitcoin comes to be held, said while none is. */
-internal const val NOTHING_ONCHAIN = "Receive at an onchain address, then add it here"
+internal const val NOTHING_ONCHAIN = "Receive at an onchain address, then open a contract with it"
 
 /** How faint the onchain color is drawn for what is on its way into a contract. */
 private const val OPENING_FAINT = 0.55f
@@ -289,7 +289,7 @@ private const val OPENING_FAINT = 0.55f
 internal const val OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting."
 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
-internal const val ADD_ONCHAIN = "Move it to Licash"
+internal const val ADD_ONCHAIN = "Open a contract with it"
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.size.toULong()
 
@@ -352,10 +352,9 @@ private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit, toHub: (
     openCoin?.let { CoinSheet(engine, ui, it, open, toHub) { openCoin = null } }
 }
 
-/** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
+/** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until a contract is opened with it. */
 internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe. Send it onchain one coin at a " +
-    "time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or " +
-    "without protection, on the hub's word."
+    "time, or open a contract with it to pay in Licash."
 
 /** A hub of the wallet's, by the name it announced when added, else by its address. */
 internal fun Engine.called(url: String): String = hubName(url) ?: name(url)

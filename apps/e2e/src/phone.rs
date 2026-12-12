@@ -713,7 +713,7 @@ impl Phone {
     /// a screen at a time: its backup, put off, then a hub asked for. The
     /// tour comes first: a page of it, then skipped.
     pub async fn onboard(&self) -> anyhow::Result<()> {
-        self.tagged("tour-title", "Bitcoin is gold in a vault", 60)
+        self.tagged("tour-title", "Bitcoin is like gold", 60)
             .await?;
         self.tap_id("tour-next").await?;
         self.tagged("tour-title", "A gold bar for a loaf of bread?", 30)

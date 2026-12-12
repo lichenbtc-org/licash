@@ -130,6 +130,15 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("words_due", false)
         set(due) = prefs.edit().putBoolean("words_due", due).apply()
 
+    /**
+     * Whether the reason for notifications was said before the system asked
+     * for them. Unset, as for a wallet of an earlier version, says it once
+     * more: harmless, and the system asks as before.
+     */
+    var notifyExplained: Boolean
+        get() = prefs.getBoolean("notify_explained", false)
+        set(said) = prefs.edit().putBoolean("notify_explained", said).apply()
+
     /** The coin on Bitcoin (`txid:vout`) whose offer of protection was last declined, if any. */
     var offerDeclined: String?
         get() = prefs.getString("offer_declined", null)

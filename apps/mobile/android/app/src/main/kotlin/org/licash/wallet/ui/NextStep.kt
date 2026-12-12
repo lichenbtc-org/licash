@@ -128,7 +128,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
     Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review")
-    is Next.OnBitcoin -> StepWords("${sat(next.coin)} ready to move", if (next.roomy) ROOMY else notOffered(next.why), "Move it")
+    is Next.OnBitcoin -> StepWords("${sat(next.coin)} not in Licash yet", if (next.roomy) ROOMY else notOffered(next.why), "Open a contract")
     Next.Backup -> StepWords(
         "Back up your wallet",
         "Save your 24 recovery words. Without them, a lost phone is lost money.",
@@ -147,7 +147,7 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
 }
 
 /** What is said of bitcoin onchain that the live contracts have room to cover. */
-internal const val ROOMY = "Move it to Licash: your contract covers it there."
+internal const val ROOMY = "Open a contract with it to use it in Licash."
 
 /**
  * What is said of bitcoin onchain that no vault is offered for: why, as far
@@ -155,18 +155,18 @@ internal const val ROOMY = "Move it to Licash: your contract covers it there."
  * a reason it did not find.
  */
 internal fun notOffered(why: NoOffer?): String = when (why) {
-    null, NoOffer.NoCoin -> "Not in Licash yet. Open a contract with it, or move it to Licash to use it there."
-    NoOffer.NoHub -> "None of your hubs opens contracts. Move it to Licash to use it there."
+    null, NoOffer.NoCoin -> "Open a contract with it to use it in Licash."
+    NoOffer.NoHub -> "None of your hubs opens contracts. Try another hub."
     is NoOffer.Busy -> if (why.closing) {
-        "Your contract at ${name(why.hub)} is still closing. Move it to Licash, or protect it once that is over."
+        "Your contract at ${name(why.hub)} is still closing. Open a new one once that is over."
     } else {
-        "You have a contract at ${name(why.hub)} already. Move it to Licash to use it there."
+        "You have a contract at ${name(why.hub)} already. Try another hub."
     }
-    NoOffer.TooLittle -> "Too little for a contract. Move it to Licash to use it there."
-    NoOffer.Costly -> "A contract would cost more than half of it. Move it to Licash to use it there."
+    NoOffer.TooLittle -> "Too little for a contract."
+    NoOffer.Costly -> "A contract would cost more than half of it."
     NoOffer.NoFit -> "No contract takes this coin whole. See what each hub offers."
-    is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or move it to Licash."
-    NoOffer.TooShort -> "No hub offers a contract long enough to be of use. Move it to Licash to use it there."
+    is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later."
+    NoOffer.TooShort -> "No hub offers a contract long enough to be of use."
 }
 
 /**

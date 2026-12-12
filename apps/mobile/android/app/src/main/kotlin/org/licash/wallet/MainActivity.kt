@@ -64,6 +64,7 @@ import org.licash.wallet.ui.ON_BITCOIN
 import org.licash.wallet.ui.LocalBlockSeconds
 import org.licash.wallet.ui.LicashTheme
 import org.licash.wallet.ui.Money
+import org.licash.wallet.ui.NotifyWhy
 import org.licash.wallet.ui.Onboarding
 import org.licash.wallet.ui.Receive
 import org.licash.wallet.ui.ReceivedBanner
@@ -318,11 +319,29 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
         AppLog.info(if (granted) "notifications allowed" else "notifications not allowed")
     }
     val watching = ui.watch != Watch.NONE
-    LaunchedEffect(ui.wallet, watching) {
+    var explaining by remember { mutableStateOf(false) }
+    // Not over the first run's pages: once set up, or once something is watched, and said why before the system asks.
+    val settled = ui.wallet && !setupDue(ui)
+    LaunchedEffect(settled, watching) {
         val missing = Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        if ((ui.wallet || watching) && missing) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if ((settled || watching) && missing) {
+            if (engine.prefs.notifyExplained) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else explaining = true
+        }
+    }
+    if (explaining) {
+        NotifyWhy(
+            allow = {
+                engine.prefs.notifyExplained = true
+                explaining = false
+                ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            },
+            later = {
+                engine.prefs.notifyExplained = true
+                explaining = false
+            },
+        )
     }
     LaunchedEffect(ui.wallet) {
         if (!ui.wallet) {

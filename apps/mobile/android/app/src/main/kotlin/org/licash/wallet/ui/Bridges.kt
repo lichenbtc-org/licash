@@ -49,8 +49,7 @@ import org.licash.wallet.msatDigits
 import org.licash.wallet.msatOf
 
 internal const val BRIDGES_MEANS =
-    "A bridge keeps an account apps pay and are paid through over Nostr Wallet Connect, " +
-        "topped up out of your notes. What it holds rests on its operator's word: keep little there."
+    "Use Licash in other apps. A bridge holds the money they use, and rests on its operator's word: keep little there."
 
 internal const val BRIDGE_CHOSEN =
     "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. " +
@@ -159,7 +158,7 @@ internal fun BridgesPage(engine: Engine, open: Bridge?, opened: (Bridge?) -> Uni
     error?.let { Problem(it) }
     if (bridges?.isEmpty() == true) Group("Lightning account") { GetAccount(engine, opened) }
     Group("Use a specific bridge") { AddBridge(engine, opened) }
-    Group("Notes imported") { ImportedPage(engine) }
+    Group("Imported from a bridge") { ImportedPage(engine) }
 }
 
 /**
@@ -529,7 +528,7 @@ private fun ImportedPage(engine: Engine) {
         Entry(s.source.take(16) + "…", Modifier.testTag("imported"), sub = sub, onClick = { discarding = s })
         Divider()
     }
-    Field(typed, "Export from a bridge's operator", "import-text") { typed = it }
+    Field(typed, "Paste an export from a bridge", "import-text") { typed = it }
     FilledTonalButton(
         enabled = typed.isNotBlank(),
         onClick = {

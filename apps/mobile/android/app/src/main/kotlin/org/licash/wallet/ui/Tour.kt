@@ -37,41 +37,37 @@ import kotlinx.coroutines.launch
 internal data class Slide(val title: String, val line: String)
 
 /**
- * How Licash works, told with gold: Bitcoin is gold in a vault; paying
- * with it is slow, costly and public; so people pay with ecash tokens a hub
- * issues, like a vault company, only a promise (an IOU); Licash's come with the
- * payer's own vault, which in Bitcoin is a contract of real bitcoin locked
- * for her alone, redeemed for sure; and that contract protects her tokens,
- * as much as she chooses, the hub adding its own to it: said as what it
- * does, so that what is beyond it is plainly not, and never as insurance,
- * which pays out at an insurer's discretion, not for sure. No figures and
- * no dates: the pictures carry it.
+ * How Licash works, told with gold: Bitcoin is like gold, real and safe but
+ * heavy to move; paying with it is slow, costly and public; so people pay with
+ * digital cash a hub issues, only a promise (an IOU); Licash's is backed by a
+ * contract of real bitcoin locked for the payer alone, redeemed for sure; and
+ * that contract protects her balance, as much as she chooses, the hub adding
+ * its own to it: said as what it does, so that what is beyond it is plainly
+ * not, and never as insurance, which pays out at an insurer's discretion, not
+ * for sure. No figures and no dates: the pictures carry it.
  */
 internal val SLIDES = listOf(
-    Slide("Bitcoin is gold in a vault", "Real and safe, but heavy to move."),
+    Slide("Bitcoin is like gold", "Real and safe, but heavy to move."),
     Slide("A gold bar for a loaf of bread?", "Paying onchain is slow, costs a fee, and is public."),
+    Slide("So people pay with digital cash", "Instant and private. But it is only a promise (an IOU) from the hub that issues it."),
     Slide(
-        "So people pay with ecash tokens",
-        "Instant and private. A hub, like a vault company, issues them. Alone, a token is only a promise (an IOU).",
+        "Yours is backed by a contract",
+        "Real bitcoin is locked for you alone. If the hub fails, you take your balance back onchain.",
     ),
     Slide(
-        "Licash tokens come with your own vault",
-        "In Bitcoin, that vault is a contract: real bitcoin locked for you alone. " +
-            "If the hub fails, it lets you take your balance back onchain.",
-    ),
-    Slide(
-        "Your contract protects your tokens",
-        "You choose how much it protects. You lock bitcoin in it, and your hub can add its own. " +
-            "Your tokens are protected up to that amount.",
+        "Your contract protects your balance",
+        "You choose how much. You lock bitcoin in it, and your hub can add its own. " +
+            "Your balance is protected up to that amount.",
     ),
 )
 
 /**
- * The tour: a page at a time, swiped or with Next, Skip to its last. Its
- * last page ends with `last`, what to do next: make a wallet, or go back.
+ * The tour: a page at a time, swiped or with Next, Skip to its last, or out
+ * of it through `leave` where there is nothing after it to make. Its last
+ * page ends with `last`, what to do next: make a wallet, or go back.
  */
 @Composable
-internal fun Tour(modifier: Modifier = Modifier, last: @Composable ColumnScope.() -> Unit) {
+internal fun Tour(modifier: Modifier = Modifier, leave: (() -> Unit)? = null, last: @Composable ColumnScope.() -> Unit) {
     val pager = rememberPagerState { SLIDES.size }
     val scope = rememberCoroutineScope()
     val end = pager.currentPage == SLIDES.lastIndex
@@ -80,7 +76,7 @@ internal fun Tour(modifier: Modifier = Modifier, last: @Composable ColumnScope.(
             Wordmark(Modifier.align(Alignment.CenterStart))
             if (!end) {
                 TextButton(
-                    onClick = { scope.launch { pager.animateScrollToPage(SLIDES.lastIndex) } },
+                    onClick = { leave?.invoke() ?: scope.launch { pager.animateScrollToPage(SLIDES.lastIndex) } },
                     modifier = Modifier.align(Alignment.CenterEnd).testTag("tour-skip"),
                 ) { Text("Skip") }
             }

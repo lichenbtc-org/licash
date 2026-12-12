@@ -761,15 +761,13 @@ fun Send(
                                     }
                                     val add = @Composable {
                                         BigButton(
-                                            "Move to Licash",
+                                            "Open a contract",
                                             Modifier.fillMaxWidth().testTag("add-to-balance"),
                                             enabled = heldCoins.isNotEmpty(),
-                                            quiet = protectable,
                                         ) { movingCoin = true }
                                         Spacer(Modifier.height(12.dp))
                                     }
-                                    // A vault first: adding without one is there, folded.
-                                    if (s.addable && protectable) More(modifier = Modifier.testTag("add-more")) { add() }
+                                    // The contract offered is the way in; with none offered, the coin sheet says what can be done.
                                     if (s.addable && !protectable) add()
                                     // An address being paid: a coin held onchain can go there whole, with no hub.
                                     if (s.coins) {
@@ -825,9 +823,9 @@ internal fun notEnough(notes: ULong): String = if (notes > 0uL) "Not enough in y
  */
 internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
     !addable -> "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived."
-    offered -> "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your " +
-        "balance covered by a contract at your hub, for a fee. Moving a coin without protection is under More."
-    else -> "You pay from your balance. Move a coin to Licash now, held at your hub without protection."
+    offered -> "You pay from your balance. Open a contract with your bitcoin: it joins your balance, covered by a " +
+        "contract at your hub, for a fee."
+    else -> "You pay from your balance. Open a contract with a coin of yours to use it here."
 }
 
 /** A coin being added to the balance, before it can be paid with. */

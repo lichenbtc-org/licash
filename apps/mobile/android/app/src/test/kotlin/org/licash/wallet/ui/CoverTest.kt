@@ -177,7 +177,7 @@ class CoverTest {
         assertEquals("Closing with the hub", closing.stands)
         assertFalse(closing.revocable || closing.failed)
         // Its reserve comes back with it only if it holds one of hers: none says her coins carry it on, not known says as with one.
-        val withReserve = "Waiting for the hub's transaction: your notes and reserve come back onchain together"
+        val withReserve = "Waiting for the hub. Back onchain once it confirms"
         assertEquals(withReserve, closing.says)
         assertEquals(withReserve, forcing(recovery(RecoveryStage.FOLDING, irrevocable = true).copy(reserve = 25_000uL), 1_000).says)
         val none = forcing(recovery(RecoveryStage.FOLDING, irrevocable = true).copy(reserve = 0uL), 1_000).says!!
