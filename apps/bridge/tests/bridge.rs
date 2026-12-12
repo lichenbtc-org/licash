@@ -3212,3 +3212,164 @@ async fn an_account_request_of_an_unknown_key_makes_none() {
     assert_eq!(problem.code, licash_api::Code::Declined);
     assert_eq!(net.bridge.status().unwrap().accounts, 0);
 }
+
+/// Pays `amount` of `owner`'s account out to a wallet's code, once.
+async fn pay_out(net: &Net, owner: &[u8; 32], to: &Wallet<Both>, id: u8, amount: Msat) {
+    let reached = to.hub_urls(HUB).unwrap();
+    let code = to.payment_code(&reached[..1]).unwrap().licash.unwrap();
+    let payout = bridge::Payout {
+        id: hex::encode([id; 32]),
+        amount,
+        code: code.to_string(),
+    };
+    let paid = net.bridge.payout(owner, &payout).await.unwrap();
+    assert_eq!(paid.state, State::Settled, "{paid:?}");
+}
+
+fn donation(id: u8, msat: u64) -> bridge::DustDonation {
+    bridge::DustDonation {
+        id: hex::encode([id; 32]),
+        amount: Msat::from_msat(msat),
+    }
+}
+
+/// What the account says it may withdraw is paid out exactly: nothing is
+/// left, and no dust is offered for what a payout can pay.
+#[tokio::test]
+async fn an_account_withdraws_all_it_holds_by_the_amount_it_says() {
+    let net = Net::new(false).await;
+    let owner = net.owner(20_000).await;
+    let to = net.user(11, 0).await;
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!(account.balance, 19_000);
+    // The hub takes 1 sat on a payment in notes.
+    assert_eq!((account.withdrawable, account.dust), (Some(18_000), None));
+    pay_out(&net, &owner, &to, 1, Msat::from_msat(18_000)).await;
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!(
+        (account.balance, account.withdrawable, account.dust),
+        (0, None, None)
+    );
+}
+
+/// A balance below what a payout costs is offered to donate to the
+/// operator: given once whole, at once and with no fee, and listed in its
+/// activity.
+#[tokio::test]
+async fn a_dust_balance_is_donated_whole_once_with_no_fee() {
+    let net = Net::new(false).await;
+    let owner = net.owner(20_000).await;
+    let to = net.user(11, 0).await;
+    pay_out(&net, &owner, &to, 1, Msat::from_msat(17_500)).await;
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!(account.balance, 500);
+    assert_eq!((account.withdrawable, account.dust), (None, Some(500)));
+
+    // Not what it holds now: refused, nothing taken.
+    for stale in [400, 1_000] {
+        let refused = net.bridge.donate_dust(&owner, &donation(5, stale));
+        assert!(matches!(&refused, Err(Error::Invalid(_))), "{refused:?}");
+    }
+    assert_eq!(balance(&net, &owner), 500);
+
+    let before = net.bridge.status().unwrap();
+    let donated = net.bridge.donate_dust(&owner, &donation(5, 500)).unwrap();
+    assert_eq!(donated.amount, Msat::from_msat(500));
+    assert_eq!(donated.id, hex::encode([5; 32]));
+    let after = net.bridge.status().unwrap();
+    assert_eq!((after.held, after.owed), (before.held, before.owed - 500));
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!(
+        (account.balance, account.withdrawable, account.dust),
+        (0, None, None)
+    );
+    let line = account.activity.iter().find(|a| a.dust_donation).unwrap();
+    assert!(line.dust_donation, "{line:?}");
+    assert_eq!(
+        (line.direction, line.state, line.amount, line.fee),
+        (bridge::Direction::Outgoing, State::Settled, 500, 0)
+    );
+    assert_eq!(line.hash, donated.id);
+    assert_eq!(line.created_at, donated.created_at);
+
+    // Asked again under its id: the same donation, nothing debited twice.
+    let same = net.bridge.donate_dust(&owner, &donation(5, 500)).unwrap();
+    assert_eq!(same, donated);
+    let other = net.bridge.donate_dust(&owner, &donation(5, 400));
+    assert!(matches!(&other, Err(Error::Invalid(_))), "{other:?}");
+    let empty = net.bridge.donate_dust(&owner, &donation(6, 500));
+    assert!(matches!(&empty, Err(Error::Invalid(_))), "{empty:?}");
+    assert_eq!(
+        net.bridge
+            .account(&owner)
+            .unwrap()
+            .activity
+            .iter()
+            .filter(|a| a.dust_donation)
+            .count(),
+        1
+    );
+}
+
+/// What a payout's fee leaves: a balance up to the fee is dust, and one
+/// msat more is not.
+#[tokio::test]
+async fn a_balance_up_to_the_least_fee_is_dust_and_one_msat_more_is_not() {
+    for (paid, left, withdrawable, dust) in [
+        (17_000, 1_000, None, Some(1_000)),
+        (16_999, 1_001, Some(1), None),
+    ] {
+        let net = Net::new(false).await;
+        let owner = net.owner(20_000).await;
+        let to = net.user(11, 0).await;
+        pay_out(&net, &owner, &to, 1, Msat::from_msat(paid)).await;
+        let account = net.bridge.account(&owner).unwrap();
+        assert_eq!(
+            (account.balance, account.withdrawable, account.dust),
+            (left, withdrawable, dust)
+        );
+        let donated = net.bridge.donate_dust(&owner, &donation(5, left));
+        assert_eq!(donated.is_ok(), dust.is_some(), "{donated:?}");
+    }
+}
+
+/// A balance that a payout can pay, or more than the most offered as
+/// dust, is not donated.
+#[tokio::test]
+async fn a_balance_a_payout_can_pay_or_above_the_dust_cap_is_not_donated() {
+    let net = Net::new(false).await;
+    let owner = net.owner(6_000).await;
+    // 5 sat: 4 pay out with the hub's 1 on top.
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!(
+        (account.balance, account.withdrawable, account.dust),
+        (5_000, Some(4_000), None)
+    );
+    let refused = net.bridge.donate_dust(&owner, &donation(5, 5_000));
+    assert!(matches!(&refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(balance(&net, &owner), 5_000);
+
+    let top = net.bridge.top_up(&owner, 20_000).await.unwrap();
+    net.pay_in(&top.hash).await;
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!((account.balance, account.dust), (24_000, None));
+    let refused = net.bridge.donate_dust(&owner, &donation(6, 24_000));
+    assert!(matches!(&refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(balance(&net, &owner), 24_000);
+}
+
+/// A frozen bridge offers and takes no donation.
+#[tokio::test]
+async fn a_frozen_bridge_takes_no_dust_donation() {
+    let net = Net::new(false).await;
+    let owner = net.owner(20_000).await;
+    let to = net.user(11, 0).await;
+    pay_out(&net, &owner, &to, 1, Msat::from_msat(17_500)).await;
+    assert_eq!(net.bridge.account(&owner).unwrap().dust, Some(500));
+    net.bridge.export(&owner).await.unwrap();
+    let account = net.bridge.account(&owner).unwrap();
+    assert_eq!((account.withdrawable, account.dust), (None, None));
+    let refused = net.bridge.donate_dust(&owner, &donation(5, 500));
+    assert!(matches!(&refused, Err(Error::Frozen)), "{refused:?}");
+    assert_eq!(balance(&net, &owner), 500);
+}

@@ -18,6 +18,7 @@
 //! may register one, within [`Config::max_balance`].
 
 mod api;
+mod dust;
 pub mod lnurl;
 mod notes;
 pub mod nwc;
@@ -770,7 +771,7 @@ impl<T: Transport> Bridge<T> {
     pub fn account(&self, key: &[u8; 32]) -> Result<bridge::Account, Error> {
         let id = self.account_id(key)?;
         let at = now();
-        self.store.read(|c| {
+        let mut shown = self.store.read(|c| {
             let account = store::account(c, id)?;
             let connections = store::links_of(c, id)?
                 .iter()
@@ -787,8 +788,15 @@ impl<T: Transport> Bridge<T> {
                     _ => None,
                 },
                 zap_key: account.zap_key.map(hex::encode),
+                withdrawable: None,
+                dust: None,
             })
-        })
+        })?;
+        if self.not_frozen().is_ok() {
+            shown.withdrawable = self.withdrawable(shown.balance);
+            shown.dust = self.dust(shown.balance, shown.reserved);
+        }
+        Ok(shown)
     }
 
     /// A new NWC connection for `key`'s account, of a fresh key whose
@@ -968,6 +976,7 @@ fn activity(c: &rusqlite::Connection, id: i64, limit: u32) -> Result<Vec<Activit
         .map(outgoing)
         .chain(store::receipts_of(c, id, limit)?.iter().map(incoming))
         .chain(notes::activity(c, id, limit)?)
+        .chain(dust::activity(c, id, limit)?)
         .collect();
     activity.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     activity.truncate(limit as usize);
@@ -991,6 +1000,7 @@ fn outgoing(p: &Payment) -> Activity {
         failure: p.failure.clone(),
         created_at: p.created_at,
         settled_at: p.settled_at.filter(|_| p.state == State::Settled),
+        dust_donation: false,
     }
 }
 
@@ -1008,6 +1018,7 @@ fn incoming(r: &Receipt) -> Activity {
         failure: None,
         created_at: r.created_at,
         settled_at: r.settled_at.filter(|_| r.state == State::Settled),
+        dust_donation: false,
     }
 }
 

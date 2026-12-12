@@ -222,6 +222,7 @@ pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
         .route(bridge::TOP_UP, post(top_up::<T>))
         .route(bridge::WITHDRAW, post(withdraw::<T>))
         .route(bridge::PAYOUT, post(payout::<T>))
+        .route(bridge::DUST_DONATION, post(dust_donation::<T>))
         .route(bridge::USERNAME, post(username::<T>))
         .route(bridge::ZAP_KEY, post(zap_key::<T>))
         .route(bridge::EXPORT, post(export::<T>))
@@ -354,6 +355,15 @@ async fn payout<T: Transport>(
     let (admitted, payout): (_, bridge::Payout) = s.open(bridge::PAYOUT, body)?;
     let key = admitted.key;
     json(s.bridge.payout(&key, &payout).await)
+}
+
+async fn dust_donation<T: Transport>(
+    State(s): State<Arc<Shared<T>>>,
+    body: Result<Json<Signed>, JsonRejection>,
+) -> Answer<bridge::DustDonated> {
+    let (admitted, donation): (_, bridge::DustDonation) = s.open(bridge::DUST_DONATION, body)?;
+    let key = admitted.key;
+    json(s.bridge.donate_dust(&key, &donation))
 }
 
 async fn username<T: Transport>(

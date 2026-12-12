@@ -94,6 +94,8 @@ fn account() -> Account {
         activity: Vec::new(),
         lightning_address: None,
         zap_key: None,
+        withdrawable: None,
+        dust: None,
     }
 }
 

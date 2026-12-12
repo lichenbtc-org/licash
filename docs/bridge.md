@@ -213,6 +213,17 @@ invoice of the bridge from any of its hubs, by hand or by rules (below a
 balance, up to another, at most so much a day), and withdraws by having
 the bridge pay an invoice of its own.
 
+The account answer says the most a payout in notes pays now, its fee on
+top (`withdrawable`, in msat), so that an account can be withdrawn whole
+exactly. When the balance is no more than the least fee a payout costs at
+the bridge's hub, so that none can pay any of it, and at most 10 sat, the
+answer also offers it (`dust`) to donate to the bridge's operator: one
+request (`/v1/bridge/dust-donation`) gives the whole balance, once under
+an id the owner picks, and the account is debited at once with no fee, the
+donation listed in its activity (`dust_donation`). It is refused unless
+the amount is the `dust` the account shows, and while the bridge is
+frozen.
+
 Each app gets a connection: a `nostr+walletconnect://` URI shown once, with
 its own key, the methods it may use (paying, receiving, or both), the most
 one payment may be and a budget per day, week, month, year or in all. A

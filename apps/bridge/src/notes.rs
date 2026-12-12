@@ -158,6 +158,7 @@ pub(crate) fn activity(c: &Connection, id: i64, limit: u32) -> Result<Vec<Activi
             failure: p.failure.clone(),
             created_at: p.created_at,
             settled_at: p.settled_at.filter(|_| p.state == State::Settled),
+            dust_donation: false,
         });
     }
     let mut stmt = c.prepare(
@@ -182,6 +183,7 @@ pub(crate) fn activity(c: &Connection, id: i64, limit: u32) -> Result<Vec<Activi
             failure: None,
             created_at,
             settled_at: Some(created_at),
+            dust_donation: false,
         });
     }
     Ok(activity)
@@ -201,8 +203,73 @@ fn msat(amount: Msat) -> Result<u64, Error> {
         .ok_or_else(|| Error::Invalid("an amount of more than 0 msat".into()))
 }
 
+const FIT_ROUNDS: usize = 8;
+
+/// What the wallet says of paying an amount.
+enum Quote {
+    /// Its fee, in msat.
+    Fee(u64),
+    /// Its notes fall short, by so many msat.
+    Short(u64),
+    Unknown,
+}
+
+/// The most, up to `cap`, that a payout pays with its fee within `held`,
+/// all in msat: from `held`, then each time shortened by what the fee
+/// went over or the wallet lacked, or lengthened by what the fee left, as
+/// the fee is not exactly a function of the amount (it counts the notes
+/// made). The best that fitted; None if none did, or `quote` knew none.
+fn fit(held: u64, cap: u64, mut quote: impl FnMut(u64) -> Quote) -> Option<u64> {
+    let mut amount = held.min(cap);
+    let mut best: Option<u64> = None;
+    for _ in 0..FIT_ROUNDS {
+        if amount == 0 {
+            break;
+        }
+        let over = match quote(amount) {
+            Quote::Fee(fee) if amount.saturating_add(fee) <= held => {
+                best = best.max(Some(amount));
+                let room = held - amount - fee;
+                if room == 0 || amount >= cap {
+                    break;
+                }
+                let next = amount.saturating_add(room).min(cap);
+                if best.is_some_and(|b| b >= next) {
+                    break;
+                }
+                amount = next;
+                continue;
+            }
+            Quote::Fee(fee) => amount.saturating_add(fee) - held,
+            Quote::Short(short) => short.max(1),
+            Quote::Unknown => break,
+        };
+        let next = amount.saturating_sub(over);
+        if next == amount || best.is_some_and(|b| b >= next) {
+            break;
+        }
+        amount = next;
+    }
+    best
+}
+
 /// Paying into and out of accounts in notes.
 impl<T: Transport> Bridge<T> {
+    /// The most a payout pays out of `balance` msat now, its fee on top
+    /// within it: None if none can be paid, or the wallet cannot say.
+    pub(crate) fn withdrawable(&self, balance: u64) -> Option<u64> {
+        let cap = self.config.max_payment.unwrap_or(u64::MAX);
+        fit(balance, cap, |amount| {
+            match (self.wallet).send_fee(&self.config.hub, Msat::from_msat(amount)) {
+                Ok(fee) => Quote::Fee(fee.msat()),
+                Err(licash_wallet::Error::Insufficient { needed, available }) => {
+                    Quote::Short(needed.saturating_sub(available).msat())
+                }
+                Err(_) => Quote::Unknown,
+            }
+        })
+    }
+
     /// A deposit into `key`'s account ([`Deposit`]): where to pay it, or
     /// what its payment credited.
     pub async fn deposit(&self, key: &[u8; 32], deposit: &Deposit) -> Result<Deposited, Error> {
@@ -469,5 +536,65 @@ impl<T: Transport> Bridge<T> {
             payment,
             failure: p.failure,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fee(msat: u64) -> impl FnMut(u64) -> Quote {
+        move |_| Quote::Fee(msat)
+    }
+
+    /// A fee of `low` up to `edge` msat paid, `high` above it.
+    fn stepped(low: u64, edge: u64, high: u64) -> impl FnMut(u64) -> Quote {
+        move |amount| Quote::Fee(if amount <= edge { low } else { high })
+    }
+
+    #[test]
+    fn what_a_fee_leaves_is_all_paid_and_none_if_it_takes_all() {
+        assert_eq!(fit(19_000, u64::MAX, fee(1_000)), Some(18_000));
+        assert_eq!(fit(1_000, u64::MAX, fee(1_000)), None);
+        assert_eq!(fit(1_500, u64::MAX, fee(2_000)), None);
+        assert_eq!(fit(1_500, u64::MAX, fee(0)), Some(1_500));
+        assert_eq!(fit(0, u64::MAX, fee(0)), None);
+    }
+
+    #[test]
+    fn a_fee_that_grows_with_the_amount_shortens_it_to_fit() {
+        let paid = fit(19_000, u64::MAX, stepped(1_000, 10_000, 2_000));
+        assert_eq!(paid, Some(17_000));
+        let paid = fit(11_500, u64::MAX, stepped(1_000, 10_000, 2_000)).unwrap();
+        assert!(paid + 1_000 <= 11_500 && paid >= 9_500, "{paid}");
+    }
+
+    #[test]
+    fn notes_that_fall_short_shorten_it_by_what_they_lack() {
+        let paid = fit(19_000, u64::MAX, |amount| match amount {
+            19_000.. => Quote::Short(1_000),
+            _ => Quote::Fee(1_000),
+        });
+        assert_eq!(paid, Some(18_000));
+    }
+
+    #[test]
+    fn the_most_one_payment_may_be_caps_it() {
+        assert_eq!(fit(19_000, 5_000, fee(1_000)), Some(5_000));
+        assert_eq!(fit(19_000, 0, fee(1_000)), None);
+    }
+
+    #[test]
+    fn a_fee_the_wallet_cannot_quote_means_none() {
+        assert_eq!(fit(19_000, u64::MAX, |_| Quote::Unknown), None);
+        let mut asked = 0;
+        let paid = fit(19_000, u64::MAX, |_| {
+            asked += 1;
+            match asked {
+                1 => Quote::Fee(3_000),
+                _ => Quote::Unknown,
+            }
+        });
+        assert_eq!(paid, None);
     }
 }

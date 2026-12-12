@@ -33,6 +33,9 @@ pub const DEPOSIT: &str = "/v1/bridge/deposit";
 /// [`Payout`]: notes paid out of the account to a Licash code,
 /// [`PaidOut`].
 pub const PAYOUT: &str = "/v1/bridge/payout";
+/// [`DustDonation`]: a balance too small to pay out, given to the
+/// bridge's operator, [`DustDonated`].
+pub const DUST_DONATION: &str = "/v1/bridge/dust-donation";
 /// [`Username`]: the account named, [`Account`].
 pub const USERNAME: &str = "/v1/bridge/username";
 /// [`ZapKey`]: the account's zap key set or cleared, [`Account`].
@@ -313,6 +316,18 @@ pub struct Account {
     /// the owner set one: without, it takes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zap_key: Option<String>,
+    /// The most, in msat, that a notes [`PAYOUT`] of this account pays
+    /// now, its fee on top within the balance: what withdraws it all but
+    /// for what no whole payout holds. None if none can be paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawable: Option<u64>,
+    /// The whole balance, in msat, offered to donate to the bridge's
+    /// operator ([`DUST_DONATION`]): only when it is no more than the
+    /// least fee a payout costs at the bridge's hub, so that none can pay
+    /// any of it, and no more than [`crate::DUST_DONATION_MOST`]; none is
+    /// under way, and the bridge is not frozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dust: Option<u64>,
 }
 
 /// Where a payment or an invoice stands.
@@ -357,6 +372,10 @@ pub struct Activity {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_at: Option<i64>,
+    /// An outgoing line that is a [`DustDonation`]: no payment was made,
+    /// and no fee.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dust_donation: bool,
 }
 
 /// Notes paid into the signing key's account at the bridge's hub, of
@@ -422,6 +441,27 @@ pub struct PaidOut {
     pub payment: Option<crate::Payment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+}
+
+/// Give the whole balance of the signing key's account to the bridge's
+/// operator: no fee, once, under `id`, 32 bytes in hex that the owner
+/// picks, the same again answering the same donation. Refused unless
+/// `amount` is the account's [`Account::dust`] now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DustDonation {
+    pub id: String,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
+}
+
+/// A [`DustDonation`] made: debited from the account at once, and listed
+/// in its activity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DustDonated {
+    pub id: String,
+    pub amount: Msat,
+    /// Unix seconds.
+    pub created_at: i64,
 }
 
 /// An invoice paying `amount` into the signing key's account, less its

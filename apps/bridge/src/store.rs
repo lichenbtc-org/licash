@@ -165,6 +165,7 @@ impl Store {
             }
             licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA).map_err(setup)?;
             crate::notes::tables(tx)?;
+            crate::dust::tables(tx)?;
             tx.execute(
                 "INSERT INTO bridge_meta (id, nostr, pairing, created_at) VALUES (1, ?1, ?2, ?3)",
                 params![nostr, pairing, licash_store::now()],
@@ -186,6 +187,7 @@ impl Store {
                 // gain their tables.
                 licash_store::write(&mut conn, |tx| {
                     crate::notes::tables(tx)?;
+                    crate::dust::tables(tx)?;
                     zap_ids(tx)
                 })?;
                 Ok(Self {
