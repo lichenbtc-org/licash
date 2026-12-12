@@ -83,6 +83,8 @@ class WordsTest {
         assertNull(waiting(balance(onchain = 10_000uL).copy(kept = 0uL), offered = false, opening = true))
         assertNull(waiting(balance(onchain = 10_000uL).copy(kept = 0uL, moving = 5_000uL), offered = false, opening = false))
         assertNull(waiting(balance(), offered = false, opening = false))
+        // Until the wallet looked for an offer for the coin, no card says none is offered.
+        assertNull(waiting(balance(onchain = 10_000uL).copy(kept = 0uL), offered = false, opening = false, looked = false))
     }
 
     @Test

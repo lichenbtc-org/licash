@@ -131,6 +131,12 @@ export function useVaultStep(): Next | null {
   const holdings = useAnswer<Holding[]>("holdings");
   const notes = useAnswer<Notes[]>("notes");
   const offer = useAnswer<ContractOffer | null>("contract_offer");
+  // The coin the offer last answered for: until it is the balance's, the offer is of another coin (Engine.kt `offerLooked`).
+  const [offerLooked, setOfferLooked] = useState<number | null>(null);
+  const onchainNow = balance?.onchain ?? null;
+  useEffect(() => {
+    if (offer) setOfferLooked(onchainNow);
+  }, [offer]);
   const [declined] = useDeclined();
   // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
   const wordsDue = useAnswer<boolean>("words_due");
@@ -155,7 +161,7 @@ export function useVaultStep(): Next | null {
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
   // What the live contracts have room for is moved to Licash, not given a contract (NextStep.kt `roomFor`).
   const room = liveRoom(contracts, holdings ?? []);
-  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null, room });
+  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null, room, looking: offerLooked !== balance.onchain });
   if (step) return step;
   // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
   const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;

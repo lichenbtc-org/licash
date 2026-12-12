@@ -767,10 +767,12 @@ fun addable(balance: Balance, opening: Boolean): Boolean =
  * not in the balance and that nothing is being done about: none offered
  * to protect it, no protection being set up, none of it being added. The
  * wallet's own change and payouts (`kept`) wait on purpose and are not
- * counted. Null if there is none.
+ * counted. Null if there is none, and while the wallet has not yet looked
+ * for an offer for this coin (`looked`): a card saying none is offered would
+ * be taken back as the offer arrives.
  */
-fun waiting(balance: Balance, offered: Boolean, opening: Boolean): ULong? {
-    if (offered || opening || balance.moving > 0uL) return null
+fun waiting(balance: Balance, offered: Boolean, opening: Boolean, looked: Boolean = true): ULong? {
+    if (offered || opening || !looked || balance.moving > 0uL) return null
     return coinWaiting(balance)
 }
 

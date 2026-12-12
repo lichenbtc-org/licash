@@ -188,6 +188,12 @@ data class Ui(
      * before it looked, while it does, or with one offered.
      */
     val noOffer: NoOffer? = null,
+    /**
+     * The coin on Bitcoin, in sat, the last look for an offer ended for, with
+     * one or none: `offer` and `noOffer` are of a coin of another size until
+     * it is the balance's.
+     */
+    val offerLooked: ULong? = null,
     /** Where each line of the history under way stands, by [key]. */
     val under: Map<String, Details> = emptyMap(),
     /** The contact each line of the history was paid to or by, by [key]. */
@@ -1173,6 +1179,7 @@ class Engine(context: Context) {
             local { it.contractOffer() }
         } catch (e: LicashException) {
             AppLog.info("no contract to offer now: ${explain(e)}")
+            state.update { it.copy(offerLooked = balance.onchain) }
             return
         }
         offeredFor = balance.onchain
@@ -1180,7 +1187,9 @@ class Engine(context: Context) {
         val offer = (found as? ContractOffer.Quoted)?.quote
         val noOffer = (found as? ContractOffer.NotOffered)?.why
         AppLog.info(offer?.let { "offering a contract at ${it.hub} of ${it.suggestedCap} sat" } ?: "no contract to offer: $noOffer")
-        state.update { it.copy(offer = offer, noOffer = noOffer, offerDeclined = offerDeclined(offer, prefs.offerDeclined)) }
+        state.update {
+            it.copy(offer = offer, noOffer = noOffer, offerDeclined = offerDeclined(offer, prefs.offerDeclined), offerLooked = balance.onchain)
+        }
     }
 
     /** Set the wallet up step by step from `since` on ([Ui.guideSince]), or no longer: kept. */

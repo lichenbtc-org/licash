@@ -698,13 +698,14 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
  * renew; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
  * says). The first funding is guided on the Vaults page, not a step here.
  */
-export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean; room?: number }): Next | null {
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean; room?: number; looking?: boolean }): Next | null {
   const { balance } = input;
   if (!balance) return null;
   const coin = coinWaiting(balance);
   const roomy = roomFor(balance, input.room ?? 0);
   // While a contract opens, the coin paying for it is still onchain, though no contract is offered for it (the opening holds it): Home's "Opening a contract" says it, not a card about it too (Words.kt `waiting`).
-  if (coin > 0 && !input.opening) return input.offered && !roomy ? { type: "confirm" } : { type: "onchain", coin, why: input.why, roomy: roomy || undefined };
+  // Nor before the wallet looked for an offer for this coin: a card saying none is offered would be taken back as it arrives (Words.kt `waiting`).
+  if (coin > 0 && !input.opening && !input.looking) return input.offered && !roomy ? { type: "confirm" } : { type: "onchain", coin, why: input.why, roomy: roomy || undefined };
   // Back up a wallet made here that holds something, before a vault is renewed or what a hub holds is protected.
   if (input.backup) return { type: "backup" };
   return renewing(input.contracts, input.height) ?? input.protect;

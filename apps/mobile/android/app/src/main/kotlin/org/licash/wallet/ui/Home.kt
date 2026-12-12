@@ -279,7 +279,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     val next = nextStep(
         ui,
         guided = due,
-        onBitcoin = waiting(ui.balance, offered = offered, opening = ui.opening != null),
+        onBitcoin = waiting(ui.balance, offered = offered, opening = ui.opening != null, looked = ui.offerLooked == ui.balance.onchain),
         backupDue = engine.prefs.wordsDue,
         unprotected = unprotected,
         room = room,

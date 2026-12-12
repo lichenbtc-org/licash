@@ -105,6 +105,12 @@ describe("the backup step (NextStep.kt)", () => {
     expect(vaultStep({ ...base, balance: bal({ onchain: 5_000 }), backup: true })).toMatchObject({ type: "onchain" });
     expect(vaultStep({ ...base, balance: bal({ onchain: 5_000 }), offered: true, backup: true })).toEqual({ type: "confirm" });
   });
+  test("no card says a coin is not offered a contract before the wallet looked (Words.kt waiting)", () => {
+    const coin = bal({ onchain: 5_000 });
+    expect(vaultStep({ ...base, balance: coin, looking: true })).toBeNull();
+    expect(vaultStep({ ...base, balance: coin, looking: true, backup: true })).toEqual({ type: "backup" });
+    expect(vaultStep({ ...base, balance: coin, looking: false })).toMatchObject({ type: "onchain" });
+  });
   test("in Android's words", () => {
     expect(stepWords({ type: "backup" })).toEqual({ title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" });
   });
