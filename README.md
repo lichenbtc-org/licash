@@ -114,6 +114,8 @@ Security problems go privately, see [SECURITY.md](SECURITY.md).
 - [The paper](paper/licash.pdf): the protocol, its security and privacy.
 - [Protocol summary](docs/protocol.md): the state machines and what each
   step checks.
+- [Protocol specification](docs/spec/README.md): the bytes on the wire and
+  on Bitcoin, to write your own wallet, hub or service.
 - [FAQ](docs/faq.md): costs, timing, what the hub sees, what happens when a
   contract ends.
 - Components: [Wallet CLI](apps/wallet-cli/README.md) ·

@@ -2,7 +2,8 @@
 
 State machines and the check each step makes. Arguments are in the
 [paper](../paper/licash.pdf), note cryptography in
-[value-notes.md](value-notes.md). Where this page and the code differ, the
+[value-notes.md](value-notes.md), and the bytes of every message in the
+[specification](spec/README.md). Where this page and the code differ, the
 code is right.
 
 ## Assumption on Bitcoin

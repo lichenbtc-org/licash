@@ -4,7 +4,9 @@ A note carries any amount, hidden from the hub in a commitment that the hub
 signs with an algebraic MAC: µCMZ, Figure 9 of [ePrint 2024/1552][ucmz]. It
 replaces the notes of fixed denominations, their one key per denomination
 and the unlink step. This page states how licash uses the scheme, not why
-it is secure; the code is `crates/licash/src/value.rs`.
+it is secure; the code is `crates/licash/src/value.rs`, and its bytes and
+transcripts are specified in [spec/02-notes.md](spec/02-notes.md) and
+[spec/03-note-proofs.md](spec/03-note-proofs.md).
 
 This is a reset, as the move to SP1 was: a hub, wallet or contract of a
 build before value notes is played by that build until it ends. A store of
