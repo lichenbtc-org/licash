@@ -49,7 +49,7 @@ Every value in `output` is computed by the reference implementation's own functi
 | Crate | Workspace | Tests | Files |
 | --- | --- | --- | --- |
 | `licash` | root | `crates/licash/tests/vectors/` | 01, 02, 03, 05, 06, 09, 10, 11 (chain) |
-| `licash-hub` | root | `crates/licash-hub/tests/vectors/` | 04 |
+| `licash-hub` | root | `crates/licash-hub/tests/vectors/` | 04, 14 (hub) |
 | `licash-swaps` | root | `crates/licash-swaps/tests/vectors/` | 12 |
 | `licash-onchain` | root | `crates/licash-onchain/tests/vectors/` | 13 |
 | `licash-wallet` | root | `crates/licash-wallet/tests/vectors/` | 15 (wallet), 16, 17, 18 |
@@ -99,6 +99,7 @@ A random artifact of a file is read back from the committed file when it still v
 | [12-swaps.json](12-swaps.json) | [12-swaps.md](../12-swaps.md) | The provider's info document and each request and answer body with their refusals, the fee rule (`due`, rounding, saturation) and what a lock pays for notes, Lightning, Bitcoin payouts, deposits and receipts, the routing fee budget and the route's timelock limit, the point lock's tweak ($`T`$, $`P`$, $`s`$, the scalars of parts), pinned keyset proofs, the provider's lead, a client's margin limit, and the Lightning Address helpers. |
 | [13-swaps-onchain.json](13-swaps-onchain.json) | [13-swaps-onchain.md](../13-swaps-onchain.md) | The scripts, leaf hashes, internal key, output key and addresses of a coin, claim and refund spends with sighash, witness and control block, key aggregation and a cosigned claim, silent payment addresses, shares, outputs and scans, deadline fee rates and replacement. |
 | [14-discovery.json](14-discovery.json) | [14-discovery.md](../14-discovery.md) | Announcement events with their id, tags and content, the checks before publishing, relay filters, the reader's checks (kind, role, expiry, at most 15 minutes ahead, size, id, signature, content, network), the URL and host rules, the newest announcement of a key, the binding to a service's key, public keys and relays. |
+| [14-discovery-hub.json](14-discovery-hub.json) | [14-discovery.md](../14-discovery.md) | The reference hub's Nostr key from its seed: the secret $`\mathrm{TH}(\texttt{"licash-hub/nostr"}, \mathit{seed})`$ and the x-only public key it names in `nostr`, for several seeds. |
 | [15-delivery.json](15-delivery.json) | [15-delivery.md](../15-delivery.md) | NIP-44 conversation keys and payloads, a rumor, seal and gift wrap with fixed nonces, what a payee refuses of a wrap, drops, relay filters and paging, limits, the relays a wallet reaches, the Payment JSON. |
 | [15-delivery-wallet.json](15-delivery-wallet.json) | [15-delivery.md](../15-delivery.md) | The receipt secret with `tag`, `key`, `ack` and `commitment`, the inbox bodies and their refusals, the terms, and the text rule of a payment note. |
 | [16-codes.json](16-codes.json) | [16-codes.md](../16-codes.md) | The seed's roots, mailbox, contract seed and silent payment keys, hub ids, payment codes (payload, text, reader refusals, hub locations), the `licash:` URI, Bitcoin URIs, references and memos, LNURL and Lightning Address, bearer notes (bytes, text, identifier, QR frames and their reading) and bearer drops. |

@@ -1,0 +1,60 @@
+{
+  "chapter": "14-discovery.md",
+  "vectors": [
+    {
+      "name": "nostr-key/fixed",
+      "section": "Keys",
+      "input": {
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "secret": "9445b26cf72e1bf1062166ad05aea95dd8df19d4e8aabc7a32254771d99754f0"
+      }
+    },
+    {
+      "name": "nostr-key/alice",
+      "section": "Keys",
+      "input": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "nostr": "0e2af97e79d64e35250f41f9f768a95a390c89ca26fcfebb203c4dd81b09f4b3",
+        "secret": "7baa7fee126ce6649db5e1676e21c40f5127a94c2a7fddbfb6b47e46c66445b3"
+      }
+    },
+    {
+      "name": "nostr-key/bob",
+      "section": "Keys",
+      "input": {
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "nostr": "ab98fe43d59ab54e53bec93eaffbd8b15d306e7371aac6bf3201e5d0572f9e49",
+        "secret": "b83d5b452e75cc3ebc536069e46d8882e890a5d124e24ce0868347a3ae219205"
+      }
+    },
+    {
+      "name": "nostr-key/ones",
+      "section": "Keys",
+      "input": {
+        "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "nostr": "c370613416d640c29c5a16c28311617d802673573b7fc751aa4b05910ea63a79",
+        "secret": "d3a16ce23353d7aa44ec82ac4be0a48e0cdd00884cc881885c28e32225ce6a08"
+      }
+    },
+    {
+      "name": "nostr-key/descending",
+      "section": "Keys",
+      "input": {
+        "seed": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0"
+      },
+      "output": {
+        "nostr": "25eed59a313fef7b8db207079efc90b8693c415baa1d80c67c63b7116d3642e8",
+        "secret": "e73f2b95d9b926dd73e28bc1d9a8a6f7e3b4acc735886b6fd7daaf20757266f4"
+      }
+    }
+  ]
+}
