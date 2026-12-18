@@ -1172,6 +1172,29 @@ async fn an_invoice_paid_by_locks_at_two_hubs_pays_the_provider_both_parts() {
 }
 
 #[tokio::test]
+async fn a_payment_in_parts_unresolved_past_its_routes_names_the_soonest_lock() {
+    let eco = Eco::new().await;
+    eco.second_hub().await;
+    let preimage = [8; 32];
+    let (expiry, sooner) = (eco.height() + 100, eco.height() + 80);
+    let (request, a, b) = eco
+        .split(1_000, preimage, Outcome::Hang, expiry, sooner)
+        .await;
+    eco.provider()
+        .take_invoice(&eco.request_of(&a, &b, &request))
+        .await
+        .unwrap();
+    let deadline = eco.provider().records(1).unwrap()[0].expiry;
+    eco.mine(deadline - eco.height());
+    eco.follow().await;
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    let says = format!("client's lock at {B} before it expires at {sooner}");
+    assert!(alerts[0].contains(&says), "{alerts:?}");
+    assert!(!alerts[0].contains(A), "{alerts:?}");
+}
+
+#[tokio::test]
 async fn the_provider_declines_an_invoice_whose_parts_do_not_pay_it() {
     let eco = Eco::new().await;
     eco.second_hub().await;
