@@ -34,6 +34,7 @@ A provider is not trusted with a client's funds. In a swap of notes the client's
 - A provider that never locks, or declines, costs the client the time its lock is locked: at most the margin and the window it chose ([The client's lock](#the-clients-lock)).
 - A provider can link the two locks of a swap, and sees the amount, the timing and the one-time address its lock pays. Neither hub sees a link: the two locks are under unrelated points.
 - The hubs are trusted as 06 says: a hub that issues no note for a lock it certified is the risk of that lock's payee.
+- A hash serves one thing at a provider: one Lightning payment, receipt, donation or deposit, whichever the provider records first, and a swap of notes is under a tagged hash of its point instead, so its point never meets a payment hash. The provider asks no proof that a client knows the preimage of a hash it records a request under. Whoever learns a payment hash before its payer pays through a provider can therefore make that provider decline the payer ("a swap under this hash was taken before", as in check 21 of [Checks of the provider](#checks-of-the-provider)) by having it record a request under that hash first, at the cost of the lock of its own that stays held until it expires. The payer loses no notes. A client that is declined for this reason SHOULD pay through another provider, or ask the payee for another invoice.
 
 ## Transport and problems
 
@@ -108,7 +109,7 @@ The reference provider lists a hub only while the hub follows a chain (its info 
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `keysets` | array of `hex(32)` | yes | The identifiers of the hub's keysets, in the hub's order. At most 64: a reader refuses more as `invalid`, and refuses an identifier that is not 32 bytes. |
+| `keysets` | array of `hex(32)` | yes | The identifiers of the hub's keysets, in the hub's order. At most 64, each of 32 bytes: parsing the info document accepts any list, and the list is checked when it is read (the reference's `Pinned::ids`, which `Pinned::verify` calls first): a reader MUST refuse more than 64 identifiers, and an identifier that is not 32 bytes, as `invalid`. |
 | `nostr` | string | no | The hub's Nostr key as the hub said it. |
 | `proof` | `hex(64)` | yes | The hub's `proof` of its identity ([04-hub-api.md](04-hub-api.md#the-hub-identity)). |
 
@@ -663,7 +664,7 @@ wallet -> provider:     GET /v1/swaps/receive/H: settled
 | `address` | address (`hex(99)`) | yes | The payee: the owner address the lock pays at that hub. It is never a hub's address. |
 | `amount_msat` | integer | yes | What the lock pays the wallet. |
 | `hash` | `hex(32)` | yes | $`\mathrm{SHA256}(P)`$ for the wallet's preimage $`P`$ of 32 bytes, which the wallet keeps secret until it claims. |
-| `memo` | string | no | Text for the invoice's description: 1 to 100 characters, its words one space apart, no control character. A memo not in that form is `invalid`. |
+| `memo` | string | no | Text for the invoice's description: 1 to 100 characters, no control character, and equal to its own words (its parts between white space, Unicode White_Space, which includes the no-break space U+00A0) joined by single spaces: a memo with a tab, a newline, a no-break space, two spaces in a row, or a space at either end is not in that form. A memo not in that form is `invalid`. |
 | `asks_msat` | integer | no | The amount the invoice asks, at least $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$; the rest is the provider's. Without it the invoice asks exactly that. A provider that names `receive-exact` takes it. |
 | `description_hash` | `hex(32)` | no | The SHA-256 of a description given elsewhere (LNURL-pay metadata), which the invoice commits to in place of a description. Not with `memo`. A provider that names `receive-exact` takes it. |
 

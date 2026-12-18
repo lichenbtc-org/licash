@@ -128,7 +128,7 @@ Every route but `info` takes a signed request as its body. The envelope is a JSO
 
 ### Audience
 
-The audience is the bridge's URL as the wallet and the bridge write it. A writer takes the URL, removes surrounding whitespace and every trailing `/`, splits it at the first `://`, and writes `scheme://authority` followed by the rest of the URL (a path prefix, if any) unchanged, where the scheme and the authority (host, and port if any) are in lowercase. The scheme MUST be `http` or `https`, the authority MUST NOT be empty, and the URL MUST NOT hold whitespace, a control character or any of `?`, `#`, `@` and `\`: a URL that fails any of these has no audience. A bridge keeps the audiences of its public URLs, and compares the field `audience` of a request to them byte for byte: it does not normalize what it reads.
+The audience is the bridge's URL as the wallet and the bridge write it. A writer takes the URL, removes surrounding whitespace and every trailing `/`, splits it at the first `://`, and writes `scheme://authority` followed by the rest of the URL (a path prefix, if any) unchanged, where the ASCII letters of the scheme and of the authority (host, and port if any) are in lowercase and every other character is as it is (`https://BÜCHER.example` is written `https://bÜcher.example`). The scheme MUST be `http` or `https`, the authority MUST NOT be empty, and the URL MUST NOT hold whitespace, a control character or any of `?`, `#`, `@` and `\`: a URL that fails any of these has no audience. A bridge keeps the audiences of its public URLs, and compares the field `audience` of a request to them byte for byte: it does not normalize what it reads.
 
 ### The digest
 
@@ -520,17 +520,38 @@ The header is the first 98 bytes (`format`, `source`, `to`, `ephemeral`), and th
 \end{aligned}
 ```
 
-A reader checks that the x-only key of its account secret for `source` equals `to`, and refuses the message otherwise. It MUST refuse an `ephemeral` that is not a point of the curve or is the identity (33 zero bytes), which has no x coordinate, and a `hold_key` that is zero or is not the secret of its note's hold key. The plaintext is UTF-8 JSON with no field other than those below:
+A reader MUST refuse a message shorter than 114 bytes (the 98 of the header and the 16 of the tag) and one whose `format` is not `0x03` or `0x04`, in that order and before it decrypts anything. It checks that the x-only key of its account secret for `source` equals `to`, and refuses the message otherwise. It MUST refuse an `ephemeral` that does not decode as a point of the curve, and one whose product with the account secret is the identity, which has no x coordinate to take: the identity (33 zero bytes) decodes, and gives it. It MUST also refuse a `hold_key` that is zero or is not the secret of its note's hold key. The plaintext is UTF-8 JSON with no field other than those below:
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `keysets` | array of string | yes | The keysets the notes are under, each as the hex of the reference wallet's encoding of the keyset (`Keyset::to_bytes`, which this chapter does not specify). |
-| `notes` | array of object | yes | Each `{"keyset": integer, "note": string, "hold_key": string}`: `keyset` an index into `keysets`; `note` the hex of the claim note below; `hold_key` the hex of the 32-byte secret scalar of the note's hold key. |
-| `locks` | array of object | format `0x04` only | The refunds of the bridge's unsettled locks, below. |
+| `keysets` | array of string | yes | The keysets the notes are under, each as the hex of the 206-byte note keyset encoding of [02-notes.md](02-notes.md#the-note-keyset) (tag `LICASH-KS\x07`). The reference writes them in the order the notes first use them. A reader refuses the whole message if one does not decode. |
+| `notes` | array of object | yes | Each `{"keyset": integer, "note": string, "hold_key": string}`: `keyset` an index into `keysets`, and an index out of range refuses the whole message; `note` the hex of the claim note below; `hold_key` the hex of the 32-byte secret scalar of the note's hold key. |
+| `locks` | array of object | format `0x04` only | The refunds of the bridge's unsettled locks, below. In format `0x04` the field is required and may be empty, though the reference writes format `0x04` only when it has locks to export; in format `0x03` a `locks` field is refused. |
 
-The claim note is $`\mathrm{BE32}(\mathrm{len}(\mathit{note})) \mathbin{\Vert} \mathit{note} \mathbin{\Vert} \mathit{ephemeral} \mathbin{\Vert} \mathit{branch} \mathbin{\Vert} \mathrm{BE32}(\mathit{position})`$: `note` the bytes of the note ([02-notes.md](02-notes.md#the-bytes-of-a-note), The bytes of a note), `ephemeral` 33 bytes (the compressed ephemeral key of the proposal that made the note), `branch` one byte (`0x00` pay, `0x01` refund) and `position` the output's position in that proposal. A reader MUST check that the issuer of the keyset signed the note and that the x-only key of `hold_key` is the hold key of the note, and refuse the whole message otherwise; a note of a keyset the reader does not hold is left out, not refused. An entry of `locks` is `{"keyset": hex(32), "signed": string, "notes": [string], "certificate": string or null, "outputs": [{"index": integer, "message": string, "amount": integer, "blinding": string, "hold_key": string}], "inputs": [string]}`, each string the hex of the object's own encoding or of a 32-byte scalar (`amount` msat): the signed lock proposal, the notes of its inputs if its hub never certified it, the hub's certificate, the openings of the refund's outputs and the hold keys of its inputs. This chapter does not specify the encodings inside a lock entry.
+The claim note is $`\mathrm{BE32}(\mathrm{len}(\mathit{note})) \mathbin{\Vert} \mathit{note} \mathbin{\Vert} \mathit{ephemeral} \mathbin{\Vert} \mathit{branch} \mathbin{\Vert} \mathrm{BE32}(\mathit{position})`$: `note` the bytes of the note ([02-notes.md](02-notes.md#the-bytes-of-a-note), The bytes of a note), `ephemeral` 33 bytes (the compressed ephemeral key of the proposal that made the note), `branch` one byte (`0x00` pay, `0x01` refund) and `position` the output's position in that proposal. A reader MUST refuse the claim note unless its length field matches its bytes and its `branch` is `0x00` or `0x01`, MUST verify `note` under the keyset it is listed under, and MUST check that the x-only key of `hold_key` is the hold key of the note, and refuse the whole message otherwise. The verification of the note is that of [02-notes.md](02-notes.md#the-bytes-of-a-note): the amount is in range and the issuance of the note is valid for its commitment under the value keyset of the note keyset ([03-note-proofs.md](03-note-proofs.md)); it is not a signature by the issuer key. A note of a keyset the reader does not hold is left out, not refused.
 
-What an independent wallet needs to read an export: the account secret of the bridge, the note encoding of [02-notes.md](02-notes.md), and the reference wallet's encodings of a keyset and of a lock's refund; the notes it reads are claimed by its own recovery of notes, which no part of this chapter covers. A wallet that cannot read those encodings still holds the sealed bytes and may keep them for one that can.
+An entry of `locks` is a JSON object with no field other than these, each string the hex of the bytes named:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `keyset` | `hex(32)` | yes | The note keyset id the lock is under. A lock of a keyset the reader does not hold is left out, not refused. |
+| `signed` | `hex` | yes | The signed proposal of the lock, as [05-payments.md](05-payments.md#signed-proposal) lays it out (tag `LICASH-SS\x03`). |
+| `notes` | array of `hex` | yes | Each input's note, in the order of the proposal's inputs, as [02-notes.md](02-notes.md#the-bytes-of-a-note) lays it out. Present only if the hub never certified the lock, and empty otherwise. |
+| `certificate` | `hex` or `null` | yes | The hub's certificate of the lock, as [06-locks.md](06-locks.md#bytes) lays it out (tag `LICASH-SRC\x03`, `\x04` or `\x05`), or `null` if the hub never certified it. The reference reads an absent field as `null`. |
+| `outputs` | array of object | yes | The outputs of the lock's Refund branch that are the bridge's wallet's, in strictly increasing `index`, each as below. |
+| `inputs` | array of `hex(32)` | yes | The hold key of each input, in the order of `notes`: the 32-byte secret scalar whose x-only key is the hold key $`Q`$ of that input's note. Empty if `notes` is. |
+
+An entry of `outputs` is a JSON object with no field other than these:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `index` | `u32` | yes | The position of the output among the Refund outputs of the lock's terms. |
+| `message` | `hex(64)` | yes | The note's $`P \mathbin{\Vert} Q`$ of [02-notes.md](02-notes.md#the-bytes-of-a-note). |
+| `amount` | `u64` | yes | The output's amount in msat, as an integer of the form [04-hub-api.md](04-hub-api.md#bytes-and-numbers-in-json) gives a `u64`. |
+| `blinding` | `hex(32)` | yes | The scalar $`s`$ of the output's opening $`(v, P, Q, s)`$, with which the commitment of the Refund output opens. |
+| `hold_key` | `hex(32)` | yes | The 32-byte secret scalar whose x-only key is the hold key $`Q`$ of `message`. |
+
+A reader MUST refuse the whole message if a lock of a keyset it holds does not decode, or its refund is not all it says, which is to say if any of these fails: the keyset of the signed proposal is the entry's `keyset`; the signatures of the signed proposal verify; the proposal has lock terms; a certified lock has a certificate that is the hub's of this proposal under the keyset and has neither `notes` nor `inputs`; a lock without a certificate has exactly one note and one hold key for each input of the proposal, each note is the input at its position and verifies under the keyset; each hold key of `inputs` is the secret of its note's hold key; the `index` of each output is greater than the one before and names a Refund output of the terms; the opening $`(\mathit{amount}, P, Q, \mathit{blinding})`$ gives that Refund output's commitment and its amount; and the `hold_key` of each output is the secret of its `message`'s hold key. It MUST also refuse a lock whose `outputs` is empty, since it pays nothing. The notes it reads are claimed by its own recovery of notes, which no part of this chapter covers.
 
 ## Nostr Wallet Connect
 
