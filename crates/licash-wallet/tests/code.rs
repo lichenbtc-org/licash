@@ -795,7 +795,7 @@ async fn a_wallet_code_says_where_it_reaches_its_hubs() {
 fn the_static_lnurl_of_a_code_encodes_its_donation_url() {
     let code = licash(REGTEST, MAX_HUBS);
     let text = code.to_string();
-    let lnurl = code.lnurl("https://swaps.example/");
+    let lnurl = code.lnurl("https://swaps.example/").unwrap();
     assert!(lnurl.starts_with("LNURL1"), "{lnurl}");
     assert_eq!(lnurl, lnurl.to_uppercase());
     // Past bech32's 90 characters of addresses: a code of real length.
@@ -806,7 +806,29 @@ fn the_static_lnurl_of_a_code_encodes_its_donation_url() {
         String::from_utf8(data).unwrap(),
         format!("https://swaps.example/v1/lnurlp/{text}")
     );
-    assert_eq!(code.lnurl("https://swaps.example"), lnurl);
+    assert_eq!(code.lnurl("https://swaps.example").unwrap(), lnurl);
+}
+
+#[test]
+fn the_static_lnurl_of_a_code_is_refused_past_1023_characters() {
+    let code = licash(REGTEST, MAX_HUBS);
+    let base = |n: usize| format!("https://{}", "a".repeat(n));
+    let longest = (0..2_000)
+        .take_while(|&n| code.lnurl(&base(n)).is_ok())
+        .last()
+        .unwrap();
+    let lnurl = code.lnurl(&base(longest)).unwrap();
+    assert!((1_016..=1_023).contains(&lnurl.len()), "{}", lnurl.len());
+    let (_, data) = bitcoin::bech32::decode(&lnurl).unwrap();
+    assert_eq!(
+        String::from_utf8(data).unwrap(),
+        licash_api::swaps::donation_url(&base(longest), &code.to_string())
+    );
+    assert!(matches!(
+        code.lnurl(&base(longest + 1)),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(code.lnurl(&base(700)), Err(Error::Invalid(_))));
 }
 
 #[test]

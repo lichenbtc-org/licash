@@ -1248,7 +1248,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 .parse()
                 .map_err(|e| anyhow::anyhow!("a Licash code: {e}"))?;
             let base = lnurl_base(&url)?;
-            println!("{}", code.lnurl(&base));
+            println!("{}", code.lnurl(&base)?);
             Ok(())
         }
         Command::TestNotify { notify } => test_notify(&notify),

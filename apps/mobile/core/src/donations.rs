@@ -285,48 +285,50 @@ pub fn present(
     shown: Option<Shown>,
     pin: Option<&Pinned>,
     code: &LicashCode,
-) -> Option<(DonationAddress, Pinned)> {
+) -> Result<Option<(DonationAddress, Pinned)>, LicashError> {
     let marker = pin.map(|p| (p.key.clone(), p.address.clone()));
-    shown.map(|shown| match shown {
-        Shown::Live(p) => {
-            let mut pin = Pinned::of(&p, code);
-            if let Some((key, address)) = &marker {
-                if *key == pin.key {
-                    pin.address = address.clone();
+    shown
+        .map(|shown| match shown {
+            Shown::Live(p) => {
+                let mut pin = Pinned::of(&p, code);
+                if let Some((key, address)) = &marker {
+                    if *key == pin.key {
+                        pin.address = address.clone();
+                    }
                 }
+                let address = DonationAddress {
+                    lnurl: p.address.lnurl.clone(),
+                    address: pin.marked(),
+                    provider: p.url.clone(),
+                    name: p.name.clone(),
+                    fee_base_msat: p.address.donations.fee.base.msat(),
+                    fee_ppm: p.address.donations.fee.ppm,
+                    min_msat: p.address.donations.min.msat(),
+                    max_msat: p.address.donations.max.msat(),
+                    stocked: p.address.stocked,
+                    reachable: true,
+                    name_fee_msat: p.address.donations.name_fee.msat(),
+                };
+                Ok((address, pin))
             }
-            let address = DonationAddress {
-                lnurl: p.address.lnurl.clone(),
-                address: pin.marked(),
-                provider: p.url.clone(),
-                name: p.name.clone(),
-                fee_base_msat: p.address.donations.fee.base.msat(),
-                fee_ppm: p.address.donations.fee.ppm,
-                min_msat: p.address.donations.min.msat(),
-                max_msat: p.address.donations.max.msat(),
-                stocked: p.address.stocked,
-                reachable: true,
-                name_fee_msat: p.address.donations.name_fee.msat(),
-            };
-            (address, pin)
-        }
-        Shown::Kept(pin) => {
-            let address = DonationAddress {
-                lnurl: code.lnurl(&pin.donations.url),
-                address: pin.marked(),
-                provider: pin.url.clone(),
-                name: pin.name.clone(),
-                fee_base_msat: pin.donations.fee.base.msat(),
-                fee_ppm: pin.donations.fee.ppm,
-                min_msat: pin.donations.min.msat(),
-                max_msat: pin.donations.max.msat(),
-                stocked: false,
-                reachable: false,
-                name_fee_msat: pin.donations.name_fee.msat(),
-            };
-            (address, *pin)
-        }
-    })
+            Shown::Kept(pin) => {
+                let address = DonationAddress {
+                    lnurl: code.lnurl(&pin.donations.url)?,
+                    address: pin.marked(),
+                    provider: pin.url.clone(),
+                    name: pin.name.clone(),
+                    fee_base_msat: pin.donations.fee.base.msat(),
+                    fee_ppm: pin.donations.fee.ppm,
+                    min_msat: pin.donations.min.msat(),
+                    max_msat: pin.donations.max.msat(),
+                    stocked: false,
+                    reachable: false,
+                    name_fee_msat: pin.donations.name_fee.msat(),
+                };
+                Ok((address, *pin))
+            }
+        })
+        .transpose()
 }
 
 /// Where the provider kept is kept, and what only the app can tell: the
@@ -396,7 +398,7 @@ impl<T: Transport, K: Keeping> Donate<'_, T, K> {
             let pin = choice.pin.clone();
             self.keeping.change(&mut |kept| *kept = pin.clone())?;
         }
-        let shown = present(choice.shown, choice.pin.as_ref(), &code);
+        let shown = present(choice.shown, choice.pin.as_ref(), &code)?;
         let mut offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
         *offered = shown
             .as_ref()

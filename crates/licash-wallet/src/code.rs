@@ -395,12 +395,12 @@ impl LicashCode {
     /// provider whose public URL is `base` ([`licash_api::swaps::Donations`]):
     /// its [`licash_api::swaps::donation_url`] in bech32, upper case, as a
     /// QR code holds it best. Any Lightning wallet pays it, again and
-    /// again, while the payee is offline.
-    pub fn lnurl(&self, base: &str) -> String {
+    /// again, while the payee is offline. Refused if too long to write.
+    pub fn lnurl(&self, base: &str) -> Result<String, Error> {
         let url = licash_api::swaps::donation_url(base, &self.to_string());
         let hrp = Hrp::parse("lnurl").expect("a valid prefix");
         bitcoin::bech32::encode_upper::<bitcoin::bech32::Bech32>(hrp, url.as_bytes())
-            .expect("a URL short enough")
+            .map_err(|_| Error::Invalid("a donation URL too long for an LNURL".into()))
     }
 }
 
@@ -827,7 +827,7 @@ impl<T: Transport> Wallet<T> {
         }
         let stocked = at.iter().any(|h| h.max >= donations.min);
         Ok(DonationAddress {
-            lnurl: code.lnurl(&donations.url),
+            lnurl: code.lnurl(&donations.url)?,
             stocked,
             donations,
             info,
