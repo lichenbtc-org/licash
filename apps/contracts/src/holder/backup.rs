@@ -549,6 +549,11 @@ impl Status {
     }
 
     fn decode(bytes: &[u8]) -> Result<Self> {
+        ensure!(
+            bytes.len() <= STATUS_MAX,
+            "a status of {} bytes, more than {STATUS_MAX}",
+            bytes.len()
+        );
         let mut r = Reader(bytes);
         ensure!(
             r.u8()? == STATUS_VERSION,
@@ -1179,6 +1184,23 @@ mod tests {
         );
         assert_eq!(super::super::list(there.path()).unwrap()[0].id, id);
         assert_eq!(import_restored(&there, &found), Brought::default());
+    }
+
+    #[test]
+    fn a_status_of_more_than_the_most_is_refused_by_the_reader_as_by_the_writer() {
+        let padded = |n: usize| {
+            let mut w = Writer(vec![STATUS_VERSION, 0, 0]);
+            let mut fees = b"{}".to_vec();
+            fees.resize(n - 3 - 4 - 1, b' ');
+            w.blob(&fees);
+            w.0.push(0);
+            assert_eq!(w.0.len(), n);
+            w.0
+        };
+        let most = Status::decode(&padded(STATUS_MAX)).unwrap();
+        assert_eq!(most.fees, Fees::default());
+        let err = Status::decode(&padded(STATUS_MAX + 1)).err().unwrap();
+        assert_eq!(err.to_string(), "a status of 4097 bytes, more than 4096");
     }
 
     #[test]

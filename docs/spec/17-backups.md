@@ -334,7 +334,7 @@ The status of a contract's record is what changes after the contract is funded a
 
 The `fees` are the fees ([04-hub-api.md](04-hub-api.md#fees)) that her owner agreed to for this contract's hub: the most a hub may charge for a spend, a lock's pay branch, its refund branch and each output ([04-hub-api.md](04-hub-api.md#fees-that-rise)). The text is a JSON object with the members `spend`, `lock` and `refund`, each `{"base_msat": u64}`, and `output_msat` (`u64`) left out when 0. A reader MUST read a member that is absent as 0, as for a hub's info, so that `{}` is the ceilings of 0, and MUST refuse text that is not JSON of this form. **Reference default:** the reference writes the members in that order with no white space, for example `{"spend":{"base_msat":3000},"lock":{"base_msat":1000},"refund":{"base_msat":2500}}`.
 
-A reader MUST refuse a status whose `version` is not 1, whose flags are not 0 or 1, whose `fees` is not read as above, that is cut short or whose `fees` goes past the bytes, or that continues past `recovery`.
+A reader MUST refuse a status of more than 4096 bytes, whose `version` is not 1, whose flags are not 0 or 1, whose `fees` is not read as above, that is cut short or whose `fees` goes past the bytes, or that continues past `recovery`.
 
 **Reference default:** a record is urgent, which the layer below writes at once and not at the wallet's time of the day, when it holds what no later copy of the wallet can know: its status has a `fold`, or `recovery` is 1, or `funded` is 1 and `received` is 0. A recovery's record is always urgent.
 

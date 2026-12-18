@@ -570,6 +570,25 @@ fn statuses(f: &mut File) {
         );
     }
 
+    let padded = |n: usize| {
+        let mut text = "{}".to_string();
+        text.extend(std::iter::repeat_n(' ', n - 25 - text.len()));
+        status_with_fees(&text, 0)
+    };
+    let most = padded(4096);
+    assert_eq!(most.len(), 4096);
+    let status = Status::decode(&most).unwrap();
+    f.vector(
+        "status/read-4096-bytes",
+        STATUS,
+        json!({ "bytes": h(&most) }),
+        json!({
+            "valid": true,
+            "status": status_json(&status),
+            "urgent": status.urgent(),
+        }),
+    );
+
     let ok = Status {
         funded: Some((5_000, at)),
         fold: None,
@@ -610,6 +629,7 @@ fn statuses(f: &mut File) {
             "fees-not-text",
             [&ok[..fold_at + 1], &[0, 0, 0, 1, 0xff, 0][..]].concat(),
         ),
+        ("over-4096", padded(4097)),
         ("fold-cut", {
             let mut bytes = ok[..fold_at].to_vec();
             bytes.extend([1, 7, 7, 7]);
