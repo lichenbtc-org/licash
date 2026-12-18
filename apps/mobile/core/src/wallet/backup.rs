@@ -17,7 +17,7 @@ use bip39::{Language, Mnemonic};
 use sha2::{Digest, Sha256};
 
 use super::{kept_file, wallet_file, Kept, Wallet};
-use crate::snapshot::{allowed, Entry};
+use crate::snapshot::{allowed, walk, Entry, Policy};
 use crate::{ChainSource, LicashError, Network, TorClient};
 
 use crate::snapshot::MAX_FILES;
@@ -346,7 +346,7 @@ pub(super) fn collect_contracts(root: &Path, relative: &Path, out: &mut Vec<Stri
     Ok(())
 }
 
-pub(super) fn hash(input: &mut impl Read, output: &mut impl Write) -> Result<Entry> {
+pub(super) fn hash(input: &mut dyn Read, output: &mut impl Write) -> Result<Entry> {
     let mut digest = Sha256::new();
     let mut bytes = 0u64;
     let mut buffer = [0; 65_536];
@@ -387,40 +387,8 @@ fn extract(bundle: &Path, to: &Path) -> Result<Manifest> {
 /// The files of a tar of wallet state unpacked `to`, as they hashed, and its
 /// `manifest.json`, unread; the JSON files checked readable.
 pub(super) fn unpack(tar: impl Read, to: &Path) -> Result<(Vec<u8>, BTreeMap<String, Entry>)> {
-    let mut archive = tar::Archive::new(tar);
-    let (mut actual, mut manifest) = (BTreeMap::new(), None);
-    let mut total = 0u64;
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        ensure!(
-            entry.header().entry_type().is_file(),
-            "bundle contains a link or non-file entry"
-        );
-        let path = entry.path()?.into_owned();
-        let size = entry.size();
-        total = total.checked_add(size).context("bundle size overflow")?;
-        ensure!(
-            total <= MAX_BYTES && actual.len() < MAX_FILES,
-            "state bundle is too large"
-        );
-        if path == Path::new("manifest.json") {
-            ensure!(
-                manifest.is_none() && size <= 4 * 1024 * 1024,
-                "invalid bundle manifest"
-            );
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes)?;
-            manifest = Some(bytes);
-            continue;
-        }
-        ensure!(allowed(&path), "unsafe or unsupported state path");
-        ensure!(
-            !path.starts_with("contracts") || size <= 128 * 1024 * 1024,
-            "contract state file is too large"
-        );
-        let name = path.to_str().context("non-UTF8 state path")?.to_owned();
-        ensure!(!actual.contains_key(&name), "duplicate state file");
-        let dest = to.join(&path);
+    let (manifest, actual) = walk(tar, MAX_BYTES, Policy::Bundle, |name, input| {
+        let dest = to.join(name);
         fs::create_dir_all(dest.parent().context("no state parent")?)?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -430,12 +398,10 @@ pub(super) fn unpack(tar: impl Read, to: &Path) -> Result<(Vec<u8>, BTreeMap<Str
             options.mode(0o600);
         }
         let mut file = options.open(dest)?;
-        let digest = hash(&mut entry, &mut file)?;
+        let digest = hash(input, &mut file)?;
         file.sync_all()?;
-        ensure!(digest.bytes == size, "truncated state file");
-        actual.insert(name, digest);
-    }
-    let manifest = manifest.context("not a Licash state bundle")?;
+        Ok(digest)
+    })?;
     for name in ["app.json", "contacts.json"] {
         let path = to.join(name);
         if path.exists() {

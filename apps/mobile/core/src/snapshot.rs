@@ -301,41 +301,9 @@ pub fn unpack(keys: &Keys, bytes: &[u8], network: &str, most: u64) -> Result<Unp
     let opened = keys.open(bytes)?;
     ensure!(opened.kind == SNAPSHOT, "not a snapshot");
     let gz = flate2::read::GzDecoder::new(opened.plain.as_slice());
-    let mut archive = tar::Archive::new(gz.take(most));
-    let (mut files, mut manifest) = (BTreeMap::new(), None);
-    let mut total = 0u64;
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        ensure!(
-            entry.header().entry_type().is_file(),
-            "a snapshot contains a link or non-file entry"
-        );
-        let path = entry.path()?.into_owned();
-        let size = entry.size();
-        total = total.checked_add(size).context("snapshot size overflow")?;
-        ensure!(
-            total <= most && files.len() < MAX_FILES,
-            "a snapshot too large"
-        );
-        let mut bytes = Vec::new();
-        if path == Path::new("manifest.json") {
-            ensure!(
-                manifest.is_none() && size <= 4 * 1024 * 1024,
-                "invalid snapshot manifest"
-            );
-            entry.read_to_end(&mut bytes)?;
-            manifest = Some(bytes);
-            continue;
-        }
-        ensure!(allowed(&path), "unsafe or unsupported state path");
-        let name = path.to_str().context("non-UTF8 state path")?.to_owned();
-        ensure!(!files.contains_key(&name), "duplicate state file");
-        entry.read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 == size, "truncated state file");
-        files.insert(name, bytes);
-    }
-    let manifest: Manifest =
-        serde_json::from_slice(&manifest.context("a snapshot without its manifest")?)?;
+    let mut files = BTreeMap::new();
+    let (manifest, actual) = walk(gz.take(most), most, Policy::Snapshot, collect(&mut files))?;
+    let manifest: Manifest = serde_json::from_slice(&manifest)?;
     ensure!(
         manifest.kind == KIND && manifest.format == FORMAT,
         "a backup of a newer version of the app"
@@ -344,26 +312,130 @@ pub fn unpack(keys: &Keys, bytes: &[u8], network: &str, most: u64) -> Result<Unp
         manifest.network == network && manifest.generation == opened.generation,
         "a snapshot whose header and contents disagree"
     );
-    let actual: BTreeMap<String, Entry> = files
-        .iter()
-        .map(|(name, bytes)| {
-            let entry = Entry {
-                bytes: bytes.len() as u64,
-                sha256: hex::encode(Sha256::digest(bytes)),
-            };
-            (name.clone(), entry)
-        })
-        .collect();
     ensure!(
         actual.contains_key("wallet.sqlite") && manifest.files == actual,
         "a snapshot's files are not as it lists them"
     );
+    readable(&files)?;
+    Ok(Unpacked { manifest, files })
+}
+
+/// Whose words a reader of a state archive refuses in, and what it
+/// allows: the snapshot's, read in memory, or the bundle's, read in memory
+/// or written to disk by the phone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Policy {
+    Snapshot,
+    Bundle,
+}
+
+struct Refusals {
+    link: &'static str,
+    overflow: &'static str,
+    too_large: &'static str,
+    manifest: &'static str,
+    missing: &'static str,
+}
+
+impl Policy {
+    fn refusals(self) -> Refusals {
+        match self {
+            Policy::Snapshot => Refusals {
+                link: "a snapshot contains a link or non-file entry",
+                overflow: "snapshot size overflow",
+                too_large: "a snapshot too large",
+                manifest: "invalid snapshot manifest",
+                missing: "a snapshot without its manifest",
+            },
+            Policy::Bundle => Refusals {
+                link: "bundle contains a link or non-file entry",
+                overflow: "bundle size overflow",
+                too_large: "state bundle is too large",
+                manifest: "invalid bundle manifest",
+                missing: "not a Licash state bundle",
+            },
+        }
+    }
+}
+
+/// The files of the tar `reader` of a wallet's state, each handed to `take`
+/// by its name to be kept as it sees fit, and the `Entry` it says of it: the
+/// raw `manifest.json` and the files so found, once their paths are ones a
+/// wallet keeps, none twice, none of a length its header does not give, and
+/// the sizes the headers give no more than `most` in all. What the manifest
+/// says of them is for the caller to check.
+pub(crate) fn walk(
+    reader: impl Read,
+    most: u64,
+    policy: Policy,
+    mut take: impl FnMut(&str, &mut dyn Read) -> Result<Entry>,
+) -> Result<(Vec<u8>, BTreeMap<String, Entry>)> {
+    let words = policy.refusals();
+    let mut archive = tar::Archive::new(reader);
+    let (mut actual, mut manifest) = (BTreeMap::new(), None);
+    let mut total = 0u64;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        ensure!(entry.header().entry_type().is_file(), "{}", words.link);
+        let path = entry.path()?.into_owned();
+        let size = entry.size();
+        total = total.checked_add(size).context(words.overflow)?;
+        ensure!(
+            total <= most && actual.len() < MAX_FILES,
+            "{}",
+            words.too_large
+        );
+        if path == Path::new("manifest.json") {
+            ensure!(
+                manifest.is_none() && size <= 4 * 1024 * 1024,
+                "{}",
+                words.manifest
+            );
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            manifest = Some(bytes);
+            continue;
+        }
+        ensure!(allowed(&path), "unsafe or unsupported state path");
+        ensure!(
+            policy == Policy::Snapshot
+                || !path.starts_with("contracts")
+                || size <= 128 * 1024 * 1024,
+            "contract state file is too large"
+        );
+        let name = path.to_str().context("non-UTF8 state path")?.to_owned();
+        ensure!(!actual.contains_key(&name), "duplicate state file");
+        let found = take(&name, &mut entry)?;
+        ensure!(found.bytes == size, "truncated state file");
+        actual.insert(name, found);
+    }
+    Ok((manifest.context(words.missing)?, actual))
+}
+
+/// A `walk` closure keeping each file's bytes in `files`.
+fn collect(
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> impl FnMut(&str, &mut dyn Read) -> Result<Entry> + '_ {
+    |name, input| {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        let entry = Entry {
+            bytes: bytes.len() as u64,
+            sha256: hex::encode(Sha256::digest(&bytes)),
+        };
+        files.insert(name.to_owned(), bytes);
+        Ok(entry)
+    }
+}
+
+/// An error unless the JSON files among `files` read.
+fn readable(files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
     for name in ["app.json", "contacts.json"] {
         if let Some(bytes) = files.get(name) {
             serde_json::from_slice::<serde_json::Value>(bytes)?;
         }
     }
-    Ok(Unpacked { manifest, files })
+    Ok(())
 }
 
 /// What a state bundle is of, in its manifest's `kind`: the desktop's
@@ -424,68 +496,18 @@ pub fn unpack_bundle(
     most: u64,
 ) -> Result<(BundleManifest, BTreeMap<String, Vec<u8>>)> {
     ensure!(bytes.len() as u64 <= most, "state bundle is too large");
-    let mut archive = tar::Archive::new(bytes);
-    let (mut files, mut manifest) = (BTreeMap::new(), None);
-    let mut total = 0u64;
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        ensure!(
-            entry.header().entry_type().is_file(),
-            "bundle contains a link or non-file entry"
-        );
-        let path = entry.path()?.into_owned();
-        let size = entry.size();
-        total = total.checked_add(size).context("bundle size overflow")?;
-        ensure!(
-            total <= most && files.len() < MAX_FILES,
-            "state bundle is too large"
-        );
-        let mut bytes = Vec::new();
-        if path == Path::new("manifest.json") {
-            ensure!(
-                manifest.is_none() && size <= 4 * 1024 * 1024,
-                "invalid bundle manifest"
-            );
-            entry.read_to_end(&mut bytes)?;
-            manifest = Some(bytes);
-            continue;
-        }
-        ensure!(allowed(&path), "unsafe or unsupported state path");
-        ensure!(
-            !path.starts_with("contracts") || size <= 128 * 1024 * 1024,
-            "contract state file is too large"
-        );
-        let name = path.to_str().context("non-UTF8 state path")?.to_owned();
-        ensure!(!files.contains_key(&name), "duplicate state file");
-        entry.read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 == size, "truncated state file");
-        files.insert(name, bytes);
-    }
-    let manifest: BundleManifest =
-        serde_json::from_slice(&manifest.context("not a Licash state bundle")?)?;
+    let mut files = BTreeMap::new();
+    let (manifest, actual) = walk(bytes, most, Policy::Bundle, collect(&mut files))?;
+    let manifest: BundleManifest = serde_json::from_slice(&manifest)?;
     ensure!(
         manifest.kind == BUNDLE_KIND && manifest.format == BUNDLE_FORMAT,
         "unknown state bundle format"
     );
-    let actual: BTreeMap<String, Entry> = files
-        .iter()
-        .map(|(name, bytes)| {
-            let entry = Entry {
-                bytes: bytes.len() as u64,
-                sha256: hex::encode(Sha256::digest(bytes)),
-            };
-            (name.clone(), entry)
-        })
-        .collect();
     ensure!(
         actual.contains_key("wallet.sqlite") && manifest.files == actual,
         "state bundle checksum or file list mismatch"
     );
-    for name in ["app.json", "contacts.json"] {
-        if let Some(bytes) = files.get(name) {
-            serde_json::from_slice::<serde_json::Value>(bytes)?;
-        }
-    }
+    readable(&files)?;
     Ok((manifest, files))
 }
 
