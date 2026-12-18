@@ -20,16 +20,19 @@ allow about 85 BTC.
 ## Open
 
 ```text
-QUOTE   holder checks: network, trusted program and setup, keyset, fee ceiling,
-  |     windows within floor..week, work and funding depth at floor,
-  |     header budget past close, forced close affordable
+QUOTE   holder checks: trusted program and setup, keyset, price within her
+  |     ceiling, windows within floor..week (floors of her checkpoint's
+  |     network), work and funding depth at floor, forced close affordable
+  |     (graphs 16, 17), Base valid (header budget past close included)
 OPEN    keys, funded-note outputs (sum = her part), one-time keys for b and E
   |     hub: deposit is a confirmed coin signed by the Open's signer
 GARBLE  N instances; hub keeps some, holder opens the rest; both check
   |
-SIGN    both rebuild the graph from Base digest D; presignatures verified
+SIGN    both rebuild the graph from Base digest D; presignatures verified;
+  |     F's fee within the quote's rate ceiling
   |
-FUND    holder signs F last, hub after its state is durable; F confirms deep
+FUND    holder signs her deposit into F first; hub signs its inputs last,
+  |     once its state is durable; F confirms deep
   v
 LIVE
 ```
@@ -63,7 +66,8 @@ LOCK  owner signatures, proofs, known checkpoint, synced scan,
   +-- tx lock: X buried in (start, expiry) -> PAY; buried conflict -> REFUND;
                neither by expiry + depth -> PAY (never REFUND by expiry)
 
-e_in > e_out + forced span (w_H + w_P + depth + reaction) + confirm + detect + margin
+e_in > e_out + depth + reaction + confirm + span + detect + margin
+span = w_H + w_P from graph 17, w_H + w_X + w_A before
 ```
 
 ## Recovery
@@ -74,7 +78,8 @@ R (b, E)  one-time signed, confirms by request_height
   v
 P  claim in R's slot's spend, within w_P (else hub reclaims, claim void)
   v
-respond b' < b + disclose every secret its evidence uses (<= w_P after)
+respond b' < b + disclose every secret its evidence uses
+  |   (<= w_P after the response, from graph 17)
   |   holder recomputes owed from her filing, the evidence, the chain
   +-- owed <= b' and disclosed, w_X ------------------> b'
   +-- else contest

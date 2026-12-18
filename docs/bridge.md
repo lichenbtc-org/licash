@@ -119,11 +119,12 @@ a key signs and strangers cannot fill its places.
 
 On the first upgrade from bridge records of version 2 or 3 to version 4,
 the bridge cannot know which requests the previous version answered.
-It refuses management and NWC requests dated through five minutes after
-the upgrade, including that last second. Clients with accurate clocks
-can sign again after those five minutes. Restarting does not extend or
-clear this cutoff. New bridges have no such pause. Older releases cannot
-open the upgraded records.
+It refuses management requests ("bridge upgraded") and leaves unanswered,
+silently, NWC requests of live connections, dated through five minutes
+after the upgrade, including that last second. Clients with accurate
+clocks can sign again after those five minutes. Restarting does not
+extend or clear this cutoff. New bridges have no such pause. Older
+releases cannot open the upgraded records.
 
 ### Lightning Addresses and zaps
 
@@ -135,10 +136,10 @@ only for the Nostr public key its owner set for the account
 (`licash-wallet bridge zap-key NPUB`, `--clear` to remove it, or "Zap
 key" on the bridge's page in the Android, desktop and web apps; a signed
 request to `/v1/bridge/zap-key`): without one, it does not offer zaps
-(`allowsNostr` is false) and refuses a zap request, and with one, it
-refuses a request whose single `p` tag names another key before making an
-invoice. A receipt is published only while the account's key is still the
-request's `p`. Accounts of an earlier release have none, so their addresses
+(`allowsNostr` and `nostrPubkey` are absent) and refuses a zap request,
+and with one, it refuses a request whose single `p` tag names another key
+before making an invoice. A receipt is published only while the account's
+key is still the request's `p`. Accounts of an earlier release have none, so their addresses
 take plain payments alone until the owner sets one.
 It accepts NIP-57 zap requests made within the last 10 minutes (and not
 more than a minute ahead of its clock), naming no other address's `lnurl`
@@ -297,15 +298,17 @@ which claims them with its own:
    bridge, its operator stops `run` and runs `licash-bridge export KEY
    --out FILE` with KEY the operator wallet's key there (`licash-wallet
    bridge show` names it), then `licash-wallet bridge import FILE`.
-2. The export freezes the bridge first: it pays and receives
-   nothing from then on, and refuses to export only while a payment is
+2. The export freezes the bridge first: it pays nothing out and makes no
+   new invoice or deposit address from then on (it still shows balances
+   and credits the invoices it made and the payments in notes sent to
+   it), and refuses to export only while a payment is
    being sent, before its lock is made. Each note is sealed to the
    wallet's key with its hold key; the export holds no seed.
 3. A payment stuck on the hub, its lock made but never settled, is
    exported too: the lock's signed body, its certificate if the hub
    certified it, and the openings and hold keys of its refund to the
-   bridge. An export with such locks is of a newer format (2) than one of
-   notes alone (1): a wallet too old to read it refuses it whole, never
+   bridge. An export with such locks is of a newer format (4) than one of
+   notes alone (3): a wallet too old to read it refuses it whole, never
    importing part of it. Payments into the bridge still under way are not
    exported.
 4. The wallet keeps the notes and refunds imported apart from its own:

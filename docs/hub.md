@@ -27,10 +27,12 @@ sat, of up to three decimals (`--spend-fee-base 0.25`); 0 on each keeps the
 hub free (`run` logs what it charges as it starts). The fees of the swap
 providers keep their base and parts per million.
 
-A hub takes a dust donation below its fee: a spend whose single output pays
-the hub's own address 0 msat, all its value its fee. A wallet so gives the
-hub a remainder too small to pay out, and the hub counts it as income. It
-names `dust-donations` in the `features` of `/v1/info`.
+A hub takes a dust donation below its fee: a spend, not a lock, whose single
+output pays the hub's own address 0 msat, all its value its fee, which is
+more than 0 (a spend with none is no donation). A wallet so gives the
+hub a remainder too small to pay out (it offers at most 10 sat, a cap no hub
+checks), and the hub counts it as income. It names `dust-donations` in the
+`features` of `/v1/info`.
 
 A branch makes at most 64 notes, and it is the fee on each that prices them,
 flat: each costs its own range proof, so work grows with their number alone.
@@ -91,8 +93,10 @@ over a release (`licash::release`), and whoever holds them all asks
 `POST /v1/refund/released` with the lock's id and the releases, answered
 with the refund's issuances as `/v1/refund` is. A hub that answers it names
 `refund-released` among the `features` of its info. It refuses a lock of its
-own notes, one that pays the hub (its payment decides it), one with a payment
-under way, and one paid; a lock refunded on a release is never paid, and its
+own notes, one that pays the hub (its payment decides it), releases that do
+not give up each pay output once or that its statement does not read as
+voiding the notes they name, and a lock paid; it asks nothing of the lock's
+time or activation. A lock refunded on a release is never paid, and its
 fee is the refund branch's. The hub keeps the releases (the tables
 `releases` and `released` of the ledger, version 7: a ledger of version 6
 gets them empty at its first start) and cites them against any claim of the

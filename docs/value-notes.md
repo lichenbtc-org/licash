@@ -33,9 +33,12 @@ seed, and the public parameters
 X_0 = x_0 H \qquad X_r = x_r G \qquad X_v = x_v G \qquad X_m = x_m G
 ```
 
-none of them the identity. The keyset id is the tagged hash
+none of them the identity. The value keyset id is the tagged hash
 (`licash/value/keyset`) of the version byte, the range width and the four
-points. A contract's terms name it; a wallet keeps one keyset per hub.
+points: what $u$ and the proofs' transcripts hash. The note keyset id,
+`TaggedHash(licash/keyset/v4, value keyset id, issuer key)` with the hub's
+x-only admission key, is what a contract's terms, a spend and a grant name:
+below, "keyset id" alone is that one. A wallet keeps one keyset per hub.
 
 The MAC of the attributes $(v, m)$ is $(U, V)$ with $U \neq 0$ and
 
@@ -72,7 +75,7 @@ each output's $C$ with a [range proof](#range-proof). For a public amount
 ```
 
 The hub derives
-$u = H_s(\texttt{licash/value/u}, \text{seed key} \Vert \text{keyset id} \Vert \mathrm{id}(S) \Vert j \Vert C)$,
+$u = H_s(\texttt{licash/value/u}, \text{seed key} \Vert \text{value keyset id} \Vert \mathrm{id}(S) \Vert j \Vert C)$,
 never random and never reused for another $C$, and with $C'' = C + X_r$
 answers
 
@@ -114,7 +117,7 @@ Both use $\mathit{shared}$ and the output index $j$ (`address::index`) to derive
 \mathit{enc} = v \oplus \mathrm{first}_8\big(\mathrm{TaggedHash}(\texttt{licash/value/amount}, \mathit{shared} \Vert j)\big)
 ```
 
-The index and amount are big-endian, four and eight bytes respectively. The payee unmasks $v$, derives the note at $j$ with it, and accepts the output only if the derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the payer cannot tell two payees two amounts for one spend.
+The index and amount are big-endian, four and eight bytes respectively (in $u$ and in the transcripts the index is four bytes little-endian). The payee unmasks $v$, derives the note at $j$ with it, and accepts the output only if the derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the payer cannot tell two payees two amounts for one spend.
 
 ## Range proof
 
@@ -238,11 +241,14 @@ An amount is the coefficient of $X_v$ in a commitment, and every check is a rela
 ## Transcripts
 
 Every challenge is
-$H_s(\mathit{tag}, \text{keyset id}, \mathit{context}, \text{statement points}, \text{commitments})$,
+$H_s(\mathit{tag}, \text{value keyset id}, \mathit{context}, \mathit{index}, \mathit{body})$,
 with one tag per relation (`licash/value/is`, `/seal`, `/public`,
-`/range`, `/show`, `/balance`) and as context $\mathrm{id}(S)$ and the
-proof's position in the spend. Proofs are in $(e, s)$ form: the verifier
-recomputes the commitments.
+`/range`, `/show`, `/balance`), as context $\mathrm{id}(S)$ (a public
+context for a hub's own lock) and as index the proof's position in the
+spend (the branch, for a balance), four bytes little-endian. The body is the
+statement's points and public values (the amount of a public proof, the
+counts and fee of a balance, $m$ and $Z$ of a show), then the commitments.
+Proofs are in $(e, s)$ form: the verifier recomputes the commitments.
 
 ## Recovery
 

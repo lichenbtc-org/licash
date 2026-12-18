@@ -450,7 +450,7 @@ it in notes instead: the client's lock pays the receipt, no Lightning hop,
 and none of its channels' liquidity. Asked to pay the invoice, it records the
 payment, sets the receipt's amount aside, cancels the invoice so that no
 HTLC pays it any more, and locks the amount to the receipt's wallet the
-lead (50 blocks by default) before the client's lock expires; the wallet's
+lead (47 blocks by default) before the client's lock expires; the wallet's
 claim shows the preimage, which claims the client's lock. The client's lock
 must leave room for that lead and the wallet's 15 blocks to claim, which
 any lock paying the invoice's final CLTV delta does. The provider's fee is
@@ -460,7 +460,7 @@ expired. A receipt not locked or not claimed this way is canceled, the
 client's lock refunded; nothing is lost, as the invoice is never settled.
 Its info names its receipts' node under `lightning.notes`, with the fee (`base_msat` and `ppm`) and
 the blocks above the tip a lock paying it in notes outlives at least (the
-longest lead at a hub it trusts and the wallet's 15 blocks to claim: 65 by
+longest lead at a hub it trusts and the wallet's 15 blocks to claim: 62 by
 default) and the hubs it trusts: a wallet locks for those blocks and 3,
 about half a day, instead of a route's, and pays such an invoice of any
 amount, whatever the provider's channels pay. A wallet asking for an invoice
@@ -659,9 +659,9 @@ comes no later than before.
 A usual wallet allows a provider's lock to expire what the hub swapped to
 forces before its own (that hub's depth, reaction and window) and 72
 blocks more, a week at most: 225 blocks at a hub of the usual terms, where
-a provider of the defaults needs 200, or 206 under contracts (whose span
+a provider of the defaults needs 202, or 208 under contracts (whose span
 adds the publication window). The provider's own part, `--confirm`,
-`--margin` and two blocks, is 47 by default. Should it take more than
+`--margin` and four blocks, is 49 by default. Should it take more than
 those 72 blocks with the span its contracts add, usual wallets refuse its
 swaps to that hub: the operator is alerted, once per hub until it fits
 again.
