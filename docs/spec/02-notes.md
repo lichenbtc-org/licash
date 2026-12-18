@@ -1,6 +1,6 @@
 # Notes, keys and addresses
 
-This chapter covers what a value note is, the hub's keysets, a wallet's owner keys and address, how a payer derives every output it sends to an address, how the payee finds and opens what it was paid, and the bytes of a note and of a keyset. Read [01-primitives.md](01-primitives.md) first for the group, `H`, the encodings of points and scalars, and BIP340 keys; the proofs that make a note issued are in [03-note-proofs.md](03-note-proofs.md).
+This chapter covers what a value note is, the hub's keysets, a wallet's owner keys and address, how a payer derives every output it sends to an address, how the payee finds and opens what it was paid, and the bytes of a note and of a keyset. Read [01-primitives.md](01-primitives.md) first for the group, `H`, the encodings of points and scalars, and BIP340 keys; the proofs that make a note issued are in [03-note-proofs.md](03-note-proofs.md). Test vectors for this chapter are in [vectors/02-notes.json](vectors/02-notes.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## A note
 

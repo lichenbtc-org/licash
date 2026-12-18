@@ -1,6 +1,6 @@
 # Swaps on Bitcoin
 
-This chapter specifies how a swap provider moves value between notes and coins on Bitcoin: a payout (a chain swap, notes in and a coin out to a Bitcoin payee) and a deposit (a coin in and notes out). It gives the scripts and addresses of the coins byte for byte, the routes, the claims signed together by the key path, the sweeps, the timing, and payouts to silent payment addresses. A reader needs [01-primitives.md](01-primitives.md), the locks of [06-locks.md](06-locks.md), and the provider's info document, fees and problems in [12-swaps.md](12-swaps.md) (its sections "The info document", "Fees", "Swaps paid by several locks" and "Giving up a lock"), and reads the hub's block tweaks in [18-chain-data.md](18-chain-data.md).
+This chapter specifies how a swap provider moves value between notes and coins on Bitcoin: a payout (a chain swap, notes in and a coin out to a Bitcoin payee) and a deposit (a coin in and notes out). It gives the scripts and addresses of the coins byte for byte, the routes, the claims signed together by the key path, the sweeps, the timing, and payouts to silent payment addresses. A reader needs [01-primitives.md](01-primitives.md), the locks of [06-locks.md](06-locks.md), and the provider's info document, fees and problems in [12-swaps.md](12-swaps.md) (its sections "The info document", "Fees", "Swaps paid by several locks" and "Giving up a lock"), and reads the hub's block tweaks in [18-chain-data.md](18-chain-data.md). Test vectors for this chapter are in [vectors/13-swaps-onchain.json](vectors/13-swaps-onchain.json), in the format of [vectors/README.md](vectors/README.md).
 
 Conventions of this chapter: `TH340(tag, m1, ..., mk)` is the tagged hash of BIP340 defined in [01-primitives.md](01-primitives.md) (Hashes); every tag named below is hashed so. `lift(k)` is the point `0x02 ‖ k` of an x-only key `k` (the even `y`). `even(s)` is the secret scalar `s`, negated if the `y` of `sG` is odd. `sat` is a whole satoshi; amounts of this chapter that are in satoshis are JSON integers, and `hash` is `SHA256(preimage)` of a 32-byte preimage (the lock hash of [06-locks.md](06-locks.md)).
 
@@ -70,7 +70,7 @@ wallet                                 provider                          Bitcoin
 
 ## The coins
 
-**Reference:** `crates/licash-onchain/src/deposit.rs` (`Htlc`, `Htlc::claim_script`, `Htlc::refund_script`, `Htlc::spend_info`, `Htlc::address`), `crates/licash-onchain/src/key_agg.rs` (`key_agg`), `crates/licash-onchain/src/lib.rs` (`network`)
+**Reference:** `crates/licash-onchain/src/deposit.rs` (`Htlc`, `Htlc::claim_script`, `Htlc::refund_script`, `Htlc::spend_info`, `Htlc::address`, `Htlc::claim_tx`, `Htlc::refund_tx`, `Htlc::key_claim_exact`, `Htlc::claimed_by`, `Htlc::spent_by_key`), `crates/licash-onchain/src/key_agg.rs` (`key_agg`), `crates/licash-onchain/src/lib.rs` (`network`)
 
 Payouts and deposits use one construction, a taproot output (BIP341) of two script leaves, called an `Htlc`. Its terms are:
 
@@ -81,6 +81,8 @@ Payouts and deposits use one construction, a taproot output (BIP341) of two scri
 | `refund` | 32 | The x-only key `X_r` that takes the coin back. In a payout it is the provider's key. In a deposit it is the wallet's key. |
 | `timeout` | u32 | A block height below 500,000,000. The refund confirms in block `timeout + 1` at the earliest. |
 | `sized` | flag | Whether the claim leaf checks the preimage's size. A payout's coin is sized. A deposit's coin is not. |
+
+The reference's `Htlc` has one more field, `wait`, which replaces the refund leaf's `timeout` with a relative delay (`OP_CHECKSEQUENCEVERIFY`). No exchange of this chapter sets it, and no coin of a payout or a deposit has such a leaf.
 
 ### Claim leaf
 
@@ -337,7 +339,7 @@ If the provider does not name `cosign`, or the cosign route fails, the client's 
 
 **Reference:** `crates/licash-onchain/src/silent_claim.rs` (`Share`, `blind`, `claim_output`), `crates/licash-onchain/src/silent.rs` (`SpAddress`, `output_of_shared`, `tweak`, `Scanner`, `Keys`), `crates/licash-wallet/src/payouts.rs` (`payout_payee`, `proven_share`, `claim_payout`), `crates/licash-api/src/swaps.rs` (`Share`)
 
-A payout may pay a BIP352 silent payment address: `sp1...` on mainnet and `tsp1...` on the other networks (bech32m, witness version `q`, then the scan key and the spend key as 66 bytes). The coin's claim spends one input and pays one output, which must be the output BIP352 derives for the payee's address from that input. The input's key is the coin's output key `Q`, whose secret no one knows whole: the client knows `x_c`, the provider `x_r`. The output needs only the shared point `D = q · B_scan`, which the client computes from its own secret and the provider's share of the scan key, without telling the provider the payee's scan key.
+A payout may pay a BIP352 silent payment address: `sp1...` on mainnet and `tsp1...` on the other networks (bech32m, witness version `q`, then the scan key and the spend key as 66 bytes). As BIP352 requires, a reader also reads an address of a version from 1 to 30 with at least 66 bytes of data, taking the first 66 as the two keys, and refuses version 31 and a version 0 of any other length. The coin's claim spends one input and pays one output, which must be the output BIP352 derives for the payee's address from that input. The input's key is the coin's output key `Q`, whose secret no one knows whole: the client knows `x_c`, the provider `x_r`. The output needs only the shared point `D = q · B_scan`, which the client computes from its own secret and the provider's share of the scan key, without telling the provider the payee's scan key.
 
 ### The share
 

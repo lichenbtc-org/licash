@@ -1,6 +1,6 @@
 # Payments
 
-This chapter specifies how notes are spent at a hub and how the result reaches the payee: the proposal and its witness, the offer and its grant, the owners' authorization, the release and its unlock, the payment object and what the payee checks, inquiries, and dust donations. It needs [01-primitives.md](01-primitives.md) (notation, hashes, signatures), [02-notes.md](02-notes.md) (addresses, outputs, the mask) and [04-hub-api.md](04-hub-api.md) (transport, problems, fees); the proofs themselves are [03-note-proofs.md](03-note-proofs.md)'s and the lock parts of a proposal are [06-locks.md](06-locks.md)'s.
+This chapter specifies how notes are spent at a hub and how the result reaches the payee: the proposal and its witness, the offer and its grant, the owners' authorization, the release and its unlock, the payment object and what the payee checks, inquiries, and dust donations. It needs [01-primitives.md](01-primitives.md) (notation, hashes, signatures), [02-notes.md](02-notes.md) (addresses, outputs, the mask) and [04-hub-api.md](04-hub-api.md) (transport, problems, fees); the proofs themselves are [03-note-proofs.md](03-note-proofs.md)'s and the lock parts of a proposal are [06-locks.md](06-locks.md)'s. Test vectors for this chapter are in [vectors/05-payments.json](vectors/05-payments.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -99,7 +99,7 @@ The witness is what the hub checks before it grants, and it is not part of the p
 
 A plain spend's witness is `292 × inputs + 6289 × outputs + 96` bytes. A reader MUST refuse a witness of any other length. Every proof takes the proposal id as its context. The proofs and their transcripts are [03-note-proofs.md](03-note-proofs.md)'s.
 
-The hub verifies that the witness has a `shown` for each input, a `range` for each output and a `balance` for each branch, that each input shown is a note it issued under the keyset, that each output is in range, and that each branch balances. Any failure answers `invalid`. The hub need not keep the witness after it answers: no dispute reads it.
+The hub verifies that the witness has a `shown` for each input, a `range` for each output and a `balance` for each branch, that each input shown is a note it issued under the keyset, that each output is in range, and that each branch balances. Only the hub can verify a witness: a `shown` is checked with the keyset's secrets ([03-note-proofs.md](03-note-proofs.md#showing-a-credential)), which no payer or payee holds. Any failure answers `invalid`. The hub need not keep the witness after it answers: no dispute reads it.
 
 ## Offer
 
@@ -197,7 +197,7 @@ The owner of each input signs one 32-byte digest with BIP340 Schnorr, under the 
 | Plain | `0` | `TH("licash/authorize-plain/v2", id)` |
 | Granted | `1` | `TH("licash/authorize-grant/v3", id, commitment)` |
 
-`id` is the 32-byte proposal id and `commitment` the 32-byte commitment of the grant's head ([The grant](#the-grant)). A granted authorization is the owner's word that the grant verified and opens whole under the unlock: nobody checks it for her afterwards, and a statement cites a granted spend by this signature and the unlock alone. A plain authorization names no grant and is for a spend with a lock ([06-locks.md](06-locks.md)); a spend without a lock is released only with a grant. A grant of a proposal with a lock is invalid.
+`id` is the 32-byte proposal id and `commitment` the 32-byte commitment of the grant's head ([The grant](#the-grant)). A granted authorization is the owner's word that the grant verified and opens whole under the unlock: nobody checks it for her afterwards, and a statement cites a granted spend by this signature and the unlock alone. A plain authorization names no grant and is for a spend with a lock ([06-locks.md](06-locks.md)); a spend without a lock is released only with a grant. A signed proposal that is plain and has no lock still decodes and verifies as bytes: it is the release that refuses it (check 6 of [Checks of a release](#checks-of-a-release)). A grant of a proposal with a lock is invalid.
 
 ### Signed proposal
 
@@ -277,7 +277,7 @@ The payment is what the payer hands the payee after the release. It is safe to s
 
 The payee MUST check, in this order, before it counts any note as its own:
 
-1. The keyset is the id of a keyset of a hub the payee has chosen to trust. A payee takes no hub's notes unasked. If the hub is trusted and the keyset unknown, the hub may have added a keyset: the payee SHOULD refresh the hub's info once and check again.
+1. The keyset is the id of a keyset of a hub the payee has chosen to trust. A payee takes no hub's notes unasked. A payment under a keyset the payee does not know is not taken, whatever hub it names. **Reference default:** the reference wallet keeps the keysets a hub first proved for good ([04-hub-api.md](04-hub-api.md#the-hub-identity)), so asking the hub's info again never makes such a payment one it takes.
 2. The signed proposal decodes and verifies under that keyset ([Signed proposal](#signed-proposal)): the proposal, the grant bound to its id and keyset with one packet for each output, and every owner signature.
 3. The authorization is granted.
 4. The unlock is a nonzero scalar `t` with `tG` equal to the grant's `unlock_key`.
@@ -326,6 +326,6 @@ A hub takes a spend below its fee as a donation exactly when all of these hold:
 1. It has no lock.
 2. Its fee is above 0 and below what the hub asks for its outputs.
 3. It has exactly one output.
-4. The output is the hub's own: with the hub's address from its info and the proposal's `eph`, the output unmasks to amount 0 at position 0 and its commitment is the one the address derives there.
+4. The output is the hub's own: the hub, receiving with the scan key of the address in its info and the proposal's `eph` ([02-notes.md](02-notes.md#receiving)), unmasks the output to amount 0 at position 0, and its commitment is the one that address derives there.
 
 The witness then proves that the inputs equal the fee, so all their value is the fee. The offer and the release are those of any spend, and the fee counts as the hub's income. A spend with a lock is answered `timed`; a spend below the fee that fails rules 3 or 4, or whose fee is 0, is answered `fee`, naming what was due and what was paid. The hub makes this test only for a spend whose fee is below what it asks, after the lock and output-limit checks and before it verifies the witness (checks 5 to 8 of the [Offer](#offer)). **Reference default:** a wallet donates only a whole balance at a hub that is at most 10 sat (`DUST_DONATION_MOST`) and no more than the hub's fee for a payment, in at most 8 spends of at most 64 notes of one keyset each.

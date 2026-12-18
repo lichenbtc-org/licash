@@ -1,6 +1,6 @@
 # Codes and text forms
 
-This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys.
+This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys. Test vectors for this chapter are in [vectors/16-codes.json](vectors/16-codes.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -257,6 +257,8 @@ A payer's wallet reads, after trimming and an optional `lightning:` (in either c
 | `lnurlp://host/path` ([LUD-17](https://github.com/lnurl/luds/blob/luds/17.md)) | `https://host/path`, or `http://` for an onion service or on regtest |
 | `name@domain` ([LUD-16](https://github.com/lnurl/luds/blob/luds/16.md)) | `https://domain/.well-known/lnurlp/name`, or `http://` for an onion service or on regtest |
 
+**Reference default:** the reference names the payee to the payer as the URL's host without its port for an `lnurl1...`, as the host as written for `lnurlp://`, and as `name@domain` for a Lightning Address.
+
 In a Lightning Address the name is not empty and has ASCII letters, digits and `-_.+` (it is lowercased), and the domain has ASCII letters, digits and `-.:`, a host with a `.` (any host on regtest), and no leading or trailing `.`. A payer MUST ask only over HTTPS (or HTTP to an onion service, or on regtest), with no credentials in the URL, and off regtest not at an IP address that is not public. It MUST refuse an answer whose `tag` is not `payRequest`, whose callback is not at the host asked or at a public host, or whose range of amounts is empty or has a maximum below 1,000 msat. It asks the callback with `amount` in msat within the range and MUST check the invoice it gets: of its network, unexpired, asking exactly that amount, and with a description hash equal to the SHA-256 of the `metadata` the service showed, so that the service cannot swap what is paid for.
 
 ## Bearer notes
@@ -331,7 +333,7 @@ The hub learns that the notes it is asked about belong together, as they did whe
 
 ### The QR form of a bearer note
 
-A note whose text, in uppercase and with its `LICASH:`, is at most 600 characters (`STATIC_QR_MAX`) is shown as one QR code of that uppercase text. A longer note is shown as the frames of an animated QR code: a [Blockchain Commons UR](https://github.com/BlockchainCommons/Research/blob/master/papers/bcr-2020-005-ur.md) of the type `licash-bearer`, whose payload is the bytes of the note as a CBOR byte string.
+A note whose text, in uppercase and with its `LICASH:`, is at most 600 characters (`STATIC_QR_MAX`) is shown as one QR code of that uppercase text. With the tails of this version no note is that short (the smallest, one note with a plain issuance at a hub whose `rest` is one byte, is 365 bytes and 610 characters), so every note is shown as frames; a reader MUST still read a note given as one text. A longer note is shown as the frames of an animated QR code: a [Blockchain Commons UR](https://github.com/BlockchainCommons/Research/blob/master/papers/bcr-2020-005-ur.md) of the type `licash-bearer`, whose payload is the bytes of the note as a CBOR byte string.
 
 - The bytewords are those of the Blockchain Commons bytewords specification (BCR-2020-012) in the minimal style: two letters for each byte, with the CRC-32 the style appends.
 - Bytes that fit one fragment (the CBOR byte string, header included, is at most the fragment size) are one text, `ur:licash-bearer/<bytewords>`. Larger ones are the parts of a fountain code ([BCR-2024-001](https://github.com/BlockchainCommons/Research/blob/master/papers/bcr-2024-001-multipart-ur.md)), `ur:licash-bearer/<n>-<count>/<bytewords>`. The first `count` parts are the chunks, and any part after them is the exclusive or of chunks chosen by the code, so that a part replaces any chunk a scanner missed. A writer gives the `count` chunks and as many mixed parts after them, for a display to loop through.

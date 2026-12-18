@@ -53,6 +53,10 @@ The arguments for why the protocol is secure and private are in the [paper](../.
 | A swap provider | 01 to 06, 12 to 14 |
 | A bridge | 01 to 06, 12, 14, 19 |
 
+## Test vectors
+
+[vectors/](vectors/README.md) holds test vectors for chapters 01, 02, 03, 05, 06, 09, 13 and 16: for fixed inputs, the values the reference implementation computes by a chapter's rules and the inputs it refuses, as one JSON file a chapter. An implementation in another language computes each output from its input and compares. The files are built by the reference's own tests, which fail when a file and the code differ, so a vector that disagrees with a chapter shows an error in the chapter. The format, the commands and the list of files are in that directory's [README](vectors/README.md).
+
 ## Conventions
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174), when in capitals.

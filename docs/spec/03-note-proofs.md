@@ -1,6 +1,6 @@
 # Note proofs
 
-This chapter specifies every proof of the value-note scheme: the transcript they share and, for each proof, its statement, its prover, its bytes and its verification equations, so that an independent implementation produces proofs the reference verifies and verifies the reference's proofs. Read [01-primitives.md](01-primitives.md) first for the group, `H`, points, scalars and `THs`, and [02-notes.md](02-notes.md) for keysets, the commitment `C` and the note's bytes. Where each proof travels inside a spend or a grant is [05-payments.md](05-payments.md)'s.
+This chapter specifies every proof of the value-note scheme: the transcript they share and, for each proof, its statement, its prover, its bytes and its verification equations, so that an independent implementation produces proofs the reference verifies and verifies the reference's proofs. Read [01-primitives.md](01-primitives.md) first for the group, `H`, points, scalars and `THs`, and [02-notes.md](02-notes.md) for keysets, the commitment `C` and the note's bytes. Where each proof travels inside a spend or a grant is [05-payments.md](05-payments.md)'s. Test vectors for this chapter are in [vectors/03-note-proofs.json](vectors/03-note-proofs.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

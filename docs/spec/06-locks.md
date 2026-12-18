@@ -1,6 +1,6 @@
 # Locks
 
-This chapter covers the lock: a spend of notes with a Pay branch and a Refund branch, decided by a preimage of a hash, a scalar of a point, or a Bitcoin transaction. It specifies the three kinds, their terms, the hub's lock terms, every lock route of the hub, the certificate the hub signs, the early release of a lock, timing across hubs, and what a wallet checks. Read [01-primitives.md](01-primitives.md) and [02-notes.md](02-notes.md) first; the general bytes of a proposal, its witness and its owner signatures are in [05-payments.md](05-payments.md), the info document and the problem format in [04-hub-api.md](04-hub-api.md), and the checkpoint and the records read from Bitcoin in [11-statement.md](11-statement.md).
+This chapter covers the lock: a spend of notes with a Pay branch and a Refund branch, decided by a preimage of a hash, a scalar of a point, or a Bitcoin transaction. It specifies the three kinds, their terms, the hub's lock terms, every lock route of the hub, the certificate the hub signs, the early release of a lock, timing across hubs, and what a wallet checks. Read [01-primitives.md](01-primitives.md) and [02-notes.md](02-notes.md) first; the general bytes of a proposal, its witness and its owner signatures are in [05-payments.md](05-payments.md), the info document and the problem format in [04-hub-api.md](04-hub-api.md), and the checkpoint and the records read from Bitcoin in [11-statement.md](11-statement.md). Test vectors for this chapter are in [vectors/06-locks.json](vectors/06-locks.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -91,7 +91,7 @@ Every integer is big-endian. `profile` is the network tag of [01-primitives.md](
 
 ### Hash terms
 
-73 bytes.
+73 bytes. The reference and the domain tags call a hash lock a timed lock (`TimedTerms`, `licash/timed-lock-terms/v1`, `licash/timed-lock-admission/v1`): the two names are one kind.
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ Let `now` be the height the hub's scan has reached when it admits the lock (at l
 2. `depth >= min_depth`, for a transaction lock `depth >= tx_min_depth`.
 3. The hub's scan is synced to the chain's tip as its backend says ([Making a lock](#making-a-lock-post-v1lock)).
 4. Of a transaction lock, `start >= now`.
-5. `expiry > now`, and `expiry + depth + reaction <= now + window`, none of the sums overflowing a `u32`.
+5. `expiry > now`, and `expiry + depth + reaction <= now + window`. Neither sum may overflow a `u32`: a lock is refused when `expiry + depth + reaction` or `now + window` does.
 6. `expiry + depth + reaction <= h_c + max_headers`.
 
 A wallet derives the latest expiry the hub admits for a lock of `depth`, from the info, as:
@@ -584,11 +584,11 @@ When the party paid a lock it did not issue (a swap provider that pays at a hub)
 e_in >= e + depth + reaction + confirm + span + detect + margin + 1
 ```
 
-which is [docs/protocol.md](../protocol.md)'s `e_in > e_out + forced span + confirm + detect + margin`, with `depth` and `reaction` in the forced span. The upstream hub's `w` must admit that expiry: `e_in + depth_in + reaction_in <= now + w_in`. A party that knows nothing of the contracts protecting its notes at the hub takes `span` as the hub's `window`, and the lead is then `forced + confirm + detect + margin + 1`, `forced` being `locks.forced` of [The hub's lock terms](#the-hubs-lock-terms).
+which is [docs/protocol.md](../protocol.md)'s `e_in > e_out + forced span + confirm + detect + margin`, with `depth` and `reaction` in the forced span. The upstream hub's `w` must admit that expiry: `e_in + depth_in + reaction_in <= now + w_in`. A party that knows nothing of the contracts protecting its notes at the hub takes `span` as the hub's `window` and `depth` as the hub's least, `max(min_depth, 1)`, and the lead is then `forced + confirm + detect + margin + 1`, `forced` being `locks.forced` of [The hub's lock terms](#the-hubs-lock-terms).
 
 ### What each hop checks
 
-`expiries(terminal, route)` computes the expiries of a route of `m` locks, the recipient's lock first: `e_0 = terminal`, and `e_{k+1} = e_k + detect_k + confirm_k + margin_k + 1` with the parameters of hop `k`. A route is admissible at height `now` when it has one expiry per hop, each hop admits its expiry (`e_k > now` and `e_k + depth_k + reaction_k <= now + w_k`, none of the sums overflowing), and each `e_{k+1} >= e_k + detect_k + confirm_k + margin_k + 1`. Each hop MUST check, for the lock it makes at its hub:
+`expiries(terminal, route)` computes the expiries of a route of `m` locks, the recipient's lock first: `e_0 = terminal`, and `e_{k+1} = e_k + detect_k + confirm_k + margin_k + 1` with the parameters of hop `k`. A route is admissible at height `now` when it has one expiry per hop (a route of no hop, with no expiry, is admissible), each hop admits its expiry (`e_k > now` and `e_k + depth_k + reaction_k <= now + w_k`, none of the sums overflowing), and each `e_{k+1} >= e_k + detect_k + confirm_k + margin_k + 1`. Each hop MUST check, for the lock it makes at its hub:
 
 - the hub's own admission rules, from its info;
 - that the lock upstream of it expires no earlier than the inequality above for the hop that pays it, the forced one when the party did not issue the lock;

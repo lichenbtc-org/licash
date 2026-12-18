@@ -1,6 +1,6 @@
 # Primitives and encodings
 
-This chapter defines exactly what the notation of the [README](README.md) names: the group and its point and scalar encodings, the hashes, the second generator `H`, signatures, the canonical byte framing, bytes and amounts in JSON and in text, and the networks. Every other chapter builds on it.
+This chapter defines exactly what the notation of the [README](README.md) names: the group and its point and scalar encodings, the hashes, the second generator `H`, signatures, the canonical byte framing, bytes and amounts in JSON and in text, and the networks. Every other chapter builds on it. Test vectors for this chapter are in [vectors/01-primitives.json](vectors/01-primitives.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## The group
 
