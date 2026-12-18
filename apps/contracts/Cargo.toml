@@ -65,6 +65,10 @@ faults = ["node"]
 # though they are owed whole, and loses: for tests of their contest.
 forced-disputes = ["node"]
 
+[[test]]
+name = "vectors"
+required-features = ["node"]
+
 [dev-dependencies]
 async-trait = "0.1"
 k256 = "0.13"
