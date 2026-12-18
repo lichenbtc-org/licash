@@ -42,6 +42,8 @@ Each tag is passed to $`\mathrm{TH}`$ or $`\mathrm{THs}`$ of [01-primitives.md](
 | `licash/code/hub` | Hub id, from the hub's address | [16-codes.md](16-codes.md#the-hub-id) |
 | `licash/code/seed` | Seed of an extra payment code | [16-codes.md](16-codes.md#what-the-seed-derives) |
 | `licash/codes/seed` | Root of a wallet's extra codes, from its seed | [16-codes.md](16-codes.md#what-the-seed-derives) |
+| `licash/contract-backup/recovery/v1` | Key of the backup record of a contract's recovery | [17-backups.md](17-backups.md#the-record-keys) |
+| `licash/contract-backup/v1` | Key of the backup record of a contract | [17-backups.md](17-backups.md#the-record-keys) |
 | `licash/contract-open/v1` | Digest a holder's deposit key signs to open a contract | [08-opening.md](08-opening.md#open) |
 | `licash/contract/holder` | Root of a holder's keys for one contract | [07-contract.md](07-contract.md#derivation) |
 | `licash/contract/hub` | Root of a hub's keys for one contract | [07-contract.md](07-contract.md#derivation) |
@@ -110,7 +112,7 @@ Each tag is passed to $`\mathrm{TH}`$ or $`\mathrm{THs}`$ of [01-primitives.md](
 
 ## Tags of TH340
 
-**Reference:** `crates/licash-onchain/src/key_agg.rs` (`tagged`, `key_agg`), `crates/licash-onchain/src/silent.rs` (`tagged`, `Scanner::fallback`), `crates/licash-onchain/src/silent_claim.rs` (`tagged`, `challenge`), `crates/licash-onchain/src/cosign.rs` (`deterministic_nonce`)
+**Reference:** `crates/licash-onchain/src/key_agg.rs` (`tagged`, `key_agg`), `crates/licash-onchain/src/silent.rs` (`tagged`, `Scanner::fallback`), `crates/licash-onchain/src/silent_claim.rs` (`tagged`, `challenge`), `crates/licash-onchain/src/cosign.rs` (`deterministic_nonce`), `apps/mobile/core/src/snapshot.rs` (`tagged`)
 
 Each tag is passed to $`\mathrm{TH340}`$, the tagged hash of BIP340 ([01-primitives.md](01-primitives.md#hashes)): $`\mathrm{SHA256}(\mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} \mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} \mathit{parts})`$.
 
@@ -127,6 +129,9 @@ Each tag is passed to $`\mathrm{TH340}`$, the tagged hash of BIP340 ([01-primiti
 | `TapBranch` | Hash of a Taproot branch | BIP341 | [13-swaps-onchain.md](13-swaps-onchain.md#tree-output-key-and-address) |
 | `TapLeaf` | Hash of a Taproot leaf | BIP341 | [13-swaps-onchain.md](13-swaps-onchain.md#tree-output-key-and-address) |
 | `TapTweak` | Tweak of a Taproot output key | BIP341 | [13-swaps-onchain.md](13-swaps-onchain.md#tree-output-key-and-address) |
+| `licash/backup/blob` | Name of a folder backup's blob, from the seal key and the digest of the state | Licash | [17-backups.md](17-backups.md#folder-keys-and-names) |
+| `licash/backup/folder` | Folder id of a folder backup, from the seed and the network | Licash | [17-backups.md](17-backups.md#folder-keys-and-names) |
+| `licash/backup/key` | Seal key of a folder backup's files, from the seed and the network | Licash | [17-backups.md](17-backups.md#folder-keys-and-names) |
 | `licash/payout-share` | Challenge of a silent payout's share proof | Licash | [13-swaps-onchain.md](13-swaps-onchain.md#the-share) |
 | `licash/payout-share-nonce` | Nonce of a silent payout's share proof | Licash | [13-swaps-onchain.md](13-swaps-onchain.md#the-share) |
 | `licash/silent/fallback` | Tweak of a fallback output of silent payment keys | Licash | [18-chain-data.md](18-chain-data.md#fallback-outputs) |
@@ -146,7 +151,7 @@ Strings that separate one use from another without being the tag of a $`\mathrm{
 
 ## Magic prefixes
 
-**Reference:** `crates/licash/src/` (`note.rs`, `authorization.rs`, `release.rs`, `spend.rs`, `source.rs`, `chain.rs`, `base.rs`, `recovery.rs`, `value.rs`), `crates/licash-contract/src/wire.rs` (`MAGIC`, `VERSION`, `VERSION_WOTS`), `crates/licash-wallet/src/` (`txlocks.rs`, `checkpoint.rs`, `bearer.rs`, `bearer_drop.rs`, `imports.rs`, `payment_note.rs`)
+**Reference:** `crates/licash/src/` (`note.rs`, `authorization.rs`, `release.rs`, `spend.rs`, `source.rs`, `chain.rs`, `base.rs`, `recovery.rs`, `value.rs`), `crates/licash-contract/src/wire.rs` (`MAGIC`, `VERSION`, `VERSION_WOTS`), `crates/licash-wallet/src/` (`txlocks.rs`, `checkpoint.rs`, `bearer.rs`, `bearer_drop.rs`, `imports.rs`, `payment_note.rs`), `apps/mobile/core/src/snapshot.rs` (`MAGIC`)
 
 A prefix is the first bytes of the encoding it starts, and a reader MUST refuse bytes that do not start with the one expected. A `\x` escape is one byte. The version and format bytes in the last rows are alone at the head of their encodings. The length is in bytes.
 
@@ -180,6 +185,11 @@ A prefix is the first bytes of the encoding it starts, and a reader MUST refuse 
 | `LICASH-F\x23` | `4c49434153482d4623` | 9 | Filing, Tx format, funded | [09-claim.md](09-claim.md#the-published-bytes) |
 | `LICASH-CP\x02` | `4c49434153482d435002` | 10 | Checkpoint of the header chain | [11-statement.md](11-statement.md#bytes) |
 | `LCK1` | `4c434b31` | 4 | Plaintext of a sealed backup object | [17-backups.md](17-backups.md#the-sealed-object) |
+| `LCAB` | `4c434142` | 4 | Sealed file of a folder backup, a snapshot or a blob | [17-backups.md](17-backups.md#the-sealed-file) |
+| `LCOC` | `4c434f43` | 4 | Compact holder state in a contract's backup record | [17-backups.md](17-backups.md#the-compact-holder-state) |
+| `\x01` | `01` | 1 | Body of a contract's backup record (kind byte) | [17-backups.md](17-backups.md#the-contract-body) |
+| `\x02` | `02` | 1 | Body of a recovery's backup record (kind byte) | [17-backups.md](17-backups.md#the-recovery-body) |
+| `\x01` | `01` | 1 | Status of a contract's backup record (version byte) | [17-backups.md](17-backups.md#the-status) |
 | `\x01` | `01` | 1 | Payment note plaintext (format byte) | [15-delivery.md](15-delivery.md#the-plaintext) |
 | `\x01` | `01` | 1 | Bearer drop (version byte) | [16-codes.md](16-codes.md#the-bytes-of-a-drop) |
 | `\x02` | `02` | 1 | Bearer note (version byte) | [16-codes.md](16-codes.md#the-bytes-of-a-bearer-note) |
@@ -281,7 +291,7 @@ The table lists every code a problem document carries. The status is that of `Co
 
 ## Versions
 
-**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `INFO`), `crates/licash/src/base.rs` (`BASE_TAG`, `GRAPH_VERSION`), `crates/licash/src/recovery.rs` (`Format`), `crates/licash-contract/src/wire.rs` (`MAGIC`, `VERSION`, `VERSION_WOTS`, `version_of`), `crates/licash/src/note.rs`, `crates/licash/src/value.rs`, `crates/licash/src/spend.rs`, `crates/licash/src/authorization.rs`, `crates/licash/src/source.rs`, `crates/licash/src/chain.rs`, `crates/licash/src/release.rs`, `crates/licash-wallet/src/checkpoint.rs` (`FORMAT`, `MAGIC`), `crates/licash-wallet/src/imports.rs` (`FORMAT`, `FORMAT_LOCKS`), `crates/licash-wallet/src/bearer.rs` (`VERSION`), `crates/licash-wallet/src/bearer_drop.rs` (`VERSION`), `crates/licash-wallet/src/payment_note.rs` (`FORMAT`), `crates/licash-api/src/bridge.rs` (`Signed::digest`)
+**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `INFO`), `crates/licash/src/base.rs` (`BASE_TAG`, `GRAPH_VERSION`), `crates/licash/src/recovery.rs` (`Format`), `crates/licash-contract/src/wire.rs` (`MAGIC`, `VERSION`, `VERSION_WOTS`, `version_of`), `apps/mobile/core/src/snapshot.rs` (`VERSION`, `KIND`, `FORMAT`), `crates/licash/src/note.rs`, `crates/licash/src/value.rs`, `crates/licash/src/spend.rs`, `crates/licash/src/authorization.rs`, `crates/licash/src/source.rs`, `crates/licash/src/chain.rs`, `crates/licash/src/release.rs`, `crates/licash-wallet/src/checkpoint.rs` (`FORMAT`, `MAGIC`), `crates/licash-wallet/src/imports.rs` (`FORMAT`, `FORMAT_LOCKS`), `crates/licash-wallet/src/bearer.rs` (`VERSION`), `crates/licash-wallet/src/bearer_drop.rs` (`VERSION`), `crates/licash-wallet/src/payment_note.rs` (`FORMAT`), `crates/licash-api/src/bridge.rs` (`Signed::digest`)
 
 Three numbers of a contract are kept apart and never compared: the graph id, the recipe's `GRAPH_VERSION` and the opening's wire version. The graph id is the Base's `id`, any `u32`: it selects the rules of the contract (its transactions, its payouts, what the statement and the claim read), the reference builds 16 and above, and it is fixed for the life of the contract. The recipe's `GRAPH_VERSION` is the Base's `graph_version`, the version of Lichen's graph shape: exactly 3, the only value a reader accepts. The opening's wire version is the `u16` after the magic of every envelope of an opening: 3 below graph id 18 and 4 from it, a function of the graph id, so that a message of the other version for that graph is refused ([07-contract.md](07-contract.md#three-numbers)). The Base's form byte, the last byte of its tag, is a fourth number and is 8.
 
@@ -309,6 +319,9 @@ Three numbers of a contract are kept apart and never compared: the graph id, the
 | The bridge's signed request | Tag `licash/bridge/request/v2` | The digest every management request is signed over | [19-bridge.md](19-bridge.md#the-digest) |
 | A backup object | Magic `LCK1` | The first 4 bytes of an object's plaintext | [17-backups.md](17-backups.md#the-sealed-object) |
 | A backup checkpoint | `format` 2 (the reference reader also reads 1) | The first item of the CBOR array | [17-backups.md](17-backups.md#what-is-backed-up) |
+| A folder backup file | Magic `LCAB`, `version` 1, `kind` 1 for a snapshot and 2 for a blob | The first 6 bytes of a sealed file | [17-backups.md](17-backups.md#the-sealed-file) |
+| A folder backup manifest | `kind` `licash-auto-backup`, `format` 1 | `kind` and `format` of `manifest.json` | [17-backups.md](17-backups.md#the-manifest) |
+| A contract's backup records | Body kinds `0x01` (contract) and `0x02` (recovery, `format` 2), status version `0x01`, holder state `LCOC` with `format` 10 (11 with her own key) and derivation 2 | The first byte of a body and of a status; the header of the holder state | [17-backups.md](17-backups.md#the-contract-records) |
 | A sealed export of the bridge | `0x03` notes alone, `0x04` with the refunds of locks | The first byte of the `export` message | [19-bridge.md](19-bridge.md#the-sealed-export) |
 | A bearer note | Version `0x02` | The first byte of its bytes | [16-codes.md](16-codes.md#the-bytes-of-a-bearer-note) |
 | A bearer drop | Version `0x01` | The first byte of its bytes | [16-codes.md](16-codes.md#the-bytes-of-a-drop) |
@@ -356,7 +369,7 @@ The tag `0x02` is unassigned, and a reader refuses a tag or a name that is not i
 
 ## Protocol constants
 
-**Reference:** `crates/licash/src/value.rs`, `crates/licash/src/note.rs`, `crates/licash/src/spend.rs`, `crates/licash/src/authorization.rs`, `crates/licash/src/release.rs`, `crates/licash/src/chain.rs`, `crates/licash/src/base.rs` (`MAX_BASE_BYTES`), `crates/licash/src/recovery.rs` (`MAX_PUBLICATION_BYTES`, `MAX_CERTIFICATE_BYTES`, `MAX_EVIDENCE`), `crates/licash/src/claim.rs` (`MAX_ITEMS`), `crates/licash/src/inquiry.rs`, `crates/licash-contract/src/graph.rs`, `crates/licash-contract/src/dispute.rs`, `crates/licash-contract/src/lib.rs` (`MAX_INSTANCES`), `crates/licash-statement/src/lib.rs` (`SLOT_VOUT`, `CARRIER_BUDGET`, `CARRIER_PUSH`, `JOURNAL_LEN`), `crates/licash-api/src/lib.rs`, `crates/licash-api/src/inbox.rs`, `crates/licash-api/src/swaps.rs`, `crates/licash-api/src/bridge.rs`, `crates/licash-api/src/backups.rs`, `crates/licash-wallet/src/code.rs`, `crates/licash-wallet/src/bearer.rs`, `crates/licash-wallet/src/payment_note.rs`, `crates/licash-wallet/src/checkpoint.rs`, `apps/nostr/src/announce.rs`, `apps/nostr/src/mailbox/envelope.rs`, `apps/bridge/src/lnurl.rs`, `apps/bridge/src/nwc.rs`, `crates/licash-onchain/src/silent.rs` (`K_MAX`)
+**Reference:** `crates/licash/src/value.rs`, `crates/licash/src/note.rs`, `crates/licash/src/spend.rs`, `crates/licash/src/authorization.rs`, `crates/licash/src/release.rs`, `crates/licash/src/chain.rs`, `crates/licash/src/base.rs` (`MAX_BASE_BYTES`), `crates/licash/src/recovery.rs` (`MAX_PUBLICATION_BYTES`, `MAX_CERTIFICATE_BYTES`, `MAX_EVIDENCE`), `crates/licash/src/claim.rs` (`MAX_ITEMS`), `crates/licash/src/inquiry.rs`, `crates/licash-contract/src/graph.rs`, `crates/licash-contract/src/dispute.rs`, `crates/licash-contract/src/lib.rs` (`MAX_INSTANCES`), `crates/licash-statement/src/lib.rs` (`SLOT_VOUT`, `CARRIER_BUDGET`, `CARRIER_PUSH`, `JOURNAL_LEN`), `crates/licash-api/src/lib.rs`, `crates/licash-api/src/inbox.rs`, `crates/licash-api/src/swaps.rs`, `crates/licash-api/src/bridge.rs`, `crates/licash-api/src/backups.rs`, `crates/licash-wallet/src/code.rs`, `crates/licash-wallet/src/bearer.rs`, `crates/licash-wallet/src/payment_note.rs`, `crates/licash-wallet/src/checkpoint.rs`, `apps/mobile/core/src/snapshot.rs` (`MOST`, `SEALED_MOST`, `MAX_FILES`), `apps/nostr/src/announce.rs`, `apps/nostr/src/mailbox/envelope.rs`, `apps/bridge/src/lnurl.rs`, `apps/bridge/src/nwc.rs`, `crates/licash-onchain/src/silent.rs` (`K_MAX`)
 
 Values a chapter states as a reference default are left out. Sizes are in bytes unless the unit column says otherwise.
 
@@ -459,6 +472,8 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 | Backup object parts | nonce 24, tag 16, plaintext 32,728, header 18, chunk 32,710 | bytes | The layout of an object | [17-backups.md](17-backups.md#the-sealed-object) |
 | Backup parts | 16 for a checkpoint, 1 to 64 for a record | count | `parts` of a write | [17-backups.md](17-backups.md#the-sealed-object), [What is backed up](17-backups.md#what-is-backed-up) |
 | Backup record status | 4,096 | bytes | `status` of a record | [17-backups.md](17-backups.md#what-is-backed-up) |
+| Folder backup file | 26 header, 24 nonce, 16 tag, plaintext at most 67,108,864 | bytes | A sealed file; a file of more than 67,108,930 is none | [17-backups.md](17-backups.md#the-sealed-file) |
+| Folder backup manifest | 4 MiB, at most 100,000 files | bytes, count | `manifest.json` and the files of an archive | [17-backups.md](17-backups.md#the-snapshot-archive) |
 | Tweaks request | 144 | blocks | `count` of the tweaks route | [18-chain-data.md](18-chain-data.md#the-route) |
 | Immutable depth | 144 | blocks | A tweaks answer is marked immutable only this far below the newest indexed block | [18-chain-data.md](18-chain-data.md#caching) |
 | Silent payment outputs | 2323 | count | `K_MAX`, the most outputs to one receiver in one transaction | [18-chain-data.md](18-chain-data.md#finding-the-outputs-on-chain) |
