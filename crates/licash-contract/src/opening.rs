@@ -1637,12 +1637,6 @@ impl Hub {
     pub fn funded_notes(&self) -> Option<&wire::FundedNotes> {
         Some(&self.open.as_ref()?.funded)
     }
-    /// The preimage the Hub issues her funded notes under, its own lock's:
-    /// of this opening's secret alone, so that every issuance asked is
-    /// the same lock, and no other contract's.
-    pub fn funded_preimage(&self) -> [u8; 32] {
-        licash::crypto::tagged_hash("licash/funded-preimage/v1", &[&self.secret])
-    }
     /// Her own key the contract's proofs verify under, if her Open
     /// carries one ([`wire::Open::setup`]).
     pub fn own_key(&self) -> Option<&Arc<lichen_babe::sp1::Key>> {
