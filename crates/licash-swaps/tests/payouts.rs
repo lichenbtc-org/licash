@@ -3,6 +3,7 @@
 //! the tests mine it.
 
 use licash::amount::Msat;
+mod hashed;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -18,6 +19,7 @@ use std::{
 use bitcoin::{
     hashes::Hash, transaction, Amount, BlockHash, FeeRate, OutPoint, Transaction, TxIn, TxOut, Txid,
 };
+use hashed::point_under_a_hash;
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{
     swaps::{self, ChainRequest, Part},
@@ -1374,6 +1376,45 @@ async fn a_payout_is_declined_beyond_the_providers_terms() {
         Err(problem) => assert!(problem.message.contains("another swap"), "{problem:?}"),
         Ok(swap) => panic!("{swap:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_payout_is_declined_for_a_point_lock_before_its_coin_is_funded() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.net.open_point_locks(A);
+    let from = eco.net.hub(A).info().address;
+    let provider = eco.provider().wallet().address();
+    let (_, _, point) = point_under_a_hash();
+    let lock = eco
+        .client
+        .lock_point(A, &provider, Msat::sats(1_300), &point, None)
+        .await
+        .unwrap();
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let request = ChainRequest::new(&from, &id, [2; 32], 1_000);
+    let request = ChainRequest {
+        claim: licash_api::Hex(
+            bitcoin::secp256k1::SecretKey::from_slice(&[3; 32])
+                .unwrap()
+                .x_only_public_key(&bitcoin::secp256k1::Secp256k1::new())
+                .0
+                .serialize()
+                .to_vec(),
+        ),
+        ..request
+    };
+    let problem = eco
+        .provider()
+        .take_payout(&request, &eco.pool)
+        .await
+        .unwrap_err();
+    assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    assert!(problem.message.contains("point lock"), "{problem:?}");
+    assert!(eco.pool.waiting().is_empty());
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.provider().payout(&id).unwrap().is_none());
+    assert_eq!(eco.provider_coins(), STOCK);
 }
 
 #[tokio::test]

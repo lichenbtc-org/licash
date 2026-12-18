@@ -3,12 +3,14 @@
 //! trusts, and the provider takes the client's lock in the HTLCs' stead,
 //! no Lightning payment made.
 
+mod hashed;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
 
 use std::sync::Arc;
 
+use hashed::point_under_a_hash;
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash::Msat;
 use licash_api::{
@@ -244,6 +246,11 @@ impl Eco {
     /// its invoice and hash.
     async fn receive(&self, amount: u64, seed: u8) -> (String, [u8; 32]) {
         let hash = lock_hash(&[seed; 32]);
+        (self.receive_under(amount, hash).await, hash)
+    }
+
+    /// The payee's receipt of `amount` under `hash`: its invoice.
+    async fn receive_under(&self, amount: u64, hash: [u8; 32]) -> String {
         let request = ReceiveRequest {
             hub: self.net.hub(A).info().address,
             address: self.payee.address(),
@@ -254,7 +261,7 @@ impl Eco {
             description_hash: None,
         };
         let receiving = self.provider().receive(&request, None).await.unwrap();
-        (receiving.request, hash)
+        receiving.request
     }
 
     /// A lock of the client paying `invoice` of `sat` and the provider's
@@ -515,6 +522,31 @@ async fn a_receipt_is_not_paid_in_notes_by_locks_at_several_hubs() {
     assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Open);
     let answer = eco.provider().take_invoice(&request).await.unwrap();
     assert_eq!(answer.state, State::Accepted);
+}
+
+#[tokio::test]
+async fn a_point_lock_under_a_receipts_hash_takes_nothing_over() {
+    let eco = Eco::new().await;
+    eco.net.open_point_locks(A);
+    let (_, hash, point) = point_under_a_hash();
+    let invoice = eco.receive_under(100, hash).await;
+    let pays = terms(&eco.node).pays(Msat::sats(102));
+    let address = eco.provider().wallet().address();
+    let lock = eco
+        .client
+        .lock_point(A, &address, pays, &point, Some(eco.height() + 100))
+        .await
+        .unwrap();
+    let id = ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let request = LightningRequest::new(&eco.net.hub(A).info().address, &id, &invoice);
+    let problem = eco.provider().take_invoice(&request).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    assert!(problem.message.contains("point lock"), "{problem:?}");
+    assert!(eco.node.sent().is_empty());
+    assert!(eco.provider().records(1).unwrap().is_empty());
+    assert!(eco.provider().invoice(&id).unwrap().is_none());
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Open);
+    assert_eq!(eco.receipt(&hash), ReceiptState::Open);
 }
 
 #[tokio::test]

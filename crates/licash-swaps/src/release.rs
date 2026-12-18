@@ -103,4 +103,21 @@ impl<T: Transport> Provider<T> {
         }
         self.wallet.incoming(from, &id).await.map_err(refused)
     }
+
+    /// [`Provider::incoming`] of a lock a preimage pays: a hash lock. A point
+    /// lock's `hash` is its point's x coordinate, which no preimage of it
+    /// pays, so it is declined.
+    pub(crate) async fn incoming_hashed(
+        &self,
+        from: &str,
+        key: &[u8; 32],
+    ) -> Result<licash_wallet::Incoming, Problem> {
+        let incoming = self.incoming(from, key).await?;
+        if incoming.point.is_some() {
+            return Err(declined(
+                "the lock is a point lock: an invoice or a payout is paid by a lock under a hash",
+            ));
+        }
+        Ok(incoming)
+    }
 }

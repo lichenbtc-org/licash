@@ -2,12 +2,14 @@
 //! locks at hub A, from an in-memory Lightning node.
 
 use licash::amount::Msat;
+mod hashed;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
 
 use std::sync::{Arc, Mutex};
 
+use hashed::point_under_a_hash;
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash_api::{
     swaps::{self, LightningRequest, Part, State},
@@ -521,6 +523,33 @@ async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
         .await
         .unwrap_err();
     assert_eq!(problem.code, Code::Invalid, "{problem:?}");
+}
+
+#[tokio::test]
+async fn a_point_lock_under_the_invoices_hash_is_declined_before_the_invoice_is_paid() {
+    let eco = Eco::new().await;
+    eco.net.open_point_locks(A);
+    let (preimage, hash, point) = point_under_a_hash();
+    let request = eco
+        .node
+        .invoice(100_000, hash, DELTA, Outcome::Pay(preimage));
+    let pays = terms(&eco.node).pays(Msat::sats(100));
+    let address = eco.provider().wallet().address();
+    let lock = eco
+        .client
+        .lock_point(A, &address, pays, &point, Some(eco.height() + 100))
+        .await
+        .unwrap();
+    let problem = eco
+        .provider()
+        .take_invoice(&eco.request(&lock, &request))
+        .await
+        .unwrap_err();
+    assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    assert!(problem.message.contains("point lock"), "{problem:?}");
+    assert!(eco.node.sent().is_empty());
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.provider().invoice(&lock_id(&lock)).unwrap().is_none());
 }
 
 #[tokio::test]

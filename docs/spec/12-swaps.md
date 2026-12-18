@@ -524,7 +524,7 @@ The provider checks in this order. Every refusal is a problem ([04-hub-api.md](0
 | 8 | Its node reports its channels' liquidity (else `unavailable`), and `amount + fee.due(amount)` is at most the sum of its channels' local balances (the `max_msat` its info document shows). | `declined` |
 | 9 | The locks are distinct; each lock of `parts` is at a hub it swaps at, no two locks are at one hub; no other request is taking any of the locks at this moment; none is a part of another swap, or is the first lock of one. | `declined`, or `unavailable` for a request in progress |
 | 10 | The first lock was not given up by the provider ("Giving up a lock"), is held at its hub (the provider reads it there) and pays the provider. A hub that does not know the lock, or a lock that pays the provider nothing, is `declined`. | `declined`, `invalid`, or `unavailable` if the hub cannot be reached |
-| 11 | The lock is under the invoice's payment hash. | `declined` |
+| 11 | The lock is a hash lock, under the invoice's payment hash. A point lock is `declined`, whatever its point. | `declined` |
 | 12 | Each lock of `parts`, in order, passes check 10 and is not settled, with no preimage known, and is a hash lock under the same hash with no tweak. | `declined` |
 | 13 | The locks together pay at least `amount + fee.due(amount)`. | `declined` |
 | 14 | The first lock is not settled, and no preimage is known for it. | `declined` |
@@ -532,6 +532,8 @@ The provider checks in this order. Every refusal is a problem ([04-hub-api.md](0
 | 16 | The routes can end `slack` blocks before the soonest lock expires and still leave the invoice its final delta and 3: `expiry - tip - slack >= final_delta + 3`, `tip` being the higher of the node's and the hubs' heights. | `declined` |
 | 17 | The provider takes as many more notes of each lock's hub as the lock pays (the `takes_msat` of the hub's entry in the info document). | `declined` |
 | 18 | No other swap, receipt, donation or deposit holds the invoice's hash. | `declined` |
+
+In check 11 a provider MUST decide by the kind of the lock's terms ([06-locks.md](06-locks.md)), not by comparing 32 bytes alone. Half of all payment hashes are also the x coordinate of a point, and a lock under that point is paid by the point's scalar, which nobody knows, and not by the invoice's preimage: a provider that paid the invoice against it would learn a preimage that claims nothing, and the client's lock would be refunded.
 
 After check 18 the provider records the payment, then asks its node to pay the invoice along routes whose timelock ends `limit = expiry - tip - slack` blocks above `tip` at the latest, with a routing-fee budget of the whole satoshis (rounded down) of `lightning.fee.due(amount)`, trying for 60 seconds at most (**Reference default**). The fee therefore pays the routing fees, and the provider keeps what the payment leaves of it: the client bears routing fees only through the fee, and a lock that pays more than `amount + fee.due(amount)` does not raise the budget. The payment is recorded before the node is asked, so a request answered `accepted` whose node call failed is started later by the provider. The answer is the swap in state `accepted`.
 

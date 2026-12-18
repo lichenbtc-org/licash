@@ -180,7 +180,7 @@ impl<T: Transport> Provider<T> {
         let Some(_hold_hash) = Hold::take(&self.busy, hash) else {
             return Err(unavailable("the receipt is under way"));
         };
-        let incoming = self.incoming(own.from, &own.key).await?;
+        let incoming = self.incoming_hashed(own.from, &own.key).await?;
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));
         }

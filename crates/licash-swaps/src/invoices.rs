@@ -405,7 +405,7 @@ impl<T: Transport> Provider<T> {
         let keys = parts::keys(&all)?;
         let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
         let _holds = self.hold_all(&keys)?;
-        let incoming = self.incoming(from, &key).await?;
+        let incoming = self.incoming_hashed(from, &key).await?;
         let hash = *invoice.payment_hash().as_ref();
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));

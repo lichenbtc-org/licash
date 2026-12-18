@@ -175,7 +175,7 @@ The provider's checks, in order. Each failure answers a problem of [04-hub-api.m
 | 4 | `chain.min <= value <= chain.max` as its info says now. | `declined` |
 | 5 | `claim` is 32 bytes of hex and the x-only encoding of a point. | `invalid` |
 | 6 | `from` is a hub the provider swaps at, and so is each part's hub. | `declined` |
-| 7 | The lock, read from its hub, is a hash lock that pays the provider, is not settled, shows no preimage, and was not given up by the provider ([12-swaps.md](12-swaps.md#giving-up-a-lock) "Giving up a lock"). A hub's refusal and a lock that pays nothing answer `declined`; a transaction lock answers `invalid`. | `declined`, `invalid` |
+| 7 | The lock, read from its hub, is a hash lock that pays the provider, is not settled, shows no preimage, and was not given up by the provider ([12-swaps.md](12-swaps.md#giving-up-a-lock) "Giving up a lock"). A hub's refusal, a lock that pays nothing and a point lock answer `declined` (a point lock is paid by a scalar, which the preimage shown on Bitcoin is not, [12-swaps.md](12-swaps.md#what-the-provider-checks-of-an-invoice)); a transaction lock answers `invalid`. | `declined`, `invalid` |
 | 8 | The locks together pay at least `chain.pays(value)` msat. | `declined` |
 | 9 | `timeout = soonest_expiry - chain.margin`, where `soonest_expiry` is the least expiry of the locks, is a height below 500,000,000 and at least the tip (the greater of the chain's tip and the hubs' heights) plus the confirmations a client waits for (`payout_depth`) plus 18 blocks. | `declined` |
 | 10 | The provider's operator limits and its fee estimate allow it (see the paragraph below the table). | `declined` |
