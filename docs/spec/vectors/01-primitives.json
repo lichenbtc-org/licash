@@ -1,0 +1,1425 @@
+{
+  "chapter": "01-primitives.md",
+  "vectors": [
+    {
+      "name": "point/g-times-1",
+      "section": "Points",
+      "input": {
+        "k": "0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "output": {
+        "point": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "point/g-times-2",
+      "section": "Points",
+      "input": {
+        "k": "0000000000000000000000000000000000000000000000000000000000000002"
+      },
+      "output": {
+        "point": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      }
+    },
+    {
+      "name": "point/g-times-3",
+      "section": "Points",
+      "input": {
+        "k": "0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      "output": {
+        "point": "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      }
+    },
+    {
+      "name": "point/g-times-7",
+      "section": "Points",
+      "input": {
+        "k": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "point": "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bc"
+      }
+    },
+    {
+      "name": "point/g-times-n-minus-1",
+      "section": "Points",
+      "input": {
+        "k": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      },
+      "output": {
+        "point": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "point/sum-g-plus-g",
+      "section": "The group",
+      "input": {
+        "P": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "Q": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "sum": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      }
+    },
+    {
+      "name": "point/sum-g-plus-2g",
+      "section": "The group",
+      "input": {
+        "P": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "Q": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      },
+      "output": {
+        "sum": "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      }
+    },
+    {
+      "name": "point/sum-g-plus-minus-g",
+      "section": "The group",
+      "input": {
+        "P": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "Q": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "sum": "000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "point/decode-even-y",
+      "section": "Points",
+      "input": {
+        "point": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "identity": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "point/decode-odd-y",
+      "section": "Points",
+      "input": {
+        "point": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "identity": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "point/decode-identity",
+      "section": "Points",
+      "input": {
+        "point": "000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "identity": true,
+        "valid": true
+      }
+    },
+    {
+      "name": "point/decode-identity-with-nonzero-tail",
+      "section": "Points",
+      "input": {
+        "point": "000000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/decode-tag-04-uncompressed",
+      "section": "Points",
+      "input": {
+        "point": "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/decode-tag-05-compact",
+      "section": "Points",
+      "input": {
+        "point": "0579be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/decode-x-is-the-field-prime",
+      "section": "Points",
+      "input": {
+        "point": "02fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/decode-x-not-on-curve",
+      "section": "Points",
+      "input": {
+        "point": "020000000000000000000000000000000000000000000000000000000000000005"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "scalar/zero",
+      "section": "Scalars",
+      "input": {
+        "scalar": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "nonzero": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "scalar/n-minus-1",
+      "section": "Scalars",
+      "input": {
+        "scalar": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      },
+      "output": {
+        "nonzero": true,
+        "valid": true
+      }
+    },
+    {
+      "name": "scalar/n",
+      "section": "Scalars",
+      "input": {
+        "scalar": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "scalar/all-ones",
+      "section": "Scalars",
+      "input": {
+        "scalar": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "x-only/of-minus-g",
+      "section": "X-only keys",
+      "input": {
+        "point": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "x_only": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "x-only/of-secret-3",
+      "section": "X-only keys",
+      "input": {
+        "secret": "0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      "output": {
+        "point": "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "x_only": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      }
+    },
+    {
+      "name": "x-only/of-secret-minus-3",
+      "section": "X-only keys",
+      "input": {
+        "secret": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036413e"
+      },
+      "output": {
+        "point": "03f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "x_only": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+      }
+    },
+    {
+      "name": "x-only/decode-g",
+      "section": "X-only keys",
+      "input": {
+        "x_only": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "point": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "valid": true
+      }
+    },
+    {
+      "name": "x-only/decode-prime",
+      "section": "X-only keys",
+      "input": {
+        "x_only": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "x-only/decode-not-on-curve",
+      "section": "X-only keys",
+      "input": {
+        "x_only": "0000000000000000000000000000000000000000000000000000000000000005"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "th/sha256-of-the-tag-alone",
+      "section": "Hashes",
+      "input": {
+        "parts": [],
+        "tag": "abc"
+      },
+      "output": {
+        "th": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "ths": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    },
+    {
+      "name": "th/two-parts-the-note-attribute",
+      "section": "Hashes",
+      "input": {
+        "parts": [
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+        ],
+        "tag": "licash/value/m"
+      },
+      "output": {
+        "th": "c41fcddc2e10f3a788ed40741ca365a0ec95cbdf97cb396bfe73e056a5a1d8ba",
+        "ths": "c41fcddc2e10f3a788ed40741ca365a0ec95cbdf97cb396bfe73e056a5a1d8ba"
+      }
+    },
+    {
+      "name": "th/shared-secret-and-index",
+      "section": "Hashes",
+      "input": {
+        "parts": [
+          "0707070707070707070707070707070707070707070707070707070707070707",
+          "00000001"
+        ],
+        "tag": "licash/seed"
+      },
+      "output": {
+        "th": "a172dd39a55e30c6330dd7e083ef3c947f1263724c6fa53357c2ae5193ea6642",
+        "ths": "a172dd39a55e30c6330dd7e083ef3c947f1263724c6fa53357c2ae5193ea6642"
+      }
+    },
+    {
+      "name": "th/tag-and-parts-join-1",
+      "section": "Hashes",
+      "input": {
+        "parts": [
+          "63",
+          "64"
+        ],
+        "tag": "ab"
+      },
+      "output": {
+        "th": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+        "ths": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+      }
+    },
+    {
+      "name": "th/tag-and-parts-join-3",
+      "section": "Hashes",
+      "input": {
+        "parts": [],
+        "tag": "abcd"
+      },
+      "output": {
+        "th": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+        "ths": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+      }
+    },
+    {
+      "name": "ths/reduce-n-minus-1",
+      "section": "Hashes",
+      "input": {
+        "hash": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      },
+      "output": {
+        "scalar": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      }
+    },
+    {
+      "name": "ths/reduce-n",
+      "section": "Hashes",
+      "input": {
+        "hash": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+      },
+      "output": {
+        "scalar": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "ths/reduce-n-plus-1",
+      "section": "Hashes",
+      "input": {
+        "hash": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364142"
+      },
+      "output": {
+        "scalar": "0000000000000000000000000000000000000000000000000000000000000001"
+      }
+    },
+    {
+      "name": "ths/reduce-all-ones",
+      "section": "Hashes",
+      "input": {
+        "hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "scalar": "000000000000000000000000000000014551231950b75fc4402da1732fc9bebe"
+      }
+    },
+    {
+      "name": "h/hash-to-curve",
+      "section": "The second generator H",
+      "input": {
+        "dst": "4c49434153482d56414c55452d4801",
+        "message": "licash/value/H",
+        "suite": "secp256k1_XMD:SHA-256_SSWU_RO_"
+      },
+      "output": {
+        "H": "025e944ed7019484a452b44dac01f666755a50388e710e58d10e650c43cd44e42c"
+      }
+    },
+    {
+      "name": "signature/valid-even-y-key",
+      "section": "Signatures",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "secret": "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff"
+      },
+      "output": {
+        "point": "02dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659",
+        "valid": true,
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      }
+    },
+    {
+      "name": "signature/valid-odd-y-key",
+      "section": "Signing",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "secret": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140",
+        "signature": "4d95e130803ef021c57284d9ba0641f20aaec21a641abc76901851674f2a858088c6df58cf95b1300fd898cad6ea63025d9fb066d3d98e230f60a55fd18154ac"
+      },
+      "output": {
+        "point": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "valid": true,
+        "x_only": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "signature/bad-s",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45efe",
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/bad-r",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1a34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff",
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/wrong-digest",
+      "section": "Verification",
+      "input": {
+        "digest": "253f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff",
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/wrong-key",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff",
+        "x_only": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/s-is-n",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/r-is-the-field-prime",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fe546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff",
+        "x_only": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/key-not-on-curve",
+      "section": "Verification",
+      "input": {
+        "digest": "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+        "signature": "1b34ac91c9b2b5557d1b14a5dae01a17fc4911288d868674d0c66efcb51f0475e546d38797cf59e00f985b2ff47f138c5584bc0d550ddb1cd15beff1f1b45eff",
+        "x_only": "0000000000000000000000000000000000000000000000000000000000000005"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "writer/u32-0",
+      "section": "Canonical byte encoding",
+      "input": {
+        "value": 0
+      },
+      "output": {
+        "bytes": "00000000"
+      }
+    },
+    {
+      "name": "writer/u32-258",
+      "section": "Canonical byte encoding",
+      "input": {
+        "value": 258
+      },
+      "output": {
+        "bytes": "00000102"
+      }
+    },
+    {
+      "name": "writer/u32-4294967295",
+      "section": "Canonical byte encoding",
+      "input": {
+        "value": 4294967295
+      },
+      "output": {
+        "bytes": "ffffffff"
+      }
+    },
+    {
+      "name": "writer/blob-of-0-bytes",
+      "section": "Canonical byte encoding",
+      "input": {
+        "blob": ""
+      },
+      "output": {
+        "bytes": "00000000"
+      }
+    },
+    {
+      "name": "writer/blob-of-3-bytes",
+      "section": "Canonical byte encoding",
+      "input": {
+        "blob": "616263"
+      },
+      "output": {
+        "bytes": "00000003616263"
+      }
+    },
+    {
+      "name": "writer/length-above-u32",
+      "section": "Canonical byte encoding",
+      "input": {
+        "length": "4294967296"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/fields-in-order",
+      "section": "Canonical byte encoding",
+      "input": {
+        "bytes": "4c49434153482d4e54070100000002000000000000000300000003616263",
+        "prefix": "4c49434153482d4e5407",
+        "read": [
+          "u8",
+          "u32",
+          "u64",
+          "blob",
+          "end"
+        ]
+      },
+      "output": {
+        "valid": true,
+        "values": [
+          1,
+          2,
+          "3",
+          "616263"
+        ]
+      }
+    },
+    {
+      "name": "reader/count-at-the-limit",
+      "section": "Canonical byte encoding",
+      "input": {
+        "bytes": "00000002070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707",
+        "prefix": "",
+        "read": [
+          "count:33"
+        ]
+      },
+      "output": {
+        "valid": true,
+        "values": [
+          2
+        ]
+      }
+    },
+    {
+      "name": "reader/count-width-zero-counts-as-one",
+      "section": "Canonical byte encoding",
+      "input": {
+        "bytes": "0000000107",
+        "prefix": "",
+        "read": [
+          "count:0"
+        ]
+      },
+      "output": {
+        "valid": true,
+        "values": [
+          1
+        ]
+      }
+    },
+    {
+      "name": "reader/tag-differs",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "4c49434153482d4e540801",
+        "prefix": "4c49434153482d4e5407",
+        "read": [
+          "u8",
+          "end"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/shorter-than-the-tag",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "4c49434153",
+        "prefix": "4c49434153482d4e5407",
+        "read": []
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/truncated-u32",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "000001",
+        "prefix": "",
+        "read": [
+          "u32"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/blob-longer-than-the-bytes-after-it",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "000000056161",
+        "prefix": "",
+        "read": [
+          "blob"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/count-above-the-bytes-remaining",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "00000003070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707",
+        "prefix": "",
+        "read": [
+          "count:33"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/count-hostile",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "ffffffff",
+        "prefix": "",
+        "read": [
+          "count:1"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "reader/trailing-byte",
+      "section": "What a reader MUST refuse",
+      "input": {
+        "bytes": "01ff",
+        "prefix": "",
+        "read": [
+          "u8",
+          "end"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/point-lowercase",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": true,
+        "written": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "json/point-uppercase",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0279BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798"
+      },
+      "output": {
+        "valid": true,
+        "written": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "json/point-with-0x-prefix",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/point-odd-number-of-digits",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/point-one-byte-too-long",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179800"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/point-not-hex",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "zz79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/point-bytes-not-checked-when-read",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "point",
+        "string": "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      "output": {
+        "valid": true,
+        "written": "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      }
+    },
+    {
+      "name": "json/scalar-not-below-n-not-checked-when-read",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "scalar",
+        "string": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+      },
+      "output": {
+        "valid": true,
+        "written": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+      }
+    },
+    {
+      "name": "json/signature-lowercase",
+      "section": "Bytes in JSON",
+      "input": {
+        "kind": "signature",
+        "string": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "output": {
+        "valid": true,
+        "written": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+    },
+    {
+      "name": "amount-json/read-integer",
+      "section": "Amounts",
+      "input": {
+        "json": "21000"
+      },
+      "output": {
+        "msat": "21000",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount-json/read-largest",
+      "section": "Amounts",
+      "input": {
+        "json": "18446744073709551615"
+      },
+      "output": {
+        "msat": "18446744073709551615",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount-json/read-string",
+      "section": "Amounts",
+      "input": {
+        "json": "\"21000\""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/read-negative-zero",
+      "section": "Amounts",
+      "input": {
+        "json": "-0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/read-fraction",
+      "section": "Amounts",
+      "input": {
+        "json": "1.5"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/read-whole-fraction",
+      "section": "Amounts",
+      "input": {
+        "json": "5.0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/read-exponent",
+      "section": "Amounts",
+      "input": {
+        "json": "1e3"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/read-above-largest",
+      "section": "Amounts",
+      "input": {
+        "json": "18446744073709551616"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount-json/write-0",
+      "section": "Amounts",
+      "input": {
+        "msat": "0"
+      },
+      "output": {
+        "json": "0"
+      }
+    },
+    {
+      "name": "amount-json/write-21000",
+      "section": "Amounts",
+      "input": {
+        "msat": "21000"
+      },
+      "output": {
+        "json": "21000"
+      }
+    },
+    {
+      "name": "amount-json/write-18446744073709551615",
+      "section": "Amounts",
+      "input": {
+        "msat": "18446744073709551615"
+      },
+      "output": {
+        "json": "18446744073709551615"
+      }
+    },
+    {
+      "name": "sat/from-999-msat",
+      "section": "Whole satoshis",
+      "input": {
+        "msat": "999"
+      },
+      "output": {
+        "ceil_sat": "1",
+        "floor_sat": "0",
+        "sub_sat": "999",
+        "whole": false
+      }
+    },
+    {
+      "name": "sat/from-1000-msat",
+      "section": "Whole satoshis",
+      "input": {
+        "msat": "1000"
+      },
+      "output": {
+        "ceil_sat": "1",
+        "floor_sat": "1",
+        "sub_sat": "0",
+        "whole": true
+      }
+    },
+    {
+      "name": "sat/from-1001-msat",
+      "section": "Whole satoshis",
+      "input": {
+        "msat": "1001"
+      },
+      "output": {
+        "ceil_sat": "2",
+        "floor_sat": "1",
+        "sub_sat": "1",
+        "whole": false
+      }
+    },
+    {
+      "name": "sat/from-1999-msat",
+      "section": "Whole satoshis",
+      "input": {
+        "msat": "1999"
+      },
+      "output": {
+        "ceil_sat": "2",
+        "floor_sat": "1",
+        "sub_sat": "999",
+        "whole": false
+      }
+    },
+    {
+      "name": "sat/from-18446744073709551615-msat",
+      "section": "Whole satoshis",
+      "input": {
+        "msat": "18446744073709551615"
+      },
+      "output": {
+        "ceil_sat": "18446744073709552",
+        "floor_sat": "18446744073709551",
+        "sub_sat": "615",
+        "whole": false
+      }
+    },
+    {
+      "name": "sat/to-msat-0-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "0"
+      },
+      "output": {
+        "msat": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "sat/to-msat-1-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "1"
+      },
+      "output": {
+        "msat": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "sat/to-msat-21-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "21"
+      },
+      "output": {
+        "msat": "21000",
+        "valid": true
+      }
+    },
+    {
+      "name": "sat/to-msat-18446744073709551-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "18446744073709551"
+      },
+      "output": {
+        "msat": "18446744073709551000",
+        "valid": true
+      }
+    },
+    {
+      "name": "sat/to-msat-18446744073709552-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "18446744073709552"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "sat/to-msat-18446744073709551615-sat",
+      "section": "Whole satoshis",
+      "input": {
+        "sat": "18446744073709551615"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/print-1-msat",
+      "section": "Text",
+      "input": {
+        "msat": "1"
+      },
+      "output": {
+        "display": "0.001 sat"
+      }
+    },
+    {
+      "name": "text/print-1500-msat",
+      "section": "Text",
+      "input": {
+        "msat": "1500"
+      },
+      "output": {
+        "display": "1.5 sat"
+      }
+    },
+    {
+      "name": "text/print-2000-msat",
+      "section": "Text",
+      "input": {
+        "msat": "2000"
+      },
+      "output": {
+        "display": "2 sat"
+      }
+    },
+    {
+      "name": "text/print-21000005-msat",
+      "section": "Text",
+      "input": {
+        "msat": "21000005"
+      },
+      "output": {
+        "display": "21000.005 sat"
+      }
+    },
+    {
+      "name": "text/print-18446744073709551615-msat",
+      "section": "Text",
+      "input": {
+        "msat": "18446744073709551615"
+      },
+      "output": {
+        "display": "18446744073709551.615 sat"
+      }
+    },
+    {
+      "name": "text/read-whole",
+      "section": "Text",
+      "input": {
+        "text": "2"
+      },
+      "output": {
+        "msat": "2000",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-one-decimal",
+      "section": "Text",
+      "input": {
+        "text": "1.5"
+      },
+      "output": {
+        "msat": "1500",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-three-decimals",
+      "section": "Text",
+      "input": {
+        "text": "0.001"
+      },
+      "output": {
+        "msat": "1",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-no-whole",
+      "section": "Text",
+      "input": {
+        "text": ".5"
+      },
+      "output": {
+        "msat": "500",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-leading-zeros",
+      "section": "Text",
+      "input": {
+        "text": "0007.50"
+      },
+      "output": {
+        "msat": "7500",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-largest",
+      "section": "Text",
+      "input": {
+        "text": "18446744073709551.615"
+      },
+      "output": {
+        "msat": "18446744073709551615",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/read-whole-above-u64",
+      "section": "Text",
+      "input": {
+        "text": "18446744073709551616"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-above-largest",
+      "section": "Text",
+      "input": {
+        "text": "18446744073709551.616"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-empty",
+      "section": "Text",
+      "input": {
+        "text": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-dot-alone",
+      "section": "Text",
+      "input": {
+        "text": "."
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-no-digit-after-dot",
+      "section": "Text",
+      "input": {
+        "text": "1."
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-four-decimals",
+      "section": "Text",
+      "input": {
+        "text": "1.0001"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-sign-minus",
+      "section": "Text",
+      "input": {
+        "text": "-1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-space-before",
+      "section": "Text",
+      "input": {
+        "text": " 1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-exponent",
+      "section": "Text",
+      "input": {
+        "text": "1e3"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-comma",
+      "section": "Text",
+      "input": {
+        "text": "1,5"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-two-dots",
+      "section": "Text",
+      "input": {
+        "text": "1.2.3"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/read-non-ascii-digit",
+      "section": "Text",
+      "input": {
+        "text": "٣"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/bitcoin",
+      "section": "Networks",
+      "input": {
+        "name": "bitcoin"
+      },
+      "output": {
+        "block_seconds": 600,
+        "blocks_a_day": 144,
+        "blocks_a_year": 52560,
+        "retarget_interval": 2016,
+        "tag": 0,
+        "test": false
+      }
+    },
+    {
+      "name": "network/regtest",
+      "section": "Networks",
+      "input": {
+        "name": "regtest"
+      },
+      "output": {
+        "block_seconds": 600,
+        "blocks_a_day": 144,
+        "blocks_a_year": 52560,
+        "tag": 1,
+        "test": true
+      }
+    },
+    {
+      "name": "network/signet",
+      "section": "Networks",
+      "input": {
+        "name": "signet"
+      },
+      "output": {
+        "block_seconds": 600,
+        "blocks_a_day": 144,
+        "blocks_a_year": 52560,
+        "retarget_interval": 2016,
+        "tag": 3,
+        "test": true
+      }
+    },
+    {
+      "name": "network/mutinynet",
+      "section": "Networks",
+      "input": {
+        "name": "mutinynet"
+      },
+      "output": {
+        "block_seconds": 30,
+        "blocks_a_day": 2880,
+        "blocks_a_year": 1051200,
+        "retarget_interval": 40320,
+        "tag": 4,
+        "test": true
+      }
+    },
+    {
+      "name": "network/refuse-capitalized",
+      "section": "Networks",
+      "input": {
+        "name": "Bitcoin"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/refuse-mainnet",
+      "section": "Networks",
+      "input": {
+        "name": "mainnet"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/refuse-testnet",
+      "section": "Networks",
+      "input": {
+        "name": "testnet"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/refuse-trailing-space",
+      "section": "Networks",
+      "input": {
+        "name": "signet "
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/refuse-empty",
+      "section": "Networks",
+      "input": {
+        "name": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "network/refuse-uppercase",
+      "section": "Networks",
+      "input": {
+        "name": "MUTINYNET"
+      },
+      "output": {
+        "valid": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,1240 @@
+{
+  "chapter": "02-notes.md",
+  "vectors": [
+    {
+      "name": "hub/seed-a-index-0",
+      "section": "How a hub derives its secrets",
+      "input": {
+        "index": 0,
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "X0": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc",
+        "Xm": "0306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "Xr": "0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e",
+        "Xv": "022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e2",
+        "admission_secret": "62e35fcd9c3bfd32f020952afdd300535aec748411c71caadcd825f7d9e4b4ae",
+        "issuer": "18d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f",
+        "path": "00000000",
+        "value_seed": "069365fc7fe6e77e2593a781740591607dd7bbd2299b5324f0c262172b83deff",
+        "x0": "0ce89c7215526b2877127b59b4170564e46eab15f62b1d397112b34b86e3b165",
+        "xm": "b664dbea0e0500fb8e0355bcbe6b8573c656bdf6bc52c07476fa2915866b21b1",
+        "xr": "4ae48c38e2138a52debe8c8e10411aa5cc93d13e9da2cd2d2d85a667b63d63c9",
+        "xv": "1c3b8f913ce371f163bfd7cafe721c71c5025876c63b3507ad011b254c231c27"
+      }
+    },
+    {
+      "name": "hub/seed-a-index-1",
+      "section": "How a hub derives its secrets",
+      "input": {
+        "index": 1,
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "X0": "03cf3089395d42d91b8758f9073e0739a2e1794a0b6fe614c736afab7dec7dc7cf",
+        "Xm": "02bb1acbc9177e69e4f518f9d4b20b5f07cb1a40ffb8eacaae313125521cf76bbb",
+        "Xr": "034d754066e8a0f841b4ab4afaba62c6d651bcf9bde2071554cf4ade8b062cfbea",
+        "Xv": "02986bdfdd234970eb0e608fc73fc0e616470df3ed4ab339b527e9e27700b125d1",
+        "admission_secret": "9399ec1d91bf01856ae30d9e5efccc48ec44596bb716471a2a609ee795e4bff1",
+        "issuer": "29ba79481d38cda096a2d94169a70957d771c15aabe508d44b1343905659da0d",
+        "path": "00000001",
+        "value_seed": "94700c7e68ad428b8ac0c3e9b94cb56e795e569af976077a047830f19d306961",
+        "x0": "697ba64e5674b14a6e73b8e9df2e5d240cf21c74718adadb74453a8f1eab237b",
+        "xm": "c0c370fc767409b69dc08fd381c974409fc7553a890359dc9e9cec1d7fe69be0",
+        "xr": "1190b3706335cc36206c6f6d75aa03c593741680f6e0ae6b2e96a263df3044e1",
+        "xv": "329df8e78e9bff3bd16dea0f02bc4ea07f55eacd0efdf2cc1408272452465255"
+      }
+    },
+    {
+      "name": "hub/seed-b-index-0",
+      "section": "How a hub derives its secrets",
+      "input": {
+        "index": 0,
+        "seed": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      },
+      "output": {
+        "X0": "027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f",
+        "Xm": "030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "Xr": "02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a14",
+        "Xv": "03e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045",
+        "admission_secret": "028f420ecaa6f8d6246de23ffcf87b5f8573f5a8f1c18a71faae66d375356f96",
+        "issuer": "9c52f7a5367b4a8055db33e7f0b73b1e08d36da4d39b842705f5bdc2e5472d1a",
+        "path": "00000000",
+        "value_seed": "003593db98d4bcc3830f24acdb5f36afc2ba4e907fb9b2d2cb1e17a4a5dd160e",
+        "x0": "cdeea783e9cd1927a9c70b255d0d7ba140d1b409217012c8a753accbeba1f72a",
+        "xm": "17fa681e9392ddf8d1720afe47a924ff6be45d4ead098f064b5c8daaabd5b671",
+        "xr": "95cd1aa728916b680c12c42389a35f7594d4b49c0412f0d26319d3cc58a51c7b",
+        "xv": "3c833bb0f693ddc4eddfbf9310cb7ca7f58fcbff3d0c602114366b942014cb30"
+      }
+    },
+    {
+      "name": "hub/nonce-at-index-0",
+      "section": "How a hub derives its secrets",
+      "input": {
+        "C": "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "ctx": "7777777777777777777777777777777777777777777777777777777777777777",
+        "hub_index": 0,
+        "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "index": 0
+      },
+      "output": {
+        "U": "0210a015cd512601138655e17c51bb399a6b307fe9b841d558cd1d9c64586e8fa3",
+        "u": "f25839a7287bb316dbba56c5ce288aa9585e19c00f35392229187d562add511d",
+        "u_key": "ce59cf940ea467bfaef3342b5ff9148c8ea5353235c532623d2b140633a73956"
+      }
+    },
+    {
+      "name": "hub/nonce-at-index-1",
+      "section": "How a hub derives its secrets",
+      "input": {
+        "C": "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "ctx": "7777777777777777777777777777777777777777777777777777777777777777",
+        "hub_index": 0,
+        "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "index": 1
+      },
+      "output": {
+        "U": "0204485793ae9303e724553567b3b80eb58aae1e39c7d2898c08e96c4ea7347523",
+        "u": "599de9aea950dbaa41848b4b69cd6a9d2fdd85296956217a527422eae6157ec5",
+        "u_key": "ce59cf940ea467bfaef3342b5ff9148c8ea5353235c532623d2b140633a73956"
+      }
+    },
+    {
+      "name": "value-keyset/seed-a-index-0",
+      "section": "The value keyset",
+      "input": {
+        "X0": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc",
+        "Xm": "0306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "Xr": "0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e",
+        "Xv": "022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e2"
+      },
+      "output": {
+        "id": "ecc4b66ee9492468fb7a6333ffc34e475ad9dc6050201c00c61ca8deea4f529c",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "valid": true
+      }
+    },
+    {
+      "name": "note-keyset/seed-a-index-0",
+      "section": "The note keyset",
+      "input": {
+        "issuer": "18d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f",
+        "value_keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "id": "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "valid": true
+      }
+    },
+    {
+      "name": "note-keyset/seed-a-index-1",
+      "section": "The note keyset",
+      "input": {
+        "issuer": "29ba79481d38cda096a2d94169a70957d771c15aabe508d44b1343905659da0d",
+        "value_keyset": "03cf3089395d42d91b8758f9073e0739a2e1794a0b6fe614c736afab7dec7dc7cf034d754066e8a0f841b4ab4afaba62c6d651bcf9bde2071554cf4ade8b062cfbea02986bdfdd234970eb0e608fc73fc0e616470df3ed4ab339b527e9e27700b125d102bb1acbc9177e69e4f518f9d4b20b5f07cb1a40ffb8eacaae313125521cf76bbb"
+      },
+      "output": {
+        "id": "7bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c10",
+        "keyset": "4c49434153482d4b53077bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c1029ba79481d38cda096a2d94169a70957d771c15aabe508d44b1343905659da0d03cf3089395d42d91b8758f9073e0739a2e1794a0b6fe614c736afab7dec7dc7cf034d754066e8a0f841b4ab4afaba62c6d651bcf9bde2071554cf4ade8b062cfbea02986bdfdd234970eb0e608fc73fc0e616470df3ed4ab339b527e9e27700b125d102bb1acbc9177e69e4f518f9d4b20b5f07cb1a40ffb8eacaae313125521cf76bbb",
+        "valid": true
+      }
+    },
+    {
+      "name": "value-keyset/seed-b-index-0",
+      "section": "The value keyset",
+      "input": {
+        "X0": "027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f",
+        "Xm": "030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "Xr": "02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a14",
+        "Xv": "03e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045"
+      },
+      "output": {
+        "id": "1ad2b1d7edd3c2a3d308ce0c8e9cc3f39a33d4928aa90f758099e9cc47b44a7d",
+        "keyset": "027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a1403e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "valid": true
+      }
+    },
+    {
+      "name": "note-keyset/seed-b-index-0",
+      "section": "The note keyset",
+      "input": {
+        "issuer": "9c52f7a5367b4a8055db33e7f0b73b1e08d36da4d39b842705f5bdc2e5472d1a",
+        "value_keyset": "027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a1403e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11"
+      },
+      "output": {
+        "id": "93f82bedde53bd8a6858a18ed57b85b052bd16754dbc1ea4c9b1de5eb07451e6",
+        "keyset": "4c49434153482d4b530793f82bedde53bd8a6858a18ed57b85b052bd16754dbc1ea4c9b1de5eb07451e69c52f7a5367b4a8055db33e7f0b73b1e08d36da4d39b842705f5bdc2e5472d1a027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a1403e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "valid": true
+      }
+    },
+    {
+      "name": "value-keyset/refuse-identity-x0",
+      "section": "The value keyset",
+      "input": {
+        "keyset": "0000000000000000000000000000000000000000000000000000000000000000000388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "value-keyset/refuse-identity-xm",
+      "section": "The value keyset",
+      "input": {
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e2000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "value-keyset/refuse-point-not-on-curve",
+      "section": "The value keyset",
+      "input": {
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc020000000000000000000000000000000000000000000000000000000000000005022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "value-keyset/refuse-one-byte-short",
+      "section": "The value keyset",
+      "input": {
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e6"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "value-keyset/refuse-one-byte-long",
+      "section": "The value keyset",
+      "input": {
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e60900"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "issuer-key/valid",
+      "section": "The issuer key",
+      "input": {
+        "issuer": "18d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f",
+        "value_keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "issuer-key/not-on-curve",
+      "section": "The issuer key",
+      "input": {
+        "issuer": "0000000000000000000000000000000000000000000000000000000000000005",
+        "value_keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "issuer-key/above-the-field-prime",
+      "section": "The issuer key",
+      "input": {
+        "issuer": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "value_keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note-keyset/refuse-tag-version",
+      "section": "The note keyset",
+      "input": {
+        "keyset": "4c49434153482d4b5308bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note-keyset/refuse-one-byte-short",
+      "section": "The note keyset",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e6"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note-keyset/refuse-id-is-not-the-computed-one",
+      "section": "The note keyset",
+      "input": {
+        "keyset": "4c49434153482d4b5307bc28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note-keyset/refuse-invalid-value-keyset",
+      "section": "The note keyset",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f0000000000000000000000000000000000000000000000000000000000000000000388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "wallet/alice",
+      "section": "Owner keys and the address",
+      "input": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "B_h": "02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+        "B_s": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba3",
+        "B_v": "0300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a",
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+        "b_h": "a75b4a18c22649a79387332ae74a4ee2dc4cba08d61df5d75674d3a77bb366f6",
+        "b_s": "29e6d1bedeabe2250a0b421a06c07ee808bb587298bb1b6b2e9227bc26fb0b03",
+        "b_v": "9e166dccfec326f38c0ed6e90b2cb4bd29ff01e8d6a8769b37a29e328397d963"
+      }
+    },
+    {
+      "name": "wallet/bob",
+      "section": "Owner keys and the address",
+      "input": {
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "B_h": "0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "B_s": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda73",
+        "B_v": "02fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "b_h": "72e00c6523cb84d886f9962a8ea4cbd14353faeb7c793a8908a02af81e80f909",
+        "b_s": "03e2a6b16dba293d4ac7860914f8f45017b50424b5ef5750b09df8994390ad04",
+        "b_v": "18e2dedb5b91d0e85d47819aad862ac6c94d86d827893025242b8d10995d1ee2"
+      }
+    },
+    {
+      "name": "wallet/seed-a",
+      "section": "Owner keys and the address",
+      "input": {
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "B_h": "03490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "B_s": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be",
+        "B_v": "02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d0729",
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "b_h": "f70327fd2c4dc76e8a1f869743f2237a3d0e64e2f50853c964492699d059e50f",
+        "b_s": "dd602ed48c451a9cd0e502ef22b711ab02000a110daf09df3f78c11e9d927845",
+        "b_v": "69a62866ba107720ce2a1c6dd2e058fdc0821d62f9a845e734312835748aa7b2"
+      }
+    },
+    {
+      "name": "address/alice",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4"
+      },
+      "output": {
+        "B_h": "02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+        "B_s": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba3",
+        "B_v": "0300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a",
+        "valid": true
+      }
+    },
+    {
+      "name": "address/refuse-one-byte-short",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-one-byte-long",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b400"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-identity-scan-key",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba300000000000000000000000000000000000000000000000000000000000000000002973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-uncompressed-hold-root",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a04973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-spend-root-not-on-curve",
+      "section": "Owner keys and the address",
+      "input": {
+        "address": "0200000000000000000000000000000000000000000000000000000000000000050300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "index/pay-0",
+      "section": "Paying an address",
+      "input": {
+        "branch": "pay",
+        "position": 0
+      },
+      "output": {
+        "index": 0
+      }
+    },
+    {
+      "name": "index/pay-5",
+      "section": "Paying an address",
+      "input": {
+        "branch": "pay",
+        "position": 5
+      },
+      "output": {
+        "index": 5
+      }
+    },
+    {
+      "name": "index/refund-0",
+      "section": "Paying an address",
+      "input": {
+        "branch": "refund",
+        "position": 0
+      },
+      "output": {
+        "index": 2147483648
+      }
+    },
+    {
+      "name": "index/position-2-31",
+      "section": "Paying an address",
+      "input": {
+        "branch": "pay",
+        "position": 2147483648
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/bob-pay-0",
+      "section": "Paying an address",
+      "input": {
+        "a": "3131313131313131313131313131313131313131313131313131313131313131",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "amount": "21000",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 0
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "P": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6",
+        "Q": "b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "index": 0,
+        "m": "f377ceeb647857711b74760bf046ce00008dbc8fb1a20ffdd2f31cdc68f15301",
+        "masked_amount": "160832783963649723",
+        "output": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3023b64909c63f6bb",
+        "s": "c7cd32ff0730376d6e99435bdb775211a40f67d63d0868aa3f3890d695d578d8",
+        "seed": "c07d93405f11957a11e97e73f332b1489b839d732b944352f8d8f9819ff2e0ab",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tweak": "fc5e49e177b676f171b71180d3fb5642c96c4bab27b7bf3076f8a76c89a84cb9"
+      }
+    },
+    {
+      "name": "pay/bob-pay-1-zero-amount",
+      "section": "Paying an address",
+      "input": {
+        "a": "3131313131313131313131313131313131313131313131313131313131313131",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "amount": "0",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 1
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "021734f3a3df127056ada1215b0257917258bc6db1cb98348b3f699ef2c950738a",
+        "P": "6ccdb61c223e27628ad173c05e9170b1385214f24bd6d3ecf2335b5587034170",
+        "Q": "bcc9576f37d7cbc7a24a7416497d5e70d3d2ccd53a0cd9a2fc19d2fc4c9651e4",
+        "index": 1,
+        "m": "495db8d6e126d9802045d32c03b2a53d25a3cdfe79edc1b51e9d5d397027d8ae",
+        "masked_amount": "4784972936761156366",
+        "output": "021734f3a3df127056ada1215b0257917258bc6db1cb98348b3f699ef2c950738a4267a388bb81a30e",
+        "s": "7b6f35a08b2d8cb01d43873627ef6ee3ed71c852bdef88bc5b2141b640acc7ca",
+        "seed": "7c143db61e3552a07a20881b64bc2994bed00132eaa93b9d66cb5c7b480fabeb",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tweak": "b0fdb78f718361716ef8a7e31729aa6c544f3ae6a07c165e026faa14410c79fe"
+      }
+    },
+    {
+      "name": "pay/bob-pay-2-largest-amount",
+      "section": "Paying an address",
+      "input": {
+        "a": "3131313131313131313131313131313131313131313131313131313131313131",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "amount": "281474976710655",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 2
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02995a20d527c14ebfd626116b9c5efb0c44f429ed8955be66ac8ce99f00584c00",
+        "P": "209bdb8b45daf9a1e6cd30d17ab3419ee2297f4d1505063e63204f2943b5c1ee",
+        "Q": "af9366c94a38358ee83a06e1eaf2aef3cc495adc00f358e3527e24f21263b8a6",
+        "index": 2,
+        "m": "7bc15dcc09f6ab48a33950de23a25e244fa5317bb549c857951ef0555f180140",
+        "masked_amount": "18156808772679457586",
+        "output": "02995a20d527c14ebfd626116b9c5efb0c44f429ed8955be66ac8ce99f00584c00fbf9f1613e415b32",
+        "s": "65695bd6020cd9a626e0f18ce9c473ddfc07b022076c2f1d358dfb66baeb8398",
+        "seed": "0f6f7d24738dd695b1ce825990d512323b804cb7da801d5d5871c187ff3a5e1b",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tweak": "a9e3fbf8dd61fd70b65cd409f81b5cc0cd7cb681852afe5821abca244fabd1a0"
+      }
+    },
+    {
+      "name": "pay/bob-refund-0",
+      "section": "Paying an address",
+      "input": {
+        "a": "3131313131313131313131313131313131313131313131313131313131313131",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "amount": "1000",
+        "branch": "refund",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 0
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02816b89f1e3fb61828e54bd1dff3842f77efad24db733b7bb0faa3604ffc3f676",
+        "P": "5c59702eeaa983acbe896cc86b95c34797e6b862ed699e7653b5743aca4ad252",
+        "Q": "178303b1fe7efbd69dd47f6cd90f5ae06f818c42bd0ed8cad56468367667c2b9",
+        "index": 2147483648,
+        "m": "13d087458e3c34d84ed5a470e1f6dfad67c3280fd510d1558bbff8279d425bca",
+        "masked_amount": "15407336272789590238",
+        "output": "02816b89f1e3fb61828e54bd1dff3842f77efad24db733b7bb0faa3604ffc3f676d5d1dab5629d50de",
+        "s": "185ff2e1848b7a02bc422edd30e851215e5af3115175690e9b77c86e1f75d450",
+        "seed": "7fd2e5a415cc7ba15eb89835f61bf466b896fd722788f472ddd863d1c6ea3266",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tweak": "7dfcdc1bc7adf78bfeececea7f6c7ac162907a764fe192579afa90bcf5016638"
+      }
+    },
+    {
+      "name": "pay/alice-pay-0",
+      "section": "Paying an address",
+      "input": {
+        "a": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+        "amount": "1",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 0
+      },
+      "output": {
+        "A": "029c5530e4385ebc41cdaf8257edf9a2baaf8506a4099103211e6ed7382103ed67",
+        "C": "02ab3a0d080b22a84305865d3b2772a784cef02e138494486f22dfee0a880b7602",
+        "P": "c47ac9bcfd6e267d429225341ce2753e8ac02a733a91ac21820863f690e14ea7",
+        "Q": "8dc279fb6fa1a158a35ec25e1b7dfa849137effe1ed48cc1fe32f6b842626734",
+        "index": 0,
+        "m": "0aadef4140b8964e8a3d47ac4a32fa2cb7a934333150e3d59702435558a08c35",
+        "masked_amount": "6451912421054394654",
+        "output": "02ab3a0d080b22a84305865d3b2772a784cef02e138494486f22dfee0a880b76025989cc29cae0b11e",
+        "s": "11a2aa875c535e47eea33b9146747b5f4d3ba89bdfbe14f106e791c8aa53d826",
+        "seed": "9825cd1cafbdb05e07a5d851b7c77d4fa3aa67df112f7d183a89e863390a7f24",
+        "shared": "7ddec942a5d7b2cf3c04ec2f8021ea35e9191e9dc4a529174d02d6bc9ff2f5eb",
+        "tweak": "1800d5fcc5b41b8e7247fb70b0d033c3e5c206e4490ae563a2c66859c61fb368"
+      }
+    },
+    {
+      "name": "pay/amount-2-48",
+      "section": "Paying an address",
+      "input": {
+        "a": "3131313131313131313131313131313131313131313131313131313131313131",
+        "address": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda7302fb61de422cd03efb45e1692148bb3698e02661952c2717d701a0bc41396c846f0352dafb385273bf93cf9bc6c56c8e20e7cf5c8e8e59535ee9b851c34a6d4ff591",
+        "amount": "281474976710656",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "position": 0
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/ephemeral-zero",
+      "section": "Paying an address",
+      "input": {
+        "a": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/bob-pay-0",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649723",
+        "position": 0,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "P": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6",
+        "Q": "b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "amount": "21000",
+        "hold_secret": "588ce8c3b27717b0f90dc84b021d52689e7a18251848fa3155f02b0f1e2fd183",
+        "owner_secret": "0040f092e570a02ebc7e9789e8f44a94267272e92e5e764567c44178fd02b87c",
+        "s": "c7cd32ff0730376d6e99435bdb775211a40f67d63d0868aa3f3890d695d578d8",
+        "seed": "c07d93405f11957a11e97e73f332b1489b839d732b944352f8d8f9819ff2e0ab",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/bob-pay-1-zero-amount",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "021734f3a3df127056ada1215b0257917258bc6db1cb98348b3f699ef2c950738a",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "4784972936761156366",
+        "position": 1,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "P": "6ccdb61c223e27628ad173c05e9170b1385214f24bd6d3ecf2335b5587034170",
+        "Q": "bcc9576f37d7cbc7a24a7416497d5e70d3d2ccd53a0cd9a2fc19d2fc4c9651e4",
+        "amount": "0",
+        "hold_secret": "23d78298d8787fcee0150f1ecc04871f7cb6ff0fa1579b8695a5f80f313faed2",
+        "owner_secret": "b4e05e40df3d8aaeb9c02dec2c229ebc6c043f0b566b6daeb30da2ad849d2702",
+        "s": "7b6f35a08b2d8cb01d43873627ef6ee3ed71c852bdef88bc5b2141b640acc7ca",
+        "seed": "7c143db61e3552a07a20881b64bc2994bed00132eaa93b9d66cb5c7b480fabeb",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/bob-pay-2-largest-amount",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02995a20d527c14ebfd626116b9c5efb0c44f429ed8955be66ac8ce99f00584c00",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "18156808772679457586",
+        "position": 2,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "P": "209bdb8b45daf9a1e6cd30d17ab3419ee2297f4d1505063e63204f2943b5c1ee",
+        "Q": "af9366c94a38358ee83a06e1eaf2aef3cc495adc00f358e3527e24f21263b8a6",
+        "amount": "281474976710655",
+        "hold_secret": "f22d67dfe6969ce51acea08429a0d4b8da27d2233e5508abd8588aa4fb4c932e",
+        "owner_secret": "adc6a2aa4b1c26ae01245a130d145110e531baa63b1a55a8d249c2bd933c7ea4",
+        "s": "65695bd6020cd9a626e0f18ce9c473ddfc07b022076c2f1d358dfb66baeb8398",
+        "seed": "0f6f7d24738dd695b1ce825990d512323b804cb7da801d5d5871c187ff3a5e1b",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/bob-refund-0",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02816b89f1e3fb61828e54bd1dff3842f77efad24db733b7bb0faa3604ffc3f676",
+        "branch": "refund",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "15407336272789590238",
+        "position": 0,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "P": "5c59702eeaa983acbe896cc86b95c34797e6b862ed699e7653b5743aca4ad252",
+        "Q": "178303b1fe7efbd69dd47f6cd90f5ae06f818c42bd0ed8cad56468367667c2b9",
+        "amount": "1000",
+        "hold_secret": "84d06973c5ad78335805ef621a7dd5994fd8859c7dcf9638ff36eb4c444b62d3",
+        "owner_secret": "81df82cd356820c949b472f394656f117a457e9b05d0e9a84b9889563892133c",
+        "s": "185ff2e1848b7a02bc422edd30e851215e5af3115175690e9b77c86e1f75d450",
+        "seed": "7fd2e5a415cc7ba15eb89835f61bf466b896fd722788f472ddd863d1c6ea3266",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/alice-pay-0",
+      "section": "Receiving",
+      "input": {
+        "A": "029c5530e4385ebc41cdaf8257edf9a2baaf8506a4099103211e6ed7382103ed67",
+        "C": "02ab3a0d080b22a84305865d3b2772a784cef02e138494486f22dfee0a880b7602",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "6451912421054394654",
+        "position": 0,
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "P": "c47ac9bcfd6e267d429225341ce2753e8ac02a733a91ac21820863f690e14ea7",
+        "Q": "8dc279fb6fa1a158a35ec25e1b7dfa849137effe1ed48cc1fe32f6b842626734",
+        "amount": "1",
+        "hold_secret": "78bde6a99a3a5bbdf681f504977c03de9ef42bd75b616cd0caa951ef99c71c07",
+        "owner_secret": "41e7a7bba45ffdb37c533d8ab790b2abee7d5f56e1c600ced1589015ed1abe6b",
+        "s": "11a2aa875c535e47eea33b9146747b5f4d3ba89bdfbe14f106e791c8aa53d826",
+        "seed": "9825cd1cafbdb05e07a5d851b7c77d4fa3aa67df112f7d183a89e863390a7f24",
+        "shared": "7ddec942a5d7b2cf3c04ec2f8021ea35e9191e9dc4a529174d02d6bc9ff2f5eb",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/refused-wrong-mask",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649722",
+        "position": 0,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refused-wrong-index",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649723",
+        "position": 1,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refused-wrong-branch",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "refund",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649723",
+        "position": 0,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refused-another-payers-key",
+      "section": "Receiving",
+      "input": {
+        "A": "029c5530e4385ebc41cdaf8257edf9a2baaf8506a4099103211e6ed7382103ed67",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649723",
+        "position": 0,
+        "wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refused-another-wallet",
+      "section": "Receiving",
+      "input": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "C": "02800e929c877a578fee4ba66a93e00cc6944fbaf6a415632ec13bab69506f37f3",
+        "branch": "pay",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "masked_amount": "160832783963649723",
+        "position": 0,
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "owner-bound/spend-root",
+      "section": "Receiving",
+      "input": {
+        "B_s": "03f5d83ac9a6c73827418aa3ae31a6bb2326e86db4a4e1715691f36c7f108cda73",
+        "P": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6",
+        "Q": "b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "seed": "c07d93405f11957a11e97e73f332b1489b839d732b944352f8d8f9819ff2e0ab"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "owner-bound/another-root",
+      "section": "Receiving",
+      "input": {
+        "B_s": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba3",
+        "P": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6",
+        "Q": "b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "seed": "c07d93405f11957a11e97e73f332b1489b839d732b944352f8d8f9819ff2e0ab"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "commitment/amount-0",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "0",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "C": "03eb8b1ec7b7c9f503344783d783677306fc7cb45b457f4964f2cabd46228ae049",
+        "m": "c6040758a1549198e12e213bd7d1118ee99330a41062486564f9ac32bb48d7dd"
+      }
+    },
+    {
+      "name": "commitment/amount-1",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "1",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "C": "034cc53eec6f4a1dc4c6c4db6afd8181d17e8be8699770ea99e58ce7925d193af9",
+        "m": "c6040758a1549198e12e213bd7d1118ee99330a41062486564f9ac32bb48d7dd"
+      }
+    },
+    {
+      "name": "commitment/amount-21000",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "21000",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "C": "0308df266df3ce02903a0e5c8b0a8893a1d245fa9f839c01beb3b8b67c1be2c094",
+        "m": "c6040758a1549198e12e213bd7d1118ee99330a41062486564f9ac32bb48d7dd"
+      }
+    },
+    {
+      "name": "commitment/amount-largest",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "281474976710655",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "C": "02ad3e34ac96950799c25303d31874f1651a406a8f4ee6a52db1958a1e8e4cd74c",
+        "m": "c6040758a1549198e12e213bd7d1118ee99330a41062486564f9ac32bb48d7dd"
+      }
+    },
+    {
+      "name": "commitment/another-keyset",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "21000",
+        "keyset": "027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a1403e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "C": "02e7b06730b70efd576307a93a778ebdb42a914b70ab2ce7f61f8337fc01296ce7",
+        "m": "c6040758a1549198e12e213bd7d1118ee99330a41062486564f9ac32bb48d7dd"
+      }
+    },
+    {
+      "name": "commitment/amount-2-48",
+      "section": "The commitment",
+      "input": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "amount": "281474976710656",
+        "keyset": "02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "0000000000000000000000000000000000000000000000000000000000000007"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/plain",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "P": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d87",
+        "Q": "62e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2",
+        "ctx": "7777777777777777777777777777777777777777777777777777777777777777",
+        "identity": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "index": 3,
+        "kind": 0,
+        "length": 313,
+        "s": "154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e60",
+        "v": "21000",
+        "valid": true
+      }
+    },
+    {
+      "name": "compact/plain",
+      "section": "The compact note",
+      "input": {
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2",
+        "identity": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e60",
+        "v": "21000"
+      },
+      "output": {
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2",
+        "valid": true
+      }
+    },
+    {
+      "name": "compact/refuse-shorter-than-36-bytes",
+      "section": "The compact note",
+      "input": {
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000",
+        "identity": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e60",
+        "v": "21000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-another-amount",
+      "section": "The compact note",
+      "input": {
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2",
+        "identity": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e60",
+        "v": "21001"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-issuance-byte-flipped",
+      "section": "The compact note",
+      "input": {
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364d76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2",
+        "identity": "f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e60",
+        "v": "21000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/plain-largest-amount",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f0000ffffffffffffc7cd32ff0730376d6e99435bdb775211a40f67d63d0868aa3f3890d695d578d87777777777777777777777777777777777777777777777777777777777777777000000000002ba6b9a6f117b9f9c9771492346ee72a5a43bd4ccea98a764a97829eee05ec3da03d9c6632d97c6a010bd19cdb293831a8be47596ff87e93378ceb33d34ffb870036c05e9589a58b384b5cc789f6b84c34adcbdb4858ac3f2de86eb52f4fa97c895618e838f71749b11201edebbae4779ad97d3c3363e82902a0c820aa62c09376ac504c205a13d25864e662d37379b7792ca781e357a998975fb1e97133085e14a"
+      },
+      "output": {
+        "P": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6",
+        "Q": "b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "compact": "7777777777777777777777777777777777777777777777777777777777777777000000000002ba6b9a6f117b9f9c9771492346ee72a5a43bd4ccea98a764a97829eee05ec3da03d9c6632d97c6a010bd19cdb293831a8be47596ff87e93378ceb33d34ffb870036c05e9589a58b384b5cc789f6b84c34adcbdb4858ac3f2de86eb52f4fa97c895618e838f71749b11201edebbae4779ad97d3c3363e82902a0c820aa62c09376ac504c205a13d25864e662d37379b7792ca781e357a998975fb1e97133085e14a",
+        "ctx": "7777777777777777777777777777777777777777777777777777777777777777",
+        "identity": "102bd2a1121611253c8649f8ec91c96090ceff20158578ac0af35e3bd4b11ef6b1e0c53c7cb40f72627a1f311bdf1c2263a43f02d43aaf65a7c72cfb3f22d46f",
+        "index": 0,
+        "kind": 0,
+        "length": 313,
+        "s": "c7cd32ff0730376d6e99435bdb775211a40f67d63d0868aa3f3890d695d578d8",
+        "v": "281474976710655",
+        "valid": true
+      }
+    },
+    {
+      "name": "note/sealed",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407fafda61d88a8a2ac1b56dd6489981dcd3a4999f8b19abdf9e7bd1fa6189d3ad3348c0359940fefc2b0046b4805736ad9e7da9dadedcd4f700dad57f95e3a8b360000000000000fa0f916766ca22ade44c57a2f7f6eebc11dc3fd9982d880c96ab8aad693c9fbf1ae77777777777777777777777777777777777777777777777777777777777777770000000401039bf022e79ee23370fa8f31fc3062997fc984f596ff5dc9825dcdff1e5018b2e602ef586487ff4343cc4aa6c97e247ba08d948a16a7209cd7f4638ce600dcf76df0000000000000000000000000000000000000000000000000000000000000000975a5fcbd01fa1f8e34d22f6289b1a6df37fe4ed7ee3522f34092a8e90ce288c7179e48a7cb4c78550459b82bf0c92950ab060f548757b16963c8a39d8b9ff1008007d9ab5507c39f674789c63e473790ac63a37248484dae238e09325f0bcf3aca5adcad90a5bd111a37db75f0a4e0bea63abf9a10ec016e27ce872562f60aae"
+      },
+      "output": {
+        "P": "fafda61d88a8a2ac1b56dd6489981dcd3a4999f8b19abdf9e7bd1fa6189d3ad3",
+        "Q": "348c0359940fefc2b0046b4805736ad9e7da9dadedcd4f700dad57f95e3a8b36",
+        "compact": "77777777777777777777777777777777777777777777777777777777777777770000000401039bf022e79ee23370fa8f31fc3062997fc984f596ff5dc9825dcdff1e5018b2e602ef586487ff4343cc4aa6c97e247ba08d948a16a7209cd7f4638ce600dcf76df0000000000000000000000000000000000000000000000000000000000000000975a5fcbd01fa1f8e34d22f6289b1a6df37fe4ed7ee3522f34092a8e90ce288c7179e48a7cb4c78550459b82bf0c92950ab060f548757b16963c8a39d8b9ff1008007d9ab5507c39f674789c63e473790ac63a37248484dae238e09325f0bcf3aca5adcad90a5bd111a37db75f0a4e0bea63abf9a10ec016e27ce872562f60aae",
+        "ctx": "7777777777777777777777777777777777777777777777777777777777777777",
+        "identity": "fafda61d88a8a2ac1b56dd6489981dcd3a4999f8b19abdf9e7bd1fa6189d3ad3348c0359940fefc2b0046b4805736ad9e7da9dadedcd4f700dad57f95e3a8b36",
+        "index": 4,
+        "kind": 1,
+        "length": 377,
+        "s": "f916766ca22ade44c57a2f7f6eebc11dc3fd9982d880c96ab8aad693c9fbf1ae",
+        "v": "4000",
+        "valid": true
+      }
+    },
+    {
+      "name": "compact/sealed",
+      "section": "The compact note",
+      "input": {
+        "compact": "77777777777777777777777777777777777777777777777777777777777777770000000401039bf022e79ee23370fa8f31fc3062997fc984f596ff5dc9825dcdff1e5018b2e602ef586487ff4343cc4aa6c97e247ba08d948a16a7209cd7f4638ce600dcf76df0000000000000000000000000000000000000000000000000000000000000000975a5fcbd01fa1f8e34d22f6289b1a6df37fe4ed7ee3522f34092a8e90ce288c7179e48a7cb4c78550459b82bf0c92950ab060f548757b16963c8a39d8b9ff1008007d9ab5507c39f674789c63e473790ac63a37248484dae238e09325f0bcf3aca5adcad90a5bd111a37db75f0a4e0bea63abf9a10ec016e27ce872562f60aae",
+        "identity": "fafda61d88a8a2ac1b56dd6489981dcd3a4999f8b19abdf9e7bd1fa6189d3ad3348c0359940fefc2b0046b4805736ad9e7da9dadedcd4f700dad57f95e3a8b36",
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "s": "f916766ca22ade44c57a2f7f6eebc11dc3fd9982d880c96ab8aad693c9fbf1ae",
+        "v": "4000"
+      },
+      "output": {
+        "note": "4c49434153482d4e5407fafda61d88a8a2ac1b56dd6489981dcd3a4999f8b19abdf9e7bd1fa6189d3ad3348c0359940fefc2b0046b4805736ad9e7da9dadedcd4f700dad57f95e3a8b360000000000000fa0f916766ca22ade44c57a2f7f6eebc11dc3fd9982d880c96ab8aad693c9fbf1ae77777777777777777777777777777777777777777777777777777777777777770000000401039bf022e79ee23370fa8f31fc3062997fc984f596ff5dc9825dcdff1e5018b2e602ef586487ff4343cc4aa6c97e247ba08d948a16a7209cd7f4638ce600dcf76df0000000000000000000000000000000000000000000000000000000000000000975a5fcbd01fa1f8e34d22f6289b1a6df37fe4ed7ee3522f34092a8e90ce288c7179e48a7cb4c78550459b82bf0c92950ab060f548757b16963c8a39d8b9ff1008007d9ab5507c39f674789c63e473790ac63a37248484dae238e09325f0bcf3aca5adcad90a5bd111a37db75f0a4e0bea63abf9a10ec016e27ce872562f60aae",
+        "valid": true
+      }
+    },
+    {
+      "name": "note/refuse-tag-version",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5406f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-owner-key",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f90848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-amount",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005209154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-amount-2-48",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0001000000000000154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-blinding",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e617777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-context",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777776000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-index",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000020002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-issuance-kind-unknown",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030702145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-issuance-kind-sealed-at-plain-length",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030102145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-issuance-proof",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5fc7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-one-byte-short",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-trailing-byte",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b200"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/refuse-under-another-keyset",
+      "section": "The note",
+      "input": {
+        "keyset": "4c49434153482d4b530793f82bedde53bd8a6858a18ed57b85b052bd16754dbc1ea4c9b1de5eb07451e69c52f7a5367b4a8055db33e7f0b73b1e08d36da4d39b842705f5bdc2e5472d1a027841ba107c4bd2922bda811073db07367d1e238d2c1beca560aa37005651a28f02b681512d96a50ea1451cf9918159d68ea257d774375c6895f233b1a6b8203a1403e843825980a24e0d09de4ce80ee16e43ef790284cef0777a15e361de8ecc9045030844cc3b430a4f12b8e20d5356728e3e051e7d34606e2633a493dc62f4527e11",
+        "note": "4c49434153482d4e5407f80848f8efc4acd84bdf6700eae73de8eed84383ae63a4c8cc5aa055cf1c2d8762e08ef954786c36533dc6e4eeeaa0044beb0cf90ba76698a5f939edf2f2c18e0000000000005208154e4e7c139f52498f85fdb2850652593638c948e7a8fec90806f6b037438e607777777777777777777777777777777777777777777777777777777777777777000000030002145b57b7fd4f0dcb96e17a7dba1bd0e02273eaa855364c76a73594b7771cb092036809765109cb1474a56c5181839c8e5ec7851adb9e93859334cf904101b7bc06e4a86003725efb47365a966d3c8ee5e4ad30a41e3c7ebfc9a8fbfe174af1e0ae117505e03e38a4e1097ace3d78bd0073ce31d7ea35cad8672d3fc0dd2b0a2128066ceeb44fa62c81ddfee12aae7f3c3fe05bd1286f3d74013a24d19f59b6a2b2"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "identity/p-then-q",
+      "section": "The note identity",
+      "input": {
+        "identity": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f92f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"
+      },
+      "output": {
+        "P": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        "Q": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/one-byte-short",
+      "section": "The note identity",
+      "input": {
+        "identity": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f92f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240ef"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "identity/one-byte-long",
+      "section": "The note identity",
+      "input": {
+        "identity": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f92f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe400"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "identity/owner-not-on-curve",
+      "section": "The note identity",
+      "input": {
+        "identity": "00000000000000000000000000000000000000000000000000000000000000052f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"
+      },
+      "output": {
+        "valid": false
+      }
+    }
+  ]
+}
