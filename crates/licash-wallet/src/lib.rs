@@ -1070,12 +1070,14 @@ impl<T: Transport> Wallet<T> {
     /// Rely on a point lock paying the wallet only as `guard` judges it,
     /// asked as [`Wallet::guard_reveals`]' guard is, but of contracts of
     /// graph [`licash::recovery::POINT_LOCKS_FROM`] or later alone, the
-    /// only ones that claim such a lock on Bitcoin: the wallet reveals the
-    /// scalar of a point lock only where it says [`Protection::Claimable`],
-    /// once the lock's checkpoint is found of the chain
+    /// only ones that claim such a lock on Bitcoin: where it says
+    /// [`Protection::Claimable`], the wallet reveals the scalar of a point
+    /// lock once the lock's checkpoint is found of the chain
     /// ([`Wallet::see_checkpoints`]) and with [`PROTECTED_MARGIN`] blocks
-    /// left. None set, or where it says otherwise, the lock is not claimed.
-    /// Kept while the wallet is open only: whoever opens it sets it.
+    /// left; where it says [`Protection::Unclaimable`], not. Where it says
+    /// [`Protection::NoContract`], or none is set, the scalar is revealed
+    /// on trust of the hub, as a hash lock's preimage is. Kept while the
+    /// wallet is open only: whoever opens it sets it.
     pub fn guard_point_locks(&self, guard: RevealGuard) {
         *self.point_guard.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     }

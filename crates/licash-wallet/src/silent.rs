@@ -75,10 +75,10 @@ pub trait Blocks: Send + Sync {
     /// The hash of the best chain's block at `height`.
     fn hash(&self, height: u32) -> impl Future<Output = Result<BlockHash, String>> + Send;
 
-    /// The basic compact filter (BIP158) of the block of `hash`, checked
-    /// against the chain's filter headers, if the source serves filters:
-    /// without them, every block that could pay the wallet or spend its
-    /// coins is fetched.
+    /// The basic compact filter (BIP158) of the block of `hash`, as the
+    /// source serves it (no filter header is checked here), if the source
+    /// serves filters: without them, every block that could pay the wallet
+    /// or spend its coins is fetched.
     fn filter(
         &self,
         hash: &BlockHash,

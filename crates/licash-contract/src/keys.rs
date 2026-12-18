@@ -3,7 +3,8 @@
 //! The holder's sign her side of the graph, her request (`b` and `E`, one
 //! time each) and her claim's publication, and garble her instances; the
 //! hub's sign its side, its response (`b′`, one time) and its assertion
-//! (a Lamport key for π1), and pre-sign her challenge (adaptor keys).
+//! (a key for π1, Winternitz from graph 18 and Lamport before it), and
+//! pre-sign her challenge (adaptor keys).
 //!
 //! Each side derives all of them from one secret of the opening's, under
 //! [`DERIVATION`]: the holder from her seed and the opening's id, the hub

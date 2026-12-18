@@ -28,7 +28,7 @@
 //!   (u64, not zero) and its tail (u16 length and bytes): the issuance of
 //!   the note ([`licash::note::Note::to_compact_bytes`]).
 //!
-//! The whole is at most [`MAX_BYTES`]: some 40 notes.
+//! The whole is at most [`MAX_BYTES`]: some 22 notes of a plain issuance.
 //!
 //! # Text form
 //!
@@ -329,7 +329,7 @@ impl BearerNote {
     }
 
     /// The note `bytes` write ([`BearerNote::to_bytes`]): nothing but them,
-    /// of version 1. Not checked for a network.
+    /// of version 2. Not checked for a network.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > MAX_BYTES {
             return Err(invalid(format!("more than {MAX_BYTES} bytes")));

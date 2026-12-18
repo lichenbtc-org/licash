@@ -16,6 +16,18 @@
 //! | `POST /v1/refund`  | [`Refund`]  | [`Issued`]   |
 //! | `POST /v1/lock/{id}/decide` |    | [`Decided`]  |
 //! | `POST /v1/refund/released` | [`RefundReleased`] | [`Issued`] |
+//! | `GET /v1/inbox?after=` | [`inbox::Query`] | [`inbox::Feed`] |
+//! | `POST /v1/inbox/take` | [`inbox::Take`] | [`inbox::Taken`] |
+//! | `POST /v1/inbox/ack` | [`inbox::Acknowledge`] | [`inbox::Acknowledged`] |
+//! | `POST /v1/inbox/acks` | [`inbox::AskAcks`] | [`inbox::Acks`] |
+//! | `POST /v1/backups/{id}` | [`backups::Put`] | [`backups::Kept`] |
+//! | `GET /v1/backups/{id}` |  | [`backups::Stored`] |
+//! | `GET /v1/chain/tweaks?from=&count=` | [`TweaksQuery`] | list of [`BlockTweaks`] |
+//!
+//! The inbox is served by hubs that keep payments, backups by those that
+//! keep backups, and tweaks by those that run a tweak index: each is told
+//! in the [`Info`]. A hub that opens contracts serves routes besides, under
+//! `/v1/contracts/`, which this crate does not carry.
 //!
 //! The early refund of a released lock is served by hubs naming
 //! [`FEATURE_REFUND_RELEASED`]. A hub serves no Lightning: swap providers
@@ -92,9 +104,9 @@ pub const FEATURE_TX_LOCKS: &str = "tx-locks";
 /// paid by a scalar of a point, not a preimage of a hash, which every one of
 /// its contracts reads. A wallet makes such a lock only at a hub naming it.
 pub const FEATURE_POINT_LOCKS: &str = "point-locks";
-/// Named by a hub that takes a dust donation: a spend whose one output pays
-/// the hub's own address 0 msat, all its inputs its fee, whatever that fee
-/// is, below what its fees ask.
+/// Named by a hub that takes a dust donation: a spend without a lock whose
+/// one output pays the hub's own address 0 msat, all its inputs its fee,
+/// above 0 and below what its fees ask.
 pub const FEATURE_DUST_DONATIONS: &str = "dust-donations";
 /// Most a wallet or bridge offers to donate as dust, so that a hub or bridge
 /// raising its fees cannot make real balances dust.
@@ -463,9 +475,11 @@ impl Locks {
 
     /// Blocks the hub's terms add to the lead of a swap provider paying a
     /// lock there that it did not issue, whatever the provider's own
-    /// settings: the lock's expiry at depth (1 at least), the hub's
-    /// reaction, and the window it has to disclose a preimage forced out
-    /// on Bitcoin. Saturating.
+    /// settings: the hub's least activation depth (1 at least), its
+    /// reaction, and its `window`, the most a lock lives from its
+    /// admission, read as the hub's response window too. What a contract
+    /// adds past its response (`licash::route::forced_span`) is not in
+    /// these terms, and not counted. Saturating.
     pub fn forced(&self) -> u32 {
         self.min_depth
             .max(1)
@@ -522,9 +536,9 @@ pub struct Info {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tweaks: Option<u32>,
     /// Nostr relays its wallets' mailboxes are on: where payers send the
-    /// payments of notes at this hub (NIP-17). The first [`MAX_RELAYS`]
-    /// only are read, so that a hub cannot have its wallets, or payers to
-    /// them, reach any number of relays; those reached are its
+    /// payments of notes at this hub (gift wraps, NIP-59). The first
+    /// [`MAX_RELAYS`] only are read, so that a hub cannot have its wallets,
+    /// or payers to them, reach any number of relays; those reached are its
     /// [`Info::mailbox_relays`].
     #[serde(
         default,
@@ -1001,10 +1015,13 @@ pub enum Code {
     /// A swap provider takes no such swap: outside its limits, its hubs or
     /// what it holds.
     Declined,
-    /// A spend pays less than the request costs ([`backups::Terms`]): 402.
+    /// A backup write's spend pays less than its price beyond the fee the
+    /// spend itself owes ([`backups::Terms`]): 402. No other request
+    /// answers it: a holder's setup payment short of its fee is refused 402
+    /// in plain text, as the hub's contract routes answer.
     Unpaid,
-    /// An object's id or its payment is used for another object
-    /// ([`backups`]).
+    /// The id holds another object still kept, or the spend paid for a
+    /// write already and the id holds no object now ([`backups`]): 409.
     Taken,
     /// The hub keeps all the objects it will ([`backups`]): 507.
     Full,

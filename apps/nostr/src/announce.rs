@@ -77,7 +77,7 @@ pub struct Announcement {
     /// Where the service answers: `https://` URLs, or `http://` ones of
     /// onion services.
     pub urls: Vec<String>,
-    /// The Bitcoin network of its locks: `bitcoin`, `testnet4`, `signet` or
+    /// The Bitcoin network of its locks: `bitcoin`, `mutinynet`, `signet` or
     /// `regtest`.
     pub network: String,
     /// A name to show.

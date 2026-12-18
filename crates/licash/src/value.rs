@@ -89,11 +89,11 @@ fn dec_nonzero(p: &Point, what: &str) -> Result<Pt, Error> {
     Ok(pt)
 }
 
-/// The context of a public-amount issuance (a deposit, a receive, a mint,
-/// a contract's funded notes): `H("licash/value/public", purpose ‖ id)`,
-/// `id` naming the request it answers. Each output is then issued at its
-/// position in the request, so the hub and the wallet agree on both
-/// without sending them.
+/// The context of a public-amount issuance: `H("licash/value/public",
+/// purpose ‖ id)`, `id` naming the request it answers. Each output is
+/// issued at its position in the request, so the hub and the wallet agree
+/// on both without sending them. Live only for a hub's own lock
+/// ([`own_lock_context`], used by funded notes); tests build the others.
 pub fn public_context(purpose: &str, id: &[u8]) -> [u8; 32] {
     tagged_hash("licash/value/public", &[purpose.as_bytes(), &[0], id])
 }

@@ -18,7 +18,8 @@
 //! order of type:
 //!
 //! - 1, once at most: the x-only Nostr key of the wallet's mailbox, where
-//!   payers send it payments (NIP-17), on the relays its hubs name.
+//!   payers send it payments (gift wraps, NIP-59), on the relays its hubs
+//!   name.
 //! - 2, any number up to [`MAX_HUBS`]: a hub the wallet is paid at
 //!   ([`HubId`]), in its order of preference. A wallet names
 //!   [`CODE_HUBS`] at most.
@@ -954,7 +955,7 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The secret key of the wallet's mailbox, which opens what payers
-    /// send it (NIP-17).
+    /// send it (gift wraps, NIP-59).
     pub fn mailbox_secret(&self) -> [u8; 32] {
         self.keys.mailbox.secret_bytes()
     }

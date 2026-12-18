@@ -1,9 +1,9 @@
 //! Mailboxes: a wallet's key on Nostr, to which payers send the payments
-//! they make it, as private messages are (NIP-17): a rumor of kind
-//! [`PAYMENT`] holding the payment, sealed by a key of the payer's own for
-//! that message and gift wrapped to the mailbox (NIP-59). Relays see only
-//! that something is addressed to the mailbox, at a time up to two days
-//! off; its payee alone opens it.
+//! they make it, as gift wraps (NIP-59) of rumors of Licash's own kind
+//! [`PAYMENT`], not NIP-17's private messages: a rumor holding the payment,
+//! sealed by a key of the payer's own for that message and gift wrapped to
+//! the mailbox. Relays see only that something is addressed to the
+//! mailbox, at a time up to two days off; its payee alone opens it.
 //!
 //! Nothing says a payment arrived: a payer sends it again until its payee
 //! has it, or hands it over otherwise, and the payee takes each once.

@@ -8,13 +8,13 @@
 //! (the transaction spending its deposit coin), carries her one-time
 //! signatures on `b`, what she claims, and on `E`, her claim's
 //! fingerprint. Her publication, the spend of `request`'s slot output
-//! ([`SLOT_VOUT`]), carries the claim's bytes in nulldata
-//! ([`claim_script`]), which script can't check: her signature on the
-//! publication, which commits to its outputs, and its txid in its block
+//! ([`SLOT_VOUT`]), carries the claim's bytes in the envelope of a leaf
+//! script in its witness ([`envelope_script`]; before graph 15, in nulldata,
+//! [`claim_script`]), which script can't check: her signature on the
+//! publication, which commits to what it carries, and its place in its block
 //! bind them, and the L2 checks they hash to `E`. The hub's `respond`
 //! carries its signature on `b′`, what it says she is owed, and its
-//! disclosure, the spend of `respond`'s slot, any bytes the L2's grounds
-//! cite.
+//! disclosure, the spend of `respond`'s slot, any bytes the L2's grounds cite.
 //!
 //! **The chain.** The hub shows the headers from the contract's
 //! checkpoint (a block both sides checked at opening) through the last of

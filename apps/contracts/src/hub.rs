@@ -338,7 +338,8 @@ impl Refused {
 
 /// Releases the spend of a holder's payment for her setup (the first
 /// argument), told the fee due for it in sat (the second): the spend's
-/// proposal, if it pays the hub that much beyond its own fee.
+/// proposal, if its public fee is that much beyond the fee due for the
+/// spend itself.
 pub type SetupPayer = dyn Fn(&licash_api::Release, u64) -> Result<[u8; 32], Refused> + Send + Sync;
 
 /// A hub that opens no contract under a holder's own setup: 404.
@@ -822,8 +823,9 @@ impl Openings {
 
     /// Release the spends that pay for her setups through `f` from now on:
     /// without, none is paid for. Told the spend and the fee due in sat,
-    /// it answers the spend's proposal once released, if it pays the hub
-    /// that fee beyond its own, else refused and not released.
+    /// it answers the spend's proposal once released, if its public fee is
+    /// that fee beyond the one due for the spend itself, else refused and
+    /// not released.
     pub fn pay_setups_with(&self, f: Arc<SetupPayer>) {
         let _ = self.setup_payer.set(f);
     }

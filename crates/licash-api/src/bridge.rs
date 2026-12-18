@@ -72,8 +72,8 @@ pub struct Info {
     /// The most one payment may be, if bounded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_payment: Option<u64>,
-    /// Its hub's fee on receiving, which a payment to an account pays
-    /// out of its amount.
+    /// Its swap provider's fee on receiving, which a payment to an account
+    /// pays out of its amount.
     pub receive_fee: Fee,
     /// The domain of its Lightning Addresses, if it serves them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

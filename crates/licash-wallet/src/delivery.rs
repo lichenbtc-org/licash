@@ -696,8 +696,11 @@ impl<T: Transport> Wallet<T> {
                     let Some(kept) = kept else { continue };
                     let payment = kept.at(url);
                     let opened = match self.open_payment(&payment) {
-                        // A keyset the hub added since the wallet last asked:
-                        // asked again once, the other takes waiting for it.
+                        // Under a keyset the hub never showed the wallet:
+                        // it is asked again once, the other takes waiting
+                        // for it. Its keysets stay those it first proved:
+                        // showing others now is a dispute, not a keyset
+                        // learned, and the payment is not taken.
                         Err(Error::UnknownHub(_) | Error::ForeignKeyset(_)) => {
                             let mut done = refreshed.lock().await;
                             if !*done {

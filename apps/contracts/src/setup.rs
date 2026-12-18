@@ -6,12 +6,12 @@
 //! of gnark's MPC setup): a transcript of two parts and its verifying key,
 //! whose [`lichen_babe::sp1::Key::digest`] names it. She first pays the
 //! hub's fee for such a contract ([`SETUP_PAID`]): a spend of her notes
-//! paying the hub that much besides its own fee, which buys one verdict on
-//! the setup. She then PUTs each part at [`SETUP_PART`]. The hub checks
-//! the transcript, derives the keys from it, proves a test statement under
-//! them and, once that verifies under her key, holds it ready: GET
-//! [`SETUP`] says how far it got ([`Status`]). She then opens contracts
-//! under it, the fee more.
+//! whose public fee is that much beyond the fee due for the spend itself,
+//! which buys one verdict on the setup. She then PUTs each part at
+//! [`SETUP_PART`]. The hub checks the transcript, derives the keys from it,
+//! proves a test statement under them and, once that verifies under her
+//! key, holds it ready: GET [`SETUP`] says how far it got ([`Status`]). She
+//! then opens contracts under it, the fee more.
 
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 pub const SETUP: &str = "/v1/contracts/setups/{digest}";
 /// POST a `licash_api::Release`, the spend of notes that pays the setup
 /// `digest` (hex): the hub's fee for such a contract at least, besides the
-/// fee of the spend itself, to the hub's own address. The hub releases it
-/// and, if it pays enough, takes the setup for one check: the setup's
-/// [`Status`]. One spend pays one setup.
+/// fee of the spend itself, both in the spend's public fee (no output pays
+/// it). The hub releases it and, if it pays enough, takes the setup for one
+/// check: the setup's [`Status`]. One spend pays one setup.
 pub const SETUP_PAID: &str = "/v1/contracts/setups/{digest}/paid";
 /// PUT a part (`phase1` or `phase2`, [`Part`]) of the transcript of the
 /// setup `digest` (hex), its bytes the body, once it is paid: the setup's

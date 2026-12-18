@@ -81,7 +81,7 @@ pub struct GraphTerms {
     /// `k`: her claim's publication after her request; then the Hub may
     /// reclaim the slot.
     pub publication_window: u16,
-    /// `w_A`: the Hub's assertion after its response.
+    /// `w_A`: the Hub's assertion after her contest.
     pub assert_window: u16,
     /// `Δ2`: her challenge of the assertion.
     pub challenge_window: u16,

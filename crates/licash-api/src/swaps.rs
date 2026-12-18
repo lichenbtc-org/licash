@@ -9,14 +9,27 @@
 //! | `GET /v1/swaps/{id}` |  | [`Swap`] |
 //! | `POST /v1/swaps/chain` | [`ChainRequest`] | [`ChainSwap`] |
 //! | `GET /v1/swaps/chain/{id}` |  | [`ChainSwap`] |
+//! | `POST /v1/swaps/chain/{id}/cosign` | [`PayoutCosign`] | [`crate::CosignPart`] |
 //! | `POST /v1/swaps/lightning` | [`LightningRequest`] | [`LightningSwap`] |
 //! | `GET /v1/swaps/lightning/{id}` |  | [`LightningSwap`] |
+//! | `POST /v1/swaps/lightning-quote` | [`LightningQuote`] | [`LightningQuoted`] |
 //! | `POST /v1/swaps/release` | [`ReleaseRequest`] | [`Released`] |
 //! | `POST /v1/swaps/receive` | [`ReceiveRequest`] | [`crate::Receiving`] |
 //! | `GET /v1/swaps/receive/{hash}` |  | [`crate::ReceiveStatus`] |
 //! | `POST /v1/swaps/deposit` | [`DepositRequest`] | [`crate::Depositing`] |
 //! | `GET /v1/swaps/deposit/{hash}` |  | [`crate::ReceiveStatus`] |
 //! | `POST /v1/swaps/deposit/{hash}` | [`crate::Funding`] | [`crate::ReceiveStatus`] |
+//! | `POST /v1/swaps/deposit/{hash}/cosign` | [`crate::CosignStart`] | [`crate::CosignOffer`] |
+//! | `POST /v1/swaps/deposit/{hash}/sweep` | [`crate::Cosigned`] | `{}` |
+//! | `GET /v1/lnurlp/{code}` |  | LNURL-pay request (LUD-06) |
+//! | `GET /v1/lnurlp/{code}/callback?amount=` |  | invoice (LUD-06) |
+//! | `POST /v1/names` | [`NameRequest`] | [`Named`] |
+//! | `GET /.well-known/lnurlp/{name}` |  | LNURL-pay request (LUD-16) |
+//! | `GET /.well-known/lnurlp/{name}/callback?amount=` |  | invoice (LUD-16) |
+//!
+//! The routes of donations and names are served only by a provider taking
+//! donations ([`Info::donations`]). Besides these, a provider answers
+//! `GET /health` with `ok`.
 //!
 //! A swap of notes is of point locks only. The client draws a scalar `t` and
 //! a tweak `d`, locks, at hub `from`, the amount and the provider's fee to

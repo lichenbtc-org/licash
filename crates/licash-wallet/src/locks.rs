@@ -1300,8 +1300,10 @@ impl<T: Transport> Wallet<T> {
     /// point if it is a point lock. Refused without revealing it within
     /// [`CLAIM_MARGIN`] blocks of the lock's expiry, as the hub could then
     /// refund the lock and keep what the secret buys; a point lock's
-    /// scalar, besides, unless a contract of graph 21 or later claims the
-    /// lock ([`Wallet::guard_point_locks`]).
+    /// scalar, besides, where contracts of the wallet's protect notes at the
+    /// hub and none of graph 21 or later claims the lock; where the wallet
+    /// has no contract there, or no guard, it is revealed on trust of the
+    /// hub ([`Wallet::guard_point_locks`]).
     pub async fn claim(&self, url: &str, id: &str, preimage: &[u8; 32]) -> Result<Received, Error> {
         self.claim_with(url, id, preimage, Reveal::Margin, None, 0, None)
             .await

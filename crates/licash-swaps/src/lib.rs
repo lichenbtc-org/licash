@@ -1,19 +1,22 @@
 //! A Licash swap provider: it swaps its notes at one hub for a client's
-//! notes at another ([`licash_api::swaps`]), with a timed lock at each under
-//! the client's hash, from its own [`Wallet`].
+//! notes at another ([`licash_api::swaps`]), with a timed point lock at
+//! each, from its own [`Wallet`]. A swap of notes is of point locks only;
+//! hash locks are for what touches Bitcoin or Lightning.
 //!
 //! A client locks the amount and the provider's fee to the provider at hub
-//! `from`, then asks for the swap. The provider checks that lock as its hub
-//! holds it, records the swap and locks the amount to the client at hub
-//! `to`, expiring earlier. Once the client claimed that lock, revealing the
-//! preimage, the provider claims the client's lock with it. Unclaimed, its
-//! own lock is refunded once expired: either way the provider holds what it
-//! held, or more, unless it claims too late ([`Stage::Lost`]).
+//! `from` under the point of a scalar `t`, then asks for the swap with a
+//! tweak `d`. The provider checks that lock as its hub holds it, records
+//! the swap and locks the amount to the client at hub `to` under the point
+//! of `t + d`, expiring earlier. Once the client claimed that lock,
+//! revealing `t + d`, the provider learns `t` and claims the client's lock
+//! with it. Unclaimed, its own lock is refunded once expired: either way
+//! the provider holds what it held, or more, unless it claims too late
+//! ([`Stage::Lost`]).
 //!
-//! The client reveals the preimage to hub `to`, which issues the
+//! The client reveals the scalar to hub `to`, which issues the
 //! provider's lock, and that hub can keep it from the provider. The
 //! provider then obtains it only by requesting the lock's refund on
-//! Bitcoin, which the hub voids only by disclosing the preimage there in
+//! Bitcoin, which the hub voids only by disclosing the secret there in
 //! time: within its response window and, from graph
 //! [`licash::recovery::DISCLOSE_BY_FROM`] on, the publication window after
 //! its response, past which the disclosure counts for nothing. So the

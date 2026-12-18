@@ -25,7 +25,7 @@
 //! Refusals are [`crate::Problem`]s: [`crate::Code::Invalid`] (400) for an
 //! object of another size, [`crate::Code::Unpaid`] (402) for a spend that
 //! pays less than the price, [`crate::Code::Taken`] (409) for an id that
-//! holds another object or a spend that paid for another, and
+//! holds another object, or holds none while the spend paid already, and
 //! [`crate::Code::Full`] (507) for a hub holding all it keeps. A read of an
 //! id holding nothing, or nothing now, is [`crate::Code::UnknownObject`]
 //! (404). A hub keeping none answers [`crate::Info::backups`] without
