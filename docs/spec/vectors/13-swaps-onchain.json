@@ -1,0 +1,1833 @@
+{
+  "chapter": "13-swaps-onchain.md",
+  "vectors": [
+    {
+      "name": "claim-leaf/payout",
+      "section": "Claim leaf",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "sized": true
+      },
+      "output": {
+        "leaf_hash": "8e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "length": 73,
+        "script": "82012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac"
+      }
+    },
+    {
+      "name": "claim-leaf/deposit",
+      "section": "Claim leaf",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "sized": false
+      },
+      "output": {
+        "leaf_hash": "455fe05e809b80565c24cc5245591a498e7d1ca35ff9022c6b91cf9b9517884b",
+        "length": 69,
+        "script": "a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac"
+      }
+    },
+    {
+      "name": "claim-leaf/other-claim-key",
+      "section": "Claim leaf",
+      "input": {
+        "claim": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "sized": true
+      },
+      "output": {
+        "leaf_hash": "f737d086fa3a16701ab7a82db6d0ea3d87d7b518f8b56a2a78568d6e660c62d4",
+        "length": 73,
+        "script": "82012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c8820531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337ac"
+      }
+    },
+    {
+      "name": "claim-leaf/other-hash",
+      "section": "Claim leaf",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "4113d54b0b611294b7f595b691c9db541fc0fc719848d6c5c34522eacc0b3a24",
+        "sized": true
+      },
+      "output": {
+        "leaf_hash": "7719ab27aa17307810d45769bcbc5eb3d91cb070f5f6762ae79da25b50814cd4",
+        "length": 73,
+        "script": "82012088a8204113d54b0b611294b7f595b691c9db541fc0fc719848d6c5c34522eacc0b3a2488201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-0",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 0
+      },
+      "output": {
+        "leaf_hash": "1b5eb1f8d4c6671d323f6ebeb808424a8d91083c91e5a4ffb81a851eb72129f1",
+        "length": 37,
+        "script": "00b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-1",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 1
+      },
+      "output": {
+        "leaf_hash": "db1623f040d9ad52fd2123bc43302c19bd1c45466a8837daa8ccc172ae9c15b9",
+        "length": 37,
+        "script": "51b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-16",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 16
+      },
+      "output": {
+        "leaf_hash": "f7564898e118b44dd6a2828f968e88b9f4d6ded4a717d3eef7dc974e34f9d733",
+        "length": 37,
+        "script": "60b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-17",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 17
+      },
+      "output": {
+        "leaf_hash": "85eceee620f55121bc562661d6c9d1858e8a212ea744dc7d986a961c7961d9b9",
+        "length": 38,
+        "script": "0111b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-128",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 128
+      },
+      "output": {
+        "leaf_hash": "37170cb1881cf7bff05a5c5c378a1164863647e8241de5fa9d888a10bb3c4458",
+        "length": 39,
+        "script": "028000b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-32767",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 32767
+      },
+      "output": {
+        "leaf_hash": "23902a5d4ba61d3a605989884cbcd89d2029be5f1d4b8f2224120141a8970b67",
+        "length": 39,
+        "script": "02ff7fb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-32768",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 32768
+      },
+      "output": {
+        "leaf_hash": "37baebfee2afa8dc598441f35e64b84a0ad5723ecaba768098fbb40ec8c93f39",
+        "length": 40,
+        "script": "03008000b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-8388607",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 8388607
+      },
+      "output": {
+        "leaf_hash": "c878431d9ab0b8eab06a03685ec9ab72833b76c1da39eb115b79945a988b57cf",
+        "length": 40,
+        "script": "03ffff7fb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-8388608",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 8388608
+      },
+      "output": {
+        "leaf_hash": "a4d4b3e5b8eb66de5344fee5efa9c2e132f7cd7f8c3ceca40b961ab7c4928b84",
+        "length": 41,
+        "script": "0400008000b175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "refund-leaf/timeout-499999999",
+      "section": "Refund leaf",
+      "input": {
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "timeout": 499999999
+      },
+      "output": {
+        "leaf_hash": "92a320fc4d850be9f0c47059acc029081574d682b476721bbe404c7ebf71c840",
+        "length": 41,
+        "script": "04ff64cd1db175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac"
+      }
+    },
+    {
+      "name": "internal-key/payout",
+      "section": "Internal key",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766"
+      },
+      "output": {
+        "L": "41bb02d0929192769ba23bd3f7dda1d585d2572c907acf4b789c7ebfd4e209d4",
+        "P": "03b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "a_c": "53b0f3bc1521daac23cd095316bd4f28c53350eb9b683d6bb64313d878488eea",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": -1,
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162"
+      }
+    },
+    {
+      "name": "internal-key/swapped-keys",
+      "section": "Internal key",
+      "input": {
+        "claim": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "refund": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+      },
+      "output": {
+        "L": "876d0ef517aeca5d408cd8278d76251df9af2cb4e765fa2be5223c97cbee4b94",
+        "P": "023f6172ee60be5d4c60f09353b4def806a00cb97fd9ce1625618e7fa4710d8c0e",
+        "a_c": "227fd3be4f81838bd706b337a490ac16243ec589499fec21d09eef6a09ee74b4",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": 1,
+        "internal_key": "3f6172ee60be5d4c60f09353b4def806a00cb97fd9ce1625618e7fa4710d8c0e"
+      }
+    },
+    {
+      "name": "internal-key/equal-keys",
+      "section": "Internal key",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "refund": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+      },
+      "output": {
+        "L": "a6ccde84e9bb05e2cb881304bf33d7c382bc832a571032164bc4c856054999dd",
+        "P": "02d6ef675a9f734726ee85e3ec4e9e9e2c848f4262669fd6e53ab7d693ae83343b",
+        "a_c": "8c4dc04d5fda3f9ddd5709fd102cfd080fcdff0df47d537043868b8671639142",
+        "a_r": "8c4dc04d5fda3f9ddd5709fd102cfd080fcdff0df47d537043868b8671639142",
+        "g_P": 1,
+        "internal_key": "d6ef675a9f734726ee85e3ec4e9e9e2c848f4262669fd6e53ab7d693ae83343b"
+      }
+    },
+    {
+      "name": "internal-key/parity-p-even-q-even",
+      "section": "Internal key",
+      "input": {
+        "claim": "38a23daba6894841533b7c13ef98eaeed31c271bbd2d14c651755eea59d217ab",
+        "refund": "5a7088057b0c76d0537bb1e374e1a6ed8eebf81b789982e3872f1954e4e32457"
+      },
+      "output": {
+        "L": "4de8d0b5f703761baa955ac6ce1739b0c7362f09ca400ade67eaf426f782de9b",
+        "P": "02d2b2a215dcc473f5ded5964cad68823f45f3d7131b86fbd3d806e9ddc5f10ee5",
+        "a_c": "fd418ac3abb3d5a3f640573bd4c35b857552c18d54012645a3adbe4c944ae98f",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": 1,
+        "internal_key": "d2b2a215dcc473f5ded5964cad68823f45f3d7131b86fbd3d806e9ddc5f10ee5"
+      }
+    },
+    {
+      "name": "internal-key/parity-p-even-q-odd",
+      "section": "Internal key",
+      "input": {
+        "claim": "c83c7453218927ca44541a0feec71622c7e4d9a0e49c9399c9101c14d06b4f61",
+        "refund": "72486e9059f15a6e5cdae56549ca6b890e7c4a1784e43eeedaa2850ea713d934"
+      },
+      "output": {
+        "L": "5901d3b8b4d7b3717bab50ae74d836ac20a0de53c6d157c3d5608673b80947e4",
+        "P": "02c8897c163dabd6459b5f68594f37c90708d839a566a4426aa165b98026196727",
+        "a_c": "41f35a4d873d844a22788e9fbef3a740c7a1f601de5cab55d97065468d0ad0e9",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": 1,
+        "internal_key": "c8897c163dabd6459b5f68594f37c90708d839a566a4426aa165b98026196727"
+      }
+    },
+    {
+      "name": "internal-key/parity-p-odd-q-even",
+      "section": "Internal key",
+      "input": {
+        "claim": "7dcd68315121a2a76ea8232db19041238c2f78d2c7f70fc5e9ebbddc0bf15937",
+        "refund": "078e9e341c8dcc62606592c67e0246807a74347646e5461d19f7efc87d471c19"
+      },
+      "output": {
+        "L": "dbb77ffdd9561704e6baa6160ac1db06b894af25f4b6e73d19da81447b8c59ac",
+        "P": "031896b199156f6901fe56b0eed797f28183d69b8009b7ba7ece16d273a29d7d97",
+        "a_c": "a684c5f002f2255c563d8cb3d831e325d86cb5ed555cea021b04155c0fe737ce",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": -1,
+        "internal_key": "1896b199156f6901fe56b0eed797f28183d69b8009b7ba7ece16d273a29d7d97"
+      }
+    },
+    {
+      "name": "internal-key/parity-p-odd-q-odd",
+      "section": "Internal key",
+      "input": {
+        "claim": "23b835fbda8c4c7d732087a94a1c305481f652959e3175b37ef32dbe3b33cf77",
+        "refund": "b57b061e0d149dea2807311127f7f0aa91514a225f4fe9e0dff6bd9270ac3818"
+      },
+      "output": {
+        "L": "fb4bbdea3d48c352f329faac96d4595864d13c03dac21676a4c1748794f36fef",
+        "P": "0328876acddbf134ddb12420bf6b5a82a0b6ae97644592d2e5c737e67ce6717a99",
+        "a_c": "59c3ac4b275fac732d435991ae3c048483921e55dc3e74214fcfae54fdbba335",
+        "a_r": "0000000000000000000000000000000000000000000000000000000000000001",
+        "g_P": -1,
+        "internal_key": "28876acddbf134ddb12420bf6b5a82a0b6ae97644592d2e5c737e67ce6717a99"
+      }
+    },
+    {
+      "name": "tree/payout",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1puqr7z44xzquhdk5tz4vz7m7mkglyhy7rnwk9rzz0sfwg76sz8euqptfcxg",
+          "mutinynet": "tb1puqr7z44xzquhdk5tz4vz7m7mkglyhy7rnwk9rzz0sfwg76sz8euqkrlhu8",
+          "regtest": "bcrt1puqr7z44xzquhdk5tz4vz7m7mkglyhy7rnwk9rzz0sfwg76sz8euqm643fa",
+          "signet": "tb1puqr7z44xzquhdk5tz4vz7m7mkglyhy7rnwk9rzz0sfwg76sz8euqkrlhu8"
+        },
+        "claim_leaf_hash": "8e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "merkle_root": "bffe44ddd530a2f67dc4dbac4a2099bb464ea39884b409e045fba93eae736a27",
+        "output_key": "e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "parity": 1,
+        "refund_leaf_hash": "4f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "script_pubkey": "5120e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "tweak": "708c7f68349cc5b7d7b08423bf58a1138ca72e65ae87ac95d64adf2fffd52aeb"
+      }
+    },
+    {
+      "name": "tree/deposit",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sized": false,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pm38dd0sfnu8nflf4xgnc8mwvvktdme9klm9l9zu5u65ys02dff7q50hchw",
+          "mutinynet": "tb1pm38dd0sfnu8nflf4xgnc8mwvvktdme9klm9l9zu5u65ys02dff7qr8phdp",
+          "regtest": "bcrt1pm38dd0sfnu8nflf4xgnc8mwvvktdme9klm9l9zu5u65ys02dff7qw7t3cm",
+          "signet": "tb1pm38dd0sfnu8nflf4xgnc8mwvvktdme9klm9l9zu5u65ys02dff7qr8phdp"
+        },
+        "claim_leaf_hash": "455fe05e809b80565c24cc5245591a498e7d1ca35ff9022c6b91cf9b9517884b",
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "merkle_root": "412dc8eb5d4eb12ab2c49216129600d3a47127fc8c3374c862638810a555bd2d",
+        "output_key": "dc4ed6be099f0f34fd35322783edcc6596dde4b6fecbf28b94e6a8483d4d4a7c",
+        "parity": 1,
+        "refund_leaf_hash": "4f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "script_pubkey": "5120dc4ed6be099f0f34fd35322783edcc6596dde4b6fecbf28b94e6a8483d4d4a7c",
+        "tweak": "21b65b590b3d420a5699482a8c960368196b983a525bcaf4da3d76151d8fb36c"
+      }
+    },
+    {
+      "name": "tree/other-timeout",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sized": true,
+        "timeout": 800001
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1p8cnz2rrwexc0cjs7sfu9vggv8l0v363qqzqnzzkz84k9rm3ryh4slcjf5m",
+          "mutinynet": "tb1p8cnz2rrwexc0cjs7sfu9vggv8l0v363qqzqnzzkz84k9rm3ryh4sgsyxw5",
+          "regtest": "bcrt1p8cnz2rrwexc0cjs7sfu9vggv8l0v363qqzqnzzkz84k9rm3ryh4s9fwqmw",
+          "signet": "tb1p8cnz2rrwexc0cjs7sfu9vggv8l0v363qqzqnzzkz84k9rm3ryh4sgsyxw5"
+        },
+        "claim_leaf_hash": "8e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "merkle_root": "cdacd3ad239ab2f113654f0a01c80f5137140cad9c27ad7f3015970e678907da",
+        "output_key": "3e26250c6ec9b0fc4a1e827856210c3fdec8ea200081310ac23d6c51ee2325eb",
+        "parity": 0,
+        "refund_leaf_hash": "b76794aeea68f88c318a0bb307e4626bdb4cca0b2aaf5d723d78dd3842a48ce0",
+        "script_pubkey": "51203e26250c6ec9b0fc4a1e827856210c3fdec8ea200081310ac23d6c51ee2325eb",
+        "tweak": "e52b0adde426ec2499c7ccbc77871ee34c4a836146e289be536222665af064c3"
+      }
+    },
+    {
+      "name": "tree/other-claim-key",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1p6jr2am5vf7tsgcqjaev9l5pvmqdexcuwfeyaxagulc07fqz462nqtdzqq8",
+          "mutinynet": "tb1p6jr2am5vf7tsgcqjaev9l5pvmqdexcuwfeyaxagulc07fqz462nqu9506g",
+          "regtest": "bcrt1p6jr2am5vf7tsgcqjaev9l5pvmqdexcuwfeyaxagulc07fqz462nq3u7f0j",
+          "signet": "tb1p6jr2am5vf7tsgcqjaev9l5pvmqdexcuwfeyaxagulc07fqz462nqu9506g"
+        },
+        "claim_leaf_hash": "f737d086fa3a16701ab7a82db6d0ea3d87d7b518f8b56a2a78568d6e660c62d4",
+        "internal_key": "6d2a2ae7190f05524adfea17decbb2b41acc2ed0b2e40deb9ec3f0c5cb678de4",
+        "merkle_root": "a8083e0c8890d63beefea638a0b0e4c0f1791a644be2535ee492963d836450b2",
+        "output_key": "d486aeee8c4f97046012ee585fd02cd81b93638e4e49d3751cfe1fe48055d2a6",
+        "parity": 0,
+        "refund_leaf_hash": "4f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "script_pubkey": "5120d486aeee8c4f97046012ee585fd02cd81b93638e4e49d3751cfe1fe48055d2a6",
+        "tweak": "04c157afee6d3c8a4f52fc68b7f884ef4f8af40f41e988ad8bd2e02fe8d2ac34"
+      }
+    },
+    {
+      "name": "tree/other-refund-key",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pwumr3vzj9gvgm9wcw7tel8gekpfvlwd4fu7hntdeltluxr8z0c5qhds75q",
+          "mutinynet": "tb1pwumr3vzj9gvgm9wcw7tel8gekpfvlwd4fu7hntdeltluxr8z0c5qq9x3w0",
+          "regtest": "bcrt1pwumr3vzj9gvgm9wcw7tel8gekpfvlwd4fu7hntdeltluxr8z0c5qduvhm4",
+          "signet": "tb1pwumr3vzj9gvgm9wcw7tel8gekpfvlwd4fu7hntdeltluxr8z0c5qq9x3w0"
+        },
+        "claim_leaf_hash": "8e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "internal_key": "894d88d682a368124b8ce1d538c99c2111124cb7b5a512ee5917d8fa6ae7f4b7",
+        "merkle_root": "48232c650309d153e65be34ee04033b6a2046386d913b615ac9dc1f1f3f1b82f",
+        "output_key": "773638b0522a188d95d877979f9d19b052cfb9b54f3d79adb9faffc30ce27e28",
+        "parity": 0,
+        "refund_leaf_hash": "b0e21dab9ecff6545c619279495f479d58e2bd5389b5757a5626fe2777955d00",
+        "script_pubkey": "5120773638b0522a188d95d877979f9d19b052cfb9b54f3d79adb9faffc30ce27e28",
+        "tweak": "59fafabac01340079e6370cf6cea56dc4d7723c2d7f6b4051fe34a6e1a07b560"
+      }
+    },
+    {
+      "name": "tree/other-hash",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "hash": "4113d54b0b611294b7f595b691c9db541fc0fc719848d6c5c34522eacc0b3a24",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pzsrdedv3nlw0l33lhx266re9rkjsmtt9mumdx07p867wt8ygggvs3aassn",
+          "mutinynet": "tb1pzsrdedv3nlw0l33lhx266re9rkjsmtt9mumdx07p867wt8ygggvsx4tl2u",
+          "regtest": "bcrt1pzsrdedv3nlw0l33lhx266re9rkjsmtt9mumdx07p867wt8ygggvstvpelx",
+          "signet": "tb1pzsrdedv3nlw0l33lhx266re9rkjsmtt9mumdx07p867wt8ygggvsx4tl2u"
+        },
+        "claim_leaf_hash": "7719ab27aa17307810d45769bcbc5eb3d91cb070f5f6762ae79da25b50814cd4",
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "merkle_root": "1298a26475b5ac9202bc6c2df582587d0f6d5577e18b40b6f3c30dfd4db6c219",
+        "output_key": "1406dcb5919fdcffc63fb995ad0f251da50dad65df36d33fc13ebce59c884219",
+        "parity": 1,
+        "refund_leaf_hash": "4f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "script_pubkey": "51201406dcb5919fdcffc63fb995ad0f251da50dad65df36d33fc13ebce59c884219",
+        "tweak": "bb5ce74947c1b2ebf424fba481a985186b0346c732bd335a59aa74f8d87c8f7a"
+      }
+    },
+    {
+      "name": "tree/parity-p-even-q-even",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "38a23daba6894841533b7c13ef98eaeed31c271bbd2d14c651755eea59d217ab",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "5a7088057b0c76d0537bb1e374e1a6ed8eebf81b789982e3872f1954e4e32457",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pc6zxle7pkdjq933v0gtq5exv0t0gawtuseveux3nf88x2fgrzhqsamd2ya",
+          "mutinynet": "tb1pc6zxle7pkdjq933v0gtq5exv0t0gawtuseveux3nf88x2fgrzhqs2nm97j",
+          "regtest": "bcrt1pc6zxle7pkdjq933v0gtq5exv0t0gawtuseveux3nf88x2fgrzhqs823rtg",
+          "signet": "tb1pc6zxle7pkdjq933v0gtq5exv0t0gawtuseveux3nf88x2fgrzhqs2nm97j"
+        },
+        "claim_leaf_hash": "5b56d40f0fd3210b82c2e8ab891a78406f92d6eccbb197025a28363c57541bed",
+        "internal_key": "d2b2a215dcc473f5ded5964cad68823f45f3d7131b86fbd3d806e9ddc5f10ee5",
+        "merkle_root": "e9f03531b03466d76be84fa2963fd3788df5ea705df408a5f82820fc59a979f8",
+        "output_key": "c6846fe7c1b36402c62c7a160a64cc7ade8eb97c86599e1a3349ce65250315c1",
+        "parity": 0,
+        "refund_leaf_hash": "14d57845e12f169d0ed35546e2eff079acbf1d307a18b5d05ae6d41370bbe805",
+        "script_pubkey": "5120c6846fe7c1b36402c62c7a160a64cc7ade8eb97c86599e1a3349ce65250315c1",
+        "tweak": "931565ceb5d12fb2cb12fd93b219d06a19092acee23a21ee3151e3e6dac33334"
+      }
+    },
+    {
+      "name": "tree/parity-p-even-q-odd",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "c83c7453218927ca44541a0feec71622c7e4d9a0e49c9399c9101c14d06b4f61",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "72486e9059f15a6e5cdae56549ca6b890e7c4a1784e43eeedaa2850ea713d934",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pq4yemhjyu58lpf6mhwpqrdv55hx209rxhhhdges5js8pszxfchrshmxamw",
+          "mutinynet": "tb1pq4yemhjyu58lpf6mhwpqrdv55hx209rxhhhdges5js8pszxfchrsqnsjpp",
+          "regtest": "bcrt1pq4yemhjyu58lpf6mhwpqrdv55hx209rxhhhdges5js8pszxfchrsd2655m",
+          "signet": "tb1pq4yemhjyu58lpf6mhwpqrdv55hx209rxhhhdges5js8pszxfchrsqnsjpp"
+        },
+        "claim_leaf_hash": "d2a2abbfceef1bcc89ab00aac7c7745114e1a4a5e35d99dde8e8e334d1516744",
+        "internal_key": "c8897c163dabd6459b5f68594f37c90708d839a566a4426aa165b98026196727",
+        "merkle_root": "0a8fc061765579f6d871ae451a6e2ba5963f2044551bb3f3c143908b2ab71082",
+        "output_key": "05499dde44e50ff0a75bbb8201b594a5cca79466bdeed46614940e1808c9c5c7",
+        "parity": 1,
+        "refund_leaf_hash": "cc94c9c9629ef64fbfc9d4ef9bb44b48046a1849639439e09638aae94696f374",
+        "script_pubkey": "512005499dde44e50ff0a75bbb8201b594a5cca79466bdeed46614940e1808c9c5c7",
+        "tweak": "464babd409b21551416d166def8b9d2609ed24272e702d7b958685410a41781d"
+      }
+    },
+    {
+      "name": "tree/parity-p-odd-q-even",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "7dcd68315121a2a76ea8232db19041238c2f78d2c7f70fc5e9ebbddc0bf15937",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "078e9e341c8dcc62606592c67e0246807a74347646e5461d19f7efc87d471c19",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pg09dl5v4tl92fr500j4hayqtupxpzx9emgj5mpk0evkqd7hnqxuswdpvqe",
+          "mutinynet": "tb1pg09dl5v4tl92fr500j4hayqtupxpzx9emgj5mpk0evkqd7hnqxuse9hr6k",
+          "regtest": "bcrt1pg09dl5v4tl92fr500j4hayqtupxpzx9emgj5mpk0evkqd7hnqxus5ua90v",
+          "signet": "tb1pg09dl5v4tl92fr500j4hayqtupxpzx9emgj5mpk0evkqd7hnqxuse9hr6k"
+        },
+        "claim_leaf_hash": "821c628438587746fb62ffac1a01a29238402318ad478272bf858b9e3ec63bf0",
+        "internal_key": "1896b199156f6901fe56b0eed797f28183d69b8009b7ba7ece16d273a29d7d97",
+        "merkle_root": "4d136341e0fc86cf060d8a7f5e63266c3ee306c20ff6638e53f38658991cc195",
+        "output_key": "43cadfd1955fcaa48e8f7cab7e900be04c1118b9da254d86cfcb2c06faf301b9",
+        "parity": 0,
+        "refund_leaf_hash": "5f4ffa5d35b17b37f8f604057a7b02a2fd8caa3db865a63ccab44346a3498053",
+        "script_pubkey": "512043cadfd1955fcaa48e8f7cab7e900be04c1118b9da254d86cfcb2c06faf301b9",
+        "tweak": "4f7c163c6a1eedba85b917b8c4b0721cbb1d456e8f61074339379478809e402d"
+      }
+    },
+    {
+      "name": "tree/parity-p-odd-q-odd",
+      "section": "Tree, output key and address",
+      "input": {
+        "claim": "23b835fbda8c4c7d732087a94a1c305481f652959e3175b37ef32dbe3b33cf77",
+        "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+        "refund": "b57b061e0d149dea2807311127f7f0aa91514a225f4fe9e0dff6bd9270ac3818",
+        "sized": true,
+        "timeout": 800000
+      },
+      "output": {
+        "address": {
+          "bitcoin": "bc1pjg8rhwmuguppuvxe2apvz0flvd6kmymg809qguh7ghea0tmgqmpsuqetak",
+          "mutinynet": "tb1pjg8rhwmuguppuvxe2apvz0flvd6kmymg809qguh7ghea0tmgqmpstg0y8e",
+          "regtest": "bcrt1pjg8rhwmuguppuvxe2apvz0flvd6kmymg809qguh7ghea0tmgqmpsx39zjr",
+          "signet": "tb1pjg8rhwmuguppuvxe2apvz0flvd6kmymg809qguh7ghea0tmgqmpstg0y8e"
+        },
+        "claim_leaf_hash": "e963a8f8a39faf46a25c2f2614e967811b080c12f1732218af20a74d088126d1",
+        "internal_key": "28876acddbf134ddb12420bf6b5a82a0b6ae97644592d2e5c737e67ce6717a99",
+        "merkle_root": "bd30b528339450c8809b217f7199a11f9747ae2dc0107575db555be7030e2a8c",
+        "output_key": "920e3bbb7c47021e30d95742c13d3f63756d93683bca0472fe45f3d7af6806c3",
+        "parity": 1,
+        "refund_leaf_hash": "457bae007095e2b68ab0b9afb86879277582d4fefdc1c8f6cef4fba6041d42c7",
+        "script_pubkey": "5120920e3bbb7c47021e30d95742c13d3f63756d93683bca0472fe45f3d7af6806c3",
+        "tweak": "0aea795d0ab3f47032c772ab0da2d5ef248dc7b5bf2a799529fa396c0ae108b4"
+      }
+    },
+    {
+      "name": "spend/claim-sized",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "rate": "1250",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": true,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "fee": "772",
+        "output_value": "99228",
+        "preimage_in": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sighash": "922c2cfbb99f874e3bfa9c5051bcb19e87da1a78c94642a688d9f3f4ce1ea9c2",
+        "signature": "aac2f28481731ea762b013e0b55d1e910d4c828c986b85cb38603d07a77849d8ec60b1d9f1023ebcbb8baf7a841d602803c2354eaf0f9c0c421755f44526ddce",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff019c8301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670440aac2f28481731ea762b013e0b55d1e910d4c828c986b85cb38603d07a77849d8ec60b1d9f1023ebcbb8baf7a841d602803c2354eaf0f9c0c421755f44526ddce2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "spent_by_key": false,
+        "txid": "00f1686bdc80399aff4838392c2f3621d2e024e5830354f0bad57f1dec92ef88",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff019c8301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true,
+        "vsize": 155,
+        "weight": 617,
+        "witness": [
+          "aac2f28481731ea762b013e0b55d1e910d4c828c986b85cb38603d07a77849d8ec60b1d9f1023ebcbb8baf7a841d602803c2354eaf0f9c0c421755f44526ddce",
+          "4242424242424242424242424242424242424242424242424242424242424242",
+          "82012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718"
+        ]
+      }
+    },
+    {
+      "name": "spend/claim-unsized",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": false,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "rate": "1250",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": true,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "fee": "767",
+        "output_value": "99233",
+        "preimage_in": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sighash": "eb078727a50d985cd8ba5b4f253b23b8f80170d077c1f20f7c21899d83e84738",
+        "signature": "0c99464462fe346ff451c3422453c1c23f391b7b1cb7f0be41b7a81fa18b23dae54cf840eadd2a6967545db94375f5993da6f45775a0fd82f65ed51d8b1b6e42",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01a18301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704400c99464462fe346ff451c3422453c1c23f391b7b1cb7f0be41b7a81fa18b23dae54cf840eadd2a6967545db94375f5993da6f45775a0fd82f65ed51d8b1b6e4220424242424242424242424242424242424242424242424242424242424242424245a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "spent_by_key": false,
+        "txid": "d64d6848026a6c3f98cb310e566cc403d05c134b09773714e9e0fcc192e57af5",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01a18301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true,
+        "vsize": 154,
+        "weight": 613,
+        "witness": [
+          "0c99464462fe346ff451c3422453c1c23f391b7b1cb7f0be41b7a81fa18b23dae54cf840eadd2a6967545db94375f5993da6f45775a0fd82f65ed51d8b1b6e42",
+          "4242424242424242424242424242424242424242424242424242424242424242",
+          "a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718"
+        ]
+      }
+    },
+    {
+      "name": "spend/claim-capped-at-dust",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "rate": "1000000",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": true,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "fee": "99670",
+        "output_value": "330",
+        "preimage_in": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sighash": "6eca39d0d309b89bf8049f3e8a448a8bc89ae52ce5177322ffece6c7c1b54a2f",
+        "signature": "35bcb60e03baa89e4ee03edfbb5bae862570815e2b8d544baf01ce3d5bef67a1e1857719434292744fc51ef46ff656c9d67d89e555856d0abbd2ff919061abe9",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff014a0100000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967044035bcb60e03baa89e4ee03edfbb5bae862570815e2b8d544baf01ce3d5bef67a1e1857719434292744fc51ef46ff656c9d67d89e555856d0abbd2ff919061abe92042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "spent_by_key": false,
+        "txid": "1e5bd4c3c9874bf9030014b15e4f7afa2ab267550b267d4b99cae00275deaba9",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff014a0100000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true,
+        "vsize": 155,
+        "weight": 617,
+        "witness": [
+          "35bcb60e03baa89e4ee03edfbb5bae862570815e2b8d544baf01ce3d5bef67a1e1857719434292744fc51ef46ff656c9d67d89e555856d0abbd2ff919061abe9",
+          "4242424242424242424242424242424242424242424242424242424242424242",
+          "82012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718"
+        ]
+      }
+    },
+    {
+      "name": "spend/claim-exact",
+      "section": "Spending paths",
+      "input": {
+        "amount": "90000",
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": true,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718",
+        "fee": "10000",
+        "output_value": "90000",
+        "preimage_in": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sighash": "8a5f9e59b7d308eea6396dbe73b846c315163d122b6881f0170d2b262b6e9e2c",
+        "signature": "729533aaaae348af86a8f250068246a921c731616f142c74fa6e1f97d2dc72e80a2062751c642fb7251a1dade13cd883a7bebb37d9811e446e7926c3bfbed902",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670440729533aaaae348af86a8f250068246a921c731616f142c74fa6e1f97d2dc72e80a2062751c642fb7251a1dade13cd883a7bebb37d9811e446e7926c3bfbed9022042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "spent_by_key": false,
+        "txid": "f37dcaddedae0a6438e6a83747ebf34ff165c96bce3236b0020c3d92b9861880",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true,
+        "vsize": 155,
+        "weight": 617,
+        "witness": [
+          "729533aaaae348af86a8f250068246a921c731616f142c74fa6e1f97d2dc72e80a2062751c642fb7251a1dade13cd883a7bebb37d9811e446e7926c3bfbed902",
+          "4242424242424242424242424242424242424242424242424242424242424242",
+          "82012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede46718"
+        ]
+      }
+    },
+    {
+      "name": "spend/refund",
+      "section": "Spending paths",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "rate": "1250",
+        "refund_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": false,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "fee": "689",
+        "output_value": "99311",
+        "preimage_in": null,
+        "sighash": "6fa0712c44d19d2d01d37d0d8065f1e7de2c9d359f723b3d3c6a781b83ef1995",
+        "signature": "247940fa126115be6e57136411acc7ef0143c132cc04c0b68f53259cf713fb1bbb41dcb2cae9833561b3766e0c28e48c86ebee05ba27f89e4a1ad0f95aa337a2",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01ef8301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670340247940fa126115be6e57136411acc7ef0143c132cc04c0b68f53259cf713fb1bbb41dcb2cae9833561b3766e0c28e48c86ebee05ba27f89e4a1ad0f95aa337a2280300350cb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de1300350c00",
+        "spent_by_key": false,
+        "txid": "0fbea3d0040dea10d45cb38415782982252fbc99d3acee80edefececd032c473",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01ef8301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700350c00",
+        "valid": true,
+        "vsize": 138,
+        "weight": 551,
+        "witness": [
+          "247940fa126115be6e57136411acc7ef0143c132cc04c0b68f53259cf713fb1bbb41dcb2cae9833561b3766e0c28e48c86ebee05ba27f89e4a1ad0f95aa337a2",
+          "0300350cb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13"
+        ]
+      }
+    },
+    {
+      "name": "spend/refund-capped-at-dust",
+      "section": "Spending paths",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "rate": "1000000",
+        "refund_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": false,
+        "control_block": "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13",
+        "fee": "99670",
+        "output_value": "330",
+        "preimage_in": null,
+        "sighash": "4fce0ab4e6c5ff939eb7de020c21f9a6f966ba9cf2d8dfc04c88d25227494991",
+        "signature": "1f8e9e4fc3dc80dd40d4e44aa9f82492641b72c0d0c210e433aeb69cc4854ae686afe6bda9923bb2173bc1e21eb17c248ad2fda852b9a0404c0ce95f3281f023",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff014a0100000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096703401f8e9e4fc3dc80dd40d4e44aa9f82492641b72c0d0c210e433aeb69cc4854ae686afe6bda9923bb2173bc1e21eb17c248ad2fda852b9a0404c0ce95f3281f023280300350cb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de1300350c00",
+        "spent_by_key": false,
+        "txid": "98a61e177aebddfda90c7aa32f536bbac698e5eee7111f90c6201f178fe0a8e5",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff014a0100000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700350c00",
+        "valid": true,
+        "vsize": 138,
+        "weight": 551,
+        "witness": [
+          "1f8e9e4fc3dc80dd40d4e44aa9f82492641b72c0d0c210e433aeb69cc4854ae686afe6bda9923bb2173bc1e21eb17c248ad2fda852b9a0404c0ce95f3281f023",
+          "0300350cb175204d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766ac",
+          "c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01628e162ff6506ffeaf5164e82173f9ba9cf78e63fae6cf0eef3dd5cf61e6b3de13"
+        ]
+      }
+    },
+    {
+      "name": "spend/key-claim-capped",
+      "section": "Spending paths",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "rate": "1250",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "sighash": "386a12519e2fd3753b0bcedd586bb3c327b704e33e956c2fa4a475610490f060",
+        "txid": "bdccc09b7dae4563105baf5e2cd69cab23afa8c7e897851e0e634327bc7f87e5",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01758401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true
+      }
+    },
+    {
+      "name": "spend/key-path-exact",
+      "section": "Spending paths",
+      "input": {
+        "amount": "90000",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signature": "00e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c67519",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "claimed_by": false,
+        "control_block": null,
+        "fee": "10000",
+        "output_value": "90000",
+        "preimage_in": null,
+        "sighash": "807f5dfe5b84c63933ecd726043df33e72a477ea529555cf52371064b1a606b9",
+        "signature": "00e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c67519",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967014000e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c6751900000000",
+        "spent_by_key": true,
+        "txid": "f37dcaddedae0a6438e6a83747ebf34ff165c96bce3236b0020c3d92b9861880",
+        "unsigned_tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "valid": true,
+        "vsize": 111,
+        "weight": 444,
+        "witness": [
+          "00e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c67519"
+        ]
+      }
+    },
+    {
+      "name": "spend/refuse-wrong-preimage",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4444444444444444444444444444444444444444444444444444444444444444",
+        "rate": "1250",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "spend/refuse-claim-by-the-refund-key",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "rate": "1250",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "spend/refuse-fee-above-value",
+      "section": "Spending paths",
+      "input": {
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "rate": "1000000",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "spend/refuse-exact-below-dust",
+      "section": "Spending paths",
+      "input": {
+        "amount": "329",
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "spend/refuse-exact-above-value",
+      "section": "Spending paths",
+      "input": {
+        "amount": "100001",
+        "claim_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "preimage": "4242424242424242424242424242424242424242424242424242424242424242",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "spend/refuse-refund-by-the-claim-key",
+      "section": "Spending paths",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "rate": "1250",
+        "refund_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "to": "512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "key-agg/payout",
+      "section": "Key aggregation and signing",
+      "input": {
+        "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "merkle_root": "bffe44ddd530a2f67dc4dbac4a2099bb464ea39884b409e045fba93eae736a27",
+        "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766"
+      },
+      "output": {
+        "internal_key": "b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d0162",
+        "output_key": "e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "parity": 1,
+        "tweak": "708c7f68349cc5b7d7b08423bf58a1138ca72e65ae87ac95d64adf2fffd52aeb"
+      }
+    },
+    {
+      "name": "key-agg/parity-p-odd-q-even",
+      "section": "Key aggregation and signing",
+      "input": {
+        "claim": "7dcd68315121a2a76ea8232db19041238c2f78d2c7f70fc5e9ebbddc0bf15937",
+        "merkle_root": "4d136341e0fc86cf060d8a7f5e63266c3ee306c20ff6638e53f38658991cc195",
+        "refund": "078e9e341c8dcc62606592c67e0246807a74347646e5461d19f7efc87d471c19"
+      },
+      "output": {
+        "internal_key": "1896b199156f6901fe56b0eed797f28183d69b8009b7ba7ece16d273a29d7d97",
+        "output_key": "43cadfd1955fcaa48e8f7cab7e900be04c1118b9da254d86cfcb2c06faf301b9",
+        "parity": 0,
+        "tweak": "4f7c163c6a1eedba85b917b8c4b0721cbb1d456e8f61074339379478809e402d"
+      }
+    },
+    {
+      "name": "key-agg/parity-p-even-q-odd",
+      "section": "Key aggregation and signing",
+      "input": {
+        "claim": "c83c7453218927ca44541a0feec71622c7e4d9a0e49c9399c9101c14d06b4f61",
+        "merkle_root": "0a8fc061765579f6d871ae451a6e2ba5963f2044551bb3f3c143908b2ab71082",
+        "refund": "72486e9059f15a6e5cdae56549ca6b890e7c4a1784e43eeedaa2850ea713d934"
+      },
+      "output": {
+        "internal_key": "c8897c163dabd6459b5f68594f37c90708d839a566a4426aa165b98026196727",
+        "output_key": "05499dde44e50ff0a75bbb8201b594a5cca79466bdeed46614940e1808c9c5c7",
+        "parity": 1,
+        "tweak": "464babd409b21551416d166def8b9d2609ed24272e702d7b958685410a41781d"
+      }
+    },
+    {
+      "name": "cosign/payout-claim",
+      "section": "Payout: POST /v1/swaps/chain/{id}/cosign",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signer_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "starter_nonce_secrets": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "starter_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "nonce": "02294b2b488147de44d36c355f1d6f17bdc9f95f4b6b604472ab6b8ac67612732702c219239110db7f89aae99093f7de412e1afd3ecd16234652dbced3537eb7e2f3",
+        "partial": "5837bd9c0002f5f9400c65777ca23d7f4be5bac1459935e43a8c0715f6756bb4",
+        "sighash": "807f5dfe5b84c63933ecd726043df33e72a477ea529555cf52371064b1a606b9",
+        "signature": "00e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c67519",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b2920967014000e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c6751900000000",
+        "starter_nonce": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27",
+        "starter_partial": "23f6f1fe97cb8baf8b7999115a6be4295e1facd7e53865b41f61796f4a19d6b6",
+        "valid": true
+      }
+    },
+    {
+      "name": "cosign/deposit-claim",
+      "section": "Deposit: POST /v1/swaps/deposit/{hash}/cosign and /sweep",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": false,
+          "timeout": 800000
+        },
+        "signer_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "starter_nonce_secrets": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "starter_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01758401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "nonce": "033c0aba52e8434f55ad2905b7ae1d68e4e289e97aa5a22a79d790876da5ed7c2002410669e64a6915abc1e2a3874568619b278a025a7905133dea31d5c366e9378c",
+        "partial": "cc5ef894957895a46558505b97d45611dd5808c093b2bc2039a5bbf97e243a4e",
+        "sighash": "53f8da84beb0bd1b2db69acbc92295000ee02a6da08e8740bee94295bd3758a9",
+        "signature": "b7d00c77a503beba63e47ac752674d9068ab1eb5520336b74696e6158aa6f81b1b54fe1d8843f342813ba20684350b69d848adf7bb31328a28be9c2344700815",
+        "signed_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01758401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670140b7d00c77a503beba63e47ac752674d9068ab1eb5520336b74696e6158aa6f81b1b54fe1d8843f342813ba20684350b69d848adf7bb31328a28be9c234470081500000000",
+        "starter_nonce": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27",
+        "starter_partial": "76440e29a8444d7ef40173f2b6229fcc9c5e6011d1f0edc5e4af17f59a8e0c81",
+        "valid": true
+      }
+    },
+    {
+      "name": "cosign/refuse-two-inputs",
+      "section": "Payout: POST /v1/swaps/chain/{id}/cosign",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signer_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "starter_nonce": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa036360e856310ce5d294e8be33fc807077dc56ac80d95d9cd4ddbd21325eff73f7",
+        "tx": "02000000020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200200000000ffffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cosign/refuse-another-outpoint",
+      "section": "Payout: POST /v1/swaps/chain/{id}/cosign",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2007000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signer_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "starter_nonce": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa036360e856310ce5d294e8be33fc807077dc56ac80d95d9cd4ddbd21325eff73f7",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cosign/refuse-a-key-of-another-coin",
+      "section": "Key aggregation and signing",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signer_secret": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d",
+        "starter_nonce": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa036360e856310ce5d294e8be33fc807077dc56ac80d95d9cd4ddbd21325eff73f7",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cosign/refuse-malformed-nonce",
+      "section": "Key aggregation and signing",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signer_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "starter_nonce": "050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cosign/refuse-altered-signature",
+      "section": "Key aggregation and signing",
+      "input": {
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+          "sized": true,
+          "timeout": 800000
+        },
+        "signature": "00e1089f48bca8ad32fb86166996dab9215ac92d302f5848fcaba93508568444ef19252a876f67a0a420b965636cad9067d113afc769836a5440216115c67518",
+        "tx": "02000000010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f01000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096700000000",
+        "value": "100000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "sp-address/main",
+      "section": "Payouts to silent payment addresses",
+      "input": {
+        "network": "main",
+        "scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+      },
+      "output": {
+        "address": "sp1qqd3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr7g0wqlsq6sc64jncnkl2wgl7gaxrupllq7jxl5gpmnprpl6nume5q5wpg9p65rd",
+        "valid": true
+      }
+    },
+    {
+      "name": "sp-address/test",
+      "section": "Payouts to silent payment addresses",
+      "input": {
+        "network": "test",
+        "scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+      },
+      "output": {
+        "address": "tsp1qqd3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr7g0wqlsq6sc64jncnkl2wgl7gaxrupllq7jxl5gpmnprpl6nume5q5wpg3w6pfk",
+        "valid": true
+      }
+    },
+    {
+      "name": "sp-address/refuse-bad-checksum",
+      "section": "Payouts to silent payment addresses",
+      "input": {
+        "address": "tsp1qqd3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr7g0wqlsq6sc64jncnkl2wgl7gaxrupllq7jxl5gpmnprpl6nume5q5wpg3w6pfq"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "sp-address/refuse-truncated",
+      "section": "Payouts to silent payment addresses",
+      "input": {
+        "address": "tsp1qqd3vpgzxmtxwsmwaqdpud578c7wzyz96pkwfeuj2d5zx6gwjr7g0wqlsq6sc64jncnkl2wgl7gaxrupllq7jxl5gpmnprpl6nume5q5wpg3w6p"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "share/refund-key-even-y",
+      "section": "The share",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "refund_secret": "0202020202020202020202020202020202020202020202020202020202020202",
+        "rho": "0707070707070707070707070707070707070707070707070707070707070707"
+      },
+      "output": {
+        "B_prime": "030f0fb9a244ad31a369ee02b7abfbbb0bfa3812b9a39ed93346d03d67d412d177",
+        "R1": "03fc25e1e5db5f85ea97e54dcc4fcb636d7beaba46c9d0e097387736af713b5585",
+        "R2": "03d7fdf3ccc33acf6447e2f18b4a866148bc7f969cecb4312b60b0765fcee7151a",
+        "S": "03c3158affa84a3ebb78c9184250a93975c7dd25f16b075d1d4d20c8202a5d3c88",
+        "S_prime": "032ffd60a0027c6baad2a81dd700089e089d9a7da8154236d5a6b5b00989072484",
+        "X_r": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "e": "d8598d6f0a8943033b9de82290ff914c92df318a0e3eba59167fbf895cebb209",
+        "r": "82e796c26c18294df31a99a3dd759a1f71ab73bccc2dc8aede8a1b50290b95f9",
+        "s": "d8befc642a2ab3f92ecc4c50c353271ef0849143f4b668962cd618ab8aa28f1d",
+        "valid": true
+      }
+    },
+    {
+      "name": "share/refund-key-odd-y",
+      "section": "The share",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "refund_secret": "0101010101010101010101010101010101010101010101010101010101010101",
+        "rho": "0707070707070707070707070707070707070707070707070707070707070707"
+      },
+      "output": {
+        "B_prime": "030f0fb9a244ad31a369ee02b7abfbbb0bfa3812b9a39ed93346d03d67d412d177",
+        "R1": "039aa62fb5ca5114b17a04dda4006a9acda53b02b7814f4b969019a9ddbb732f9e",
+        "R2": "0235814f74f37a35f2fa377eab7545913b2bcd8f170f00fc80fef91fff58738a6d",
+        "S": "0268b054e68dcee2516082c11a7dd414e932b0c4e6a6874a17cf6c31c3096328d5",
+        "S_prime": "038ff402e009dc450af4d638758183069f9597338d1a0659b241ca2e11cedbd855",
+        "X_r": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "e": "47d42f92bd1ae36f690f7e12b9e9d53752a5b3fe2b971c2fababb6059109f793",
+        "r": "a0713343776e298b1f2f22511bb9b8fc541656a85117dd9ccaa53603f4d925b2",
+        "s": "d06af437f8a9802ca26f362fbc68ffc9c80b21aad92ba50d86b5b9428281dc26",
+        "valid": true
+      }
+    },
+    {
+      "name": "share/refuse-another-refund-key",
+      "section": "The share",
+      "input": {
+        "B_prime": "030f0fb9a244ad31a369ee02b7abfbbb0bfa3812b9a39ed93346d03d67d412d177",
+        "S_prime": "032ffd60a0027c6baad2a81dd700089e089d9a7da8154236d5a6b5b00989072484",
+        "X_r": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "e": "d8598d6f0a8943033b9de82290ff914c92df318a0e3eba59167fbf895cebb209",
+        "s": "d8befc642a2ab3f92ecc4c50c353271ef0849143f4b668962cd618ab8aa28f1d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "share/refuse-altered-s",
+      "section": "The share",
+      "input": {
+        "B_prime": "030f0fb9a244ad31a369ee02b7abfbbb0bfa3812b9a39ed93346d03d67d412d177",
+        "S_prime": "032ffd60a0027c6baad2a81dd700089e089d9a7da8154236d5a6b5b00989072484",
+        "X_r": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "e": "d8598d6f0a8943033b9de82290ff914c92df318a0e3eba59167fbf895cebb209",
+        "s": "d8befc642a2ab3f92ecc4c50c353271ef0849143f4b668962cd618ab8aa28f1c"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "share/refuse-zero-e",
+      "section": "The share",
+      "input": {
+        "B_prime": "030f0fb9a244ad31a369ee02b7abfbbb0bfa3812b9a39ed93346d03d67d412d177",
+        "S_prime": "032ffd60a0027c6baad2a81dd700089e089d9a7da8154236d5a6b5b00989072484",
+        "X_r": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "e": "0000000000000000000000000000000000000000000000000000000000000000",
+        "s": "d8befc642a2ab3f92ecc4c50c353271ef0849143f4b668962cd618ab8aa28f1d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "output/parity-p-even-q-even",
+      "section": "The output",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "B_spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a",
+        "claim_secret": "d038e7f9aae6ab529ae807c8d4c81e039addf0ae069bb24eab7ad8ba6c00729a",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "38a23daba6894841533b7c13ef98eaeed31c271bbd2d14c651755eea59d217ab",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "5a7088057b0c76d0537bb1e374e1a6ed8eebf81b789982e3872f1954e4e32457",
+          "sized": true,
+          "timeout": 800000
+        },
+        "refund_secret": "b0890316da2a6ff1aba1f7af43a08c409d536e9372530e3827f82f6ed533fc7f"
+      },
+      "output": {
+        "D": "032fb3d32aa47cd0fd5543de70296bbe6749ca001e0d33bdd6df39a62c265cf16d",
+        "Q": "02c6846fe7c1b36402c62c7a160a64cc7ade8eb97c86599e1a3349ce65250315c1",
+        "S": "0209719adfc619dc0a1843e487d99fe3a354220e9f5c70aefe9a62612df3f70011",
+        "g_P": 1,
+        "g_Q": 1,
+        "input_hash": "a584292105ae70ee7ed65b3c18aa27c505327b9df3765557faf9f5d014c972b3",
+        "output_key": "b869d9bd997263e841e1913258a033703daff6fa5cdf6e5455545294166c1a04",
+        "output_script": "5120b869d9bd997263e841e1913258a033703daff6fa5cdf6e5455545294166c1a04",
+        "t_0": "578b1c1f6a91a063f5bcbd0647cd2909fbc37405e6f92c07381928b4914be764"
+      }
+    },
+    {
+      "name": "output/parity-p-even-q-odd",
+      "section": "The output",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "B_spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a",
+        "claim_secret": "f3c42c820cf7beb6038295a76b637cd7d7db436d981d21b0d74c0c09b65674b2",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "c83c7453218927ca44541a0feec71622c7e4d9a0e49c9399c9101c14d06b4f61",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "72486e9059f15a6e5cdae56549ca6b890e7c4a1784e43eeedaa2850ea713d934",
+          "sized": true,
+          "timeout": 800000
+        },
+        "refund_secret": "d249ca959cfcfb2867a917b0785c26a4f19549ec5f29d08c8301b1512888e9fc"
+      },
+      "output": {
+        "D": "022aa8ef82556b2b3033d75955d9c3d61815052e33f2440dc36a6223149681af66",
+        "Q": "0205499dde44e50ff0a75bbb8201b594a5cca79466bdeed46614940e1808c9c5c7",
+        "S": "0288e1f3bfbea688e730962939e7ba3d472c182ff9f8b748e9d966c547d321853a",
+        "g_P": 1,
+        "g_Q": -1,
+        "input_hash": "eb313811f207a6ba9c46516c2230a93617f0455f6b67c18b6e878a7b67ed0763",
+        "output_key": "b68588ace3ec24ab2141e1fad2b8534011f4f71e848f69d6f2a674fa7f7f0797",
+        "output_script": "5120b68588ace3ec24ab2141e1fad2b8534011f4f71e848f69d6f2a674fa7f7f0797",
+        "t_0": "fb89108f84632e8de479c9fcb1384149673b1051fb947455f760e5d85428020e"
+      }
+    },
+    {
+      "name": "output/parity-p-odd-q-even",
+      "section": "The output",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "B_spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a",
+        "claim_secret": "3a3c243defc648c2df14ef853b819e2634b7ad892fbcf40565cf192a6557e52e",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "7dcd68315121a2a76ea8232db19041238c2f78d2c7f70fc5e9ebbddc0bf15937",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "078e9e341c8dcc62606592c67e0246807a74347646e5461d19f7efc87d471c19",
+          "sized": true,
+          "timeout": 800000
+        },
+        "refund_secret": "53d8e74f1126009c3d24d385fdfd802c41e53b1d5e37e99fb30b9702fb7633b1"
+      },
+      "output": {
+        "D": "02b317fdd9e37445c9902abba5c404bef8a02238f128a113a2dc89ba4127192302",
+        "Q": "0243cadfd1955fcaa48e8f7cab7e900be04c1118b9da254d86cfcb2c06faf301b9",
+        "S": "02b48ea85f7f37ee95d62ecaba448d7dc88d2c2f239d54f36652e0eb8bc573db66",
+        "g_P": -1,
+        "g_Q": 1,
+        "input_hash": "0bbb03da00bed773f53e737fd78eb8cd70c41caac7969f8bd1e5da82bca01cdd",
+        "output_key": "a576cbbe3480168714171b090618f434e07d89957e82656c8fad50a9ef0d5cb9",
+        "output_script": "5120a576cbbe3480168714171b090618f434e07d89957e82656c8fad50a9ef0d5cb9",
+        "t_0": "ec9dde6bb9a01117e6c7b5161d47871850c6ded352a680aa1ab1fc71ee5f415d"
+      }
+    },
+    {
+      "name": "output/parity-p-odd-q-odd",
+      "section": "The output",
+      "input": {
+        "B_scan": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "B_spend": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a",
+        "claim_secret": "eb03662cd02922a805ce476e46bd6d2c44bc2586b5f70a2215d4071458e45d21",
+        "funding": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2001000000",
+        "htlc": {
+          "claim": "23b835fbda8c4c7d732087a94a1c305481f652959e3175b37ef32dbe3b33cf77",
+          "hash": "425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c",
+          "refund": "b57b061e0d149dea2807311127f7f0aa91514a225f4fe9e0dff6bd9270ac3818",
+          "sized": true,
+          "timeout": 800000
+        },
+        "refund_secret": "ab102d604f8325e212b993147d8c80bb4a586471d803a01938920c33016823fc"
+      },
+      "output": {
+        "D": "03ce27e8c64c2aeb2afb5bec48d7bf7bf2bf93244ba7abf44cdaeb2bbf1f1894ad",
+        "Q": "02920e3bbb7c47021e30d95742c13d3f63756d93683bca0472fe45f3d7af6806c3",
+        "S": "020aa309b49733331efdbeda8e3bcd69bcdb2d2c76d8bec0bb23da781395956046",
+        "g_P": -1,
+        "g_Q": -1,
+        "input_hash": "a816079d4214413950d63316c7a22de3363b0122e3fc7fa491dc884c65de39b7",
+        "output_key": "3a3de4c26f38ac9c59d3721fa2bcfbe0f48e2ed8ac00f68b2c1b2500d1a23698",
+        "output_script": "51203a3de4c26f38ac9c59d3721fa2bcfbe0f48e2ed8ac00f68b2c1b2500d1a23698",
+        "t_0": "2f1c98f2b7610f5fe2229ad3f80f278d7ae711cf3d2b0114ff47ac571e370d06"
+      }
+    },
+    {
+      "name": "scan/leaf-path",
+      "section": "What the payee's wallet scans for",
+      "input": {
+        "labels": [],
+        "prevout_script": "5120e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "scan_secret": "0505050505050505050505050505050505050505050505050505050505050505",
+        "spend_secret": "0606060606060606060606060606060606060606060606060606060606060606",
+        "tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f010000000000225120174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9044094260c8d8ca761a733a4f23555102def62b325b331c80f342403878ce16952c095402a73edd80c7d0865521ef3c196d423ab61f4fc5c2019c083485c46d0050b2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "candidates": [
+          "174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9",
+          "0841a1f8b4024acb69d9e4259779a666576f9be806f9c7b000f355d7b44ca13b"
+        ],
+        "found": [
+          {
+            "label": null,
+            "output": "174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9",
+            "spend_secret": "c34da398c8f79846749c4bb31808e02694ac1e178bce0b14acaa991463c7a106",
+            "tweak": "bd479d92c2f192406e9645ad1202da208ea6181185c8050ea6a4930e5dc19b00"
+          }
+        ],
+        "input_hash": "8f02180844719f64fbf3053244e292aca1730e54dce9186590ec7120c0c99f19",
+        "tweak": "0316f461d450518e3fb4d305440511f338d1ec656be6bea1ef8a8cc378a95e4d3f",
+        "valid": true
+      }
+    },
+    {
+      "name": "scan/key-path",
+      "section": "What the payee's wallet scans for",
+      "input": {
+        "labels": [],
+        "prevout_script": "5120e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "scan_secret": "0505050505050505050505050505050505050505050505050505050505050505",
+        "spend_secret": "0606060606060606060606060606060606060606060606060606060606060606",
+        "tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f010000000000225120174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd901405c573d78f1026f633beb31ddb75ae3035eb6dbc9c342fa804ccafa8da9543559c21af5d44fb6dceb13fff972c7980075b154bc6f09424b2806169ee9142da42600000000",
+        "value": "100000"
+      },
+      "output": {
+        "candidates": [
+          "174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9",
+          "0841a1f8b4024acb69d9e4259779a666576f9be806f9c7b000f355d7b44ca13b"
+        ],
+        "found": [
+          {
+            "label": null,
+            "output": "174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9",
+            "spend_secret": "c34da398c8f79846749c4bb31808e02694ac1e178bce0b14acaa991463c7a106",
+            "tweak": "bd479d92c2f192406e9645ad1202da208ea6181185c8050ea6a4930e5dc19b00"
+          }
+        ],
+        "input_hash": "8f02180844719f64fbf3053244e292aca1730e54dce9186590ec7120c0c99f19",
+        "tweak": "0316f461d450518e3fb4d305440511f338d1ec656be6bea1ef8a8cc378a95e4d3f",
+        "valid": true
+      }
+    },
+    {
+      "name": "scan/labeled-address",
+      "section": "What the payee's wallet scans for",
+      "input": {
+        "labels": [
+          1
+        ],
+        "prevout_script": "5120e007e156a6103976da8b15582f6fdbb23e4b93c39bac51884f825c8f6a023e78",
+        "scan_secret": "0505050505050505050505050505050505050505050505050505050505050505",
+        "spend_secret": "0606060606060606060606060606060606060606060606060606060606060606",
+        "tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01905f0100000000002251206c82ab5021462e6f7a52383358e64b4b15d2f03869fae10c16f1f730c4725d8f044061d4376df83dd2881df76fcca9c58e9d6591bf6b6f2da9e4dc9cb22ecff9df53986821d73f92f81cf0f280fe2c0ade8cdbb4361c3ac5575ade895e6fc14b3c192042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "candidates": [
+          "174abc6b26075008cd08d03f1e1371b79c017fe127a3e0e9eb370892d6d93dd9",
+          "0841a1f8b4024acb69d9e4259779a666576f9be806f9c7b000f355d7b44ca13b",
+          "6c82ab5021462e6f7a52383358e64b4b15d2f03869fae10c16f1f730c4725d8f"
+        ],
+        "found": [
+          {
+            "label": 1,
+            "output": "6c82ab5021462e6f7a52383358e64b4b15d2f03869fae10c16f1f730c4725d8f",
+            "spend_secret": "8a839d1bb594587ddf40569c3a495d30bd440a3b8087b04c299e2c9ec2cdf64a",
+            "tweak": "847d9715af8e5277d93a50963443572ab73e04357a81aa4623982698bcc7f044"
+          }
+        ],
+        "input_hash": "8f02180844719f64fbf3053244e292aca1730e54dce9186590ec7120c0c99f19",
+        "tweak": "0316f461d450518e3fb4d305440511f338d1ec656be6bea1ef8a8cc378a95e4d3f",
+        "valid": true
+      }
+    },
+    {
+      "name": "deadline/target-0",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "left": 0
+      },
+      "output": {
+        "target": 1
+      }
+    },
+    {
+      "name": "deadline/target-3",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "left": 3
+      },
+      "output": {
+        "target": 1
+      }
+    },
+    {
+      "name": "deadline/target-4",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "left": 4
+      },
+      "output": {
+        "target": 2
+      }
+    },
+    {
+      "name": "deadline/target-288",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "left": 288
+      },
+      "output": {
+        "target": 144
+      }
+    },
+    {
+      "name": "deadline/target-289",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "left": 289
+      },
+      "output": {
+        "target": 144
+      }
+    },
+    {
+      "name": "deadline/rate-100-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 100
+      },
+      "output": {
+        "rate": "500"
+      }
+    },
+    {
+      "name": "deadline/rate-12-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 12
+      },
+      "output": {
+        "rate": "500"
+      }
+    },
+    {
+      "name": "deadline/rate-11-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 11
+      },
+      "output": {
+        "rate": "1000"
+      }
+    },
+    {
+      "name": "deadline/rate-9-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 9
+      },
+      "output": {
+        "rate": "1000"
+      }
+    },
+    {
+      "name": "deadline/rate-8-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 8
+      },
+      "output": {
+        "rate": "2000"
+      }
+    },
+    {
+      "name": "deadline/rate-3-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 3
+      },
+      "output": {
+        "rate": "4000"
+      }
+    },
+    {
+      "name": "deadline/rate-2-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 2
+      },
+      "output": {
+        "rate": "8000"
+      }
+    },
+    {
+      "name": "deadline/rate-0-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "500",
+        "floor": "250",
+        "left": 0
+      },
+      "output": {
+        "rate": "8000"
+      }
+    },
+    {
+      "name": "deadline/rate-no-estimate",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": null,
+        "floor": "250",
+        "left": 100
+      },
+      "output": {
+        "rate": "250"
+      }
+    },
+    {
+      "name": "deadline/rate-estimate-below-the-floor",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": "100",
+        "floor": "250",
+        "left": 100
+      },
+      "output": {
+        "rate": "250"
+      }
+    },
+    {
+      "name": "deadline/rate-no-estimate-at-0-left",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "estimate": null,
+        "floor": "250",
+        "left": 0
+      },
+      "output": {
+        "rate": "4000"
+      }
+    },
+    {
+      "name": "deadline/replaces/one-sat-a-vbyte-short",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "fee": "1100",
+        "old_fee": "1000",
+        "vsize": 150
+      },
+      "output": {
+        "replaces": false
+      }
+    },
+    {
+      "name": "deadline/replaces/exactly-one-sat-a-vbyte",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "fee": "1150",
+        "old_fee": "1000",
+        "vsize": 150
+      },
+      "output": {
+        "replaces": true
+      }
+    },
+    {
+      "name": "deadline/replaces/lower-fee",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "fee": "1000",
+        "old_fee": "1001",
+        "vsize": 0
+      },
+      "output": {
+        "replaces": false
+      }
+    },
+    {
+      "name": "deadline/takes-place/higher-rate",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "new_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01ce8101000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670440612ea2350f6d3056c69b033fc6a5f9433392c8a33d3670e1ec5e08d2260c27d5b064e83be9b230bef774094fe4d59b686814e607d9e24111e268d418687bb8f52042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "old_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "takes_place": true
+      }
+    },
+    {
+      "name": "deadline/takes-place/same-spend",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "new_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "old_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "takes_place": false
+      }
+    },
+    {
+      "name": "deadline/takes-place/lower-rate",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "new_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "old_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01ce8101000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670440612ea2350f6d3056c69b033fc6a5f9433392c8a33d3670e1ec5e08d2260c27d5b064e83be9b230bef774094fe4d59b686814e607d9e24111e268d418687bb8f52042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "takes_place": false
+      }
+    },
+    {
+      "name": "deadline/takes-place/fee-below-the-increment",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "new_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01f98301000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704400e9d9849b539db1be99edd43ac4f7f73364a8d94886e64b2ad2bcef494f874a1bfc8aadc0a384cf77fb9b3ec5ea3f8e2f6f65ca02cd419d7e58a072bb8abeac52042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "old_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "value": "100000"
+      },
+      "output": {
+        "takes_place": false
+      }
+    },
+    {
+      "name": "deadline/takes-place/script-claim-over-key-claim-at-one-rate",
+      "section": "Fee rates against a deadline",
+      "input": {
+        "new_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01378401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b292096704401d4719ac0b2771687efcfd87facaf1c47cad83745d0426ece40ef167a36d8c8823957ac738dc62aca433c632557118deaa7ad90ca53990f94c5ddea24956484f2042424242424242424242424242424242424242424242424242424242424242424982012088a820425ed4e4a36b30ea21b90e21c712c649e8214c29b7eaf68089d1039c6e55384c88201b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078fac41c1b35c01debe47329405cda71d5fcccce88ba797e8167b6accb15c8b45601d01624f7025e30d3bd4713942a51259f0d9c55848089985a6772d8fc8fe0fede4671800000000",
+        "old_tx": "020000000001010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200100000000fdffffff01e48401000000000022512056b328b30c8bf5839e24058747879408bdb36241dc9c2e7c619faa12b29209670140bf22705436b3b651ad7605ef5673b7fa454cfe881aae7c55cea3cce4ad016bf641c468b1301ef8ec34c8d2760b10e3a0fd4317e3011e5cfd5278b4b77161a0fb00000000",
+        "value": "100000"
+      },
+      "output": {
+        "takes_place": false
+      }
+    }
+  ]
+}
