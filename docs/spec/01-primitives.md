@@ -148,7 +148,7 @@ A point is `hex(33)`, a scalar `hex(32)` and a signature `hex(64)`, each the byt
 
 **Reference:** `crates/licash/src/amount.rs` (`Msat`, `MSAT_PER_SAT`, `Msat::from_sat`, `Msat::sat_floor`, `Msat::sat_ceil`, `Msat::is_whole_sat`, the `Display` and `FromStr` of `Msat`)
 
-An amount of ecash is a whole number of millisatoshis (msat) in `[0, 2^64 - 1]`. There are 1,000 msat in a satoshi. Bitcoin counts whole satoshis, and ecash does not.
+An amount of ecash is a whole number of millisatoshis (msat) in `[0, 2^64 - 1]`. There are 1,000 msat in a satoshi. Bitcoin's transactions count whole satoshis; ecash and Lightning count msat.
 
 - **In bytes:** a `u64`, 8 bytes, big-endian, where a chapter's layout has an amount.
 - **In JSON:** a bare JSON integer, such as `21000`, never a string and never a fraction. A writer MUST write the integer exactly, which an implementation that reads JSON numbers as binary floating point cannot do above `2^53`: it reads and writes these integers as 64-bit integers. A reader MUST refuse a value that is not an integer in the range above. The reference reads it as a `u64` with `serde_json` (the amount type is a transparent `u64`), which refuses a string, `null`, a negative number, a number with a fraction or an exponent (`5.0` and `1e3` too, though they are whole), `-0`, and an integer above `2^64 - 1`.
@@ -157,7 +157,7 @@ Amounts are exact integers: a sum above `2^64 - 1` or a difference below zero is
 
 ### Whole satoshis
 
-Bitcoin needs whole satoshis: a contract's cap, a claim's value, an onchain output, a Lightning invoice. Two conversions from msat to satoshis are used, and chapters cite them by these names:
+What goes into a Bitcoin transaction is whole satoshis: a contract's cap, a claim's value, an onchain output. A Lightning invoice is not: it asks its amount in msat, and the reference makes and pays invoices to the msat ([12-swaps.md](12-swaps.md)). Two conversions from msat to satoshis are used, and chapters cite them by these names:
 
 | Conversion | Result |
 | --- | --- |
