@@ -82,8 +82,6 @@ Payouts and deposits use one construction, a taproot output (BIP341) of two scri
 | `timeout` | u32 | A block height below 500,000,000. The refund confirms in block `timeout + 1` at the earliest. |
 | `sized` | flag | Whether the claim leaf checks the preimage's size. A payout's coin is sized. A deposit's coin is not. |
 
-The reference's `Htlc` has one more field, `wait`, which replaces the refund leaf's `timeout` with a relative delay (`OP_CHECKSEQUENCEVERIFY`). No exchange of this chapter sets it, and no coin of a payout or a deposit has such a leaf.
-
 ### Claim leaf
 
 | Order | Bytes | Meaning |
