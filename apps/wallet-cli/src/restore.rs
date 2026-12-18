@@ -236,6 +236,9 @@ pub fn told(restored: &Restored, brought: &Brought) -> (Value, String) {
 }
 
 #[cfg(test)]
+mod vectors;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

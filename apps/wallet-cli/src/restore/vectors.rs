@@ -1,28 +1,17 @@
 //! `16-codes-words.json`: the words of chapter 16, `docs/spec/16-codes.md`.
-//! `restore.rs` is a module of a binary crate that does not compile alone,
-//! so its two functions are written here exactly as it writes them.
+//! Checked against the real `words_of` and `seed_of` of `restore.rs`.
 
-use crate::harness::File;
-use anyhow::Context;
+use super::{seed_of, words_of};
 use bip39::{Language, Mnemonic};
 use hex::encode as h;
 use serde_json::json;
 
+#[allow(dead_code)]
+#[path = "../../../../crates/licash/tests/vectors/harness.rs"]
+mod harness;
+use harness::File;
+
 const SECTION: &str = "The words";
-
-fn words_of(seed: &[u8; 32]) -> anyhow::Result<String> {
-    Ok(Mnemonic::from_entropy_in(Language::English, seed)?.to_string())
-}
-
-fn seed_of(words: &str) -> anyhow::Result<[u8; 32]> {
-    let normalized = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    let parsed = Mnemonic::parse_in_normalized(Language::English, &normalized)
-        .context("not recovery words")?;
-    parsed
-        .to_entropy()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("a Licash phrase has 24 words"))
-}
 
 fn seed_a() -> [u8; 32] {
     std::array::from_fn(|i| i as u8)

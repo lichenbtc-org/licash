@@ -44,7 +44,7 @@ A signer that makes its own signature gets other bytes than the file's, which is
 
 ## How they are produced and checked
 
-Every value in `output` is computed by the reference implementation's own functions from the inputs written in a test, never typed in by hand. Where a chapter states a formula for a value that no public function of the reference returns (a proof's challenge, a leaf hash), the test computes it by the formula and asserts that the reference agrees: its proof verifies under that challenge, its output key is the one that hash gives. Each file is built by one test, in the `vectors` test target of the crate that implements its chapter, and the test fails when the committed file and the computed values differ, so the files cannot drift from the code. CI runs them with the rest of the workspace tests.
+Every value in `output` is computed by the reference implementation's own functions from the inputs written in a test, never typed in by hand. Where a chapter states a formula for a value that no public function of the reference returns (a proof's challenge, a leaf hash), the test computes it by the formula and asserts that the reference agrees: its proof verifies under that challenge, its output key is the one that hash gives. Each file is built by one test, in the `vectors` test target of the crate that implements its chapter, or in a unit test of that crate where the functions it checks are private to it, and the test fails when the committed file and the computed values differ, so the files cannot drift from the code. CI runs them with the rest of the workspace tests.
 
 | Crate | Workspace | Tests | Files |
 | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ Every value in `output` is computed by the reference implementation's own functi
 | `licash-contract` | `regtest/` | `crates/licash-contract/tests/vectors/` | 07, 08, 09 (carriers), 11 |
 | `licash-contracts` | `apps/` | `apps/contracts/tests/vectors/` | 08 (hub), 10 (hub), 17 (contracts, the unit test `holder::backup::vectors`) |
 | `licash-nostr` | `apps/` | `apps/nostr/tests/vectors/` | 14, 15 |
-| `licash-wallet-cli` | `apps/` | `apps/wallet-cli/tests/vectors/` | 16 (words) |
+| `licash-wallet-cli` | `apps/` | `apps/wallet-cli/src/restore/vectors.rs` | 16 (words, the unit test `restore::vectors` of the binary `licash-wallet`) |
 | `licash-mobile` | `apps/` | `apps/mobile/core/tests/vectors/` | 17 (folder) |
 | `licash-bridge` | `apps/` | `apps/bridge/tests/vectors/` | 19 |
 
@@ -68,9 +68,11 @@ cargo test --locked --test vectors \
 cargo test --locked --manifest-path regtest/Cargo.toml --test vectors \
   -p licash-contract
 cargo test --locked --manifest-path apps/Cargo.toml --test vectors \
-  -p licash-contracts -p licash-nostr -p licash-wallet-cli -p licash-bridge -p licash-mobile
+  -p licash-contracts -p licash-nostr -p licash-bridge -p licash-mobile
 cargo test --locked --manifest-path apps/Cargo.toml --lib \
   -p licash-contracts holder::backup::vectors
+cargo test --locked --manifest-path apps/Cargo.toml --bin licash-wallet \
+  -p licash-wallet-cli restore::vectors
 ```
 
 Rewrite them after a change of the reference implementation by running the same commands with `LICASH_VECTORS=write` set; a failing check prints the command for its own crate.
