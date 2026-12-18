@@ -473,6 +473,9 @@ fn validate_database(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::fixtures::{
+        cases, counted, file, manifest_with, pin, short, tar_of, Flavor,
+    };
 
     fn wallet(dir: &Path) -> Arc<Wallet> {
         Wallet::create(dir.display().to_string(), Network::Regtest, 42, None).unwrap()
@@ -817,5 +820,182 @@ mod tests {
             panic!("a bundle too large extracted");
         };
         assert!(e.to_string().contains("too large"), "{e}");
+    }
+
+    fn extracted(tar: &[u8]) -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("input.tar");
+        fs::write(&bundle, tar).unwrap();
+        let staged = dir.path().join("staged");
+        fs::create_dir(&staged).unwrap();
+        extract(&bundle, &staged).map(|_| ())
+    }
+
+    #[test]
+    fn the_disk_reader_on_the_shared_archives() {
+        const LINK: &str = "bundle contains a link or non-file entry";
+        const UNSAFE: &str = "unsafe or unsupported state path";
+        const MANIFEST: &str = "invalid bundle manifest";
+        const LISTED: &str = "state bundle checksum or file list mismatch";
+        const FORMAT: &str = "unknown state bundle format";
+        const MISSING: &str = "not a Licash state bundle";
+        const TRUNCATED: &str = "truncated state file";
+        const EOF_OBJECT: &str = "EOF while parsing an object at line 1 column 1";
+        const EOF_VALUE: &str = "EOF while parsing a value at line 1 column 3";
+        const UNKNOWN: &str = "unknown field `extra`, expected one of `kind`, `format`, \
+            `network`, `files` at line 1 column 8";
+        pin(
+            "backup::unpack, of a bundle",
+            &cases(Flavor::Bundle),
+            &[
+                ("database only, manifest last", None),
+                ("database only, manifest first", None),
+                ("every optional file", None),
+                ("legacy contract file", None),
+                ("manifest missing", Some(MISSING)),
+                ("manifest twice", Some(MANIFEST)),
+                ("manifest malformed", Some(EOF_OBJECT)),
+                ("manifest with an unknown field", Some(UNKNOWN)),
+                ("manifest of exactly 4 MiB", None),
+                ("manifest one byte over 4 MiB", Some(MANIFEST)),
+                ("symlink", Some(LINK)),
+                ("directory", Some(LINK)),
+                ("path with ..", Some(UNSAFE)),
+                ("absolute path", Some(UNSAFE)),
+                ("path of no wallet file", Some(UNSAFE)),
+                ("duplicate name", Some("duplicate state file")),
+                ("truncated payload", Some(TRUNCATED)),
+                ("no database", Some(LISTED)),
+                ("file unlisted", Some(LISTED)),
+                ("listed file missing", Some(LISTED)),
+                ("wrong length", Some(LISTED)),
+                ("wrong digest", Some(LISTED)),
+                ("invalid app.json", Some(EOF_OBJECT)),
+                ("invalid contacts.json", Some(EOF_VALUE)),
+                ("both JSON files invalid", Some(EOF_OBJECT)),
+                ("invalid app.json, manifest missing", Some(MISSING)),
+                ("invalid app.json, manifest malformed", Some(EOF_OBJECT)),
+                ("invalid app.json, wrong kind", Some(EOF_OBJECT)),
+                ("invalid app.json, wrong digest", Some(EOF_OBJECT)),
+                ("wrong kind", Some(FORMAT)),
+                ("wrong format", Some(FORMAT)),
+                ("wrong kind, no database", Some(FORMAT)),
+                ("wrong network", None),
+                ("wrong format and network", Some(FORMAT)),
+                ("wrong network and digest", Some(LISTED)),
+                (
+                    "contract file declared 128 MiB, short body",
+                    Some(TRUNCATED),
+                ),
+                (
+                    "contract file declared 128 MiB and a byte, short body",
+                    Some("contract state file is too large"),
+                ),
+                (
+                    "contracts-change declared 128 MiB and a byte, short body",
+                    Some(TRUNCATED),
+                ),
+            ],
+            |case| extracted(&case.tar),
+        );
+    }
+
+    #[test]
+    fn the_disk_reader_counts_files_before_it_looks_at_the_manifest() {
+        let read = |tar: Vec<u8>| extracted(&tar).err().map(|e| e.to_string());
+        let listed = Some("state bundle checksum or file list mismatch".to_owned());
+        let too_large = Some("state bundle is too large".to_owned());
+        assert_eq!(read(counted(Flavor::Bundle, MAX_FILES, true)), listed);
+        assert_eq!(
+            read(counted(Flavor::Bundle, MAX_FILES + 1, true)),
+            too_large
+        );
+        assert_eq!(read(counted(Flavor::Bundle, MAX_FILES, false)), too_large);
+    }
+
+    #[test]
+    fn what_a_header_declares_counts_against_the_most_before_the_file_is_written() {
+        let db = file("wallet.sqlite", b"database");
+        let tar = tar_of(&[
+            manifest_with(Flavor::Bundle, std::slice::from_ref(&db), |_| {}),
+            short("wallet.sqlite", MAX_BYTES + 1, b"short"),
+        ]);
+        let err = extracted(&tar).err().unwrap();
+        assert_eq!(err.to_string(), "state bundle is too large");
+    }
+
+    #[test]
+    fn a_failure_after_the_first_file_leaves_what_was_written_in_the_staging_only() {
+        let db = file("wallet.sqlite", b"database");
+        let tar = tar_of(&[
+            db.clone(),
+            file("../outside", b"x"),
+            manifest_with(Flavor::Bundle, std::slice::from_ref(&db), |_| {}),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        // The reader itself: written as it goes, owner-only, to be thrown away.
+        let to = dir.path().join("staged");
+        fs::create_dir(&to).unwrap();
+        let err = unpack(tar.as_slice(), &to).err().unwrap();
+        assert_eq!(err.to_string(), "unsafe or unsupported state path");
+        assert_eq!(fs::read(to.join("wallet.sqlite")).unwrap(), b"database");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(to.join("wallet.sqlite"))
+                .unwrap()
+                .permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+        assert!(!dir.path().join("outside").exists());
+        // The restore: nothing at the destination, no staging left beside it.
+        let bundle = dir.path().join("input.tar");
+        fs::write(&bundle, &tar).unwrap();
+        let dest = dir.path().join("wallet");
+        assert!(Wallet::from_state_bundle(
+            dest.display().to_string(),
+            bundle.display().to_string(),
+            None
+        )
+        .is_err());
+        let mut left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["input.tar", "staged"]);
+    }
+
+    #[test]
+    fn a_restore_over_a_wallet_is_refused_leaving_it_and_no_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("wallet");
+        fs::create_dir(&dest).unwrap();
+        fs::write(wallet_file(&dest), b"keep").unwrap();
+        let db = file("wallet.sqlite", b"database");
+        let tar = tar_of(&[
+            db.clone(),
+            manifest_with(Flavor::Bundle, std::slice::from_ref(&db), |_| {}),
+        ]);
+        let bundle = dir.path().join("input.tar");
+        fs::write(&bundle, &tar).unwrap();
+        let err = staging(&dest).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "a wallet is there already; nothing was overwritten"
+        );
+        assert!(Wallet::from_state_bundle(
+            dest.display().to_string(),
+            bundle.display().to_string(),
+            None
+        )
+        .is_err());
+        assert_eq!(fs::read(wallet_file(&dest)).unwrap(), b"keep");
+        let mut left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["input.tar", "wallet"]);
     }
 }

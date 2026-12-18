@@ -919,6 +919,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::{fixtures as archives, MAX_FILES};
 
     fn wallet(dir: &Path) -> Arc<Wallet> {
         Wallet::create(dir.display().to_string(), Network::Regtest, 42, None).unwrap()
@@ -1538,5 +1539,107 @@ mod tests {
         fs::File::create(&file).unwrap().set_len(most + 1).unwrap();
         let e = read_most(&file).unwrap_err().to_string();
         assert!(e.contains("too large"), "{e}");
+    }
+
+    /// The snapshot `tar` made, gzipped and sealed, as the phone reads one.
+    fn unpacked_from(tar: &[u8]) -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let name = snapshot_name(archives::GENERATION, &[1, 2, 3, 4]);
+        fs::write(dir.path().join(&name), archives::sealed_tar(tar)).unwrap();
+        let staged = dir.path().join("staged");
+        fs::create_dir(&staged).unwrap();
+        unpacked(
+            &archives::keys(),
+            dir.path(),
+            &name,
+            Network::Regtest,
+            &staged,
+        )
+        .map(|_| ())
+    }
+
+    #[test]
+    fn the_disk_reader_on_the_shared_archives_of_a_snapshot() {
+        const LINK: &str = "bundle contains a link or non-file entry";
+        const UNSAFE: &str = "unsafe or unsupported state path";
+        const MANIFEST: &str = "invalid bundle manifest";
+        const LISTED: &str = "a snapshot's files are not as it lists them";
+        const NEWER: &str = "a backup of a newer version of the app";
+        const DISAGREE: &str = "a snapshot whose header and contents disagree";
+        const MISSING: &str = "not a Licash state bundle";
+        const TRUNCATED: &str = "truncated state file";
+        const EOF_OBJECT: &str = "EOF while parsing an object at line 1 column 1";
+        const EOF_VALUE: &str = "EOF while parsing a value at line 1 column 3";
+        const UNKNOWN: &str = "unknown field `extra`, expected one of `kind`, `format`, \
+            `network`, `generation`, `made_at`, `files`, `detached` at line 1 column 22";
+        archives::pin(
+            "autobackup::unpacked",
+            &archives::cases(archives::Flavor::Snapshot),
+            &[
+                ("database only, manifest last", None),
+                ("database only, manifest first", None),
+                ("every optional file", None),
+                ("legacy contract file", None),
+                ("manifest missing", Some(MISSING)),
+                ("manifest twice", Some(MANIFEST)),
+                ("manifest malformed", Some(EOF_OBJECT)),
+                ("manifest with an unknown field", Some(UNKNOWN)),
+                ("manifest of exactly 4 MiB", None),
+                ("manifest one byte over 4 MiB", Some(MANIFEST)),
+                ("symlink", Some(LINK)),
+                ("directory", Some(LINK)),
+                ("path with ..", Some(UNSAFE)),
+                ("absolute path", Some(UNSAFE)),
+                ("path of no wallet file", Some(UNSAFE)),
+                ("duplicate name", Some("duplicate state file")),
+                ("truncated payload", Some(TRUNCATED)),
+                ("no database", Some(LISTED)),
+                ("file unlisted", Some(LISTED)),
+                ("listed file missing", Some(LISTED)),
+                ("wrong length", Some(LISTED)),
+                ("wrong digest", Some(LISTED)),
+                ("invalid app.json", Some(EOF_OBJECT)),
+                ("invalid contacts.json", Some(EOF_VALUE)),
+                ("both JSON files invalid", Some(EOF_OBJECT)),
+                ("invalid app.json, manifest missing", Some(MISSING)),
+                ("invalid app.json, manifest malformed", Some(EOF_OBJECT)),
+                ("invalid app.json, wrong kind", Some(EOF_OBJECT)),
+                ("invalid app.json, wrong digest", Some(EOF_OBJECT)),
+                ("wrong kind", Some(NEWER)),
+                ("wrong format", Some(NEWER)),
+                ("wrong kind, no database", Some(NEWER)),
+                ("wrong network", Some(DISAGREE)),
+                ("wrong generation", Some(DISAGREE)),
+                ("wrong format and network", Some(NEWER)),
+                ("wrong network and digest", Some(DISAGREE)),
+                (
+                    "contract file declared 128 MiB, short body",
+                    Some(TRUNCATED),
+                ),
+                (
+                    "contract file declared 128 MiB and a byte, short body",
+                    Some("contract state file is too large"),
+                ),
+                (
+                    "contracts-change declared 128 MiB and a byte, short body",
+                    Some(TRUNCATED),
+                ),
+            ],
+            |case| unpacked_from(&case.tar),
+        );
+    }
+
+    #[test]
+    fn the_disk_reader_of_a_snapshot_counts_files_before_it_looks_at_the_manifest() {
+        use archives::{counted, Flavor};
+        let read = |tar: Vec<u8>| unpacked_from(&tar).err().map(|e| e.to_string());
+        let listed = Some("a snapshot's files are not as it lists them".to_owned());
+        let too_large = Some("state bundle is too large".to_owned());
+        assert_eq!(read(counted(Flavor::Snapshot, MAX_FILES, true)), listed);
+        assert_eq!(
+            read(counted(Flavor::Snapshot, MAX_FILES + 1, true)),
+            too_large
+        );
+        assert_eq!(read(counted(Flavor::Snapshot, MAX_FILES, false)), too_large);
     }
 }
