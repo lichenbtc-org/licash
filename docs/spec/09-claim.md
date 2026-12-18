@@ -379,7 +379,7 @@ A reader (`carried_in_leaves`) of the publication transaction in its witness ser
 
 The filing is in the outputs of the publication transaction. The transaction spends the slot by its `publish` leaf as input `0`, signed `ALL|ANYONECANPAY` with the claim key so that fee inputs can be added, and has one output of value 0 whose script is `OP_RETURN` (`0x6a`) followed by the filing's pushes (other outputs, as fee change, may follow).
 
-A reader (`carried`) takes the transaction from a block by a Merkle path of the transaction id tree, and MUST require that it spends the slot. It concatenates, in output order, the pushes of every output whose script begins `0x6a`. If one such output is not `OP_RETURN` followed by pushes only, the transaction carries no filing.
+A reader (`SlotSpend::carrying`, which calls `carried`) takes the transaction from a block by a Merkle path of the transaction id tree, and MUST require that it spends the slot. It concatenates, in output order, the pushes of every output whose script begins `0x6a`. If one such output is not `OP_RETURN` followed by pushes only, the transaction carries no filing.
 
 ## Building a claim
 

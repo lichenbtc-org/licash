@@ -32,8 +32,8 @@ A wallet has a seed of 32 bytes. Every key of the wallet that must come back aft
 
 The seed is the entropy of a BIP39 mnemonic of 24 English words ([BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)): 256 bits of entropy and the 8 checksum bits BIP39 appends. It is not the 64-byte seed BIP39 derives with PBKDF2, and there is no passphrase. The command line, the mobile app and the browser app all write and read the words this way.
 
-- A writer writes the 24 words of the 32 seed bytes, separated by single spaces.
-- A reader splits the text on whitespace, joins the words with single spaces, parses them as a BIP39 English mnemonic (every word in the list, the checksum right) and takes the entropy as the seed. It MUST refuse a mnemonic whose entropy is not 32 bytes, that is, of any length but 24 words.
+- A writer writes the 24 words of the 32 seed bytes in lowercase, as the BIP39 list has them, separated by single spaces.
+- A reader splits the text on whitespace, joins the words with single spaces, parses them as a BIP39 English mnemonic (every word in the list, the checksum right) and takes the entropy as the seed. It MUST refuse a mnemonic whose entropy is not 32 bytes, that is, of any length but 24 words. The reference readers do not fold case: a word with a capital letter is not in the list, and is refused.
 - The words restore keys only. Notes, hubs and contracts come back from the backups of [17-backups.md](17-backups.md) and from contract files, which the words cannot rebuild.
 
 ### What the seed derives

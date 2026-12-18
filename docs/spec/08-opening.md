@@ -301,7 +301,7 @@ So that only the owner of the coin opens on it. The body of the Open envelope:
 | `mock` | 1 | `0x00`, or `0x01` under mock trust. |
 | `request_keys` | 32 | $`\mathrm{TH}(\texttt{"licash/hp/request-keys"}, b \text{ keys} \mathbin{\Vert} E \text{ keys})`$ of the 10 and 67 hash160 keys of her request's one-time keys (the ones in Commit's `holder`), which the Base binds as `holder_wots`. |
 | `ephemeral` | 33 | The point her funded notes are derived with. |
-| `funded count` | 4 | `u32`, at least 1. |
+| `funded count` | 4 | `u32`, at least 1, and at most 64 and `max_authorizations` ([Limits](#limits)). The reader of an Open refuses only 0; the hub refuses a larger count when it builds the Base (400). |
 | `funded` | 41 each | $`C`$ (33, not the identity) $`\mathbin{\Vert}`$ `amount` (`u64` msat below $`2^{48}`$). |
 | `close_script` | 4 + n | `blob`, her default-close script (empty from graph id 18). |
 | `close_fee` | 8 | `u64` (0 from graph id 18). |

@@ -390,7 +390,7 @@ The hub checks a spend's witness in this order, and the reference answers the fi
 | Bits of an amount | 48: $`0 \le v < 2^{48}`$ msat. |
 | Version byte of a range proof | `0x01` |
 | Inputs of a balance proof (and of a branch) | At most 64. |
-| Outputs of a balance proof (and of a branch) | At most 64. |
+| Outputs of a balance proof (and of a branch) | At most 64. A hub accepts 16 always and more only as far as it states (`max_outputs`, [04-hub-api.md](04-hub-api.md#versions-and-features)). |
 | Output position | Below $`2^{31}`$. |
 | Fee in a balance proof | A `u64` in msat. |
 | Kind byte of an issuance | `0x00` or `0x01` only. |

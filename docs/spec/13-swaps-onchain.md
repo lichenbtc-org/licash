@@ -497,7 +497,7 @@ All counts are blocks, the same on every network ([01-primitives.md](01-primitiv
 | Name | Value | Kind | Meaning |
 | --- | --- | --- | --- |
 | Payout `margin` | `chain.margin` of the info | protocol | The coin's `timeout` is this many blocks before the client's soonest lock expires, at least. The client relies on $`\mathit{timeout} \le \text{soonest expiry}`$; the provider relies on the margin to claim the lock after seeing the claim. |
-| Payout `timeout` | at most 500,000,000, a height | protocol | A time (at least 500,000,000) would be refundable at once; both parties refuse it. |
+| Payout `timeout` | below 500,000,000, a height | protocol | A time (at least 500,000,000) would be refundable at once; both parties refuse it. |
 | Coin depth before claim | 2 mainnet, 1 others (`payout_depth`) | Reference default | Confirmations the client waits for before it claims, and for its claim before the payout is done. The same depth counts the provider's refund and cancel. |
 | `CLAIM_ROOM` | 12 | Reference default | Blocks of the coin's timeout the client leaves at least, after its tip, to claim. |
 | `PAYOUT_ROOM` | 18 | Reference default | The provider's check 9: the coin leaves this many blocks past the client's depth before its timeout. |
