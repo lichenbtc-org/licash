@@ -369,7 +369,6 @@ impl<T: Transport> Provider<T> {
             claim,
             refund: x_only(&refund_key),
             timeout,
-            wait: None,
             sized: true,
         };
         let taken = Taken {
@@ -775,7 +774,6 @@ impl<T: Transport> Provider<T> {
             claim: XOnlyPublicKey::from_slice(&claim).map_err(|_| bad("claim key"))?,
             refund: x_only(&refund_key),
             timeout,
-            wait: None,
             sized: true,
         };
         // As its coin was made: unsized by a provider before sized coins.

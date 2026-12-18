@@ -434,7 +434,6 @@ impl Record {
             claim: x_only(&self.claim_key()?),
             refund: XOnlyPublicKey::from_slice(&refund).map_err(invalid)?,
             timeout,
-            wait: None,
             sized: true,
         };
         let (Some(claim), Some((funding, _, _))) = (&self.claim, self.funding) else {
@@ -2006,7 +2005,6 @@ fn claim_vsize(script: &ScriptBuf, amount: u64) -> Result<u64, Error> {
         claim: x_only(&key),
         refund: x_only(&key),
         timeout: 0,
-        wait: None,
         sized: true,
     };
     let to = script.clone();

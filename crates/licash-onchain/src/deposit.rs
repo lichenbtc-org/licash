@@ -21,14 +21,14 @@
 //! Neither signs anything but a claim, so a spend by the key path is
 //! always its claimer's ([`Htlc::spent_by_key`]).
 
-use crate::key_agg::{key_agg, reduce, tagged, KeyAgg};
+use crate::key_agg::{key_agg, KeyAgg};
 use bitcoin::{
     absolute::LockTime,
     hashes::Hash,
     key::Secp256k1,
-    opcodes::all::{OP_CHECKSIG, OP_CLTV, OP_CSV, OP_DROP, OP_EQUALVERIFY, OP_SHA256, OP_SIZE},
+    opcodes::all::{OP_CHECKSIG, OP_CLTV, OP_DROP, OP_EQUALVERIFY, OP_SHA256, OP_SIZE},
     script::Builder,
-    secp256k1::{Keypair, Message, Parity, Scalar, SecretKey, XOnlyPublicKey},
+    secp256k1::{Keypair, Message, Parity, SecretKey, XOnlyPublicKey},
     sighash::{Prevouts, SighashCache},
     taproot::{LeafVersion, Signature, TaprootBuilder, TaprootSpendInfo},
     transaction, Address, Amount, FeeRate, Network, OutPoint, ScriptBuf, Sequence, TapLeafHash,
@@ -60,14 +60,8 @@ pub struct Htlc {
     /// The payer's key.
     pub refund: XOnlyPublicKey,
     /// The height after which the payer may take it back: its refund
-    /// confirms in block `timeout + 1` at the earliest. Ignored (and none
-    /// of the script's) where `wait` is set.
+    /// confirms in block `timeout + 1` at the earliest.
     pub timeout: u32,
-    /// Blocks after the deposit's payment confirms that the payer may take
-    /// it back, in place of `timeout`: a refund leaf of `OP_CHECKSEQUENCEVERIFY`,
-    /// so that the script depends on no height, and a wallet knowing only its
-    /// keys and the hub's can rebuild it. None: the refund is by `timeout`.
-    pub wait: Option<u16>,
     /// Whether the claim takes a preimage of 32 bytes only (`OP_SIZE 32
     /// OP_EQUALVERIFY` first), as every lock and Lightning payment does.
     /// Where the claimer chose the hash, as a payout's client does, a claim
@@ -79,57 +73,6 @@ pub struct Htlc {
 
 /// What a sized claim's preimage is, in bytes.
 const PREIMAGE_BYTES: i64 = 32;
-
-/// How many blocks after its payment a deposit that returns a contract's
-/// reserve may be taken back by its payer ([`Htlc::wait`]): some two weeks.
-pub const CLOSE_WAIT: u16 = 2_016;
-
-/// The tweak of the claim key of the hub whose deposit root is `root`, for
-/// the deposit under `hash` that its payer takes back with `refund`. Of the
-/// refund key too, which no claim shows, so that none who holds the root
-/// can tell which deposits one hub's claims are.
-fn close_tweak(root: &XOnlyPublicKey, hash: &[u8; 32], refund: &XOnlyPublicKey) -> Scalar {
-    reduce(tagged(
-        "licash/deposit/close-claim",
-        &[&root.serialize(), hash, &refund.serialize()],
-    ))
-}
-
-/// The key a hub claims the deposit under `hash` with, that returns a
-/// contract's reserve to its payer, who takes it back with `refund`: the hub's
-/// deposit root `root` and the tweak of that deposit, as the hub
-/// publishes the root and anyone derives the key. So a wallet restored from
-/// its seed, and the root, knows every address it may have paid.
-pub fn close_claim_key(
-    root: &XOnlyPublicKey,
-    hash: &[u8; 32],
-    refund: &XOnlyPublicKey,
-) -> XOnlyPublicKey {
-    let secp = Secp256k1::verification_only();
-    let tweaked = root
-        .public_key(Parity::Even)
-        .add_exp_tweak(&secp, &close_tweak(root, hash, refund))
-        .expect("a root tweaked to infinity: not found but by breaking SHA256");
-    tweaked.x_only_public_key().0
-}
-
-/// The secret key of [`close_claim_key`], of the hub whose deposit root's
-/// secret is `root_secret` (whichever the parity of its point: the root is
-/// the point of even y of its x coordinate).
-pub fn close_claim_secret(
-    root_secret: &SecretKey,
-    hash: &[u8; 32],
-    refund: &XOnlyPublicKey,
-) -> SecretKey {
-    let secp = Secp256k1::new();
-    let (root, parity) = root_secret.x_only_public_key(&secp);
-    let even = match parity {
-        Parity::Even => *root_secret,
-        Parity::Odd => root_secret.negate(),
-    };
-    even.add_tweak(&close_tweak(&root, hash, refund))
-        .expect("a secret tweaked to zero: not found but by breaking SHA256")
-}
 
 /// How a deposit is spent.
 #[derive(Clone, Copy)]
@@ -180,31 +123,15 @@ impl Htlc {
             .into_script()
     }
 
-    /// `<timeout> OP_CHECKLOCKTIMEVERIFY OP_DROP <refund> OP_CHECKSIG`, or
-    /// `<wait> OP_CHECKSEQUENCEVERIFY OP_DROP <refund> OP_CHECKSIG` where
-    /// `wait` is set.
+    /// `<timeout> OP_CHECKLOCKTIMEVERIFY OP_DROP <refund> OP_CHECKSIG`.
     pub fn refund_script(&self) -> ScriptBuf {
-        let (delay, check) = match self.wait {
-            Some(wait) => (i64::from(wait), OP_CSV),
-            None => (i64::from(self.timeout), OP_CLTV),
-        };
         Builder::new()
-            .push_int(delay)
-            .push_opcode(check)
+            .push_int(i64::from(self.timeout))
+            .push_opcode(OP_CLTV)
             .push_opcode(OP_DROP)
             .push_x_only_key(&self.refund)
             .push_opcode(OP_CHECKSIG)
             .into_script()
-    }
-
-    /// The height after which the payer may take it back, its payment
-    /// having confirmed in block `funded`: `timeout`, or `wait` blocks after
-    /// it, the first block the refund confirms in being `wait` after it.
-    pub fn refund_height(&self, funded: u32) -> u32 {
-        match self.wait {
-            Some(wait) => funded.saturating_add(u32::from(wait)).saturating_sub(1),
-            None => self.timeout,
-        }
     }
 
     /// Its internal key's aggregate: of the claim key, then the refund
@@ -493,24 +420,10 @@ impl Htlc {
         path: Path,
     ) -> Result<(Transaction, ScriptBuf), Error> {
         // A claim's input is replaceable and enforces no time, by its
-        // script or its key; a refund's enforces its lock time, or its
-        // relative wait.
-        let (script, lock_time, sequence) = match (path, self.wait) {
-            (Path::Claim(_) | Path::Key, _) => (
-                self.claim_script(),
-                LockTime::ZERO,
-                Sequence::ENABLE_RBF_NO_LOCKTIME,
-            ),
-            (Path::Refund, None) => (
-                self.refund_script(),
-                LockTime::from_consensus(self.timeout),
-                Sequence::ENABLE_RBF_NO_LOCKTIME,
-            ),
-            (Path::Refund, Some(wait)) => (
-                self.refund_script(),
-                LockTime::ZERO,
-                Sequence::from_height(wait),
-            ),
+        // script or its key; a refund's enforces its lock time.
+        let (script, lock_time) = match path {
+            Path::Claim(_) | Path::Key => (self.claim_script(), LockTime::ZERO),
+            Path::Refund => (self.refund_script(), LockTime::from_consensus(self.timeout)),
         };
         let mut tx = Transaction {
             version: transaction::Version::TWO,
@@ -518,7 +431,7 @@ impl Htlc {
             input: vec![TxIn {
                 previous_output: funding,
                 script_sig: ScriptBuf::new(),
-                sequence,
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
                 // Sized with a signature's 64 bytes.
                 witness: self.witness(path, &script, &[0; 64]),
             }],

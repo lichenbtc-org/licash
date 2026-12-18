@@ -575,7 +575,6 @@ impl<T: Transport> Wallet<T> {
             claim,
             refund: x_only(refund),
             timeout: terms.timeout,
-            wait: None,
             sized: false,
         };
         let network = licash_onchain::network(self.network());

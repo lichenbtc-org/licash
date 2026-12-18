@@ -812,16 +812,6 @@ impl Hub {
         Ok(tagged_hash("licash-hub/deposit-key", &[deposit, hash]))
     }
 
-    /// The secret of the hub's deposit root, from which it claims the
-    /// deposits that return a contract's reserve, each under a key
-    /// derived from the root's public key, which it publishes: not a valid
-    /// key, by chance of about one in 2^128, is the caller's to refuse.
-    /// None in a standby.
-    pub fn deposit_root_secret(&self) -> Result<[u8; 32], Error> {
-        let deposit = &self.secrets()?.deposit;
-        Ok(tagged_hash("licash-hub/deposit-root", &[deposit]))
-    }
-
     /// What the hub publishes of itself.
     pub fn info(&self) -> Info {
         Info {

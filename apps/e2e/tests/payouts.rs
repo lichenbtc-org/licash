@@ -454,7 +454,6 @@ async fn claim_taken(eco: &Eco, sized: bool, len: usize) -> anyhow::Result<bool>
         claim: claim.x_only_public_key(&secp).0,
         refund: refund.x_only_public_key(&secp).0,
         timeout: 100_000,
-        wait: None,
         sized,
     };
     let value = Amount::from_sat(100_000);

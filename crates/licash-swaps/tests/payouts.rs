@@ -1037,7 +1037,6 @@ async fn made_unsized(eco: &Eco, recorded: bool) -> (Htlc, Transaction) {
         claim: XOnlyPublicKey::from_slice(&claim).unwrap(),
         refund: refund.x_only_public_key(&Secp256k1::new()).0,
         timeout,
-        wait: None,
         sized: false,
     };
     let output = &sized.output[vout as usize];
@@ -1997,7 +1996,6 @@ impl Eco {
             claim: XOnlyPublicKey::from_slice(&split.request.claim().unwrap()).unwrap(),
             refund: XOnlyPublicKey::from_slice(&swap.refund().unwrap()).unwrap(),
             timeout: swap.timeout,
-            wait: None,
             sized: true,
         };
         let script = htlc.script_pubkey();

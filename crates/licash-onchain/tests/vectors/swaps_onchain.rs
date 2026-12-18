@@ -147,7 +147,6 @@ fn coin(
             claim: x_only(&claim_secret),
             refund: x_only(&refund_secret),
             timeout,
-            wait: None,
             sized,
         },
         claim_secret,

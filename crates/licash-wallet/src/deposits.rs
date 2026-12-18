@@ -113,7 +113,6 @@ fn kept_htlc(
         claim: XOnlyPublicKey::from_slice(claim).map_err(invalid)?,
         refund: x_only(refund),
         timeout,
-        wait: None,
         sized: false,
     })
 }

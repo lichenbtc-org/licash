@@ -31,7 +31,6 @@ fn htlc_of(claim: &SecretKey, refund: &SecretKey) -> Htlc {
         claim: key(claim),
         refund: key(refund),
         timeout: 850_000,
-        wait: None,
         sized: true,
     }
 }
@@ -85,7 +84,7 @@ fn cosign(
 
 /// Both keys' holders sign a claim by the key path together, whichever
 /// starts, whatever the parity of each key, of their aggregate and of the
-/// output key, sized or not, refunded by height or by wait.
+/// output key, sized or not.
 #[test]
 fn both_holders_sign_a_claim_by_the_key_path_of_every_parity() {
     let secp = Secp256k1::new();
@@ -98,7 +97,6 @@ fn both_holders_sign_a_claim_by_the_key_path_of_every_parity() {
         let (claim, refund) = (secret(2 * n), secret(2 * n + 1));
         let htlc = Htlc {
             sized: n.is_multiple_of(2),
-            wait: n.is_multiple_of(3).then_some(2016),
             ..htlc_of(&claim, &refund)
         };
         let parities = (

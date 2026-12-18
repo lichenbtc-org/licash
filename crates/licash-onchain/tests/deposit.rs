@@ -28,7 +28,6 @@ fn htlc() -> Htlc {
         claim: key(&secret(1)),
         refund: key(&secret(2)),
         timeout: 850_000,
-        wait: None,
         sized: false,
     }
 }
@@ -141,58 +140,6 @@ fn the_payer_refunds_after_the_timeout_with_its_key() {
     assert!(matches!(wrong, Err(Error::Key)));
 }
 
-/// A refund leaf that waits blocks after the payment, not for a height: its
-/// script is of the keys and the wait alone, and the refund's input enforces
-/// the wait.
-#[test]
-fn a_relative_refund_waits_blocks_after_the_payment_and_names_no_height() {
-    let absolute = htlc();
-    let relative = Htlc {
-        wait: Some(2016),
-        // Not in the script: any height is the same deposit.
-        timeout: 7,
-        ..absolute
-    };
-    let script = relative.refund_script();
-    let mut want = vec![0x02, 0xe0, 0x07, 0xb2, 0x75, 0x20];
-    want.extend(relative.refund.serialize());
-    want.push(0xac);
-    assert_eq!(script.as_bytes(), want);
-    assert_eq!(
-        relative.script_pubkey(),
-        Htlc {
-            timeout: 8,
-            ..relative
-        }
-        .script_pubkey()
-    );
-    // Not the absolute deposit's, whatever its timeout.
-    assert_ne!(relative.script_pubkey(), absolute.script_pubkey());
-    // Its refund confirms 2016 blocks on at the earliest.
-    assert_eq!(relative.refund_height(100), 2_115);
-    assert_eq!(absolute.refund_height(100), absolute.timeout);
-
-    let rate = FeeRate::from_sat_per_vb(1).unwrap();
-    let tx = relative
-        .refund_tx(funding(), VALUE, to(), rate, &secret(2))
-        .unwrap();
-    assert_eq!(tx.version, bitcoin::transaction::Version::TWO);
-    assert_eq!(tx.lock_time, bitcoin::absolute::LockTime::ZERO);
-    assert_eq!(tx.input[0].sequence, bitcoin::Sequence::from_height(2016));
-    assert!(tx.input[0].sequence.is_relative_lock_time());
-    verify(&relative, &tx, &relative.refund_script(), &relative.refund);
-    let wrong = relative.refund_tx(funding(), VALUE, to(), rate, &secret(1));
-    assert!(matches!(wrong, Err(Error::Key)));
-    // The hub's claim is not held up by the wait.
-    let claim = relative
-        .claim_tx(funding(), VALUE, to(), rate, &secret(1), &[7; 32])
-        .unwrap();
-    assert!(!claim.input[0].sequence.is_relative_lock_time());
-    verify(&relative, &claim, &relative.claim_script(), &relative.claim);
-    assert!(relative.claimed_by(&claim, funding()));
-    assert!(!relative.claimed_by(&tx, funding()));
-}
-
 /// A sized claim takes a preimage of 32 bytes only: its leaf checks the
 /// size first, its coin is another, and its claim is made, recognized and
 /// read as an unsized one's. The unsized leaf is as before, byte for byte,
@@ -230,60 +177,6 @@ fn a_sized_claim_checks_the_preimage_is_32_bytes_and_keeps_the_old_leaf_apart() 
         .unwrap();
     verify(&sized, &refund, &sized.refund_script(), &sized.refund);
     assert!(!sized.claimed_by(&refund, funding()));
-}
-
-/// A hub publishes a deposit root; the claim key of a close deposit is the
-/// root tweaked by the deposit's hash and its payer's refund key, which the
-/// hub signs with the root's secret tweaked the same: whichever the parity of
-/// the root's point.
-#[test]
-fn a_close_deposits_claim_key_is_derived_from_the_hubs_root_and_signed_by_its_secret() {
-    use licash_onchain::deposit::{close_claim_key, close_claim_secret};
-    let (mut odd, mut even) = (0, 0);
-    for seed in 1..=40u8 {
-        let root_secret = secret(seed);
-        let root = key(&root_secret);
-        let hash = [seed; 32];
-        let refund = key(&secret(seed.wrapping_add(100)));
-        let public = close_claim_key(&root, &hash, &refund);
-        let claim = close_claim_secret(&root_secret, &hash, &refund);
-        assert_eq!(key(&claim), public, "root {seed}");
-        let parity = root_secret
-            .public_key(&Secp256k1::new())
-            .x_only_public_key()
-            .1;
-        match parity {
-            bitcoin::secp256k1::Parity::Odd => odd += 1,
-            _ => even += 1,
-        }
-    }
-    assert!(odd > 0 && even > 0, "{odd} odd roots, {even} even");
-    // Of the hash, of the refund key, and of the root: each its own key.
-    let root = key(&secret(1));
-    let (hash, refund) = ([9; 32], key(&secret(2)));
-    let base = close_claim_key(&root, &hash, &refund);
-    assert_ne!(base, close_claim_key(&root, &[10; 32], &refund));
-    assert_ne!(base, close_claim_key(&root, &hash, &key(&secret(3))));
-    assert_ne!(base, close_claim_key(&key(&secret(4)), &hash, &refund));
-    // A claim signed with it spends the deposit it keys.
-    let htlc = Htlc {
-        hash: sha256::Hash::hash(&[7; 32]).to_byte_array(),
-        claim: close_claim_key(
-            &root,
-            &sha256::Hash::hash(&[7; 32]).to_byte_array(),
-            &refund,
-        ),
-        refund,
-        timeout: 0,
-        wait: Some(licash_onchain::deposit::CLOSE_WAIT),
-        sized: false,
-    };
-    let claim = close_claim_secret(&secret(1), &htlc.hash, &refund);
-    let rate = FeeRate::from_sat_per_vb(1).unwrap();
-    let tx = htlc
-        .claim_tx(funding(), VALUE, to(), rate, &claim, &[7; 32])
-        .unwrap();
-    verify(&htlc, &tx, &htlc.claim_script(), &htlc.claim);
 }
 
 #[test]

@@ -240,7 +240,6 @@ impl Deposit {
             claim: key(&self.claim_public()?)?,
             refund: key(&self.refund)?,
             timeout: self.timeout,
-            wait: None,
             // As a hub's deposits: the provider claims with the preimage
             // the wallet's claim of its lock showed, whatever its size.
             sized: false,
