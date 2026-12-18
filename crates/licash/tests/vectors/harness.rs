@@ -75,8 +75,12 @@ impl File {
         if std::env::var("LICASH_VECTORS").as_deref() == Ok("write") {
             return fs::write(&self.path, self.render()).expect("write the file");
         }
+        let target = match env!("CARGO_CRATE_NAME") {
+            name if name.starts_with("vectors") => format!("--test {name}"),
+            _ => "--lib vectors".to_string(),
+        };
         let rewrite = format!(
-            "LICASH_VECTORS=write cargo test --locked --manifest-path {}/Cargo.toml --test vectors",
+            "LICASH_VECTORS=write cargo test --locked --manifest-path {}/Cargo.toml {target}",
             env!("CARGO_MANIFEST_DIR")
         );
         let Some(committed) = &self.committed else {

@@ -54,9 +54,10 @@ Every value in `output` is computed by the reference implementation's own functi
 | `licash-onchain` | root | `crates/licash-onchain/tests/vectors/` | 13 |
 | `licash-wallet` | root | `crates/licash-wallet/tests/vectors/` | 15 (wallet), 16, 17, 18 |
 | `licash-contract` | `regtest/` | `crates/licash-contract/tests/vectors/` | 07, 08, 09 (carriers), 11 |
-| `licash-contracts` | `apps/` | `apps/contracts/tests/vectors/` | 08 (hub), 10 (hub) |
+| `licash-contracts` | `apps/` | `apps/contracts/tests/vectors/` | 08 (hub), 10 (hub), 17 (contracts, the unit test `holder::backup::vectors`) |
 | `licash-nostr` | `apps/` | `apps/nostr/tests/vectors/` | 14, 15 |
 | `licash-wallet-cli` | `apps/` | `apps/wallet-cli/tests/vectors/` | 16 (words) |
+| `licash-mobile` | `apps/` | `apps/mobile/core/tests/vectors/` | 17 (folder) |
 | `licash-bridge` | `apps/` | `apps/bridge/tests/vectors/` | 19 |
 
 Check the committed files, one command per workspace:
@@ -64,7 +65,8 @@ Check the committed files, one command per workspace:
 ```text
 cargo test --locked -p licash -p licash-hub -p licash-swaps -p licash-onchain -p licash-wallet --test vectors
 cargo test --locked --manifest-path regtest/Cargo.toml -p licash-contract --test vectors
-cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts -p licash-nostr -p licash-wallet-cli -p licash-bridge --test vectors
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts -p licash-nostr -p licash-wallet-cli -p licash-bridge -p licash-mobile --test vectors
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts --lib holder::backup::vectors
 ```
 
 Rewrite them after a change of the reference implementation by running the same commands with `LICASH_VECTORS=write` set; a failing check prints the command for its own crate.
@@ -98,6 +100,8 @@ A random artifact of a file is read back from the committed file when it still v
 | [16-codes.json](16-codes.json) | [16-codes.md](../16-codes.md) | The seed's roots, mailbox, contract seed and silent payment keys, hub ids, payment codes (payload, text, reader refusals, hub locations), the `licash:` URI, Bitcoin URIs, references and memos, LNURL and Lightning Address, bearer notes (bytes, text, identifier, QR frames and their reading) and bearer drops. |
 | [16-codes-words.json](16-codes-words.json) | [16-codes.md](../16-codes.md) | The seed's 24 BIP39 words and how a reader reads them. |
 | [17-backups.json](17-backups.json) | [17-backups.md](../17-backups.md) | Terms, route ids and bodies, keys and object ids, the sealed object (recipes and refusals), the checkpoint document and its refusals, and joining the parts of a write. |
+| [17-backups-folder.json](17-backups-folder.json) | [17-backups.md](../17-backups.md) | The folder backup: keys, folder, blob and snapshot names and how names are read, the sealed file's header, sealing and opening with their refusals, the snapshot archive's allowed paths and bytes, the manifest and its reader, detached states and their blobs, and reading a snapshot whole with every refusal of its checks. |
+| [17-backups-contracts.json](17-backups-contracts.json) | [17-backups.md](../17-backups.md) | The keys of a contract's and a recovery's records, the contract body (encodings, refusals, one real funded record), the status (variants, fees JSON, reads and refusals, urgency), the recovery body and its refusals, and the framing refusals of the compact holder state. |
 | [18-chain-data.json](18-chain-data.json) | [18-chain-data.md](../18-chain-data.md) | Input keys of each spent script kind, transaction tweaks and what leaves a transaction without one, the wallet's keys, candidate scripts and labels, scans of sent transactions, fallback outputs, BIP158 filter matching on a block, the block check, the sender's `K_MAX`, the JSON forms and tweak reads, public constants. |
 | [19-bridge.json](19-bridge.json) | [19-bridge.md](../19-bridge.md) | The account key from a seed and a bridge's Nostr key, the audience's normal form and its refusals, the request digest, signed envelopes and what verification refuses, the sealed export (a kept export and its refusals), the JSON of every request and answer with refusals, the fee and credit arithmetic, and the chapter's limits. |
 
@@ -121,5 +125,7 @@ A random artifact of a file is read back from the committed file when it still v
 - [14-discovery.json](14-discovery.json) and the `open/*` vectors of [15-delivery.json](15-delivery.json): the input is a Nostr event's NIP-01 fields (`id`, `pubkey`, `created_at`, `kind`, `tags`, `content`, `sig`), then `role`, `network` and `now`, or `mailbox_secret`, `now`, `reads` and `seal_sig`. Signatures are random, so they are inputs; `seal_sig` is the signature inside the encrypted seal, kept so that the file can be rebuilt. A gift wrap is built with fixed NIP-44 nonces. `open/content-over-limit` describes its event (`content_bytes`) rather than giving it.
 - [16-codes.json](16-codes.json): in the frame vectors, `consumed` is the number of frames read, from the top of `frames`, when the message completes.
 - [17-backups.json](17-backups.json): an object is given as a recipe (`seed`, `network`, `id`, `nonce`, `magic`, `made_at`, `part`, `parts`, `length`, `chunk`, `padding_byte`): an implementation builds it by [The sealed object](../17-backups.md#the-sealed-object) and checks `object_sha256` and `tag`, or that its reader refuses it. The fields `sealed_id`, `sealed_seed`, `xor_at`, `drop_last_byte` and `append_zero_byte` each break one rule on purpose. `object_of` names the vector whose object a body carries. Notes, keysets and releases are placeholder bytes: the vectors check the framing, not that notes rebuild. The chunks of the `join/*` vectors are short; a writer cuts at 32,710 bytes.
+- [17-backups-folder.json](17-backups-folder.json): a sealed file is given as `sealed`, built by [The sealed file](../17-backups.md#the-sealed-file) (`seal/*` give every input and the nonce) or, for a snapshot, kept bytes whose gzip is the compressor's. `unpack/*` give the reader's `seed`, `network` and `most_unpacked` (a decimal string) and, when it accepts, the `manifest` and each file in hex. An input `{"fill": "ab", "length": N}` stands for N repetitions of the byte. A `generation` is a decimal string, except inside a manifest body, where it is a JSON number.
+- [17-backups-contracts.json](17-backups-contracts.json): a body, status or recovery vector gives its fields, and its output the bytes; a reader reads the bytes back to the fields, and a refusal gives bytes only. A fold txid is the 32 bytes in consensus (internal) order, and a deposit is 36 consensus bytes. `real/funded` is a kept input, since a contract's compact state is random: its digests and lengths cannot be rebuilt without the holder. These vectors are checked by a unit test, `holder::backup::vectors` of `apps/contracts/src/holder/backup/vectors.rs`, because the record types are private to the crate.
 - [18-chain-data.json](18-chain-data.json): a `tx` is a transaction's consensus serialization and `prevouts` the scripts its inputs spend, in input order. A key or tweak that does not exist is `null` (`{"tweak": null}`, `{"key": null}`), not a refusal. A scan's `addend` is what the spend key adds to $`b_{\mathrm{spend}}`$: $`t_k`$, plus $`\mathit{label}_m`$ when labeled.
 - [19-bridge.json](19-bridge.json): `at` is a decimal string in the digest and signature vectors (a signed 64-bit integer). A vector of a JSON form names the reference's type in `type`. The sealed export is an input, and its reader is the owner's wallet at `nostr`.

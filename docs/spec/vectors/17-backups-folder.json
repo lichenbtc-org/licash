@@ -1,0 +1,2473 @@
+{
+  "chapter": "17-backups.md",
+  "vectors": [
+    {
+      "name": "keys/alice-regtest",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "folder": "Licash-8e97da1cde3ea9b9",
+        "folder_id": "8e97da1cde3ea9b9",
+        "seal_key": "624c46d5319c09a0dc1e243fffc806f71a1a0b002a1a787b1763c11ed86cd071"
+      }
+    },
+    {
+      "name": "keys/alice-bitcoin",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "bitcoin",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "folder": "Licash-e36c22ffebd29ef6",
+        "folder_id": "e36c22ffebd29ef6",
+        "seal_key": "ebf5234fb37bf839aa9e5aed32d5e2e78afd00df4323ac21d02c01dfa540897a"
+      }
+    },
+    {
+      "name": "keys/alice-signet",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "signet",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "folder": "Licash-f63989984e1259ef",
+        "folder_id": "f63989984e1259ef",
+        "seal_key": "21d3a9a0984e64ed45a89bffe543e8eca97a39ea4632f300645df4271a158a05"
+      }
+    },
+    {
+      "name": "keys/alice-mutinynet",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "mutinynet",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "folder": "Licash-c27c0c2e27493088",
+        "folder_id": "c27c0c2e27493088",
+        "seal_key": "04faa57b213d60a890cb45fad97d5018e6165071a384e2a84ee77e56c9200c6f"
+      }
+    },
+    {
+      "name": "keys/bob-bitcoin",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "bitcoin",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "folder": "Licash-ed22179dd6b8699f",
+        "folder_id": "ed22179dd6b8699f",
+        "seal_key": "cd07a337848b4af925bed8f898feb6570e98c8f51a50fb3fe4630cb8044525b4"
+      }
+    },
+    {
+      "name": "keys/hub-seed-regtest",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "regtest",
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "folder": "Licash-c7c25f146b2a88aa",
+        "folder_id": "c7c25f146b2a88aa",
+        "seal_key": "975a67e04877b3ab50d1d77950a68bb0f99abe2d5258c3a040192283bddb1dee"
+      }
+    },
+    {
+      "name": "blob-name/alice-short",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": "7374617465"
+      },
+      "output": {
+        "name": "b-5134a9a974ef3f05a4400d48cc96ac7b.lcb",
+        "state_sha256": "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e"
+      }
+    },
+    {
+      "name": "blob-name/alice-empty",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": ""
+      },
+      "output": {
+        "name": "b-0e18c3e3b14983b807fbff652b09ec69.lcb",
+        "state_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "blob-name/bob-short",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "regtest",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+        "state": "7374617465"
+      },
+      "output": {
+        "name": "b-1b781b11d266cdd8d299fa6cb6083b16.lcb",
+        "state_sha256": "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e"
+      }
+    },
+    {
+      "name": "blob-name/alice-signet-short",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "signet",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": "7374617465"
+      },
+      "output": {
+        "name": "b-f5d28489c005bad6ade2bb74f0351606.lcb",
+        "state_sha256": "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e"
+      }
+    },
+    {
+      "name": "blob-name/alice-bitcoin-long",
+      "section": "Folder keys and names",
+      "input": {
+        "network": "bitcoin",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": {
+          "fill": "ab",
+          "length": 70000
+        }
+      },
+      "output": {
+        "name": "b-03fc7cf50fcd46e7609fc6a9a470d999.lcb",
+        "state_sha256": "518333375d11a5061daadcb3c9c768a86584e9ca442ae19b94a7c47da12bbaa6"
+      }
+    },
+    {
+      "name": "snapshot-name/zero",
+      "section": "Folder keys and names",
+      "input": {
+        "generation": "0",
+        "writer": "00000000"
+      },
+      "output": {
+        "name": "s-00000000000000000000-00000000.lcb"
+      }
+    },
+    {
+      "name": "snapshot-name/one",
+      "section": "Folder keys and names",
+      "input": {
+        "generation": "1",
+        "writer": "01020304"
+      },
+      "output": {
+        "name": "s-00000000000000000001-01020304.lcb"
+      }
+    },
+    {
+      "name": "snapshot-name/milliseconds",
+      "section": "Folder keys and names",
+      "input": {
+        "generation": "1700000000000",
+        "writer": "0a0b0c0d"
+      },
+      "output": {
+        "name": "s-00000001700000000000-0a0b0c0d.lcb"
+      }
+    },
+    {
+      "name": "snapshot-name/most",
+      "section": "Folder keys and names",
+      "input": {
+        "generation": "9007199254740992",
+        "writer": "ffffffff"
+      },
+      "output": {
+        "name": "s-00009007199254740992-ffffffff.lcb"
+      }
+    },
+    {
+      "name": "parse-name/written",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000042-01020304.lcb"
+      },
+      "output": {
+        "generation": "42",
+        "valid": true,
+        "writer": "01020304"
+      }
+    },
+    {
+      "name": "parse-name/most",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00009007199254740992-01020304.lcb"
+      },
+      "output": {
+        "generation": "9007199254740992",
+        "valid": true,
+        "writer": "01020304"
+      }
+    },
+    {
+      "name": "parse-name/short-generation",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-5-01020304.lcb"
+      },
+      "output": {
+        "generation": "5",
+        "valid": true,
+        "writer": "01020304"
+      }
+    },
+    {
+      "name": "parse-name/writer-any-eight",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001-0A0B0C0D.lcb"
+      },
+      "output": {
+        "generation": "1",
+        "valid": true,
+        "writer": "0A0B0C0D"
+      }
+    },
+    {
+      "name": "parse-name/refuse-over-most",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00009007199254740993-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-u64-max",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-18446744073709551615-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-over-u64",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-18446744073709551616-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-writer-short",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001-0102030.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-writer-long",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001-010203040.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-no-prefix",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "00000000000000000001-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-no-suffix",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001-01020304"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-other-suffix",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001-01020304.lcb.tmp"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-no-writer",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-00000000000000000001.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-not-a-number",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s-abc-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-negative",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "s--1-01020304.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parse-name/refuse-blob",
+      "section": "Folder keys and names",
+      "input": {
+        "name": "b-5134a9a974ef3f05a4400d48cc96ac7b.lcb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "header/snapshot",
+      "section": "The sealed file",
+      "input": {
+        "generation": "1700000000000",
+        "kind": 1,
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "0a0b0c0d"
+      },
+      "output": {
+        "header": "4c43414201018e97da1cde3ea9b90000018bcfe568000a0b0c0d"
+      }
+    },
+    {
+      "name": "header/blob",
+      "section": "The sealed file",
+      "input": {
+        "generation": "0",
+        "kind": 2,
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "00000000"
+      },
+      "output": {
+        "header": "4c43414201028e97da1cde3ea9b9000000000000000000000000"
+      }
+    },
+    {
+      "name": "header/bob-bitcoin",
+      "section": "The sealed file",
+      "input": {
+        "generation": "1",
+        "kind": 1,
+        "network": "bitcoin",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+        "writer": "01020304"
+      },
+      "output": {
+        "header": "4c4341420101ed22179dd6b8699f000000000000000101020304"
+      }
+    },
+    {
+      "name": "header/max-generation",
+      "section": "The sealed file",
+      "input": {
+        "generation": "18446744073709551615",
+        "kind": 1,
+        "network": "signet",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "ffffffff"
+      },
+      "output": {
+        "header": "4c4341420101f63989984e1259efffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "seal/snapshot",
+      "section": "The sealed file",
+      "input": {
+        "generation": "7",
+        "kind": 1,
+        "network": "regtest",
+        "nonce": "010101010101010101010101010101010101010101010101",
+        "plain": "6c6963617368206261636b7570",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "01020304"
+      },
+      "output": {
+        "length": 79,
+        "sealed": "4c43414201018e97da1cde3ea9b90000000000000007010203040101010101010101010101010101010101010101010101014ac592b969fad6c18068dd2484178362493f58a5e2cbf20cc2915d404a",
+        "tag": "178362493f58a5e2cbf20cc2915d404a"
+      }
+    },
+    {
+      "name": "seal/blob",
+      "section": "The sealed file",
+      "input": {
+        "generation": "0",
+        "kind": 2,
+        "network": "regtest",
+        "nonce": "020202020202020202020202020202020202020202020202",
+        "plain": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "00000000"
+      },
+      "output": {
+        "length": 106,
+        "sealed": "4c43414201028e97da1cde3ea9b90000000000000000000000000202020202020202020202020202020202020202020202021f9e8b60aad9c9ceb2252d80476292a579f6d5f99d163322104c3c286d149e641bb09862122031113ea4cb886a8d43f554994db4dee4d6cc",
+        "tag": "3ea4cb886a8d43f554994db4dee4d6cc"
+      }
+    },
+    {
+      "name": "seal/empty-plaintext",
+      "section": "The sealed file",
+      "input": {
+        "generation": "0",
+        "kind": 2,
+        "network": "regtest",
+        "nonce": "030303030303030303030303030303030303030303030303",
+        "plain": "",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "00000000"
+      },
+      "output": {
+        "length": 66,
+        "sealed": "4c43414201028e97da1cde3ea9b9000000000000000000000000030303030303030303030303030303030303030303030303b9beedfdf5bec8d711bd784bd2716e36",
+        "tag": "b9beedfdf5bec8d711bd784bd2716e36"
+      }
+    },
+    {
+      "name": "seal/bob-bitcoin",
+      "section": "The sealed file",
+      "input": {
+        "generation": "1700000000000",
+        "kind": 1,
+        "network": "bitcoin",
+        "nonce": "040404040404040404040404040404040404040404040404",
+        "plain": "78",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+        "writer": "09090909"
+      },
+      "output": {
+        "length": 67,
+        "sealed": "4c4341420101ed22179dd6b8699f0000018bcfe56800090909090404040404040404040404040404040404040404040404046a77f4fbfd4568682ad30572b23d8e1772",
+        "tag": "77f4fbfd4568682ad30572b23d8e1772"
+      }
+    },
+    {
+      "name": "seal/one-byte-plaintext",
+      "section": "The sealed file",
+      "input": {
+        "generation": "3",
+        "kind": 1,
+        "network": "mutinynet",
+        "nonce": "050505050505050505050505050505050505050505050505",
+        "plain": "00",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "01020304"
+      },
+      "output": {
+        "length": 67,
+        "sealed": "4c4341420101c27c0c2e27493088000000000000000301020304050505050505050505050505050505050505050505050505e39f9abc833188c362571880581ee2aa2f",
+        "tag": "9f9abc833188c362571880581ee2aa2f"
+      }
+    },
+    {
+      "name": "seal/most",
+      "section": "The sealed file",
+      "input": {
+        "generation": "0",
+        "kind": 2,
+        "network": "regtest",
+        "nonce": "060606060606060606060606060606060606060606060606",
+        "plain": {
+          "fill": "00",
+          "length": 67108864
+        },
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "00000000"
+      },
+      "output": {
+        "length": 67108930,
+        "sealed_sha256": "6bf5fd17e24207dcc8931030ed3a4db7135a103d6d2149ef5909ab30f469ba72"
+      }
+    },
+    {
+      "name": "seal/refuse-over-most",
+      "section": "The sealed file",
+      "input": {
+        "generation": "0",
+        "kind": 2,
+        "network": "regtest",
+        "nonce": "060606060606060606060606060606060606060606060606",
+        "plain": {
+          "fill": "00",
+          "length": 67108865
+        },
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "writer": "00000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/snapshot",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "7",
+        "kind": 1,
+        "plain": "6c6963617368206261636b7570",
+        "valid": true
+      }
+    },
+    {
+      "name": "open/blob",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201028e97da1cde3ea9b9000000000000000000000000040404040404040404040404040404040404040404040404b5a7de44f5fcbe4d9980b5c4016dc75d93dccf17a46f7a1e894d3af1d80903a6",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "0",
+        "kind": 2,
+        "plain": "6120636f6e7472616374207374617465",
+        "valid": true
+      }
+    },
+    {
+      "name": "open/empty-plaintext",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201028e97da1cde3ea9b90000000000000000000000000505050505050505050505050505050505050505050505055d00783ce0a22f85e1c6d4939854d9f4",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "0",
+        "kind": 2,
+        "plain": "",
+        "valid": true
+      }
+    },
+    {
+      "name": "open/refuse-another-wallet",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-another-network",
+      "section": "The sealed file",
+      "input": {
+        "network": "signet",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-empty",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-65-bytes",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a755",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-66-bytes-cut",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552b",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-cut-one-byte",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b48",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-appended-byte",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b485300",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-magic",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4d43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-kind-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201008e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-folder-id",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018f97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-generation-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000601020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-writer-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020305030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-nonce-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304020303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-ciphertext-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b1e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-tag-flipped",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4852",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/version-1-by-hand",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552bd63efcdb73b2b27667f12b4853",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "7",
+        "kind": 1,
+        "plain": "6c6963617368206261636b7570",
+        "valid": true
+      }
+    },
+    {
+      "name": "open/refuse-version-2",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414202018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68b410ca441ddef4c9458547f06dc9b3f0",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-version-0",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c43414200018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a689a9a8c67601ac31d1fe0a5de748edcb5",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "open/refuse-version-255",
+      "section": "The sealed file",
+      "input": {
+        "network": "regtest",
+        "sealed": "4c434142ff018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a6850eda897f0168ce0e1a0a726816d0e84",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "peek/snapshot",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552b",
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "7",
+        "kind": 1,
+        "valid": true,
+        "writer": "01020304"
+      }
+    },
+    {
+      "name": "peek/blob",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c43414201028e97da1cde3ea9b9000000000000000000000000040404040404040404040404040404040404040404040404b5a7de44f5fcbe4d9980b5c4016dc75d",
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "generation": "0",
+        "kind": 2,
+        "valid": true,
+        "writer": "00000000"
+      }
+    },
+    {
+      "name": "peek/refuse-another-wallet",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552b",
+        "network": "regtest",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "peek/refuse-another-network",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552b",
+        "network": "bitcoin",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "peek/refuse-65-bytes",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c43414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a755",
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "peek/refuse-magic",
+      "section": "The sealed file",
+      "input": {
+        "head": "4c42414201018e97da1cde3ea9b9000000000000000701020304030303030303030303030303030303030303030303030303b0e34912ba4ceba9d281d00a68a7552b",
+        "network": "regtest",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "archive/database-only",
+      "section": "The snapshot archive",
+      "input": {
+        "detached": [],
+        "files": [
+          {
+            "content": "53514c69746520666f726d61742033006c6963617368",
+            "name": "wallet.sqlite"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "entries": [
+          "wallet.sqlite",
+          "manifest.json"
+        ],
+        "manifest": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "tar": "77616c6c65742e73716c6974650000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303036303000000000000000000000000000000000003030303030303030303236003030303030303030303030003030303730363600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000075737461722020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000053514c69746520666f726d61742033006c6963617368000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006d616e69666573742e6a736f6e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303630300000000000000000000000000000000000303030303030303033353500303030303030303030303000303030373036310000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007573746172202000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007b226b696e64223a226c69636173682d6175746f2d6261636b7570222c22666f726d6174223a312c226e6574776f726b223a2272656774657374222c2267656e65726174696f6e223a313730303030303030303030302c226d6164655f6174223a313730303030303030302c2266696c6573223a7b2277616c6c65742e73716c697465223a7b226279746573223a32322c22736861323536223a2261373634373631386136393961343539323863336339303334343735303664353964346439616538616134343166636665326531306236396130303339343035227d7d2c226465746163686564223a5b5d7d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "tar_length": 3072,
+        "tar_sha256": "75c3fed6911ae344faa1a1d60a3a1d515e57aa814ca9fb675d8e2a9f3de5bf1d"
+      }
+    },
+    {
+      "name": "archive/every-file",
+      "section": "The snapshot archive",
+      "input": {
+        "detached": [],
+        "files": [
+          {
+            "content": "53514c69746520666f726d61742033006c6963617368",
+            "name": "wallet.sqlite"
+          },
+          {
+            "content": "7b226269727468646179223a313730303030303030307d",
+            "name": "app.json"
+          },
+          {
+            "content": "5b5d",
+            "name": "contacts.json"
+          },
+          {
+            "content": "31",
+            "name": "contracts-change"
+          },
+          {
+            "content": "7374617465",
+            "name": "contracts/abababababababababababababababababababababababababababababababab/state"
+          },
+          {
+            "content": "7b7d",
+            "name": "contracts/abababababababababababababababababababababababababababababababab/meta.json"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "entries": [
+          "wallet.sqlite",
+          "app.json",
+          "contacts.json",
+          "contracts-change",
+          "contracts/abababababababababababababababababababababababababababababababab/state",
+          "contracts/abababababababababababababababababababababababababababababababab/meta.json",
+          "manifest.json"
+        ],
+        "manifest": {
+          "detached": [],
+          "files": {
+            "app.json": {
+              "bytes": 23,
+              "sha256": "d60d336a12215c811be83c3eb4f66ed9cdb92512e212566a0843e29fb5588539"
+            },
+            "contacts.json": {
+              "bytes": 2,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "contracts-change": {
+              "bytes": 1,
+              "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+            },
+            "contracts/abababababababababababababababababababababababababababababababab/meta.json": {
+              "bytes": 2,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+            },
+            "contracts/abababababababababababababababababababababababababababababababab/state": {
+              "bytes": 5,
+              "sha256": "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e"
+            },
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "tar_length": 8704,
+        "tar_sha256": "062521b2fcadb87fff70b7da79bc7f028ea685da65005601fec67edd2505809e"
+      }
+    },
+    {
+      "name": "archive/detached",
+      "section": "The snapshot archive",
+      "input": {
+        "detached": [
+          {
+            "bytes": 11,
+            "id": "abababababababababababababababababababababababababababababababab",
+            "sha256": "69ec2ca3b4cb2d740d0e323e43d691e9237489a53e4431d01f12d706d5406855",
+            "table": "contracts"
+          }
+        ],
+        "files": [
+          {
+            "content": "53514c69746520666f726d61742033006c6963617368",
+            "name": "wallet.sqlite"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "entries": [
+          "wallet.sqlite",
+          "manifest.json"
+        ],
+        "manifest": {
+          "detached": [
+            {
+              "bytes": 11,
+              "id": "abababababababababababababababababababababababababababababababab",
+              "sha256": "69ec2ca3b4cb2d740d0e323e43d691e9237489a53e4431d01f12d706d5406855",
+              "table": "contracts"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "tar": "77616c6c65742e73716c6974650000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303036303000000000000000000000000000000000003030303030303030303236003030303030303030303030003030303730363600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000075737461722020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000053514c69746520666f726d61742033006c6963617368000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006d616e69666573742e6a736f6e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303630300000000000000000000000000000000000303030303030303036343100303030303030303030303000303030373035370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007573746172202000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007b226b696e64223a226c69636173682d6175746f2d6261636b7570222c22666f726d6174223a312c226e6574776f726b223a2272656774657374222c2267656e65726174696f6e223a313730303030303030303030302c226d6164655f6174223a313730303030303030302c2266696c6573223a7b2277616c6c65742e73716c697465223a7b226279746573223a32322c22736861323536223a2261373634373631386136393961343539323863336339303334343735303664353964346439616538616134343166636665326531306236396130303339343035227d7d2c226465746163686564223a5b7b227461626c65223a22636f6e747261637473222c226964223a2261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162222c22736861323536223a2236396563326361336234636232643734306430653332336534336436393165393233373438396135336534343331643031663132643730366435343036383535222c226279746573223a31317d5d7d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "tar_length": 3072,
+        "tar_sha256": "2b512fc455c66cedcee38ad4b8f8646d9018c772db588b6f659e5efe4c52957c"
+      }
+    },
+    {
+      "name": "allowed/database",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "wallet.sqlite"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/app",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "app.json"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/contacts",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contacts.json"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/contracts-change",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts-change"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/contract-file",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/state"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/contract-id-uppercase",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB/state"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/contract-file-128",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-file-129",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-new",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/state.new"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-id-63",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababa/state"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-id-not-hex",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/state"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-no-file",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-deep",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/a/b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-manifest",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "manifest.json"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-wal",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "wallet.sqlite-wal"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-unknown",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "notes.txt"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-parent",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "../wallet.sqlite"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-absolute",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "/wallet.sqlite"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-current",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "./wallet.sqlite"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-folder",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "dir/wallet.sqlite"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "allowed/refuse-contract-parent",
+      "section": "The snapshot archive",
+      "input": {
+        "path": "contracts/abababababababababababababababababababababababababababababababab/.."
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest/database-only",
+      "section": "The manifest",
+      "input": {
+        "detached": [],
+        "files": [
+          {
+            "content": "6461746162617365",
+            "name": "wallet.sqlite"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "json": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "text": "{\"kind\":\"licash-auto-backup\",\"format\":1,\"network\":\"regtest\",\"generation\":1700000000000,\"made_at\":1700000000,\"files\":{\"wallet.sqlite\":{\"bytes\":8,\"sha256\":\"3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8\"}},\"detached\":[]}"
+      }
+    },
+    {
+      "name": "manifest/two-files",
+      "section": "The manifest",
+      "input": {
+        "detached": [],
+        "files": [
+          {
+            "content": "6461746162617365",
+            "name": "wallet.sqlite"
+          },
+          {
+            "content": "7b7d",
+            "name": "app.json"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "json": {
+          "detached": [],
+          "files": {
+            "app.json": {
+              "bytes": 2,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+            },
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "text": "{\"kind\":\"licash-auto-backup\",\"format\":1,\"network\":\"regtest\",\"generation\":1700000000000,\"made_at\":1700000000,\"files\":{\"app.json\":{\"bytes\":2,\"sha256\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"},\"wallet.sqlite\":{\"bytes\":8,\"sha256\":\"3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8\"}},\"detached\":[]}"
+      }
+    },
+    {
+      "name": "manifest/detached",
+      "section": "The manifest",
+      "input": {
+        "detached": [
+          {
+            "bytes": 3,
+            "id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "sha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+            "table": "contracts"
+          },
+          {
+            "bytes": 3,
+            "id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "sha256": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+            "table": "contract_recoveries"
+          }
+        ],
+        "files": [
+          {
+            "content": "6461746162617365",
+            "name": "wallet.sqlite"
+          }
+        ],
+        "generation": "1700000000000",
+        "made_at": "1700000000",
+        "network": "regtest"
+      },
+      "output": {
+        "json": {
+          "detached": [
+            {
+              "bytes": 3,
+              "id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "sha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+              "table": "contracts"
+            },
+            {
+              "bytes": 3,
+              "id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "sha256": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+              "table": "contract_recoveries"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 1700000000000,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "text": "{\"kind\":\"licash-auto-backup\",\"format\":1,\"network\":\"regtest\",\"generation\":1700000000000,\"made_at\":1700000000,\"files\":{\"wallet.sqlite\":{\"bytes\":8,\"sha256\":\"3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8\"}},\"detached\":[{\"table\":\"contracts\",\"id\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"sha256\":\"7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed\",\"bytes\":3},{\"table\":\"contract_recoveries\",\"id\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"sha256\":\"3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3\",\"bytes\":3}]}"
+      }
+    },
+    {
+      "name": "manifest-read/valid",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "json": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "manifest-read/empty-files",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {},
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "json": {
+          "detached": [],
+          "files": {},
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "manifest-read/detached-listed",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [
+            {
+              "bytes": 1,
+              "id": "aa",
+              "sha256": "bb",
+              "table": "contracts"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "json": {
+          "detached": [
+            {
+              "bytes": 1,
+              "id": "aa",
+              "sha256": "bb",
+              "table": "contracts"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "manifest-read/refuse-unknown-field",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "extra": 1,
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-unknown-file-field",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "extra": 1,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-unknown-detached-field",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [
+            {
+              "bytes": 1,
+              "extra": 1,
+              "id": "aa",
+              "sha256": "bb",
+              "table": "contracts"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-missing-detached",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-missing-made-at",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-missing-files",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-generation-string",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": "5",
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-negative-generation",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": -5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-format-string",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 8,
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": "1",
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "manifest-read/refuse-file-bytes-string",
+      "section": "The manifest",
+      "input": {
+        "body": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": "8",
+              "sha256": "3549b0028b75d981cdda2e573e9cb49dedc200185876df299f912b79f69dabd8"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "detached/contract-64k",
+      "section": "Detached states and blobs",
+      "input": {
+        "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "network": "regtest",
+        "nonce": "080808080808080808080808080808080808080808080808",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": {
+          "fill": "ab",
+          "length": 65536
+        },
+        "table": "contracts"
+      },
+      "output": {
+        "blob": "b-b1e2e8032bf774289ff2152aa1717ad8.lcb",
+        "entry": {
+          "bytes": 65536,
+          "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "sha256": "7c56cd2bee665a1839e41377e70c4a00e688c2b31e6e25638185b5ad1b1537e1",
+          "table": "contracts"
+        },
+        "sealed_length": 65602,
+        "sealed_sha256": "f4778cf656ea909075000bf6aa0877a499807d3aba12c2fb3ffc977620b27eb9"
+      }
+    },
+    {
+      "name": "detached/recovery-100000",
+      "section": "Detached states and blobs",
+      "input": {
+        "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "network": "regtest",
+        "nonce": "080808080808080808080808080808080808080808080808",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "state": {
+          "fill": "01",
+          "length": 100000
+        },
+        "table": "contract_recoveries"
+      },
+      "output": {
+        "blob": "b-20ac06c654550d9c04a388168579922d.lcb",
+        "entry": {
+          "bytes": 100000,
+          "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "sha256": "7afaec9db2d1f347e46eee3af2a29726de4d4a78c6306b0bc2f3f7f859f918eb",
+          "table": "contract_recoveries"
+        },
+        "sealed_length": 100066,
+        "sealed_sha256": "3ebb6d8dfb91762ac3b02ec358ce8d5c11af5cc61f15fccecef78e48491cd663"
+      }
+    },
+    {
+      "name": "detached/bob-bitcoin-64k",
+      "section": "Detached states and blobs",
+      "input": {
+        "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "network": "bitcoin",
+        "nonce": "080808080808080808080808080808080808080808080808",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+        "state": {
+          "fill": "cd",
+          "length": 65536
+        },
+        "table": "contracts"
+      },
+      "output": {
+        "blob": "b-c590b81325e36add8161cde2618e65d5.lcb",
+        "entry": {
+          "bytes": 65536,
+          "id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "sha256": "c6acba5088493d8cf02c045755f3bdbf862221b85015c6728be32c315ba2654a",
+          "table": "contracts"
+        },
+        "sealed_length": 65602,
+        "sealed_sha256": "bec9d77b86c3df675eb4c61094067c4069e2fbee84063bb2329a7741cdfedcff"
+      }
+    },
+    {
+      "name": "unpack/minimal",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe483",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "wallet.sqlite": "53514c69746520666f726d61742033006c6963617368"
+        },
+        "manifest": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/every-file",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb9de7272545c8356704ff5db00558b57da63333b7b8c8367177e5e0c819afc1cd7166fe3496ccd74625bd5792f4f7d786e61ce0515ee54dc0a1c571907976e583fbbf7c38d73baffd8a6c2bb51a64b56a198d4c6447c49bcb0efb8dd61b887b78f08ff21327ac59f1d626873a5d21c3ebd128994fe8920b7e7a51bcff0cadfda47602304cd6abcf07b0f88af04ab044258d8b227d489c6d748db4fb35f189d99c974ddd4b499b72095d263bf353fb1ef963fc8ac4b84cbd3c13641ba69ded9611e24e1b5867d25e9859547e32808da1804de135003c6111745a99690649f12bd98b99530e5c6af2f2abbe152a8eb634daa1a7b0c4df97cb24d745816c282e683ea52e330d19bc93294cb4be946826a94389ffcfbe526343ae3813eaa1753175f0d507a844ef15be793c1eaf99343f5b92e1de606fc38abbabd386aacf6801aa821235cd0a8e73e4c7ad6151a8a545de243c076bce1903318911f008c5ba4914237c6a5364240aa979d3ab93e46f0deb43765dc619250deafe5e7b517d0950ea7d74de35350f496d11fad6264c4cc948c84e29aa5557056b972e29ec0d5d399e094ca21a5f6cea532092cc78297b012c38eae2d55d4dce81926f55fe1ff6a47b0430dd557fb5f7d05ea60e99bd8c0cc69332caaea297145527e6ebf929c1a1fbe71ad09d891be0f43e6a2dc867c9f991ebd877406c4d606ebe4d1460374aa7435ad9592dd255a44b3ceac7b011e415e21ea0499d6fa96ae7a607de15dd96aa7d08662d56748f44de3057118248bf2076b3a2ee9898c7a285ee9b4008d33fa3138638a7bf1661f8f73d717e7cb72916ef7a4e07a8b49ab018a9f3cb440977976d3a72b31881b88499b6ca934986ceb00ef567028b76de83049ed345386415279b6c7019209e9e57ab3dd99fb1eb0f3d991a0e3efacadf2f18eacd68b2d25f736556b0f3ff9d88ed166b425f34ce188644c751341a22dacac1d",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "app.json": "7b226269727468646179223a313730303030303030307d",
+          "contacts.json": "5b5d",
+          "contracts-change": "31",
+          "contracts/abababababababababababababababababababababababababababababababab/meta.json": "7b7d",
+          "contracts/abababababababababababababababababababababababababababababababab/state": "7374617465",
+          "wallet.sqlite": "53514c69746520666f726d61742033006c6963617368"
+        },
+        "manifest": {
+          "detached": [],
+          "files": {
+            "app.json": {
+              "bytes": 23,
+              "sha256": "d60d336a12215c811be83c3eb4f66ed9cdb92512e212566a0843e29fb5588539"
+            },
+            "contacts.json": {
+              "bytes": 2,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "contracts-change": {
+              "bytes": 1,
+              "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+            },
+            "contracts/abababababababababababababababababababababababababababababababab/meta.json": {
+              "bytes": 2,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+            },
+            "contracts/abababababababababababababababababababababababababababababababab/state": {
+              "bytes": 5,
+              "sha256": "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e"
+            },
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/empty-database",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf4f2562d545c43d5477f527f0bd0ec26c50595d95c3bd279453334153eff14c6f21a25bc93d0a08db566a3f16a02ad1af8a5ef354bfbf0d8987a084fe6d86310b2eff0c2fb0709a25fa6e28a9204501d9583eef8f777904927dc5f45982ee626c1407136ee254235acbf325249b5bc9e9ea87f2aa07b5d7ea6fc7668d557ca81be6c666f81aaf502efb630673b56853b18e4dc60ec508db1231dc44f7fa217633ecf2c5423c9bd67bec2a3144ce049f3df8eb4e9f0c6197e1de7e451ed46eebddb9cd32c28d3d340bb784ce5d02071f1df2e832d6f2da48652d04f38618c609e372344672e3aeeb52e0fc7e0248485f5f3b8d9488a5dd240a132a1e59deb2dc6a438a2b69502775ea8276e918ca9",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "wallet.sqlite": ""
+        },
+        "manifest": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/detached-not-restored",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb5f2566a5440c456705f2c7848170c1155c76e13d7403abf46ee885bd245d078300916433f6b5ec98cbafafc05b640425f13123cf7f29f2d4c87d86e84e4042854c431b13877ebc4143cafa2d9df409b7fcd28b668461b57b2bb660aa3a233908ebfc6597b763bdf7eaae7e179b3c0cf86d8e9c30913850d269511bf19dfdcc739426e78e8e4df6661ce7b99b1e29e785440061ebbaa398e654e7af248b1c21f06964f696c179948ec068f0cd2aadecc3a28df990ed56d488357b53c8be7b345da0374ba4458e0e83925e8857f601291ca6a74bd832ae0b6fc803e627a2ffff9b4d896c553e0f981a8885edfd6b9f8686f01256469e6e7771e4e838c4fc11d1476a323d0fb49cca1667a41f346796b6c685ce28c4a7fd28ae758adec13afe10bc406155a2b19de1af7fdff845f468a3c09b253b5dbf138e5cc0c9967395a1f66c3786c410c53f3ad7b628773c5cc3ae975ea9c05371d63fcb4ed5ac47b13c908bca672f6ba6d5afbe29da78bd065b0",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "wallet.sqlite": "53514c69746520666f726d61742033006c6963617368"
+        },
+        "manifest": {
+          "detached": [
+            {
+              "bytes": 11,
+              "id": "abababababababababababababababababababababababababababababababab",
+              "sha256": "69ec2ca3b4cb2d740d0e323e43d691e9237489a53e4431d01f12d706d5406855",
+              "table": "contracts"
+            }
+          ],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/manifest-first",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf3fe722d545c4245661052ff0b012d44a2372f92f319e82c689316bd899c44842fd9c7470fc6fdae10fcfb7d2d1de44134ea5dcc7b48c6fddf5f49c3172f77e43ebcb1874cb50b6ee7a609379d603ddd9250ff5b1f5b946e4d4b83b34648ad6692871f14dafcd25976a340134f16db9c18e7e2c36cb757686dd8f5a4e39b1638571da44b5a51538630661dd92d4f518f4264e13fea6a021daac8ecd8869bc34845e3f268664430433da73df238932e199d79eab813feb9feafbe27fa98b6c0d05d263b5cc32ebe7bd50820467f4349d9420122f5a9212d775d6174610bd184c5dcd53b6668b4e9d0aceaa337127417754e23b64c225d61196076a478a3146c05198a30c23478d6dfb7ea5d46e51d4288421b2c087e30a3fdde7e213b0a44a057e4719b0ec908b0ef4d1337",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "wallet.sqlite": "53514c69746520666f726d61742033006c6963617368"
+        },
+        "manifest": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/manifest-4-mib",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f252b3555c4445250e2fff39e4cfa26dce7e6765c421806cb593c58cbc420dcac65f9bc5ce4ef62f57cf3ad80dff895957c40457bd5dd06d1d32d4188129b4a32181ae8621df87e0c66f68ea8a8b56106f6dd1ec15257de1ee475628ac633b455e5c82aeac01db2a8c16afa033387da06d361fd09ad17d4f8cb2ea1a65f8fd4677c9e4c2a4e66a1c4e8387d54c12bb330f94ccf7e06c93eb0e662df94e3e00807f756cc73fb7edc9af6c21427b9a9b0fa2663e2f51dc8c7e44dda416f75a886490c8dfd0b101b25d55fec74d4d3916148cb18a3e95d42cbb71f200384e56f188133620af6d4e1bd2a60e2e25accdee9572e3f53a32325c72171b0af3f09dd610a9fe73cc50278cdcbc8af46d132bf719c180008d8a51c919a18e480f167229b69c958095f9bf7cf9a44a60caf900c7dca9987cd16891396e828b42803da382121420093dc098b0061f1875220ff17939a6d0496b824c670de1d2c47713c96e8e6bc2c1b7330deee6275784ab505cddeaab9578bee79387f7e727439a0fe603dba1c351576987e8e635e03361e0f0a94ffd0a2186b09c5e126eedc6a92ea94dcbbf925f70b4d3463f3cd4cb80e532d1df2efc744c30e12120c3c3455dcad453f109a74159952f4f7e2a417b6db97aba9cb6d14c4dbe5154f92fe65a856e91920c872a9ae2708963fd09f1a3aed33d9434230912565b4cc2bcb60bd3953fdd7ae1458da4631184ffaee07bb590e58a69a3662f3aaaed5840f71da578eab195d4345ada220eedc4917385d1eff6ce9d9dac4413c281fef6dc60d0c0efbae3a32dfdd94be9f7b65b7c165de8cf33e8acf7faa4aa130c7da18ff4e29ab521869c6048b98fc7d32affb33198d3d177445c6bbe7540dae02854353ffd40bde3b0c4aaf42a042b49c25b734adab7e3e0df7c7358db088e1e017abf735807a1d9d0ca57916f396cd8acd16651469d1772c0d41f2ef97a3a57b31845fad99b8aa8e7c5060d3be4f321398c207b17c63afa855846c71364f5158a2b17ed291f251ac05a4a4dbee2422a8d296afd5f4f1506da3fd34fc54ada44be05488522cb3ddee2594b16fb4c04b5488f16b6d99e65fea14feb6379aeeae904b174b0a2007de38ad53505dba2419fe9307933635b824f14db418162f60c9c64a83f88b525c609fd1f83c1196b1f4b508218bf88a8cce3a33a15abaa74d14926de7f520025d72b4146d73a204784e7d63a45b2c2ba7e907cf0d6e424863327f2016430a3f43ddf6ea3eaab5b99184d82b0ac308682b94aa8a3851ed33ade3b20368c7081a4eff860e91fb8b55c6bee154ec4681028bbc540d86153cdb9f2f79ebc1f227933d75143c86ef8fb3eee93305d8569b4ef7d86089127150300df2d02a5c5bf76a5509efc69629ca17c2e0dc36d39186e586cfa569ee0a631c9d1194d8d634dd8483db5a88e3f4a032ca0be73e3cf10c9c4de64dd89cb82f30bcdc722f1e48dca9b96ea6f374033620ef00c2319402f82eb3220704817282956b2ad122b579afc889ce861e7875e2eb446560742f4b3aa5fefda6cc8f5960c93b8b966b262203e641c6da86ce3f3519638f3018d6f94c4f8c6cfcacfd6c5aebbc8417cc461e1acfefbc4d83470c66696244231055d8c999ede3300a25f22db6175cba6119cead1c7aafbd44b48f54b38339605cfe714c264687abdab3a187816498474dbbeddd90ce62fe4562e239cc8c62478e7837a7205bd8413b91a565f46142d26b61c2414e4f504a40f4d2430008a8ac70d837d029f862ed3cbd9e3a383b43046aced822e57e93cdbb2b992f00efe4ae4d1220dbddbd388c6aa0d9dd8e89566571522f4a6abb0c08b8ab31bf846509fcb1d4eb8c8fb252f113c9a6da1e5ef26b6379a7600f1342abcca114b75717dd1ca4554266bc8024f2e527018276a83395b9b636918c94f85516352a6107cf8458efd8cf1cd9f79d329dc26fdbe85783c3f724f32da1f7cf65e173ab975bdf7174256f0cf13285c1aa240b850792fcd7a6360cc0760f1528758bb63670000cc3c921da7a919814951e8bbe7230d8cd8ebd13cf4882e6f7b8a32372611839db4cb05626540bfdcb728e08bbd6acee02dedefe52aed26bd7da93093fd0ad775702c8f7e69a8aebe922d527a891c1531ed0b41981e75ef38b367ecff949abfd8ffaff5355511289bff3ee589d57908c62b6970df97310b7afb37e24f1bdccccaf93f7063f72e0af5bf2680d1c75c2512f79ff35212ff88fd54b8db205f8cb79923f3458e4082d73e50cc59fec9f3fc43e60130bd0b69f99bae23aeaec51dece0a3e244cbc3e2cf6cc86ec84a585be54d62330af92dc7fa3cddc09cf513817bca20ac616160797d8221c3bca3269649cbcac9383b9d2c5decc4c60e80f4d106d4c866eec935dee82a757cf4cb8c3ecd48625d545e15c1fb0161fac1f3b41c85bc2417e0c8dd3dd361901ec7ca13ab6ce8eea3483fbe8177b31e32778d9e68400a8986d5becb14f0a0ae948f0c6b6dfce4e63924cc20a17a7753ae4868904abd4a633ace73dab22a2039563f9f0c5d3303907ae2db49f7965a3e4d1dc09673272d4a4028f396c339403f3ec2148663bc0f89f359fc189baadd71f529d85dffba67495dd3c97c7d2108396958e5270b8419ce7dd580e802e440ebb103519a006711ed491aa2df705695546caea9f8554c8c163888ebab21c40e5fe44a1b5db9b741b4910b274638aa9dec94b4079dbfe57fc59b8587976476c853f930497454a05753999edea72501b99210afa79c68f754fb4478c990a7b84e42f42e18a535a90cefeadc4a1bdd4582e44d27249b95e465353011c875e858e1503f3626d759946340f9e5cc1ac92654a6841fe430f224003847e6f8fd764d74e92adb1656379a3c8b7de36b3fca88e58cd11b18d6ad6101bae1acb53103ff23d24c6a595d2505e33848acb4b009a46467ada500832a9da9623c5012ad21266b7321818eb42f04eee932887416bc000eb6f69c55f36f2b8b35f33d5bd4111f9a036391924b802ce7953c5bd69e023b0bb43a75d5fddcc89c2f6403cb7a74a16bd89d3dfc7af4d6082ebd1a3bd7b5756134b0229a84cadf9c8eef1262984e983b6aa7bd867f8a9992590dcf110bedbcbaf8d3d148c12e49d60aab4164e3ce3d74f93e4e77620970c21dd7e6650cc0718de6c926a09546d7221882d17be430ce62fb3e36fef1e964a86c3a097f27ec4264ab51b7dca9138f679df802693010ab5570f75f2e81a5489cc9955826ecf529ce321b87dae172934bd7d29031f123b4775a7dbf9760c294c710aac63d4c5322ed9b09a668bad563a389798d235a6a0de0b9b51a41bf20c913b557ca24a94d275510ef36bf9dfc2607f47bb354316124dfa14564191c7f7dd1ea4c6ef06cbf49dbe6f645508c984ce886b6bb96058e5ba9cd62688fb9b64f3f8b04ccbcae624b83fec485659a47314297e1253688a92bc85758f331e30c75592a1b0ba0c1f4ac49070025c6924e166a426ebb014e20b3b0d940ba37d92d27b510ab7007cd3d289e6517a61fcfb0830149b28cd826b08d7aba39edbd84cbe1abdb54a0838f4926a748c2b0145fc806eb92d7e0363bd8235d9e423dbbe665b9da09b33177356e6b2c3024d6c70faf5ca4015bfa75ddd7c66f92fec6d4ce43e488ede759c3c5a695ce457aea7d1799296f1df5875dc365e967c5c6752ecac2fd349c692b7a98f75137b6f079a0d7c030b78f58c32db12c4be083e75f4e1669aac44cb5a5e7e19341d30d6d09ff249fbea6693850d191edd515819a12c7e7c407b4b1b985211ce68683a51973fb2ea16b77c8b1301027b9fe84c01e76db79127fbe0fb965c1519d4ebdd8d87cf6b80e6c67919093fcb62666327d60b51ee7d6c4e3258bac8f863104bd200993895b74417b3cb0bc1ec6464f7a8c8daeb031a1759a88c77e60263a6797c9f2fdf30a686406820b349625e476d28c39ba9d648a71ff66e48674aa355237eaa359597a357c82f3b4770b1a51404d8852b6ed936aafa5582220c375bf34933f1ddd32d037db607b6e57c50c846cd6acd2c813be1541ee399776923d87c9a112faf8463d57d868488c08585a97c829196e34f3d60e2e988161fade273d7508f536194f814af6a1905d00ccfcc9d46e4fc82350781e7ee1e1c16534abf65adbc8ee947a77590ec85a71bbeca65d78d6c4321012e3c5122609f4b95ad6b1f6565c5542b48de711ae724e8d58941049bf6bc9621d05f0039b8e0b928d0093cdb5da903dfcc0959712aed61ba1e2433536c9d3df8ff73bd0b43f98f6c4e5ce046140c7e9af8e7f0948f164f1d0590a20f0f9040e39fe7524bd89cdc257359f23258829a526c1be4c520bbb03332e0aeed57296cc9800e7ae3e489f4b1e894e56537610b4f1f2003100ac551ed7fcd2732c5ea76b68c2f93af52525de49544c1ee0644c1c0de6e98b99303b6543e82076ced26b56c6d9e228f947c33d8fad26a90885fe8539ef05a920de66c5d77eab6f7919ae4cdd07709a6ddbb205b0f91492da4f624898901df3d7e9c5561c89bf0cdabb392246910be4bddf9ee28a9857e7877a728b5b3e4e0c6957dcce3570a7fae63219b3613177447601fe19578b3b9d81117ebcc0a0931968f1f3af69bb7bbb8c6ab3417e2819fa2b52a357f9128169f1a7303c359366468e4e3aca017fe8226cca518eb89b9dc863305f54be8e8ecff09217e13eafad357e79eb7effa467504c83a9c114500c53db4f7abee45c543a42a8b65b1f53fdb1a5a59f7b30e27582126184dc1512140d8de6de741ac5dcf6b714de67be129039c5a5f9d5a02841a3ffca5c357085394f6d187c10ad24754163d534e18360fff4c40d19b94957f392726da119a98ec0125ba86ec605eb2848719bff1c99700fadad7d9032dbf71c0ab48e92b42fe3507d20b70d5ad296d90077792747e74493d0439cd6ce06391331f73628a39a5626e1c5df30477bc28d105c64b099479765584a597beeddaa6bb99b40f3cead528ab8983c061eec9afef28b30e3e138a26c963cf56b339ae342749c3219eeef77572c513aa37b903b4037411e8866372d8b29c770820a9ed4c95b49769c09b9843244c2d32d9c2562d14203a7aec410764661aa1dc2a09783f1415bc747a53109344fad6e68a9698b365a8f3cbb0cd51d0220f321f8c45ecf37f4e0cdb159b2dd3ad705f1364abb62c2821fad86bca30271f368c3b73ea9e9cf48059309eb8e173113187ad9e5593c6abd8bd0245a9e5c1913f9792697164bf9ee54c77f607c015c58b69386a0b86f91951eef49a8cc47d870d3d0de5f39f059d2f663c06d4f39a0a488b3d074131930dc6d68adec4891715a0b45fc65519b92ab299cfc2dc8190963854e8d5e616e319101aa18df841e30a5656ea27be92b882f039014082e871e72ecab61dff4dea447bca2a10a8a1c5347d272278f2756bd502fa7ac011e6409bfed3aa7d7acbdf9ac44c8ff2f2113f4a18bbfa035d63d9bed6fcbc0ee4a7fcb629e16f8ad1025fa36746071ad0102bbda76841a64d746d898fdbf98c01222d127794845a2b3ee87140b4ab52b134f9b01022020452b20617911af1c214668c4c277045340bab244bf71f58f21d29cf108463c1e1df042f698c71972a30801a4e4bfbf56f698a89003dad4e888b7a1e3cfdac2ec038c4ab58bc5ad01610559bd7ee7320a813e27496c20533d05d3c79fdc754a014b9b45eb0c27b463f481e9a6456eb6f9c78e861e9a29d2c88efa66f2318da7ca588ce45b4a3e2974f97efda2c262e8a2fe426a3bb71b94586f4026ee386459a1632d42214a2bceb90fe5867e984b00f9e88fc375096ea52018fb8eb87d3766151fdd0d86cd25b0948a986042f8f7c1d3b5256037b3626b09460122319dddd95fac830d14f1cb5b6b0734ea3efbc40cfb6edbdbe7c3d4b9647d8dd7dfe17194908cbb42c8e0907f156d30b6e5ab73c76922a1783163ff683c3eb35535ada684cb1bb4b2da5edf3ab0707516df996bf67a22486e0da93cd5701c4ae28ca66c7be5eedf64b2cd8cd4614ac878caebfaf3209226be0a8c531f682250927df1a102cc4ba521106418aaf1229520e3fb1ca755c7560b4ae007d65afa61c1296ff5e6e8e091317a823eb8d35ccbc694ca530efc79eaf0e66337a2bdc8102b9b555084a1ae1b8a0178708ab7c5c8e322d43c8d668fc34e7a4752667f02bf",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "files": {
+          "wallet.sqlite": "53514c69746520666f726d61742033006c6963617368"
+        },
+        "manifest": {
+          "detached": [],
+          "files": {
+            "wallet.sqlite": {
+              "bytes": 22,
+              "sha256": "a7647618a699a45928c3c903447506d59d4d9ae8aa441fcfe2e10b69a0039405"
+            }
+          },
+          "format": 1,
+          "generation": 5,
+          "kind": "licash-auto-backup",
+          "made_at": 1700000000,
+          "network": "regtest"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "unpack/refuse-manifest-over-4-mib",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5e2b6b355584445210e02790bec0c92432c592e5b5d1d78c29f45dc04e54515864b46342c0db275771b2e339de8c0c074e130573c46d194c2b75a159565bcfff08c672d7007059c452952a1e82cdae48cf382bd41ffd1111de41fd28cfa944ad2645b1c35d653ef33c81218b5a8f657ef1f6e44ce7dc17963e3892a56a5f0ce46ca3d73512688efd833c88d5ab62a4e2e1b643939a835db71faa800f27cbf90f0a2e574cdbd709cd62cc0cfe77f0198f72f3e320d4efced6a0ba07e1ee7f61790645c3ed1822bf15d48d52dfac88d15cde214aa269507e0b3ebfc4ea16a5cd9f0997604bb0c3ec9677273aeee98073dcce058770e62b975f9be4ebc2a37d6b60a25dc6fce127991ebef8804eab43181a1b937baa59f309c4118d8dad9c5817d48deef8d0cc8c9714014ac1abe677833e35c987cd16891396e828b42803da382121420093dc098b0061f1875220ff17939a6d0496b824c670de1d2c47713c96e8e6bc2c1b7330deee6275784ab505cddeaab9578bee79387f7e727439a0fe603dba1c351576987e8e635e03361e0f0a94ffd0a2186b09c5e126eedc6a92ea94dcbbf925f70b4d3463f3cd4cb80e532d1df2efc744c30e12120c3c3455dcad453f109a74159952f4f7e2a417b6db97aba9cb6d14c4dbe5154f92fe65a856e91920c872a9ae2708963fd09f1a3aed33d9434230912565b4cc2bcb60bd3953fdd7ae1458da4631184ffaee07bb590e58a69a3662f3aaaed5840f71da578eab195d4345ada220eedc4917385d1eff6ce9d9dac4413c281fef6dc60d0c0efbae3a32dfdd94be9f7b65b7c165de8cf33e8acf7faa4aa130c7da18ff4e29ab521869c6048b98fc7d32affb33198d3d177445c6bbe7540dae02854353ffd40bde3b0c4aaf42a042b49c25b734adab7e3e0df7c7358db088e1e017abf735807a1d9d0ca57916f396cd8acd16651469d1772c0d41f2ef97a3a57b31845fad99b8aa8e7c5060d3be4f321398c207b17c63afa855846c71364f5158a2b17ed291f251ac05a4a4dbee2422a8d296afd5f4f1506da3fd34fc54ada44be05488522cb3ddee2594b16fb4c04b5488f16b6d99e65fea14feb6379aeeae904b174b0a2007de38ad53505dba2419fe9307933635b824f14db418162f60c9c64a83f88b525c609fd1f83c1196b1f4b508218bf88a8cce3a33a15abaa74d14926de7f520025d72b4146d73a204784e7d63a45b2c2ba7e907cf0d6e424863327f2016430a3f43ddf6ea3eaab5b99184d82b0ac308682b94aa8a3851ed33ade3b20368c7081a4eff860e91fb8b55c6bee154ec4681028bbc540d86153cdb9f2f79ebc1f227933d75143c86ef8fb3eee93305d8569b4ef7d86089127150300df2d02a5c5bf76a5509efc69629ca17c2e0dc36d39186e586cfa569ee0a631c9d1194d8d634dd8483db5a88e3f4a032ca0be73e3cf10c9c4de64dd89cb82f30bcdc722f1e48dca9b96ea6f374033620ef00c2319402f82eb3220704817282956b2ad122b579afc889ce861e7875e2eb446560742f4b3aa5fefda6cc8f5960c93b8b966b262203e641c6da86ce3f3519638f3018d6f94c4f8c6cfcacfd6c5aebbc8417cc461e1acfefbc4d83470c66696244231055d8c999ede3300a25f22db6175cba6119cead1c7aafbd44b48f54b38339605cfe714c264687abdab3a187816498474dbbeddd90ce62fe4562e239cc8c62478e7837a7205bd8413b91a565f46142d26b61c2414e4f504a40f4d2430008a8ac70d837d029f862ed3cbd9e3a383b43046aced822e57e93cdbb2b992f00efe4ae4d1220dbddbd388c6aa0d9dd8e89566571522f4a6abb0c08b8ab31bf846509fcb1d4eb8c8fb252f113c9a6da1e5ef26b6379a7600f1342abcca114b75717dd1ca4554266bc8024f2e527018276a83395b9b636918c94f85516352a6107cf8458efd8cf1cd9f79d329dc26fdbe85783c3f724f32da1f7cf65e173ab975bdf7174256f0cf13285c1aa240b850792fcd7a6360cc0760f1528758bb63670000cc3c921da7a919814951e8bbe7230d8cd8ebd13cf4882e6f7b8a32372611839db4cb05626540bfdcb728e08bbd6acee02dedefe52aed26bd7da93093fd0ad775702c8f7e69a8aebe922d527a891c1531ed0b41981e75ef38b367ecff949abfd8ffaff5355511289bff3ee589d57908c62b6970df97310b7afb37e24f1bdccccaf93f7063f72e0af5bf2680d1c75c2512f79ff35212ff88fd54b8db205f8cb79923f3458e4082d73e50cc59fec9f3fc43e60130bd0b69f99bae23aeaec51dece0a3e244cbc3e2cf6cc86ec84a585be54d62330af92dc7fa3cddc09cf513817bca20ac616160797d8221c3bca3269649cbcac9383b9d2c5decc4c60e80f4d106d4c866eec935dee82a757cf4cb8c3ecd48625d545e15c1fb0161fac1f3b41c85bc2417e0c8dd3dd361901ec7ca13ab6ce8eea3483fbe8177b31e32778d9e68400a8986d5becb14f0a0ae948f0c6b6dfce4e63924cc20a17a7753ae4868904abd4a633ace73dab22a2039563f9f0c5d3303907ae2db49f7965a3e4d1dc09673272d4a4028f396c339403f3ec2148663bc0f89f359fc189baadd71f529d85dffba67495dd3c97c7d2108396958e5270b8419ce7dd580e802e440ebb103519a006711ed491aa2df705695546caea9f8554c8c163888ebab21c40e5fe44a1b5db9b741b4910b274638aa9dec94b4079dbfe57fc59b8587976476c853f930497454a05753999edea72501b99210afa79c68f754fb4478c990a7b84e42f42e18a535a90cefeadc4a1bdd4582e44d27249b95e465353011c875e858e1503f3626d759946340f9e5cc1ac92654a6841fe430f224003847e6f8fd764d74e92adb1656379a3c8b7de36b3fca88e58cd11b18d6ad6101bae1acb53103ff23d24c6a595d2505e33848acb4b009a46467ada500832a9da9623c5012ad21266b7321818eb42f04eee932887416bc000eb6f69c55f36f2b8b35f33d5bd4111f9a036391924b802ce7953c5bd69e023b0bb43a75d5fddcc89c2f6403cb7a74a16bd89d3dfc7af4d6082ebd1a3bd7b5756134b0229a84cadf9c8eef1262984e983b6aa7bd867f8a9992590dcf110bedbcbaf8d3d148c12e49d60aab4164e3ce3d74f93e4e77620970c21dd7e6650cc0718de6c926a09546d7221882d17be430ce62fb3e36fef1e964a86c3a097f27ec4264ab51b7dca9138f679df802693010ab5570f75f2e81a5489cc9955826ecf529ce321b87dae172934bd7d29031f123b4775a7dbf9760c294c710aac63d4c5322ed9b09a668bad563a389798d235a6a0de0b9b51a41bf20c913b557ca24a94d275510ef36bf9dfc2607f47bb354316124dfa14564191c7f7dd1ea4c6ef06cbf49dbe6f645508c984ce886b6bb96058e5ba9cd62688fb9b64f3f8b04ccbcae624b83fec485659a47314297e1253688a92bc85758f331e30c75592a1b0ba0c1f4ac49070025c6924e166a426ebb014e20b3b0d940ba37d92d27b510ab7007cd3d289e6517a61fcfb0830149b28cd826b08d7aba39edbd84cbe1abdb54a0838f4926a748c2b0145fc806eb92d7e0363bd8235d9e423dbbe665b9da09b33177356e6b2c3024d6c70faf5ca4015bfa75ddd7c66f92fec6d4ce43e488ede759c3c5a695ce457aea7d1799296f1df5875dc365e967c5c6752ecac2fd349c692b7a98f75137b6f079a0d7c030b78f58c32db12c4be083e75f4e1669aac44cb5a5e7e19341d30d6d09ff249fbea6693850d191edd515819a12c7e7c407b4b1b985211ce68683a51973fb2ea16b77c8b1301027b9fe84c01e76db79127fbe0fb965c1519d4ebdd8d87cf6b80e6c67919093fcb62666327d60b51ee7d6c4e3258bac8f863104bd200993895b74417b3cb0bc1ec6464f7a8c8daeb031a1759a88c77e60263a6797c9f2fdf30a686406820b349625e476d28c39ba9d648a71ff66e48674aa355237eaa359597a357c82f3b4770b1a51404d8852b6ed936aafa5582220c375bf34933f1ddd32d037db607b6e57c50c846cd6acd2c813be1541ee399776923d87c9a112faf8463d57d868488c08585a97c829196e34f3d60e2e988161fade273d7508f536194f814af6a1905d00ccfcc9d46e4fc82350781e7ee1e1c16534abf65adbc8ee947a77590ec85a71bbeca65d78d6c4321012e3c5122609f4b95ad6b1f6565c5542b48de711ae724e8d58941049bf6bc9621d05f0039b8e0b928d0093cdb5da903dfcc0959712aed61ba1e2433536c9d3df8ff73bd0b43f98f6c4e5ce046140c7e9af8e7f0948f164f1d0590a20f0f9040e39fe7524bd89cdc257359f23258829a526c1be4c520bbb03332e0aeed57296cc9800e7ae3e489f4b1e894e56537610b4f1f2003100ac551ed7fcd2732c5ea76b68c2f93af52525de49544c1ee0644c1c0de6e98b99303b6543e82076ced26b56c6d9e228f947c33d8fad26a90885fe8539ef05a920de66c5d77eab6f7919ae4cdd07709a6ddbb205b0f91492da4f624898901df3d7e9c5561c89bf0cdabb392246910be4bddf9ee28a9857e7877a728b5b3e4e0c6957dcce3570a7fae63219b3613177447601fe19578b3b9d81117ebcc0a0931968f1f3af69bb7bbb8c6ab3417e2819fa2b52a357f9128169f1a7303c359366468e4e3aca017fe8226cca518eb89b9dc863305f54be8e8ecff09217e13eafad357e79eb7effa467504c83a9c114500c53db4f7abee45c543a42a8b65b1f53fdb1a5a59f7b30e27582126184dc1512140d8de6de741ac5dcf6b714de67be129039c5a5f9d5a02841a3ffca5c357085394f6d187c10ad24754163d534e18360fff4c40d19b94957f392726da119a98ec0125ba86ec605eb2848719bff1c99700fadad7d9032dbf71c0ab48e92b42fe3507d20b70d5ad296d90077792747e74493d0439cd6ce06391331f73628a39a5626e1c5df30477bc28d105c64b099479765584a597beeddaa6bb99b40f3cead528ab8983c061eec9afef28b30e3e138a26c963cf56b339ae342749c3219eeef77572c513aa37b903b4037411e8866372d8b29c770820a9ed4c95b49769c09b9843244c2d32d9c2562d14203a7aec410764661aa1dc2a09783f1415bc747a53109344fad6e68a9698b365a8f3cbb0cd51d0220f321f8c45ecf37f4e0cdb159b2dd3ad705f1364abb62c2821fad86bca30271f368c3b73ea9e9cf48059309eb8e173113187ad9e5593c6abd8bd0245a9e5c1913f9792697164bf9ee54c77f607c015c58b69386a0b86f91951eef49a8cc47d870d3d0de5f39f059d2f663c06d4f39a0a488b3d074131930dc6d68adec4891715a0b45fc65519b92ab299cfc2dc8190963854e8d5e616e319101aa18df841e30a5656ea27be92b882f039014082e871e72ecab61dff4dea447bca2a10a8a1c5347d272278f2756bd502fa7ac011e6409bfed3aa7d7acbdf9ac44c8ff2f2113f4a18bbfa035d63d9bed6fcbc0ee4a7fcb629e16f8ad1025fa36746071ad0102bbda76841a64d746d898fdbf98c01222d127794845a2b3ee87140b4ab52b134f9b01022020452b20617911af1c214668c4c277045340bab244bf71f58f21d29cf108463c1e1df042f698c71972a30801a4e4bfbf56f698a89003dad4e888b7a1e3cfdac2ec038c4ab58bc5ad01610559bd7ee7320a813e27496c20533d05d3c79fdc754a014b9b45eb0c27b463f481e9a6456eb6f9c78e861e9a29d2c88efa66f2318da7ca588ce45b4a3e2974f97efda2c262e8a2fe426a3bb71b94586f4026ee386459a1632d42214a2bceb90fe5867e984b00f9e88fc375096ea52018fb8eb87d3766151fdd0d86cd25b0948a986042f8f7c1d3b5256037b3626b09460122319dddd95fac830d14f1cb5b6b0734ea3efbc40cfb6edbdbe7c3d4b9647d8dd7dfe17194908cbb42c8e0907f156d30b6e5ab73c76922a1783163ff683c3eb35535ada684cb1bb4b2da5edf3ab0707516df996bf67a22486e0da93cd5701c4ae28ca66c7be5eedf64b2cd8cd4614ac878caebfaf3209226be0a8c531f682250927df1a102cc4ba521106418aaf1229520e3fb1ca755c7560b4ae007d65afa61c1296ff5e6e8e091317a823eb8d35ccbc694ca530efc79eaf0e66337a2bdc8102b6be3ac9ff8310dcb03bbda2bae85c430c929be51dde3b378a76b430b1795bc8502",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-another-wallet",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe483",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-another-network",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "signet",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe483",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-over-most",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "4",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe483",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-tag-flipped",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe482",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-cut-one-byte",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8a5b5fcc5c6264d148a289fe2ee7986e1fe0d630e95db0c2e1f5207eba42cd64a7cbd01bbe32d274b367e5cd74304eb851dbf2d05d4244bcaad7a35ff3cfb7b09ff9f155d5401268755960e2688b062109bac966637a51950e0def0e478725ea722f9540fad77b5de1099f9c8fd963483a559102f1e9c9452c1a647b9bab652b6c35c149018b8598369eb9c090b51acae14384df81a8fcd29bc4b9164dd3fa23ba9e2effa3a6edab340f8089e324c857e36358f4b278fd37eb44dca0d18467140517c6e8e8625fda6fbf83db561271e0bb22e470b790d9bcf188fcfe90a39a5f196c696c0549d642d656a762fcf44b987c0b5950e5b7f5842c382d6a63a0e8ce026fd6596107da4c57caf1d27ed790c012b8843ad47054ff7e0a3fe4",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-blob-kind",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201028e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8abb36c549a5d9f295d96c6dd2f968302c9b4b008a60cc3dbe194abcee082df416c2e04a416947c26eed946e1a5f7b754669ea82b58e84aa46179a6d3683cbada736c40f6a69cf095e59b993e0aa46ce5c3d2a36c427ad5905e7c5ec18b92e47656f5057d4ee3ac4b62e7544d491d4e9e5c91fba8b7d747de35e810d01dd722d0572d8f9ddce8ac4617fd09e9122b0f54156c157bd78a51c085a30e859169dffc7e245cb1587cdb37c6a65f3a7a5154705ff3984b3f54a6cba36e70c7ee7383e6dfd77457bb8b4fd427803e1f45566ccbbea8ef428a2adb904c541a5c2232d562269d23123b6150a36acd57fd0711cebc7420f56cf27a0cd85892b0a974f455f67d71ca3ad3231ae84bc0fe3312125eca925042546c54cf2956bfc481901729832",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-not-gzip",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b900000000000000050102030407070707070707070707070707070707070707070707070791a494be9ae7f3284f93430b01296f7830da8318747ea12c3cd9",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-empty-archive",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccde03e3da9644cc685a7b5a584e0e8d68f1aff6a1fcf078b2a30cab56444c212fb3503b16490ea41ca",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-no-manifest",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf1043629545c407565d0558c7627440bb9285dd0458203b2dcfd6f94d68b7c4b659828ffbdbd772377a5e23328fca8d468db3c42d4270e824b7162c3aec2468c14a1c7bbfb40cd49ef7040432c0bf205b7d8927043828d570845524a8122ee7d30a7a0141ec73e5a43c4ff444f865da5987e74",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-two-manifests",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c435564900715ed8abb36c549a5d9f295d94c05d9bf68f6878104a3c0f7d50e0d7aaf107c0b1d43a7f3f64a2187d899281286cfabaf282270bf86755d4485009a24eb45b7bbf8f5c5ef5be241abc832e8bf60269cee40684af9d2d020b6e6c5ec1ae814a4932b477d2f4053d4ee3a04b12f6584b511b86f85dbafe2ee24f41dbcd7096ba405768cf97eab94e3c838944a34606ffcd0cabdb4e57a6b34e9d7827fcc76188cbe4838c1d35d42ffc7abc9f7650ad70f084a39ee3f93d2179c1afd9094b83eacef3e8c724a02fb5aea2058e4efa8e1f45566ccb8e2aef4f8a5acb9040500b55a2d8cb4eff3cf8e8ab2c26c05f11baa4d3d714a8e72a2ab0072e71811a6aa440ab5c1c451ec5c58556d30737ae4025c9d19f21fa8ff5cd4fe2cab7b0f10f5418f30bf3a44f4bd6139bca18e7c",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-no-database",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2566a5440444564501bf5add6f41d00ff8d3a5f1e2ee3a2bd314143ad2d803823b71b89de2d84b5d688db479bfeb65c3371b358d36a1d2a3c8a7ddac65aec3a7d19995161fae353f89696837b645faff9c1f1b878044f746ab133e57e48845f691fa70ba040e97cccd0824eed56e89b1199efce9257fd179bce226de37f2cab4fa970fb9e7b2031e6fdf87fe8bbed0216f732b0ce2b9f49ef64a7b868c91af4ebbff9d0b71b73cf07378be31104c161b34a658083f706f1a752cf570a307ffe14ca3982e635bcac24975ba2fa54bcbecfe0b0178d4ebd1c314b28ec58045a0508b3775b4b1d4fc4e25fba527873039f4b79d74d608e11d887bdcaee35bb796ef1d70e1b5bdc39407650a23421703dc887",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-generation-differs",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000601020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8abb36c549a5d9f295d96c6dd2f968302c9b4b008a60cc3dbe194abcee082df416c2e04a416947c26eed946e1a5f7b754669ea82b58e84aa46179a6d3683cbada736c40f6a69cf095e59b993e0aa46ce5c3d2a36c427ad5905e7c5ec18b92e47656f5057d4ee3ac4b62e7544d491d4e9e5c91fba8b7d747de35e810d01dd722d0572d8f9ddce8ac4617fd09e9122b0f54156c157bd78a51c085a30e859169dffc7e245cb1587cdb37c6a65f3a7a5154705ff3984b3f54a6cba36e70c7ee7383e6dfd77457bb8b4fd427803e1f45566ccbbea8ef428a2adb904c541a5c2232d562269d23123b6150a36acd57fd0711cebc7420f56cf27a0cd85892b0a974f455f67d71ca3ad3231ae84bc0fe3312125eca98785d81acf1ffc035768a70ec5cc19de",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-symlink",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf474566d544044f5473fa351a9c4b9770c07f655078d79430ee8fe27919e728aec679903253332b238f7a1f42484cb7fa22f44055998e42600bdf5442bb6115a31be2070268d947a0b8967e2d23111e5cc12a0b387cab712d686874739b61090db0859ac20ba405bd8f673122374a8128f964887fd8da7191dac1d94b881b1a5120d3d7cd3aba210141cadba26aae0e2983c5deeccff769db2e4ac76127de1f94c204b57d684e32a6e040ecddd93dfbbe038931c697ab2728509538a674d1ce104e5bdaafbda9a444d74defa6e62869b2c52013d9c3ce0be4ae27f46289d77c5d4b747ce2cc9093c201ed0470409f6888586730a5b5bcc34a60b2cf2936c7894396ecbf82255e5cd9306133c55db220ee8b2ef57ac0a955b8508",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-directory",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2526b54408356708f0449154543c6ab314899086a11669ac7557eec28c1105740eefefd52569d5621d1bc71dd5c7e222267bd19fd7c2f173e3884ccfbcc636f88ecd852d88e8cc8b726436d86a1eabfd4446168ac074f36ece449ab619ef8f77dc137b19596f43325a260ea0590d1cb89ba1840d0aa9c6b82117e86ff69b6b979d3e5aa24c828b1642be0dbe02c151a4616412a5298489f388c68fcf8e05b6a4c8db96e6e3618e6bc71a30b90996f9166b1c57313097e9689ad8005c686bd0c2cd121d9cd2f57fb30e729d2e18a7fe738d1c1525339bcdeb7c87c7cabb10003fbee0efbec6c83c1557a701554417dc64b0778dbd44283cf58ace1f77278df1d40ff3cf1adf61b1767f334b8be602eb1012f27b81d6c42cd302fa72edf65d9984d88fe5738d4911088fcb9fb2bfc6f7e8523e4d1669139da6baa17ab0bd00630df9a2d1191bc2d",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-unlisted-file",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf6e2562a54584355649057a7eba64c48f237073d17e693c9240abf9c8ec06dc98ecd5fd55ca2e5759d34553e08a443b29a20ef052eff1de66d7e33e6ad3b1c4b25c6d4f3c8385cd625d411371c6d709fd1062ad671e483ef659cee40684e79d5d6208dd2fa48d171d66ed492ed032371cc61a606892ac2eff00088831e0e43e80f1758ac0797c756b15431930b63e5f81a49f22cbfb198354b0d36c31f8ee21b82d312da1a512acab38bb1cdbef80a606652c17e4ca8489f1221f7bec75efa186b6c643021082892ca5a09e25433c4d8c448d7997ea0d7801cac19bea0bb3298251c3a2539800fb0fe5dbafc95d8799f2bdf8b75d2b59a7b6072af65b16df6a6979c128364d6467a78618a59349fc1ab0fcfc950724e3832cd59a7a7310862b8d7e7ec90c45213ee4d91f7dde1cbf9161417f27cc16891b11022b207b0ec8ca8effbd7c2926e33",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-listed-missing",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb5f2766a245c8356707b059dd617ee630728ce7fed313011c1347b959298ebbf64ac0716226b458e5a27e45b0310336db916675d75b358ce491ab3e27d9987b05a73708a003a8c8961f62dcfc12f17a12004187217ddbee0a01c1e0c64c2469a4d980c423777d7b904d06d69767b423e468c97fc44271bab344b9249121caabf0da09cbee12426b88c3adebaf739c14ace3cf025f601bf13a375723b9ce9fd3d8b55c7dfe9a02c63cb8f386849c02b147fbf5b9f3390b2bde2fc5f682f1c48f857469598c4160b1f7f95c71588cd3711643309d786d93e5577255a2022d0b30fbcb89806bed5de0ff6d773e2aaea3cfb1c3d0c829685e1b71ae18c05cd58dff4b0cb91906507c1f3ba1ba76f2f20dd20639b036684e0acf78a4bfcbdd2b51b51bc477ec49e26b8391acab5673b2b2cad11069a51718b25d4e9579f7170ee575e160bf9c5f10c544fe40c0900d79ff17539a623875d9fe81716c06c3de4325bba05a2",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-listed-sha256",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2766d545c4445645052bfc66102383f2dd9df2d52cf4cab6c2481163b500fbbde0a0531208a15492dcdf4b9a3f3b3e8599058a69e05435a9ebfa6ea8444daf550f4d3c9f1525a63ada29d9a1202cf821ed96aa7b3732fd99abd66be9cfe8590b9cce4cef81ef1618919f698c9d34918cba468ccdde6f72928933bb4a69fde2372c061e9c951901a918e2860df1027556c2f5ac07e265b15fe91e40d803cb043c03d25647c83c328e8d3e9363ebcba9dddc3fe434d1737db2a8236bbcf0195c13d5f71aa9e590aa83bc19be9610327366b38f65dc6a59818f5c61c2f13bde629cd644f18fb8da3f99b9ab3a3c0c5612859aff347a3934da7dc262ea51740a580174061",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-listed-bytes",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2562d545c444564900715ed8abb36c549a5d9f295d96c6dd2f968302c9b4b008a60cc3dbe194abcee082df416c2e04a416947c26eed946e1a5f7b754669ea82b58e84aa46179a6d3683cbada736c40f6a69cf095e59b993e0aa46ce5c3d2a36c427ad5905e7c5ec18b92e47656f5057d4ee3ac4b62e7544d491d4e9e5c91fba8b7d747de35e810d01dd722d0572d8f9ddce8ac4617fd09e9122b0f54156c157bb78a51c085a30e859169dffc7e245cb1587cdb37c6a65f3a7a5154705ff3984b3f54a6cba36e70c7ee7383e6dfd77457bb8b4fd427803e1f45566ccbbea8ef428a2adb904c541a5c2232d562269d23123b6150a36acd57fd0711cebc7420f56cf27a0cd85892b0a974f455f67d71ca3ad3231ae840259938b2125eca9116132458c410c512c019c19b36e8905",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-duplicate-file",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f4562d5458424564905779836cf0ffd663aba3752f2eb6a1667a8aee28eb382feaaab3c290d96750180badf516c2c0422133c234a347650ef5104ab857db31d0ad32846c0d06b575b4ecda6586814eab8c293a1fccfbf190e0aa46ce3c3d2acce42bad5905ef47ec78b99e0b8f66058156eaaae773814599a582c3998593cb489b29c31264ecdf2e30b28773d47d37109afca2b281c0b06a37e8ffea36fe206b82f903d9e27b03c09eb2e875e5d28fe3895bb975f7a3fe66867163b014181d9b7f4d6f663342f094d56d685c2843d6ebae2b4fbf51167b9e5b3984197f4e766d3baa4fbd43b77b2f3921db8708b334de0d5f0ae12fd6dff66629b6a055397a4317277805af5be91d09dceaaa7bb6d4d9cad0f2f30453c45c9d19d615a9850d1fcf2cab7b0f86890d34a62381ed778c65e349fc71bd",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-app-json-unreadable",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2527254408350709c05a2f15526f7b20d59ed48622b0eda74f00fc2a3e9455d8b4a02732108221a9291d6976990507a99b119f0c195803f0a669379210c12a7020c6d5713f9dc9fda28112a82a1d5239baa1d07a6a4bf5c9eb126a1f27acad1450bd7cb8be40881896910770fa79d71d7af9ac198badf76b7c966eaab74df109ba438e8b4de41c62e641389c1a1c768d07f4ef9b8ea47176e96cb30c47f4a7b319b707587c14d56e336a097fb6cf6885d8db3b8163943bd04a999cba3fb0245219daeb059668fdc1f256688598cf723d95278847dbbf6e642965e340186977510861e76a94df689d239d9d5f4327c07bfe78a96aaec3ec502a7426a4336e223a50247f93efc775afe65e0440eccdaa953255d79a59272d2b44a19109128f4f745e2a6475e5b0ca36ca164b0ed68837c67618f0b9b1182dcfb835ad7868e2deb0e33f403672127b146ebebe871c2d59f3a51d7cd615a1969d2e1f7444c5991e792aa82b7230dee9cfce743d50eca469b1e5bbf40d17427",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-contacts-json-unreadable",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2724a545c835870cb57cf429f96b0f70e898b8b28bf9c57b1267a7b7f9c7c0b40769b466ec7ec9b45091da3508ae199495d1c632b30b54325f1b47bd3df548c09898850ea6721a3dd28a96af7af132a52bd0c23b0fc1be19fe3267aee7f8311a8ff5e11e57d7e6de5eae3687e0fd3605bc87232274dac45f9f0e1e205c8bf5b802cdcd816e5ff0ea5f51e56fd26a22a80f9979fe21922f0023c5d65d21fde20016de8c4445a4e87e34b094ddd3bbf1619a5389abf3eb38e5d23996ddb82950b1385932cdac50c377587ff08261c32fc8ad1617ebb39c01130f44ca5ed0cff66630286501d2e655001961d0a3cd2c136b03e01efd330cba58ce204a08158904c5b3b7df93efca900f788548cd09cbbe55ef2ee1407cd1663ca3786552800475d18cf7b29db644c0817ed265a7164e8ae720f8e300d6780aeef956c82fb56741c7ef8699f2bff87f1e5591eca261eff48fbac0fd1ab9baabd86e1f7442076e5a930306366331deee697a42cb36d864f7b9e336aaef2cc71a7",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-unknown",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf6f2522a5440444564103955e666b581d549a969b99f2de3f455a065832e9c668a4a464f31bf61391a92b88f833dd6f07fbb21ae008c25462936ea1edb76bcaf506adbb83d004f3b3bf57133ee5b81d7851613e951cf6ff5df42caa5bdfe07722732cddc764d998eea2faa81f9d185a768c52718259ed9f7b4824d63b4a54ab4a26c2bd4d55d92aed260cdd29167751a255b9b90831a1a84b422328d61e97e237212118e24f9bf674c92d3e86d959b74a22b2260632901450cf56e01ed7793112b17825b6056ab00272dd70731e94cb27263e9cb7cb1cf6ccef100fc288b473142205ece91ffb680438d1257dbc08f3c12293137d62082fb12a52c09b482d03c44da815393054c9589837b23b5f4594a20780a0616d2b01ceb98fb3b8ecb58a47127bd3588c2358cacf509bab87ed9a68fa513d6c83a16dab2b12a17e81ae08499c10bcd8d645a8f199181babd3c77bfbed30b64edb1d1f8004ec9a4b0556abf66943bc19d4318a4e637578442eb112177b050b09d5c7b2f9f91d056",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-parent",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2726a54408356708f0469884143140a53c834de226f8c99d3c4828b68d335058c62f325c4fa6019e7323711cf461a0b4444d4d468c6d8f2f2395ebbbaeb9fac8a59a70087a33a8eb0657b0ea08cec203f716e5cdd4684d5563e7190ec5c05c9f6759e9957ede8dee98ec2a878c3a8e165b6da435b6bc4e78d0d61867404ddaf8da1bd67163369a6d968fc817f05fea72816573f379e031f49850bfc0decfc93c8e52e935e775ced4d4954e6e0a9cf1bff0a386ec0578bbe4e9915d1192c04ca5fb9dd2a8c58fc9c99a9ee9d094378ece6f1c60e0b08b7cfa4d3b3875b89fd66c753e298998918f7871034d4b7e6b0eb44b6de4a24bf8260c18bc4af7c01043bd85e8676cebe0d41940efba78049c4039a5fc4308cfb48c06b4d6ea32e4fe9b6ebe00cc5a84478187e5f7b5cc94c49db2e6a9b573e308277a1d3eede1c25a787ea59665b7e46d80ab2179e8c507d4f84395d92663229741ef2c13bff5c0bc488edc2d1b733a01c85279bc43edba9ee546007477084",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-absolute",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2726a54408356708f04a9884143140953c834de226f8c99d3c482f8c3fd8d6b4016436368e3387e88fb3f3b148aa066f3590c7175dec28129dbc0fc3271bdfc453c95f083235d90b7e3dbf95b81d78516136beffe9765b8d823c2ebae6a52068d3a1d9b7cf67a1109b514a38fde52d66c72e76c6bc22bc7589b1311fddcf1b8313c743467ae5160941e0d3ce2c3382239601b1fc30dd81dd2055afca430d9bb4e4b819b0dbc93019b3e7585c7a522168854d4ea62b17dbd4e6915d1192c3106eaf1a4dd5092c48776641c139befc577039ff8219cb714b8374e09138d3b0c7e787f506cb8e40d52c37bbef0a808b200dbbfb4460ace823fc7e8b4d6b9e2e4d435267f618df12dcfdf9d959518964b9a451f2ed862529499f6a8bc44c9aac993de1b407769aaf9181f073555d172463097ed442555a68d604fc6dd415f1e000a82b4f2da7d03497a8329a11c636b0fe85d6437bd9d7ba7836c5e48fbeff6508ec5ffdb47331deee63c2d1a2678ab8d7c9792bf993abf06d7",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-contract-id-short",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2726a54408356708f04c92c1c6243aad1d4124713f9f9e410671aef97cfc729d9d50577675fa24a2c213c14cec6fb0c4444d4d46cc6d8722575b91a8bb440cc1392c35a8e7ff0b2be39bc2688f51ff53e1a78b4c8c58bb4f6a72f888a6a05c9ee759ea157f5e4dee98ec2aa48f3689863c886b59de205a71639cdabe55f00f7fa5977bd259a1439e9a2076f44346ce805ff08cebaf7817f1b6797c4ce10a2525ee6017ba89ccad74e2c5b2bc7045c355f365b455a9cd28b2d12e609e2c8c0d61a5fc8beac517506aebd5a3e586d10d72c79dca92eb5f0e8f9d439affc419f3f7bdd2738d22ff0b7d8b5d7ea09469d5836aad45e25ba3d22a456c445d6843782c8f1678e35d9e0fe2b8816468aee7812202adbb7d713af44e85d67c88cd2d24cafcbe313449c96a03215e024f948cab6ad17c22455148305e3291018e8cebe2dcc35462a74906d439378c35a89e59f6d5c57a45971bda55e89af9c01eee5c06796a11dd9b338f5ff3e4ebd82bf6b5a25b69568bee7ef40e3200f5bfff437186b8d0de57ac1",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-contract-new",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb672726a545cc1d8cc721d6d3c35824a0953c434dd22bf5b6c9f8811cbb6e3f535eac0c5462e82a04b1bde311fe7194087e41654c9735f0f8f8c039c6844993e4b8e77bfeaf06704deeba102ce3e2aafa67c38368435d7d6b2261f1e6fcd5eb8bfe80ac58d0df41092e7d174d6702df82f6e9e8be24699b92020d511ab505cf20ada674d5f243c3fe68df63453e01286ad86c9d506078af219bc85ac8481e5bb86ddc647c42db4fd31246626eb6cd7fbeb411e224ba24af6d6879acc35f9a7ffc63a5a77f357ae017e15e1730a32e4c72ad3e33bb92ddb3d98711cb47198c106ec0e6ca6d10b38ca2e34ad2b18f9c21120c0b49d6b228218974b876a488aa60eced217453bfdc84a753fa8184a4ef71d28d3fb64c9c36bd347534440254e39dc5be079e5038191b9b1022c74132293078483755ea9993cd64756d649d3a8613e7cf70dcb8344221163f7761726fc14629d16709b546ddafee29e4c869cd06385691a8f2ee8d17ced8aff9f4c6398d925e8ae822bbfe78387f7f29ffe3ccb6a0b1a1f9474e349c6f756",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-path-contract-deep",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb6f2726a54408356708f0449894143140953c834de226f8e59aef96d333dc4d929d9c5057787980ecb775838ada783f6a1a9327443305e4e39577818938fc72d4f0c77bf5af32718deebe1138e3a2aafa67c38f684b5d8d7b6261f1d8f4dde703738340665fd2446e89d6307fc5de6cc8b0f91084786b8d8251222f40f24ad51a0f01e34fc845769c65aa82b95d8ab6a48336deb79bc9f56382ac4c90da874f3deb1670d376d0e9fb79fabf1bbe449046fd1bd5a29f79d86831dfc700aa0a60301d8b464246b0aee8735482112da174f059347fd3198091d2fe4c6761d21c20f3a6c1d95a2f7f667c7d3a3f14a1f80f999d73c3fb4cc4dff5d73bc03c3f79a836c600216437a767105a27351f4fdc3d3f50357251f5c88eb443c6f0dc9860097edcac40f5ecbd845612a6bdff48e6603dda63975ccad3b540e28d9dad7f0d3fda27fbe2755d9433b279ce1872b5da9292848672f8d61cbc0dd656aaecceaa9bd0bec2379a6e5618a8243b3201753ff1cbdea9568bee7935b7c37499cad5486e095e0041c4376",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-manifest-unknown-field",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf56e736a445c44c52650b803dc896966dc3f2f35376b0793c552bf99301ba1fb86c16efb34c752f2f4acbc211d0792daeda8d7271fcaa2f74c8b5a6eacad26816fc6766f083839db63d4c11366e620dc0a57bf5bfd50e9b525a1d300ee988ee28d047b091a576a5571c96ab961af826ddd9c07f3f120ebc8a183396368a481de95a529c0ce985cc1e0c76228b8259d0406d648148060057f96a0b05af59f7ba52c552e646b2ff0410d1a239f50cd228fcfcc777c6cb79af9d280dd27b0e0efb9da9f0463ccf54a770f2a650afd15fa41cae6f7612ea19c8393d9df59481b7125ce9873205c592a0a60438e86ec06d98530b40cb20ab2ac0867015489e7edb52e021922b087182fe59d0544aeeb522de31c3f4ff89d04efb4405abef7edb4218af42a20bb7b9f148ac9160823209ea291167ecd7d1e",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-manifest-kind",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb5fe566a5440c258705b2c7888a6905a4dd682364160871f265fbe9e986c5e6f95e8ccd0a1bc03d2f1740438dd4e1ada71a65f19bede15f9637f7336ee3c1edb0871213c49446a516e9da70e021bd670a1f906abc5d7dbcd71e941b4a466d08594ba665654f1d85f939380400be624ada40cfcd64c9bf89e85f99160b210d3f30f6a7319e974dec927f73bce01bb93d81b97b5c49216784f18e0f8be8adadbc409cdf1336b9f606f1d7d39bc5c4b636509cdf8962d92ef245f852de722dbb3332377db2b32c1aa59d5bee7fece7e843b28c8de0b9845ef4ba7844f2398217425cf4956581efef04c191fd683f85dbfe968de5a321e5c866c36d2db71764174eafd7270b43722b8eb896fd2880e14bae6fb48d237def2ae6563a22125eca90c2d913b76142e52342978e0e6aa0ac9",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-manifest-format",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdb5f0562d545c82567028acbb3932de7f2d2af6cd5951cd37276eade11faae5e3a4d4274cb5722d60b1186fec75a09ee08a3d3be77750efcd4b6dee677f81c78edef14c9fc85cffde6614b13d954c8a2454eebdf3b1110e8d25b99bcb2c76048a92d64abaaa4c57b8464692eef8291ba920282eeea963f9fceae39de3c9d8fdde7f1d377769d691909933f5de77a82a83ce9cfe9d6d9ff6397f820a64cbf04dea74cf071a1e0d10202e85d44831e033a67e178a3012ce23767d07136b3ebffcbda623d38050dc4e018bb9f9b044529371457bb8b4bc4278bc6c0ccb67cc39e5bef43456acbf04c530baf2232d582269f2312296e52a3eacd5ffd0731ccbfd9f2a61365445e7d6ab6a3e9f2913d8516c5d38a9a2bfa142cd9538aef429e0a97d107aea776388ded19cfe753342c7fb8e",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "unpack/refuse-manifest-network",
+      "section": "Restoring a folder backup",
+      "input": {
+        "most_unpacked": "1073741824",
+        "network": "regtest",
+        "sealed": "4c43414201018e97da1cde3ea9b9000000000000000501020304070707070707070707070707070707070707070707070707e040e89efbc79452261ccdf5f2566a544044c567501bf59d629fb641cebe677ee093693d11c45cc1627816c6125ea04007b7b8495f49899bdb2e55cb9936b70b93ee8c05af281ae264049ec93aa883003a54aaed35448b45e5b6ac191c90334393d3f7e6c119c4b4129e48c517877cb7ff89379d9e579c0bf5ae39c3ccd30265291522169a11ba1c2ddc47b51924740c954f73a8989c4df195a295e5903db5854f6990df1ba090fec126c953c4f89c2d035df668980e5cb396d2bb4c0439c12ebaa34a76b8c47d5f43df35e57b3d28eaaa77be186fa330b54cde730533e2604806ef7ba7847e2b9851462cf2bb71a4c761db0d8893a47df1ff4ec2c342c459b145f1636ac794d0523031dae9e29003c53ceafc2cc15bfe1ca4f4ed9f62c1b020853c691d372125eca975a9df9b9bda6a4243563093afacf6a2",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    }
+  ]
+}

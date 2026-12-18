@@ -626,6 +626,9 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
+mod vectors;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{opened_slim, Offline, Opened};

@@ -1,0 +1,1258 @@
+{
+  "chapter": "17-backups.md",
+  "vectors": [
+    {
+      "name": "key/zero",
+      "section": "The record keys",
+      "input": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "key": "19017971b30b6625b2987149d941e58b8ecaf8718e63e349687a9c21227442cc",
+        "recovery_key": "da22c69c8b2839a1fd5f7aee4dd98f338a0f2958923033ef6a8694fdcb0c04da"
+      }
+    },
+    {
+      "name": "key/sequence",
+      "section": "The record keys",
+      "input": {
+        "id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "key": "45854095085677d756c245ab249122f1daf92cd861d18b6ed0a8d43eb16345ed",
+        "recovery_key": "6cfd69094e4d28bbeea9cfb6c5744c1208ff79ac76ba56d8471cec6cc5890327"
+      }
+    },
+    {
+      "name": "key/ones",
+      "section": "The record keys",
+      "input": {
+        "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "key": "c626a7e2644bcb57aab4a494855462ea7bd5c01f465bd822e2171e33878266a2",
+        "recovery_key": "f2eb2271b06b657ce63ee03bf9464244621cb1553ffad277c7b6f321c91508db"
+      }
+    },
+    {
+      "name": "key/seven",
+      "section": "The record keys",
+      "input": {
+        "id": "0707070707070707070707070707070707070707070707070707070707070707"
+      },
+      "output": {
+        "key": "64eb0d4a63778715de9c66c50ef85597e6d6282a579d0f533a1cb0365b14ed5b",
+        "recovery_key": "1195d6d2baa048155979c8d87f088c6efec48ef94ea0fcd3c060016040f0efda"
+      }
+    },
+    {
+      "name": "body/mock",
+      "section": "The contract body",
+      "input": {
+        "assert_height": 360,
+        "cap": 131071,
+        "close_height": 504,
+        "compact": "4c434f4320706c616365686f6c646572",
+        "created_at": "1700000000",
+        "deposit": "040404040404040404040404040404040404040404040404040404040404040401000000",
+        "hub": "http://hub.example",
+        "mock": true,
+        "price": "23000",
+        "since": 7,
+        "value": "60000"
+      },
+      "output": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      }
+    },
+    {
+      "name": "body/genuine",
+      "section": "The contract body",
+      "input": {
+        "assert_height": 360,
+        "cap": 131071,
+        "close_height": 504,
+        "compact": "4c434f4320706c616365686f6c646572",
+        "created_at": "1700000000",
+        "deposit": "040404040404040404040404040404040404040404040404040404040404040401000000",
+        "hub": "https://hub.example:8443/licash",
+        "mock": false,
+        "price": "23000",
+        "since": 7,
+        "value": "60000"
+      },
+      "output": {
+        "bytes": "010000001f68747470733a2f2f6875622e6578616d706c653a383434332f6c696361736800040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      }
+    },
+    {
+      "name": "body/utf8-hub",
+      "section": "The contract body",
+      "input": {
+        "assert_height": 360,
+        "cap": 131071,
+        "close_height": 504,
+        "compact": "4c434f4320706c616365686f6c646572",
+        "created_at": "1700000000",
+        "deposit": "040404040404040404040404040404040404040404040404040404040404040401000000",
+        "hub": "http://hüb.example",
+        "mock": true,
+        "price": "23000",
+        "since": 7,
+        "value": "60000"
+      },
+      "output": {
+        "bytes": "0100000013687474703a2f2f68c3bc622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      }
+    },
+    {
+      "name": "body/largest",
+      "section": "The contract body",
+      "input": {
+        "assert_height": 4294967295,
+        "cap": 4294967295,
+        "close_height": 4294967295,
+        "compact": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "created_at": "-9223372036854775808",
+        "deposit": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "hub": "http://hub.example",
+        "mock": true,
+        "price": "18446744073709551615",
+        "since": 4294967295,
+        "value": "18446744073709551615"
+      },
+      "output": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80000000000000000000012cabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+    },
+    {
+      "name": "body/empty",
+      "section": "The contract body",
+      "input": {
+        "assert_height": 360,
+        "cap": 131071,
+        "close_height": 504,
+        "compact": "",
+        "created_at": "1700000000",
+        "deposit": "040404040404040404040404040404040404040404040404040404040404040401000000",
+        "hub": "",
+        "mock": true,
+        "price": "23000",
+        "since": 7,
+        "value": "60000"
+      },
+      "output": {
+        "bytes": "010000000001040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f10000000000"
+      }
+    },
+    {
+      "name": "body/refuse-empty",
+      "section": "The contract body",
+      "input": {
+        "bytes": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-kind-0",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0000000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-kind-2",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0200000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-kind-3",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0300000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-mock-flag-2",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6502040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-hub-not-text",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012ff7474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-hub-length-over",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000078687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-compact-length-over",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000114c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-compact-length-huge",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100ffffffff4c434f4320706c616365686f6c646572"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-cut-in-deposit",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c65010404040404040404040404040404040404040404"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-cut-in-created-at",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f8000000070000000065"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-cut-compact",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c6465"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "body/refuse-trailing-byte",
+      "section": "The contract body",
+      "input": {
+        "bytes": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040401000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f100000000104c434f4320706c616365686f6c64657200"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/unfunded",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": null,
+        "funded": null,
+        "recovery": false
+      },
+      "output": {
+        "bytes": "010000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": false
+      }
+    },
+    {
+      "name": "status/funded-not-received",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": null,
+        "funded": {
+          "amount": "5000",
+          "received": null
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "010100000000000013880000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": true
+      }
+    },
+    {
+      "name": "status/funded-received",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": null,
+        "funded": {
+          "amount": "5000",
+          "received": "1700000000"
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "0101000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": false
+      }
+    },
+    {
+      "name": "status/funded-received-before-epoch",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": null,
+        "funded": {
+          "amount": "9223372036854775807",
+          "received": "-1"
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "01017fffffffffffffff01ffffffffffffffff00000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": false
+      }
+    },
+    {
+      "name": "status/fold",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "funded": {
+          "amount": "5000",
+          "received": "1700000000"
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "0101000000000000138801000000006553f10001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": true
+      }
+    },
+    {
+      "name": "status/recovery",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 0
+          },
+          "refund": {
+            "base_msat": 0
+          },
+          "spend": {
+            "base_msat": 0
+          }
+        },
+        "fold": null,
+        "funded": null,
+        "recovery": true
+      },
+      "output": {
+        "bytes": "010000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d01",
+        "fees_json": "{\"spend\":{\"base_msat\":0},\"lock\":{\"base_msat\":0},\"refund\":{\"base_msat\":0}}",
+        "urgent": true
+      }
+    },
+    {
+      "name": "status/fees",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 1000
+          },
+          "refund": {
+            "base_msat": 2500
+          },
+          "spend": {
+            "base_msat": 3000
+          }
+        },
+        "fold": null,
+        "funded": {
+          "amount": "5000",
+          "received": "1700000000"
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "0101000000000000138801000000006553f10000000000527b227370656e64223a7b22626173655f6d736174223a333030307d2c226c6f636b223a7b22626173655f6d736174223a313030307d2c22726566756e64223a7b22626173655f6d736174223a323530307d7d00",
+        "fees_json": "{\"spend\":{\"base_msat\":3000},\"lock\":{\"base_msat\":1000},\"refund\":{\"base_msat\":2500}}",
+        "urgent": false
+      }
+    },
+    {
+      "name": "status/fees-with-output",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 1000
+          },
+          "output_msat": 50,
+          "refund": {
+            "base_msat": 2500
+          },
+          "spend": {
+            "base_msat": 3000
+          }
+        },
+        "fold": null,
+        "funded": {
+          "amount": "5000",
+          "received": "1700000000"
+        },
+        "recovery": false
+      },
+      "output": {
+        "bytes": "0101000000000000138801000000006553f10000000000637b227370656e64223a7b22626173655f6d736174223a333030307d2c226c6f636b223a7b22626173655f6d736174223a313030307d2c22726566756e64223a7b22626173655f6d736174223a323530307d2c226f75747075745f6d736174223a35307d00",
+        "fees_json": "{\"spend\":{\"base_msat\":3000},\"lock\":{\"base_msat\":1000},\"refund\":{\"base_msat\":2500},\"output_msat\":50}",
+        "urgent": false
+      }
+    },
+    {
+      "name": "status/everything",
+      "section": "The status",
+      "input": {
+        "fees": {
+          "lock": {
+            "base_msat": 2
+          },
+          "output_msat": 4,
+          "refund": {
+            "base_msat": 3
+          },
+          "spend": {
+            "base_msat": 1
+          }
+        },
+        "fold": "0606060606060606060606060606060606060606060606060606060606060606",
+        "funded": {
+          "amount": "5000",
+          "received": null
+        },
+        "recovery": true
+      },
+      "output": {
+        "bytes": "0101000000000000138800010606060606060606060606060606060606060606060606060606060606060606000000597b227370656e64223a7b22626173655f6d736174223a317d2c226c6f636b223a7b22626173655f6d736174223a327d2c22726566756e64223a7b22626173655f6d736174223a337d2c226f75747075745f6d736174223a347d01",
+        "fees_json": "{\"spend\":{\"base_msat\":1},\"lock\":{\"base_msat\":2},\"refund\":{\"base_msat\":3},\"output_msat\":4}",
+        "urgent": true
+      }
+    },
+    {
+      "name": "status/read-fees-empty-object",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000027b7d00"
+      },
+      "output": {
+        "status": {
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 0
+            }
+          },
+          "fold": null,
+          "funded": {
+            "amount": "5000",
+            "received": "1700000000"
+          },
+          "recovery": false
+        },
+        "urgent": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "status/read-fees-missing-members",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000197b227370656e64223a7b22626173655f6d736174223a377d7d00"
+      },
+      "output": {
+        "status": {
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 7
+            }
+          },
+          "fold": null,
+          "funded": {
+            "amount": "5000",
+            "received": "1700000000"
+          },
+          "recovery": false
+        },
+        "urgent": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "status/read-fees-white-space",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000217b20227370656e6422203a207b2022626173655f6d73617422203a2037207d207d00"
+      },
+      "output": {
+        "status": {
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 7
+            }
+          },
+          "fold": null,
+          "funded": {
+            "amount": "5000",
+            "received": "1700000000"
+          },
+          "recovery": false
+        },
+        "urgent": false,
+        "valid": true
+      }
+    },
+    {
+      "name": "status/refuse-empty",
+      "section": "The status",
+      "input": {
+        "bytes": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-version-0",
+      "section": "The status",
+      "input": {
+        "bytes": "0001000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-version-2",
+      "section": "The status",
+      "input": {
+        "bytes": "0201000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-funded-flag-2",
+      "section": "The status",
+      "input": {
+        "bytes": "0102000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-received-flag-2",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138802000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fold-flag-2",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10002000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-recovery-flag-2",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d02"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-cut-short",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-cut-in-amount",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-trailing-byte",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d0000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fees-length-over",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000ffffffff7b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fees-not-json",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10000000000015b00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fees-wrong-type",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f100000000000b7b227370656e64223a357d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fees-negative",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f100000000001a7b227370656e64223a7b22626173655f6d736174223a2d317d7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fees-not-text",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f1000000000001ff00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-fold-cut",
+      "section": "The status",
+      "input": {
+        "bytes": "0101000000000000138801000000006553f10001070707"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/claimed",
+      "section": "The recovery body",
+      "input": {
+        "created_at": "1700000000",
+        "format": "2",
+        "id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "stage": "claimed",
+        "state": "7b7d"
+      },
+      "output": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f100000000027b7d",
+        "key": "6cfd69094e4d28bbeea9cfb6c5744c1208ff79ac76ba56d8471cec6cc5890327"
+      }
+    },
+    {
+      "name": "recovery/asserted",
+      "section": "The recovery body",
+      "input": {
+        "created_at": "1700000000",
+        "format": "2",
+        "id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "stage": "asserted",
+        "state": "7b22616d6f756e74223a342c22725f686569676874223a31302c226e6578745f6174223a32317d"
+      },
+      "output": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000000000000002000000086173736572746564000000006553f100000000277b22616d6f756e74223a342c22725f686569676874223a31302c226e6578745f6174223a32317d",
+        "key": "6cfd69094e4d28bbeea9cfb6c5744c1208ff79ac76ba56d8471cec6cc5890327"
+      }
+    },
+    {
+      "name": "recovery/timing-out",
+      "section": "The recovery body",
+      "input": {
+        "created_at": "-5",
+        "format": "2",
+        "id": "0909090909090909090909090909090909090909090909090909090909090909",
+        "stage": "timing-out",
+        "state": "7b7d"
+      },
+      "output": {
+        "bytes": "02090909090909090909090909090909090909090909090909090909090909090900000000000000020000000a74696d696e672d6f7574fffffffffffffffb000000027b7d",
+        "key": "f2717e965559248c384c8596fb1126fe57effd2e841a2a604c7c89e28ea94de0"
+      }
+    },
+    {
+      "name": "recovery/stages",
+      "section": "The recovery body",
+      "input": {},
+      "output": {
+        "stages": [
+          "claiming",
+          "claimed",
+          "irrevocable",
+          "signing",
+          "published",
+          "requested",
+          "timing-out",
+          "timed-out",
+          "sweeping",
+          "done",
+          "answered",
+          "lost",
+          "giving-up",
+          "asserted",
+          "succeeding",
+          "challenging",
+          "challenged",
+          "paid",
+          "folding",
+          "contesting",
+          "contested"
+        ]
+      }
+    },
+    {
+      "name": "recovery/refuse-empty",
+      "section": "The recovery body",
+      "input": {
+        "bytes": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-kind-1",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-cut-in-id",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-cut-in-format",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-stage-not-text",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007ff6c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-stage-length-over",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000000000000002ffffffff636c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-state-length-over",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f100000000037b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-trailing-byte",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f100000000027b7d00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-format-1",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000100000007636c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-format-3",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000300000007636c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-format-0",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000000000007636c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-stage-unknown",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000005626f677573000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-stage-empty",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000000000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-stage-case",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007436c61696d6564000000006553f100000000027b7d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-state-not-json",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f100000000086e6f74206a736f6e"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-state-empty",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f10000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "recovery/refuse-state-unknown-member",
+      "section": "The recovery body",
+      "input": {
+        "bytes": "02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000000000000200000007636c61696d6564000000006553f1000000000a7b226e6f7065223a317d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-empty",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-under-41",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-checksum",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a0200050303030303030303030303030303030303030303030303030303030303030303a686edfd08b7ce2860d81e16aa1e5b30d94c9757980b1ea2777796bc14d87cc9"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-magic-whole",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f53000a0200050303030303030303030303030303030303030303030303030303030303030303d23228e38c3a69b384833081a3b08f3afa3b07578e23d9cd28e164789bdc5199"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-magic-other",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f50000a0200050303030303030303030303030303030303030303030303030303030303030303724401dbf5c9b24b9225ee682bdf3246866ad5f747625178362d42fc80c9ad70"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-0",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f430000020005030303030303030303030303030303030303030303030303030303030303030371d15d1408feb941dd0c8ab012786c4b0068ea3bf793b3e5e7f0a9562e0e1361"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-6",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f4300060200050303030303030303030303030303030303030303030303030303030303030303abf335334da2c6691596555d0b0ae61c03b96a803b0a465c8b2af3fd786f82ad"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-7",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f4300070200050303030303030303030303030303030303030303030303030303030303030303d82c343bd41a076c7e6322fd4c46a385a421a90bee42d09c55457e42299554d1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-8",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f4300080200050303030303030303030303030303030303030303030303030303030303030303ba55b62cc43248139b29f1edbf0f88a40c02579cbf8ac831768b642019844895"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-9",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f4300090200050303030303030303030303030303030303030303030303030303030303030303e9429cce37272abc84746cb4897419db43b7a67d8a114030bca61e7762a1972f"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-format-12",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000c0200050303030303030303030303030303030303030303030303030303030303030303b594d959b0c2e692edd2021def37d19201e5dec3f8ddd100f9cb3bfd3e57a530"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-derivation-1",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a0100050303030303030303030303030303030303030303030303030303030303030303e6eac3e00102f4176e637b49fa5d0b039545bf358924d7a85a0a967cf4481566"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-derivation-3",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a030005030303030303030303030303030303030303030303030303030303030303030382ebeccb2d16b547940bd4fa9a897a96b1b6e66ed2f67f0a094abf0a30fa1eab"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-side-1",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a0201050303030303030303030303030303030303030303030303030303030303030303058bdb64d668c8454249addd05c7f779d3bb7cb52dc19a0dfe6025bbb8a92b53"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-phase-6",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a0200060303030303030303030303030303030303030303030303030303030303030303a6dc71e4ef290eac978e378eb55c4584d48779f71a50619f7949d095c4b10ae9"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-phase-255",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a0200ff0303030303030303030303030303030303030303030303030303030303030303a098ac48ab8d22ca87105660e1256eb2aa23d0d56dbb7732aaab47af10efc81d"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-header-only-10",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000a020005afcda89f8168d88f3eb25e1763772615725a91dfdfb05fa0851293d39ea88952"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "compact/refuse-header-only-11",
+      "section": "The compact holder state",
+      "input": {
+        "bytes": "4c434f43000b02000531b0f96eb805a9613bc94f2f186a7de7858f5f7dbad1bbe441b5c5e7eebc8c44"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "real/funded",
+      "section": "The contract body",
+      "input": {
+        "body_prefix": "0100000012687474703a2f2f6875622e6578616d706c6501040404040404040404040404040404040404040404040404040404040404040400000000000000000000ea6000000000000059d80001ffff00000168000001f800000007000000006553f1000002252a4c434f43000a02000597605866398fbeb27e2685d9a7131280f9d7f79c194814088b8e1ba7a771e500",
+        "body_sha256": "deb420aea3c63265354e26b3b1201cb3d0b11cd4b45ffbe0715455748b287bad",
+        "compact_sha256": "95685e3fd6394ba0ccfd6e590d3ab9d81f20d765832cc908fccc8ca95d7fc000",
+        "status": "010100000000000013880000000000497b227370656e64223a7b22626173655f6d736174223a307d2c226c6f636b223a7b22626173655f6d736174223a307d2c22726566756e64223a7b22626173655f6d736174223a307d7d00"
+      },
+      "output": {
+        "body": {
+          "assert_height": 360,
+          "cap": 131071,
+          "close_height": 504,
+          "created_at": "1700000000",
+          "deposit": "040404040404040404040404040404040404040404040404040404040404040400000000",
+          "hub": "http://hub.example",
+          "mock": true,
+          "price": "23000",
+          "since": 7,
+          "value": "60000"
+        },
+        "body_length": 140690,
+        "compact_header": {
+          "derivation": 2,
+          "format": 10,
+          "magic": "LCOC",
+          "phase": 5,
+          "side": 0
+        },
+        "compact_length": 140586,
+        "id": "97605866398fbeb27e2685d9a7131280f9d7f79c194814088b8e1ba7a771e500",
+        "key": "7120c48d3646fad64d9612d3ea24391aa10ba38f3891c47e3d79b1a7104f941a",
+        "status": {
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 0
+            }
+          },
+          "fold": null,
+          "funded": {
+            "amount": "5000",
+            "received": null
+          },
+          "recovery": false
+        },
+        "urgent": true,
+        "valid": true
+      }
+    }
+  ]
+}
