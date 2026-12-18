@@ -516,7 +516,7 @@ key    = TH("licash/notes/export", shared, ephemeral, to, source)
 sealed = ChaCha20-Poly1305(key, nonce = 12 zero bytes, aad = the 98 header bytes, plaintext)
 ```
 
-A reader checks that the x-only key of its account secret for `source` equals `to`, and refuses the message otherwise. The plaintext is UTF-8 JSON with no field other than those below:
+A reader checks that the x-only key of its account secret for `source` equals `to`, and refuses the message otherwise. It MUST refuse an `ephemeral` that is not a point of the curve or is the identity (33 zero bytes), which has no x coordinate, and a `hold_key` that is zero or is not the secret of its note's hold key. The plaintext is UTF-8 JSON with no field other than those below:
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |

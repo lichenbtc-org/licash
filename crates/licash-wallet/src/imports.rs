@@ -765,7 +765,12 @@ impl<T: Transport> Wallet<T> {
                 "an export of notes to another wallet's key".into(),
             ));
         }
-        let shared = Point::from_projective(&(public.to_projective()? * secret)).x_only();
+        let product = public.to_projective()? * secret;
+        // The identity has no encoding to take a secret of.
+        if product == k256::ProjectivePoint::IDENTITY {
+            return Err(bad("its key"));
+        }
+        let shared = Point::from_projective(&product).x_only();
         let cipher = ChaCha20Poly1305::new(&export_key(&shared, &public, &to, &source));
         let payload = Payload {
             msg: &sealed[HEADER..],
@@ -807,7 +812,7 @@ impl<T: Transport> Wallet<T> {
             hex::decode_to_slice(&exported.hold_key, &mut key).map_err(|_| bad("a hold key"))?;
             let message: &Message = note.note.message();
             let holds = ScalarBytes(key)
-                .to_scalar()
+                .to_nonzero()
                 .is_ok_and(|k| x_only_pub(&k) == *message.hold());
             if !holds {
                 return Err(bad("a hold key not its note's"));

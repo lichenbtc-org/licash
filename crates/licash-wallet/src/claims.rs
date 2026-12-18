@@ -228,7 +228,7 @@ impl Refund {
             }
         }
         let holds = |key: &ScalarBytes, message: &Message| {
-            key.to_scalar()
+            key.to_nonzero()
                 .is_ok_and(|k| licash::crypto::x_only_pub(&k) == *message.hold())
         };
         if !(self.notes.iter().zip(&self.inputs)).all(|(n, k)| holds(k, n.message())) {

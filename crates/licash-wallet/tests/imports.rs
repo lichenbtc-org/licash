@@ -7,9 +7,14 @@ use licash_wallet::Msat;
 
 use std::{collections::HashSet, sync::Arc};
 
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, Payload},
+    ChaCha20Poly1305, Key, Nonce,
+};
+use k256::Scalar;
 use licash::{
     claim::Source,
-    crypto::x_only_pub,
+    crypto::{generator_mul, random_scalar, tagged_hash, x_only_pub, Point},
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{bridge::Info, SpendFee};
@@ -399,4 +404,173 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
     let forgotten = w.discard_imported(&hex::encode(SOURCE)).unwrap();
     let listed = &w.imported_notes().unwrap();
     assert!(listed.is_empty(), "{forgotten} forgotten, left {listed:?}");
+}
+
+const HEADER: usize = 1 + 32 + 32 + 33;
+
+fn export_key(shared: &[u8; 32], ephemeral: &Point, to: &[u8; 32]) -> Key {
+    Key::from(tagged_hash(
+        "licash/notes/export",
+        &[shared, &ephemeral.0, to, &SOURCE],
+    ))
+}
+
+/// What `export` holds, opened with the `secret` it was sealed to, edited
+/// by `edit` and sealed again to `to`: an export no wallet made.
+fn reseal(
+    export: &[u8],
+    secret: &Scalar,
+    to: &[u8; 32],
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Vec<u8> {
+    let public = Point(export[65..HEADER].try_into().unwrap());
+    let shared = Point::from_projective(&(public.to_projective().unwrap() * *secret)).x_only();
+    let cipher = ChaCha20Poly1305::new(&export_key(&shared, &public, &x_only_pub(secret)));
+    let payload = Payload {
+        msg: &export[HEADER..],
+        aad: &export[..HEADER],
+    };
+    let plain = cipher.decrypt(&Nonce::default(), payload).unwrap();
+    let mut plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    edit(&mut plain);
+    let plain = serde_json::to_vec(&plain).unwrap();
+
+    let ephemeral = random_scalar();
+    let public = Point::from_projective(&generator_mul(&ephemeral));
+    let mut lifted = [2u8; 33];
+    lifted[1..].copy_from_slice(to);
+    let lifted = Point(lifted).to_projective().unwrap();
+    let shared = Point::from_projective(&(lifted * ephemeral)).x_only();
+    let mut sealed = vec![export[0]];
+    sealed.extend(SOURCE);
+    sealed.extend(to);
+    sealed.extend(public.0);
+    let payload = Payload {
+        msg: &plain,
+        aad: &sealed[..HEADER],
+    };
+    let body = ChaCha20Poly1305::new(&export_key(&shared, &public, to))
+        .encrypt(&Nonce::default(), payload)
+        .unwrap();
+    sealed.extend(body);
+    sealed
+}
+
+fn refused(result: Result<licash_wallet::Imported, Error>, why: &str) {
+    assert!(
+        matches!(&result, Err(Error::Invalid(m)) if m.contains(why)),
+        "{result:?}"
+    );
+}
+
+/// The identity is no export's ephemeral key: refused before its secret
+/// is taken, which no wallet's key changes.
+#[tokio::test]
+async fn an_export_whose_ephemeral_key_is_the_identity_is_refused() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let bridge = party(&net, 3, &[64, 32, 4]).await;
+    let her = party(&net, 1, &[4]).await;
+    let w = &her.wallet;
+    let sealed = bridge
+        .wallet
+        .export_notes(&SOURCE, &key_at_bridge(w))
+        .unwrap();
+    let mut crafted = sealed.sealed.clone();
+    crafted[65..HEADER].fill(0);
+    refused(w.import_notes(&crafted), "its key");
+    assert!(w.imported_notes().unwrap().is_empty());
+    assert_eq!(w.import_notes(&sealed.sealed).unwrap().added, 3);
+}
+
+/// A hold key of zero is the key of no note: refused, not read as a scalar
+/// whose public key is the identity.
+#[tokio::test]
+async fn an_export_with_a_zero_hold_key_for_a_note_is_refused() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let bridge = party(&net, 3, &[64, 32, 4]).await;
+    let her = party(&net, 1, &[4]).await;
+    let w = &her.wallet;
+    let (secret, theirs) = (random_scalar(), key_at_bridge(w));
+    let sealed = (bridge.wallet)
+        .export_notes(&SOURCE, &x_only_pub(&secret))
+        .unwrap();
+
+    let zero = reseal(&sealed.sealed, &secret, &theirs, |plain| {
+        plain["notes"][0]["hold_key"] = serde_json::json!("0".repeat(64));
+    });
+    refused(w.import_notes(&zero), "a hold key not its note's");
+    assert!(w.imported_notes().unwrap().is_empty());
+
+    let same = reseal(&sealed.sealed, &secret, &theirs, |_| {});
+    assert_eq!(w.import_notes(&same).unwrap().added, 3);
+}
+
+/// A zero hold key of a lock's refund, of an input or of an output, is the
+/// key of no note: refused, whole, not read as a scalar whose public key is
+/// the identity.
+#[tokio::test]
+async fn an_export_with_a_zero_hold_key_in_a_lock_s_refund_is_refused() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let bridge = party(&net, 3, &[64, 32, 4]).await;
+    let her = party(&net, 1, &[4]).await;
+    let payee = party(&net, 2, &[]).await;
+    let b = &bridge.wallet;
+    b.lock(
+        HUB,
+        &payee.wallet.address(),
+        Msat::sats(10),
+        lock_hash(&[7; 32]),
+        Some(8),
+    )
+    .await
+    .unwrap();
+    net.fail(licash_api::LOCK, Fault::Lost);
+    let pending = b
+        .lock(
+            HUB,
+            &payee.wallet.address(),
+            Msat::sats(2),
+            lock_hash(&[8; 32]),
+            Some(8),
+        )
+        .await;
+    assert!(matches!(pending, Err(Error::Pending { .. })));
+    let w = &her.wallet;
+    let (secret, theirs) = (random_scalar(), key_at_bridge(w));
+    let sealed = b.export_notes(&SOURCE, &x_only_pub(&secret)).unwrap();
+    assert_eq!(sealed.locks, 2);
+
+    let zero = "0".repeat(64);
+    let of_inputs = reseal(&sealed.sealed, &secret, &theirs, |plain| {
+        for lock in plain["locks"].as_array_mut().unwrap() {
+            if lock["certificate"].is_null() {
+                lock["inputs"][0] = serde_json::json!(zero);
+            }
+        }
+    });
+    refused(
+        w.import_notes(&of_inputs),
+        "an input's hold key not its note's",
+    );
+    assert!(w.imported_notes().unwrap().is_empty());
+
+    let of_outputs = reseal(&sealed.sealed, &secret, &theirs, |plain| {
+        for lock in plain["locks"].as_array_mut().unwrap() {
+            if !lock["certificate"].is_null() {
+                lock["outputs"][0]["hold_key"] = serde_json::json!(zero);
+            }
+        }
+    });
+    refused(
+        w.import_notes(&of_outputs),
+        "an output's hold key not its note's",
+    );
+    assert!(w.imported_notes().unwrap().is_empty());
+
+    let same = reseal(&sealed.sealed, &secret, &theirs, |_| {});
+    let imported = w.import_notes(&same).unwrap();
+    assert_eq!((imported.added, imported.locks), (sealed.notes, 2));
 }
