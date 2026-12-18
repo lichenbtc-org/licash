@@ -477,7 +477,7 @@ impl Tweaked {
     /// would be no point.
     fn of(from: &Point, tweak: &ScalarBytes) -> Result<Self, Problem> {
         let d = tweak
-            .to_scalar()
+            .to_nonzero()
             .map_err(|_| Problem::invalid("tweak must be a nonzero scalar"))?;
         let at = from
             .to_projective()
@@ -2211,6 +2211,17 @@ mod tests {
         assert_eq!(sat(Msat::sats(1_234_567)), "1,234,567 sat");
         assert_eq!(sat(Msat::from_msat(1_234_500)), "1,234.5 sat");
         assert_eq!(sat(Msat::from_msat(7)), "0.007 sat");
+    }
+
+    #[test]
+    fn a_zero_tweak_is_declined_and_not_a_panic() {
+        let from =
+            Point::from_projective(&generator_mul(&licash::crypto::scalar_from_hash(&[7; 32])));
+        let err = Tweaked::of(&from, &ScalarBytes([0; 32])).err().unwrap();
+        assert!(err.to_string().contains("nonzero"), "{err}");
+        let mut three = [0; 32];
+        three[31] = 3;
+        assert!(Tweaked::of(&from, &ScalarBytes(three)).is_ok());
     }
 
     fn announced(min_depth: u32, reaction: u32) -> Locks {
