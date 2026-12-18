@@ -444,7 +444,7 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 | Mailbox random time | 0 to 172,799 | seconds | How early a seal and a wrap are dated | [15-delivery.md](15-delivery.md#acknowledgements-and-limits) |
 | Mailbox proof of work | 12 | bits | Leading zero bits of a wrap's id, written in `nonce` | [15-delivery.md](15-delivery.md#acknowledgements-and-limits) |
 | Mailbox page | 500 | wraps | `limit` of a mail filter | [15-delivery.md](15-delivery.md#relay-filters) |
-| NIP-44 plaintext | 65,535 | bytes | The most a sender wraps so that any NIP-44 version 2 reads it | [15-delivery.md](15-delivery.md#the-seal-and-the-gift-wrap) |
+| NIP-44 plaintext | 65,535 | bytes | The most a sender should wrap, so that an implementation older than NIP-44's 6-byte length prefix reads it | [15-delivery.md](15-delivery.md#the-seal-and-the-gift-wrap) |
 | Drops read at once | 16 | wraps | `limit` of a drop filter | [15-delivery.md](15-delivery.md#drops) |
 | Drop kept | 12 | days | Relays keep a drop at least this long | [15-delivery.md](15-delivery.md#drops) |
 | Payment code text | 1,023 | characters | The bech32m limit | [16-codes.md](16-codes.md#the-text-of-a-code) |
