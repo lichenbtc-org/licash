@@ -2,7 +2,7 @@
 
 This chapter specifies the one chain-data route a hub serves, `GET /v1/chain/tweaks` (the silent payment tweaks of blocks), and states what a wallet and a service read from Bitcoin, from which kinds of source (a Bitcoin Core node, an Esplora server, a block-dn server) and with which checks. Read [04-hub-api.md](04-hub-api.md) first for the transport, the problems and the info document, and [01-primitives.md](01-primitives.md) for points. [BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) (silent payments) and [BIP158](https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki) (block filters) are not restated: this chapter names what Licash takes from them and every choice it makes on top. Esplora, Bitcoin Core's JSON-RPC and block-dn are external interfaces: only the endpoints and calls the reference uses, and what it checks of their answers, are listed.
 
-Two notations are used here. `ser(P)` is the 33-byte compressed encoding of a point `P` ([01-primitives.md](01-primitives.md)). `TH340(tag, m1, ..., mk)` is the tagged hash of BIP340, which BIP352 uses ([01-primitives.md](01-primitives.md#hashes)): it is not `TH`. A hash read as a scalar `s` is refused when `s` is 0 or at least `n`.
+Two notations are used here. $`\mathrm{ser}(P)`$ is the 33-byte compressed encoding of a point $`P`$ ([01-primitives.md](01-primitives.md)). $`\mathrm{TH340}(\mathit{tag}, m_1, \ldots, m_k)`$ is the tagged hash of BIP340, which BIP352 uses ([01-primitives.md](01-primitives.md#hashes)): it is not $`\mathrm{TH}`$. A hash read as a scalar $`s`$ is refused when $`s`$ is 0 or at least $`n`$.
 
 ## Overview
 
@@ -53,7 +53,7 @@ The answer is a JSON array of objects, one for each block from `from` on that th
 | `hash` | string | yes | The block's hash as Bitcoin shows it: 64 lowercase hexadecimal digits, the double SHA-256 of the header written with its bytes reversed. |
 | `tweaks` | array of `hex(33)` | yes | The block's tweaks ([How a block's tweaks are computed](#how-a-blocks-tweaks-are-computed)), each a compressed point, in the order of the transactions that they belong to. Empty when no transaction qualifies. |
 
-The array holds the blocks `from`, `from + 1`, ... without a gap, up to the lower of `from + count - 1` and the newest block indexed. A `from` above the newest block indexed answers an empty array with status 200. A hub never answers a block it does not hold, and a reader MUST NOT read a shorter array than asked for as an error: it means the index ends there.
+The array holds the blocks `from`, $`\mathit{from} + 1`$, ... without a gap, up to the lower of $`\mathit{from} + \mathit{count} - 1`$ and the newest block indexed. A `from` above the newest block indexed answers an empty array with status 200. A hub never answers a block it does not hold, and a reader MUST NOT read a shorter array than asked for as an error: it means the index ends there.
 
 ### Refusals
 
@@ -78,7 +78,7 @@ A successful answer carries a `Cache-Control` header:
 
 | Condition | Value |
 | --- | --- |
-| The answer holds all `count` blocks, and the last block asked for, `from + count - 1`, is at least 144 blocks below the newest block indexed (`IMMUTABLE_DEPTH`) | `public, max-age=31536000, immutable` |
+| The answer holds all `count` blocks, and the last block asked for, $`\mathit{from} + \mathit{count} - 1`$, is at least 144 blocks below the newest block indexed (`IMMUTABLE_DEPTH`) | `public, max-age=31536000, immutable` |
 | Otherwise | `no-cache` |
 
 A hub MUST NOT mark an answer immutable on any other condition. The 144 blocks are the depth below which the reference treats no reorganization as possible ([Depths and reorganizations](#depths-and-reorganizations)). A cache in front of a hub can serve the settled ranges to every wallet. The refusals carry no such header.
@@ -99,7 +99,7 @@ A block's tweaks are the tweaks of its transactions, in the order the transactio
 | P2TR (34 bytes) | See below: the point with the script's 32-byte key as its x coordinate and an even `y`. |
 | Any other | None: the input adds no key, and the transaction still counts. |
 
-For a P2TR input the witness stack is read as BIP341 does: if it has more than one item and the last item starts with `0x50`, that last item is the annex and is dropped. The input has no key when the stack is then empty. When more than one item is left, the last is a control block: the input has no key if its length is below 33, above 33 + 32 × 128, or not 33 plus a multiple of 32, or if its bytes 1 to 32 are the BIP341 NUMS point `50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0`. When one item is left (a key-path spend), the input has a key. The key is the script's 32 bytes as an x-only key with an even `y`, and the input has none if they are not the x coordinate of a point.
+For a P2TR input the witness stack is read as BIP341 does: if it has more than one item and the last item starts with `0x50`, that last item is the annex and is dropped. The input has no key when the stack is then empty. When more than one item is left, the last is a control block: the input has no key if its length is below 33, above $`33 + 32 \times 128`$, or not 33 plus a multiple of 32, or if its bytes 1 to 32 are the BIP341 NUMS point `50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0`. When one item is left (a key-path spend), the input has a key. The key is the script's 32 bytes as an x-only key with an even `y`, and the input has none if they are not the x coordinate of a point.
 
 **Which transactions.** A transaction has no tweak when any of these holds, in this order:
 
@@ -107,13 +107,15 @@ For a P2TR input the witness stack is read as BIP341 does: if it has more than o
 2. An input spends an output whose script is a witness program of version 2 to 16 (as BIP352 says): a script of 4 to 42 bytes whose first byte is `OP_0` or `OP_1` to `OP_16`, whose second byte is a direct push of 2 to 40 bytes, and whose length is that push plus 2. Versions 0 and 1 do not exclude.
 3. No input has a key.
 4. The sum of the inputs' keys is the identity (the keys cancel).
-5. The input hash below is 0 or at least `n`.
+5. The input hash below is 0 or at least $`n`$.
 
-**The tweak.** Let `A` be the sum of the points of the inputs that have a key, in any order. Let `outpoint_L` be the smallest of the outpoints of all the inputs, with or without a key, comparing the 36-byte serializations as byte strings, where an outpoint is its transaction id in the order the bytes are hashed (the reverse of how Bitcoin shows it), then the output index as `LE32`. Then:
+**The tweak.** Let $`A`$ be the sum of the points of the inputs that have a key, in any order. Let $`\mathit{outpoint}_L`$ be the smallest of the outpoints of all the inputs, with or without a key, comparing the 36-byte serializations as byte strings, where an outpoint is its transaction id in the order the bytes are hashed (the reverse of how Bitcoin shows it), then the output index as $`\mathrm{LE32}`$. Then:
 
-```text
-input_hash = TH340("BIP0352/Inputs", outpoint_L ‖ ser(A))   (read as a scalar)
-tweak      = input_hash · A                                     (written as ser(tweak))
+```math
+\begin{aligned}
+\mathit{input\_hash} &= \mathrm{TH340}(\texttt{"BIP0352/Inputs"}, \mathit{outpoint}_L \mathbin{\Vert} \mathrm{ser}(A)) \quad \text{(read as a scalar)} \\
+\mathit{tweak} &= \mathit{input\_hash} \cdot A \quad \text{(written as } \mathrm{ser}(\mathit{tweak})\text{)}
+\end{aligned}
 ```
 
 The tweak is the BIP352 tweak data of the transaction, 33 bytes: the hub serves the summed key times the input hash, not the summed key. Where Licash chooses within or beyond BIP352: the hub indexes every transaction with a taproot output, though BIP352 lets an index skip those with no unspent one; it does not check that a transaction is consensus-valid, which its chain source has vouched for by putting it in a block; it takes the scripts the inputs spend as the source tells them; it does not check the first byte of the P2SH `script_sig`; and it gives the P2PKH window rule above. It is not tied to a transaction by the answer: a wallet that wants the transaction reads the block.
@@ -128,7 +130,7 @@ A hub indexes its chain source's best chain, one block at a time, from its first
 
 A wallet asks for at most the lower of 144, the blocks it still wants and the blocks up to the chain's height, from the block after the last it looked in. It MUST refuse (and treat as an `unavailable` hub) an answer in which:
 
-- the block at index `i` of the array does not have `height` equal to `from + i`;
+- the block at index $`i`$ of the array does not have `height` equal to $`\mathit{from} + i`$;
 - a `tweaks` item is not a point of 33 bytes as [01-primitives.md](01-primitives.md) defines (the identity is not a tweak). The reference reads each with its secp256k1 library, which also reads 65-byte keys: a hub MUST write 33 bytes;
 - a block's `hash`, compared as text with the hash of its own best chain at that height (as 64 lowercase digits in Bitcoin's order), differs.
 
@@ -148,30 +150,34 @@ An array longer than `count` is read as its first `count` blocks. An array short
 
 **Reference:** `crates/licash-onchain/src/silent.rs` (`Scanner`, `candidates`, `scan`, `fallback`, `K_MAX`, `CHANGE`), `crates/licash-wallet/src/silent.rs` (`scan_with`, `look`, `unwind`, `union`, `tweaks_of`, `fallbacks`)
 
-A wallet has a silent payment address of BIP352, from a scan secret `b_scan` and a spend key `B_spend`, and looks for the label 0 (`CHANGE`, the label of the change of its own spends) always and any other labels it hands out. The reference wallet hands out no other label: it looks for the unlabeled address and label 0 only. The address's text is BIP352's (bech32m, `sp` on mainnet and `tsp` on test networks, version 0, the 33-byte scan key then the 33-byte spend key, which is `B_m` for a labeled address). For a label `m`, `label_m = TH340("BIP0352/Label", b_scan ‖ BE32(m))` read as a scalar, and `B_m = B_spend + label_m·G`. The reference derives the keys from the BIP32 master key of the wallet's 32-byte seed, taken as the BIP32 seed ([16-codes.md](16-codes.md#what-the-seed-derives) has the seed), at `m/352'/c'/0'/1'/0` (scan) and `m/352'/c'/0'/0'/0` (spend), with `c` 0 on mainnet and 1 on the test networks, as BIP352 says.
+A wallet has a silent payment address of BIP352, from a scan secret $`b_{\mathrm{scan}}`$ and a spend key $`B_{\mathrm{spend}}`$, and looks for the label 0 (`CHANGE`, the label of the change of its own spends) always and any other labels it hands out. The reference wallet hands out no other label: it looks for the unlabeled address and label 0 only. The address's text is BIP352's (bech32m, `sp` on mainnet and `tsp` on test networks, version 0, the 33-byte scan key then the 33-byte spend key, which is $`B_m`$ for a labeled address). For a label $`m`$, $`\mathit{label}_m = \mathrm{TH340}(\texttt{"BIP0352/Label"}, b_{\mathrm{scan}} \mathbin{\Vert} \mathrm{BE32}(m))`$ read as a scalar, and $`B_m = B_{\mathrm{spend}} + \mathit{label}_m \cdot G`$. The reference derives the keys from the BIP32 master key of the wallet's 32-byte seed, taken as the BIP32 seed ([16-codes.md](16-codes.md#what-the-seed-derives) has the seed), at `m/352'/c'/0'/1'/0` (scan) and `m/352'/c'/0'/0'/0` (spend), with $`c`$ 0 on mainnet and 1 on the test networks, as BIP352 says.
 
 ### From a tweak to candidate output scripts
 
-For a tweak `T` of a block:
+For a tweak $`T`$ of a block:
 
-```text
-ecdh = b_scan · T
-t_k  = TH340("BIP0352/SharedSecret", ser(ecdh) ‖ BE32(k))   (read as a scalar)
-P_k  = B_spend + t_k·G
+```math
+\begin{aligned}
+\mathit{ecdh} &= b_{\mathrm{scan}} \cdot T \\
+t_k &= \mathrm{TH340}(\texttt{"BIP0352/SharedSecret"}, \mathrm{ser}(\mathit{ecdh}) \mathbin{\Vert} \mathrm{BE32}(k)) \quad \text{(read as a scalar)} \\
+P_k &= B_{\mathrm{spend}} + t_k \cdot G
+\end{aligned}
 ```
 
-The candidate output keys of `T` are the x-only keys of `P_0` and of `P_0 + label_m·G` for each label `m` the wallet looks for (that is `B_m + t_0·G`), in this order: unlabeled, then the labels in increasing order of `m`. A labeled candidate that is the identity is left out. A candidate is the output script `0x51 0x20` followed by the x-only key (a taproot output, `OP_1 <key>`). A payment to the wallet always has an output at `k = 0`, so the candidates for `k = 0` are all the wallet needs to know which blocks to read. A tweak for which `t_0` is not a valid scalar, or `P_0` is the identity, has no candidates.
+The candidate output keys of $`T`$ are the x-only keys of $`P_0`$ and of $`P_0 + \mathit{label}_m \cdot G`$ for each label $`m`$ the wallet looks for (that is $`B_m + t_0 \cdot G`$), in this order: unlabeled, then the labels in increasing order of $`m`$. A labeled candidate that is the identity is left out. A candidate is the output script `0x51 0x20` followed by the x-only key (a taproot output, `OP_1 <key>`). A payment to the wallet always has an output at $`k = 0`$, so the candidates for $`k = 0`$ are all the wallet needs to know which blocks to read. A tweak for which $`t_0`$ is not a valid scalar, or $`P_0`$ is the identity, has no candidates.
 
 ### Fallback outputs
 
 A payer that does not send silent payments pays a plain taproot address the wallet derives from the same keys:
 
-```text
-tweak_i = TH340("licash/silent/fallback", b_scan ‖ BE32(i))   (read as a scalar, refused if 0 or not below n)
-output_i = x-only key of B_spend + tweak_i·G
+```math
+\begin{aligned}
+\mathit{tweak}_i &= \mathrm{TH340}(\texttt{"licash/silent/fallback"}, b_{\mathrm{scan}} \mathbin{\Vert} \mathrm{BE32}(i)) \quad \text{(read as a scalar, refused if 0 or not below } n\text{)} \\
+\mathit{output}_i &= \text{x-only key of } B_{\mathrm{spend}} + \mathit{tweak}_i \cdot G
+\end{aligned}
 ```
 
-The address is the taproot output `0x51 0x20 ‖ output_i`, as is (the key is not tweaked again for taproot). The key `b_spend + tweak_i` signs for it. Indexes start at 0. A wallet watches no fallback index until it hands one out (or starts watching from index 0 after a restore). Then it watches every index from 0 to `max(h, p) + FALLBACK_GAP`, where `h` is the highest index handed out and `p` is one more than the highest index found paid (0 if none), so that a wallet restored from its seed finds what a copy of it was paid. It hands out the index `max(h, p)`: the one handed out last until it is paid, then the next. A script found to be a watched fallback script is a coin whatever tweaks the block has.
+The address is the taproot output $`\texttt{0x51 0x20} \mathbin{\Vert} \mathit{output}_i`$, as is (the key is not tweaked again for taproot). The key $`b_{\mathrm{spend}} + \mathit{tweak}_i`$ signs for it. Indexes start at 0. A wallet watches no fallback index until it hands one out (or starts watching from index 0 after a restore). Then it watches every index from 0 to $`\max(h, p) + \mathit{FALLBACK\_GAP}`$, where $`h`$ is the highest index handed out and $`p`$ is one more than the highest index found paid (0 if none), so that a wallet restored from its seed finds what a copy of it was paid. It hands out the index $`\max(h, p)`$: the one handed out last until it is paid, then the next. A script found to be a watched fallback script is a coin whatever tweaks the block has.
 
 **Reference default:** the gap is 20.
 
@@ -182,7 +188,7 @@ For each block in a batch of tweaks, the wallet makes the set of scripts: the ca
 1. If the chain source serves the block's filter, the wallet asks BIP158 whether the filter holds any of the scripts (`match_any`, keyed by the block's hash). If it holds none, the block is looked in no further. If the source serves no filter, the block is read.
 2. A block that is read MUST be checked against its hash: it hashes to the hash the wallet has for the height, and its transactions are its header's merkle root. Otherwise the scan fails.
 3. The wallet runs through the block's transactions in order. An input that spends a coin of the wallet marks it spent in this block. The wallet then reads the outputs of the transaction: it takes the taproot outputs whose 32 bytes are a point, and for each tweak of the block whose candidates include one of those keys (and for the tweak the wallet computes itself for a transaction that spends only its own coins) it scans.
-4. A scan of tweak `T` over a transaction's taproot output keys goes `k = 0, 1, 2, ...`: for each `k`, the unlabeled `P_k` and each label's `P_k + label_m·G` are compared with the output keys by x coordinate (the parity of the point does not matter). The first of them that is an output key (the unlabeled one first, then labels in increasing order) is a payment; the output is taken out of the set and the scan goes on with `k + 1`. The scan stops at the first `k` with no match, at a `k` for which `t_k` is not a valid scalar or `P_k` is the identity, or after `K_MAX` = 2323 outputs (`k` up to 2322). The spend key of a found output is `b_spend + t_k` for an unlabeled one and `b_spend + t_k + label_m` for a labeled one; the output key is signed for as is.
+4. A scan of tweak `T` over a transaction's taproot output keys goes $`k = 0, 1, 2, \ldots`$: for each $`k`$, the unlabeled $`P_k`$ and each label's $`P_k + \mathit{label}_m \cdot G`$ are compared with the output keys by x coordinate (the parity of the point does not matter). The first of them that is an output key (the unlabeled one first, then labels in increasing order) is a payment; the output is taken out of the set and the scan goes on with $`k + 1`$. The scan stops at the first $`k`$ with no match, at a $`k`$ for which $`t_k`$ is not a valid scalar or $`P_k`$ is the identity, or after $`\mathit{K\_MAX} = 2323`$ outputs ($`k`$ up to 2322). The spend key of a found output is $`b_{\mathrm{spend}} + t_k`$ for an unlabeled one and $`b_{\mathrm{spend}} + t_k + \mathit{label}_m`$ for a labeled one; the output key is signed for as is.
 5. Each output of the transaction with a script equal to a found key (a transaction may pay one key twice) is a coin: outpoint, value and the key. An output whose script is a watched fallback script is a coin too.
 
 A wallet that scans without a hub's tweaks has no candidates: it reads only the blocks whose filters hold its coins' scripts or its fallback scripts (any block, where the source serves no filter and the set is not empty), and finds the change of its own spends by the tweak it computes. It looks again, with tweaks, at the blocks it scanned without them once it scans with a hub that serves them.
@@ -211,8 +217,8 @@ A block-dn server (block-dn.org) serves, beside an Esplora, the BIP158 basic fil
 | `GET /headers/{start}` with `Range: bytes={a}-{b}` | A run of headers. | Status 206, no more bytes than asked for. |
 
 - `chain_name` MUST be `mainnet`, `signet`, `mutinynet` or `regtest` for the wallet's network (Bitcoin, signet, Mutinynet, regtest of [01-primitives.md](01-primitives.md)). A server of another chain is not used again.
-- A file `/filters/{start}` has `start` the height rounded down to a multiple of `entries_per_filter_file`. Its body is the filters of the blocks `start`, `start + 1`, ... back to back, each as a Bitcoin CompactSize length then that many bytes. A reader MUST refuse a file with a length of 0 or above 4 MiB, a filter cut short, more filters than `entries_per_filter_file`, or a length cut short.
-- A file `/headers/{start}` has `start` the height rounded down to a multiple of 100,000 (`PER_FILE`), and the header of block `start + j` is at bytes `80 j` to `80 j + 79`, the 80-byte serialization of a block header. A reader asks for a range of at most 2,000 headers (`RUN`) within one file, and MUST refuse a body that is not a whole number of headers.
+- A file `/filters/{start}` has `start` the height rounded down to a multiple of `entries_per_filter_file`. Its body is the filters of the blocks `start`, $`\mathit{start} + 1`$, ... back to back, each as a Bitcoin CompactSize length then that many bytes. A reader MUST refuse a file with a length of 0 or above 4 MiB, a filter cut short, more filters than `entries_per_filter_file`, or a length cut short.
+- A file `/headers/{start}` has `start` the height rounded down to a multiple of 100,000 (`PER_FILE`), and the header of block $`\mathit{start} + j`$ is at bytes $`80j`$ to $`80j + 79`$, the 80-byte serialization of a block header. A reader asks for a range of at most 2,000 headers (`RUN`) within one file, and MUST refuse a body that is not a whole number of headers.
 - The status says the newest block the server has the filter of (`best_filter_height`): a filter of a block above it is not asked for.
 
 **Reference default:** a status is kept, and read again (at most every 10 seconds on the desktop, once per scan slice in the web wallet) when a block above it is wanted. Blocks at least 100 below the chain's height (`FILE_FROM`) are read by file, those nearer by `/filters/single`. Of a file, the filters of blocks from the wanted height up to 6 below the chain's height (`REORG_SAFE`, block-dn's own depth for sealing blocks into its files) are kept for the next blocks; those nearer are asked singly and never kept. A server that does not answer is left alone for 30 seconds (the web wallet doubles this at each failure up to 10 minutes).

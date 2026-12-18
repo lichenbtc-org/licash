@@ -10,9 +10,9 @@ A lock is a spend whose outputs are in two branches that spend the same inputs. 
 
 | Kind | Name in the API | Pay when | Refund when | Gate |
 | --- | --- | --- | --- | --- |
-| Hash | `hash` (never written, see [Lock state](#lock-state-get-v1lockid)) | The preimage `z` with `SHA256(z) = h` is shown to the hub while its scan's tip is below `expiry`, or is published on Bitcoin in the activation window, or (of a lock whose every Pay output is the hub's own) is shown at any time | The hub's scan reached `expiry + depth` with no activation in the window, or every Pay output is released | None |
-| Point | `point` | A scalar `t` with `t·G = T` is shown or published, as above | As a hash lock | Feature `point-locks`, graph 21 |
-| Transaction | `tx` | The transaction `X` is buried at the lock's depth in the window between `start` and `expiry`, or neither `X` nor a conflict of it is by `expiry + depth` | A conflict of `X` is buried in the window | Feature `tx-locks`, graph 20 |
+| Hash | `hash` (never written, see [Lock state](#lock-state-get-v1lockid)) | The preimage $`z`$ with $`\mathrm{SHA256}(z) = h`$ is shown to the hub while its scan's tip is below `expiry`, or is published on Bitcoin in the activation window, or (of a lock whose every Pay output is the hub's own) is shown at any time | The hub's scan reached $`\mathit{expiry} + \mathit{depth}`$ with no activation in the window, or every Pay output is released | None |
+| Point | `point` | A scalar $`t`$ with $`t \cdot G = T`$ is shown or published, as above | As a hash lock | Feature `point-locks`, graph 21 |
+| Transaction | `tx` | The transaction $`X`$ is buried at the lock's depth in the window between `start` and `expiry`, or neither $`X`$ nor a conflict of it is by $`\mathit{expiry} + \mathit{depth}`$ | A conflict of $`X`$ is buried in the window | Feature `tx-locks`, graph 20 |
 
 Hash and point locks share every rule below except their terms, their certificate tag and the check of the secret: where a section says "secret" it means the preimage of a hash lock or the scalar of a point lock. A transaction lock is never refunded by expiry alone, and no secret pays it.
 
@@ -65,23 +65,23 @@ A lock is a proposal ([05-payments.md](05-payments.md)) with the lock part prese
 | `kind` | 1 | `u8`: `0` no lock (this part ends here), `1` hash lock, `2` transaction lock, `3` point lock. Any other value is refused. |
 | `terms` | 73, 77 or 74 | The terms of the kind ([Terms](#terms)): 73 for kind 1, 77 for kind 2, 74 for kind 3. |
 | `refund_count` | 4 | `u32`, the number of Refund outputs, 1 to 64. |
-| `refund_outputs` | 41 each | Each `C ‖ BE64(masked amount)`, as the Pay outputs are written. |
-| `refund_fee` | 8 | `u64`, the Refund branch's public fee in msat, below `2^48`. |
+| `refund_outputs` | 41 each | Each $`C \mathbin{\Vert} \mathrm{BE64}(\text{masked amount})`$, as the Pay outputs are written. |
+| `refund_fee` | 8 | `u64`, the Refund branch's public fee in msat, below $`2^{48}`$. |
 
 Nothing follows the lock part. A reader MUST refuse bytes that are shorter than the terms or the outputs need, a count of zero or one larger than the bytes that remain allow, and trailing bytes.
 
-The lock's identifier is its proposal id ([05-payments.md](05-payments.md)): `TH("licash/source-proposal/v3", commitment bytes)`, 32 bytes, written `hex(32)` wherever a route names a lock (`lock` in a body, `{id}` in a path, read in either case). The lock part is bound into the proposal id with the rest of the commitment bytes, so the terms, the Refund outputs and the Refund fee are signed by every owner of an input with the Pay branch ([05-payments.md](05-payments.md)). The hub admits only a lock that is plainly authorized: a lock with a grant is refused (`not_a_lock`).
+The lock's identifier is its proposal id ([05-payments.md](05-payments.md)): $`\mathrm{TH}(\texttt{"licash/source-proposal/v3"}, \text{commitment bytes})`$, 32 bytes, written `hex(32)` wherever a route names a lock (`lock` in a body, `{id}` in a path, read in either case). The lock part is bound into the proposal id with the rest of the commitment bytes, so the terms, the Refund outputs and the Refund fee are signed by every owner of an input with the Pay branch ([05-payments.md](05-payments.md)). The hub admits only a lock that is plainly authorized: a lock with a grant is refused (`not_a_lock`).
 
 Structure rules on top of the proposal's own:
 
 - Each branch has 1 to 64 outputs. A hub takes more than 16 outputs in a branch only while its info says it (`max_outputs`, [04-hub-api.md](04-hub-api.md)); more than it takes is refused.
 - No output commitment is the identity, and no commitment occurs twice in the whole proposal, in either branch. A Refund output equal to a Pay output is refused.
-- Each branch's public fee is below `2^48` msat.
+- Each branch's public fee is below $`2^{48}`$ msat.
 - The inputs are 1 to 64 distinct identities.
 
-Both branches balance. The witness ([05-payments.md](05-payments.md), [03-note-proofs.md](03-note-proofs.md)) shows each input at its input position, proves each output in range at its issuance index, and carries one balance proof per branch: the sum of the inputs equals the sum of the branch's outputs plus the branch's fee. The proofs' context is the proposal id. The issuance index of the output at position `k` is `k` in the Pay branch and `2^31 + k` in the Refund branch ([02-notes.md](02-notes.md)); the balance proof of the Pay branch is numbered 0 and that of the Refund branch 1. The witness lists the Pay branch's proofs before the Refund branch's: it is the input shows, then the range proofs of the Pay outputs and of the Refund outputs, then the two balance proofs, `292 × inputs + 6289 × (Pay outputs + Refund outputs) + 192` bytes, and a reader MUST refuse any other length.
+Both branches balance. The witness ([05-payments.md](05-payments.md), [03-note-proofs.md](03-note-proofs.md)) shows each input at its input position, proves each output in range at its issuance index, and carries one balance proof per branch: the sum of the inputs equals the sum of the branch's outputs plus the branch's fee. The proofs' context is the proposal id. The issuance index of the output at position $`k`$ is $`k`$ in the Pay branch and $`2^{31} + k`$ in the Refund branch ([02-notes.md](02-notes.md)); the balance proof of the Pay branch is numbered 0 and that of the Refund branch 1. The witness lists the Pay branch's proofs before the Refund branch's: it is the input shows, then the range proofs of the Pay outputs and of the Refund outputs, then the two balance proofs, $`292 \times \mathit{inputs} + 6289 \times (\text{Pay outputs} + \text{Refund outputs}) + 192`$ bytes, and a reader MUST refuse any other length.
 
-The fee on each branch is public and flat. The hub requires `paid >= due` on each branch, with `due = base + output_msat * outputs` (saturating) read from its info: the Pay branch against `fees.lock` and the number of Pay outputs, the Refund branch against `fees.refund` and the number of Refund outputs ([04-hub-api.md](04-hub-api.md)). A branch paying more than due is admitted.
+The fee on each branch is public and flat. The hub requires $`\mathit{paid} \ge \mathit{due}`$ on each branch, with $`\mathit{due} = \mathit{base} + \mathit{output\_msat} \times \mathit{outputs}`$ (saturating) read from its info: the Pay branch against `fees.lock` and the number of Pay outputs, the Refund branch against `fees.refund` and the number of Refund outputs ([04-hub-api.md](04-hub-api.md)). A branch paying more than due is admitted.
 
 ## Terms
 
@@ -99,9 +99,9 @@ Every integer is big-endian. `profile` is the network tag of [01-primitives.md](
 | `checkpoint` | 32 | The checkpoint commitment the lock is anchored to. |
 | `expiry` | 4 | `u32`: the height the activation must be before. |
 | `depth` | 4 | `u32`: the depth the lock is decided at. |
-| `hash` | 32 | `SHA256(z)` for a 32-byte preimage `z`. |
+| `hash` | 32 | $`\mathrm{SHA256}(z)`$ for a 32-byte preimage $`z`$. |
 
-A secret `z` pays the terms when `SHA256(z) = hash`.
+A secret $`z`$ pays the terms when $`\mathrm{SHA256}(z) = \mathit{hash}`$.
 
 ### Point terms
 
@@ -113,9 +113,9 @@ A secret `z` pays the terms when `SHA256(z) = hash`.
 | `checkpoint` | 32 | As above. |
 | `expiry` | 4 | As above. |
 | `depth` | 4 | As above. |
-| `point` | 33 | The point `T`. |
+| `point` | 33 | The point $`T`$. |
 
-`T` MUST decode as a point of [01-primitives.md](01-primitives.md) (a compressed point with prefix `0x02` or `0x03` on the curve) and MUST NOT be the identity (the 33 zero bytes are refused). A 32-byte secret pays the terms when it is a scalar below `n`, nonzero, and `t·G = T` (as 33 bytes, compared byte for byte). A scalar of `n` or more, and zero, never pay a point lock.
+$`T`$ MUST decode as a point of [01-primitives.md](01-primitives.md) (a compressed point with prefix `0x02` or `0x03` on the curve) and MUST NOT be the identity (the 33 zero bytes are refused). A 32-byte secret pays the terms when it is a scalar below $`n`$, nonzero, and $`t \cdot G = T`$ (as 33 bytes, compared byte for byte). A scalar of $`n`$ or more, and zero, never pay a point lock.
 
 ### Transaction terms
 
@@ -128,7 +128,7 @@ A secret `z` pays the terms when `SHA256(z) = hash`.
 | `start` | 4 | `u32`: an inclusion must be in a block of a height above it. |
 | `expiry` | 4 | `u32`: an inclusion must be in a block of a height below it. |
 | `depth` | 4 | `u32`: the depth the inclusion is buried at. |
-| `txid` | 32 | The id of `X`: `SHA256(SHA256(b))` of its serialization without witnesses `b`, the digest bytes as they are, not reversed. |
+| `txid` | 32 | The id of $`X`$: $`\mathrm{SHA256}(\mathrm{SHA256}(b))`$ of its serialization without witnesses $`b`$, the digest bytes as they are, not reversed. |
 
 No secret pays a transaction lock.
 
@@ -137,10 +137,10 @@ No secret pays a transaction lock.
 A reader MUST refuse terms where:
 
 - `expiry` or `depth` is zero.
-- `expiry + depth` exceeds `2^32 - 1`.
-- of a transaction lock, `start >= expiry`.
+- $`\mathit{expiry} + \mathit{depth}`$ exceeds $`2^{32} - 1`$.
+- of a transaction lock, $`\mathit{start} \ge \mathit{expiry}`$.
 - `profile` is not a tag of [01-primitives.md](01-primitives.md).
-- of a point lock, `T` is not a valid non-identity point.
+- of a point lock, $`T`$ is not a valid non-identity point.
 
 ### Digests
 
@@ -148,9 +148,9 @@ The root of the terms is a hash of their bytes (the 73, 74 or 77 bytes above, wi
 
 | Kind | Root |
 | --- | --- |
-| Hash | `TH("licash/timed-lock-terms/v1", terms)` |
-| Point | `TH("licash/point-lock-terms/v1", terms)` |
-| Transaction | `TH("licash/tx-lock-terms/v1", terms)` |
+| Hash | $`\mathrm{TH}(\texttt{"licash/timed-lock-terms/v1"}, \mathit{terms})`$ |
+| Point | $`\mathrm{TH}(\texttt{"licash/point-lock-terms/v1"}, \mathit{terms})`$ |
+| Transaction | $`\mathrm{TH}(\texttt{"licash/tx-lock-terms/v1"}, \mathit{terms})`$ |
 
 The root is what the certificate signs ([The certificate](#the-certificate)).
 
@@ -170,7 +170,7 @@ The hub's info ([04-hub-api.md](04-hub-api.md)) carries `locks`, an object, as o
 | `max_headers` | `u32` | yes | Every lock is decided within this many blocks of its checkpoint. |
 | `tx_min_depth` | `u32` | no | The least depth of a transaction lock. Left out when a hub does not say it. |
 
-The depth a transaction lock is buried at is at least `max(tx_min_depth, 1)`, where `tx_min_depth` is `min_depth` when absent. The depth of a hash lock or a point lock is at least `max(min_depth, 1)`.
+The depth a transaction lock is buried at is at least $`\max(\mathit{tx\_min\_depth}, 1)`$, where `tx_min_depth` is `min_depth` when absent. The depth of a hash lock or a point lock is at least $`\max(\mathit{min\_depth}, 1)`$.
 
 The info's `features` ([04-hub-api.md](04-hub-api.md)) name what a hub reads:
 
@@ -184,27 +184,27 @@ A lock admitted while a feature was named is served whatever is read later. A wa
 
 ### Acceptable expiry, depth and start
 
-Let `now` be the height the hub's scan has reached when it admits the lock (at least `locks.height` of an earlier info), `h_c` the height of the checkpoint the terms name, and `reaction`, `window`, `max_headers` the hub's. The hub admits a lock when all hold:
+Let $`\mathit{now}`$ be the height the hub's scan has reached when it admits the lock (at least `locks.height` of an earlier info), $`h_c`$ the height of the checkpoint the terms name, and `reaction`, `window`, `max_headers` the hub's. The hub admits a lock when all hold:
 
 1. The terms' `checkpoint` is one the hub added, not only its newest, and the checkpoint's network is the terms' `profile`.
-2. `depth >= min_depth`, for a transaction lock `depth >= tx_min_depth`.
+2. $`\mathit{depth} \ge \mathit{min\_depth}`$, for a transaction lock $`\mathit{depth} \ge \mathit{tx\_min\_depth}`$.
 3. The hub's scan is synced to the chain's tip as its backend says ([Making a lock](#making-a-lock-post-v1lock)).
-4. Of a transaction lock, `start >= now`.
-5. `expiry > now`, and `expiry + depth + reaction <= now + window`. Neither sum may overflow a `u32`: a lock is refused when `expiry + depth + reaction` or `now + window` does.
-6. `expiry + depth + reaction <= h_c + max_headers`.
+4. Of a transaction lock, $`\mathit{start} \ge \mathit{now}`$.
+5. $`\mathit{expiry} > \mathit{now}`$, and $`\mathit{expiry} + \mathit{depth} + \mathit{reaction} \le \mathit{now} + \mathit{window}`$. Neither sum may overflow a `u32`: a lock is refused when $`\mathit{expiry} + \mathit{depth} + \mathit{reaction}`$ or $`\mathit{now} + \mathit{window}`$ does.
+6. $`\mathit{expiry} + \mathit{depth} + \mathit{reaction} \le h_c + \mathit{max\_headers}`$.
 
 A wallet derives the latest expiry the hub admits for a lock of `depth`, from the info, as:
 
-```text
-latest_expiry(depth) = min(height + window, checkpoint_height + max_headers) - (depth + reaction)
+```math
+\mathrm{latest\_expiry}(\mathit{depth}) = \min(\mathit{height} + \mathit{window}, \mathit{checkpoint\_height} + \mathit{max\_headers}) - (\mathit{depth} + \mathit{reaction})
 ```
 
-where `checkpoint_height` is the height of the checkpoint of `locks.checkpoint`, every sum saturating at `2^32 - 1` and the difference at zero. A lock expires at a height in `(height, latest_expiry(depth)]`. A wallet that asks for no expiry uses `latest_expiry(depth)`. A lock that names an older checkpoint than `locks.checkpoint` is bound by that checkpoint's height in rule 6, so its latest expiry is lower.
+where $`\mathit{checkpoint\_height}`$ is the height of the checkpoint of `locks.checkpoint`, every sum saturating at $`2^{32} - 1`$ and the difference at zero. A lock expires at a height in $`(\mathit{height}, \mathrm{latest\_expiry}(\mathit{depth})]`$. A wallet that asks for no expiry uses $`\mathrm{latest\_expiry}(\mathit{depth})`$. A lock that names an older checkpoint than `locks.checkpoint` is bound by that checkpoint's height in rule 6, so its latest expiry is lower.
 
-`window` is the most blocks a lock lives from its admission, and the hub's response window as a swap provider reads it. `forced` is the blocks the hub's terms add to the lead of a payer that did not issue the lock ([Timing across hubs](#timing-across-hubs)):
+`window` is the most blocks a lock lives from its admission, and the hub's response window as a swap provider reads it. $`\mathit{forced}`$ is the blocks the hub's terms add to the lead of a payer that did not issue the lock ([Timing across hubs](#timing-across-hubs)):
 
-```text
-forced = max(min_depth, 1) + reaction + window    (saturating)
+```math
+\mathit{forced} = \max(\mathit{min\_depth}, 1) + \mathit{reaction} + \mathit{window} \quad \text{(saturating)}
 ```
 
 **Reference default:** `window` 144, `reaction` 6, `min_depth` 3, `tx_min_depth` 6, `max_headers` 4032 blocks, a checkpoint buried by 6 blocks before locks may name it, and a scan that counts as synced for 120 seconds after it last reached its backend's tip. These are the operator's: a wallet reads them from the info.
@@ -220,7 +220,7 @@ The request body is a JSON object.
 | `keyset` | `hex(32)` | yes | The id of the note keyset the proposal names. |
 | `signed` | `hex` | yes | The signed proposal ([05-payments.md](05-payments.md)): its commitment bytes, a plain authorization, and one owner signature per input. |
 | `witness` | `hex` | yes | The proposal's witness, which covers both branches ([05-payments.md](05-payments.md)). |
-| `transaction` | `hex` | of a transaction lock only | The transaction `X` serialized without witnesses. |
+| `transaction` | `hex` | of a transaction lock only | The transaction $`X`$ serialized without witnesses. |
 
 The answer is `{"certificate": hex}` ([The certificate](#the-certificate)).
 
@@ -265,9 +265,9 @@ The hub makes these checks in this order, after checks 1 to 3 above:
 | 8 | The hub names `tx-locks`. | `unavailable` |
 | 9 | `transaction` is at most the number of bytes its contracts read (the least `max_transaction_bytes` of the limits of its contracts' Bases, [07-contract.md](07-contract.md)), is not 64 bytes long, parses as a transaction in the canonical form without witnesses (parsing it and serializing it again without witnesses gives the same bytes), has the terms' `txid`, is not a coinbase, and has at least one input. | `invalid` |
 
-Then the checks 9 to 15 of a hash lock follow, in that order and with those codes, with a transaction lock's rules for `depth` (`tx_min_depth`) and `start` (`start >= now`).
+Then the checks 9 to 15 of a hash lock follow, in that order and with those codes, with a transaction lock's rules for `depth` (`tx_min_depth`) and `start` ($`\mathit{start} \ge \mathit{now}`$).
 
-A transaction of exactly 64 bytes is refused because no merkle proof can tell it from an inner node. The hub watches the chain from its admission for `X` and for a conflict of it: a transaction other than `X` that spends one of `X`'s inputs. The terms' `start` is at or after the hub's scan, so that no block that the hub did not watch can hold a conflict.
+A transaction of exactly 64 bytes is refused because no merkle proof can tell it from an inner node. The hub watches the chain from its admission for $`X`$ and for a conflict of it: a transaction other than $`X`$ that spends one of $`X`$'s inputs. The terms' `start` is at or after the hub's scan, so that no block that the hub did not watch can hold a conflict.
 
 ### Repeating
 
@@ -287,33 +287,33 @@ The certificate is the hub's acknowledgment of the debt of one lock. It is signe
 | `keyset` | 32 | The note keyset id. |
 | `source` | 32 | The proposal id of the lock. |
 | `count` | 4 | `u32`, the number of inputs, at least 1. |
-| `inputs` | 64 each | The identities `P ‖ Q` of the proposal's inputs, in strictly increasing byte order, not in the proposal's order. |
+| `inputs` | 64 each | The identities $`P \mathbin{\Vert} Q`$ of the proposal's inputs, in strictly increasing byte order, not in the proposal's order. |
 | `terms` | 73, 77 or 74 | The lock's terms, of the tag's kind. |
 | `signature` | 64 | A BIP340 signature by the issuer key. |
 
-The total is `216 + 64n` bytes for a hash lock, `220 + 64n` for a transaction lock and `217 + 64n` for a point lock, with `n` inputs. The bytes between the tag and the signature are the metadata of the lock: they carry no amount, no blinding and no output.
+The total is $`216 + 64n`$ bytes for a hash lock, $`220 + 64n`$ for a transaction lock and $`217 + 64n`$ for a point lock, with $`n`$ inputs. The bytes between the tag and the signature are the metadata of the lock: they carry no amount, no blinding and no output.
 
 ### What the hub signs
 
 The message is a 32-byte digest, signed as [01-primitives.md](01-primitives.md) specifies, under the issuer key:
 
-```text
-message = TH(domain, keyset id, source id, input root, terms root)
+```math
+\mathit{message} = \mathrm{TH}(\mathit{domain}, \text{keyset id}, \text{source id}, \text{input root}, \text{terms root})
 ```
 
-`domain` is `licash/timed-lock-admission/v1` for a hash lock, `licash/tx-lock-admission/v1` for a transaction lock and `licash/point-lock-admission/v1` for a point lock. `terms root` is the root of [Digests](#digests). The four inputs after the domain are 32 bytes each, as they are. `input root` is:
+$`\mathit{domain}`$ is `licash/timed-lock-admission/v1` for a hash lock, `licash/tx-lock-admission/v1` for a transaction lock and `licash/point-lock-admission/v1` for a point lock. $`\text{terms root}`$ is the root of [Digests](#digests). The four inputs after the domain are 32 bytes each, as they are. $`\text{input root}`$ is:
 
-```text
-input root = TH("licash/source-inputs/v3", BE32(n) ‖ input_1 ‖ ... ‖ input_n)
+```math
+\text{input root} = \mathrm{TH}(\texttt{"licash/source-inputs/v3"}, \mathrm{BE32}(n) \mathbin{\Vert} \mathit{input}_1 \mathbin{\Vert} \ldots \mathbin{\Vert} \mathit{input}_n)
 ```
 
-with the identities of `inputs` in strictly increasing order and `n >= 1`. An earlier format signed `TH("licash/lock-admission/v2", keyset id, source id, input root)`, without the terms: a signature over that is not a certificate. The domain makes a signature of one kind invalid under another.
+with the identities of `inputs` in strictly increasing order and $`n \ge 1`$. An earlier format signed $`\mathrm{TH}(\texttt{"licash/lock-admission/v2"}, \text{keyset id}, \text{source id}, \text{input root})`$, without the terms: a signature over that is not a certificate. The domain makes a signature of one kind invalid under another.
 
 ### Verifying
 
 Anyone with the note keyset verifies a certificate. A reader MUST, in this order:
 
-1. Read the tag and refuse an unknown one, and refuse a length that is not `fixed + 64n` for the tag's terms size, or `n = 0`.
+1. Read the tag and refuse an unknown one, and refuse a length that is not $`\mathit{fixed} + 64n`$ for the tag's terms size, or $`n = 0`$.
 2. Refuse inputs that are not a valid identity.
 3. Refuse terms that [Validity](#validity) refuses.
 4. Refuse inputs that are not strictly increasing.
@@ -349,25 +349,25 @@ A script of any other length or shape is not an activation. A hub scans every ou
 
 The hub records each activation it scans: the secret, the transaction and output, and the block's height. It keeps them when a block leaves the best chain: an activation seen on any branch of the chain the hub ever scanned counts.
 
-An activation is of a hash lock when `SHA256(secret)` is its hash, and of a point lock when `secret` is a nonzero scalar below `n` and `secret·G` is its point (a secret that is no such scalar is an activation of hash locks only). It is in the lock's window when the height of its block `h` satisfies `checkpoint height < h < expiry`. The checkpoint height is that of the checkpoint the terms name; a block at the checkpoint's height or below is not in the window.
+An activation is of a hash lock when $`\mathrm{SHA256}(\mathit{secret})`$ is its hash, and of a point lock when $`\mathit{secret}`$ is a nonzero scalar below $`n`$ and $`\mathit{secret} \cdot G`$ is its point (a secret that is no such scalar is an activation of hash locks only). It is in the lock's window when the height of its block $`h`$ satisfies $`\text{checkpoint height} < h < \mathit{expiry}`$. The checkpoint height is that of the checkpoint the terms name; a block at the checkpoint's height or below is not in the window.
 
 - A lock with an activation in its window pays: the hub's `settle` accepts the secret whatever the scan's height (unless the lock was refunded already), and its `refund` refuses (`activated`). The hub's own `preimage` of the lock's state is not this test: it is set by an activation of the secret at any height, in the window or not, and by one scanned before the lock was admitted ([Lock state](#lock-state-get-v1lockid)).
 - A claim on Bitcoin accepts an activation only when its block is buried to the lock's depth on the chain the claim is judged on ([11-statement.md](11-statement.md)).
-- A lock with no activation in its window is refunded once the scan reaches `expiry + depth`. By then an activation in the window is buried to the lock's depth or more.
+- A lock with no activation in its window is refunded once the scan reaches $`\mathit{expiry} + \mathit{depth}`$. By then an activation in the window is buried to the lock's depth or more.
 - The hub reads an activation as soon as it scans it. A refund also needs a scan with every block from the checkpoint to its tip.
 - A lock refunded on a release ([Releasing a lock early](#releasing-a-lock-early)) is never paid, and an activation of it is ignored.
 
 The hub MUST NOT refund a lock for which an activation in the window is in its scan. A hub that did refund one, because a block was reorganized into the scan later, owes both branches.
 
-A transaction lock reads no activation. The hub records, for each lock still watched, the block of any transaction in a block with `start < height < expiry` that is `X` (an inclusion) or that spends one of `X`'s inputs and is not `X` (a conflict), with the proof the hub cites as evidence ([11-statement.md](11-statement.md)); a transaction that cannot be shown in such a proof within the byte limit the contracts read is not recorded. A record is deleted when its block leaves the best chain, and counts only when its block is buried: a record counts at the scan's height `top` when `top - height + 1 >= depth`. Where more than one record of a kind counts, the one of the lowest height (then block hash) is used.
+A transaction lock reads no activation. The hub records, for each lock still watched, the block of any transaction in a block with $`\mathit{start} < \mathit{height} < \mathit{expiry}`$ that is $`X`$ (an inclusion) or that spends one of $`X`$'s inputs and is not $`X`$ (a conflict), with the proof the hub cites as evidence ([11-statement.md](11-statement.md)); a transaction that cannot be shown in such a proof within the byte limit the contracts read is not recorded. A record is deleted when its block leaves the best chain, and counts only when its block is buried: a record counts at the scan's height $`\mathit{top}`$ when $`\mathit{top} - \mathit{height} + 1 \ge \mathit{depth}`$. Where more than one record of a kind counts, the one of the lowest height (then block hash) is used.
 
 The branch of a transaction lock is:
 
 | Records that count | Branch |
 | --- | --- |
-| An inclusion of `X`, no conflict | Pay |
+| An inclusion of $`X`$, no conflict | Pay |
 | A conflict, no inclusion | Refund |
-| Neither, and the height judged is at least `expiry + depth` | Pay |
+| Neither, and the height judged is at least $`\mathit{expiry} + \mathit{depth}`$ | Pay |
 | Neither, below that | Not decided |
 | Both an inclusion and a conflict | Not decided |
 
@@ -406,7 +406,7 @@ A state with no `signatures` or no `checkpoint` shows nothing on Bitcoin: a wall
 
 **Reference:** `crates/licash-api/src/lib.rs` (`Settle`, `Refund`, `Decided`, `Issued`, `Code`), `crates/licash-hub/src/locks.rs` (`Hub::settle`, `Hub::refund`, `issue_all`, `expired_at_depth`), `crates/licash-hub/src/txlocks.rs` (`Hub::decide`), `apps/hub/src/lib.rs` (`settle`, `refund`, `decide`)
 
-A hub answers each of these with the issuances of one branch, or a problem. An issuance is the plain issuance `(U, V′, π_is)` of [03-note-proofs.md](03-note-proofs.md), 163 bytes, as `hex`. The answer lists them in the order of the branch's outputs: the issuance at index `i` is of the commitment of output `i`, issued under the lock's proposal id as context and the output's issuance index (`i` for Pay, `2^31 + i` for Refund). A hub MUST issue deterministically, so that every time it answers for a lock the issuances are the same bytes. The payee opens each issuance with the opening it derived ([02-notes.md](02-notes.md)) and MUST verify the resulting note before it counts it.
+A hub answers each of these with the issuances of one branch, or a problem. An issuance is the plain issuance $`(U, V', \pi_{\mathrm{is}})`$ of [03-note-proofs.md](03-note-proofs.md), 163 bytes, as `hex`. The answer lists them in the order of the branch's outputs: the issuance at index $`i`$ is of the commitment of output $`i`$, issued under the lock's proposal id as context and the output's issuance index ($`i`$ for Pay, $`2^{31} + i`$ for Refund). A hub MUST issue deterministically, so that every time it answers for a lock the issuances are the same bytes. The payee opens each issuance with the opening it derived ([02-notes.md](02-notes.md)) and MUST verify the resulting note before it counts it.
 
 None of these routes reads a signature. The outputs of each branch were fixed when the lock was made, so issuing a branch pays only that branch's payee: whoever asks may ask.
 
@@ -435,7 +435,7 @@ The body is `{"lock": hex(32)}`. The answer is `{"issuances": [hex]}` of the Ref
 | 1 | The body decodes. | `invalid` |
 | 2 | The id is a lock of the hub's. | `unknown_lock`, `not_a_lock` for a transaction lock |
 | 3 | The lock is not paid. If it is refunded, the stored issuances are answered now. | `settled` |
-| 4 | The scan's tip is at least `expiry + depth`. | `unexpired` |
+| 4 | The scan's tip is at least $`\mathit{expiry} + \mathit{depth}`$. | `unexpired` |
 | 5 | Every block above the checkpoint's height up to the tip is in the scan. | `unavailable` |
 | 6 | No activation of the lock's secret is in its window. | `activated` |
 
@@ -467,7 +467,7 @@ A hub that takes a payment outside its ledger (a Lightning receipt, a deposit) p
 
 - It is a hash lock. The hub makes no point lock and no transaction lock of its own notes, and at most one own lock under a hash: asking again for the same hash gives the same lock, settled or not.
 - Its inputs are identities the hub made up, never issued to anyone, and its owner signatures are the hub's own under a plain authorization. It has no witness: nothing hides its amounts. The state shows `signatures`, `checkpoint` and the certificate as for any lock, so that its payee can show the lock on Bitcoin.
-- The amount of each Pay output is public to the hub, 1 msat to `2^48 - 1` msat. Where the lock is made for outputs a payee derived, the hub verifies each amount with the public proof of [03-note-proofs.md](03-note-proofs.md) under the context `own_lock_context(hash)` at the output's position. The output carries the masked amount the payee made for it ([02-notes.md](02-notes.md)); the hub does not check the mask, and a wrong mask only keeps the payee from finding its note. The payee derives its notes from the proposal as for any lock ([Reading a lock as a payee](#reading-a-lock-as-a-payee)).
+- The amount of each Pay output is public to the hub, 1 msat to $`2^{48} - 1`$ msat. Where the lock is made for outputs a payee derived, the hub verifies each amount with the public proof of [03-note-proofs.md](03-note-proofs.md) under the context `own_lock_context(hash)` at the output's position. The output carries the masked amount the payee made for it ([02-notes.md](02-notes.md)); the hub does not check the mask, and a wrong mask only keeps the payee from finding its note. The payee derives its notes from the proposal as for any lock ([Reading a lock as a payee](#reading-a-lock-as-a-payee)).
 - Both branches have a fee of zero, and the hub counts no fee on settle or refund.
 - The Refund outputs are the hub's own. The hub issues nothing on Refund: `POST /v1/refund` of the lock answers `{"issuances": []}` once the lock expired at depth ([POST /v1/refund](#post-v1refund)), and the state then shows `settled` `"refund"`.
 - The hub makes it under the timing rules of [Acceptable expiry, depth and start](#acceptable-expiry-depth-and-start) (the checkpoint, the hub's least depth, a synced scan, the window and the header budget).
@@ -491,38 +491,42 @@ A release is the gift of some of the lock's Pay outputs by one owner. Its bytes:
 | `keyset` | 32 | The note keyset id. |
 | `lock` | 32 | The proposal id of the lock. |
 | `count` | 4 | `u32`, the number of outputs released, 1 to 64. |
-| `entries` | 228 each | Per output: `identity` (64: `P ‖ Q`, two x-only keys), `position` (4, `u32` big-endian), `signature` (64), `e` (32), `s_v` (32), `s_s` (32). |
+| `entries` | 228 each | Per output: `identity` (64: $`P \mathbin{\Vert} Q`$, two x-only keys), `position` (4, `u32` big-endian), `signature` (64), $`e`$ (32), $`s_v`$ (32), $`s_s`$ (32). |
 
-The total is `83 + 228n` bytes. In JSON a release is `hex`. `position` is the output's position in the lock's Pay branch. Entries are in strictly increasing order of `position`, with no two the same identity. A reader MUST refuse bytes that fail the framing of [01-primitives.md](01-primitives.md), a count above 64 or zero or larger than the bytes that remain allow, an identity whose `P` or `Q` is not a valid x-only key, positions that do not increase, a repeated identity, and `e`, `s_v` or `s_s` that is not a scalar below `n`.
+The total is $`83 + 228n`$ bytes. In JSON a release is `hex`. `position` is the output's position in the lock's Pay branch. Entries are in strictly increasing order of `position`, with no two the same identity. A reader MUST refuse bytes that fail the framing of [01-primitives.md](01-primitives.md), a count above 64 or zero or larger than the bytes that remain allow, an identity whose $`P`$ or $`Q`$ is not a valid x-only key, positions that do not increase, a repeated identity, and $`e`$, $`s_v`$ or $`s_s`$ that is not a scalar below $`n`$.
 
 ### What is signed
 
-All the entries of one release sign the same 32-byte digest, each under the owner key `P` of its identity:
+All the entries of one release sign the same 32-byte digest, each under the owner key $`P`$ of its identity:
 
-```text
-body   = "LICASH-SP\x03" ‖ keyset id ‖ 33 zero bytes ‖ BE32(n) ‖ identity_1 ‖ ... ‖ identity_n ‖ lock id
-id     = TH("licash/source-proposal/v3", body)
-digest = TH("licash/authorize-plain/v2", id)
+```math
+\begin{aligned}
+\mathit{body} &= \texttt{"LICASH-SP}\backslash\texttt{x03"} \mathbin{\Vert} \text{keyset id} \mathbin{\Vert} \text{33 zero bytes} \mathbin{\Vert} \mathrm{BE32}(n) \mathbin{\Vert} \mathit{identity}_1 \mathbin{\Vert} \ldots \mathbin{\Vert} \mathit{identity}_n \mathbin{\Vert} \text{lock id} \\
+\mathrm{id} &= \mathrm{TH}(\texttt{"licash/source-proposal/v3"}, \mathit{body}) \\
+\mathit{digest} &= \mathrm{TH}(\texttt{"licash/authorize-plain/v2"}, \mathrm{id})
+\end{aligned}
 ```
 
 with the identities in the entries' order. The body begins as a proposal's does, with 33 zero bytes where its ephemeral key is, so that a statement reads a release as an owner-signed spend of those identities ([10-recovery.md](10-recovery.md)); after the inputs it holds only the lock's id, so that it is not a proposal.
 
 ### What shows the output is the lock's
 
-Each entry proves that its identity opens the lock's Pay output at its position, without revealing the amount: knowledge of `(v, s)` with `C - m·Xm = v·Xv + s·G`, where `C` is the output's commitment and `m = THs("licash/value/m", P, Q)` ([02-notes.md](02-notes.md)). The prover draws random scalars `a` and `b`, and:
+Each entry proves that its identity opens the lock's Pay output at its position, without revealing the amount: knowledge of $`(v, s)`$ with $`C - m \cdot X_m = v \cdot X_v + s \cdot G`$, where $`C`$ is the output's commitment and $`m = \mathrm{THs}(\texttt{"licash/value/m"}, P, Q)`$ ([02-notes.md](02-notes.md)). The prover draws random scalars $`a`$ and $`b`$, and:
 
-```text
-R   = a·Xv + b·G
-e   = THs("licash/value/release", value keyset id, lock id, LE32(position), identity, C, R)
-s_v = a + e·v
-s_s = b + e·s
+```math
+\begin{aligned}
+R &= a \cdot X_v + b \cdot G \\
+e &= \mathrm{THs}(\texttt{"licash/value/release"}, \text{value keyset id}, \text{lock id}, \mathrm{LE32}(\mathit{position}), \mathit{identity}, C, R) \\
+s_v &= a + e \cdot v \\
+s_s &= b + e \cdot s
+\end{aligned}
 ```
 
-with the value keyset id of [02-notes.md](02-notes.md) (the id of the credential keyset, not the note keyset id that the release's `keyset` and its signed body carry), `lock id` the 32 bytes of the proposal id, `identity` 64 bytes, `C` and `R` 33 bytes, and `position` little-endian here (it is big-endian in the release's bytes). `e` is the 32-byte hash reduced modulo `n`, `v` and `s` are the opening of the output ([02-notes.md](02-notes.md)), and `R` is written in the transcript as 33 bytes. The verifier computes `Y = C - m·Xm`, `R' = s_v·Xv + s_s·G - e·Y`, and accepts exactly when `e` equals the same hash over `R'`. The proof binds an identity to an output against parties that do not know the discrete logarithms of `Xv` and `Xm`: the hub is the verifier, and the statement checks the openings of the items it reads itself.
+with the value keyset id of [02-notes.md](02-notes.md) (the id of the credential keyset, not the note keyset id that the release's `keyset` and its signed body carry), $`\text{lock id}`$ the 32 bytes of the proposal id, $`\mathit{identity}`$ 64 bytes, $`C`$ and $`R`$ 33 bytes, and $`\mathit{position}`$ little-endian here (it is big-endian in the release's bytes). $`e`$ is the 32-byte hash reduced modulo $`n`$, $`v`$ and $`s`$ are the opening of the output ([02-notes.md](02-notes.md)), and $`R`$ is written in the transcript as 33 bytes. The verifier computes $`Y = C - m \cdot X_m`$, $`R' = s_v \cdot X_v + s_s \cdot G - e \cdot Y`$, and accepts exactly when $`e`$ equals the same hash over `R'`. The proof binds an identity to an output against parties that do not know the discrete logarithms of $`X_v`$ and $`X_m`$: the hub is the verifier, and the statement checks the openings of the items it reads itself.
 
 ### Verifying a release
 
-A verifier of a release for a lock `L` MUST check, in this order: the shape above; `L` is a lock of the keyset the release names; the release's `lock` is `L`'s id; and, for each entry, `position` is below the number of `L`'s Pay outputs, the signature verifies under the identity's owner key over the digest, and the proof verifies against the commitment of the Pay output at `position`. Releases together cover the lock when each verifies, no Pay output is released twice, and every Pay output is released.
+A verifier of a release for a lock $`L`$ MUST check, in this order: the shape above; $`L`$ is a lock of the keyset the release names; the release's `lock` is $`L`$'s id; and, for each entry, `position` is below the number of $`L`$'s Pay outputs, the signature verifies under the identity's owner key over the digest, and the proof verifies against the commitment of the Pay output at `position`. Releases together cover the lock when each verifies, no Pay output is released twice, and every Pay output is released.
 
 ### POST /v1/refund/released
 
@@ -552,43 +556,43 @@ A route moves a payment across hubs with one lock per hub, the recipient's hub f
 
 ### The terms of a hop
 
-For the lock at hop `i`, the parameters of its hub, and of the party that pays upstream after it:
+For the lock at hop $`i`$, the parameters of its hub, and of the party that pays upstream after it:
 
 | Term | Meaning |
 | --- | --- |
-| `w` (`window`) | The hub's response window: the most blocks a lock it admits lives. `locks.window`. |
+| $`w`$ (`window`) | The hub's response window: the most blocks a lock it admits lives. `locks.window`. |
 | `depth` | The lock's activation depth. |
 | `reaction` | Blocks the hub needs to produce and confirm its response. `locks.reaction`. |
 | `confirm` | Blocks within which a transaction the party broadcasts confirms: an activation upstream, or a refund request and its claim body. |
 | `detect` | Blocks to read the secret from Bitcoin. |
 | `margin` | Blocks the party needs to act on the secret upstream. |
-| `span` | Blocks from a refund request in a block until the hub's disclosure of the secret can no longer count in a contract of graph `g`: `response_window + publication_window` when `g >= 17`, else `response_window + contest_window + assert_window` ([07-contract.md](07-contract.md)). |
+| `span` | Blocks from a refund request in a block until the hub's disclosure of the secret can no longer count in a contract of graph $`g`$: $`\mathit{response\_window} + \mathit{publication\_window}`$ when $`g \ge 17`$, else $`\mathit{response\_window} + \mathit{contest\_window} + \mathit{assert\_window}`$ ([07-contract.md](07-contract.md)). |
 
 **Reference default:** a swap provider's `detect` is 1, its `confirm` 33 and its `margin` 12, and it adds a grace of 2 blocks to the forced lead.
 
 ### The inequality
 
-Let `e` be the expiry of a lock and `e_in` the expiry of the lock upstream of it. A lock at a hub admits only when `e > now` and `e + depth + reaction <= now + w` ([Acceptable expiry, depth and start](#acceptable-expiry-depth-and-start)).
+Let $`e`$ be the expiry of a lock and $`e_{\mathrm{in}}`$ the expiry of the lock upstream of it. A lock at a hub admits only when $`e > \mathit{now}`$ and $`e + \mathit{depth} + \mathit{reaction} \le \mathit{now} + w`$ ([Acceptable expiry, depth and start](#acceptable-expiry-depth-and-start)).
 
 When the party issued the downstream lock itself, or trusts its hub to show it the secret, the lock upstream MUST outlive the downstream one by the party's activation:
 
-```text
-e_in >= e + detect + confirm + margin + 1
+```math
+e_{\mathrm{in}} \ge e + \mathit{detect} + \mathit{confirm} + \mathit{margin} + 1
 ```
 
-The party's payee reveals the secret to it before `e`, or activates the lock on Bitcoin, so that the party holds the secret and has activated upstream, with margin, by `e + detect + confirm`.
+The party's payee reveals the secret to it before $`e`$, or activates the lock on Bitcoin, so that the party holds the secret and has activated upstream, with margin, by $`e + \mathit{detect} + \mathit{confirm}`$.
 
 When the party paid a lock it did not issue (a swap provider that pays at a hub), the hub can keep the secret, and the party obtains it only by forcing a refund request on Bitcoin that the hub can void only by disclosing the secret in time. A refund is owed only once the lock expired at depth, the hub then has its reaction to answer on its own, and the request confirms within `confirm`. The lock upstream MUST then satisfy:
 
-```text
-e_in >= e + depth + reaction + confirm + span + detect + margin + 1
+```math
+e_{\mathrm{in}} \ge e + \mathit{depth} + \mathit{reaction} + \mathit{confirm} + \mathit{span} + \mathit{detect} + \mathit{margin} + 1
 ```
 
-which is [docs/protocol.md](../protocol.md)'s `e_in > e_out + forced span + confirm + detect + margin`, with `depth` and `reaction` in the forced span. The upstream hub's `w` must admit that expiry: `e_in + depth_in + reaction_in <= now + w_in`. A party that knows nothing of the contracts protecting its notes at the hub takes `span` as the hub's `window` and `depth` as the hub's least, `max(min_depth, 1)`, and the lead is then `forced + confirm + detect + margin + 1`, `forced` being `locks.forced` of [The hub's lock terms](#the-hubs-lock-terms).
+which is [docs/protocol.md](../protocol.md)'s $`e_{\mathrm{in}} > e_{\mathrm{out}} + \text{forced span} + \mathit{confirm} + \mathit{detect} + \mathit{margin}`$, with `depth` and `reaction` in the forced span. The upstream hub's $`w`$ must admit that expiry: $`e_{\mathrm{in}} + \mathit{depth}_{\mathrm{in}} + \mathit{reaction}_{\mathrm{in}} \le \mathit{now} + w_{\mathrm{in}}`$. A party that knows nothing of the contracts protecting its notes at the hub takes `span` as the hub's `window` and `depth` as the hub's least, $`\max(\mathit{min\_depth}, 1)`$, and the lead is then $`\mathit{forced} + \mathit{confirm} + \mathit{detect} + \mathit{margin} + 1`$, $`\mathit{forced}`$ being `locks.forced` of [The hub's lock terms](#the-hubs-lock-terms).
 
 ### What each hop checks
 
-`expiries(terminal, route)` computes the expiries of a route of `m` locks, the recipient's lock first: `e_0 = terminal`, and `e_{k+1} = e_k + detect_k + confirm_k + margin_k + 1` with the parameters of hop `k`. A route is admissible at height `now` when it has one expiry per hop (a route of no hop, with no expiry, is admissible), each hop admits its expiry (`e_k > now` and `e_k + depth_k + reaction_k <= now + w_k`, none of the sums overflowing), and each `e_{k+1} >= e_k + detect_k + confirm_k + margin_k + 1`. Each hop MUST check, for the lock it makes at its hub:
+`expiries(terminal, route)` computes the expiries of a route of $`m`$ locks, the recipient's lock first: $`e_0 = \mathit{terminal}`$, and $`e_{k+1} = e_k + \mathit{detect}_k + \mathit{confirm}_k + \mathit{margin}_k + 1`$ with the parameters of hop $`k`$. A route is admissible at height $`\mathit{now}`$ when it has one expiry per hop (a route of no hop, with no expiry, is admissible), each hop admits its expiry ($`e_k > \mathit{now}`$ and $`e_k + \mathit{depth}_k + \mathit{reaction}_k \le \mathit{now} + w_k`$, none of the sums overflowing), and each $`e_{k+1} \ge e_k + \mathit{detect}_k + \mathit{confirm}_k + \mathit{margin}_k + 1`$. Each hop MUST check, for the lock it makes at its hub:
 
 - the hub's own admission rules, from its info;
 - that the lock upstream of it expires no earlier than the inequality above for the hop that pays it, the forced one when the party did not issue the lock;
@@ -604,13 +608,13 @@ A wallet MUST, before it sends a lock:
 
 - Make it only at a hub whose info has `locks` (not `null`), and for a point lock only at a hub naming `point-locks`, for a transaction lock only one naming `tx-locks`.
 - Name the checkpoint of `locks.checkpoint`, and the network of that checkpoint as the lock's `profile`.
-- Take `depth` as at least `max(min_depth, 1)` for a hash or point lock, and at least `locks.tx_depth` for a transaction lock.
-- Take `expiry > locks.height` and `expiry <= latest_expiry(depth)` ([The hub's lock terms](#the-hubs-lock-terms)). Of a transaction lock, `expiry > start`, with `start` at least `locks.height`.
+- Take `depth` as at least $`\max(\mathit{min\_depth}, 1)`$ for a hash or point lock, and at least `locks.tx_depth` for a transaction lock.
+- Take $`\mathit{expiry} > \mathtt{locks.height}`$ and $`\mathit{expiry} \le \mathrm{latest\_expiry}(\mathit{depth})`$ ([The hub's lock terms](#the-hubs-lock-terms)). Of a transaction lock, $`\mathit{expiry} > \mathit{start}`$, with `start` at least `locks.height`.
 - Give each branch a fee of at least the hub's due, and a branch of no more outputs than the hub takes.
 - Build a witness that proves both branches. It SHOULD record the lock before it sends it, so that a lost answer is not a lost lock.
-- A wallet that protects its notes at the hub with a contract MUST choose an expiry such that `expiry + depth` is not past the height after which that contract can no longer claim the lock's Refund on Bitcoin.
+- A wallet that protects its notes at the hub with a contract MUST choose an expiry such that $`\mathit{expiry} + \mathit{depth}`$ is not past the height after which that contract can no longer claim the lock's Refund on Bitcoin.
 
-**Reference default:** a wallet that asks for no expiry takes `latest_expiry(depth)`. The reference makes the Refund branch one output to itself and the Pay branch one output to the payee, and one for its change if the notes it spends are worth more than the amount and the fee.
+**Reference default:** a wallet that asks for no expiry takes $`\mathrm{latest\_expiry}(\mathit{depth})`$. The reference makes the Refund branch one output to itself and the Pay branch one output to the payee, and one for its change if the notes it spends are worth more than the amount and the fee.
 
 After the hub answers, the wallet MUST check the certificate against the proposal it sent: the keyset, the signature and the metadata ([The certificate](#the-certificate)). A hub that does not answer leaves the lock pending, and the wallet follows it later with `GET /v1/lock/{id}`.
 
@@ -620,14 +624,14 @@ When the wallet reads the lock's state it MUST check it as [Lock state](#lock-st
 
 - `settled` is `refund`: ask `POST /v1/refund` for the issuances, and keep the Refund notes it opens.
 - A secret is known (`preimage` is not `null`, even if `settled` is): ask `POST /v1/settle`. A refusal `lock_expired` means the secret came too late, and the lock is refunded once expired at depth. A state with `settled` `"pay"` and no `preimage` is a hub that failed: the wallet takes it as unavailable.
-- Neither: ask `POST /v1/refund` once the hub's height is at least `expiry + depth`. A refusal `unexpired` or `activated` means the hub owes another branch: wait.
+- Neither: ask `POST /v1/refund` once the hub's height is at least $`\mathit{expiry} + \mathit{depth}`$. A refusal `unexpired` or `activated` means the hub owes another branch: wait.
 - A transaction lock: ask `POST /v1/lock/{id}/decide` once the state's `decision` or `settled` is present; `unexpired` means wait.
 
 The wallet MUST keep the notes of the branch the hub issued, each verified, and nothing of the other.
 
 ### Reading a lock as a payee
 
-A payee is told of a lock by its id (by the payer, by a swap provider, or by the hub for a hub's own lock) and the hub it is at. It reads `GET /v1/lock/{id}` at that hub and checks the state as [Lock state](#lock-state-get-v1lockid) says. It then derives from the proposal the Pay outputs that are its own, as it derives the outputs of any spend ([02-notes.md](02-notes.md)), and sums their amounts. A lock with no Pay output of its own pays it nothing, and the wallet refuses to claim it. The `kind` of the state (an absent `kind` is `hash`) says what pays it: a preimage of the terms' hash, or, of a point lock, a scalar `t` with `t·G = T` that the payee holds or learns from the state's `preimage` or from an activation on Bitcoin. A payee claims by revealing the secret with `POST /v1/settle` under the rules of [Before revealing a secret](#before-revealing-a-secret), then opens each issuance of the answer with the opening it derived, verifies the note ([Settling, refunding and deciding](#settling-refunding-and-deciding)) and keeps it. Before it reveals, what the hub shows it of the lock is the proposal, the certificate, the owner signatures and the checkpoint of the state, which are what it needs to claim the lock on Bitcoin should the hub not issue its notes ([09-claim.md](09-claim.md), [10-recovery.md](10-recovery.md)).
+A payee is told of a lock by its id (by the payer, by a swap provider, or by the hub for a hub's own lock) and the hub it is at. It reads `GET /v1/lock/{id}` at that hub and checks the state as [Lock state](#lock-state-get-v1lockid) says. It then derives from the proposal the Pay outputs that are its own, as it derives the outputs of any spend ([02-notes.md](02-notes.md)), and sums their amounts. A lock with no Pay output of its own pays it nothing, and the wallet refuses to claim it. The `kind` of the state (an absent `kind` is `hash`) says what pays it: a preimage of the terms' hash, or, of a point lock, a scalar $`t`$ with $`t \cdot G = T`$ that the payee holds or learns from the state's `preimage` or from an activation on Bitcoin. A payee claims by revealing the secret with `POST /v1/settle` under the rules of [Before revealing a secret](#before-revealing-a-secret), then opens each issuance of the answer with the opening it derived, verifies the note ([Settling, refunding and deciding](#settling-refunding-and-deciding)) and keeps it. Before it reveals, what the hub shows it of the lock is the proposal, the certificate, the owner signatures and the checkpoint of the state, which are what it needs to claim the lock on Bitcoin should the hub not issue its notes ([09-claim.md](09-claim.md), [10-recovery.md](10-recovery.md)).
 
 ### Before revealing a secret
 
@@ -637,8 +641,8 @@ A wallet that is the payee of a lock reveals its secret to the hub with `POST /v
 2. Check the lock is not refunded (`settled` is not `refund`), and that the wallet has not released it early.
 3. Hold a proof of the lock on Bitcoin: the state's `signatures` and `checkpoint`, checked as above. A wallet that has none MUST NOT reveal the secret, unless the secret is public already.
 4. Record the lock as owed to it (the proposal, the certificate, the owner signatures, the secret, the checkpoint, the expiry and depth) before it asks the hub, so that it can claim the notes on Bitcoin should the hub not issue them.
-5. Take the height as the highest of the hub's `locks.height`, the chain's height as the wallet knows it of itself, and any height another hub told it, and refuse unless `height + CLAIM_MARGIN < expiry`. A hub whose info has no `locks` counts as at an unbounded height: the wallet refuses.
-6. Of a point lock, and of a lock paying a deposit while the wallet knows the chain's height of itself, ask the contracts the wallet keeps at the hub. Where a contract protects notes at the hub and none claims the lock on Bitcoin, refuse. Where one claims it, refuse unless the lock's checkpoint is on the chain as the wallet sees it and `height + PROTECTED_MARGIN - 1 < expiry`, the height being the wallet's own. Where the wallet keeps no such contracts or none protects notes at the hub, the secret (the scalar of a point lock too) is revealed on trust in the hub, with the margin of item 5 alone, as the preimage of any other hash lock is.
+5. Take the height as the highest of the hub's `locks.height`, the chain's height as the wallet knows it of itself, and any height another hub told it, and refuse unless $`\mathit{height} + \mathit{CLAIM\_MARGIN} < \mathit{expiry}`$. A hub whose info has no `locks` counts as at an unbounded height: the wallet refuses.
+6. Of a point lock, and of a lock paying a deposit while the wallet knows the chain's height of itself, ask the contracts the wallet keeps at the hub. Where a contract protects notes at the hub and none claims the lock on Bitcoin, refuse. Where one claims it, refuse unless the lock's checkpoint is on the chain as the wallet sees it and $`\mathit{height} + \mathit{PROTECTED\_MARGIN} - 1 < \mathit{expiry}`$, the height being the wallet's own. Where the wallet keeps no such contracts or none protects notes at the hub, the secret (the scalar of a point lock too) is revealed on trust in the hub, with the margin of item 5 alone, as the preimage of any other hash lock is.
 
 Items 3 to 6 do not apply to a secret the hub holds already: where the state shows `settled` `"pay"` with a `preimage`, or the wallet recorded the lock as owed before and its first request was lost, the wallet asks again at any height. A secret that is public already, as one read from Bitcoin, is shown with no proof against it and at any height until the hub refuses.
 
@@ -656,15 +660,15 @@ A payer of a transaction lock gives each payee what it needs to check the lock a
 | --- | --- | --- |
 | `tag` | 4 | `LCTL` |
 | `version` | 1 | `0x01` |
-| `hub` | `2 + len` | `u16` length, then the hub's URL as UTF-8. |
+| `hub` | $`2 + \mathrm{len}`$ | `u16` length, then the hub's URL as UTF-8. |
 | `keyset` | 32 | The note keyset id. |
 | `index` | 4 | `u32`: the payee's position among the Pay outputs. |
-| `proposal` | `4 + len` | `u32` length, then the proposal's commitment bytes. |
-| `certificate` | `4 + len` | `u32` length, then the certificate. |
-| `signatures` | `2 + 64n` | `u16` count, then the owner signatures. |
-| `anchor` | `2 + len` | `u16` length, then the checkpoint's bytes. |
-| `transaction` | `4 + len` | `u32` length, then `X` without witnesses. |
+| `proposal` | $`4 + \mathrm{len}`$ | `u32` length, then the proposal's commitment bytes. |
+| `certificate` | $`4 + \mathrm{len}`$ | `u32` length, then the certificate. |
+| `signatures` | $`2 + 64n`$ | `u16` count, then the owner signatures. |
+| `anchor` | $`2 + \mathrm{len}`$ | `u16` length, then the checkpoint's bytes. |
+| `transaction` | $`4 + \mathrm{len}`$ | `u32` length, then $`X`$ without witnesses. |
 
 A reader MUST refuse bytes that do not start with the tag and the version, that are cut short, that continue past the last field, or whose URL is not valid UTF-8.
 
-A payee MUST, before it relies on a transaction lock: verify the certificate authenticates the proposal with the signatures; check the checkpoint's commitment is the terms' and that the terms' network is its own; check `X` parses as a transaction without witnesses of the terms' `txid` and the `txid` it expects; check the terms' depth is at least what it expects and the expiry at most what it allows; check the lock pays it exactly what it expects in exactly one Pay output at `index`; check the chain has not reached the expiry; check a contract of its own at the hub claims the lock on Bitcoin, its checkpoint is of the chain as it sees it, and `expiry + depth` is not after the height at which its contracts there close; and record the lock as owed before it relies on it. It then asks `POST /v1/lock/{id}/decide` and keeps the Pay notes only if the hub decided Pay.
+A payee MUST, before it relies on a transaction lock: verify the certificate authenticates the proposal with the signatures; check the checkpoint's commitment is the terms' and that the terms' network is its own; check $`X`$ parses as a transaction without witnesses of the terms' `txid` and the `txid` it expects; check the terms' depth is at least what it expects and the expiry at most what it allows; check the lock pays it exactly what it expects in exactly one Pay output at `index`; check the chain has not reached the expiry; check a contract of its own at the hub claims the lock on Bitcoin, its checkpoint is of the chain as it sees it, and $`\mathit{expiry} + \mathit{depth}`$ is not after the height at which its contracts there close; and record the lock as owed before it relies on it. It then asks `POST /v1/lock/{id}/decide` and keeps the Pay notes only if the hub decided Pay.

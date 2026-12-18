@@ -32,7 +32,7 @@ An event carries exactly these three tags, in this order. The role selects the v
 | --- | --- | --- | --- | --- |
 | `d` | `hub` | `swaps` | `bridge` | The role (NIP-01 identifier). |
 | `t` | `licash-hub` | `licash-swaps` | `licash-bridge` | The topic a client filters on. |
-| `expiration` | the decimal string of `created_at + 7200` | the same | the same | NIP-40: the event expires 2 hours (7200 seconds) after it was signed. |
+| `expiration` | the decimal string of $`\mathit{created\_at} + 7200`$ | the same | the same | NIP-40: the event expires 2 hours (7200 seconds) after it was signed. |
 
 `created_at` is the time of signing, in seconds since the epoch. A reader takes the first `d` tag and the first `expiration` tag of an event. A reader does not check the `t` tag: relays filter on it.
 
@@ -186,7 +186,7 @@ The announcing key is any secp256k1 key that the service names in its info docum
 
 The announcing key and the `nostr` of the service's info document MUST be the same key.
 
-**Reference default:** the reference hub derives its key from its seed: the secret key is `TH("licash-hub/nostr", seed)`, with `seed` the hub's 32 bytes, and the key is invalid (and the hub refuses to start) in the negligible case that this value is zero or not below `n`. The hub names the x-only public key of that secret in `nostr`. The reference swap provider and bridge use a random 32-byte secret chosen once when they are created; the bridge announces under the key its Nostr Wallet Connect service answers as.
+**Reference default:** the reference hub derives its key from its seed: the secret key is $`\mathrm{TH}(\texttt{"licash-hub/nostr"}, \mathit{seed})`$, with $`\mathit{seed}`$ the hub's 32 bytes, and the key is invalid (and the hub refuses to start) in the negligible case that this value is zero or not below $`n`$. The hub names the x-only public key of that secret in `nostr`. The reference swap provider and bridge use a random 32-byte secret chosen once when they are created; the bridge announces under the key its Nostr Wallet Connect service answers as.
 
 ## Relays
 

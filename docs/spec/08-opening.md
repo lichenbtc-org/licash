@@ -62,13 +62,13 @@ The transaction `F` has the same txid whether or not its inputs are signed, so e
 | `funded` | decimal `u32` | no | Sat of the cap the holder funds herself. Default 0. |
 | `setup` | `hex(32)` | no | The digest of her own Groth16 setup, which the hub already holds ready (see the section Setups). |
 
-The hub answers 400 for a missing `cap` or `blocks`, a parameter that is not a decimal `u32`, a `setup` that is not 32 bytes of hex, a `cap` or `blocks` outside the hub's range (see `ContractRange` in [04-hub-api.md](04-hub-api.md)), a `cap` that is not a cap (below), and a `funded` above `cap`. It answers 503 while it admits no new opening, lends less than `cap - funded` now, or its ledger or chain is unavailable. A `setup` the hub does not hold ready is a 400 (also when the hub opens no contract under a setup of a holder's own). Errors carry a plain text reason, not a problem document ([04-hub-api.md](04-hub-api.md)); the answer to a success is raw bytes, not JSON. At most 2 quotes are answered at once (**Reference default**), the others are 503.
+The hub answers 400 for a missing `cap` or `blocks`, a parameter that is not a decimal `u32`, a `setup` that is not 32 bytes of hex, a `cap` or `blocks` outside the hub's range (see `ContractRange` in [04-hub-api.md](04-hub-api.md)), a `cap` that is not a cap (below), and a `funded` above `cap`. It answers 503 while it admits no new opening, lends less than $`\mathit{cap} - \mathit{funded}`$ now, or its ledger or chain is unavailable. A `setup` the hub does not hold ready is a 400 (also when the hub opens no contract under a setup of a holder's own). Errors carry a plain text reason, not a problem document ([04-hub-api.md](04-hub-api.md)); the answer to a success is raw bytes, not JSON. At most 2 quotes are answered at once (**Reference default**), the others are 503.
 
-A cap is valid when `2^17 - 1 <= cap <= 2^31 - 1` and the rest `cap - (2^b - 1)` is 0 or at least 512, where `b = floor(log2(cap + 1))` (`is_cap`).
+A cap is valid when $`2^{17} - 1 \le \mathit{cap} \le 2^{31} - 1`$ and the rest $`\mathit{cap} - (2^b - 1)`$ is 0 or at least 512, where $`b = \lfloor \log_2(\mathit{cap} + 1) \rfloor`$ (`is_cap`).
 
 ### The Offer
 
-The Offer is `Quote ‖ lock ‖ response_window`. Integers are big-endian.
+The Offer is $`\mathrm{Quote} \mathbin{\Vert} \mathit{lock} \mathbin{\Vert} \mathit{response\_window}`$. Integers are big-endian.
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -116,23 +116,23 @@ The Offer is `Quote ‖ lock ‖ response_window`. Integers are big-endian.
 
 The Quote is 422 + L bytes (the 4-byte length of the checkpoint included) and the Offer 428 + L. The release test `an_offer_and_an_opening_are_as_released` pins an Offer of 532 bytes (L = 104) and an Opening ([Open](#open)) of 597 bytes: 422 + 104 + 4 + 3 + 64 for an Open envelope of 3 bytes. A reader MUST refuse an Offer that is truncated or continues past its last field. The meaning of each field of the graph, recipe, chain, limits and fees is the Base's: [07-contract.md](07-contract.md) lists them.
 
-The hub fills `lock = max_headers - 144` and `bounds_response_window` = its response window.
+The hub fills $`\mathit{lock} = \mathit{max\_headers} - 144`$ and `bounds_response_window` = its response window.
 
 ### How a hub prices a contract
 
-The price the holder pays from her deposit coin is `reserve_alice + opening_fee_quote`, and her coin also pays her own part, `deposit_units` sat, which comes back to her as notes ([Funded notes](#funded-notes)). The coin is spent whole: it MUST be a P2TR coin of at least `reserve_alice + opening_fee_quote + deposit_units` sat and leave less than `dust` above that.
+The price the holder pays from her deposit coin is $`\mathit{reserve\_alice} + \mathit{opening\_fee\_quote}`$, and her coin also pays her own part, `deposit_units` sat, which comes back to her as notes ([Funded notes](#funded-notes)). The coin is spent whole: it MUST be a P2TR coin of at least $`\mathit{reserve\_alice} + \mathit{opening\_fee\_quote} + \mathit{deposit\_units}`$ sat and leave less than `dust` above that.
 
-The hub's fee is `opening_fee_quote = opening + interest + interest_funded`, with `rate(ppm, sats, blocks, year_blocks) = floor(ppm * sats * blocks / (1,000,000 * year_blocks))`:
+The hub's fee is $`\mathit{opening\_fee\_quote} = \mathit{opening} + \mathit{interest} + \mathit{interest\_funded}`$, with $`\mathrm{rate}(\mathit{ppm}, \mathit{sats}, \mathit{blocks}, \mathit{year\_blocks}) = \lfloor \mathit{ppm} \times \mathit{sats} \times \mathit{blocks} / (1{,}000{,}000 \times \mathit{year\_blocks}) \rfloor`$:
 
-- `opening` is the hub's fixed fee.
-- `interest = rate(ppm_year, cap - funded, blocks, year_blocks)`.
-- `interest_funded = rate(ppm_year_funded, funded, blocks, year_blocks)`.
-- `funded` is taken as at most `cap`, and the products are computed without overflow (the rate saturates at `2^64 - 1`, and `year_blocks` below 1 counts as 1).
-- Under load the hub surcharges its fixed fee and both rates by `2^step`. With `live` contracts of at most `max`, `step = min(4, max(0, floor(live * 8 / max) - 3))`, and no opening is taken once `live >= max` (503). The `own_setup_fee` is added after the surcharge, not multiplied by it.
+- $`\mathit{opening}`$ is the hub's fixed fee.
+- $`\mathit{interest} = \mathrm{rate}(\mathit{ppm\_year}, \mathit{cap} - \mathit{funded}, \mathit{blocks}, \mathit{year\_blocks})`$.
+- $`\mathit{interest\_funded} = \mathrm{rate}(\mathit{ppm\_year\_funded}, \mathit{funded}, \mathit{blocks}, \mathit{year\_blocks})`$.
+- `funded` is taken as at most `cap`, and the products are computed without overflow (the rate saturates at $`2^{64} - 1`$, and `year_blocks` below 1 counts as 1).
+- Under load the hub surcharges its fixed fee and both rates by $`2^{\mathit{step}}`$. With $`\mathit{live}`$ contracts of at most $`\mathit{max}`$, $`\mathit{step} = \min(4, \max(0, \lfloor \mathit{live} \times 8 / \mathit{max} \rfloor - 3))`$, and no opening is taken once $`\mathit{live} \ge \mathit{max}`$ (503). The `own_setup_fee` is added after the surcharge, not multiplied by it.
 
-**Reference default:** fixed fee 10,000 sat, `ppm_year` 50,000, `ppm_year_funded` 0, `year_blocks` 52,560 (365 days of 144 blocks, 1,051,200 on Mutinynet), `max` 32 live contracts. The surcharge starts at `live >= 16`. A hub that opens contracts under the holder's own setup adds an `own_setup_fee` to the fixed fee (a quote with a `setup` parameter). The quote for a contract of `blocks` has `max_headers = blocks + 144`.
+**Reference default:** fixed fee 10,000 sat, `ppm_year` 50,000, `ppm_year_funded` 0, `year_blocks` 52,560 (365 days of 144 blocks, 1,051,200 on Mutinynet), `max` 32 live contracts. The surcharge starts at $`\mathit{live} \ge 16`$. A hub that opens contracts under the holder's own setup adds an `own_setup_fee` to the fixed fee (a quote with a `setup` parameter). The quote for a contract of `blocks` has $`\mathit{max\_headers} = \mathit{blocks} + 144`$.
 
-**Reference default** terms of a quote, by network (all `unit_sats` 1, `low_bits` 9, `commit_fee` and `presign_fee` 1,000 sat, `dust` 330 sat, `delta` and `delta_prime` 6, `deadline_margin` 2, `bits = max(floor(log2(cap + 1)), 17)`, `publication_window` 6, `contest_window` as the floors below, `max_rate_sat_per_kvb` 10,000):
+**Reference default** terms of a quote, by network (all `unit_sats` 1, `low_bits` 9, `commit_fee` and `presign_fee` 1,000 sat, `dust` 330 sat, `delta` and `delta_prime` 6, `deadline_margin` 2, $`\mathit{bits} = \max(\lfloor \log_2(\mathit{cap} + 1) \rfloor, 17)`$, `publication_window` 6, `contest_window` as the floors below, `max_rate_sat_per_kvb` 10,000):
 
 | Network | `challenge_window` | `answer_window` | `to_self_delay` | `funding_depth` | response window | `assert_window` | `reserve_hub` (sat) | Least `blocks` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -154,13 +154,13 @@ A hub MUST open on a quote it gave: an Open whose quote equals, byte for byte, t
 The holder MUST make these checks before the first message leaves her, except the last, which she makes when she builds the Base she expects from Terms. The reference makes them in this order, which another party cannot observe. A failure ends the attempt with nothing sent.
 
 1. The Offer answers what she asked: `cap` and `lock` equal the requested `cap` and `blocks`, and `deposit_units` equals the requested `funded`. The quote's keyset is one the hub shows its wallets in its info ([04-hub-api.md](04-hub-api.md)).
-2. The price `reserve_alice + opening_fee_quote` is within her ceiling (**Reference default:** one the wallet sets, and a sanity bound on the fee relative to her coin when she sets none). Her coin leaves less than `dust` after `price + deposit_units`.
-3. The checkpoint's height is at most her chain's tip, and the checkpoint she builds the Base with is the one her own chain source gives for that height. The close is `close_height = min(tip + blocks, checkpoint height + lock)`, and `tip + blocks - close_height <= 36` (a quote older than that sells her blocks it never covers). The request height is `close_height - (after_assert + response_window + contest_window + assert_window)`, and MUST be above her tip, where `after_assert = max(challenge_window + answer_window + delta + delta_prime + 12, 140)`.
-4. Her response window is `max(8, bounds_response_window, publication_window + 2)`, and at most the ceiling below.
+2. The price $`\mathit{reserve\_alice} + \mathit{opening\_fee\_quote}`$ is within her ceiling (**Reference default:** one the wallet sets, and a sanity bound on the fee relative to her coin when she sets none). Her coin leaves less than `dust` after $`\mathit{price} + \mathit{deposit\_units}`$.
+3. The checkpoint's height is at most her chain's tip, and the checkpoint she builds the Base with is the one her own chain source gives for that height. The close is $`\mathit{close\_height} = \min(\mathit{tip} + \mathit{blocks}, \text{checkpoint height} + \mathit{lock})`$, and $`\mathit{tip} + \mathit{blocks} - \mathit{close\_height} \le 36`$ (a quote older than that sells her blocks it never covers). The request height is $`\mathit{close\_height} - (\mathit{after\_assert} + \mathit{response\_window} + \mathit{contest\_window} + \mathit{assert\_window})`$, and MUST be above her tip, where $`\mathit{after\_assert} = \max(\mathit{challenge\_window} + \mathit{answer\_window} + \mathit{delta} + \mathit{delta\_prime} + 12, 140)`$.
+4. Her response window is $`\max(8, \mathit{bounds\_response\_window}, \mathit{publication\_window} + 2)`$, and at most the ceiling below.
 5. The quote's floors and ceilings (`Quote::check`), in this order, each a refusal when violated: `challenge_window`, `contest_window`, `publication_window`, `to_self_delay`, `funding_depth` and `work_depth` at least the floors of the table below; then `response_window`, `publication_window`, `contest_window`, `challenge_window`, `answer_window`, `to_self_delay`, `delta` and `delta_prime` at most 1,008; `assert_window` at most its ceiling; `instances` at most 128; where the graph id is 18 or above, `reserve_alice` is 0; otherwise her reserve affords a forced close of the widest filing at the rate floor of the table ([The forced-close affordability rule](#the-forced-close-affordability-rule)).
 6. The graph is one she can play. The graph id MUST be at least 16. The program she trusts MUST decide every rule the graph id turns on, as the table below says. For a graph id of 16 or 17 (leaf envelopes, a reserve of hers) the purse of the rule below MUST exist. Under mock trust she MUST NOT carry a setup of her own. **Reference default:** the reference wallet opens only on a quote of graph id 18 or above, and refuses an earlier one because no hub binds the deposit that returns her reserve.
-7. The deposit: a P2TR coin, her payout script native segwit (P2WPKH, P2WSH or P2TR), her coin worth `price + deposit_units` plus less than `dust`.
-8. The funded notes (checked when the expected Base is built, by the holder for Terms and by the hub for an Open): 1 to `min(64, max_authorizations)` funded outputs, each at most 48 bits of msat, summing to exactly `deposit_units` sat, and `deposit_units > 0`.
+7. The deposit: a P2TR coin, her payout script native segwit (P2WPKH, P2WSH or P2TR), her coin worth $`\mathit{price} + \mathit{deposit\_units}`$ plus less than `dust`.
+8. The funded notes (checked when the expected Base is built, by the holder for Terms and by the hub for an Open): 1 to $`\min(64, \mathit{max\_authorizations})`$ funded outputs, each at most 48 bits of msat, summing to exactly `deposit_units` sat, and $`\mathit{deposit\_units} > 0`$.
 
 The floors and ceilings, by network:
 
@@ -171,7 +171,7 @@ The floors and ceilings, by network:
 | Bitcoin mainnet | 144 | 6 | 144 | 6 | 6 | 3 sat/vB | 1,158 |
 | Mutinynet | 144 | 6 | 144 | 3 | 6 | none | 20,310 |
 
-The `assert_window` ceiling is `1,008 * q + work_depth floor + 144`, with `q` the blocks a day of the network over 144 (20 on Mutinynet, else 1). Every other window and delay has the ceiling 1,008 (a week of Bitcoin's blocks) on every network. The work a hub asks of a statement beyond the floor is at most 144 blocks (`MAX_EXTRA_WORK`).
+The `assert_window` ceiling is $`1{,}008 \times q + \mathit{work\_depth}\ \mathrm{floor} + 144`$, with $`q`$ the blocks a day of the network over 144 (20 on Mutinynet, else 1). Every other window and delay has the ceiling 1,008 (a week of Bitcoin's blocks) on every network. The work a hub asks of a statement beyond the floor is at most 144 blocks (`MAX_EXTRA_WORK`).
 
 The graph id turns on these rules ([07-contract.md](07-contract.md)). The holder refuses a graph whose rule her trusted program does not decide:
 
@@ -182,24 +182,24 @@ The graph id turns on these rules ([07-contract.md](07-contract.md)). The holder
 | 11 | The exit read through the hub's header chain, with a chain program. |
 | 12 | A claim of the contract is no evidence against another of it. |
 | 15 | Her claim and the hub's disclosure read from leaf envelopes. |
-| 16 | Nothing owed to a claim whose `E` she signed twice. |
+| 16 | Nothing owed to a claim whose $`E`$ she signed twice. |
 | 17 | The hub's disclosure counted only within the publication window after its response. |
-| 18 | The slim graph: no reserve of hers, no default close, a Winternitz key for the hub's π1. |
+| 18 | The slim graph: no reserve of hers, no default close, a Winternitz key for the hub's $`\pi_1`$. |
 | 20 | Spends of up to 64 outputs a branch, and transaction locks. |
 | 21 | Point locks. |
 
 The program she trusts is named in the Base (`program`) and its setup in `setup`: she names the digest she trusts for the graph id (a contract opens under the program of its graph id, which a party that opens contracts of several ids holds each of), and she and the hub refuse a Base that names another. **Reference default:** regtest trusts the mock authority (a program of 32 bytes `0x0b`, a setup of 32 bytes `0x0d`, every rule decided), signet and Mutinynet trust the genuine programs of `apps/contracts/src/lib.rs` under SP1's public Groth16 setup, and no contract opens on mainnet yet.
 
-Three requirements are not separate steps of the holder. The network is the profile of the checkpoint she builds the Base with, taken from her own chain, which she gives to `Quote::check`; a hub quoting another network fails the byte equality of the Base ([Terms](#terms)). The fee ceiling is the quote's `max_rate_sat_per_kvb`, which bounds the fee of `F` ([Offer](#offer)), and is not a limit on the price. The header budget past the close is part of the Base's own validation ([07-contract.md](07-contract.md)): `checkpoint height + max_headers >= request_height + response_window + work_depth`, run whenever either party builds the Base.
+Three requirements are not separate steps of the holder. The network is the profile of the checkpoint she builds the Base with, taken from her own chain, which she gives to `Quote::check`; a hub quoting another network fails the byte equality of the Base ([Terms](#terms)). The fee ceiling is the quote's `max_rate_sat_per_kvb`, which bounds the fee of `F` ([Offer](#offer)), and is not a limit on the price. The header budget past the close is part of the Base's own validation ([07-contract.md](07-contract.md)): $`\text{checkpoint height} + \mathit{max\_headers} \ge \mathit{request\_height} + \mathit{response\_window} + \mathit{work\_depth}`$, run whenever either party builds the Base.
 
 ### The forced-close affordability rule
 
 Only a quote of graph id 16 or 17 has a reserve of hers (`reserve_alice` above 0). Its holder MUST refuse it unless the reserve pays for her forced close (her request R, her publication P and the fee coin of her terminals) at the network's rate floor in the table above, which only Bitcoin mainnet sets (3,000 sat per 1,000 vB). With `dust`, `reserve_alice`, `reserve_hub`, `bits` and `low_bits` from the quote:
 
-- `purse = min(reserve_alice - dust, floor(reserve_hub / 2))` if `reserve_alice >= dust` and that value is at least `dust`, else none (counted as 0 in the budget).
-- `budget = purse + 330 + 330` sat (the claim slot and the anchor of R are 330 sat each).
-- `vsize = 2,160 + (680 + 102 * 64) + terminal`, with 2,160 vB for R, 64 the most notes a claim files, and `terminal = 2 * (324 + 43 * (bits - low_bits + 1))` (`bits - low_bits` taken as 0 when negative).
-- `affordable = floor(budget * 1,000 / vsize)` sat per 1,000 vB. The quote is refused when `affordable` is below the rate floor.
+- $`\mathit{purse} = \min(\mathit{reserve\_alice} - \mathit{dust}, \lfloor \mathit{reserve\_hub} / 2 \rfloor)`$ if $`\mathit{reserve\_alice} \ge \mathit{dust}`$ and that value is at least `dust`, else none (counted as 0 in the budget).
+- $`\mathit{budget} = \mathit{purse} + 330 + 330`$ sat (the claim slot and the anchor of R are 330 sat each).
+- $`\mathit{vsize} = 2{,}160 + (680 + 102 \times 64) + \mathit{terminal}`$, with 2,160 vB for R, 64 the most notes a claim files, and $`\mathit{terminal} = 2 \times (324 + 43 \times (\mathit{bits} - \mathit{low\_bits} + 1))`$ ($`\mathit{bits} - \mathit{low\_bits}`$ taken as 0 when negative).
+- $`\mathit{affordable} = \lfloor \mathit{budget} \times 1{,}000 / \mathit{vsize} \rfloor`$ sat per 1,000 vB. The quote is refused when $`\mathit{affordable}`$ is below the rate floor.
 
 From graph id 18 the rule is not applied. The constants are those of `crates/licash-contract/src/reserve.rs` (`R_VSIZE`, `leaf_publication_vsize`, `terminal_vsize`, `affordable_rate_at_most`) and `graph::purse`.
 
@@ -212,7 +212,7 @@ Every message of an opening after the Offer is an envelope.
 | Field | Size | Value |
 | --- | --- | --- |
 | `magic` | 4 | `LCOP` |
-| `version` | 2 | `u16`: 3, or 4 where the graph's hub key for π1 is a Winternitz key (graph id 18 or above). |
+| `version` | 2 | `u16`: 3, or 4 where the graph's hub key for $`\pi_1`$ is a Winternitz key (graph id 18 or above). |
 | `kind` | 1 | `u8`, below. |
 | `id` | 32 | The opening id. |
 | `body` | 4 + n | `blob` of the message body. |
@@ -282,7 +282,7 @@ Sent by the holder at `POST /v1/contracts/open`, as an Opening:
 | --- | --- | --- |
 | `quote` | 422 + L | The Quote exactly as the hub offered it (`Writer::quote`). |
 | `open` | 4 + n | `blob` of the Open envelope (kind 1). |
-| `signature` | 64 | A BIP340 signature, by the key of her deposit coin's P2TR output (the 32 bytes after `0x5120` of its script, used as is, with no tweak), over `TH("licash/contract-open/v1", SHA256(quote), SHA256(open envelope))`. |
+| `signature` | 64 | A BIP340 signature, by the key of her deposit coin's P2TR output (the 32 bytes after `0x5120` of its script, used as is, with no tweak), over $`\mathrm{TH}(\texttt{"licash/contract-open/v1"}, \mathrm{SHA256}(\mathit{quote}), \mathrm{SHA256}(\text{open envelope}))`$. |
 
 So that only the owner of the coin opens on it. The body of the Open envelope:
 
@@ -293,21 +293,21 @@ So that only the owner of the coin opens on it. The body of the Open envelope:
 | `delayed` | 32 | Her x-only key for outputs that wait out `to_self_delay`. |
 | `payout_spk` | 4 + n | `blob`, her payout script. |
 | `claim_key` | 32 | The x-only key her claims are signed under ([09-claim.md](09-claim.md)). |
-| `deposit` | 36 | Her deposit's outpoint in Bitcoin consensus bytes: the txid (internal byte order), then the index as `LE32`. |
+| `deposit` | 36 | Her deposit's outpoint in Bitcoin consensus bytes: the txid (internal byte order), then the index as $`\mathrm{LE32}`$. |
 | `coin` | 4 + n | `blob` of the deposit's `TxOut` in Bitcoin consensus bytes. |
 | `request_height` | 4 | `u32`, as she computed it. |
 | `close_height` | 4 | `u32`. |
 | `response_window` | 2 | `u16`. |
 | `mock` | 1 | `0x00`, or `0x01` under mock trust. |
-| `request_keys` | 32 | `TH("licash/hp/request-keys", b keys ‖ E keys)` of the 10 and 67 hash160 keys of her request's one-time keys (the ones in Commit's `holder`), which the Base binds as `holder_wots`. |
+| `request_keys` | 32 | $`\mathrm{TH}(\texttt{"licash/hp/request-keys"}, b \text{ keys} \mathbin{\Vert} E \text{ keys})`$ of the 10 and 67 hash160 keys of her request's one-time keys (the ones in Commit's `holder`), which the Base binds as `holder_wots`. |
 | `ephemeral` | 33 | The point her funded notes are derived with. |
 | `funded count` | 4 | `u32`, at least 1. |
-| `funded` | 41 each | `C` (33, not the identity) ‖ `amount` (`u64` msat below `2^48`). |
+| `funded` | 41 each | $`C`$ (33, not the identity) $`\mathbin{\Vert}`$ `amount` (`u64` msat below $`2^{48}`$). |
 | `close_script` | 4 + n | `blob`, her default-close script (empty from graph id 18). |
 | `close_fee` | 8 | `u64` (0 from graph id 18). |
 | `setup` | 0 or 492 | Optional, last: the gnark encoding of the Groth16 key of her own setup. |
 
-The Base's `funded` field commits to the outputs: `TH("licash/funded-outputs/v3", BE32(count) ‖ (C ‖ BE64(amount msat)) for each output in order)`. A reader MUST refuse an `mock` other than 0 and 1, an `ephemeral` that is not a point, a zero `funded count`, trailing bytes that are not exactly a 492-byte key, a key of her own under `mock = 1`, and a key whose digest is SP1's public one.
+The Base's `funded` field commits to the outputs: $`\mathrm{TH}(\texttt{"licash/funded-outputs/v3"}, \mathrm{BE32}(\mathit{count}) \mathbin{\Vert} (C \mathbin{\Vert} \mathrm{BE64}(\text{amount msat})) \text{ for each output in order})`$. A reader MUST refuse an `mock` other than 0 and 1, an `ephemeral` that is not a point, a zero `funded count`, trailing bytes that are not exactly a 492-byte key, a key of her own under $`\mathit{mock} = 1`$, and a key whose digest is SP1's public one.
 
 The hub checks, in order, answering the status given:
 
@@ -318,7 +318,7 @@ The hub checks, in order, answering the status given:
 5. The cap and blocks are within the hub's range, else 400. The quote is the hub's quote at the right surcharge and at a checkpoint at most the tip and at most 6 blocks behind the newest, else 409 (or 400 for a range failure). The hub's prover has room for another contract (**Reference default**), else 503.
 6. The deposit is a confirmed, unspent coin of the chain as the Open names it, else 400. Her deposit is not another opening's, else 400, and at most 16 deposits are held at once, else 503. A repeated Open of the same id whose task is still running answers 202.
 7. From graph id 18 on, the close script is empty and the close fee 0, else 400.
-8. The Open's `mock` equals the hub's own trust (a hub under the mock authority takes only `mock = 1` and a genuine one only `mock = 0`), else 400. The Open's `wanted` is within the hub's bounds: `close_height - tip <= lock` (`tip` the hub's, a negative difference counted as 0) and `response_window >= bounds_response_window`, else 400. `Quote::check` passes, and the deposit and funded notes pass checks 7 and 8 above, else 400. The Base the hub builds (below) passes the program and setup trust and `fundable_at`, else 400.
+8. The Open's `mock` equals the hub's own trust (a hub under the mock authority takes only $`\mathit{mock} = 1`$ and a genuine one only $`\mathit{mock} = 0`$), else 400. The Open's `wanted` is within the hub's bounds: $`\mathit{close\_height} - \mathit{tip} \le \mathit{lock}`$ ($`\mathit{tip}`$ the hub's, a negative difference counted as 0) and $`\mathit{response\_window} \ge \mathit{bounds\_response\_window}`$, else 400. `Quote::check` passes, and the deposit and funded notes pass checks 7 and 8 above, else 400. The Base the hub builds (below) passes the program and setup trust and `fundable_at`, else 400.
 9. The hub has room for it among the contracts live, else 503.
 
 The answer is a frame of Terms.
@@ -332,13 +332,13 @@ Sent by the hub in the answer to Open.
 | Field | Size | Value |
 | --- | --- | --- |
 | `base` | 4 + n | `blob` of the Base ([07-contract.md](07-contract.md)). |
-| `b_key` | see below | The hub's one-time key for `b'`, a Winternitz key of 4 bytes: 10 digits. |
-| `pi1` | see below | The hub's key for π1: a Lamport key before graph id 18, a Winternitz key of 64 bytes from it. |
+| `b_key` | see below | The hub's one-time key for $`b'`$, a Winternitz key of 4 bytes: 10 digits. |
+| `pi1` | see below | The hub's key for $`\pi_1`$: a Lamport key before graph id 18, a Winternitz key of 64 bytes from it. |
 | `adaptor` | 4 + 254 * 4 * 32 | `u32` count (254), then 254 digits of 4 x-only keys of 32 bytes each, in digit order. |
 
-A Winternitz key is `message_digits` (`u32`), `checksum_digits` (`u32`), `u32` count, then that many 20-byte hashes. The keys have: `b'` (4 bytes) 8 message digits, 2 checksum digits and 10 hashes (212 bytes); a key for 32 bytes 64, 3 and 67 (1,352 bytes); π1 (64 bytes) 128, 3 and 131 (2,632 bytes). A Lamport key is a `u32` count (254) then 254 x 4 hashes of 20 bytes (20,324 bytes). The reader MUST refuse parameters, digit counts or a key kind other than the graph id's.
+A Winternitz key is `message_digits` (`u32`), `checksum_digits` (`u32`), `u32` count, then that many 20-byte hashes. The keys have: $`b'`$ (4 bytes) 8 message digits, 2 checksum digits and 10 hashes (212 bytes); a key for 32 bytes 64, 3 and 67 (1,352 bytes); $`\pi_1`$ (64 bytes) 128, 3 and 131 (2,632 bytes). A Lamport key is a `u32` count (254) then 254 x 4 hashes of 20 bytes (20,324 bytes). The reader MUST refuse parameters, digit counts or a key kind other than the graph id's.
 
-The holder refuses Terms, in order, unless: the hub's keys are well formed for the graph; the hub's payout script is native segwit; the Base's bytes equal the bytes of the expected Base she builds from her quote and Open (checkpoint hers, `program` and `setup` the ones she trusts, her `wanted` and her funded root, her party and the hub's party taken from Terms): else "terms differ from quote"; the program, the setup and `fundable_at(tip)` (`tip + funding_depth + to_self_delay + deadline_margin <= request_height`) hold; and a draft graph built on the Base presigns, so that the hub's collateral is enough. A Terms sent again equals the first, else it is refused. After Terms the holder garbles.
+The holder refuses Terms, in order, unless: the hub's keys are well formed for the graph; the hub's payout script is native segwit; the Base's bytes equal the bytes of the expected Base she builds from her quote and Open (checkpoint hers, `program` and `setup` the ones she trusts, her `wanted` and her funded root, her party and the hub's party taken from Terms): else "terms differ from quote"; the program, the setup and `fundable_at(tip)` ($`\mathit{tip} + \mathit{funding\_depth} + \mathit{to\_self\_delay} + \mathit{deadline\_margin} \le \mathit{request\_height}`$) hold; and a draft graph built on the Base presigns, so that the hub's collateral is enough. A Terms sent again equals the first, else it is refused. After Terms the holder garbles.
 
 ### Commit
 
@@ -346,15 +346,15 @@ Sent by the holder at `POST /v1/contracts/openings/{id}`.
 
 | Field | Size | Value |
 | --- | --- | --- |
-| `b_key` | 212 | Her one-time key for `b`: 8 message digits, 2 checksum digits, 10 hashes. |
-| `e_key` | 1,352 | Her one-time key for `E`: 64, 3 and 67. |
+| `b_key` | 212 | Her one-time key for $`b`$: 8 message digits, 2 checksum digits, 10 hashes. |
+| `e_key` | 1,352 | Her one-time key for $`E`$: 64, 3 and 67. |
 | `commitment count` | 4 | `u32`, N. |
 | `commitments` | 32 each | One per instance, instance 1 first (Lichen's `Instance::commitment`). |
 | `dealing` | below | The dealing of her input secrets (Lichen's `vsss::Dealing`). |
 
-The dealing is a `u32` count (254), then for each of the 254 digits and each of 4 values a `u32` count of points and then that many 33-byte compressed points (never the identity). Each polynomial has exactly `N - M + 1` points. Its size is `4 + 1,016 * (4 + 33 * (N - M + 1))`.
+The dealing is a `u32` count (254), then for each of the 254 digits and each of 4 values a `u32` count of points and then that many 33-byte compressed points (never the identity). Each polynomial has exactly $`N - M + 1`$ points. Its size is $`4 + 1{,}016 \times (4 + 33 \times (N - M + 1))`$.
 
-The hub checks: the digest of the request keys equals the Base's `holder_wots`; the count of commitments is N; every polynomial has `N - M + 1` points; the draft graph builds and presigns. Else it answers 400 ("commit out of order" if there is no Open). The answer is a frame of Choose.
+The hub checks: the digest of the request keys equals the Base's `holder_wots`; the count of commitments is N; every polynomial has $`N - M + 1`$ points; the draft graph builds and presigns. Else it answers 400 ("commit out of order" if there is no Open). The answer is a frame of Choose.
 
 ### Choose
 
@@ -373,7 +373,7 @@ Sent by the holder after storing the choice, at `POST /v1/contracts/openings/{id
 
 | Field | Size | Value |
 | --- | --- | --- |
-| `count` | 4 | `u32`, `N - M`: one per instance not kept, in order. |
+| `count` | 4 | `u32`, $`N - M`$: one per instance not kept, in order. |
 | `i` | 4 | `u32`, the instance number. |
 | `seed` | 32 | The instance's seed. |
 | `shares` | 4 + 254 * 4 * 32 | The shares of her input secrets for it: `u32` count (254) then 254 x 4 values of 32 bytes. |
@@ -414,7 +414,7 @@ The holder checks, in this order: the opening is in the phase after the choice; 
 - `F` has at least one input, none signed (no `script_sig`, no witness), and no duplicate input.
 - There is one prevout per input, each native segwit (P2WPKH, P2WSH, P2TR). The input that spends her deposit has a prevout equal to her coin.
 - Output 0 is the contract's output (the P2TR output of the graph and its value), and no other output pays that script.
-- The fee `sum(prevouts) - sum(outputs)` is not negative and at most `max_rate_sat_per_kvb * vsize / 1000`, with `vsize` the unsigned transaction's.
+- The fee $`\mathrm{sum}(\mathit{prevouts}) - \mathrm{sum}(\mathit{outputs})`$ is not negative and at most $`\mathit{max\_rate\_sat\_per\_kvb} \times \mathit{vsize} / 1000`$, with $`\mathit{vsize}`$ the unsigned transaction's.
 - `F` spends her deposit.
 
 ### Consent
@@ -448,9 +448,9 @@ Kind 9 carries `F` with the hub's inputs signed and hers not (a body of one `blo
 
 **Reference:** `crates/licash-contract/src/opening.rs` (`Holder::step`, `Hub::step`, `check_kept`), `crates/licash-contract/src/garbling.rs`, `lichen_babe::opening` (`Garbler`, `choose`, `check`)
 
-1. The holder garbles N instances from a seed derived from her own seed and the opening id and commits to each (Commit): a commitment per instance and the dealing of her input secrets with degree `N - M`, which M kept instances cannot interpolate.
+1. The holder garbles N instances from a seed derived from her own seed and the opening id and commits to each (Commit): a commitment per instance and the dealing of her input secrets with degree $`N - M`$, which M kept instances cannot interpolate.
 2. The hub chooses M of N uniformly at random after it holds the commitments (Choose).
-3. The holder pins the choice before she sends anything else. She opens the `N - M` instances not kept (Opened): seed and shares. A second choice for the same opening is refused: opening two different complements would reveal kept secrets.
+3. The holder pins the choice before she sends anything else. She opens the $`N - M`$ instances not kept (Opened): seed and shares. A second choice for the same opening is refused: opening two different complements would reveal kept secrets.
 4. The hub rebuilds every opened instance from its seed to its commitment, for the statement the Base names, and checks the shares.
 5. The holder sends the M kept instances in full (Instance). The hub checks each against its commitment and keeps it.
 
@@ -468,26 +468,26 @@ The order is:
 4. The hub checks the Consent, and that her deposit is unspent, and records the contract in its witnesses (**Reference default**), then signs its inputs and holds the whole `F`. It stores `F` before it broadcasts it, and answers Funded.
 5. The holder checks and stores `F` whole, broadcasts it, and waits.
 
-Each party decides the fate of `F` from the coins `F` spends. Taking `F`'s inputs in order, the first one whose spending transaction is buried at least `max(funding_depth, 1)` blocks deep (`funding_depth` of the Base) decides: if that transaction is `F` the opening is Live, if it is another transaction the opening is Dead (the contract never exists), and while no input is so buried it is Open. A party MUST treat the contract as live only once it is Live. An opening still Open when `fundable_at(tip)` no longer holds has lapsed: the holder frees her deposit coin.
+Each party decides the fate of `F` from the coins `F` spends. Taking `F`'s inputs in order, the first one whose spending transaction is buried at least $`\max(\mathit{funding\_depth}, 1)`$ blocks deep (`funding_depth` of the Base) decides: if that transaction is `F` the opening is Live, if it is another transaction the opening is Dead (the contract never exists), and while no input is so buried it is Open. A party MUST treat the contract as live only once it is Live. An opening still Open when `fundable_at(tip)` no longer holds has lapsed: the holder frees her deposit coin.
 
 ### Funded notes
 
 **Reference:** `apps/contracts/src/lib.rs` (`FUNDED`, `FundedAsk`, `FundedIssued`), `apps/contracts/src/hub/funded.rs` (`Openings::funded`, `FUNDED_DEPTH`), `apps/contracts/src/holder/funded.rs`, `crates/licash-wallet/src/claims.rs` (`Wallet::funded_outputs`), `crates/licash/src/spend.rs` (`FundedOutput`, `funded_root`), `crates/licash/src/value.rs` (`own_lock_context`)
 
-What the holder funds of the contract herself (`deposit_units`) is issued to her as value notes once `F` is buried. In the Open she names the outputs, each a commitment `C` with its amount in the clear (the wallet makes one note of the whole amount, derived with a fresh ephemeral key as a payment to her own address, branch pay, index 0: [02-notes.md](02-notes.md)). The Base commits to them (`funded`) and a claim names them as funded items should the hub never issue them ([09-claim.md](09-claim.md)).
+What the holder funds of the contract herself (`deposit_units`) is issued to her as value notes once `F` is buried. In the Open she names the outputs, each a commitment $`C`$ with its amount in the clear (the wallet makes one note of the whole amount, derived with a fresh ephemeral key as a payment to her own address, branch pay, index 0: [02-notes.md](02-notes.md)). The Base commits to them (`funded`) and a claim names them as funded items should the hub never issue them ([09-claim.md](09-claim.md)).
 
 `POST /v1/contracts/openings/{id}/funded` takes a FundedAsk and answers a FundedIssued.
 
 | Field | Size | Value |
 | --- | --- | --- |
-| `preimage` | 32 | The preimage of the hub's lock that issues them. **Reference default:** `TH("licash/funded-preimage/v2", seed, id)` with her contract seed and the opening id, so that it is the same on every ask and known to no one else until she asks. |
+| `preimage` | 32 | The preimage of the hub's lock that issues them. **Reference default:** $`\mathrm{TH}(\texttt{"licash/funded-preimage/v2"}, \mathit{seed}, \mathit{id})`$ with her contract seed and the opening id, so that it is the same on every ask and known to no one else until she asks. |
 | `count` | 4 | `u32`, at most 16, and equal to the number of funded outputs. |
 | `masked` | 8 | `u64`, the masked amount of the output, per output. |
-| `proof` | 96 | The public-amount proof that the output opens at the amount the terms name, under the context `own_lock_context(SHA256(preimage))` = `TH("licash/value/public", "lock" ‖ 0x00 ‖ SHA256(preimage))` and the output's index ([03-note-proofs.md](03-note-proofs.md)), per output. |
+| `proof` | 96 | The public-amount proof that the output opens at the amount the terms name, under the context $`\mathrm{own\_lock\_context}(\mathrm{SHA256}(\mathit{preimage}))`$ = $`\mathrm{TH}(\texttt{"licash/value/public"}, \texttt{"lock"} \mathbin{\Vert} \texttt{0x00} \mathbin{\Vert} \mathrm{SHA256}(\mathit{preimage}))`$ and the output's index ([03-note-proofs.md](03-note-proofs.md)), per output. |
 
-Each output carries `masked` then `proof` (104 bytes), so the body is `32 + 4 + 104 * count` bytes. The answer is 64 bytes: `lock` (32) then `preimage` (32, the one she sent). She then claims the notes with the lock's preimage as any lock ([06-locks.md](06-locks.md)).
+Each output carries `masked` then `proof` (104 bytes), so the body is $`32 + 4 + 104 \times \mathit{count}`$ bytes. The answer is 64 bytes: `lock` (32) then `preimage` (32, the one she sent). She then claims the notes with the lock's preimage as any lock ([06-locks.md](06-locks.md)).
 
-The hub issues, once, its own lock settled at once, and asking again answers the same lock (a contract whose notes were issued is answered before the depth is looked at). It answers 400 for a body that does not read, an unknown contract (not 404), an opening given up, a contract in which she funded no part, a count that differs from the contract's funded outputs, or proofs its ledger declines; 409 until `F` is signed, is in a block, is unspent and is deep enough (**Reference default:** at least `max(funding_depth, 3)` blocks); 503 when it issues no funded notes or its ledger is unavailable, and when more than 2 asks are being answered (**Reference default**). The route takes no problem document: the reason is plain text. The ask takes at most 16 outputs while an Open may name up to 64, so a holder who means to ask MUST name at most 16. She then claims the notes with `lock` and `preimage`. **Reference default:** the holder asks again after each block until she holds them.
+The hub issues, once, its own lock settled at once, and asking again answers the same lock (a contract whose notes were issued is answered before the depth is looked at). It answers 400 for a body that does not read, an unknown contract (not 404), an opening given up, a contract in which she funded no part, a count that differs from the contract's funded outputs, or proofs its ledger declines; 409 until `F` is signed, is in a block, is unspent and is deep enough (**Reference default:** at least $`\max(\mathit{funding\_depth}, 3)`$ blocks); 503 when it issues no funded notes or its ledger is unavailable, and when more than 2 asks are being answered (**Reference default**). The route takes no problem document: the reason is plain text. The ask takes at most 16 outputs while an Open may name up to 64, so a holder who means to ask MUST name at most 16. She then claims the notes with `lock` and `preimage`. **Reference default:** the holder asks again after each block until she holds them.
 
 ## Storing, resuming and abandoning
 
@@ -531,7 +531,7 @@ A setup is the Groth16 proving key and verifying key of SP1's wrap circuit (the 
 
 ### How a setup is named
 
-A setup is named by its digest, 32 bytes: `SHA256(vk ‖ root)`.
+A setup is named by its digest, 32 bytes: $`\mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$.
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -550,11 +550,11 @@ The verifying key `vk` is 492 bytes, points in gnark's compressed encoding of BN
 | `gamma2` | 64 | `gamma` in G2. |
 | `delta1` | 32 | `delta` in G1. |
 | `delta2` | 64 | `delta` in G2. |
-| `count` | 4 | `BE32(6)`, the number of public-input points that follow (SP1's five inputs and the constant). |
+| `count` | 4 | $`\mathrm{BE32}(6)`$, the number of public-input points that follow (SP1's five inputs and the constant). |
 | `inputs` | 192 | Six G1 points of 32 bytes. |
 | `commitments` | 8 | Eight zero bytes: no commitments, in the two counts gnark writes. |
 
-A point is in gnark's compressed encoding: x big-endian (for a G2 point the coefficient `c1` then `c0` of the element of the quadratic extension), with the top two bits of the first byte `0b10` if y is the smaller of `y` and `-y` and `0b11` if it is the larger (`0b01` marks the identity, which a key never holds).
+A point is in gnark's compressed encoding: x big-endian (for a G2 point the coefficient $`c_1`$ then $`c_0`$ of the element of the quadratic extension), with the top two bits of the first byte `0b10` if y is the smaller of $`y`$ and $`-y`$ and `0b11` if it is the larger (`0b01` marks the identity, which a key never holds).
 
 A reader of a key MUST refuse it unless: its length is 492; its last 8 bytes are zero; it decodes as a gnark Groth16 key with six input points; every G1 point (`alpha` and the six inputs) is on the curve, in its subgroup and not the identity, and so is every G2 point (`beta2`, `gamma2`, `delta2`); `beta1` and `beta2` are the same `beta` and `delta1` and `delta2` the same `delta` (a pairing check of each); and re-encoding the decoded points gives exactly the bytes read. The last rule gives a key one encoding and so one digest. These checks make a well-formed key, not SP1's circuit's: whoever takes a key takes its setup on trust.
 
@@ -636,7 +636,7 @@ A transcript that verifies is an honest setup of the circuit whatever its holder
 
 A holder asks the quote of [08-opening.md](08-opening.md) with the query parameter `setup`, the setup's digest in 64 hexadecimal digits. A hub answers 400 if the digest is not valid, if the hub opens none under holders' setups, or if it does not hold the setup `ready` (the reason carries its status). The quote it answers is made under the hub's terms for such a contract: its `opening_fee_quote` is the hub's fee at its current step plus `own_setup_fee`, and `own_setup_fee` is not multiplied by the step.
 
-The holder names the setup in her Open as its last field: her verifying key, 492 bytes, present only for a setup of her own (an Open of SP1's public setup ends before it). An Open is refused if the key is not well formed, if its digest is the digest of SP1's own key (`SP1's public key, named as her own`), or if the Open is for a contract under the mock authority. The hub's Base then carries `Recipe.setup = SHA256(vk ‖ root)` of her key ([07-contract.md](07-contract.md)).
+The holder names the setup in her Open as its last field: her verifying key, 492 bytes, present only for a setup of her own (an Open of SP1's public setup ends before it). An Open is refused if the key is not well formed, if its digest is the digest of SP1's own key (`SP1's public key, named as her own`), or if the Open is for a contract under the mock authority. The hub's Base then carries $`\mathtt{Recipe.setup} = \mathrm{SHA256}(\mathit{vk} \mathbin{\Vert} \mathit{root})`$ of her key ([07-contract.md](07-contract.md)).
 
 When an Open names a key, the hub checks in this order, after it has checked the signature of the coin and before any other check of the opening (its place, the deposit): the hub opens contracts under holders' setups and holds this one `ready` (400, as for the quote), and the key bytes are the key it holds under that digest (400, `her setup here is of another key`). It then checks the quote against the terms for such a contract: a quote made without `setup` has a smaller fee, is not the hub's quote under these terms, and is answered 409 (`not the hub's quote: ask again`).
 
@@ -662,18 +662,18 @@ A holder who still has her contract open can close it together with the hub inst
 
 ### The closing transaction
 
-The fold is built identically by both parties from the Base and the funding transaction F of the contract ([07-contract.md](07-contract.md)), by Lichen's cooperative close. Let `b` be the amount of the claim in satoshis (0 for a close without a claim), `reserve_alice` and the dust limit (330 sat) the Base's, and `fee` the fee the hub offered.
+The fold is built identically by both parties from the Base and the funding transaction F of the contract ([07-contract.md](07-contract.md)), by Lichen's cooperative close. Let $`b`$ be the amount of the claim in satoshis (0 for a close without a claim), `reserve_alice` and the dust limit (330 sat) the Base's, and `fee` the fee the hub offered.
 
 | Part | Value |
 | --- | --- |
 | Version | 2 |
 | Locktime | 0 |
-| Input | One: the contract output `F:0`, sequence `0xfffffffd`, spent on its key path. Its prevout is the output of F at index 0, whose value is `V_max` plus both reserves. |
-| Output 1 | `b + reserve_alice` sat to the holder's payout script, the one of her party in the Base. Left out when it is 0. A value above 0 and below dust is refused. |
+| Input | One: the contract output `F:0`, sequence `0xfffffffd`, spent on its key path. Its prevout is the output of F at index 0, whose value is $`V_{\mathrm{max}}`$ plus both reserves. |
+| Output 1 | $`b + \mathit{reserve\_alice}`$ sat to the holder's payout script, the one of her party in the Base. Left out when it is 0. A value above 0 and below dust is refused. |
 | Output 2 | The contract output's value less output 1 less `fee`, to the hub's payout script, the one of its party in the Base. Left out when below dust. |
 | Witness | One element, a 64-byte BIP340 signature, sighash type `SIGHASH_DEFAULT`. |
 
-`b` MUST NOT exceed `V_max`, the cap of the contract, and a claim never does. The fee is taken from the hub's output alone: the holder's output does not depend on it. A fold is refused (so neither party builds it) if output 1 would be above 0 and below dust, if it would have no output, or if the fee exceeds what is left for the hub. The Base's `close` script and fee ([07-contract.md](07-contract.md)) belong to the default at the close height, not to the fold. The contract output's key is the BIP327 aggregate of the two payment keys, each x-only key read as the point with even y, holder first and the hub second, in that order and not sorted, tweaked as BIP341 tweaks an internal key with the merkle root of the contract output's script tree.
+$`b`$ MUST NOT exceed $`V_{\mathrm{max}}`$, the cap of the contract, and a claim never does. The fee is taken from the hub's output alone: the holder's output does not depend on it. A fold is refused (so neither party builds it) if output 1 would be above 0 and below dust, if it would have no output, or if the fee exceeds what is left for the hub. The Base's `close` script and fee ([07-contract.md](07-contract.md)) belong to the default at the close height, not to the fold. The contract output's key is the BIP327 aggregate of the two payment keys, each x-only key read as the point with even y, holder first and the hub second, in that order and not sorted, tweaked as BIP341 tweaks an internal key with the merkle root of the contract output's script tree.
 
 ### Routes and bodies
 
@@ -692,7 +692,7 @@ The ask of `/fold/claim` (`FoldAsk`), integers big-endian:
 | `nonce` | 66 | Her public MuSig2 nonce (BIP327, two points of 33 bytes). |
 | `amount` | 4 | `u32`, the claim in satoshis, from 1 to the cap. |
 | `count` | 2 | `u16`, the number of notes, from 1 to 64. |
-| `notes` | 64 each | `count` note identities `P ‖ Q` ([02-notes.md](02-notes.md)), no two alike. |
+| `notes` | 64 each | `count` note identities $`P \mathbin{\Vert} Q`$ ([02-notes.md](02-notes.md)), no two alike. |
 
 A reader MUST refuse bytes that continue past the last note. The `FoldOffer` answered (`FoldOffer`) is 74 bytes:
 
@@ -709,11 +709,11 @@ Two signatures are made, by the holder's payment key (the x-only key of her part
 
 **The ask.** The holder signs each ask with a BIP340 signature ([01-primitives.md](01-primitives.md)) by her payment key over:
 
-```text
-TH("licash/contracts/fold-ask/v1", id, route, asked)
+```math
+\mathrm{TH}(\texttt{"licash/contracts/fold-ask/v1"}, \mathit{id}, \mathit{route}, \mathit{asked})
 ```
 
-`id` is the contract's id as 32 bytes. `route` is the ASCII bytes of the route constant with the text `{id}` left in it as written, not the path requested: `/v1/contracts/openings/{id}/fold` or `/v1/contracts/openings/{id}/fold/claim`. `asked` is the body without its last 64 bytes, which are the signature. The hub verifies it before it does any other work for the request, so that no one else replaces the fold offered to her or has one made. The signature also covers the route, so an ask for one route is not an ask for the other.
+$`\mathit{id}`$ is the contract's id as 32 bytes. $`\mathit{route}`$ is the ASCII bytes of the route constant with the text `{id}` left in it as written, not the path requested: `/v1/contracts/openings/{id}/fold` or `/v1/contracts/openings/{id}/fold/claim`. $`\mathit{asked}`$ is the body without its last 64 bytes, which are the signature. The hub verifies it before it does any other work for the request, so that no one else replaces the fold offered to her or has one made. The signature also covers the route, so an ask for one route is not an ask for the other.
 
 **The fold.** Both sign the key-path sighash of BIP341 of the fold's input 0 (one input, so the prevout is the contract output alone, no annex), with `SIGHASH_DEFAULT`, by MuSig2 as BIP327 specifies it: the message is that 32-byte sighash, the signature is the aggregate of the two partial signatures under the tweaked key above, the nonces aggregated in the order holder, hub. A signer whose payment key has an odd y signs with its secret key negated, so that it signs for the even-y point the aggregation used. The result is the one 64-byte witness element and verifies under the contract output's taproot output key.
 
@@ -721,7 +721,7 @@ TH("licash/contracts/fold-ask/v1", id, route, asked)
 
 1. The holder asks, with a fresh nonce: `/fold/claim` with her claim, or `/fold` with none.
 2. The hub offers its nonce and fee, and keeps the offer in memory for this contract, replacing any earlier one. It does not retire any note yet.
-3. The holder builds the fold with the offered fee and her `b`, computes her partial signature, and sends it (and the filing of her claim) to `/fold/sign`. This is the last step she controls: from it the hub may sign and broadcast.
+3. The holder builds the fold with the offered fee and her $`b`$, computes her partial signature, and sends it (and the filing of her claim) to `/fold/sign`. This is the last step she controls: from it the hub may sign and broadcast.
 4. The hub verifies her partial signature, takes its offer out, checks and retires the notes of her claim, adds its partial signature, aggregates, broadcasts the fold, and answers it.
 
 ### The claim and its settlement
@@ -751,7 +751,7 @@ The fee is that of the size, in virtual bytes, of the fold built with a zero fee
 
 The hub, at `/fold/sign`, in order, after the route limits: the body has at least 32 bytes (400); a fold was offered for this contract and not replaced or taken (400, `no fold offered: POST a nonce first`); the contract's output is unspent (400); the partial signature verifies for the holder's payment key with her nonce among the two offered (400, `her partial signature`; the offer stays, for her to sign again). The offer is then taken out, whatever follows. Then a body past the partial of a fold asked without a claim (400, `a fold asked without a claim takes none`); for a fold with a claim, the filing and the ledger as above (400, `her claim` or `her notes`; 503 if the ledger holds no claims). Last the hub signs and broadcasts; a failure to sign is 503, and a failure to broadcast is no failure of the request: the answer is the signed fold all the same.
 
-The holder, before she sends her partial signature, MUST: build the fold herself from her own copy of the Base and funding, so as to pay herself `b + reserve_alice` to her own payout script, and sign the sighash of that transaction and no other; check the offer is 74 bytes and its nonce a valid public nonce; check its fee is at least the signed fold's size in virtual bytes (1 sat/vB); and SHOULD keep her claim and the fold's txid before the partial leaves her (the reference does, so that it counts the contract as closed and watches for that txid). After the answer she MUST check it is a transaction with the txid of the fold she signed and a valid witness for the sighash under the contract output's key, and she then broadcasts it herself. The txid does not depend on the witness, so it is known before the hub signs.
+The holder, before she sends her partial signature, MUST: build the fold herself from her own copy of the Base and funding, so as to pay herself $`b + \mathit{reserve\_alice}`$ to her own payout script, and sign the sighash of that transaction and no other; check the offer is 74 bytes and its nonce a valid public nonce; check its fee is at least the signed fold's size in virtual bytes (1 sat/vB); and SHOULD keep her claim and the fold's txid before the partial leaves her (the reference does, so that it counts the contract as closed and watches for that txid). After the answer she MUST check it is a transaction with the txid of the fold she signed and a valid witness for the sighash under the contract output's key, and she then broadcasts it herself. The txid does not depend on the witness, so it is known before the hub signs.
 
 **Reference default:** the reference holder also closes together only while the chain's tip is below the contract's close height, F is buried, the notes she funded the contract with are received, and no lock owed to her depends on the contract; it names no notes while an earlier fold of this contract that paid no claim may still confirm; and it does not take notes for a claim in the last blocks in which a close on Bitcoin can still file the claim (the last height her request may confirm at, less a twelfth of a day's blocks), because the hub has retired them by then and only that close can still pay them.
 
@@ -780,7 +780,7 @@ Before the holder sends `/fold/sign`, nothing is irrevocable: she may give the c
 
 **Reference:** `apps/contracts/src/hub.rs`, `apps/contracts/src/lib.rs` (`MAX_BODY`), `crates/licash-contract/src/lib.rs` (`MAX_INSTANCES`)
 
-Protocol: at most 128 instances, and a holder garbles only when `0 < kept < instances`; at most 64 funded outputs of an Open (and at most `max_authorizations`); at most 16 in a FundedAsk; envelope and frame lengths are `u32`.
+Protocol: at most 128 instances, and a holder garbles only when $`0 < \mathit{kept} < \mathit{instances}`$; at most 64 funded outputs of an Open (and at most `max_authorizations`); at most 16 in a FundedAsk; envelope and frame lengths are `u32`.
 
 **Reference defaults** of a hub (a client can meet them, and a hub of another implementation may differ):
 

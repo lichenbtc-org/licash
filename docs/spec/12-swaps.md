@@ -26,8 +26,8 @@ A provider is not trusted with a client's funds. In a swap of notes the client's
 
 | Step | Who has funds at risk | What it can lose |
 | --- | --- | --- |
-| The client locks `amount + fee` to the provider at `from`. | The client. | Nothing but time: the lock is refunded once expired, or at once if the provider releases it. |
-| The provider checks the lock and locks `amount` to the client at `to`. | The provider. | Its lock at `to` is refunded once expired if the client never claims. |
+| The client locks $`\mathit{amount} + \mathit{fee}`$ to the provider at `from`. | The client. | Nothing but time: the lock is refunded once expired, or at once if the provider releases it. |
+| The provider checks the lock and locks $`\mathit{amount}`$ to the client at `to`. | The provider. | Its lock at `to` is refunded once expired if the client never claims. |
 | The client claims the lock at `to`. | Nobody on the client's side. | The client holds its notes. It can lose nothing more. |
 | The provider reads the secret at hub `to` and claims the client's lock at `from`. | The provider. | The amount of its lock at `to`, if hub `to` withholds the secret it saw or the provider claims after the client's lock expires. |
 
@@ -72,7 +72,7 @@ A failure of the provider's own (its storage) on a route that reads its records 
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `address` | `hex(99)` | yes | The provider's owner address `B_s ‖ B_v ‖ B_h` ([02-notes.md](02-notes.md)): the payee of a client's lock. A client MUST refuse a provider whose address is that of a hub of the swap: a lock to a hub's own address is the hub's to settle. |
+| `address` | `hex(99)` | yes | The provider's owner address $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$ ([02-notes.md](02-notes.md)): the payee of a client's lock. A client MUST refuse a provider whose address is that of a hub of the swap: a lock to a hub's own address is the hub's to settle. |
 | `fee` | object | yes | The provider's fee on a swap of notes ([Fees](#fees)). |
 | `min_msat` | `u64` | yes | The least amount of a swap of notes, in msat. |
 | `max_msat` | `u64` | yes | The most amount of a swap of notes, in msat. |
@@ -199,13 +199,13 @@ When the reference provider names them: `point-locks`, `parts` and `release` alw
 
 **Reference:** `crates/licash-api/src/lib.rs` (`Fee`, `Fee::due`), `crates/licash-api/src/swaps.rs` (`Info`), `crates/licash-swaps/src/lib.rs` (`Config`, `Provider::take`), `crates/licash-wallet/src/swaps.rs` (`terms`, `SwapLimits`)
 
-A provider sees the amount it moves, so it states a fee of two numbers: `{"base_msat": u64, "ppm": u64}`, both required. The shape and the formula are [04-hub-api.md](04-hub-api.md#the-other-fee-shape)'s: the fee on moving `amount` msat is `base_msat + ceil(amount × ppm / 1000000)`, the product in 128 bits, the sum saturating at 2^64 - 1, and a quotient that does not fit a `u64` makes the whole fee 2^64 - 1. For example `{"base_msat":100,"ppm":100}` owes 101 msat on 10 sat.
+A provider sees the amount it moves, so it states a fee of two numbers: `{"base_msat": u64, "ppm": u64}`, both required. The shape and the formula are [04-hub-api.md](04-hub-api.md#the-other-fee-shape)'s: the fee on moving $`\mathit{amount}`$ msat is $`\mathit{base\_msat} + \lceil \mathit{amount} \times \mathit{ppm} / 1000000 \rceil`$, the product in 128 bits, the sum saturating at $`2^{64} - 1`$, and a quotient that does not fit a `u64` makes the whole fee $`2^{64} - 1`$. For example `{"base_msat":100,"ppm":100}` owes 101 msat on 10 sat.
 
-- A swap of notes states its fee in `fee` of the document. The fee is on `amount`, the amount the client receives at hub `to`. The client's lock pays the provider `amount + fee` at hub `from`.
+- A swap of notes states its fee in `fee` of the document. The fee is on $`\mathit{amount}`$, the amount the client receives at hub `to`. The client's lock pays the provider $`\mathit{amount} + \mathit{fee}`$ at hub `from`.
 - Every other kind states a fee of its own in its object (`chain.fee`, `lightning.fee`, `lightning.notes[].fee`, `receive.fee`, `donations.fee`, `deposits.fee`), on the amount that kind moves, with the units and the rounding that kind's section gives.
 - The fee of a provider is separate from a hub's fees ([04-hub-api.md](04-hub-api.md#fees)): the client's lock pays the hub's fee for its own pay branch on top, and the provider's own lock at `to` costs the provider the hub's fee for it, which the provider does not charge the client.
 
-A client MUST compute the fee from the info it read for this swap (not an older one), as `fee.due(amount)`, and MUST NOT make a lock that pays more than `amount + fee`: the provider accepts a lock that pays at least that and claims the whole of it. A client SHOULD refuse a fee above what its user agreed before it locks anything. **Reference default:** the usual limit of the reference wallet is a fee of at most 100 sat plus 1% of the amount (the fee `{"base_msat":100000,"ppm":10000}` would charge), and, when a quote was shown to its user, it refuses to lock when the provider's fee plus the hubs' fees on the lock, as the lock is signed, come to more than the quote.
+A client MUST compute the fee from the info it read for this swap (not an older one), as $`\mathtt{fee.due}(\mathit{amount})`$, and MUST NOT make a lock that pays more than $`\mathit{amount} + \mathit{fee}`$: the provider accepts a lock that pays at least that and claims the whole of it. A client SHOULD refuse a fee above what its user agreed before it locks anything. **Reference default:** the usual limit of the reference wallet is a fee of at most 100 sat plus 1% of the amount (the fee `{"base_msat":100000,"ppm":10000}` would charge), and, when a quote was shown to its user, it refuses to lock when the provider's fee plus the hubs' fees on the lock, as the lock is signed, come to more than the quote.
 
 ## Routes
 
@@ -249,18 +249,18 @@ A swap of notes exchanges notes at hub `from` for notes at hub `to`. It is of po
 
 ### The secrets and the points
 
-The client draws two nonzero scalars, `t`, the swap's secret, and `d`, its tweak, afresh for each swap. Each MUST be unpredictable to the provider and to the hubs, and `d` MUST be independent of `t`. **Reference default:** both are drawn at random from the operating system and nothing is derived from them. The client computes, with `n` the order of the group:
+The client draws two nonzero scalars, $`t`$, the swap's secret, and $`d`$, its tweak, afresh for each swap. Each MUST be unpredictable to the provider and to the hubs, and $`d`$ MUST be independent of $`t`$. **Reference default:** both are drawn at random from the operating system and nothing is derived from them. The client computes, with $`n`$ the order of the group:
 
 | Name | Value | Used for |
 | --- | --- | --- |
-| `T` | `tG`, 33 bytes compressed | The point the client's lock at `from` is under. |
-| `P` | `T + dG`, 33 bytes compressed | The point the provider's lock at `to` is under. |
-| `s` | `(t + d) mod n` | The scalar that pays the provider's lock at `to`: the client claims with it. `sG = P`. |
-| `t` | `(s - d) mod n` | What the provider computes from the `s` it learns, to claim the client's lock at `from`. `tG = T`. |
+| $`T`$ | $`tG`$, 33 bytes compressed | The point the client's lock at `from` is under. |
+| $`P`$ | $`T + dG`$, 33 bytes compressed | The point the provider's lock at `to` is under. |
+| $`s`$ | $`(t + d) \bmod n`$ | The scalar that pays the provider's lock at `to`: the client claims with it. $`sG = P`$. |
+| $`t`$ | $`(s - d) \bmod n`$ | What the provider computes from the $`s`$ it learns, to claim the client's lock at `from`. $`tG = T`$. |
 
-A lock under a point is paid by a scalar `k` with `kG` equal to the point exactly, as 06 specifies ([Point terms](06-locks.md#point-terms)). `T` and `P` are full points, not x-only keys. Hub `from` sees `T` and hub `to` sees `P`: since `d` is random and known only to client and provider, the two hubs see unrelated points.
+A lock under a point is paid by a scalar $`k`$ with $`kG`$ equal to the point exactly, as 06 specifies ([Point terms](06-locks.md#point-terms)). $`T`$ and $`P`$ are full points, not x-only keys. Hub `from` sees $`T`$ and hub `to` sees $`P`$: since $`d`$ is random and known only to client and provider, the two hubs see unrelated points.
 
-The provider refuses a tweak for which `P` would be the identity (`d = -t`) as `declined`. It keeps one swap for each point `P`: a swap of another lock whose `P` is that of a swap it holds is declined ([Checks of the provider](#checks-of-the-provider)), so a client MUST NOT reuse `t` and `d` for two swaps.
+The provider refuses a tweak for which $`P`$ would be the identity ($`d = -t`$) as `declined`. It keeps one swap for each point $`P`$: a swap of another lock whose $`P`$ is that of a swap it holds is declined ([Checks of the provider](#checks-of-the-provider)), so a client MUST NOT reuse $`t`$ and $`d`$ for two swaps.
 
 ### The sequence
 
@@ -291,13 +291,13 @@ The client's lock at `from` is a point lock ([06-locks.md](06-locks.md)) with th
 | Term | Value |
 | --- | --- |
 | Payee | The provider's `address` from its info, at hub `from`. |
-| Amount | `amount + fee`, the fee computed as in [Fees](#fees). The hub's fee on the lock is paid on top, as 06 says. |
-| Condition | The point `T`. |
+| Amount | $`\mathit{amount} + \mathit{fee}`$, the fee computed as in [Fees](#fees). The hub's fee on the lock is paid on top, as 06 says. |
+| Condition | The point $`T`$. |
 | Expiry | Chosen below. |
 
 The lock's identifier, a proposal id as 06 defines it (32 bytes), is the swap's id. The client sends the lock to hub `from` and waits until the hub certifies it before it asks the provider.
 
-**Expiry.** The client sets the lock's expiry `X` at hub `from` to the lesser of `latest` and `height_from + margin + 24`, where `height_from` is the height the hub `from` scanned to (`locks.height`), `latest` is the latest expiry that hub admits for the lock's depth ([06-locks.md](06-locks.md#acceptable-expiry-depth-and-start)), `margin` is the provider's margin at hub `to` (the hub's `margin`, else the document's), and 24 is the **Reference default** number of blocks the client leaves beyond the provider's margin for it to claim. The client refuses the swap before it locks anything when `X - margin` is below the greater of the two hubs' heights plus 15, since the provider's lock would then expire too soon to claim. A lock of a part ([Swaps paid by several locks](#swaps-paid-by-several-locks)) has its expiry chosen the same way at its own hub.
+**Expiry.** The client sets the lock's expiry $`X`$ at hub `from` to the lesser of $`\mathit{latest}`$ and $`\mathit{height\_from} + \mathit{margin} + 24`$, where $`\mathit{height\_from}`$ is the height the hub `from` scanned to (`locks.height`), $`\mathit{latest}`$ is the latest expiry that hub admits for the lock's depth ([06-locks.md](06-locks.md#acceptable-expiry-depth-and-start)), $`\mathit{margin}`$ is the provider's margin at hub `to` (the hub's `margin`, else the document's), and 24 is the **Reference default** number of blocks the client leaves beyond the provider's margin for it to claim. The client refuses the swap before it locks anything when $`X - \mathit{margin}`$ is below the greater of the two hubs' heights plus 15, since the provider's lock would then expire too soon to claim. A lock of a part ([Swaps paid by several locks](#swaps-paid-by-several-locks)) has its expiry chosen the same way at its own hub.
 
 ### The request
 
@@ -310,7 +310,7 @@ The lock's identifier, a proposal id as 06 defines it (32 bytes), is the swap's 
 | `to` | `hex(99)` | yes | The address of hub `to`. |
 | `address` | `hex(99)` | yes | The owner address the provider's lock pays at `to`. It is never a hub's address. **Reference default:** a one-time address of the wallet, a fresh one for each swap, derived from its seed, never the address it reuses, so that two swaps do not link to one wallet. A retry asks the same one. |
 | `amount_msat` | `u64` | yes | The amount the provider's lock pays, in msat. |
-| `tweak` | `hex(32)` | yes, in practice | The scalar `d`, nonzero and below `n`. The field is optional on the wire, but a request without it is declined. |
+| `tweak` | `hex(32)` | yes, in practice | The scalar $`d`$, nonzero and below $`n`$. The field is optional on the wire, but a request without it is declined. |
 | `parts` | array of object | no | The other locks that pay the swap ([Swaps paid by several locks](#swaps-paid-by-several-locks)). Left out when empty. |
 
 ### Checks of the provider
@@ -331,16 +331,16 @@ The provider makes these checks in order and stops at the first that fails. Repe
 | 9 | No other request is taking one of these locks at this moment, and none is a part of, or is, a lock of another swap. | `unavailable` "the swap is under way", or `declined` "this lock is a part of another swap" or "a lock of this swap is in another swap". |
 | 10 | The provider did not give the lock up ([Giving up a lock](#giving-up-a-lock)). Then the lock, as hub `from` holds it, is read. | `declined` "the provider released this lock: it takes no swap of it". A lock the hub does not hold, or that pays the provider nothing: `declined` "hub {hub} refused: {message}" or "the lock pays the provider nothing". A lock the provider's wallet cannot read as a payee: `invalid`. A hub that does not answer: `unavailable`. |
 | 11 | Each part, in order: its lock is read as in step 10, is unsettled with no secret known for it, and matches the first lock ([Swaps paid by several locks](#swaps-paid-by-several-locks)). | The failures of step 10, `declined` "a lock is settled", or `declined` with the message of that section. |
-| 12 | What the locks pay the provider, together, is at least `amount_msat + fee`, with `fee = fee.due(amount_msat)` of the document, the sums saturating. | `declined` "the lock pays {pays}, the swap {due}" (or "the locks pay"). |
+| 12 | What the locks pay the provider, together, is at least $`\mathit{amount\_msat} + \mathit{fee}`$, with $`\mathit{fee} = \mathtt{fee.due}(\mathit{amount\_msat})`$ of the document, the sums saturating. | `declined` "the lock pays {pays}, the swap {due}" (or "the locks pay"). |
 | 13 | The first lock is unsettled and no secret is known for it. | `declined` "the lock is settled". |
 | 14 | Hub `to`'s info is read now (a failure answers as in step 10). The first lock is a point lock and the request has a `tweak`. | `declined` "a swap of notes is of point locks only: this lock is under a hash", "a point lock is swapped with its tweak", or "a tweak asks for a swap of a point lock". |
 | 15 | Hubs `from` and `to`, asked now for their info, name `point-locks`. | `declined` "hub {url} names no point locks". A hub that does not answer: `unavailable` or `declined` as step 10. |
-| 16 | `T` and `d` give a point `P` that is not the identity. | `invalid` "the lock's point is not a point", `declined` "the tweak leaves no point to lock to". |
+| 16 | $`T`$ and $`d`$ give a point $`P`$ that is not the identity. | `invalid` "the lock's point is not a point", `declined` "the tweak leaves no point to lock to". |
 | 17 | Hub `to` follows a chain (its info has `locks`). | `declined` "hub {to} follows no chain". |
 | 18 | The provider may lock at `to` with a safe lead: the contracts protecting its notes there, or its operator's trust in the hub, give one. | `declined` "no swaps to hub {to}: no contract there, or its timing, leaves a safe lead". |
 | 19 | The expiry of its own lock, computed below, leaves room. | `declined` "the lock expires at {soonest}: too soon to lock at hub {to} {lead} blocks earlier". |
 | 20 | The provider may take the notes these locks pay in now, at each hub of a lock (its operator's limit on what it holds there), and holds enough free notes at `to` for `amount_msat`, beside what the swaps it took and has yet to lock need, and the hub's fee for its lock (2 outputs). | `declined` "the provider takes no more of hub {from}'s notes now", or "the provider holds too little at hub {to} now". |
-| 21 | No swap the provider holds is under the same point `P`, and none of these locks is in another swap. | `declined` "a swap under this hash was taken before", "this lock is a part of another swap" or "a lock of this swap is in another swap". |
+| 21 | No swap the provider holds is under the same point $`P`$, and none of these locks is in another swap. | `declined` "a swap under this hash was taken before", "this lock is a part of another swap" or "a lock of this swap is in another swap". |
 
 A check on the locks at a hub is made as the hub holds the lock now: the provider reads the lock at hub `from` and verifies what the hub answered as a payee reads a lock ([06-locks.md](06-locks.md#lock-state-get-v1lockid)). What a lock pays the provider is the sum of the amounts of the outputs of its pay branch that are the provider's own, so a lock paying other owners too counts only its share, and a lock paying the provider 0 pays nothing.
 
@@ -350,18 +350,20 @@ After step 21 the provider has recorded the swap and tries its own lock at once.
 
 ### The provider's lock
 
-The provider records the swap, then locks `amount_msat` to `address` at hub `to` as a point lock under `P`. It makes one lock at `to`, whatever the number of the client's locks. Its expiry `E` at `to` is:
+The provider records the swap, then locks `amount_msat` to `address` at hub `to` as a point lock under $`P`$. It makes one lock at `to`, whatever the number of the client's locks. Its expiry $`E`$ at `to` is:
 
-```text
-soonest = the least expiry of the client's locks (the first and the parts)
-E       = min(soonest - lead, latest)     (saturating at 0)
+```math
+\begin{aligned}
+\mathit{soonest} &= \text{the least expiry of the client's locks (the first and the parts)} \\
+E &= \min(\mathit{soonest} - \mathit{lead}, \mathit{latest}) \quad \text{(saturating at 0)}
+\end{aligned}
 ```
 
-where `latest` is the latest expiry hub `to` admits for the lock's depth (at least 1) ([06-locks.md](06-locks.md#acceptable-expiry-depth-and-start)), and `lead` is the `margin` its info gives for hub `to` at that moment (the hub's `margin`; a hub with none is one the provider does not lock at, and the swap is declined at step 18). The provider declines (step 19) if `E` is below the greater of the heights of hub `to` and of the hubs of the client's locks, plus 6.
+where $`\mathit{latest}`$ is the latest expiry hub `to` admits for the lock's depth (at least 1) ([06-locks.md](06-locks.md#acceptable-expiry-depth-and-start)), and $`\mathit{lead}`$ is the `margin` its info gives for hub `to` at that moment (the hub's `margin`; a hub with none is one the provider does not lock at, and the swap is declined at step 18). The provider declines (step 19) if $`E`$ is below the greater of the heights of hub `to` and of the hubs of the client's locks, plus 6.
 
-What a client can check of this is the `margin` the info states, which it limits ([What a client checks of a provider](#what-a-client-checks-of-a-provider)), and the expiry of the provider's lock, which it reads at hub `to` before it claims ([What the client checks before claiming](#what-the-client-checks-before-claiming)). The reference client checks no relation between `E` and the expiry of its own lock beyond those: a shorter lead is the provider's own risk. The rule that makes a lead safe for the provider is [06-locks.md](06-locks.md#timing-across-hubs).
+What a client can check of this is the `margin` the info states, which it limits ([What a client checks of a provider](#what-a-client-checks-of-a-provider)), and the expiry of the provider's lock, which it reads at hub `to` before it claims ([What the client checks before claiming](#what-the-client-checks-before-claiming)). The reference client checks no relation between $`E`$ and the expiry of its own lock beyond those: a shorter lead is the provider's own risk. The rule that makes a lead safe for the provider is [06-locks.md](06-locks.md#timing-across-hubs).
 
-**Reference default:** `lead` is computed from the hub's terms as `depth + reaction + confirm + span + detect + margin + 1 + 2`, where `depth` is the hub's `min_depth` (1 at least), `reaction` the hub's `reaction`, `span` the span of a forced refund (the hub's `window` unless the provider's contracts there set another), `detect` is 1, and `margin` and `confirm` are the provider's own settings (12 and 33 blocks); at a hub its operator trusts not to keep a secret from it, `lead` is `detect + confirm + margin + 1`. The margin covers the time to force the secret out on Bitcoin ([06-locks.md](06-locks.md#timing-across-hubs)), read it, and claim the client's lock with it.
+**Reference default:** $`\mathit{lead}`$ is computed from the hub's terms as $`\mathit{depth} + \mathit{reaction} + \mathit{confirm} + \mathit{span} + \mathit{detect} + \mathit{margin} + 1 + 2`$, where $`\mathit{depth}`$ is the hub's `min_depth` (1 at least), $`\mathit{reaction}`$ the hub's `reaction`, $`\mathit{span}`$ the span of a forced refund (the hub's `window` unless the provider's contracts there set another), $`\mathit{detect}`$ is 1, and $`\mathit{margin}`$ and $`\mathit{confirm}`$ are the provider's own settings (12 and 33 blocks); at a hub its operator trusts not to keep a secret from it, $`\mathit{lead}`$ is $`\mathit{detect} + \mathit{confirm} + \mathit{margin} + 1`$. The margin covers the time to force the secret out on Bitcoin ([06-locks.md](06-locks.md#timing-across-hubs)), read it, and claim the client's lock with it.
 
 ### The answer and its states
 
@@ -392,16 +394,16 @@ A state that is none of these (a later version's) a client reads as the swap und
 A client that reads `locked`, `paid` or `done` fetches the provider's lock `lock` at hub `to`, as hub `to` holds it, and decodes it as a payee does ([06-locks.md](06-locks.md#lock-state-get-v1lockid)) for the one-time address it gave. It MUST check, and give the swap up if one fails:
 
 1. The lock pays the client's address at least `amount_msat` (the sum of its pay branch outputs that the client owns), and more than 0.
-2. The lock is a point lock under `P = T + dG`. A hash lock, or another point, is refused.
-3. The lock's expiry is at least `max(height of hub to, the client's own tip) + 15`. The client reveals `s` only with 15 blocks left (**PROTECTED_MARGIN**), and a lock past that is left to expire.
+2. The lock is a point lock under $`P = T + dG`$. A hash lock, or another point, is refused.
+3. The lock's expiry is at least $`\max(\text{height of hub to}, \text{the client's own tip}) + 15`$. The client reveals $`s`$ only with 15 blocks left (**PROTECTED_MARGIN**), and a lock past that is left to expire.
 
-The client then claims the lock with `s` as 06 says a payee claims a point lock ([Before revealing a secret](06-locks.md#before-revealing-a-secret), including the guard of its recovery contract at hub `to`, if it has one), never within 3 blocks of the lock's expiry (**CLAIM_MARGIN**): a hub pays a claim only before expiry, and a secret revealed too late buys nothing. If the answer says `locked`, `paid` or `done` without `lock`, the client treats the provider as unavailable. A client that reads `failed` or `refunded` gives the swap up.
+The client then claims the lock with $`s`$ as 06 says a payee claims a point lock ([Before revealing a secret](06-locks.md#before-revealing-a-secret), including the guard of its recovery contract at hub `to`, if it has one), never within 3 blocks of the lock's expiry (**CLAIM_MARGIN**): a hub pays a claim only before expiry, and a secret revealed too late buys nothing. If the answer says `locked`, `paid` or `done` without `lock`, the client treats the provider as unavailable. A client that reads `failed` or `refunded` gives the swap up.
 
 ### How the provider learns the secret and claims
 
-The provider follows its lock at `to` by `GET /v1/lock/{id}` ([Lock state](06-locks.md#lock-state-get-v1lockid)). Once the state's `preimage` is the scalar `s` (the client's claim shows it, or an activation on Bitcoin does), the provider asks `POST /v1/settle` at hub `to` with it ([06-locks.md](06-locks.md#post-v1settle)); when the hub answers, the provider computes `t = (s - d) mod n`, records `s`, moves to `paid`, and claims the client's lock at `from` with `t`. A hub that refuses the settle as `lock_expired` (the scalar came after the provider's lock expired, unactivated) has refunded the provider's lock: the swap is then `refunded` and the provider claims nothing. A lock claimed with a secret already public does not wait for the usual margin before its expiry: the provider claims as late as hub `from` pays. When the swap is paid by several locks, each is claimed on its own with its own scalar, the soonest to expire first ([Swaps paid by several locks](#swaps-paid-by-several-locks)).
+The provider follows its lock at `to` by `GET /v1/lock/{id}` ([Lock state](06-locks.md#lock-state-get-v1lockid)). Once the state's `preimage` is the scalar $`s`$ (the client's claim shows it, or an activation on Bitcoin does), the provider asks `POST /v1/settle` at hub `to` with it ([06-locks.md](06-locks.md#post-v1settle)); when the hub answers, the provider computes $`t = (s - d) \bmod n`$, records $`s`$, moves to `paid`, and claims the client's lock at `from` with $`t`$. A hub that refuses the settle as `lock_expired` (the scalar came after the provider's lock expired, unactivated) has refunded the provider's lock: the swap is then `refunded` and the provider claims nothing. A lock claimed with a secret already public does not wait for the usual margin before its expiry: the provider claims as late as hub `from` pays. When the swap is paid by several locks, each is claimed on its own with its own scalar, the soonest to expire first ([Swaps paid by several locks](#swaps-paid-by-several-locks)).
 
-A hub `to` that keeps `s` from the provider leaves it only a recovery on Bitcoin ([10-recovery.md](10-recovery.md)): the provider, as the holder of a contract at that hub, claims the refund of its lock ([09-claim.md](09-claim.md)), which the hub voids only by disclosing the secret there in time. The timing of that path is [06-locks.md](06-locks.md#timing-across-hubs)'s. The `margin` the provider states covers that span.
+A hub `to` that keeps $`s`$ from the provider leaves it only a recovery on Bitcoin ([10-recovery.md](10-recovery.md)): the provider, as the holder of a contract at that hub, claims the refund of its lock ([09-claim.md](09-claim.md)), which the hub voids only by disclosing the secret there in time. The timing of that path is [06-locks.md](06-locks.md#timing-across-hubs)'s. The `margin` the provider states covers that span.
 
 ### When the other side stops
 
@@ -428,17 +430,17 @@ Each entry of `parts`:
 | --- | --- | --- | --- |
 | `from` | `hex(99)` | yes | The address of the hub the lock is at. |
 | `lock` | `hex(32)` | yes | The id of the lock. |
-| `tweak` | `hex(32)` | yes, in practice | The scalar `e`, nonzero and below `n`: the lock is under `T + eG`. Optional on the wire, but a point lock without it is declined. |
+| `tweak` | `hex(32)` | yes, in practice | The scalar $`e`$, nonzero and below $`n`$: the lock is under $`T + eG`$. Optional on the wire, but a point lock without it is declined. |
 
 - At most 8 locks pay a swap: the first and at most 7 in `parts`. More is refused as `invalid` "a swap is paid by 8 locks at most".
 - The locks are at distinct hubs, none of them `to`. Each lock id appears once. Each hub is one the provider swaps at.
-- The first lock is under `T`. A part's lock is under `T + eG` for its own tweak `e`. The tweaks are nonzero and differ from each other, so that no two hubs see one point. The provider checks each part, in order, as the hub holds it: unsettled; of the same kind as the first (a point lock for a swap of notes, with a tweak; a hash lock never has a tweak); the hub names `point-locks`; its point equals `T + eG`. Failures answer `declined` with these messages: "a lock is settled", "the locks are not under one hash", "a hash lock has no tweak", "hub {url} names no point locks", "a lock's point is not the first's plus its tweak", "two locks are under one point", "a point lock is swapped with its tweak", "the locks are not of one kind", and, when the hub does not hold the lock or it pays the provider nothing, those of step 10.
-- Together the locks pay the provider at least `amount_msat + fee`. Each lock's amount is what it pays the provider, and none may be zero.
+- The first lock is under $`T`$. A part's lock is under $`T + eG`$ for its own tweak $`e`$. The tweaks are nonzero and differ from each other, so that no two hubs see one point. The provider checks each part, in order, as the hub holds it: unsettled; of the same kind as the first (a point lock for a swap of notes, with a tweak; a hash lock never has a tweak); the hub names `point-locks`; its point equals $`T + eG`$. Failures answer `declined` with these messages: "a lock is settled", "the locks are not under one hash", "a hash lock has no tweak", "hub {url} names no point locks", "a lock's point is not the first's plus its tweak", "two locks are under one point", "a point lock is swapped with its tweak", "the locks are not of one kind", and, when the hub does not hold the lock or it pays the provider nothing, those of step 10.
+- Together the locks pay the provider at least $`\mathit{amount\_msat} + \mathit{fee}`$. Each lock's amount is what it pays the provider, and none may be zero.
 - The provider's own lock at `to` is timed from the soonest expiry among all the client's locks.
-- The client's scalar for a part is `t + e` and the provider computes it from `t` (the first lock's scalar, `s - d`) by adding `e`. The first lock's scalar is `t`, and the provider's lock at `to` is under `P = T + dG`: the part tweaks are relative to `T`, not to `P`.
+- The client's scalar for a part is $`t + e`$ and the provider computes it from $`t`$ (the first lock's scalar, $`s - d`$) by adding $`e`$. The first lock's scalar is $`t`$, and the provider's lock at `to` is under $`P = T + dG`$: the part tweaks are relative to $`T`$, not to $`P`$.
 - The provider claims the client's locks one by one, the soonest to expire first. A claim refused for good (the hub answers `lock_expired`, the lock pays the provider nothing, or the provider's wallet finds it invalid) is lost; a claim that gets no answer is tried again. The swap is `done` once every lock is claimed, and `done` with a `reason` (lost) once none is open and one was lost.
 - If the swap fails before the provider made its lock at `to`, every part is left for its client to have released ([Giving up a lock](#giving-up-a-lock)).
-- **Reference default:** the reference wallet pays from one hub when the hub holding most covers the amount and fee; otherwise, if the provider names `parts`, from the fewest hubs that cover it together, those holding most first, each locking what it can (its notes beyond the hub's fee for 2 outputs, and within the `takes_msat` of the hub) until the rest fits the last. It asks the provider only once every lock is certified. It draws each part's `e` at random and nonzero, and sends the parts' locks first.
+- **Reference default:** the reference wallet pays from one hub when the hub holding most covers the amount and fee; otherwise, if the provider names `parts`, from the fewest hubs that cover it together, those holding most first, each locking what it can (its notes beyond the hub's fee for 2 outputs, and within the `takes_msat` of the hub) until the rest fits the last. It asks the provider only once every lock is certified. It draws each part's $`e`$ at random and nonzero, and sends the parts' locks first.
 
 The same `parts` field is in the requests of a Lightning payment and of a payout. There every lock is a hash lock under the one hash of the payment, no part has a tweak (a part with a tweak is declined), and the provider claims every part with the preimage the payment shows. Those requests are specified in [Paying a Lightning invoice](#paying-a-lightning-invoice) and [13-swaps-onchain.md](13-swaps-onchain.md).
 
@@ -489,10 +491,10 @@ client -> provider:     GET /v1/swaps/lightning/{lock}: paid, then done
 
 ### The client's lock for an invoice
 
-- The lock is a hash lock ([06-locks.md](06-locks.md)) at the hub named by `from`, paying the `address` of the provider's info document, under the invoice's payment hash `H`.
-- What its pay branch pays the provider (the hub's own fees on the lock come on top and are not the provider's) is at least `amount + fee.due(amount)`, where `amount` is the invoice's amount in msat and `fee` is `lightning.fee`. The lock may pay more: the provider claims all of it and returns no surplus. For an invoice whose payee node is in `lightning.notes`, the fee is that entry's `fee` instead. The client does not apply `lightning.max_msat` to such an invoice (the info lowers it to what the node's channels pay, which a payment in notes does not use), but the provider declines an invoice above its operator's maximum in every case (check 6), a figure the info shows only while the channels pay at least as much.
-- For an invoice paid over Lightning, its expiry `E` (a block height of the hub) MUST be at least `hub height + lightning.slack + final_delta + 3`, `final_delta` being the invoice's minimum final CLTV expiry delta (18 when the invoice states none). It MUST NOT be above the latest expiry the hub admits ([04-hub-api.md](04-hub-api.md)). The provider measures from the higher of its node's height and the heights of the hubs of all the locks, so a client that locks at the bare minimum can be declined.
-- For an invoice whose payee node is in `lightning.notes`, the minimum is `hub height + Notes.blocks + 3` and no route is involved. The provider measures from heights the client cannot see (see below), so this too can be declined at the bare minimum.
+- The lock is a hash lock ([06-locks.md](06-locks.md)) at the hub named by `from`, paying the `address` of the provider's info document, under the invoice's payment hash $`H`$.
+- What its pay branch pays the provider (the hub's own fees on the lock come on top and are not the provider's) is at least $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$, where $`\mathit{amount}`$ is the invoice's amount in msat and $`\mathit{fee}`$ is `lightning.fee`. The lock may pay more: the provider claims all of it and returns no surplus. For an invoice whose payee node is in `lightning.notes`, the fee is that entry's `fee` instead. The client does not apply `lightning.max_msat` to such an invoice (the info lowers it to what the node's channels pay, which a payment in notes does not use), but the provider declines an invoice above its operator's maximum in every case (check 6), a figure the info shows only while the channels pay at least as much.
+- For an invoice paid over Lightning, its expiry $`E`$ (a block height of the hub) MUST be at least $`\text{hub height} + \mathtt{lightning.slack} + \mathit{final\_delta} + 3`$, $`\mathit{final\_delta}`$ being the invoice's minimum final CLTV expiry delta (18 when the invoice states none). It MUST NOT be above the latest expiry the hub admits ([04-hub-api.md](04-hub-api.md)). The provider measures from the higher of its node's height and the heights of the hubs of all the locks, so a client that locks at the bare minimum can be declined.
+- For an invoice whose payee node is in `lightning.notes`, the minimum is $`\text{hub height} + \mathtt{Notes.blocks} + 3`$ and no route is involved. The provider measures from heights the client cannot see (see below), so this too can be declined at the bare minimum.
 - **Reference default:** for an invoice paid over Lightning, the reference client expires the lock `80` blocks after the minimum (`160` when the invoice's payee key is `lightning.node`, which the provider pays over a circular route through a channel peer), capped at the latest the hub admits, and refuses the provider if the minimum is not below that cap. For an invoice paid in notes it expires the lock at the minimum, and refuses the provider if the minimum is above the latest the hub admits.
 
 ### The request to pay an invoice
@@ -521,21 +523,21 @@ The provider checks in this order. Every refusal is a problem ([04-hub-api.md](0
 | 5 | Its Lightning node answers. | `unavailable` |
 | 6 | The invoice has an amount above zero; the amount is at most the operator's maximum for `lightning`; it needs no unknown required feature and does not set feature bits 30 or 31 (AMP); it does not expire within 120 seconds (**Reference default**); its network is the node's. | `declined` |
 | 7 | The invoice is one of the provider's own receipts, or of a node it pays in notes through a peer: see below. These answer for the rest of the table. Otherwise continue. | |
-| 8 | Its node reports its channels' liquidity (else `unavailable`), and `amount + fee.due(amount)` is at most the sum of its channels' local balances (the `max_msat` its info document shows). | `declined` |
+| 8 | Its node reports its channels' liquidity (else `unavailable`), and $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$ is at most the sum of its channels' local balances (the `max_msat` its info document shows). | `declined` |
 | 9 | The locks are distinct; each lock of `parts` is at a hub it swaps at, no two locks are at one hub; no other request is taking any of the locks at this moment; none is a part of another swap, or is the first lock of one. | `declined`, or `unavailable` for a request in progress |
 | 10 | The first lock was not given up by the provider ("Giving up a lock"), is held at its hub (the provider reads it there) and pays the provider. A hub that does not know the lock, or a lock that pays the provider nothing, is `declined`. | `declined`, `invalid`, or `unavailable` if the hub cannot be reached |
 | 11 | The lock is a hash lock, under the invoice's payment hash. A point lock is `declined`, whatever its point. | `declined` |
 | 12 | Each lock of `parts`, in order, passes check 10 and is not settled, with no preimage known, and is a hash lock under the same hash with no tweak. | `declined` |
-| 13 | The locks together pay at least `amount + fee.due(amount)`. | `declined` |
+| 13 | The locks together pay at least $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$. | `declined` |
 | 14 | The first lock is not settled, and no preimage is known for it. | `declined` |
 | 15 | Each hub follows a chain (its info document shows `locks`). | `declined` |
-| 16 | The routes can end `slack` blocks before the soonest lock expires and still leave the invoice its final delta and 3: `expiry - tip - slack >= final_delta + 3`, `tip` being the higher of the node's and the hubs' heights. | `declined` |
+| 16 | The routes can end `slack` blocks before the soonest lock expires and still leave the invoice its final delta and 3: $`\mathit{expiry} - \mathit{tip} - \mathit{slack} \ge \mathit{final\_delta} + 3`$, $`\mathit{tip}`$ being the higher of the node's and the hubs' heights. | `declined` |
 | 17 | The provider takes as many more notes of each lock's hub as the lock pays (the `takes_msat` of the hub's entry in the info document). | `declined` |
 | 18 | No other swap, receipt, donation or deposit holds the invoice's hash. | `declined` |
 
 In check 11 a provider MUST decide by the kind of the lock's terms ([06-locks.md](06-locks.md)), not by comparing 32 bytes alone. Half of all payment hashes are also the x coordinate of a point, and a lock under that point is paid by the point's scalar, which nobody knows, and not by the invoice's preimage: a provider that paid the invoice against it would learn a preimage that claims nothing, and the client's lock would be refunded.
 
-After check 18 the provider records the payment, then asks its node to pay the invoice along routes whose timelock ends `limit = expiry - tip - slack` blocks above `tip` at the latest, with a routing-fee budget of the whole satoshis (rounded down) of `lightning.fee.due(amount)`, trying for 60 seconds at most (**Reference default**). The fee therefore pays the routing fees, and the provider keeps what the payment leaves of it: the client bears routing fees only through the fee, and a lock that pays more than `amount + fee.due(amount)` does not raise the budget. The payment is recorded before the node is asked, so a request answered `accepted` whose node call failed is started later by the provider. The answer is the swap in state `accepted`.
+After check 18 the provider records the payment, then asks its node to pay the invoice along routes whose timelock ends $`\mathit{limit} = \mathit{expiry} - \mathit{tip} - \mathit{slack}`$ blocks above $`\mathit{tip}`$ at the latest, with a routing-fee budget of the whole satoshis (rounded down) of $`\mathtt{lightning.fee.due}(\mathit{amount})`$, trying for 60 seconds at most (**Reference default**). The fee therefore pays the routing fees, and the provider keeps what the payment leaves of it: the client bears routing fees only through the fee, and a lock that pays more than $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$ does not raise the budget. The payment is recorded before the node is asked, so a request answered `accepted` whose node call failed is started later by the provider. The answer is the swap in state `accepted`.
 
 ### An invoice of the provider's own node
 
@@ -575,7 +577,7 @@ For an invoice of another node that a peer provider pays in notes, the provider 
 | State | What the client may conclude |
 | --- | --- |
 | `accepted` | The provider took the request and is paying. Nothing is final: the invoice may be paid or not. The client's lock is not claimed. |
-| `paid` | The invoice was paid and the provider holds its preimage, `preimage`. The client MUST check `SHA256(preimage) = H` before it uses the field. The provider is claiming the lock. |
+| `paid` | The invoice was paid and the provider holds its preimage, `preimage`. The client MUST check $`\mathrm{SHA256}(\mathit{preimage}) = H`$ before it uses the field. The provider is claiming the lock. |
 | `done` | The invoice was paid and the provider claimed the client's lock (also the state of a payment whose lock the provider failed to claim: that loss is the provider's, and `reason` is then present). The payment is final. |
 | `failed` | The invoice was not paid and the provider will not claim the lock. `reason` says why. The client's lock is refunded by its hub once expired, or earlier by "Giving up a lock" where that is accepted. |
 
@@ -660,12 +662,12 @@ wallet -> provider:     GET /v1/swaps/receive/H: settled
 | `hub` | address (`hex(99)`) | yes | The hub where the provider locks the notes, as one of the provider's hubs. |
 | `address` | address (`hex(99)`) | yes | The payee: the owner address the lock pays at that hub. It is never a hub's address. |
 | `amount_msat` | integer | yes | What the lock pays the wallet. |
-| `hash` | `hex(32)` | yes | `SHA256(P)` for the wallet's preimage `P` of 32 bytes, which the wallet keeps secret until it claims. |
+| `hash` | `hex(32)` | yes | $`\mathrm{SHA256}(P)`$ for the wallet's preimage $`P`$ of 32 bytes, which the wallet keeps secret until it claims. |
 | `memo` | string | no | Text for the invoice's description: 1 to 100 characters, its words one space apart, no control character. A memo not in that form is `invalid`. |
-| `asks_msat` | integer | no | The amount the invoice asks, at least `amount + fee.due(amount)`; the rest is the provider's. Without it the invoice asks exactly that. A provider that names `receive-exact` takes it. |
+| `asks_msat` | integer | no | The amount the invoice asks, at least $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$; the rest is the provider's. Without it the invoice asks exactly that. A provider that names `receive-exact` takes it. |
 | `description_hash` | `hex(32)` | no | The SHA-256 of a description given elsewhere (LNURL-pay metadata), which the invoice commits to in place of a description. Not with `memo`. A provider that names `receive-exact` takes it. |
 
-A wallet MUST NOT send `asks_msat` or `description_hash` to a provider that does not name `receive-exact`. A wallet that wants an invoice of an exact total `T` sets `asks_msat = T` and `amount_msat` to the largest amount whose sum with its fee is at most `T`.
+A wallet MUST NOT send `asks_msat` or `description_hash` to a provider that does not name `receive-exact`. A wallet that wants an invoice of an exact total $`T`$ sets $`\mathit{asks\_msat} = T`$ and `amount_msat` to the largest amount whose sum with its fee is at most $`T`$.
 
 **Reference default:** the wallet asks for a fresh one-time address for each request (one derived from its seed, the same one on a retry of the same request), so that the provider cannot tell the receipts of one wallet apart. A wallet that hands out its own address as an extra code asks for that address.
 
@@ -676,7 +678,7 @@ In this order:
 | # | Check | Answer |
 | --- | --- | --- |
 | 1 | The provider takes receipts. | `declined` |
-| 2 | `hash` is 32 bytes; `memo` has the form above; `description_hash` is 32 bytes and not with a `memo`; `asks_msat`, if given, is at least `amount + fee.due(amount)` (`Receives.fee`). | `invalid` |
+| 2 | `hash` is 32 bytes; `memo` has the form above; `description_hash` is 32 bytes and not with a `memo`; `asks_msat`, if given, is at least $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$ (`Receives.fee`). | `invalid` |
 | 3 | A receipt under `hash` exists: see "Repeating a request". | the invoice, or `declined`, or `unavailable` |
 | 4 | `amount_msat` is between the `min_msat` and `max_msat` of `Receives`. | `invalid` |
 | 5 | `address` is not the address of one of the provider's hubs. | `invalid` |
@@ -690,10 +692,10 @@ The route answers a problem as the other routes of the provider do (`invalid` 40
 
 The answer, `Receiving`, is `{"request": "<BOLT11 invoice>"}`. The invoice:
 
-- has the payment hash `hash` and asks exactly `asks_msat` (or `amount + fee.due(amount)`) in msat;
+- has the payment hash `hash` and asks exactly `asks_msat` (or $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$) in msat;
 - is payable for 600 seconds (`RECEIVE_EXPIRY`, **Reference default**);
 - says `memo` as its description, or commits to `description_hash` (as its description hash), or has no description;
-- has a minimum final CLTV expiry delta of `18 + lead + 12 + 3` blocks, `lead` being the blocks by which a lock of a payer outlives the provider's lock at that hub (**Reference default** for the 18, the 12 and the 3).
+- has a minimum final CLTV expiry delta of $`18 + \mathit{lead} + 12 + 3`$ blocks, $`\mathit{lead}`$ being the blocks by which a lock of a payer outlives the provider's lock at that hub (**Reference default** for the 18, the 12 and the 3).
 
 ### What the wallet checks of the invoice
 
@@ -701,7 +703,7 @@ Before it hands the invoice to a payer the wallet MUST check, as the reference w
 
 - the invoice decodes as BOLT11;
 - its payment hash is `hash` (else the provider could settle with a preimage of its own, the payer's payment would be taken, and the wallet would never be paid);
-- its amount is exactly the amount the wallet asked, `asks_msat` or `amount_msat + fee.due(amount_msat)` (else the payer is charged more than the wallet agreed to);
+- its amount is exactly the amount the wallet asked, `asks_msat` or $`\mathit{amount\_msat} + \mathtt{fee.due}(\mathit{amount\_msat})`$ (else the payer is charged more than the wallet agreed to);
 - its description is the `memo` asked, if one was (the reference wallet compares the invoice's plain-text description with the memo);
 - it commits to the `description_hash` asked, if one was (else an LNURL payer would refuse it).
 
@@ -711,7 +713,7 @@ The reference wallet does not check that the invoice is of its network or that i
 
 When the payer's HTLCs have arrived and are held, the provider locks `amount_msat` to `address` at `hub`, under `hash`, as a hash lock ([06-locks.md](06-locks.md)) whose Pay branch pays `address`, and whose expiry is below. The hub's fee on the lock is the provider's, out of its fee, so the wallet receives exactly `amount_msat`. The provider makes at most one lock for a receipt.
 
-- The lock expires at `min(settle_by - lead, latest)`, with `settle_by` the lowest expiry of the held HTLCs minus 18 blocks, `lead` the blocks by which a payer's lock must outlive the provider's at that hub, and `latest` the latest expiry the hub admits for a lock of its minimum depth (at least 1, [06-locks.md](06-locks.md)). With the reference's final delta and an HTLC that arrives at node height `h`, the lock expires about `h + 15` at the latest, which leaves the wallet about 15 blocks.
+- The lock expires at $`\min(\mathit{settle\_by} - \mathit{lead}, \mathit{latest})`$, with $`\mathit{settle\_by}`$ the lowest expiry of the held HTLCs minus 18 blocks, $`\mathit{lead}`$ the blocks by which a payer's lock must outlive the provider's at that hub, and $`\mathit{latest}`$ the latest expiry the hub admits for a lock of its minimum depth (at least 1, [06-locks.md](06-locks.md)). With the reference's final delta and an HTLC that arrives at node height $`h`$, the lock expires about $`h + 15`$ at the latest, which leaves the wallet about 15 blocks.
 - If that expiry is less than 6 blocks above the highest of the node's height and the hub's reported height, or the provider holds too little at the hub now, or the hub refuses the lock, the provider fails the HTLCs back (it cancels the invoice) and locks nothing.
 - The provider records the expiry before it locks: a lock made and then a stop is looked for, never made again blindly.
 - The provider cancels the invoice only while its own records show it locked nothing, or the lock was refunded or refused. A lock that expired and is neither paid nor refunded is not canceled against: the invoice stays held.
@@ -756,7 +758,7 @@ A request for a `hash` with a receipt is the same request if its hub is the reco
 
 ### Fee, limits and what a receipt becomes
 
-- The fee is `Receives.fee` on the amount, `fee.due(amount)` ([12-swaps.md](12-swaps.md#fees), "Fees"), asked in the invoice on top of the amount.
+- The fee is `Receives.fee` on the amount, $`\mathtt{fee.due}(\mathit{amount})`$ ([12-swaps.md](12-swaps.md#fees), "Fees"), asked in the invoice on top of the amount.
 - The provider checks `amount_msat` against `Receives` `min_msat` and `max_msat` (bounds included) only. It does not compare it with the `max_msat` of its hub entry for `hub`: it declines when it holds less than the amount there (check 7). A wallet asks only within the lower of the two maxima: the reference wallet refuses to ask for an amount outside `Receives`, or above the hub entry's `max_msat`, and refuses a provider whose hub entry is absent or whose lower maximum is below `min_msat`.
 - An unpaid receipt is canceled. **Reference default:** once it is more than 660 seconds old (600 of the invoice and a grace of 60), and one that never got an invoice once it is more than 60 seconds old. A receipt whose invoice could not be made is canceled at once. A paid receipt whose HTLCs expire too soon to lock, or for which the provider holds too little, is canceled and the payer is refunded by Lightning.
 - A lock the wallet never claims is refunded by the hub when it expires, and the provider cancels the invoice then, so that the payer's HTLCs fail back. The receipt shows `canceled`.
@@ -801,15 +803,15 @@ A payer's wallet refuses a pay request whose `tag` is not `payRequest`, whose `m
 1. The source of the request resolves ([04-hub-api.md](04-hub-api.md#source-of-a-request)), then `amount` is present and an unsigned integer, else "the callback needs an amount in millisatoshis".
 2. `code` parses and is of the provider's network.
 3. The pay request's range is not empty (the provider holds enough at a hub of the code), and `amount` is within it, bounds included, else an error that names the range.
-4. The provider's fee is `Donations.fee.due(amount)` and the payee receives `amount - fee`, which MUST be above zero, else an error asking for more.
-5. The provider holds enough at a hub of the code to pay `amount - fee`, else an error asking for less or a later try.
+4. The provider's fee is $`\mathtt{Donations.fee.due}(\mathit{amount})`$ and the payee receives $`\mathit{amount} - \mathit{fee}`$, which MUST be above zero, else an error asking for more.
+5. The provider holds enough at a hub of the code to pay $`\mathit{amount} - \mathit{fee}`$, else an error asking for less or a later try.
 6. The hub's fee on paying that amount, which includes what the hub asks to keep the payment, is at most the provider's fee, else an error asking for more.
 7. Fewer than the most donations are open (**Reference default:** 100), and fewer than 8 donations asked from the same source are unpaid (**Reference default:** `PER_SOURCE`), else a "try again later" error.
 8. The node makes the invoice, else a "try again later" error (the donation is canceled).
 
 The invoice:
 
-- asks exactly `amount` msat, under a payment hash `SHA256(P)` of a preimage `P` the provider draws at random and keeps; the provider alone can settle it;
+- asks exactly `amount` msat, under a payment hash $`\mathrm{SHA256}(P)`$ of a preimage $`P`$ the provider draws at random and keeps; the provider alone can settle it;
 - is payable for 600 seconds (`INVOICE_EXPIRY`), with a minimum final CLTV delta of 40 blocks (`INVOICE_CLTV`; **Reference default** for both);
 - has the SHA-256 of the `metadata` string, as its bytes, as its description hash, and no other description.
 
@@ -823,18 +825,18 @@ When the payer's HTLCs are held, the provider has until `settle_by`, the lowest 
 | --- | --- |
 | Fewer than 6 blocks to `settle_by` before it started | Cancels the invoice (the payer's HTLCs fail back). |
 | Cannot pay: no hub with enough, the hub's fee rose above its fee, the payment failed or was abandoned | Cancels the invoice. |
-| The payment is released by the hub before `settle_by` | Settles the invoice with `P`. |
+| The payment is released by the hub before `settle_by` | Settles the invoice with $`P`$. |
 | The payment is offered and not signed by `settle_by` | Gives it up, then cancels the invoice. |
 | The payment is signed and not released by `settle_by` | Settles anyway and keeps following it until it is released. The donation is owed meanwhile. |
 | The invoice was not paid 660 seconds after it was asked | Cancels it. |
 
-The payee is paid the notes `amount - fee` as any payment ([05-payments.md](05-payments.md)), at a hub the code names. How the payment reaches the payee (kept at the hub for it, or mailed to its mailbox) is [15-delivery.md](15-delivery.md)'s. The payer pays `amount`; the provider keeps its fee.
+The payee is paid the notes $`\mathit{amount} - \mathit{fee}`$ as any payment ([05-payments.md](05-payments.md)), at a hub the code names. How the payment reaches the payee (kept at the hub for it, or mailed to its mailbox) is [15-delivery.md](15-delivery.md)'s. The payer pays `amount`; the provider keeps its fee.
 
 ### Lightning Addresses
 
 A provider that serves names has a domain: the `names` of `Donations`, `host` or `host:port`, lower case, the origin of its public URL with no path, which is HTTPS, or HTTP for an onion service or on regtest. It serves no names otherwise.
 
-A code's name is the 16 lowercase hexadecimal digits (`0-9a-f`) of the first 8 bytes of `SHA256("licash donation name" ‖ 0x00 ‖ text)`, that is `TH("licash donation name\x00", text)` of [README.md](README.md), where `text` is the code's canonical text: the lowercase bech32m text a parsed code prints, with no `licash:` ([16-codes.md](16-codes.md)). Its Lightning Address is `name@domain`. Wallet and provider both derive it, so no one can register a name for another's code.
+A code's name is the 16 lowercase hexadecimal digits (`0-9a-f`) of the first 8 bytes of $`\mathrm{SHA256}(\texttt{"licash donation name"} \mathbin{\Vert} \texttt{0x00} \mathbin{\Vert} \mathit{text})`$, that is $`\mathrm{TH}(\texttt{"licash donation name}\backslash\texttt{x00"}, \mathit{text})`$ of [README.md](README.md), where $`\mathit{text}`$ is the code's canonical text: the lowercase bech32m text a parsed code prints, with no `licash:` ([16-codes.md](16-codes.md)). Its Lightning Address is `name@domain`. Wallet and provider both derive it, so no one can register a name for another's code.
 
 - `GET /.well-known/lnurlp/{name}` is the pay request of a registered name, `name` read case-insensitively (it is lowercased). It has the fields of "The pay request", with the range of the registered code, except that `callback` is `{url}/.well-known/lnurlp/{name}/callback` with `name` lowercased, and `metadata` is `[["text/plain","A donation to a Licash wallet"],["text/identifier","{name}@{domain}"]]` in compact JSON (no space after a comma or a colon), `name` lowercased and `domain` as in `Donations.names`. A name that is not registered ("no such Lightning Address"), or a provider that serves no names (a `declined` message), answers the LNURL error form.
 - `GET /.well-known/lnurlp/{name}/callback?amount={msat}` is the callback of the code registered under `name`: the same checks and answer, except that the invoice's description hash is the SHA-256 of that metadata, and that `amount` is read before the name is looked up.
@@ -877,16 +879,16 @@ Before it uses a provider a client MUST:
 1. Bind the provider's URL to its announcement when it found it on Nostr: fetch `GET /v1/swaps/info` and check that `nostr` equals the announcing key, before it sends the provider anything else ([14-discovery.md](14-discovery.md#binding)). A provider that names no key is never bound. A provider given by URL directly needs no announcement.
 2. Name hubs by address. A swap is between two hubs the client already trusts, each listed in the provider's `hubs` by its address: the client MUST NOT take a hub from a provider's word.
 3. Compare what the provider says of each hub's keysets with what it keeps of that hub. A `pinned` that lists the same keysets (in any order) confirms them, and an absent `pinned` proves nothing either way. A `pinned` that lists others and whose proof verifies as the hub's own ([The info document](#hubs)) is the hub's word that it told two parties two lists: the client keeps it as a dispute of the hub, and does not use the provider for that swap if the hub is the one swapped to. A `pinned` that lists others without a proof that verifies is the provider's word alone, which proves nothing of the hub: the client does not use the provider for that hub. **Reference default:** the reference wallet makes this comparison when it quotes a swap (`swap_quote`), and does not bring notes to a hub it holds disputed, and takes notes out of one.
-4. Check the terms: `address` is neither of the two hubs' addresses; both hubs are listed in `hubs`; `min_msat <= amount <= min(max_msat, hubs[to].max_msat)`; both hubs follow a chain (their infos have `locks`); `point-locks` is named by the provider and by both hubs; the fee is what the client agreed; the margin is acceptable; and the client's own lock can be made with the expiry of [The client's lock](#the-clients-lock).
+4. Check the terms: `address` is neither of the two hubs' addresses; both hubs are listed in `hubs`; $`\mathit{min\_msat} \le \mathit{amount} \le \min(\mathit{max\_msat}, \mathtt{hubs[to].max\_msat})`$; both hubs follow a chain (their infos have `locks`); `point-locks` is named by the provider and by both hubs; the fee is what the client agreed; the margin is acceptable; and the client's own lock can be made with the expiry of [The client's lock](#the-clients-lock).
 5. Read the info again for each swap it pays for, not a cached one.
 
-**Reference default:** the margin the client accepts at hub `to` is the lesser of 1008 blocks (a week) and 72 blocks beyond `max(min_depth, 1) + reaction + window` of the hub's `locks`, which is what the hub's terms force on any provider. The reference wallet reads a provider's info afresh for each swap it makes, and keeps the info of at most 64 providers, 4 MiB in all, for the quotes it shows.
+**Reference default:** the margin the client accepts at hub `to` is the lesser of 1008 blocks (a week) and 72 blocks beyond $`\max(\mathit{min\_depth}, 1) + \mathit{reaction} + \mathit{window}`$ of the hub's `locks`, which is what the hub's terms force on any provider. The reference wallet reads a provider's info afresh for each swap it makes, and keeps the info of at most 64 providers, 4 MiB in all, for the quotes it shows.
 
 ### How the reference wallet chooses among providers
 
 **Reference default:** every provider competes anew each time and none is added or trusted beforehand. For each kind of service (swap, payout, invoice, receive, deposit) the wallet keeps, per provider URL, the operations that were done, those the provider failed after the wallet locked to it, the failures in a row and the refusals in a row. Both counts are halved whenever their sum passes 20.
 
-- The wallet ranks offers by Thompson sampling: a provider's chance `r` of serving is drawn from a Beta distribution of its done and failed operations (its open operations of any kind count as failures, at most 20), and the offer ranks by its cost plus `failure × (1 - r) / r`, `failure` being 1% of the amount (10000 parts per million).
+- The wallet ranks offers by Thompson sampling: a provider's chance $`r`$ of serving is drawn from a Beta distribution of its done and failed operations (its open operations of any kind count as failures, at most 20), and the offer ranks by its cost plus $`\mathit{failure} \times (1 - r) / r`$, $`\mathit{failure}`$ being 1% of the amount (10000 parts per million).
 - While a proven provider is offered, at most one provider never proven competes: only for amounts up to 50000 sat, only if it costs no more than the best proven one, and only while no never-proven provider has an operation open. The others of its kind come after the competing ones.
 - A provider that failed after a lock is left out for 600 seconds, doubling with each failure in a row, up to 7 days. One that declined before a lock is left out for 60 seconds, doubling, up to 3600 seconds. A refusal caused by a hub, a lock given up or a fee that rose is not counted against a provider.
 - The wallet stays with what it chose for one scope (the hubs of a swap) while the provider is still offered, its terms (base fee, parts per million, margin) do not rise, and it has not failed or refused since.

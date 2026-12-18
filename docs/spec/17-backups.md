@@ -166,8 +166,8 @@ The inputs are:
 | --- | --- |
 | `seed` | The wallet's seed, 32 bytes ([the wallet seed](16-codes.md#the-wallet-seed)). |
 | `network` | The name of the network as ASCII bytes with no length: `bitcoin`, `regtest`, `signet` or `mutinynet`. |
-| `hub` | The hub's 16-byte identifier: the first 16 bytes of `TH("licash/code/hub", address)`, where `address` is the 99 bytes of the `address` in the hub's info document ([02-notes.md](02-notes.md)). It is the hub's identity, not its URL, and [16-codes.md](16-codes.md) defines it for payment codes too. |
-| `day` | `BE32(floor(unix seconds / 86400))`, the day of the write (`u32`, saturating at 4294967295). |
+| `hub` | The hub's 16-byte identifier: the first 16 bytes of $`\mathrm{TH}(\texttt{"licash/code/hub"}, \mathit{address})`$, where $`\mathit{address}`$ is the 99 bytes of the `address` in the hub's info document ([02-notes.md](02-notes.md)). It is the hub's identity, not its URL, and [16-codes.md](16-codes.md) defines it for payment codes too. |
+| `day` | $`\mathrm{BE32}(\lfloor \text{unix seconds} / 86400 \rfloor)`$, the day of the write (`u32`, saturating at 4294967295). |
 | `slot` | 1 byte, `u8`: which write of that day, from 0. |
 | `part` | 1 byte, `u8`: the part's index, from 0. |
 
@@ -175,10 +175,10 @@ The keys and identifiers are:
 
 | Value | Formula |
 | --- | --- |
-| seal key | `TH("licash/checkpoint/key", seed, network)` |
-| id key | `TH("licash/checkpoint/id", seed, network)` |
-| checkpoint object id | `TH("licash/checkpoint/object", id_key, hub, day, slot, part)` |
-| record object id | `TH("licash/checkpoint/record", id_key, hub, day, slot, part)` |
+| seal key | $`\mathrm{TH}(\texttt{"licash/checkpoint/key"}, \mathit{seed}, \mathit{network})`$ |
+| id key | $`\mathrm{TH}(\texttt{"licash/checkpoint/id"}, \mathit{seed}, \mathit{network})`$ |
+| checkpoint object id | $`\mathrm{TH}(\texttt{"licash/checkpoint/object"}, \mathit{id\_key}, \mathit{hub}, \mathit{day}, \mathit{slot}, \mathit{part})`$ |
+| record object id | $`\mathrm{TH}(\texttt{"licash/checkpoint/record"}, \mathit{id\_key}, \mathit{hub}, \mathit{day}, \mathit{slot}, \mathit{part})`$ |
 
 The hashed input of an object id is 32 + 16 + 4 + 1 + 1 = 54 bytes after the tag. The hub is in the id so that a wallet's objects at two hubs share nothing, and the day and slot make each write's ids new, so that no id is written twice.
 
@@ -221,16 +221,16 @@ A note is an array of 12:
 | Item | CBOR | Meaning |
 | --- | --- | --- |
 | `keyset` | unsigned integer (`u32`) | An index into `keysets`. |
-| `id` | byte string | 64 bytes, the note's identity `P ‖ Q` ([02-notes.md](02-notes.md#the-note-identity)). |
+| `id` | byte string | 64 bytes, the note's identity $`P \mathbin{\Vert} Q`$ ([02-notes.md](02-notes.md#the-note-identity)). |
 | `amount` | unsigned integer | The amount, in msat. |
-| `blinding` | byte string | 32 bytes, the scalar `s` ([02-notes.md](02-notes.md)). |
-| `issuance` | byte string | The compact note, `ctx ‖ index ‖ issued` ([02-notes.md](02-notes.md#the-compact-note)): with `id`, `amount` and `blinding` it is the note, which the restoring wallet verifies under the keyset. |
+| `blinding` | byte string | 32 bytes, the scalar $`s`$ ([02-notes.md](02-notes.md)). |
+| `issuance` | byte string | The compact note, $`\mathit{ctx} \mathbin{\Vert} \mathit{index} \mathbin{\Vert} \mathit{issued}`$ ([02-notes.md](02-notes.md#the-compact-note)): with `id`, `amount` and `blinding` it is the note, which the restoring wallet verifies under the keyset. |
 | `proposal` | byte string | 32 bytes, the id of the proposal that made the note ([05-payments.md](05-payments.md)). |
-| `ephemeral` | byte string | 33 bytes, the proposal's ephemeral key `A` ([02-notes.md](02-notes.md#paying-an-address)). |
+| `ephemeral` | byte string | 33 bytes, the proposal's ephemeral key $`A`$ ([02-notes.md](02-notes.md#paying-an-address)). |
 | `branch` | unsigned integer (`u8`) | The branch of the proposal the note is an output of: 0 for the pay branch, any other value (the reference writes 1) the refund branch. |
-| `position` | unsigned integer (`u32`) | The position `k` of the note's output in that branch of the proposal, from which the output's derivation index is `j = k` (pay branch) or `2^31 + k` (refund branch) ([02-notes.md](02-notes.md#paying-an-address)). With `ephemeral` and `amount` it derives the note's keys, so a wallet cannot spend the note without it. |
+| `position` | unsigned integer (`u32`) | The position $`k`$ of the note's output in that branch of the proposal, from which the output's derivation index is $`j = k`$ (pay branch) or $`2^{31} + k`$ (refund branch) ([02-notes.md](02-notes.md#paying-an-address)). With `ephemeral` and `amount` it derives the note's keys, so a wallet cannot spend the note without it. |
 | `known_to_hub` | boolean | The wallet's flag that the hub knows the note's amount. |
-| `owner` | unsigned integer (`u32`) or null | Which owner keys the note was received under. Null is the wallet's main owner, whose roots derive from the seed ([02-notes.md](02-notes.md)). A number `n` is the one-time owner `n`, whose keys derive from the seed as the main owner's do from `TH("licash/receive/owner", TH("licash/receive/seed", seed), BE32(n))` in place of the seed. A wallet that restores a note with an `owner` MUST derive its keys from that owner, not the main one. |
+| `owner` | unsigned integer (`u32`) or null | Which owner keys the note was received under. Null is the wallet's main owner, whose roots derive from the seed ([02-notes.md](02-notes.md)). A number $`n`$ is the one-time owner $`n`$, whose keys derive from the seed as the main owner's do from $`\mathrm{TH}(\texttt{"licash/receive/owner"}, \mathrm{TH}(\texttt{"licash/receive/seed"}, \mathit{seed}), \mathrm{BE32}(n))`$ in place of the seed. A wallet that restores a note with an `owner` MUST derive its keys from that owner, not the main one. |
 | `claim` | byte string or null | The 32-byte id of the contract whose recovery claimed the note, or null. |
 
 The notes listed are those the wallet can spend, those reserved by a payment under way (listed as unspent: the hub says which it spent), and those a contract's recovery claimed (with `claim` set). A hub listed is each hub the wallet trusts and each hub of a listed keyset, including a frozen hub. A code is an array of 2: an unsigned integer (`u32`), the number of an extra payment code of the wallet, from 1 ([16-codes.md](16-codes.md)), and a text label. A note whose `claim` is set was taken from the wallet by a contract's recovery: the restoring wallet records it as claimed by that contract, not as spendable.
@@ -240,7 +240,7 @@ A record is an array of 6:
 | Item | CBOR | Meaning |
 | --- | --- | --- |
 | `key` | byte string | 32 bytes, the app's key for the record. |
-| `digest` | byte string | 32 bytes, `TH("licash/checkpoint/body", body)`. |
+| `digest` | byte string | 32 bytes, $`\mathrm{TH}(\texttt{"licash/checkpoint/body"}, \mathit{body})`$. |
 | `len` | unsigned integer | The body's length in bytes. |
 | `parts` | unsigned integer (`u8`) | The number of objects the body is in: 1 to 64. |
 | `status` | byte string | At most 4096 bytes, the app's own. |
@@ -258,7 +258,7 @@ A wallet restores from its seed, its network and the URLs of hubs it is given: t
 
 At each hub the wallet looks for the newest whole checkpoint:
 
-1. Let `today` be the current day (`floor(unix seconds / 86400)`) and `back` the number of whole days in `kept_for_secs`, rounded up, at most 128. The days asked are `today` down to `today - back`, newest first.
+1. Let $`\mathit{today}`$ be the current day ($`\lfloor \text{unix seconds} / 86400 \rfloor`$) and $`\mathit{back}`$ the number of whole days in `kept_for_secs`, rounded up, at most 128. The days asked are $`\mathit{today}`$ down to $`\mathit{today} - \mathit{back}`$, newest first.
 2. For a day, ask slot 0, then slot 1, and so on, for part 0 of each (the object id of [Keys and identifiers](#keys-and-identifiers)), up to 32 slots (0 to 31). The first slot whose part 0 the hub does not keep (404 `unknown_object`) ends the day, so a writer MUST use slots from 0 without a gap. An object the hub keeps that does not open as this wallet's (the checks of [The sealed object](#the-sealed-object)) is a slot taken that holds nothing readable: the wallet goes on to the next slot.
 3. If the day holds a slot whose part 0 opened, take those slots from the last to the first and try to assemble each. The first that assembles is the hub's checkpoint, and the search at this hub stops. If none assembles, go to the next older day.
 4. To assemble a slot: the part 0's `parts` MUST be from 1 to 16. Ask parts 1 to `parts` - 1 under the same day and slot. Every one MUST be kept and open. Sort the opened parts by `part`: they MUST be `parts` in number, with `part` equal to their index, and every `made_at` and `parts` MUST equal the first's. Join the chunks in order, and decode the result as a checkpoint ([What is backed up](#what-is-backed-up)). Its `network` MUST be the wallet's network. A slot that fails any of this is not whole and is passed over.
@@ -266,7 +266,7 @@ At each hub the wallet looks for the newest whole checkpoint:
 
 The wallet then takes, of the checkpoints found at all the hubs, the one with the greatest `made_at` (the document's, not the object's; the first one found if equal). It adds each hub the checkpoint names, at the first of its URLs (then the URLs the wallet was given) whose info document shows the checkpoint's `address`; the hub is trusted if the checkpoint says so, and visited only if not. It keeps a note only if its keyset's bytes equal a keyset the hub shows, and if the note rebuilds from its fields to a valid note of that keyset. It records each note's `owner` with the note, so that its keys derive from that owner ([What is backed up](#what-is-backed-up)). It raises its counters to the checkpoint's (`owners_next`, so that no one-time owner number a note was received under is taken again, and each `deposit_next`) and never lowers one it holds, sets a hub's inbox cursor from `inbox_after` only if it has none, and then checks the notes against their hubs and looks through the inboxes from the cursors. A note the hubs show spent is dropped.
 
-For each record the wallet reads the body from its locations, at the hubs it knows by `address`: part 0 of the location's `day` and `slot`, whose `parts` MUST equal the record's `parts`, then the other parts. It joins the chunks, and takes the body only if its length equals `len` and `TH("licash/checkpoint/body", body)` equals `digest`. The first location that holds a whole body gives it.
+For each record the wallet reads the body from its locations, at the hubs it knows by `address`: part 0 of the location's `day` and `slot`, whose `parts` MUST equal the record's `parts`, then the other parts. It joins the chunks, and takes the body only if its length equals `len` and $`\mathrm{TH}(\texttt{"licash/checkpoint/body"}, \mathit{body})`$ equals `digest`. The first location that holds a whole body gives it.
 
 **Reference default:** after a restore the wallet records the slots of today it found taken at each hub, so that its next write there takes a later slot and no payment is wasted on an id that is taken. A wallet that writes a checkpoint and gets 409 `taken` retires that slot and writes to the next slot of the day, with at most 3 slots tried in one attempt, and then fails the attempt (the next round tries again).
 

@@ -98,17 +98,19 @@ The bridge's own `max_balance` and `max_payment` are applied as [Balances, fees 
 
 An account is a key: an x-only key ([01-primitives.md](01-primitives.md)) that signs each request. The bridge knows an account by this key alone. It has no other identifier, no name and no password, and a key that signs requests for a bridge that has no account of it is refused until it registers.
 
-A wallet MAY draw its account keys any way it likes. A wallet that is to find its accounts again from its seed derives them like the reference. With `seed` the wallet's 32-byte seed (the one its owner roots derive from, [02-notes.md](02-notes.md)) and `nostr` the 32 bytes of `info.nostr`:
+A wallet MAY draw its account keys any way it likes. A wallet that is to find its accounts again from its seed derives them like the reference. With $`\mathit{seed}`$ the wallet's 32-byte seed (the one its owner roots derive from, [02-notes.md](02-notes.md)) and $`\mathit{nostr}`$ the 32 bytes of `info.nostr`:
 
-```text
-bridges = TH("licash/bridges/seed", seed)
-secret  = TH("licash/bridge/account", bridges, nostr)
-key     = the x-only key of secret
+```math
+\begin{aligned}
+\mathit{bridges} &= \mathrm{TH}(\texttt{"licash/bridges/seed"}, \mathit{seed}) \\
+\mathit{secret} &= \mathrm{TH}(\texttt{"licash/bridge/account"}, \mathit{bridges}, \mathit{nostr}) \\
+\mathit{key} &= \text{the x-only key of } \mathit{secret}
+\end{aligned}
 ```
 
-`secret` is read as a scalar, which MUST be nonzero and below `n`; a wallet refuses a bridge for which it is not (the probability is negligible). The tags are the ASCII bytes of `licash/bridges/seed` and `licash/bridge/account`, `bridges` and `nostr` are 32 bytes each, and `seed` is 32 bytes, so every input has a fixed length. The signer negates the secret if its point has an odd `y`, as BIP340 does ([01-primitives.md](01-primitives.md#signing), Signing).
+$`\mathit{secret}`$ is read as a scalar, which MUST be nonzero and below $`n`$; a wallet refuses a bridge for which it is not (the probability is negligible). The tags are the ASCII bytes of `licash/bridges/seed` and `licash/bridge/account`, $`\mathit{bridges}`$ and $`\mathit{nostr}`$ are 32 bytes each, and $`\mathit{seed}`$ is 32 bytes, so every input has a fixed length. The signer negates the secret if its point has an odd $`y`$, as BIP340 does ([01-primitives.md](01-primitives.md#signing), Signing).
 
-Because `nostr` is an input and the URL is not, one wallet has a different key at each bridge and the bridges cannot tell that a key is the same wallet's, and a bridge that moves to a new URL under the same Nostr key keeps its accounts. A bridge that changes its Nostr key is a new bridge to every wallet.
+Because $`\mathit{nostr}`$ is an input and the URL is not, one wallet has a different key at each bridge and the bridges cannot tell that a key is the same wallet's, and a bridge that moves to a new URL under the same Nostr key keeps its accounts. A bridge that changes its Nostr key is a new bridge to every wallet.
 
 ## Signed requests
 
@@ -130,8 +132,8 @@ The audience is the bridge's URL as the wallet and the bridge write it. A writer
 
 ### The digest
 
-```text
-digest = TH("licash/bridge/request/v2", audience, 0x00, path, 0x00, BE64(at), request)
+```math
+\mathit{digest} = \mathrm{TH}(\texttt{"licash/bridge/request/v2"}, \mathit{audience}, \texttt{0x00}, \mathit{path}, \texttt{0x00}, \mathrm{BE64}(\mathit{at}), \mathit{request})
 ```
 
 | Field | Size | Value |
@@ -141,10 +143,10 @@ digest = TH("licash/bridge/request/v2", audience, 0x00, path, 0x00, BE64(at), re
 | separator | 1 | `0x00`. |
 | `path` | variable | The UTF-8 bytes of the route's path, such as `/v1/bridge/register`, with no URL prefix and no query. |
 | separator | 1 | `0x00`. |
-| `at` | 8 | `BE64(at)`: the integer as a signed 64-bit value, big-endian, two's complement. |
+| `at` | 8 | $`\mathrm{BE64}(\mathit{at})`$: the integer as a signed 64-bit value, big-endian, two's complement. |
 | `request` | variable | The UTF-8 bytes of the `request` string, to its end. |
 
-Total: `34 + len(audience) + len(path) + len(request)` bytes hashed, with no length prefix: the two separators end the first two parts, and `request` ends the input. The signature is BIP340 over the 32 bytes of the digest, by the key of `key` ([01-primitives.md](01-primitives.md#signatures), Signatures).
+Total: $`34 + \mathrm{len}(\mathit{audience}) + \mathrm{len}(\mathit{path}) + \mathrm{len}(\mathit{request})`$ bytes hashed, with no length prefix: the two separators end the first two parts, and `request` ends the input. The signature is BIP340 over the 32 bytes of the digest, by the key of `key` ([01-primitives.md](01-primitives.md#signatures), Signatures).
 
 ### Checks, in order
 
@@ -305,7 +307,7 @@ Asks for a Lightning invoice that credits the account once it is paid, through t
 | `invoice` | string | The BOLT11 invoice, asking exactly `amount` msat, with the description `Top-up`. |
 | `hash` | string | Its payment hash, hex. |
 | `amount` | integer | What it asks, msat. |
-| `credits` | integer | What the account is credited once it is paid, msat: the largest `x` such that `x` plus the provider's fee on `x` (`receive_fee` of [The info document](#the-info-document)) is at most `amount`. |
+| `credits` | integer | What the account is credited once it is paid, msat: the largest $`x`$ such that $`x`$ plus the provider's fee on $`x`$ (`receive_fee` of [The info document](#the-info-document)) is at most `amount`. |
 | `expires_at` | integer | Unix seconds when the invoice expires. |
 
 Checks, in order: the bridge is not frozen (`declined`); the account has fewer than 256 invoices pending and unexpired, those being made counting (`declined`, over the limit); if the bridge states `max_balance`, the balance, plus what the account's pending invoices would credit, plus what its payments under way hold, plus the invoices being made, plus `amount`, is at most `max_balance` (`declined`, over the limit); the bridge knows its provider's terms (`unavailable`); its provider makes the invoice (a refusal of the provider's: `invalid` if the bridge's wallet rejects the request, else `declined` or `unavailable` by what the wallet answers). The bridge's wallet rejects the request as `invalid` when the provider does not name the feature `receive-exact`, when `credits` would be 0, and when `credits` is below the provider's least or above its most for receiving at the bridge's hub: the `min_msat` of its receive terms, and the lesser of their `max_msat` and what the provider holds at that hub now. Those limits are the provider's ([12-swaps.md](12-swaps.md#receiving-over-lightning), Receiving over Lightning), and they bound `credits`, not `amount`.
@@ -414,17 +416,17 @@ Answer: PaidOut:
 
 A payout is identified by the account key and the id:
 
-```text
-send = TH("licash/bridge/payout", key, id)
+```math
+\mathit{send} = \mathrm{TH}(\texttt{"licash/bridge/payout"}, \mathit{key}, \mathit{id})
 ```
 
-with `key` the 32 bytes of the account key, `id` the 32 bytes of the request's `id`, and the tag the ASCII bytes of `licash/bridge/payout`: 32 bytes out. A bridge MUST make at most one payment for one pair of account key and `id`, so that a request repeated, under any signature, never pays twice, and no account can name another's payout. `send` is the bridge wallet's own idempotency key: the wallet records it with the payment before its hub hears of it and it is never sent to the hub or to the payee, so no peer observes it and another bridge may identify payouts any way it likes. **Reference default:** the bridge decides the payout by what its wallet says of the payment under `send` alone, whatever the call that made the payment returned.
+with $`\mathit{key}`$ the 32 bytes of the account key, $`\mathit{id}`$ the 32 bytes of the request's `id`, and the tag the ASCII bytes of `licash/bridge/payout`: 32 bytes out. A bridge MUST make at most one payment for one pair of account key and `id`, so that a request repeated, under any signature, never pays twice, and no account can name another's payout. $`\mathit{send}`$ is the bridge wallet's own idempotency key: the wallet records it with the payment before its hub hears of it and it is never sent to the hub or to the payee, so no peer observes it and another bridge may identify payouts any way it likes. **Reference default:** the bridge decides the payout by what its wallet says of the payment under $`\mathit{send}`$ alone, whatever the call that made the payment returned.
 
 Checks, in order:
 
 1. `id` is 32 bytes of hex (`invalid`).
-2. A payout of this `send` is being made at this moment (`declined`, under way).
-3. A payout of this `send` exists: the answer is that payout as it stands. Nothing else of the request is read, so a repeated `id` with another amount or code answers the first.
+2. A payout of this $`\mathit{send}`$ is being made at this moment (`declined`, under way).
+3. A payout of this $`\mathit{send}`$ exists: the answer is that payout as it stands. Nothing else of the request is read, so a repeated `id` with another amount or code answers the first.
 4. The bridge is not frozen (`declined`).
 5. `code` parses as a Licash code (`invalid`), is of the bridge's network (`invalid`), and names the bridge's hub among its hubs (`invalid`), since only the notes of that hub are the bridge's to pay.
 6. `amount_msat` is above 0 (`invalid`) and at most `max_payment` if the bridge states it (`declined`, over the limit).
@@ -504,16 +506,18 @@ The `export` field is the hex of one sealed message. Any wallet that holds the a
 | `format` | 1 | `0x03` for notes alone, `0x04` when it holds the refunds of locks. A reader refuses any other value. |
 | `source` | 32 | The x-only Nostr key of the bridge (`nostr` of the info). |
 | `to` | 32 | The x-only account key it is sealed to. |
-| `ephemeral` | 33 | The compressed point `E = e * G` of a fresh random scalar `e`. |
+| `ephemeral` | 33 | The compressed point $`E = e \cdot G`$ of a fresh random scalar $`e`$. |
 | `sealed` | variable | `ChaCha20-Poly1305` (RFC 8439) of the plaintext below, then its 16-byte tag. |
 
-The header is the first 98 bytes (`format`, `source`, `to`, `ephemeral`), and the total is `98 + len(plaintext) + 16` bytes. The key and the cipher:
+The header is the first 98 bytes (`format`, `source`, `to`, `ephemeral`), and the total is $`98 + \mathrm{len}(\mathit{plaintext}) + 16`$ bytes. The key and the cipher:
 
-```text
-shared = the x coordinate (32 bytes) of e * lift(to), the point of x-only key `to` of even y
-       = the x coordinate of secret * E for the reader, with secret the account secret of `source`
-key    = TH("licash/notes/export", shared, ephemeral, to, source)
-sealed = ChaCha20-Poly1305(key, nonce = 12 zero bytes, aad = the 98 header bytes, plaintext)
+```math
+\begin{aligned}
+\mathit{shared} &= \text{the x coordinate (32 bytes) of } e \cdot \mathrm{lift}(\mathit{to})\text{, the point of x-only key } \mathit{to} \text{ of even } y \\
+&= \text{the x coordinate of } \mathit{secret} \cdot E \text{ for the reader, with } \mathit{secret} \text{ the account secret of } \mathit{source} \\
+\mathit{key} &= \mathrm{TH}(\texttt{"licash/notes/export"}, \mathit{shared}, \mathit{ephemeral}, \mathit{to}, \mathit{source}) \\
+\mathit{sealed} &= \text{ChaCha20-Poly1305}(\mathit{key}, \mathit{nonce} = \text{12 zero bytes}, \mathit{aad} = \text{the 98 header bytes}, \mathit{plaintext})
+\end{aligned}
 ```
 
 A reader checks that the x-only key of its account secret for `source` equals `to`, and refuses the message otherwise. It MUST refuse an `ephemeral` that is not a point of the curve or is the identity (33 zero bytes), which has no x coordinate, and a `hold_key` that is zero or is not the secret of its note's hold key. The plaintext is UTF-8 JSON with no field other than those below:
@@ -524,7 +528,7 @@ A reader checks that the x-only key of its account secret for `source` equals `t
 | `notes` | array of object | yes | Each `{"keyset": integer, "note": string, "hold_key": string}`: `keyset` an index into `keysets`; `note` the hex of the claim note below; `hold_key` the hex of the 32-byte secret scalar of the note's hold key. |
 | `locks` | array of object | format `0x04` only | The refunds of the bridge's unsettled locks, below. |
 
-The claim note is `BE32(len(note)) ‖ note ‖ ephemeral ‖ branch ‖ BE32(position)`: `note` the bytes of the note ([02-notes.md](02-notes.md#the-bytes-of-a-note), The bytes of a note), `ephemeral` 33 bytes (the compressed ephemeral key of the proposal that made the note), `branch` one byte (`0x00` pay, `0x01` refund) and `position` the output's position in that proposal. A reader MUST check that the issuer of the keyset signed the note and that the x-only key of `hold_key` is the hold key of the note, and refuse the whole message otherwise; a note of a keyset the reader does not hold is left out, not refused. An entry of `locks` is `{"keyset": hex(32), "signed": string, "notes": [string], "certificate": string or null, "outputs": [{"index": integer, "message": string, "amount": integer, "blinding": string, "hold_key": string}], "inputs": [string]}`, each string the hex of the object's own encoding or of a 32-byte scalar (`amount` msat): the signed lock proposal, the notes of its inputs if its hub never certified it, the hub's certificate, the openings of the refund's outputs and the hold keys of its inputs. This chapter does not specify the encodings inside a lock entry.
+The claim note is $`\mathrm{BE32}(\mathrm{len}(\mathit{note})) \mathbin{\Vert} \mathit{note} \mathbin{\Vert} \mathit{ephemeral} \mathbin{\Vert} \mathit{branch} \mathbin{\Vert} \mathrm{BE32}(\mathit{position})`$: `note` the bytes of the note ([02-notes.md](02-notes.md#the-bytes-of-a-note), The bytes of a note), `ephemeral` 33 bytes (the compressed ephemeral key of the proposal that made the note), `branch` one byte (`0x00` pay, `0x01` refund) and `position` the output's position in that proposal. A reader MUST check that the issuer of the keyset signed the note and that the x-only key of `hold_key` is the hold key of the note, and refuse the whole message otherwise; a note of a keyset the reader does not hold is left out, not refused. An entry of `locks` is `{"keyset": hex(32), "signed": string, "notes": [string], "certificate": string or null, "outputs": [{"index": integer, "message": string, "amount": integer, "blinding": string, "hold_key": string}], "inputs": [string]}`, each string the hex of the object's own encoding or of a 32-byte scalar (`amount` msat): the signed lock proposal, the notes of its inputs if its hub never certified it, the hub's certificate, the openings of the refund's outputs and the hold keys of its inputs. This chapter does not specify the encodings inside a lock entry.
 
 What an independent wallet needs to read an export: the account secret of the bridge, the note encoding of [02-notes.md](02-notes.md), and the reference wallet's encodings of a keyset and of a lock's refund; the notes it reads are claimed by its own recovery of notes, which no part of this chapter covers. A wallet that cannot read those encodings still holds the sealed bytes and may keep them for one that can.
 
@@ -662,7 +666,7 @@ Checks, in order. Each failure answers with the code given.
 9. If the bridge already holds a payment of this hash that is under way or settled, it is not made again: if it is another account's, `RESTRICTED` (`restricted: an invoice another account pays`); if it is this account's, the answer is that payment as it stands, as at the end of this list (also when another connection of the account made it). A payment that failed is held by nobody: this request makes a new attempt, whichever account made the first.
 10. The account's balance is at least the invoice's amount, else `INSUFFICIENT_BALANCE`.
 11. The bridge asks its swap provider and hub what paying the invoice costs on top of its amount: the provider's fee (its routing fees included) and the hub's fee on the lock to the provider ([12-swaps.md](12-swaps.md)). The provider is asked only now: with none named, the answer is `INTERNAL` (`unavailable: the bridge names no swap provider to use Lightning through`). A refusal here is `OTHER` if the provider or hub cannot pay such an invoice, `PAYMENT_FAILED` if the wallet reports a fee that rose, a refusal or an abandonment, and `INTERNAL` otherwise (including no provider named and a wallet that holds too little).
-12. The payment reserves `amount + fees`, called the reserve. Under one atomic update with the checks that follow: the bridge is not frozen, else `RESTRICTED`; the connection is still live, else `UNAUTHORIZED`; the reserve is at most the connection's `max_payment`, if it has one, else `QUOTA_EXCEEDED`; the connection's spending in its current period plus the reserve is at most its budget, if it has one, else `QUOTA_EXCEEDED`; the account's balance is at least the reserve, else `INSUFFICIENT_BALANCE`. The reserve is then taken from the account's balance and the payment is recorded as pending.
+12. The payment reserves $`\mathit{amount} + \mathit{fees}`$, called the reserve. Under one atomic update with the checks that follow: the bridge is not frozen, else `RESTRICTED`; the connection is still live, else `UNAUTHORIZED`; the reserve is at most the connection's `max_payment`, if it has one, else `QUOTA_EXCEEDED`; the connection's spending in its current period plus the reserve is at most its budget, if it has one, else `QUOTA_EXCEEDED`; the account's balance is at least the reserve, else `INSUFFICIENT_BALANCE`. The reserve is then taken from the account's balance and the payment is recorded as pending.
 13. The bridge has the wallet pay the invoice through the swap provider with a lock of its notes at its hub, refusing to let the costs rise above the quote. When the lock is paid with the preimage the payment settles: the reserve is replaced by what the lock cost (never more than the reserve), and the difference goes back to the account. If the payment is refused before a lock exists, or its lock is refunded or abandoned, it fails: the reserve goes back to the account except what the failure cost (the fee of a refund, if any, which stays charged and counts toward the connection's budget).
 
 If the payment is still pending after step 13, the bridge stops holding the request's place among those it answers at once (see "Replays and limits") and keeps following the payment: every second for the first 60 seconds and every 5 seconds after, for at most 600 seconds. If 8 of the account's requests are already following payments, it does not follow and answers at once as under way. The answer is then:
@@ -692,9 +696,9 @@ Checks, in order. Each failure answers with the code given.
 4. The connection may receive, else `RESTRICTED` (`restricted: this connection only pays`).
 5. The account has fewer than 256 invoices pending (not expired, not paid), those being made at that instant included, else `QUOTA_EXCEEDED`.
 6. If the bridge has a `max_balance`: what the account holds, plus what its open invoices would credit, plus what its payments under way hold, plus this amount, is at most that, else `QUOTA_EXCEEDED`.
-7. The bridge asks its swap provider again for what it takes ([12-swaps.md](12-swaps.md)) and asks it for an invoice of exactly `amount` msat, which credits the account the most notes N such that N plus the provider's fee on N is at most `amount` (the provider must name the feature `receive-exact`). Any refusal is `OTHER` if the wallet finds the request invalid (the provider names no such feature, takes all of `amount` in fees, or takes no such amount, that is `N` outside the provider's least and most at the hub), and `INTERNAL` if the bridge names no provider, the provider's terms at the hub are not known (it takes no payments there now), the provider cannot be reached, or it made no invoice.
+7. The bridge asks its swap provider again for what it takes ([12-swaps.md](12-swaps.md)) and asks it for an invoice of exactly `amount` msat, which credits the account the most notes $`N`$ such that $`N`$ plus the provider's fee on $`N`$ is at most `amount` (the provider must name the feature `receive-exact`). Any refusal is `OTHER` if the wallet finds the request invalid (the provider names no such feature, takes all of `amount` in fees, or takes no such amount, that is $`N`$ outside the provider's least and most at the hub), and `INTERNAL` if the bridge names no provider, the provider's terms at the hub are not known (it takes no payments there now), the provider cannot be reached, or it made no invoice.
 
-What the invoice commits to is decided from the parameters: if `description_hash` is given, the invoice carries it as its description hash and `description` is only kept with the invoice; otherwise, if `description` is given and it is a memo (one to 100 characters, no control characters, words separated by single spaces, so that its normal form is itself) the invoice carries it as its description; otherwise, if `description` is given, the invoice carries `SHA256(description as UTF-8)` as its description hash; if neither is given the invoice has no description.
+What the invoice commits to is decided from the parameters: if `description_hash` is given, the invoice carries it as its description hash and `description` is only kept with the invoice; otherwise, if `description` is given and it is a memo (one to 100 characters, no control characters, words separated by single spaces, so that its normal form is itself) the invoice carries it as its description; otherwise, if `description` is given, the invoice carries $`\mathrm{SHA256}(\text{description as UTF-8})`$ as its description hash; if neither is given the invoice has no description.
 
 Result:
 
@@ -708,7 +712,7 @@ Result:
 | `created_at` | u64 | always | When the bridge made the invoice. |
 | `expires_at` | u64 | always | When the invoice expires. |
 
-`preimage` is never present. Paying the invoice credits the account when the bridge next finds it paid ("Incoming payments"); the credit is the notes N of step 7 (`amount` less the provider's fee on receiving, which the info document names as `receive_fee`).
+`preimage` is never present. Paying the invoice credits the account when the bridge next finds it paid ("Incoming payments"); the credit is the notes $`N`$ of step 7 (`amount` less the provider's fee on receiving, which the info document names as `receive_fee`).
 
 ### `lookup_invoice`
 
@@ -766,7 +770,7 @@ A connection is made with the fields of the route `connect` ("Signed requests");
 
 A connection that may pay and is made with no budget is given the default of 10,000,000 msat (10,000 sat) per `weekly` period. A connection that only receives has no budget unless it is given one, which has no effect. The default applies on the bridge's side, so no client can make an unlimited paying connection by forgetting to ask for a limit, short of asking for one.
 
-**Periods.** A period has the length of 1 day, 7 days, 30 days or 365 days (86,400 seconds per day) for `daily`, `weekly`, `monthly` and `yearly`. Periods start at the connection's creation time and follow one another without gaps: the current one started at `created_at + floor((now - created_at) / length) * length`. `never` has one period, from the creation, for good.
+**Periods.** A period has the length of 1 day, 7 days, 30 days or 365 days (86,400 seconds per day) for `daily`, `weekly`, `monthly` and `yearly`. Periods start at the connection's creation time and follow one another without gaps: the current one started at $`\mathit{created\_at} + \lfloor (\mathit{now} - \mathit{created\_at}) / \mathit{length} \rfloor \times \mathit{length}`$. `never` has one period, from the creation, for good.
 
 **What counts as spent.** The sum, for the connection's payments that started in the current period, of what each holds or cost: the reserve of a payment under way, what a settled payment cost, what a failed payment cost (the fee of a refund, 0 if it never reached a lock), plus the cost of each earlier failed attempt of a payment that was started again, counted in the period that attempt started in. A payment is counted in the period it started in, not the one it settled in. Spending is checked with the reserve before the payment starts (step 12 of `pay_invoice`), so a payment that would pass the budget is refused whole.
 
@@ -805,7 +809,7 @@ The bridge sends no notification events (kinds `23196` and `23197`) and declares
 
 ### Amounts, fees and reserves
 
-Everything the bridge counts on this interface (balances, `amount`, `fees_paid`, `max_payment` and budgets) is msat. An outgoing payment costs the account the invoice's amount in msat plus the fees quoted by the swap provider and hub, and is reserved before the hub hears of it; the account's balance never holds funds a payment under way has reserved, so a balance read during a payment is lower by its reserve and a failed payment returns what it did not cost. An invoice asks exactly the amount in msat requested, and credits what the provider's fee leaves of it (the notes N of step 7 of `make_invoice`); an amount of a fraction of a satoshi is credited exactly, in notes of under a satoshi. No amount is rounded to a satoshi by the bridge.
+Everything the bridge counts on this interface (balances, `amount`, `fees_paid`, `max_payment` and budgets) is msat. An outgoing payment costs the account the invoice's amount in msat plus the fees quoted by the swap provider and hub, and is reserved before the hub hears of it; the account's balance never holds funds a payment under way has reserved, so a balance read during a payment is lower by its reserve and a failed payment returns what it did not cost. An invoice asks exactly the amount in msat requested, and credits what the provider's fee leaves of it (the notes $`N`$ of step 7 of `make_invoice`); an amount of a fraction of a satoshi is credited exactly, in notes of under a satoshi. No amount is rounded to a satoshi by the bridge.
 
 ## Lightning Addresses and zaps
 
@@ -870,7 +874,7 @@ with `ADDRESS` the account's address, JSON-escaped as usual. A payer hashes this
 
 The `comment` is trimmed and, if empty, ignored; otherwise it is cut to its first 255 characters (characters, not bytes). It is kept with the invoice as its description, and shown as the description of the incoming payment in the account's activity. A comment longer than 255 characters is cut, never refused.
 
-The invoice asks exactly `amount` msat and carries a description hash, never a description: the SHA-256 of the `metadata` string above for a plain payment, or the SHA-256 of the bytes of the `nostr` parameter exactly as received (after URL decoding) for a zap. The account is credited what the provider's fee leaves of the amount (the notes N of step 7 of `make_invoice`) when the payment is found, as in "Incoming payments". A `nostr` parameter that is present but empty is a zap request that does not parse (`no event`).
+The invoice asks exactly `amount` msat and carries a description hash, never a description: the SHA-256 of the `metadata` string above for a plain payment, or the SHA-256 of the bytes of the `nostr` parameter exactly as received (after URL decoding) for a zap. The account is credited what the provider's fee leaves of the amount (the notes $`N`$ of step 7 of `make_invoice`) when the payment is found, as in "Incoming payments". A `nostr` parameter that is present but empty is a zap request that does not parse (`no event`).
 
 **The caller's address.** While it serves a callback, the bridge adds an `X-Forwarded-For` header to each direct HTTP request it makes to its hub and swap provider (none over Tor, none on other routes or for NWC), if it knows the caller's TCP peer address, so that a hub that trusts the bridge as a proxy counts each caller apart ([04-hub-api.md](04-hub-api.md)). The value is a list of addresses separated by `, `: first the addresses of the caller's own `X-Forwarded-For` headers (every header, every comma separated hop, in order), then the caller's peer address last (an IPv4 address carried in IPv6 is written as IPv4). The caller's own hops are dropped altogether, and only the peer address is sent, if any header is not text, any hop is not a bare IP address (a port, brackets or a name make it one that is not), or they number 16 or more. A hub or provider that does not trust the bridge reads none of it.
 
@@ -942,7 +946,7 @@ There is no `preimage` tag.
 
 **Reference:** `apps/bridge/src/store.rs` (`credit`, `decide_payment`, `decide_receipt`, `Link`, `spent`, `incoming`, `outgoing`), `apps/bridge/src/lib.rs` (`Bridge::pay`, `Bridge::admit_invoice`, `Bridge::within_balance`, `Bridge::spendable_by`, `MAX_PENDING`, `MAX_CONNECTIONS`, `MAX_ACCOUNTS`), `crates/licash-api/src/lib.rs` (`Fee`)
 
-**Balance.** An account's `balance` is what it may spend now, in msat, never below 0. `reserved` is what is held for payments under way, already taken out of `balance`: the amount and the quoted fee of each Lightning payment and each payout. What the account is owed is `balance + reserved`. A hold that was too large, or a payment that failed, returns to `balance` when the payment is decided.
+**Balance.** An account's `balance` is what it may spend now, in msat, never below 0. `reserved` is what is held for payments under way, already taken out of `balance`: the amount and the quoted fee of each Lightning payment and each payout. What the account is owed is $`\mathit{balance} + \mathit{reserved}`$. A hold that was too large, or a payment that failed, returns to `balance` when the payment is decided.
 
 **What changes it:**
 

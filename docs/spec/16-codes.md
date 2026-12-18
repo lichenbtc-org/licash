@@ -38,24 +38,24 @@ The seed is the entropy of a BIP39 mnemonic of 24 English words ([BIP39](https:/
 
 ### What the seed derives
 
-**Reference default:** the derivations below are the reference wallet's. A wallet may draw its keys any way it likes, but another implementation restores the same wallet from the same words only if it derives the same values, and the codes, the mailbox and the one-time owners below then match. Each `TH` and `THs` is as in [01-primitives.md](01-primitives.md#hashes), `seed` is the 32 bytes, and `BE32(n)` is a number of 4 bytes.
+**Reference default:** the derivations below are the reference wallet's. A wallet may draw its keys any way it likes, but another implementation restores the same wallet from the same words only if it derives the same values, and the codes, the mailbox and the one-time owners below then match. Each $`\mathrm{TH}`$ and $`\mathrm{THs}`$ is as in [01-primitives.md](01-primitives.md#hashes), $`\mathit{seed}`$ is the 32 bytes, and $`\mathrm{BE32}(n)`$ is a number of 4 bytes.
 
 | Name | Formula | Used in |
 | --- | --- | --- |
-| Spend root `b_s` | `THs("licash/root/spend/v2", seed)` | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
-| Scan key `b_v` | `THs("licash/root/scan/v2", seed)` | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
-| Hold root `b_h` | `THs("licash/root/hold/v2", seed)` | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
-| Mailbox secret | `TH("licash/mailbox", seed)`, a Nostr secret key: it MUST be nonzero and below `n`, else the reference refuses the seed (negligible probability) | [15-delivery.md](15-delivery.md), [Receiving on a code](#receiving-on-a-code) |
-| Silent payment keys | The 32 bytes of `seed` are the BIP32 seed ([BIP32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki): the master key is `HMAC-SHA512("Bitcoin seed", seed)`), and the BIP352 keys are its hardened and then normal children: the scan secret `b_scan` at `m/352'/c'/0'/1'/0`, the spend secret `b_spend` at `m/352'/c'/0'/0'/0`, with `c` 0 on mainnet and 1 on regtest, the default signet and Mutinynet. The reference refuses a seed for which this derivation fails (negligible probability) | [13-swaps-onchain.md](13-swaps-onchain.md), [Codes to pay on Bitcoin](#codes-to-pay-on-bitcoin) |
-| Fallback output `i` of the silent payment keys | `B_spend + f_i·G` with `f_i` the BIP340 tagged hash of `licash/silent/fallback` over `b_scan ‖ BE32(i)`, as [18-chain-data.md](18-chain-data.md#fallback-outputs) specifies | [Codes to pay on Bitcoin](#codes-to-pay-on-bitcoin) |
-| Contract seed | `TH("licash/contract/seed", seed)` | [07-contract.md](07-contract.md) |
-| Extra codes root | `TH("licash/codes/seed", seed)` | [Receiving on a code](#receiving-on-a-code) |
-| Seed of extra code `n` | `TH("licash/code/seed", extra codes root, BE32(n))`, whose owner keys are those of [02-notes.md](02-notes.md#owner-keys-and-the-address) | [Receiving on a code](#receiving-on-a-code) |
-| One-time owners root | `TH("licash/receive/seed", seed)` | [Receiving on a code](#receiving-on-a-code) |
-| Seed of one-time owner `n` | `TH("licash/receive/owner", one-time owners root, BE32(n))`, whose owner keys are those of [02-notes.md](02-notes.md#owner-keys-and-the-address) | [Receiving on a code](#receiving-on-a-code) |
-| Bridges root | `TH("licash/bridges/seed", seed)` | [19-bridge.md](19-bridge.md) |
-| Secret at the bridge answering as the Nostr key `k` | `TH("licash/bridge/account", bridges root, k)`, with `k` as 32 bytes, read as a scalar: it MUST be nonzero and below `n`, else there is no key at that bridge (negligible probability) | [19-bridge.md](19-bridge.md) |
-| Backup seal key and id key | `TH("licash/checkpoint/key", seed, network)` and `TH("licash/checkpoint/id", seed, network)`, with `network` the network's name as ASCII text (`bitcoin`, `regtest`, `signet` or `mutinynet`, [01-primitives.md](01-primitives.md#networks)), and the object ids derived from the id key | [17-backups.md](17-backups.md) |
+| Spend root $`b_s`$ | $`\mathrm{THs}(\texttt{"licash/root/spend/v2"}, \mathit{seed})`$ | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
+| Scan key $`b_v`$ | $`\mathrm{THs}(\texttt{"licash/root/scan/v2"}, \mathit{seed})`$ | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
+| Hold root $`b_h`$ | $`\mathrm{THs}(\texttt{"licash/root/hold/v2"}, \mathit{seed})`$ | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
+| Mailbox secret | $`\mathrm{TH}(\texttt{"licash/mailbox"}, \mathit{seed})`$, a Nostr secret key: it MUST be nonzero and below $`n`$, else the reference refuses the seed (negligible probability) | [15-delivery.md](15-delivery.md), [Receiving on a code](#receiving-on-a-code) |
+| Silent payment keys | The 32 bytes of $`\mathit{seed}`$ are the BIP32 seed ([BIP32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki): the master key is $`\text{HMAC-SHA512}(\texttt{"Bitcoin seed"}, \mathit{seed})`$), and the BIP352 keys are its hardened and then normal children: the scan secret $`b_{\mathrm{scan}}`$ at `m/352'/c'/0'/1'/0`, the spend secret $`b_{\mathrm{spend}}`$ at `m/352'/c'/0'/0'/0`, with $`c`$ 0 on mainnet and 1 on regtest, the default signet and Mutinynet. The reference refuses a seed for which this derivation fails (negligible probability) | [13-swaps-onchain.md](13-swaps-onchain.md), [Codes to pay on Bitcoin](#codes-to-pay-on-bitcoin) |
+| Fallback output $`i`$ of the silent payment keys | $`B_{\mathrm{spend}} + f_i \cdot G`$ with $`f_i`$ the BIP340 tagged hash of `licash/silent/fallback` over $`b_{\mathrm{scan}} \mathbin{\Vert} \mathrm{BE32}(i)`$, as [18-chain-data.md](18-chain-data.md#fallback-outputs) specifies | [Codes to pay on Bitcoin](#codes-to-pay-on-bitcoin) |
+| Contract seed | $`\mathrm{TH}(\texttt{"licash/contract/seed"}, \mathit{seed})`$ | [07-contract.md](07-contract.md) |
+| Extra codes root | $`\mathrm{TH}(\texttt{"licash/codes/seed"}, \mathit{seed})`$ | [Receiving on a code](#receiving-on-a-code) |
+| Seed of extra code $`n`$ | $`\mathrm{TH}(\texttt{"licash/code/seed"}, \text{extra codes root}, \mathrm{BE32}(n))`$, whose owner keys are those of [02-notes.md](02-notes.md#owner-keys-and-the-address) | [Receiving on a code](#receiving-on-a-code) |
+| One-time owners root | $`\mathrm{TH}(\texttt{"licash/receive/seed"}, \mathit{seed})`$ | [Receiving on a code](#receiving-on-a-code) |
+| Seed of one-time owner $`n`$ | $`\mathrm{TH}(\texttt{"licash/receive/owner"}, \text{one-time owners root}, \mathrm{BE32}(n))`$, whose owner keys are those of [02-notes.md](02-notes.md#owner-keys-and-the-address) | [Receiving on a code](#receiving-on-a-code) |
+| Bridges root | $`\mathrm{TH}(\texttt{"licash/bridges/seed"}, \mathit{seed})`$ | [19-bridge.md](19-bridge.md) |
+| Secret at the bridge answering as the Nostr key $`k`$ | $`\mathrm{TH}(\texttt{"licash/bridge/account"}, \text{bridges root}, k)`$, with $`k`$ as 32 bytes, read as a scalar: it MUST be nonzero and below $`n`$, else there is no key at that bridge (negligible probability) | [19-bridge.md](19-bridge.md) |
+| Backup seal key and id key | $`\mathrm{TH}(\texttt{"licash/checkpoint/key"}, \mathit{seed}, \mathit{network})`$ and $`\mathrm{TH}(\texttt{"licash/checkpoint/id"}, \mathit{seed}, \mathit{network})`$, with $`\mathit{network}`$ the network's name as ASCII text (`bitcoin`, `regtest`, `signet` or `mutinynet`, [01-primitives.md](01-primitives.md#networks)), and the object ids derived from the id key | [17-backups.md](17-backups.md) |
 
 The reference refuses a seed whose spend root or hold root is zero (the reduction of a hash gives zero with negligible probability). The seed of a bearer note is not derived from the wallet seed: the sender draws it at random ([Bearer notes](#bearer-notes)). A hub keeps its own secrets, which are not a wallet's seed ([02-notes.md](02-notes.md#how-a-hub-derives-its-secrets)).
 
@@ -81,9 +81,9 @@ A record is a `kind` byte, a `len` byte (a `u8`, the length of the value) and `l
 | --- | --- | --- | --- |
 | 1 | 32 bytes | at most 1 | The mailbox: the x-only Nostr key payments are mailed to. |
 | 2 | 16 bytes | at most 8 (`MAX_HUBS`) | A hub the wallet is paid at: its hub id ([The hub id](#the-hub-id)). The first is the most preferred, and a hub's position is its place among the kind 2 records, counted from 0. |
-| 3 | `index` (1 byte), `scheme` (1 byte), `rest` (`len - 2` bytes) | at most 1 for each hub | Where to reach the hub at that position ([Hub locations](#hub-locations)). |
+| 3 | `index` (1 byte), `scheme` (1 byte), `rest` ($`\mathit{len} - 2`$ bytes) | at most 1 for each hub | Where to reach the hub at that position ([Hub locations](#hub-locations)). |
 
-The records are written in non-decreasing order of kind: all of kind 1, then kind 2, then kind 3. A payload has the size of 100 bytes and its records: 34 for a mailbox, 18 for each hub, and `4 + len(rest)` for each location. A reader does not check that the mailbox is a valid key.
+The records are written in non-decreasing order of kind: all of kind 1, then kind 2, then kind 3. A payload has the size of 100 bytes and its records: 34 for a mailbox, 18 for each hub, and $`4 + \mathrm{len}(\mathit{rest})`$ for each location. A reader does not check that the mailbox is a valid key.
 
 A writer writes the records in that order, at most 8 hubs, and writes a location only while the whole payload, with that location, stays within 260 bytes. The bound of 260 applies to locations only: a mailbox and 8 hubs are written whatever the size, 278 bytes, and then no location fits. **Reference default:** the reference wallet names at most 3 hubs (`CODE_HUBS`) in its codes, the first 3 hubs it is given, each once, which keeps codes short and says little of where else it holds notes. It writes the mailbox only when a hub of the code names Nostr relays it reaches ([04-hub-api.md](04-hub-api.md)).
 
@@ -115,7 +115,7 @@ A reader skips a record of a kind it does not know, and a kind 3 record it does 
 
 ### The hub id
 
-A hub id is 16 bytes: the first 16 bytes of `TH("licash/code/hub", address)`, where `address` is the 99 bytes of the address in the hub's info document ([04-hub-api.md](04-hub-api.md), [02-notes.md](02-notes.md)). It names the hub and not a URL: a hub's URLs may change and differ between wallets, its address does not. [17-backups.md](17-backups.md) uses the same id.
+A hub id is 16 bytes: the first 16 bytes of $`\mathrm{TH}(\texttt{"licash/code/hub"}, \mathit{address})`$, where $`\mathit{address}`$ is the 99 bytes of the address in the hub's info document ([04-hub-api.md](04-hub-api.md), [02-notes.md](02-notes.md)). It names the hub and not a URL: a hub's URLs may change and differ between wallets, its address does not. [17-backups.md](17-backups.md) uses the same id.
 
 ### Hub locations
 
@@ -178,9 +178,9 @@ A code to pay on Bitcoin is a [BIP321](https://github.com/bitcoin/bips/blob/mast
 bitcoin:[address][?amount=<bitcoin>][&sp=<silent payment address>]
 ```
 
-- `address` is an address on the network. The reference writes the wallet's fallback address, a taproot address it watches, for payers that do not pay silent payments: output `i` of [the fallback derivation](18-chain-data.md#fallback-outputs) (tag `licash/silent/fallback`, from the silent payment keys of [the seed](#what-the-seed-derives)), the taproot output `OP_1 <x-only key>` with the key as it is and no taproot tweak. The chapter just linked says which index a wallet hands out and watches.
+- `address` is an address on the network. The reference writes the wallet's fallback address, a taproot address it watches, for payers that do not pay silent payments: output $`i`$ of [the fallback derivation](18-chain-data.md#fallback-outputs) (tag `licash/silent/fallback`, from the silent payment keys of [the seed](#what-the-seed-derives)), the taproot output `OP_1 <x-only key>` with the key as it is and no taproot tweak. The chapter just linked says which index a wallet hands out and watches.
 - `amount` is in bitcoin, in whole satoshis: a writer rounds an amount in msat up to whole satoshis, and writes it as a decimal with trailing zeros removed (`0.000005` for 500 sat, `1` for 100,000,000 sat).
-- `sp` is the wallet's silent payment address ([BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki), whose keys come from [the seed](#what-the-seed-derives)), under `sp` on mainnet and `tsp` on test networks: bech32m, version `q` (0), data the 33-byte compressed scan key `B_scan` then the 33-byte compressed spend key `B_spend`. A reader also accepts a later version, the characters `p` to `7` (1 to 30), with at least 66 bytes of data, of which it reads the first 66, and refuses the character `l` (31), a version 0 with other than 66 bytes and a later version with fewer than 66. A payer that pays silent payments pays it and not the address.
+- `sp` is the wallet's silent payment address ([BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki), whose keys come from [the seed](#what-the-seed-derives)), under `sp` on mainnet and `tsp` on test networks: bech32m, version `q` (0), data the 33-byte compressed scan key $`B_{\mathrm{scan}}`$ then the 33-byte compressed spend key $`B_{\mathrm{spend}}`$. A reader also accepts a later version, the characters `p` to `7` (1 to 30), with at least 66 bytes of data, of which it reads the first 66, and refuses the character `l` (31), a version 0 with other than 66 bytes and a later version with fewer than 66. A payer that pays silent payments pays it and not the address.
 
 A reader reads the scheme in either case, an address after it if there is one, and the query as pairs split at `&` and at the first `=`, with keys in either case and values as they are (it does not percent-decode them). It reads `amount` as an amount in bitcoin (digits with at most one `.` and at most 8 decimals, no sign), at most once, of at most 21,000,000 bitcoin (`amount=21000001` is refused), and `sp` as a silent payment address, at most once. It refuses a code with a `req-` key, and a code with neither an address nor `sp`. It ignores every other parameter. In particular `ref`, `memo` and `licash` have no meaning on a Bitcoin URI: they are ignored, never read as a Licash code and never written.
 
@@ -217,8 +217,8 @@ A payment to a code is a payment to the address inside it ([05-payments.md](05-p
 | Address | Owner keys | Code |
 | --- | --- | --- |
 | The main address | The keys of the wallet seed | The main code: its hubs, and the mailbox if any hub names relays |
-| Extra code `n`, from 1 | The keys of the seed of extra code `n` ([the table](#what-the-seed-derives)) | A code with the same rules and no mailbox: it is paid at the inboxes of its hubs only |
-| One-time owner `n`, from 0 | The keys of the seed of one-time owner `n` | None: a wallet gives one to a swap provider and never shows it |
+| Extra code $`n`$, from 1 | The keys of the seed of extra code $`n`$ ([the table](#what-the-seed-derives)) | A code with the same rules and no mailbox: it is paid at the inboxes of its hubs only |
+| One-time owner $`n`$, from 0 | The keys of the seed of one-time owner $`n`$ | None: a wallet gives one to a swap provider and never shows it |
 
 **Numbering.** A wallet numbers its extra codes `1`, `2`, `3` and so on, each the next after the greatest, so that a restore derives the same codes again, and its one-time owners from `0` the same way. A one-time owner is taken for each request the wallet makes to a provider (an invoice, a swap, a deposit), recorded with the request before the provider is asked, so that a retry sends the same address and no two requests share an owner. A payment that opens under none of the wallet's addresses is not the wallet's. **Reference default:** the reference tries the extra codes in the order of their numbers until the payment opens as one of them.
 
@@ -242,7 +242,7 @@ The LNURL is the bech32 ([BIP173](https://github.com/bitcoin/bips/blob/master/bi
 
 The Lightning Address of a donation code is `name@domain`:
 
-- `name` is 16 lowercase hexadecimal digits: the first 8 bytes of `SHA256("licash donation name" ‖ 0x00 ‖ code)`, with `code` the bare text of the code (lowercase, with no `licash:`) as a reader that parses the code and writes it again gives it. It is the same hash as `TH("licash donation name\x00", code)`. A record the reader skips is not in that text.
+- `name` is 16 lowercase hexadecimal digits: the first 8 bytes of $`\mathrm{SHA256}(\texttt{"licash donation name"} \mathbin{\Vert} \texttt{0x00} \mathbin{\Vert} \mathit{code})`$, with $`\mathit{code}`$ the bare text of the code (lowercase, with no `licash:`) as a reader that parses the code and writes it again gives it. It is the same hash as $`\mathrm{TH}(\texttt{"licash donation name}\backslash\texttt{x00"}, \mathit{code})`$. A record the reader skips is not in that text.
 - `domain` is the provider's `donations.names` (a host or `host:port`), in lowercase.
 
 The wallet registers the name with the provider ([12-swaps.md](12-swaps.md), `NAMES`), which answers a name. The wallet MUST refuse an answer that is not the name it computes, so the name names that code only. The provider makes the same name from the code it is given.
@@ -265,11 +265,11 @@ In a Lightning Address the name is not empty and has ASCII letters, digits and `
 
 **Reference:** `crates/licash-wallet/src/bearer.rs` (`BearerNote`, `BearerGroup`, `BearerEntry`, `Long`, `MAX_BYTES`, `MAX_CHARS`, `STATIC_QR_MAX`, `UR_TYPE`), `crates/licash-wallet/src/bearers.rs` (`make_bearer`, `take_bearer`), `crates/licash-wallet/src/frames.rs` (`encode`, `FrameReader`)
 
-A bearer note is money as text, for a payee with no wallet at the hub or none online. The sender pays notes to a throwaway address, whose owner keys are those of a 32-byte seed `S` it draws at random, and writes `S` and the opened notes as the note. Whoever holds the text can derive the keys of the address, spend its notes to a wallet of their own, and so take the money.
+A bearer note is money as text, for a payee with no wallet at the hub or none online. The sender pays notes to a throwaway address, whose owner keys are those of a 32-byte seed $`S`$ it draws at random, and writes $`S`$ and the opened notes as the note. Whoever holds the text can derive the keys of the address, spend its notes to a wallet of their own, and so take the money.
 
 **Whoever reads a bearer note can spend it.** There is no expiry and no limit on the amount, and nothing in it names a holder. Until someone takes it, the sender holds the same seed and may take it back. The first spend at the hub wins: a second taker finds the notes spent. A reader MUST treat the text as money: not log it, not show it more than the user asks, not send it to a service. A damaged text pays nothing, since a wrong seed derives other keys, and each note is verified when it is taken.
 
-**Making.** The sender draws `S` from a secure random source, pays the amount to the address of the owner keys of `S` as an ordinary payment ([05-payments.md](05-payments.md)), recorded before it pays, and writes the notes of that address that are unspent. The sender pays the hub's fee on the spend; the taker pays the hub's fee on taking.
+**Making.** The sender draws $`S`$ from a secure random source, pays the amount to the address of the owner keys of $`S`$ as an ordinary payment ([05-payments.md](05-payments.md)), recorded before it pays, and writes the notes of that address that are unspent. The sender pays the hub's fee on the spend; the taker pays the hub's fee on taking.
 
 ### The bytes of a bearer note
 
@@ -279,7 +279,7 @@ All integers are big-endian. This is version 2.
 | --- | --- | --- |
 | `version` | 1 | `0x02` |
 | `network` | 1 | The network's tag byte ([01-primitives.md](01-primitives.md#networks)). |
-| `seed` | 32 | `S`. |
+| `seed` | 32 | $`S`$. |
 | `hub` | 16 | The hub id ([The hub id](#the-hub-id)). |
 | `scheme` | 1 | 0 for `https://`, 1 for `http://`. |
 | `rest_len` | 1 | The length of `rest`, 1 to 64. |
@@ -293,7 +293,7 @@ A group is the notes of one payment:
 | Field | Size | Value |
 | --- | --- | --- |
 | `proposal` | 32 | The id of the payment's proposal ([05-payments.md](05-payments.md)). |
-| `ephemeral` | 33 | The proposal's ephemeral key `A`, a point that is not the identity. |
+| `ephemeral` | 33 | The proposal's ephemeral key $`A`$, a point that is not the identity. |
 | `note_count` | 1 | The number of notes, 1 to 255. |
 | `notes` | any | `note_count` notes, as below. |
 
@@ -302,21 +302,21 @@ A group is the notes of one payment:
 | `index` | 4 | `u32`, the derivation index of the note, with the high bit set for the refund branch ([02-notes.md](02-notes.md#paying-an-address)). |
 | `amount` | 8 | `u64`, msat, not zero. |
 | `tail_len` | 2 | `u16`, the length of `tail`. |
-| `tail` | `tail_len` | The compact note, `ctx ‖ index ‖ issued` ([02-notes.md](02-notes.md#the-compact-note)): 199 bytes with a plain issuance, 263 with an opened seal. |
+| `tail` | `tail_len` | The compact note, $`\mathit{ctx} \mathbin{\Vert} \mathit{index} \mathbin{\Vert} \mathit{issued}`$ ([02-notes.md](02-notes.md#the-compact-note)): 199 bytes with a plain issuance, 263 with an opened seal. |
 
-The whole form is at most 5,000 bytes (`MAX_BYTES`): for example 22 notes with a plain issuance (`tail_len` 199) in one group, for any `rest_len`, and not 23. The size is `85 + rest_len` bytes, plus 66 for each group and `14 + tail_len` for each note.
+The whole form is at most 5,000 bytes (`MAX_BYTES`): for example 22 notes with a plain issuance (`tail_len` 199) in one group, for any `rest_len`, and not 23. The size is $`85 + \mathit{rest\_len}`$ bytes, plus 66 for each group and $`14 + \mathit{tail\_len}`$ for each note.
 
-A reader MUST refuse, in this order: bytes over 5,000; a version byte of 0 or 1 (a build before value notes) or of more than 2 (a later version); a network byte that is not a network; truncated bytes; a scheme byte that is not 0 or 1 or a `rest` that is not UTF-8; bytes after the last group; a URL that a location could not write for the network (the rules of [Hub locations](#hub-locations)); no group, a group with no note; the same proposal twice; an `ephemeral` that is not a valid point or is the identity; a note with amount zero; the same `index` twice in a group; the sum of the amounts above `2^64 - 1`.
+A reader MUST refuse, in this order: bytes over 5,000; a version byte of 0 or 1 (a build before value notes) or of more than 2 (a later version); a network byte that is not a network; truncated bytes; a scheme byte that is not 0 or 1 or a `rest` that is not UTF-8; bytes after the last group; a URL that a location could not write for the network (the rules of [Hub locations](#hub-locations)); no group, a group with no note; the same proposal twice; an `ephemeral` that is not a valid point or is the identity; a note with amount zero; the same `index` twice in a group; the sum of the amounts above $`2^{64} - 1`$.
 
 ### The text of a bearer note
 
-The text is `licash:` and the bech32 of the bytes, lowercase: the prefix `licashbearer` on mainnet and `tlicashbearer` on the other networks, the bytes as 5-bit groups padded with zero bits, with no version character. The checksum is the bech32m checksum (its polynomial and its constant `0x2bc830a3`) over a text of up to 8,192 characters (`MAX_CHARS`, counted after `licash:`, so prefix, separator, data and checksum), not the 1,023 of bech32m. A text of more is refused whatever its checksum. The BCH code of bech32 detects every error of up to 4 characters only in a text of 1,023 characters or fewer: a longer text may be damaged and read all the same one time in `2^30`.
+The text is `licash:` and the bech32 of the bytes, lowercase: the prefix `licashbearer` on mainnet and `tlicashbearer` on the other networks, the bytes as 5-bit groups padded with zero bits, with no version character. The checksum is the bech32m checksum (its polynomial and its constant `0x2bc830a3`) over a text of up to 8,192 characters (`MAX_CHARS`, counted after `licash:`, so prefix, separator, data and checksum), not the 1,023 of bech32m. A text of more is refused whatever its checksum. The BCH code of bech32 detects every error of up to 4 characters only in a text of 1,023 characters or fewer: a longer text may be damaged and read all the same one time in $`2^{30}`$.
 
 A reader takes the text with or without `licash:` in either case, trims it, and reads it in one case. It MUST refuse a text whose prefix is not one of the two, whose checksum fails, whose bytes break the rules above, and a text that is not exactly what the writer writes for those bytes: a prefix of another network than the `network` byte, or padding bits that are not zero.
 
 ### The identifier
 
-The identifier of a bearer note is `TH("licash/bearer/id", seed)`, 32 bytes. It names the note for whoever holds a copy and says nothing of it. It is not sent to a hub.
+The identifier of a bearer note is $`\mathrm{TH}(\texttt{"licash/bearer/id"}, \mathit{seed})`$, 32 bytes. It names the note for whoever holds a copy and says nothing of it. It is not sent to a hub.
 
 ### Taking a bearer note
 
@@ -324,9 +324,9 @@ The taker (a wallet) takes the money into its own address in these steps:
 
 1. It refuses a note of another network.
 2. It finds, among the hubs it trusts, the hub whose hub id is the note's. It does not trust the hub for being in the note, and does not reach one it does not trust: the URL in the note is a hint to find the hub, and the user may trust the hub first.
-3. If it knows the keyset the note names, it checks each note offline: it derives the keys of the address from `seed` ([02-notes.md](02-notes.md#owner-keys-and-the-address)), derives each note for its `ephemeral`, `amount`, branch and position as [02-notes.md](02-notes.md#paying-an-address) says, and verifies the compact note under the keyset ([02-notes.md](02-notes.md#the-bytes-of-a-note)). A note that fails makes the bearer note invalid. If it does not know the keyset, it asks the hub for its keysets ([04-hub-api.md](04-hub-api.md)) and verifies then; a keyset the hub does not have refuses the note.
+3. If it knows the keyset the note names, it checks each note offline: it derives the keys of the address from $`\mathit{seed}`$ ([02-notes.md](02-notes.md#owner-keys-and-the-address)), derives each note for its `ephemeral`, `amount`, branch and position as [02-notes.md](02-notes.md#paying-an-address) says, and verifies the compact note under the keyset ([02-notes.md](02-notes.md#the-bytes-of-a-note)). A note that fails makes the bearer note invalid. If it does not know the keyset, it asks the hub for its keysets ([04-hub-api.md](04-hub-api.md)) and verifies then; a keyset the hub does not have refuses the note.
 4. It asks the hub whether those notes are unspent. If none is, the note was taken by another.
-5. It pays all that remains, less the hub's fee on the spend, as an ordinary payment from the keys of `seed` to its own address, once: a payment recorded before it is made, so that an interrupted take finishes the same payment and never makes another. A note worth no more than the fee cannot be taken.
+5. It pays all that remains, less the hub's fee on the spend, as an ordinary payment from the keys of $`\mathit{seed}`$ to its own address, once: a payment recorded before it is made, so that an interrupted take finishes the same payment and never makes another. A note worth no more than the fee cannot be taken.
 6. A hub that answers `spent` ([04-hub-api.md](04-hub-api.md)) to the spend means another got there first.
 
 The hub learns that the notes it is asked about belong together, as they did when they were paid to one address. It learns nothing of the text.
@@ -359,7 +359,7 @@ This is version 1.
 | --- | --- | --- |
 | `version` | 1 | `0x01` |
 | `network` | 1 | The network's tag byte. |
-| `secret` | 16 | The first 16 bytes of `TH("licash/bearer/drop", seed)`, with `seed` the 32-byte seed of the note. |
+| `secret` | 16 | The first 16 bytes of $`\mathrm{TH}(\texttt{"licash/bearer/drop"}, \mathit{seed})`$, with $`\mathit{seed}`$ the 32-byte seed of the note. |
 | `relay_count` | 1 | 1 or 2. |
 | `relays` | any | `relay_count` relays, as below. |
 
@@ -369,7 +369,7 @@ This is version 1.
 | `rest_len` | 1 | The length of `rest`, 1 to 64. |
 | `rest` | `rest_len` | A host, optionally a port and a path, with no trailing `/`. |
 
-The size is `19 + sum(2 + rest_len)` bytes. The mailbox's secret is not in the bytes but derived: `TH("licash/bearer/drop/mailbox", secret)`, 32 bytes, a Nostr secret key (the mailbox key is its public key, as [15-delivery.md](15-delivery.md) uses a mailbox's).
+The size is $`19 + \sum (2 + \mathit{rest\_len})`$ bytes. The mailbox's secret is not in the bytes but derived: $`\mathrm{TH}(\texttt{"licash/bearer/drop/mailbox"}, \mathit{secret})`$, 32 bytes, a Nostr secret key (the mailbox key is its public key, as [15-delivery.md](15-delivery.md) uses a mailbox's).
 
 A `rest` is written, and a reader MUST refuse one that is not, only if all of these hold: it has 1 to 64 bytes, each printable ASCII (`0x21` to `0x7e`) and none of `?`, `#`, `@` and `\`; it does not start with `/` or `:`; and the relay it makes is one a wallet may reach: on regtest any, else `wss://` of a public host or any relay of an onion service ([04-hub-api.md](04-hub-api.md); `ws://` of a public host is not allowed). A writer drops a single trailing `/` of a URL, and a reader MUST refuse a `rest` that ends in `/`. A reader MUST also refuse a version other than 1, a network that is not a network, a count other than 1 or 2, a scheme byte above 1, the same relay twice, and bytes after the last relay.
 
@@ -383,4 +383,4 @@ The text is `licash:` and the bech32m of the bytes, lowercase: the prefix `licas
 
 The sender sends the note's text to the mailbox key, wrapped for Nostr as [15-delivery.md](15-delivery.md) specifies for a drop. The note's seed gives the same `secret` and mailbox every time, so one note is always left at the same mailbox.
 
-The taker reads the drop, refuses it if it is of another network, derives the mailbox secret, and fetches the messages addressed to that key from the relays the drop names ([15-delivery.md](15-delivery.md)). Of the texts it opens, it ignores each that is not a bearer note, is of another network, or whose seed does not give `secret` (`TH("licash/bearer/drop", seed)` cut to 16 bytes), and takes the first that is. No such note is a refusal. It then takes the note as [Taking a bearer note](#taking-a-bearer-note) says.
+The taker reads the drop, refuses it if it is of another network, derives the mailbox secret, and fetches the messages addressed to that key from the relays the drop names ([15-delivery.md](15-delivery.md)). Of the texts it opens, it ignores each that is not a bearer note, is of another network, or whose seed does not give `secret` ($`\mathrm{TH}(\texttt{"licash/bearer/drop"}, \mathit{seed})`$ cut to 16 bytes), and takes the first that is. No such note is a refusal. It then takes the note as [Taking a bearer note](#taking-a-bearer-note) says.

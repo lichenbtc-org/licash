@@ -25,26 +25,26 @@ What each intermediary learns:
 
 | Party | Learns | Does not learn |
 | --- | --- | --- |
-| Hub | The spend it released (it knows that already), the `tag`, `key` and `commitment` of `keep`, the sealed note's 528 bytes, the ephemeral key `A` of each kept payment, when a payee takes and acknowledges a payment, the `key` a take uses, and the `ack` a payee sends. | The receipt secret, whose address is paid, the content of a note, and which entries of the public feed belong to one payee. It cannot make an acknowledgement. |
+| Hub | The spend it released (it knows that already), the `tag`, `key` and `commitment` of `keep`, the sealed note's 528 bytes, the ephemeral key $`A`$ of each kept payment, when a payee takes and acknowledges a payment, the `key` a take uses, and the `ack` a payee sends. | The receipt secret, whose address is paid, the content of a note, and which entries of the public feed belong to one payee. It cannot make an acknowledgement. |
 | Relay | That a gift wrap is addressed to a mailbox key, when it arrives (the wrap's own time is up to two days early), its size, the mailbox key of whoever subscribes, and the network addresses of whoever subscribes or sends. | The sender (a one-off key signs each wrap), the content, and the payment's hub. |
 
 ## The receipt secret
 
 **Reference:** `crates/licash/src/address.rs` (`Ephemeral::shared`, `ScanKey::shared`), `crates/licash-api/src/inbox.rs` (`tag`, `key`, `ack`, `commitment`), `crates/licash-wallet/src/payment_note.rs` (`key`)
 
-The receipt secret `shared` is the 32-byte value `TH("licash/ecdh", x(a·B_v))` of [02-notes.md](02-notes.md): the payer computes it from the proposal's ephemeral scalar `a` and the payee's scan key `B_v` (`Ephemeral::shared`), and the payee computes the same value as `x(b_v·A)` from its scan secret and the proposal's `eph` field `A` (`ScanKey::shared`). The hub sees `A` and cannot compute `shared`. A payee reads `A` from a payment's signed proposal, or from the `ephemeral` of a feed entry.
+The receipt secret $`\mathit{shared}`$ is the 32-byte value $`\mathrm{TH}(\texttt{"licash/ecdh"}, x(a \cdot B_v))`$ of [02-notes.md](02-notes.md): the payer computes it from the proposal's ephemeral scalar $`a`$ and the payee's scan key $`B_v`$ (`Ephemeral::shared`), and the payee computes the same value as $`x(b_v \cdot A)`$ from its scan secret and the proposal's `eph` field $`A`$ (`ScanKey::shared`). The hub sees $`A`$ and cannot compute $`\mathit{shared}`$. A payee reads $`A`$ from a payment's signed proposal, or from the `ephemeral` of a feed entry.
 
-Every other value of this chapter derives from `shared`. Parts are 32 bytes each, so `TH` is unambiguous here ([01-primitives.md](01-primitives.md)). `id` is the 32-byte proposal id of the payment ([05-payments.md](05-payments.md)).
+Every other value of this chapter derives from $`\mathit{shared}`$. Parts are 32 bytes each, so $`\mathrm{TH}`$ is unambiguous here ([01-primitives.md](01-primitives.md)). $`\mathit{id}`$ is the 32-byte proposal id of the payment ([05-payments.md](05-payments.md)).
 
 | Value | Size | Formula | Used for |
 | --- | --- | --- | --- |
-| `tag` | 4 | The first 4 bytes of `TH("licash/inbox/tag", shared)` | How the payee recognizes a feed entry as possibly its own. |
-| `key` | 32 | `TH("licash/inbox/key", shared)` | What the payee shows the hub to take the payment. |
-| `ack` | 32 | `TH("licash/inbox/ack", shared, id)` | What the payee tells the hub, and the hub tells the payer, once the payee holds the payment. |
-| `commitment` | 32 | `TH("licash/inbox/commitment", ack)` | What the hub holds of the `ack`, to check it. |
-| note key | 32 | `TH("licash/note/key", shared, id)` | The key a payment note is sealed with ([The payment note](#the-payment-note)). |
+| `tag` | 4 | The first 4 bytes of $`\mathrm{TH}(\texttt{"licash/inbox/tag"}, \mathit{shared})`$ | How the payee recognizes a feed entry as possibly its own. |
+| `key` | 32 | $`\mathrm{TH}(\texttt{"licash/inbox/key"}, \mathit{shared})`$ | What the payee shows the hub to take the payment. |
+| `ack` | 32 | $`\mathrm{TH}(\texttt{"licash/inbox/ack"}, \mathit{shared}, \mathit{id})`$ | What the payee tells the hub, and the hub tells the payer, once the payee holds the payment. |
+| `commitment` | 32 | $`\mathrm{TH}(\texttt{"licash/inbox/commitment"}, \mathit{ack})`$ | What the hub holds of the `ack`, to check it. |
+| note key | 32 | $`\mathrm{TH}(\texttt{"licash/note/key"}, \mathit{shared}, \mathit{id})`$ | The key a payment note is sealed with ([The payment note](#the-payment-note)). |
 
-`tag` and `key` do not depend on `id`: a payer MUST use a fresh ephemeral key for each proposal ([02-notes.md](02-notes.md)), which makes them differ between payments. `ack` depends on `id`, so an acknowledgement is of one payment.
+`tag` and `key` do not depend on $`\mathit{id}`$: a payer MUST use a fresh ephemeral key for each proposal ([02-notes.md](02-notes.md)), which makes them differ between payments. `ack` depends on $`\mathit{id}`$, so an acknowledgement is of one payment.
 
 ## The hub inbox
 
@@ -90,7 +90,7 @@ The hub cannot check that `tag`, `key` and `commitment` derive from the receipt 
 
 1. It decodes the release ([05-payments.md](05-payments.md), checks 1 to 4 of the release), then `keep`. A `keep` that does not decode, whose `tag`, `key` or `commitment` has another width, or whose `note` has another length than 528 bytes, answers `invalid`, and the spend is not released. The payer corrects `keep` and repeats.
 2. It releases the spend as [05-payments.md](05-payments.md) says, whatever `keep` holds. A refusal of the release is the answer.
-3. It keeps the payment if the spend's public fee is at least `min_fee_msat` and its inbox works. It records the payment's `keyset`, `signed` and `unlock`, its `note` if any, the proposal's ephemeral key `A`, and the three fields of `keep`. The answer is then `kept` true.
+3. It keeps the payment if the spend's public fee is at least `min_fee_msat` and its inbox works. It records the payment's `keyset`, `signed` and `unlock`, its `note` if any, the proposal's ephemeral key $`A`$, and the three fields of `keep`. The answer is then `kept` true.
 
 The unlock is answered whether or not the hub keeps the payment: a fee below `min_fee_msat`, a failure of the hub's inbox, or a hub with no inbox answer the unlock and leave `kept` out. The answer is the one of [05-payments.md](05-payments.md) with the added field:
 
@@ -114,7 +114,7 @@ Each entry:
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `seq` | `u64` | yes | The entry's sequence number. |
-| `ephemeral` | `hex(33)` | yes | The proposal's ephemeral key `A`, a point. |
+| `ephemeral` | `hex(33)` | yes | The proposal's ephemeral key $`A`$, a point. |
 | `tag` | `hex(4)` | yes | The `tag` of `keep`. |
 
 The feed is public and asked identically by every payee: it does not tell whom a payment pays. Sequence numbers only grow: a hub MUST give a number above every number it ever gave, also after it forgot payments or lost its storage, so that a payee holding a cursor never misses a payment given an old number again. They need not be consecutive. **Reference default:** a hub starts its numbers, each time it opens its inbox, at the time of day in microseconds or above the highest number it holds, whichever is higher.
@@ -127,7 +127,7 @@ A payee reads the feed from its cursor (0 at first) and, per page:
 4. It moves its cursor to the last `seq` of the page, once the takes of the page are done. A take that fails because of the hub (it could not be reached, or answered wrongly) or because the wallet could not store the payment leaves the cursor where it was. An entry whose payment is not the payee's, or does not open, is passed, so that no payer can stall a payee's inbox with one.
 5. It asks for the next page while `more` is true. **Reference default:** at most 16 pages in one look.
 
-The tag is 32 bits, so an entry that is not the payee's matches with probability 2^-32: the payment's own checks decide ([What a payee does](#what-a-payee-does)).
+The tag is 32 bits, so an entry that is not the payee's matches with probability $`2^{-32}`$: the payment's own checks decide ([What a payee does](#what-a-payee-does)).
 
 ### Taking a payment
 
@@ -140,7 +140,7 @@ The tag is 32 bits, so an entry that is not the payee's matches with probability
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `seq` | `u64` | yes | An entry's `seq`. |
-| `key` | `hex(32)` | yes | The `key` of the payee's `shared`. |
+| `key` | `hex(32)` | yes | The `key` of the payee's $`\mathit{shared}`$. |
 
 The hub answers, for each object in order, the payment kept at `seq` if its stored `key` is exactly the one given, and `null` otherwise (no payment at `seq`, or another key, or a payment forgotten): the answer does not tell which. The answer is `{"payments": [receipt or null, ...]}` with one element for each object asked. A receipt:
 
@@ -168,14 +168,14 @@ A payee tells the payer that it holds a payment by giving the hub the payment's 
 | --- | --- | --- | --- |
 | `acks` | array | yes | At most 100 objects of `key` (`hex(32)`) and `ack` (`hex(32)`). |
 
-For each object in order, the hub looks for the payments kept under `key` whose stored `commitment` equals `TH("licash/inbox/commitment", ack)`. If there is one, it stores the `ack` with it and the answer for the object is `true`; otherwise `false`. The answer is `{"acked": [bool, ...]}`, one boolean for each object, in order. Repeating an acknowledgement stores the same value and answers `true` again. The hub cannot make an `ack`, and learns one only when a payee sends it.
+For each object in order, the hub looks for the payments kept under `key` whose stored `commitment` equals $`\mathrm{TH}(\texttt{"licash/inbox/commitment"}, \mathit{ack})`$. If there is one, it stores the `ack` with it and the answer for the object is `true`; otherwise `false`. The answer is `{"acked": [bool, ...]}`, one boolean for each object, in order. Repeating an acknowledgement stores the same value and answers `true` again. The hub cannot make an `ack`, and learns one only when a payee sends it.
 
 | Refusal | Problem |
 | --- | --- |
 | The body does not decode, a `key` or `ack` is not 32 bytes, or more than 100 objects | `invalid` |
 | The inbox cannot answer now | `unavailable` |
 
-A payee MUST acknowledge a payment only after it holds it: its checks passed and it recorded the notes, or it recorded them before ([What a payee does](#what-a-payee-does)). It computes the `ack` from the payment's own proposal: `shared` of the proposal's `eph` and the proposal id, and not from the feed entry it found it by. It sends the `key` of the entry it took the payment by. A payment that the payee passes (it pays less than the payee collects, or does not open) is not acknowledged.
+A payee MUST acknowledge a payment only after it holds it: its checks passed and it recorded the notes, or it recorded them before ([What a payee does](#what-a-payee-does)). It computes the `ack` from the payment's own proposal: $`\mathit{shared}`$ of the proposal's `eph` and the proposal id, and not from the feed entry it found it by. It sends the `key` of the entry it took the payment by. A payment that the payee passes (it pays less than the payee collects, or does not open) is not acknowledged.
 
 ### Asking for acknowledgements
 
@@ -216,7 +216,7 @@ An implementer follows these and no other.
 
 ### The mailbox key and the relays
 
-The mailbox key is a Nostr x-only public key, the BIP340 public key of a 32-byte secret that only the payee holds. **Reference default:** the reference wallet's secret is `TH("licash/mailbox", seed)`, with `seed` the wallet's 32-byte seed ([02-notes.md](02-notes.md)); a wallet MAY use any secret, as only its public key is observable. A payer learns the key from the payee's payment code, which carries it as the mailbox record ([16-codes.md](16-codes.md)). The reference wallet writes the record only when at least one of the code's hubs names relays it may reach, since no payer could mail otherwise.
+The mailbox key is a Nostr x-only public key, the BIP340 public key of a 32-byte secret that only the payee holds. **Reference default:** the reference wallet's secret is $`\mathrm{TH}(\texttt{"licash/mailbox"}, \mathit{seed})`$, with $`\mathit{seed}`$ the wallet's 32-byte seed ([02-notes.md](02-notes.md)); a wallet MAY use any secret, as only its public key is observable. A payer learns the key from the payee's payment code, which carries it as the mailbox record ([16-codes.md](16-codes.md)). The reference wallet writes the record only when at least one of the code's hubs names relays it may reach, since no payer could mail otherwise.
 
 The relays are not in the code: they are those the hubs name. A hub lists them in `relays` of its info ([04-hub-api.md](04-hub-api.md)). A wallet reads at most the first 8 URLs of a hub's list (`MAX_RELAYS`) and of these only the ones it may reach, which `remote_relay` decides:
 
@@ -274,11 +274,11 @@ The gift wrap is a signed event:
 | `content` | The NIP-44 version 2 encryption (its base64 text) of the seal's JSON, from the wrap key's secret to the mailbox key. |
 | `id`, `sig` | NIP-01 and BIP340, by the wrap key. |
 
-The proof of work (NIP-13) is over the wrap's `id`: the SHA-256 NIP-01 gives of the whole event, `pubkey`, `created_at`, `kind`, `tags` (the nonce tag included) and `content`, so the nonce tag, with the target `"12"` in its third element, is committed to by the `id`. The payer fixes everything else, then tries `n` = 1, 2, 3 and so on in the nonce tag until the `id`, read as 32 bytes, has at least 12 leading zero bits (`POW`), then signs. Relays MAY ask for it to price junk; a payee does not check it.
+The proof of work (NIP-13) is over the wrap's `id`: the SHA-256 NIP-01 gives of the whole event, `pubkey`, `created_at`, `kind`, `tags` (the nonce tag included) and `content`, so the nonce tag, with the target `"12"` in its third element, is committed to by the `id`. The payer fixes everything else, then tries $`n = 1, 2, 3`$ and so on in the nonce tag until the `id`, read as 32 bytes, has at least 12 leading zero bits (`POW`), then signs. Relays MAY ask for it to price junk; a payee does not check it.
 
 Because the wrap's time is up to two days early, a wrap expires 12 to 14 days after the payer sent it. A payee that did not look in that time may have lost the payment.
 
-NIP-44 version 2 takes a plaintext of 1 to 2^32 - 1 bytes. It writes the length of a plaintext below 65536 bytes as a 2-byte big-endian prefix, and that of a plaintext of 65536 bytes or more as a 6-byte prefix: the bytes `0x00 0x00`, then the length as a 4-byte big-endian integer. The longer form was added to NIP-44 after it was first published, and an implementation written before that refuses a plaintext of 65536 bytes or more. A wrap has two plaintexts: the rumor's JSON (the plaintext of the seal) and the seal's JSON (the plaintext of the wrap), the second being the larger. A reader MUST read both forms of the prefix, in a wrap of any size it takes. A sender SHOULD keep both plaintexts at most 65535 bytes, so that an older implementation reads the wrap too. The seal's JSON is 343 bytes of fields (with a `created_at` of 10 digits) and the base64 text of the NIP-44 payload of the rumor, whose bytes are 67 more than the padded rumor, so it is at most 65535 bytes exactly when the rumor's JSON is at most 40960 bytes (NIP-44 pads a plaintext of 32769 to 65536 bytes up to a multiple of 8192). **Reference default:** the reference payer wraps a payment of any size, in the 6-byte form where it is that long. Relays commonly take events of at most 64 KiB of JSON (`COMMON_MAX_EVENT`): a payer that wraps a larger payment sends it all the same, and tells its user that it is too large to mail if no relay took it.
+NIP-44 version 2 takes a plaintext of 1 to $`2^{32} - 1`$ bytes. It writes the length of a plaintext below 65536 bytes as a 2-byte big-endian prefix, and that of a plaintext of 65536 bytes or more as a 6-byte prefix: the bytes `0x00 0x00`, then the length as a 4-byte big-endian integer. The longer form was added to NIP-44 after it was first published, and an implementation written before that refuses a plaintext of 65536 bytes or more. A wrap has two plaintexts: the rumor's JSON (the plaintext of the seal) and the seal's JSON (the plaintext of the wrap), the second being the larger. A reader MUST read both forms of the prefix, in a wrap of any size it takes. A sender SHOULD keep both plaintexts at most 65535 bytes, so that an older implementation reads the wrap too. The seal's JSON is 343 bytes of fields (with a `created_at` of 10 digits) and the base64 text of the NIP-44 payload of the rumor, whose bytes are 67 more than the padded rumor, so it is at most 65535 bytes exactly when the rumor's JSON is at most 40960 bytes (NIP-44 pads a plaintext of 32769 to 65536 bytes up to a multiple of 8192). **Reference default:** the reference payer wraps a payment of any size, in the 6-byte form where it is that long. Relays commonly take events of at most 64 KiB of JSON (`COMMON_MAX_EVENT`): a payer that wraps a larger payment sends it all the same, and tells its user that it is too large to mail if no relay took it.
 
 ### Sending
 
@@ -293,7 +293,7 @@ A payee subscribes to each relay with NIP-01 filters, authenticating with the ma
 | Purpose | Filter |
 | --- | --- |
 | All mail, newest first | `{"kinds": [1059], "#p": [mailbox key in hex], "limit": 500}` |
-| Older mail | The same with `"until": t` added, `t` the `created_at` of the oldest wrap of the page before (the second included, as several wraps may share it), or one second less if the payee had read every wrap of that page already. |
+| Older mail | The same with `"until": t` added, $`t`$ the `created_at` of the oldest wrap of the page before (the second included, as several wraps may share it), or one second less if the payee had read every wrap of that page already. |
 | New mail pushed from now on | `{"kinds": [1059], "#p": [mailbox key in hex], "limit": 0}`, kept subscribed. |
 
 No `since` is used, as wrap times are random.
@@ -363,15 +363,15 @@ A payment code that carries a reference sets the note's text to it ([16-codes.md
 
 ### The proof of the payer's code
 
-A code in a note is proved the payer's by a tag that only the wallets of the code's address and of the payee can make. Let `P` be the address of the code (the payer's), `Q` the payee's address (99 bytes each, `B_s ‖ B_v ‖ B_h`), `b_P` the scan secret of `P`, `B_Q` the scan key of `Q`, and `plain` the 512 bytes with the proof left out. Then:
+A code in a note is proved the payer's by a tag that only the wallets of the code's address and of the payee can make. Let $`P`$ be the address of the code (the payer's), $`Q`$ the payee's address (99 bytes each, $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$), $`b_P`$ the scan secret of $`P`$, $`B_Q`$ the scan key of $`Q`$, and $`\mathit{plain}`$ the 512 bytes with the proof left out. Then:
 
 | Value | Formula |
 | --- | --- |
-| `dh` | `TH("licash/ecdh", x(b_P·B_Q))`, as in [02-notes.md](02-notes.md): the payee computes the same value from its own scan secret and the code's scan key. |
-| `secret` | `TH("licash/note/dh", dh, P, Q)` |
-| `proof` | `TH("licash/note/from", secret, id, plain[0..480])` |
+| `dh` | $`\mathrm{TH}(\texttt{"licash/ecdh"}, x(b_P \cdot B_Q))`$, as in [02-notes.md](02-notes.md): the payee computes the same value from its own scan secret and the code's scan key. |
+| `secret` | $`\mathrm{TH}(\texttt{"licash/note/dh"}, \mathit{dh}, P, Q)`$ |
+| `proof` | $`\mathrm{TH}(\texttt{"licash/note/from"}, \mathit{secret}, \mathit{id}, \mathit{plain}[0..480])`$ |
 
-`id` is the 32-byte proposal id. The payee could make the proof itself, so it convinces no one else that the payer paid. The payer MUST put in a note only a code of its own wallet.
+$`\mathit{id}`$ is the 32-byte proposal id. The payee could make the proof itself, so it convinces no one else that the payer paid. The payer MUST put in a note only a code of its own wallet.
 
 ### Sealing
 
@@ -379,7 +379,7 @@ The sealed bytes are the ChaCha20-Poly1305 AEAD (RFC 8439) of the 512 plaintext 
 
 | Parameter | Value |
 | --- | --- |
-| Key | The note key of [The receipt secret](#the-receipt-secret): `TH("licash/note/key", shared, id)`, 32 bytes. |
+| Key | The note key of [The receipt secret](#the-receipt-secret): $`\mathrm{TH}(\texttt{"licash/note/key"}, \mathit{shared}, \mathit{id})`$, 32 bytes. |
 | Nonce | 12 zero bytes. The key is used for one note only, as it depends on the proposal id. |
 | Associated data | The proposal id, 32 bytes. |
 

@@ -69,20 +69,21 @@ Each section names the code it describes on a line starting with **Reference:**,
 
 | Notation | Meaning |
 | --- | --- |
-| `a ‖ b` | The bytes of `a` followed by the bytes of `b`. |
+| $`a \mathbin{\Vert} b`$ | The bytes of $`a`$ followed by the bytes of $`b`$. |
 | `u8`, `u16`, `u32`, `u64` | Unsigned integers of that many bits, big-endian wherever they are bytes, unless marked `LE` (little-endian). |
-| `BE32(x)`, `BE64(x)`, `LE32(x)`, `LE64(x)` | The integer `x` as 4 or 8 bytes, big-endian or little-endian. |
-| `SHA256(m)` | SHA-256 of `m`, 32 bytes. |
-| `TH(tag, m1, ..., mk)` | `SHA256(tag ‖ m1 ‖ ... ‖ mk)`, the tag as its ASCII bytes with no length and no terminator. This is not the tagged hash of BIP340. |
-| `THs(tag, m1, ..., mk)` | `TH(tag, m1, ..., mk)` read as a big-endian integer and reduced modulo `n`: a scalar. |
-| `TH340(tag, m1, ..., mk)` | The tagged hash of BIP340, `SHA256(SHA256(tag) ‖ SHA256(tag) ‖ m1 ‖ ... ‖ mk)`: used only where a Bitcoin standard or a construction on Bitcoin's own keys calls for it. |
-| `G`, `n` | The generator of secp256k1 and its order. |
-| `kG`, `P + Q` | Scalar multiplication and point addition on secp256k1. |
+| $`\mathrm{BE32}(x)`$, $`\mathrm{BE64}(x)`$, $`\mathrm{LE32}(x)`$, $`\mathrm{LE64}(x)`$ | The integer $`x`$ as 4 or 8 bytes, big-endian or little-endian. |
+| $`\mathrm{SHA256}(m)`$ | SHA-256 of $`m`$, 32 bytes. |
+| $`\mathrm{TH}(\mathit{tag}, m_1, \ldots, m_k)`$ | $`\mathrm{SHA256}(\mathit{tag} \mathbin{\Vert} m_1 \mathbin{\Vert} \ldots \mathbin{\Vert} m_k)`$, the tag as its ASCII bytes with no length and no terminator. This is not the tagged hash of BIP340. |
+| $`\mathrm{THs}(\mathit{tag}, m_1, \ldots, m_k)`$ | $`\mathrm{TH}(\mathit{tag}, m_1, \ldots, m_k)`$ read as a big-endian integer and reduced modulo $`n`$: a scalar. |
+| $`\mathrm{TH340}(\mathit{tag}, m_1, \ldots, m_k)`$ | The tagged hash of BIP340, $`\mathrm{SHA256}(\mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} \mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} m_1 \mathbin{\Vert} \ldots \mathbin{\Vert} m_k)`$: used only where a Bitcoin standard or a construction on Bitcoin's own keys calls for it. |
+| $`G`$, $`n`$ | The generator of secp256k1 and its order. |
+| $`kG`$, $`P + Q`$ | Scalar multiplication and point addition on secp256k1. |
 | point | A point as 33 bytes, compressed. |
-| scalar | A scalar as 32 bytes, big-endian, below `n`. |
+| scalar | A scalar as 32 bytes, big-endian, below $`n`$. |
 | x-only key | The 32-byte x coordinate of a point, as in BIP340. |
-| `blob(b)` | `BE32(len(b)) ‖ b`. |
-| `hex(N)` | In JSON: a string of `2N` hexadecimal digits, the bytes in order. Written in lowercase, read in either case. `hex` alone is of any length. |
+| $`a \mathbin{\mathrm{AND}} b`$, $`a \mathbin{\mathrm{OR}} b`$, $`a \mathbin{\mathrm{XOR}} b`$, $`a \gg k`$, $`a \ll k`$ | Bitwise and, or and exclusive or of two unsigned integers, and the shift of $`a`$ right or left by $`k`$ bits. |
+| $`\mathrm{blob}(b)`$ | $`\mathrm{BE32}(\mathrm{len}(b)) \mathbin{\Vert} b`$. |
+| `hex(N)` | In JSON: a string of $`2N`$ hexadecimal digits, the bytes in order. Written in lowercase, read in either case. `hex` alone is of any length. |
 | msat | An amount in thousandths of a satoshi, a `u64`. |
 
 [01-primitives.md](01-primitives.md) defines these exactly, with their edge cases.

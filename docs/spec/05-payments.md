@@ -6,7 +6,7 @@ This chapter specifies how notes are spent at a hub and how the result reaches t
 
 **Reference:** `docs/protocol.md` (Payment), `crates/licash/src/spend.rs` (`Proposal`), `crates/licash/src/authorization.rs` (`Grant`, `SignedProposal`), `crates/licash-hub/src/lib.rs` (`Hub::offer_held`, `Hub::release`)
 
-A payment has three parties: the payer, who owns the notes spent; the hub, which retires them; and the payee, who is given the new notes. The payer builds a proposal (the notes spent, the notes made, a public fee) and a witness that proves it balanced. The hub checks the witness and answers a grant: for each output, an issuance sealed under a point `T = tG` whose scalar `t` (the unlock) only the hub knows. The payer verifies every seal, and each input's owner signs the proposal and the grant. The hub then retires the inputs, issues the outputs and answers `t`. Whoever holds `t` and the signed proposal opens the outputs.
+A payment has three parties: the payer, who owns the notes spent; the hub, which retires them; and the payee, who is given the new notes. The payer builds a proposal (the notes spent, the notes made, a public fee) and a witness that proves it balanced. The hub checks the witness and answers a grant: for each output, an issuance sealed under a point $`T = tG`$ whose scalar $`t`$ (the unlock) only the hub knows. The payer verifies every seal, and each input's owner signs the proposal and the grant. The hub then retires the inputs, issues the outputs and answers $`t`$. Whoever holds $`t`$ and the signed proposal opens the outputs.
 
 ```text
 Payer                              Hub                              Payee
@@ -45,29 +45,29 @@ A proposal is the unsigned body of a spend. Its bytes are the commitment the pro
 | --- | --- | --- |
 | `tag` | 10 | `LICASH-SP\x03` |
 | `keyset` | 32 | The id of the hub's keyset the notes are under ([02-notes.md](02-notes.md)). |
-| `eph` | 33 | Point `A`, the payer's ephemeral key for this proposal: a valid point, not the identity. |
+| `eph` | 33 | Point $`A`$, the payer's ephemeral key for this proposal: a valid point, not the identity. |
 | `input_count` | 4 | `u32`, from 1 to 64. |
-| `inputs` | 64 each | `P ‖ Q`, the identity of each input note: its owner key and its hold key, x-only. |
+| `inputs` | 64 each | $`P \mathbin{\Vert} Q`$, the identity of each input note: its owner key and its hold key, x-only. |
 | `output_count` | 4 | `u32`, from 1 to the output limit. |
-| `outputs` | 41 each | `C ‖ BE64(masked)`: the output's commitment (a point) and its amount masked for the payee. |
-| `fee` | 8 | `u64`, the public fee in msat of the payment branch, below `2^48`. |
+| `outputs` | 41 each | $`C \mathbin{\Vert} \mathrm{BE64}(\mathit{masked})`$: the output's commitment (a point) and its amount masked for the payee. |
+| `fee` | 8 | `u64`, the public fee in msat of the payment branch, below $`2^{48}`$. |
 | `lock_kind` | 1 | `0` for a spend without a lock. |
 
-A plain spend is `92 + 64 × inputs + 41 × outputs` bytes. A spend with a lock continues after `lock_kind` and is [06-locks.md](06-locks.md)'s: `lock_kind` is `1` (hash lock), `2` (transaction lock) or `3` (point lock), followed by the lock's terms (73, 77 or 74 bytes), a second list of outputs written as `output_count` and `outputs` (the refund branch), and `BE64(refund fee)`. The two lists of outputs and the two fees are the proposal's two branches, the payment first. A body is at most `75 + 4 + 64 × 64 + 2 × (4 + 64 × 41 + 8) + 1 + 77 = 9525` bytes, and at most 5585 bytes for the contracts that read 16 outputs a branch ([07-contract.md](07-contract.md)).
+A plain spend is $`92 + 64 \times \mathit{inputs} + 41 \times \mathit{outputs}`$ bytes. A spend with a lock continues after `lock_kind` and is [06-locks.md](06-locks.md)'s: `lock_kind` is `1` (hash lock), `2` (transaction lock) or `3` (point lock), followed by the lock's terms (73, 77 or 74 bytes), a second list of outputs written as `output_count` and `outputs` (the refund branch), and $`\mathrm{BE64}(\text{refund fee})`$. The two lists of outputs and the two fees are the proposal's two branches, the payment first. A body is at most $`75 + 4 + 64 \times 64 + 2 \times (4 + 64 \times 41 + 8) + 1 + 77 = 9525`$ bytes, and at most 5585 bytes for the contracts that read 16 outputs a branch ([07-contract.md](07-contract.md)).
 
 A reader MUST refuse a body that is truncated, that continues past its last field, or whose tag differs, and one that breaks any rule below.
 
 ### Inputs
 
-An input is the identity `P ‖ Q` of a note the payer holds. Both keys MUST be valid x-only keys. An identity MUST NOT appear twice. The order of inputs is part of the body: input `i` is shown at index `i` in the witness and the owner of input `i` signs at signature position `i`. The hub retires notes by this identity.
+An input is the identity $`P \mathbin{\Vert} Q`$ of a note the payer holds. Both keys MUST be valid x-only keys. An identity MUST NOT appear twice. The order of inputs is part of the body: input $`i`$ is shown at index $`i`$ in the witness and the owner of input $`i`$ signs at signature position $`i`$. The hub retires notes by this identity.
 
 ### Outputs
 
-An output is `C ‖ BE64(masked)`. `C` is the commitment of the note made, a valid point that MUST NOT be the identity; no commitment may appear twice in a proposal, in either branch. `masked` is the amount XOR the pad the payer and the payee share ([02-notes.md](02-notes.md)), so the payee reads the amount from the proposal alone and no one else does. The order of outputs is part of the body: the output at `position` of a branch has the issuance index `position` in the payment branch and `2^31 + position` in the refund branch, which its proofs and its keys are derived at. A payer SHOULD put its outputs in random order, so that their order tells nothing of whose they are.
+An output is $`C \mathbin{\Vert} \mathrm{BE64}(\mathit{masked})`$. $`C`$ is the commitment of the note made, a valid point that MUST NOT be the identity; no commitment may appear twice in a proposal, in either branch. $`\mathit{masked}`$ is the amount XOR the pad the payer and the payee share ([02-notes.md](02-notes.md)), so the payee reads the amount from the proposal alone and no one else does. The order of outputs is part of the body: the output at $`\mathit{position}`$ of a branch has the issuance index $`\mathit{position}`$ in the payment branch and $`2^{31} + \mathit{position}`$ in the refund branch, which its proofs and its keys are derived at. A payer SHOULD put its outputs in random order, so that their order tells nothing of whose they are.
 
 ### Fee and limits
 
-The public fee is the difference between the value of the inputs and the value of the outputs: the witness proves that for each branch the inputs equal the outputs plus the branch's fee. A fee MUST be below `2^48` msat. What a hub asks is its advertised fees ([04-hub-api.md](04-hub-api.md)): a spend owes `spend.base_msat + output_msat × outputs`.
+The public fee is the difference between the value of the inputs and the value of the outputs: the witness proves that for each branch the inputs equal the outputs plus the branch's fee. A fee MUST be below $`2^{48}`$ msat. What a hub asks is its advertised fees ([04-hub-api.md](04-hub-api.md)): a spend owes $`\mathtt{spend.base\_msat} + \mathit{output\_msat} \times \mathit{outputs}`$.
 
 | Limit | Value |
 | --- | --- |
@@ -75,7 +75,7 @@ The public fee is the difference between the value of the inputs and the value o
 | Outputs of a branch | 1 to 64 |
 | Outputs of a branch a hub accepts | 16, unless its info advertises `max_outputs` (at most 64); contracts before graph 20 read 16 |
 
-A payer MUST NOT make a branch of more outputs than the hub accepts. The payer draws `A` anew for each proposal: reusing it repeats the outputs, and a hub issues each commitment once.
+A payer MUST NOT make a branch of more outputs than the hub accepts. The payer draws $`A`$ anew for each proposal: reusing it repeats the outputs, and a hub issues each commitment once.
 
 ### Binding
 
@@ -83,21 +83,21 @@ A plain proposal has no network field and no hub URL. What binds a spend to one 
 
 ### Proposal id
 
-The proposal id is `TH("licash/source-proposal/v3", body)` where `body` is the bytes above, 32 bytes. In JSON it is `hex(32)`.
+The proposal id is $`\mathrm{TH}(\texttt{"licash/source-proposal/v3"}, \mathit{body})`$ where $`\mathit{body}`$ is the bytes above, 32 bytes. In JSON it is `hex(32)`.
 
 ## The witness
 
 **Reference:** `crates/licash/src/spend.rs` (`SpendWitness`), `crates/licash/src/value.rs` (`RANGE_PROOF_BYTES`, `SHOWN_BYTES`)
 
-The witness is what the hub checks before it grants, and it is not part of the proposal or its id. It is `shown ‖ range ‖ balance` with no counts, which the proposal gives.
+The witness is what the hub checks before it grants, and it is not part of the proposal or its id. It is $`\mathit{shown} \mathbin{\Vert} \mathit{range} \mathbin{\Vert} \mathit{balance}`$ with no counts, which the proposal gives.
 
 | Field | Size | Value |
 | --- | --- | --- |
-| `shown` | 292 each | One for each input in body order: the input note shown, its MAC re-randomized and its amount committed. Input `i` is shown at index `i`. |
+| `shown` | 292 each | One for each input in body order: the input note shown, its MAC re-randomized and its amount committed. Input $`i`$ is shown at index $`i`$. |
 | `range` | 6289 each | One for each output, the payment branch's then the refund's, in body order: the output's amount is in range. The proof of an output is at its issuance index. |
 | `balance` | 96 each | One for each branch, the payment's then the refund's: the branch's inputs equal its outputs and its fee. The payment's is branch number 0, the refund's 1. |
 
-A plain spend's witness is `292 × inputs + 6289 × outputs + 96` bytes. A reader MUST refuse a witness of any other length. Every proof takes the proposal id as its context. The proofs and their transcripts are [03-note-proofs.md](03-note-proofs.md)'s.
+A plain spend's witness is $`292 \times \mathit{inputs} + 6289 \times \mathit{outputs} + 96`$ bytes. A reader MUST refuse a witness of any other length. Every proof takes the proposal id as its context. The proofs and their transcripts are [03-note-proofs.md](03-note-proofs.md)'s.
 
 The hub verifies that the witness has a `shown` for each input, a `range` for each output and a `balance` for each branch, that each input shown is a note it issued under the keyset, that each output is in range, and that each branch balances. Only the hub can verify a witness: a `shown` is checked with the keyset's secrets ([03-note-proofs.md](03-note-proofs.md#showing-a-credential)), which no payer or payee holds. Any failure answers `invalid`. The hub need not keep the witness after it answers: no dispute reads it.
 
@@ -117,7 +117,7 @@ The answer is `{"grant": hex}`, the bytes of the grant ([The grant](#the-grant))
 
 ### Hold signatures
 
-A note is known to its payer, so a hub that counts grants per note could be made to refuse a payee's notes by offering them repeatedly. A hold signature is the offer of the note's owner: `Q` signs `TH("licash/offer/v1", id, P ‖ Q)` as a BIP340 signature over that 32-byte digest ([01-primitives.md](01-primitives.md)), with `id` the proposal id, for each input in turn. No hold or spend authorization is this signature, so offering never voids a note. The hub never requires holds. A payer who holds the hold keys SHOULD send them: the hub counts such offers apart, and answers `spent` for them when an input is spent by another proposal.
+A note is known to its payer, so a hub that counts grants per note could be made to refuse a payee's notes by offering them repeatedly. A hold signature is the offer of the note's owner: $`Q`$ signs $`\mathrm{TH}(\texttt{"licash/offer/v1"}, \mathit{id}, P \mathbin{\Vert} Q)`$ as a BIP340 signature over that 32-byte digest ([01-primitives.md](01-primitives.md)), with $`\mathit{id}`$ the proposal id, for each input in turn. No hold or spend authorization is this signature, so offering never voids a note. The hub never requires holds. A payer who holds the hold keys SHOULD send them: the hub counts such offers apart, and answers `spent` for them when an input is spent by another proposal.
 
 ### Checks of an offer
 
@@ -159,19 +159,19 @@ A grant is the hub's offer to issue the outputs of one proposal once its owners 
 | `tag` | 10 | `LICASH-GR\x04` |
 | `keyset` | 32 | The keyset id. |
 | `proposal` | 32 | The proposal id. |
-| `unlock_key` | 33 | Point `T = tG`. |
+| `unlock_key` | 33 | Point $`T = tG`$. |
 | `packet_count` | 4 | `u32`, at least 1, the number of outputs of the proposal. |
-| `packets` | 194 each | `U ‖ Ṽ ‖ π_seal` for each output, in output order: two points and a 128-byte seal proof. |
+| `packets` | 194 each | $`U \mathbin{\Vert} \tilde{V} \mathbin{\Vert} \pi_{\mathrm{seal}}`$ for each output, in output order: two points and a 128-byte seal proof. |
 
-A grant is `111 + 194 × outputs` bytes. A reader MUST refuse truncated bytes, trailing bytes and another tag. Nothing signs a grant: each packet's proof is of knowledge of the hub's secrets.
+A grant is $`111 + 194 \times \mathit{outputs}`$ bytes. A reader MUST refuse truncated bytes, trailing bytes and another tag. Nothing signs a grant: each packet's proof is of knowledge of the hub's secrets.
 
 ### Sealing
 
-The hub picks the unlock `t`, a nonzero scalar that is unpredictable to everyone else and used for this grant alone, and `T = tG`. For each output `i` of the payment branch, packet `i` is the hub's answer for the output's commitment `C`, in the context of the proposal id at index `i`: `Ṽ = V′ + tU`, where `V′` is the issuance of the note, with the proof `π_seal` ([03-note-proofs.md](03-note-proofs.md)). Before `t` is released a packet says nothing of its note, and releasing `t` is exactly one issuance for each packet. **Reference default:** `t` is derived from a hub secret, the keyset, the proposal id and a random salt kept with the grant, so that the hub does not store it.
+The hub picks the unlock $`t`$, a nonzero scalar that is unpredictable to everyone else and used for this grant alone, and $`T = tG`$. For each output $`i`$ of the payment branch, packet $`i`$ is the hub's answer for the output's commitment $`C`$, in the context of the proposal id at index $`i`$: $`\tilde{V} = V' + tU`$, where $`V'`$ is the issuance of the note, with the proof $`\pi_{\mathrm{seal}}`$ ([03-note-proofs.md](03-note-proofs.md)). Before $`t`$ is released a packet says nothing of its note, and releasing $`t`$ is exactly one issuance for each packet. **Reference default:** $`t`$ is derived from a hub secret, the keyset, the proposal id and a random salt kept with the grant, so that the hub does not store it.
 
 ### The head and its commitment
 
-What the owners sign of a grant is its head: `unlock_key ‖ rest`, 65 bytes, with `rest = TH("licash/grant/v3", grant bytes)`. Its commitment is `TH("licash/grant-commitment/v3", head)`. Whoever holds a signature over the commitment and the scalar of `unlock_key` knows that the grant its signer verified is open, without reading a packet ([10-recovery.md](10-recovery.md)).
+What the owners sign of a grant is its head: $`\mathit{unlock\_key} \mathbin{\Vert} \mathit{rest}`$, 65 bytes, with $`\mathit{rest} = \mathrm{TH}(\texttt{"licash/grant/v3"}, \text{grant bytes})`$. Its commitment is $`\mathrm{TH}(\texttt{"licash/grant-commitment/v3"}, \mathit{head})`$. Whoever holds a signature over the commitment and the scalar of `unlock_key` knows that the grant its signer verified is open, without reading a packet ([10-recovery.md](10-recovery.md)).
 
 ### What the payer verifies
 
@@ -182,35 +182,35 @@ Before it signs, the payer MUST verify, with the keyset it authenticated for the
 3. The proposal has no lock.
 4. The grant has one packet for each output of the proposal.
 5. `unlock_key` is a valid point and not the identity.
-6. For each output `i` in order, packet `i` verifies as the sealed issuance of the output's commitment under `unlock_key`, in the context of the proposal id at index `i`.
+6. For each output $`i`$ in order, packet $`i`$ verifies as the sealed issuance of the output's commitment under `unlock_key`, in the context of the proposal id at index $`i`$.
 
-This is all the payer need check. A packet that fails to verify never opens, whoever is asked to. After the release the payer MUST verify that the unlock is a nonzero scalar `t` with `tG` equal to `unlock_key`.
+This is all the payer need check. A packet that fails to verify never opens, whoever is asked to. After the release the payer MUST verify that the unlock is a nonzero scalar $`t`$ with $`tG`$ equal to `unlock_key`.
 
 ## Authorization
 
 **Reference:** `crates/licash/src/authorization.rs` (`plain_digest`, `granted_digest`, `Authorization`, `SignedProposal`)
 
-The owner of each input signs one 32-byte digest with BIP340 Schnorr, under the input's owner key `P` ([01-primitives.md](01-primitives.md)). All inputs sign the same digest.
+The owner of each input signs one 32-byte digest with BIP340 Schnorr, under the input's owner key $`P`$ ([01-primitives.md](01-primitives.md)). All inputs sign the same digest.
 
 | Authorization | Byte | Digest |
 | --- | --- | --- |
-| Plain | `0` | `TH("licash/authorize-plain/v2", id)` |
-| Granted | `1` | `TH("licash/authorize-grant/v3", id, commitment)` |
+| Plain | `0` | $`\mathrm{TH}(\texttt{"licash/authorize-plain/v2"}, \mathit{id})`$ |
+| Granted | `1` | $`\mathrm{TH}(\texttt{"licash/authorize-grant/v3"}, \mathit{id}, \mathit{commitment})`$ |
 
-`id` is the 32-byte proposal id and `commitment` the 32-byte commitment of the grant's head ([The grant](#the-grant)). A granted authorization is the owner's word that the grant verified and opens whole under the unlock: nobody checks it for her afterwards, and a statement cites a granted spend by this signature and the unlock alone. A plain authorization names no grant and is for a spend with a lock ([06-locks.md](06-locks.md)); a spend without a lock is released only with a grant. A signed proposal that is plain and has no lock still decodes and verifies as bytes: it is the release that refuses it (check 6 of [Checks of a release](#checks-of-a-release)). A grant of a proposal with a lock is invalid.
+$`\mathit{id}`$ is the 32-byte proposal id and $`\mathit{commitment}`$ the 32-byte commitment of the grant's head ([The grant](#the-grant)). A granted authorization is the owner's word that the grant verified and opens whole under the unlock: nobody checks it for her afterwards, and a statement cites a granted spend by this signature and the unlock alone. A plain authorization names no grant and is for a spend with a lock ([06-locks.md](06-locks.md)); a spend without a lock is released only with a grant. A signed proposal that is plain and has no lock still decodes and verifies as bytes: it is the release that refuses it (check 6 of [Checks of a release](#checks-of-a-release)). A grant of a proposal with a lock is invalid.
 
 ### Signed proposal
 
 | Field | Size | Value |
 | --- | --- | --- |
 | `tag` | 10 | `LICASH-SS\x03` |
-| `proposal` | `4 + len` | `blob(proposal bytes)`. |
+| `proposal` | $`4 + \mathrm{len}`$ | $`\mathrm{blob}(\text{proposal bytes})`$. |
 | `authorization` | 1 | `0` or `1`. Another value is refused. |
-| `grant` | `4 + len` | `blob(grant bytes)`, only if `authorization` is `1`. |
+| `grant` | $`4 + \mathrm{len}`$ | $`\mathrm{blob}(\text{grant bytes})`$, only if `authorization` is `1`. |
 | `signature_count` | 4 | `u32`, equal to the number of inputs. |
 | `signatures` | 64 each | The BIP340 signature of each input's owner key, in input order. |
 
-A granted signed proposal is `23 + len(proposal) + len(grant) + 64 × inputs` bytes, and a plain one `19 + len(proposal) + 64 × inputs`. A reader MUST refuse truncated or trailing bytes, another tag, a count that differs from the inputs, a proposal or grant that does not decode, a keyset that is not the expected one, a grant that is not of this proposal and keyset with one packet for each output, and a signature that does not verify. Decoding does not verify the packets: the owners did.
+A granted signed proposal is $`23 + \mathrm{len}(\mathit{proposal}) + \mathrm{len}(\mathit{grant}) + 64 \times \mathit{inputs}`$ bytes, and a plain one $`19 + \mathrm{len}(\mathit{proposal}) + 64 \times \mathit{inputs}`$. A reader MUST refuse truncated or trailing bytes, another tag, a count that differs from the inputs, a proposal or grant that does not decode, a keyset that is not the expected one, a grant that is not of this proposal and keyset with one packet for each output, and a signature that does not verify. Decoding does not verify the packets: the owners did.
 
 ## Release
 
@@ -229,7 +229,7 @@ The answer is:
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `unlock` | `hex(32)` | yes | The scalar `t`. |
+| `unlock` | `hex(32)` | yes | The scalar $`t`$. |
 | `kept` | boolean | no | `true` if the hub kept the payment as asked; left out when `false`. |
 
 The unlock is answered whether or not the hub keeps the payment.
@@ -270,7 +270,7 @@ The payment is what the payer hands the payee after the release. It is safe to s
 | `hub` | string | yes | The hub's URL. The payee identifies the hub by `keyset`, not by this. |
 | `keyset` | `hex(32)` | yes | The keyset id the spend names. |
 | `signed` | `hex` | yes | The signed proposal's bytes, granted. |
-| `unlock` | `hex(32)` | yes | The scalar `t`. |
+| `unlock` | `hex(32)` | yes | The scalar $`t`$. |
 | `note` | `hex` | no | A note for the payee, sealed under the receipt secret ([15-delivery.md](15-delivery.md)). One that does not open says nothing, and the payment stands without it. |
 
 ### What the payee checks
@@ -280,13 +280,13 @@ The payee MUST check, in this order, before it counts any note as its own:
 1. The keyset is the id of a keyset of a hub the payee has chosen to trust. A payee takes no hub's notes unasked. A payment under a keyset the payee does not know is not taken, whatever hub it names. **Reference default:** the reference wallet keeps the keysets a hub first proved for good ([04-hub-api.md](04-hub-api.md#the-hub-identity)), so asking the hub's info again never makes such a payment one it takes.
 2. The signed proposal decodes and verifies under that keyset ([Signed proposal](#signed-proposal)): the proposal, the grant bound to its id and keyset with one packet for each output, and every owner signature.
 3. The authorization is granted.
-4. The unlock is a nonzero scalar `t` with `tG` equal to the grant's `unlock_key`.
-5. Which outputs are the payee's. With its scan key and the proposal's `eph`, the payee derives the receipt secret ([02-notes.md](02-notes.md)); for each output of the payment branch at `position` it unmasks the amount under the secret at index `position`, derives the commitment its address would have at that amount and position, and recognizes the output only if that commitment is exactly the output's. An output whose mask is wrong, or whose amount is out of range, is not received. The reference wallet also ignores an output of amount 0.
-6. Each recognized output opens: the packet at its position, opened with `t`, is the issuance of a note with the derived opening, in the context of the proposal id at index `position`, under the keyset. A recognized output that does not open refuses the payment.
-7. The payee holds none of the notes' identities `P ‖ Q` from another payment. The hub retires an identity once, so a note whose identity is held already MUST NOT be counted; the rest of the payment is.
+4. The unlock is a nonzero scalar $`t`$ with $`tG`$ equal to the grant's `unlock_key`.
+5. Which outputs are the payee's. With its scan key and the proposal's `eph`, the payee derives the receipt secret ([02-notes.md](02-notes.md)); for each output of the payment branch at $`\mathit{position}`$ it unmasks the amount under the secret at index $`\mathit{position}`$, derives the commitment its address would have at that amount and position, and recognizes the output only if that commitment is exactly the output's. An output whose mask is wrong, or whose amount is out of range, is not received. The reference wallet also ignores an output of amount 0.
+6. Each recognized output opens: the packet at its position, opened with $`t`$, is the issuance of a note with the derived opening, in the context of the proposal id at index $`\mathit{position}`$, under the keyset. A recognized output that does not open refuses the payment.
+7. The payee holds none of the notes' identities $`P \mathbin{\Vert} Q`$ from another payment. The hub retires an identity once, so a note whose identity is held already MUST NOT be counted; the rest of the payment is.
 8. The payment was not taken before, by its proposal id. A note already kept under this proposal id is not counted again.
 
-A payment of which no note is counted, because it pays the payee nothing, because every recognized note was held already (check 7) or because it was taken before (check 8), is refused as such. The payee does not check the witness, the inputs' state or the balance: the grant the payer verified, the owners' signatures and the unlock `t`, which the hub releases only after retiring the inputs, are what it relies on. How a payment travels is [15-delivery.md](15-delivery.md)'s.
+A payment of which no note is counted, because it pays the payee nothing, because every recognized note was held already (check 7) or because it was taken before (check 8), is refused as such. The payee does not check the witness, the inputs' state or the balance: the grant the payer verified, the owners' signatures and the unlock $`t`$, which the hub releases only after retiring the inputs, are what it relies on. How a payment travels is [15-delivery.md](15-delivery.md)'s.
 
 ## Inquiries
 
@@ -302,8 +302,8 @@ A payment of which no note is counted, because it pays the payee nothing, becaus
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `note` | `hex(64)` | yes | The note's identity `P ‖ Q`. |
-| `signature` | `hex(64)` | yes | `Q`'s BIP340 signature of `TH("licash/inquiry/v1", keyset, BE64(at), P ‖ Q)`, with `keyset` the 32-byte id. |
+| `note` | `hex(64)` | yes | The note's identity $`P \mathbin{\Vert} Q`$. |
+| `signature` | `hex(64)` | yes | $`Q`$'s BIP340 signature of $`\mathrm{TH}(\texttt{"licash/inquiry/v1"}, \mathit{keyset}, \mathrm{BE64}(\mathit{at}), P \mathbin{\Vert} Q)`$, with $`\mathit{keyset}`$ the 32-byte id. |
 
 The tag is its own, so no spend, hold or offer signature is an inquiry signature and asking can never void a note. The hub refuses the whole request if `at` differs from its clock by more than 600 seconds in either direction (a difference of exactly 600 is accepted), if there are more than 256 notes, if a note or signature is malformed, or if a signature does not verify: `invalid`. An unknown keyset answers `unknown_keyset`. The hub checks in this order: the count, the widths of every field, the keyset, then the time and the signature of each note in the order asked. An empty `notes` is answered with an empty `evidence`.
 

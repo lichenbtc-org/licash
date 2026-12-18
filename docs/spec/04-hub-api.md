@@ -60,10 +60,10 @@ A hub reads no cookie, no `Authorization` header and no address as authority. Ea
 
 - A body is a JSON object. Names are lowercase with underscores. A reader MUST ignore a field it does not know.
 - Bytes are `hex(N)` or `hex`, as in the [README](README.md): written in lowercase, read in either case, two digits for each byte, no prefix. A string of an odd length or with another character is refused as `invalid`, and so is a field of a fixed width (such as `address`, a signature or a 32-byte identifier) whose length differs.
-- Amounts are integers. A field whose name ends in `_msat` is in msat. The amounts of contracts (`min_cap`, `max_cap`, `funds`, `reserve`, `fee`, `own_setup_fee`) are in satoshis. An integer is a JSON number with no fraction and no exponent, up to 2^64 - 1 where the field is a `u64` and up to 2^63 - 1 where it is an `i64`. A reader MUST read it as an exact integer, not as a floating point number.
+- Amounts are integers. A field whose name ends in `_msat` is in msat. The amounts of contracts (`min_cap`, `max_cap`, `funds`, `reserve`, `fee`, `own_setup_fee`) are in satoshis. An integer is a JSON number with no fraction and no exponent, up to $`2^{64} - 1`$ where the field is a `u64` and up to $`2^{63} - 1`$ where it is an `i64`. A reader MUST read it as an exact integer, not as a floating point number.
 - A unit of an enumeration is a lowercase string with underscores, such as `pay`, `refund`, `hash`, `tx`, `point`.
 - A field that has no value is left out, not written as `null`, with these exceptions: `locks` in the info document is written as `null` when the hub follows no chain; a lock's state writes `settled` and `preimage` as `null` while it has none ([06-locks.md](06-locks.md)); and an entry of the `payments` of an inbox take and of the `acks` of an inbox acks is `null` when it has none ([15-delivery.md](15-delivery.md)). A reader MUST read an absent optional field and a `null` as the same.
-- `Info.address` is one string of 198 hexadecimal digits: the three points `B_s ‖ B_v ‖ B_h` of an owner's address, 99 bytes, none the identity ([02-notes.md](02-notes.md)).
+- `Info.address` is one string of 198 hexadecimal digits: the three points $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$ of an owner's address, 99 bytes, none the identity ([02-notes.md](02-notes.md)).
 
 ## Problems
 
@@ -144,7 +144,7 @@ A client reads a code it does not know as `unknown`, which it treats as a refusa
 | `protocol` | `u32` | no | The protocol version the hub speaks ([Versions and features](#versions-and-features)). Absent from a hub that predates it. Not part of the identity. |
 | `software` | object | no | The software the hub runs (below). Not part of the identity. |
 | `keysets` | array of `hex` | yes | The hub's keysets, each as the bytes [02-notes.md](02-notes.md) defines, in the order the hub chooses (the reference hub orders them by identifier). A client takes each keyset's identifier from those bytes. |
-| `address` | `hex(99)` | yes | The hub's own owner address `B_s ‖ B_v ‖ B_h`: the address of the notes paid to the hub, and the key of its identity. |
+| `address` | `hex(99)` | yes | The hub's own owner address $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$: the address of the notes paid to the hub, and the key of its identity. |
 | `fees` | object | yes | What the hub charges ([Fees](#fees)). |
 | `locks` | object or `null` | no | The locks the hub admits (below). `null` or absent while the hub follows no chain. |
 | `nostr` | `hex(32)` | no | The x-only key the hub announces itself under on Nostr ([14-discovery.md](14-discovery.md)): an announcement of its URL by another key is not the hub's. |
@@ -258,24 +258,24 @@ A client reads the first 8 URLs of the list and ignores the rest, so that a hub 
 
 A hub is known by its `address`. Its identity binds the network, the address, the Nostr key and the keysets together, so that a payer who knows a hub by its address alone can tell the keysets of that hub from those another server says under the same address.
 
-The identity is `TH("licash/hub/identity/v1", network, address, named, nostr, count, id1, ..., idn)`: the tag's 22 ASCII bytes followed by these fields in this order, with nothing between them:
+The identity is $`\mathrm{TH}(\texttt{"licash/hub/identity/v1"}, \mathit{network}, \mathit{address}, \mathit{named}, \mathit{nostr}, \mathit{count}, \mathit{id}_1, \ldots, \mathit{id}_n)`$: the tag's 22 ASCII bytes followed by these fields in this order, with nothing between them:
 
 | Field | Size | Value |
 | --- | --- | --- |
 | `network` | 1 | The byte of the hub's network: `0` Bitcoin, `1` regtest, `3` signet, `4` Mutinynet ([01-primitives.md](01-primitives.md)). `2` is unassigned. |
-| `address` | 99 | `B_s ‖ B_v ‖ B_h` as in `address`. |
+| `address` | 99 | $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$ as in `address`. |
 | `named` | 1 | `0x01` if the info has `nostr`, else `0x00`. |
 | `nostr` | 32 | The x-only key of `nostr`, or 32 zero bytes if absent. |
 | `count` | 4 | `BE32`, the number of keysets. |
 | `ids` | 32 each | The identifier of each keyset, in the order of `keysets`. |
 
-The bytes hashed are the tag's 22, then 137 for the fields before `ids`, then 32 for each id: `159 + 32n` for `n` keysets. The identifier of a keyset is the one [02-notes.md](02-notes.md) gives it, 32 bytes. A `nostr` that is not 32 bytes of hexadecimal makes the identity undefined: a client that verifies a `proof` refuses such an info. Of the info's fields, only the network, `address`, `nostr` and `keysets` are in the identity: not `fees`, `locks`, `urls`, `features`, `relays`, `tweaks`, `keeping`, `max_outputs`, `backups`, `contracts`, `protocol` and `software`.
+The bytes hashed are the tag's 22, then 137 for the fields before `ids`, then 32 for each id: $`159 + 32n`$ for $`n`$ keysets. The identifier of a keyset is the one [02-notes.md](02-notes.md) gives it, 32 bytes. A `nostr` that is not 32 bytes of hexadecimal makes the identity undefined: a client that verifies a `proof` refuses such an info. Of the info's fields, only the network, `address`, `nostr` and `keysets` are in the identity: not `fees`, `locks`, `urls`, `features`, `relays`, `tweaks`, `keeping`, `max_outputs`, `backups`, `contracts`, `protocol` and `software`.
 
-`proof` is a BIP340 signature, 64 bytes, of the 32-byte identity as the message, by the x-only key of `B_s`, the first point of `address`. A client verifies it so:
+`proof` is a BIP340 signature, 64 bytes, of the 32-byte identity as the message, by the x-only key of $`B_s`$, the first point of `address`. A client verifies it so:
 
 1. It knows its network. It refuses a hub whose `locks.checkpoint` names another network.
 2. It computes the identity from the info as above, with its own network byte.
-3. It verifies `proof`, which MUST be 64 bytes, as a BIP340 signature ([01-primitives.md](01-primitives.md)) of the identity under the x-only key of `B_s`. A `proof` that is not 64 bytes or does not verify makes the whole info refused: it is another identity's, whoever made it. Since the network byte is in the identity, a proof the hub made on another network does not verify under the client's.
+3. It verifies `proof`, which MUST be 64 bytes, as a BIP340 signature ([01-primitives.md](01-primitives.md)) of the identity under the x-only key of $`B_s`$. A `proof` that is not 64 bytes or does not verify makes the whole info refused: it is another identity's, whoever made it. Since the network byte is in the identity, a proof the hub made on another network does not verify under the client's.
 4. A hub with no `proof` is not proved. The reference wallet keeps nothing that a hub says without one, and takes no hub new to it without one.
 
 The proof says which keysets are the hub's. It does not say that the hub holds their keys or uses no other: each grant and issuance proves that itself ([05-payments.md](05-payments.md), [03-note-proofs.md](03-note-proofs.md)). A swap provider that tells of the hubs it works with states the hub's keysets by their identifiers with the hub's own `proof` and `nostr`, at most 64 identifiers, and a verifier computes the same identity from them ([12-swaps.md](12-swaps.md)).
@@ -357,13 +357,13 @@ For example, fees of 100, 200 and 300 msat with 100 msat for each output:
 
 ### What a branch must pay
 
-For a branch that makes `n` outputs, the hub's fee is the sum of the base of the branch and `output_msat × n`, in msat, saturating at 2^64 - 1. There is no rounding: every number is a whole msat.
+For a branch that makes $`n`$ outputs, the hub's fee is the sum of the base of the branch and $`\mathit{output\_msat} \times n`$, in msat, saturating at $`2^{64} - 1`$. There is no rounding: every number is a whole msat.
 
 | Branch | Fee due |
 | --- | --- |
-| A spend | `spend.base_msat + output_msat × n`, `n` the outputs of the spend. |
-| A lock's pay branch | `lock.base_msat + output_msat × n`, `n` the outputs of the pay branch. |
-| A lock's refund branch | `refund.base_msat + output_msat × n`, `n` the outputs of the refund branch. |
+| A spend | $`\mathtt{spend.base\_msat} + \mathit{output\_msat} \times n`$, $`n`$ the outputs of the spend. |
+| A lock's pay branch | $`\mathtt{lock.base\_msat} + \mathit{output\_msat} \times n`$, $`n`$ the outputs of the pay branch. |
+| A lock's refund branch | $`\mathtt{refund.base\_msat} + \mathit{output\_msat} \times n`$, $`n`$ the outputs of the refund branch. |
 
 With the fees above, a spend of 4 outputs owes 500 msat, a pay branch of 5 outputs 700 msat, and a refund branch of 5 outputs 800 msat. A branch MUST pay at least its due, and MAY pay more.
 
@@ -404,7 +404,7 @@ Swap providers, and the Lightning and deposit services they run, see the amount 
 | `base_msat` | `u64` | yes | The fixed part, in msat. |
 | `ppm` | `u64` | yes | Parts per million of the amount moved. |
 
-The fee on moving `amount` msat is `base_msat + ceil(amount × ppm / 1000000)`, the product computed without overflow (128 bits), a quotient that does not fit a `u64` making the whole fee 2^64 - 1, and the sum saturating at 2^64 - 1. On whole satoshis the fee on `sat` satoshis is the fee on `sat × 1000` msat, rounded up to a whole satoshi, and there is none if `sat × 1000` does not fit a `u64`. For example, `{"base_msat":100,"ppm":100}` owes 101 msat on 10 sat, and 2 sat on 10000 sat. A hub does not use this shape.
+The fee on moving $`\mathit{amount}`$ msat is $`\mathit{base\_msat} + \lceil \mathit{amount} \times \mathit{ppm} / 1000000 \rceil`$, the product computed without overflow (128 bits), a quotient that does not fit a `u64` making the whole fee $`2^{64} - 1`$, and the sum saturating at $`2^{64} - 1`$. On whole satoshis the fee on $`\mathit{sat}`$ satoshis is the fee on $`\mathit{sat} \times 1000`$ msat, rounded up to a whole satoshi, and there is none if $`\mathit{sat} \times 1000`$ does not fit a `u64`. For example, `{"base_msat":100,"ppm":100}` owes 101 msat on 10 sat, and 2 sat on 10000 sat. A hub does not use this shape.
 
 ## Routes
 

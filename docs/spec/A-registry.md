@@ -6,7 +6,7 @@ This appendix lists the strings and numbers that keep one use of a hash, a key o
 
 **Reference:** `crates/licash/src/crypto.rs` (`tagged_hash`, `scalar_from_hash`), and the literals at the uses named in each chapter, mostly under `crates/licash/src/` (`note.rs`, `value.rs`, `spend.rs`, `source.rs`, `claim.rs`, `authorization.rs`), `crates/licash-wallet/src/` (`code.rs`, `checkpoint.rs`, `payment_note.rs`), `crates/licash-api/src/` (`inbox.rs`, `lib.rs`), `apps/contracts/src/lib.rs`
 
-Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashes): the SHA-256 of the tag bytes followed by the parts, with no length and no terminator. The tags are in byte order.
+Each tag is passed to $`\mathrm{TH}`$ or $`\mathrm{THs}`$ of [01-primitives.md](01-primitives.md#hashes): the SHA-256 of the tag bytes followed by the parts, with no length and no terminator. The tags are in byte order.
 
 | Tag | Used for | Chapter |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashe
 | `licash/claim-source-references/v2` | Root of a claim's source references | [09-claim.md](09-claim.md#the-claim-digest) |
 | `licash/claim-sources/v2` | Root of the metadata of a claim's sources | [09-claim.md](09-claim.md#the-claim-digest) |
 | `licash/claim-tx-records/v1` | Root of a claim's transaction records | [09-claim.md](09-claim.md#the-claim-digest) |
-| `licash/claim/v4` | The claim digest `E` | [09-claim.md](09-claim.md#the-claim-digest) |
+| `licash/claim/v4` | The claim digest $`E`$ | [09-claim.md](09-claim.md#the-claim-digest) |
 | `licash/code/hub` | Hub id, from the hub's address | [16-codes.md](16-codes.md#the-hub-id) |
 | `licash/code/seed` | Seed of an extra payment code | [16-codes.md](16-codes.md#what-the-seed-derives) |
 | `licash/codes/seed` | Root of a wallet's extra codes, from its seed | [16-codes.md](16-codes.md#what-the-seed-derives) |
@@ -58,7 +58,7 @@ Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashe
 | `licash/header-checkpoint/v2` | Commitment to a header checkpoint | [11-statement.md](11-statement.md#commitment) |
 | `licash/hold-note-authorization/v2` | Digest a hold signature signs | [09-claim.md](09-claim.md#what-is-signed) |
 | `licash/hold-set/v2` | Root of a claim's hold set | [09-claim.md](09-claim.md#the-hold-root) |
-| `licash/hold-tweak/v2` | Tweak of an output's hold key `Q` | [02-notes.md](02-notes.md#paying-an-address) |
+| `licash/hold-tweak/v2` | Tweak of an output's hold key $`Q`$ | [02-notes.md](02-notes.md#paying-an-address) |
 | `licash/hp/request-keys` | Digest of a holder's request keys | [07-contract.md](07-contract.md#the-digest-of-the-holders-request-keys) |
 | `licash/hp/word` | The word of a contract, from its Base digest | [11-statement.md](11-statement.md#public-values) |
 | `licash/hub/identity/v1` | Identity of a hub | [04-hub-api.md](04-hub-api.md#the-hub-identity) |
@@ -89,7 +89,7 @@ Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashe
 | `licash/source-proposal/v3` | Id of a proposal, of a lock proposal and of a release | [05-payments.md](05-payments.md#proposal-id) |
 | `licash/timed-lock-admission/v1` | What a hub signs to certify a hash lock | [06-locks.md](06-locks.md#what-the-hub-signs) |
 | `licash/timed-lock-terms/v1` | Root of a hash lock's terms | [06-locks.md](06-locks.md#digests) |
-| `licash/tweak` | Tweak of an output's owner key `P` | [02-notes.md](02-notes.md#paying-an-address) |
+| `licash/tweak` | Tweak of an output's owner key $`P`$ | [02-notes.md](02-notes.md#paying-an-address) |
 | `licash/tx-lock-admission/v1` | What a hub signs to certify a transaction lock | [06-locks.md](06-locks.md#what-the-hub-signs) |
 | `licash/tx-lock-terms/v1` | Root of a transaction lock's terms | [06-locks.md](06-locks.md#digests) |
 | `licash/value/amount` | Mask of an output's amount, from the receipt secret | [02-notes.md](02-notes.md#paying-an-address) |
@@ -97,14 +97,14 @@ Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashe
 | `licash/value/is` | Challenge of an issuance proof | [03-note-proofs.md](03-note-proofs.md#issuance) |
 | `licash/value/key` | Secret of a value key, from a keyset's value seed | [02-notes.md](02-notes.md#how-a-hub-derives-its-secrets) |
 | `licash/value/keyset` | Id of a value keyset | [02-notes.md](02-notes.md#the-value-keyset) |
-| `licash/value/m` | Attribute `m` of a note, from its owner and hold keys | [02-notes.md](02-notes.md#the-commitment) |
+| `licash/value/m` | Attribute $`m`$ of a note, from its owner and hold keys | [02-notes.md](02-notes.md#the-commitment) |
 | `licash/value/public` | Public context, and challenge of a public amount proof | [03-note-proofs.md](03-note-proofs.md#the-public-context) |
 | `licash/value/range` | Challenge of a range proof | [03-note-proofs.md](03-note-proofs.md#the-range-proof) |
 | `licash/value/release` | Challenge of the opening proof of a release | [06-locks.md](06-locks.md#what-shows-the-output-is-the-locks) |
 | `licash/value/s` | Blinding scalar of an output's commitment, from the receipt secret | [02-notes.md](02-notes.md#paying-an-address) |
 | `licash/value/seal` | Challenge of a sealed issuance | [03-note-proofs.md](03-note-proofs.md#sealed-issuance) |
 | `licash/value/show` | Challenge of the showing of a credential | [03-note-proofs.md](03-note-proofs.md#showing-a-credential) |
-| `licash/value/u` | Issuance nonce `u` of a commitment (reference default) | [03-note-proofs.md](03-note-proofs.md#issuance) |
+| `licash/value/u` | Issuance nonce $`u`$ of a commitment (reference default) | [03-note-proofs.md](03-note-proofs.md#issuance) |
 | `licash/value/u-key` | Key of a keyset's issuance nonces, from its value seed | [02-notes.md](02-notes.md#how-a-hub-derives-its-secrets) |
 | `lichen/hp/contract` | Digest of a contract's deposit, checkpoint and work | [11-statement.md](11-statement.md#public-values) |
 
@@ -112,7 +112,7 @@ Each tag is passed to `TH` or `THs` of [01-primitives.md](01-primitives.md#hashe
 
 **Reference:** `crates/licash-onchain/src/key_agg.rs` (`tagged`, `key_agg`), `crates/licash-onchain/src/silent.rs` (`tagged`, `Scanner::fallback`), `crates/licash-onchain/src/silent_claim.rs` (`tagged`, `challenge`), `crates/licash-onchain/src/cosign.rs` (`deterministic_nonce`)
 
-Each tag is passed to `TH340`, the tagged hash of BIP340 ([01-primitives.md](01-primitives.md#hashes)): `SHA256(SHA256(tag) ‖ SHA256(tag) ‖ parts)`.
+Each tag is passed to $`\mathrm{TH340}`$, the tagged hash of BIP340 ([01-primitives.md](01-primitives.md#hashes)): $`\mathrm{SHA256}(\mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} \mathrm{SHA256}(\mathit{tag}) \mathbin{\Vert} \mathit{parts})`$.
 
 | Tag | Used for | Defined by | Chapter |
 | --- | --- | --- | --- |
@@ -135,11 +135,11 @@ Each tag is passed to `TH340`, the tagged hash of BIP340 ([01-primitives.md](01-
 
 **Reference:** `crates/licash/src/value.rs` (`H_MESSAGE`, `H_DST`, `OWN_LOCK_PURPOSE`, `public_context`), `crates/licash-onchain/src/silent.rs` (`Keys::from_seed`)
 
-Strings that separate one use from another without being the tag of a `TH`. A string with a `\x` escape has that byte in its place.
+Strings that separate one use from another without being the tag of a $`\mathrm{TH}`$. A string with a `\x` escape has that byte in its place.
 
 | String | Bytes in hex | Used for | Chapter |
 | --- | --- | --- | --- |
-| `licash/value/H` | `6c69636173682f76616c75652f48` | Message hashed to the curve to give the second generator `H` | [01-primitives.md](01-primitives.md#the-second-generator-h) |
+| `licash/value/H` | `6c69636173682f76616c75652f48` | Message hashed to the curve to give the second generator $`H`$ | [01-primitives.md](01-primitives.md#the-second-generator-h) |
 | `LICASH-VALUE-H\x01` | `4c49434153482d56414c55452d4801` | Domain separation tag of that hash to the curve | [01-primitives.md](01-primitives.md#the-second-generator-h) |
 | `Bitcoin seed` | `426974636f696e2073656564` | HMAC-SHA512 key of BIP32's master key, for the silent payment keys of the wallet seed | [16-codes.md](16-codes.md#what-the-seed-derives) |
 | `lock` | `6c6f636b` | Purpose of the public context of a hub's own lock | [03-note-proofs.md](03-note-proofs.md#the-public-context) |
@@ -305,7 +305,7 @@ Three numbers of a contract are kept apart and never compared: the graph id, the
 | A release of a lock | `LICASH-RELEASE\x01` | The first 15 bytes of a release | [06-locks.md](06-locks.md#the-release) |
 | A checkpoint | `LICASH-CP\x02` | The first 10 bytes of a checkpoint | [11-statement.md](11-statement.md#bytes) |
 | A claim's publication and filing | Publication `LICASH-P\x02` (graph ids below 9), `\x03` (9 to 19), `\x04` (20 and above); filing `LICASH-F` with `\x01`, `\x02`, `\x03` (below 9), `\x11`, `\x12`, `\x13` (9 to 19), `\x21`, `\x22`, `\x23` (20 and above) | The first 9 bytes of what the holder publishes | [09-claim.md](09-claim.md#the-published-bytes) |
-| A claim's digest | Body `v3`, or `v4` with a transaction root; items `v3`; source references `v2`; sources `v2`; activations `v2`; transaction records `v1`; hold set `v2`; the claim `v4` | The tags the digest `E` is built with | [09-claim.md](09-claim.md#the-claim-digest) |
+| A claim's digest | Body `v3`, or `v4` with a transaction root; items `v3`; source references `v2`; sources `v2`; activations `v2`; transaction records `v1`; hold set `v2`; the claim `v4` | The tags the digest $`E`$ is built with | [09-claim.md](09-claim.md#the-claim-digest) |
 | The bridge's signed request | Tag `licash/bridge/request/v2` | The digest every management request is signed over | [19-bridge.md](19-bridge.md#the-digest) |
 | A backup object | Magic `LCK1` | The first 4 bytes of an object's plaintext | [17-backups.md](17-backups.md#the-sealed-object) |
 | A backup checkpoint | `format` 2 (the reference reader also reads 1) | The first item of the CBOR array | [17-backups.md](17-backups.md#what-is-backed-up) |
@@ -320,7 +320,7 @@ Three numbers of a contract are kept apart and never compared: the graph id, the
 
 **Reference:** `crates/licash/src/recovery.rs` (`COMPACT_FROM`, `LEAN_FROM`, `CHAINED_FROM`, `OWN_CLAIMS_FROM`, `BOUND_BASE_FROM`, `SIGNED_FROM`, `LEAF_FROM`, `PI1_ALONE_FROM`, `DISCLOSE_BY_FROM`, `SLIM_FROM`, `WIDE_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `supported`), `crates/licash-contract/src/graph.rs` (`RETURNING`), `crates/licash-contract/src/opening.rs` (`Trust::program_for`), `apps/contracts/src/lib.rs` (`SIGNET`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`)
 
-Each gate is compared with `>=`: a rule applies to its id and every higher one. The reference has no highest id and reads an id above 21 by the rules of 21 ([07-contract.md](07-contract.md#the-lowest-graph-and-unknown-ids)).
+Each gate is compared with $`\ge`$: a rule applies to its id and every higher one. The reference has no highest id and reads an id above 21 by the rules of 21 ([07-contract.md](07-contract.md#the-lowest-graph-and-unknown-ids)).
 
 | Graph id | Constant | What changes from it | Chapter |
 | --- | --- | --- | --- |
@@ -332,9 +332,9 @@ Each gate is compared with `>=`: a rule applies to its id and every higher one. 
 | 13 | `BOUND_BASE_FROM` | A naming change: no rule is selected | [07-contract.md](07-contract.md#the-gates) |
 | 14 | `SIGNED_FROM` | A naming change: no rule is selected | [07-contract.md](07-contract.md#the-gates) |
 | 15 | `LEAF_FROM` | The claim and the disclosure travel in a leaf script's envelope in a witness, not in `OP_RETURN` outputs | [07-contract.md](07-contract.md#the-gates), [09-claim.md](09-claim.md#the-leaf-carrier-graph-id-15-and-above) |
-| 16 | `PI1_ALONE_FROM` | `assert` carries `π1` alone; a claim whose `E` the holder signed twice is owed nothing. The lowest id the reference builds and opens (`supported`) | [07-contract.md](07-contract.md#the-gates) |
-| 17 | `DISCLOSE_BY_FROM` | The statement counts the hub's disclosure only in a block at most `k` above its response | [07-contract.md](07-contract.md#the-gates), [10-recovery.md](10-recovery.md#disclosure) |
-| 18 | `SLIM_FROM` | The hub's key for `π1` is Winternitz; no `equiv_b` leaf; the holder has no reserve, no purse and no default close; the opening's messages are version 4 | [07-contract.md](07-contract.md#the-gates), [08-opening.md](08-opening.md#the-envelope) |
+| 16 | `PI1_ALONE_FROM` | `assert` carries $`\pi_1`$ alone; a claim whose $`E`$ the holder signed twice is owed nothing. The lowest id the reference builds and opens (`supported`) | [07-contract.md](07-contract.md#the-gates) |
+| 17 | `DISCLOSE_BY_FROM` | The statement counts the hub's disclosure only in a block at most $`k`$ above its response | [07-contract.md](07-contract.md#the-gates), [10-recovery.md](10-recovery.md#disclosure) |
+| 18 | `SLIM_FROM` | The hub's key for $`\pi_1`$ is Winternitz; no `equiv_b` leaf; the holder has no reserve, no purse and no default close; the opening's messages are version 4 | [07-contract.md](07-contract.md#the-gates), [08-opening.md](08-opening.md#the-envelope) |
 | 20 | `WIDE_FROM`, `TX_LOCK_FROM` | Spends of up to 64 outputs a branch (16 below) and transaction locks; the filing is the transaction-lock format | [07-contract.md](07-contract.md#the-gates), [09-claim.md](09-claim.md#the-published-bytes) |
 | 21 | `POINT_LOCKS_FROM` | The statement reads point locks | [07-contract.md](07-contract.md#the-gates), [06-locks.md](06-locks.md) |
 | 16 to 19 | `Trust::program_for` | The statement program `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` | [07-contract.md](07-contract.md#the-program-of-each-id), [11-statement.md](11-statement.md#programs) |
@@ -362,28 +362,28 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 
 | Name | Value | Unit | What it bounds | Chapter |
 | --- | --- | --- | --- | --- |
-| Value keyset | 132 | bytes | `X0 ‖ Xr ‖ Xv ‖ Xm` | [02-notes.md](02-notes.md#the-value-keyset) |
+| Value keyset | 132 | bytes | $`X_0 \mathbin{\Vert} X_r \mathbin{\Vert} X_v \mathbin{\Vert} X_m`$ | [02-notes.md](02-notes.md#the-value-keyset) |
 | Note keyset | 206 | bytes | `LICASH-KS\x07`, the id, the issuer key and the value keyset | [02-notes.md](02-notes.md#the-note-keyset) |
-| Address | 99 | bytes | `B_s ‖ B_v ‖ B_h` | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
+| Address | 99 | bytes | $`B_s \mathbin{\Vert} B_v \mathbin{\Vert} B_h`$ | [02-notes.md](02-notes.md#owner-keys-and-the-address) |
 | Note | 313 with a plain issuance, 377 with an opened seal | bytes | A whole note, a 114-byte head and a compact note | [02-notes.md](02-notes.md#the-note) |
-| Compact note | 199 with a plain issuance, 263 with an opened seal | bytes | `ctx ‖ index ‖ issued` | [02-notes.md](02-notes.md#the-compact-note) |
-| Derivation index of a refund output | `2^31` | index | The high bit of an output's index marks the Refund branch | [02-notes.md](02-notes.md#paying-an-address) |
-| Issuance proof | 96 | bytes | `π_is` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Seal proof | 128 | bytes | `π_seal` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Compact note | 199 with a plain issuance, 263 with an opened seal | bytes | $`\mathit{ctx} \mathbin{\Vert} \mathit{index} \mathbin{\Vert} \mathit{issued}`$ | [02-notes.md](02-notes.md#the-compact-note) |
+| Derivation index of a refund output | $`2^{31}`$ | index | The high bit of an output's index marks the Refund branch | [02-notes.md](02-notes.md#paying-an-address) |
+| Issuance proof | 96 | bytes | $`\pi_{\mathrm{is}}`$ | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Seal proof | 128 | bytes | $`\pi_{\mathrm{seal}}`$ | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Public amount proof | 96 | bytes | The proof of a public amount | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Show proof | 160 | bytes | `π_show` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Show proof | 160 | bytes | $`\pi_{\mathrm{show}}`$ | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Balance proof | 96 | bytes | The proof that inputs equal outputs plus the fee | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Range proof | 6289 | bytes | `1 + 96 + 48 × 129` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Range proof | 6289 | bytes | $`1 + 96 + 48 \times 129`$ | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Plain issuance | 163 | bytes | `Issued` of kind `0x00` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Opened seal | 227 | bytes | `Issued` of kind `0x01` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Sealed answer | 194 | bytes | A packet of a grant | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Shown credential | 292 | bytes | `U* ‖ C_V ‖ C_v ‖ D ‖ π_show` | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Range bits | 48 | bits | An amount is below `2^48` msat | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
-| Output position | below `2^31` | position | The position of an output in a branch | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Shown credential | 292 | bytes | $`U^* \mathbin{\Vert} C_V \mathbin{\Vert} C_v \mathbin{\Vert} D \mathbin{\Vert} \pi_{\mathrm{show}}`$ | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Range bits | 48 | bits | An amount is below $`2^{48}`$ msat | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
+| Output position | below $`2^{31}`$ | position | The position of an output in a branch | [03-note-proofs.md](03-note-proofs.md#sizes-and-limits) |
 | Inputs of a proposal | 1 to 64 | count | The notes a spend retires | [05-payments.md](05-payments.md#fee-and-limits) |
 | Outputs of a branch | 1 to 64 | count | The notes a branch issues | [05-payments.md](05-payments.md#fee-and-limits) |
 | Outputs a hub accepts | 16, or the `max_outputs` of its info up to 64 | count | A branch a hub takes; contracts before graph id 20 read 16 | [04-hub-api.md](04-hub-api.md#limits-the-info-states) |
-| Public fee of a branch | below `2^48` | msat | A branch's fee | [05-payments.md](05-payments.md#bytes) |
+| Public fee of a branch | below $`2^{48}`$ | msat | A branch's fee | [05-payments.md](05-payments.md#bytes) |
 | Proposal | 92 + 64 per input + 41 per output | bytes | A plain spend | [05-payments.md](05-payments.md#bytes) |
 | Grant | 111 + 194 per output | bytes | The hub's offer to issue | [05-payments.md](05-payments.md#the-grant) |
 | Inquiry | 256 | notes | Notes named in one inquiry, of one keyset | [05-payments.md](05-payments.md#inquiries) |
@@ -394,13 +394,13 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 | Keysets pinned by a provider | 64 | count | `keysets` of `pinned` | [12-swaps.md](12-swaps.md#hubs) |
 | Lock terms | 73 hash, 77 transaction, 74 point | bytes | The terms of a lock | [06-locks.md](06-locks.md#terms) |
 | Refund outputs of a lock | 1 to 64 | count | The Refund branch's outputs | [06-locks.md](06-locks.md#the-lock-proposal) |
-| Lock certificate | 216 + 64n hash, 220 + 64n transaction, 217 + 64n point | bytes | A certificate over `n` inputs | [06-locks.md](06-locks.md#bytes) |
+| Lock certificate | $`216 + 64n`$ hash, $`220 + 64n`$ transaction, $`217 + 64n`$ point | bytes | A certificate over $`n`$ inputs | [06-locks.md](06-locks.md#bytes) |
 | Activation script | 45 | bytes | `OP_RETURN`, a push of 43 bytes: `LICASH-ACT\x01` and the secret | [06-locks.md](06-locks.md#the-activation-output) |
 | Release | 83 + 228 per entry | bytes | A release of a lock's Pay outputs | [06-locks.md](06-locks.md#the-release) |
 | Releases in one refund | 64 | count | `releases` of `POST /v1/refund/released` | [06-locks.md](06-locks.md#post-v1refundreleased) |
 | Base | 810 fixed, 128,000 at most | bytes | A Base, its keyset blob at most 4,096, a checkpoint blob at most 256, a payout script or close script at most 10,000 | [07-contract.md](07-contract.md#bytes) |
 | Base dust | 330 | sat | `dust` of the Base, exactly | [07-contract.md](07-contract.md#what-a-reader-must-refuse) |
-| Contract cap | 131,071 to 2,147,483,647, the rest above the largest `2^b - 1` being 0 or at least 512 | sat | The cap of a contract (`is_cap`) | [08-opening.md](08-opening.md#the-request) |
+| Contract cap | 131,071 to 2,147,483,647, the rest above the largest $`2^b - 1`$ being 0 or at least 512 | sat | The cap of a contract (`is_cap`) | [08-opening.md](08-opening.md#the-request) |
 | `max_transaction_bytes` | 60 to 4,000,000 | bytes | The most the statement reads of a transaction | [07-contract.md](07-contract.md#recipe-chain-terms-limits-and-fees) |
 | `max_authorizations` | at least 128 | count | The authorizations the statement reads of a spend or a claim | [07-contract.md](07-contract.md#recipe-chain-terms-limits-and-fees) |
 | Garbled instances | 128 at most | count | `instances` of a Base | [08-opening.md](08-opening.md#limits) |
@@ -412,22 +412,22 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 | Carrier push | 520 | bytes | A chunk of a filing in a script | [09-claim.md](09-claim.md#pushes) |
 | Carrier budget | 100,000 | bytes | A writer refuses a filing of this size or more, and a script above it | [09-claim.md](09-claim.md#pushes) |
 | Items of a claim | 1 to 64 | count | The items; also the sources, activation records, transaction records, transaction witnesses and funded outputs of a filing | [09-claim.md](09-claim.md#limits) |
-| Filing | 64,000 | bytes | A publication, and any `blob` read from one | [09-claim.md](09-claim.md#limits) |
+| Filing | 64,000 | bytes | A publication, and any $`\mathrm{blob}`$ read from one | [09-claim.md](09-claim.md#limits) |
 | Certificate | 8,192 | bytes | A certificate of a source | [09-claim.md](09-claim.md#limits) |
 | Activation record | 104 | bytes | One record of a claim | [09-claim.md](09-claim.md#activation-records) |
 | Transaction record | 101 | bytes | One record of a claim | [09-claim.md](09-claim.md#transaction-records) |
 | Hold context | 104 | bytes | What a hold signature binds | [09-claim.md](09-claim.md#the-context) |
 | Transaction reference | 68 | bytes | `height`, `block_hash`, `txid` | [11-statement.md](11-statement.md#transaction-inclusion-and-conflict) |
 | Evidence list | 128 entries, 64,000 bytes a blob | count | `MAX_EVIDENCE`, twice the items of a claim | [10-recovery.md](10-recovery.md#the-list) |
-| Disclosure | `32 × used`, `used` from 0 to 128 | bytes | The secrets of the sources, one slot each | [10-recovery.md](10-recovery.md#the-bytes) |
-| Checkpoint | 104 to 148 | bytes | `10 + 1 + 4 + 80 + 4 + 4 × count + 1`, plus 4 with a `period`; `count` 1 to 11 | [11-statement.md](11-statement.md#bytes) |
+| Disclosure | $`32 \times \mathit{used}`$, $`\mathit{used}`$ from 0 to 128 | bytes | The secrets of the sources, one slot each | [10-recovery.md](10-recovery.md#the-bytes) |
+| Checkpoint | 104 to 148 | bytes | $`10 + 1 + 4 + 80 + 4 + 4 \times \mathit{count} + 1`$, plus 4 with a `period`; `count` 1 to 11 | [11-statement.md](11-statement.md#bytes) |
 | Chain journal | 152 | bytes | The public values of the chain program | [11-statement.md](11-statement.md#the-chain-program) |
 | Statement public values | 68 | bytes | What the statement commits, a function of the Base | [11-statement.md](11-statement.md#public-values) |
 | Swap locks | 8 | count | The locks that pay one swap: the request's own and at most 7 `parts` | [12-swaps.md](12-swaps.md#swaps-paid-by-several-locks) |
 | Names a provider registers | 100,000 | count | `MAX_NAMES` | [12-swaps.md](12-swaps.md#registering-a-name) |
 | Forgetting a swap record | 2,592,000 | seconds | A canceled receipt or deposit with no lock is forgotten after 30 days | [12-swaps.md](12-swaps.md#how-the-wallet-claims), [13-swaps-onchain.md](13-swaps-onchain.md#timing) |
 | Payout `timeout` | below 500,000,000 | height | A time would be refundable at once | [13-swaps-onchain.md](13-swaps-onchain.md#timing) |
-| Announcement lifetime | 7,200 | seconds | `expiration` is `created_at + 7200` | [14-discovery.md](14-discovery.md#tags) |
+| Announcement lifetime | 7,200 | seconds | `expiration` is $`\mathit{created\_at} + 7200`$ | [14-discovery.md](14-discovery.md#tags) |
 | Announcement content | 8,192 | bytes | The JSON content of an event | [14-discovery.md](14-discovery.md#content) |
 | Announced URLs | 1 to 4, each at most 256 | count, bytes | `urls` | [14-discovery.md](14-discovery.md#content) |
 | Announced name | 64 | characters | A reader cuts `name` there | [14-discovery.md](14-discovery.md#content) |
@@ -487,7 +487,7 @@ A URL appears only where a chapter gives one for that document.
 | [BIP173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki) | The bech32 of an LNURL | [16-codes.md](16-codes.md#the-lnurl) |
 | [BIP321](https://github.com/bitcoin/bips/blob/master/bip-0321.mediawiki) | The URI of a code to pay on Bitcoin | [16-codes.md](16-codes.md#codes-to-pay-on-bitcoin) |
 | BIP327 | MuSig2: the contract output's key, the fold, and the key-path claims of coins | [07-contract.md](07-contract.md), [08-opening.md](08-opening.md#signing-and-funding), [13-swaps-onchain.md](13-swaps-onchain.md#cosigned-claims) |
-| [BIP340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki) | Schnorr signatures and x-only keys, and the tagged hash `TH340` | [01-primitives.md](01-primitives.md#signatures), and every chapter that signs |
+| [BIP340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki) | Schnorr signatures and x-only keys, and the tagged hash $`\mathrm{TH340}`$ | [01-primitives.md](01-primitives.md#signatures), and every chapter that signs |
 | BIP341 | Taproot: key-path sighash, script paths and the tweak of the contract output | [08-opening.md](08-opening.md#closing-together), [11-statement.md](11-statement.md#carried-bytes), [13-swaps-onchain.md](13-swaps-onchain.md#the-coins), [18-chain-data.md](18-chain-data.md) |
 | [BIP350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki) | The bech32m of payment codes, bearer notes and Bitcoin addresses | [16-codes.md](16-codes.md#the-text-of-a-code), [13-swaps-onchain.md](13-swaps-onchain.md#tree-output-key-and-address) |
 | [BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) | Silent payments: payouts, tweaks and their scan | [13-swaps-onchain.md](13-swaps-onchain.md#payouts-to-silent-payment-addresses), [16-codes.md](16-codes.md#codes-to-pay-on-bitcoin), [18-chain-data.md](18-chain-data.md#finding-silent-payments-with-tweaks) |
@@ -511,7 +511,7 @@ A URL appears only where a chapter gives one for that document.
 | [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) | The key words MUST, SHOULD and MAY | [README.md](README.md#conventions) |
 | RFC 8439 | ChaCha20-Poly1305: the sealed payment note and the bridge's sealed export | [15-delivery.md](15-delivery.md#sealing), [19-bridge.md](19-bridge.md#the-sealed-export) |
 | [RFC 8949](https://www.rfc-editor.org/rfc/rfc8949) | CBOR: a backup's checkpoint | [17-backups.md](17-backups.md#what-is-backed-up) |
-| [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380) | `hash_to_curve`: the second generator `H` | [01-primitives.md](01-primitives.md#the-second-generator-h) |
+| [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380) | `hash_to_curve`: the second generator $`H`$ | [01-primitives.md](01-primitives.md#the-second-generator-h) |
 | draft-irtf-cfrg-xchacha | XChaCha20-Poly1305: the sealed backup object | [17-backups.md](17-backups.md#the-sealed-object) |
 | [Blockchain Commons UR](https://github.com/BlockchainCommons/Research/blob/master/papers/bcr-2020-005-ur.md) (BCR-2020-005) | The animated QR code of a bearer note | [16-codes.md](16-codes.md#the-qr-form-of-a-bearer-note) |
 | [Blockchain Commons multipart UR](https://github.com/BlockchainCommons/Research/blob/master/papers/bcr-2024-001-multipart-ur.md) (BCR-2024-001) | The frames of that code | [16-codes.md](16-codes.md#the-qr-form-of-a-bearer-note) |
