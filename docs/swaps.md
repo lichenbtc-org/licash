@@ -157,9 +157,10 @@ claimed, the provider claims each part on its own, the soonest to expire
 first, and records each as it ends: a restarted provider claims those not
 yet claimed, a part refused for good is lost (the swap is, once none is
 open), and one not answered is tried again, with an alert as for one lock.
-The file's version 4 adds the table `provider_parts` too (a swap with no
-row has only its first part), made empty at the first open of a file of
-version 3.
+The alert that hub `to` keeps the preimage is timed by the soonest part as
+well, and names it. The file's version 4 adds the table `provider_parts`
+too (a swap with no row has only its first part), made empty at the first
+open of a file of version 3.
 
 A payout on Bitcoin and a Lightning invoice are paid by several locks the
 same way (`parts` in `POST /v1/swaps/chain` and `POST /v1/swaps/lightning`,
@@ -651,10 +652,10 @@ alert comes 2 blocks after the hub's refund is due (the hub refunds on its
 own tick after the block), unless that leaves fewer than `--confirm`
 blocks. It fires on the highest height any hub the provider's wallet knows (or its
 own node) reports, not the suspect hub's alone, and no later than the last
-height leaving `--confirm` blocks before the client's lock needs the
-preimage, whatever the hub announces after the lock. Swaps, receipts and
-deposits under way keep the expiries they were made with, and their alert
-comes no later than before.
+height leaving `--confirm` blocks before the client's lock (the soonest to
+expire, of a swap paid by several) needs the preimage, whatever the hub
+announces after the lock. Swaps, receipts and deposits under way keep the
+expiries they were made with, and their alert comes no later than before.
 
 A usual wallet allows a provider's lock to expire what the hub swapped to
 forces before its own (that hub's depth, reaction and window) and 72

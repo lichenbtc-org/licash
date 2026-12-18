@@ -701,7 +701,7 @@ impl<T: Transport> Provider<T> {
             return self.alert_once(payer, format!("node {name}"), &message);
         }
         let tip = self.tip_of(&row.from, info.height)?;
-        let soonest = self.soonest_expiry(&row)?;
+        let (_, soonest) = self.soonest_lock(&row)?;
         if tip >= row.expiry {
             let message = format!(
                 "The payment for lock {name} is unresolved past its routes' end at block {}: \

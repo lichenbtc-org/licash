@@ -2916,6 +2916,63 @@ async fn the_providers_lock_expires_before_the_soonest_of_the_parts() {
 }
 
 #[tokio::test]
+async fn the_operator_is_alerted_of_a_hub_keeping_the_preimage_by_the_soonest_part() {
+    let eco = points_eco().await;
+    eco.third_hub(100).await;
+    let provider = eco.provider();
+    let rest = Msat::sats(8) + costs(20).0;
+    let first = eco
+        .pay_point(A, Msat::sats(12), &point_of(7), Some(LEAD_B + 30))
+        .await;
+    let second = eco
+        .pay_point(C, rest, &point_of(12), Some(LEAD_B + 12))
+        .await;
+    provider
+        .take(&eco.two_parts(&first, &second))
+        .await
+        .unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].expiry, 12);
+    assert_eq!(eco.expiry(C, &second), LEAD_B + 12);
+
+    // B raises its reaction to 20 after the provider locked, and the client
+    // never claims. Its refund request must confirm by 49, the soonest
+    // lock's expiry, less the forced tail of 28 (B's window 20, reading the
+    // preimage 1, the margin 6, one): 21, and the alert is told 4 blocks
+    // before, at 17, not at 35 as the first lock's expiry, 67, would say.
+    eco.net.retime(
+        B,
+        licash_hub::Timing {
+            reaction: 20,
+            ..net::TIMING
+        },
+    );
+    provider.wallet().relearn_hub(B).await.unwrap();
+    let withhold = || {
+        for _ in 0..2 {
+            eco.net.fail(licash_api::REFUND, Fault::Lost);
+        }
+    };
+    eco.mine(13);
+    withhold();
+    provider.step().await.unwrap();
+    assert_eq!(eco.kinds(), ["accepted"]);
+    eco.mine(1);
+    withhold();
+    provider.step().await.unwrap();
+    assert_eq!(eco.kinds(), ["accepted", "alert"]);
+    let events = provider.events(0, 10).unwrap();
+    let Some(Notice::Alert { message }) = events[1].notice() else {
+        panic!("{events:?}");
+    };
+    for says in [B, "expired at 12", "by height 21", C, "expires at 49"] {
+        assert!(message.contains(says), "{message}");
+    }
+    for not in [A, "expires at 67"] {
+        assert!(!message.contains(not), "{message}");
+    }
+}
+
+#[tokio::test]
 async fn a_swap_paid_in_parts_that_failed_before_its_lock_has_every_part_released() {
     let eco = Eco::new(200).await;
     eco.third_hub(WINDOW_A).await;

@@ -363,6 +363,17 @@ impl Net {
         self.restart(url);
     }
 
+    /// Restart the hub at `url`, timing its locks by `timing` from now on:
+    /// as a hub raising its depth or reaction after others locked.
+    #[allow(dead_code)]
+    pub fn retime(&self, url: &str, timing: Timing) {
+        {
+            let mut sites = self.sites.lock().unwrap();
+            sites.get_mut(url).unwrap().policy.timing = timing;
+        }
+        self.restart(url);
+    }
+
     /// The next request to `path` fails so.
     pub fn fail(&self, path: &'static str, fault: Fault) {
         self.faults.lock().unwrap().push((path, fault));

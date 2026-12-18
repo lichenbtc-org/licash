@@ -1840,9 +1840,11 @@ impl<T: Transport> Provider<T> {
     /// long enough ago for the hub to refund it plainly: the hub may keep
     /// the preimage the client revealed to it. Its refund requested on
     /// Bitcoin in time, the hub must publish the preimage or refund, and
-    /// the provider claims the client's lock with it.
+    /// the provider claims the client's locks with it: the alert is timed
+    /// by the soonest of them to expire.
     fn check_withheld(&self, id: &[u8; 32], row: &Row, lock: &[u8; 32]) -> Result<(), Error> {
-        let Some(due) = self.withheld_due(&row.to, row.expiry, row.expiry_from, None)? else {
+        let (from, settle_by) = self.soonest_lock(row)?;
+        let Some(due) = self.withheld_due(&row.to, row.expiry, settle_by, None)? else {
             return Ok(());
         };
         let mut withheld = self.withheld.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1860,8 +1862,8 @@ impl<T: Transport> Provider<T> {
             row.expiry,
             due.request_after,
             due.deadline,
-            row.from,
-            row.expiry_from
+            from,
+            settle_by
         );
         tracing::error!(id = %hex::encode(id), "{message}");
         self.alert(&message)?;

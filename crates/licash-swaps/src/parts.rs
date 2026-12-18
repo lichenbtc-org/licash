@@ -346,12 +346,17 @@ impl<T: Transport> Provider<T> {
         Ok(true)
     }
 
-    /// The soonest expiry of the locks of the swap `row`, the first's and
-    /// the parts': the one its outgoing leg is timed before.
-    pub(crate) fn soonest_expiry(&self, row: &Row) -> Result<u32, Error> {
-        Ok((self.stored_parts(&row.id)?.iter())
-            .map(|part| part.expiry)
-            .fold(row.expiry_from, u32::min))
+    /// The hub and the expiry of the lock of the swap `row` that expires
+    /// soonest, the first or a part, the first of those expiring together:
+    /// the one its outgoing leg is timed before.
+    pub(crate) fn soonest_lock(&self, row: &Row) -> Result<(String, u32), Error> {
+        let mut soonest = (row.from.clone(), row.expiry_from);
+        for part in self.stored_parts(&row.id)? {
+            if part.expiry < soonest.1 {
+                soonest = (part.hub, part.expiry);
+            }
+        }
+        Ok(soonest)
     }
 
     /// The swap of the lock `key`, whether as the first lock or a part.

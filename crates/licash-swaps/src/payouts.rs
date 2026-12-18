@@ -1090,8 +1090,8 @@ impl<T: Transport> Provider<T> {
             None => self.wallet.fallback_address()?.script_pubkey(),
         };
         let tip = chain.height().await.map_err(licash_wallet::Error::Chain)?;
-        let left = self
-            .soonest_expiry(row)?
+        let (_, soonest) = self.soonest_lock(row)?;
+        let left = soonest
             .saturating_sub(licash_wallet::CLAIM_MARGIN)
             .saturating_sub(tip);
         let rate = self.deadline_rate(chain, left).await;
