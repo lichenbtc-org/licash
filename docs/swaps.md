@@ -494,8 +494,8 @@ is made, by either node. Its info names the peer's receipts' node under
 Lightning fee and the hub's lock fee (on its largest note there too, as
 the hub charges on all the notes a lock spends, change included), and
 the blocks the peer's entry
-names, the wallet's 3, the provider's lead at that hub and 3 more (about
-124 by default). Asked to quote or pay such an invoice, it asks the peer
+names, the wallet's 3, the provider's lead at that hub and 3 more (115
+with both providers' defaults: the peer's entry names 62). Asked to quote or pay such an invoice, it asks the peer
 first (for a quote, 10 seconds at most, a peer not answering declining); a
 peer that declines locks nothing at the provider, and the client locks
 nothing either. At most 4 quotes are asked of peers at once: while all are

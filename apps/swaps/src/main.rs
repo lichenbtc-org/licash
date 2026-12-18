@@ -280,8 +280,8 @@ struct ContractArgs {
     drain_via: Option<String>,
     /// Trust the hub at URL not to keep a preimage from the provider, as
     /// when its operator runs that hub too: lock there for swaps, receipts
-    /// and deposits only 50 blocks or so (the margin and the confirmation
-    /// budget) before the client's lock expires, instead of the hub's
+    /// and deposits only 47 blocks by default (the margin, the confirmation
+    /// budget and 2 more) before the client's lock expires, instead of the hub's
     /// response window more, and take in up to SAT of its notes with no
     /// contract there, besides what contracts protect. Reckless otherwise:
     /// a hub that keeps a preimage keeps what the provider locked there,

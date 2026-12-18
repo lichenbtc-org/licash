@@ -12,7 +12,7 @@
 //! ([`Provider::trust_hub`]), whose lead fits: the client's lock outlives
 //! the provider's to the peer by that lead, as in any swap between two
 //! hubs, and the peer's lock to its payee is shorter still. With the
-//! defaults, a client's lock outlives the tip by about 124 blocks, within
+//! defaults, a client's lock outlives the tip by 115 blocks, within
 //! what a hub of a day's window admits. A peer's entries naming no payees'
 //! hubs ([`swaps::Notes::hubs`]), paid through yet another provider, are
 //! not chained on: at most two providers pay an invoice.
