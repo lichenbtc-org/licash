@@ -286,8 +286,18 @@ fn beside_point(t: &[u8; 32]) -> Result<(Point, [u8; 32]), Error> {
     let t = ScalarBytes(*t)
         .to_scalar()
         .map_err(|_| Error::Invalid("a swap's recorded scalar is not a scalar".into()))?;
-    let point = Point::from_projective(&generator_mul(&(t + e)));
-    Ok((point, ScalarBytes::from_scalar(&e).0))
+    Ok((point_of(&(t + e))?, ScalarBytes::from_scalar(&e).0))
+}
+
+/// The point of a sum of a swap's scalars, refused if the sum is zero, as
+/// only a damaged record gives: the identity is no point to lock under.
+fn point_of(sum: &k256::Scalar) -> Result<Point, Error> {
+    if bool::from(sum.is_zero()) {
+        return Err(Error::Invalid(
+            "a swap's recorded scalars sum to zero".into(),
+        ));
+    }
+    Ok(Point::from_projective(&generator_mul(sum)))
 }
 
 /// What claims the provider's lock of a swap recorded so: the preimage, or
@@ -302,10 +312,7 @@ fn claimed_with(record: &Record) -> Result<([u8; 32], Option<Point>), Error> {
             .map_err(|_| Error::Invalid("a swap's recorded scalar is not a scalar".into()))
     };
     let sum = scalar(&record.preimage)? + scalar(&tweak)?;
-    Ok((
-        ScalarBytes::from_scalar(&sum).0,
-        Some(Point::from_projective(&generator_mul(&sum))),
-    ))
+    Ok((ScalarBytes::from_scalar(&sum).0, Some(point_of(&sum)?)))
 }
 
 /// Swaps.
@@ -1186,6 +1193,37 @@ fn swap_of(r: &Row<'_>) -> rusqlite::Result<Swap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_scalars_that_sum_to_zero_are_refused_and_not_a_panic() {
+        let t = random_scalar();
+        let record = |preimage: [u8; 32], tweak: [u8; 32]| Record {
+            provider: String::new(),
+            preimage,
+            tweak: Some(tweak),
+            from: (0, String::new()),
+            to: String::new(),
+            amount: Msat::from_msat(0),
+            theirs: None,
+            open: true,
+        };
+        let (t_bytes, minus_t) = (
+            ScalarBytes::from_scalar(&t).0,
+            ScalarBytes::from_scalar(&-t).0,
+        );
+        let err = claimed_with(&record(t_bytes, minus_t)).err().unwrap();
+        assert!(err.to_string().contains("sum to zero"), "{err}");
+        let one = ScalarBytes::from_scalar(&k256::Scalar::ONE).0;
+        let (secret, point) = claimed_with(&record(t_bytes, one)).unwrap();
+        assert_eq!(secret, ScalarBytes::from_scalar(&(t + k256::Scalar::ONE)).0);
+        assert_eq!(
+            point,
+            Some(Point::from_projective(&generator_mul(
+                &(t + k256::Scalar::ONE)
+            )))
+        );
+        assert!(beside_point(&t_bytes).is_ok());
+    }
 
     fn locks(window: u32, min_depth: u32, reaction: u32) -> licash_api::Locks {
         licash_api::Locks {
