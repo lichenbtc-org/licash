@@ -1,6 +1,6 @@
 # Delivering payments
 
-This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, and the payment note that travels with a payment. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does. Test vectors for this chapter are in [vectors/15-delivery.json](vectors/15-delivery.json) and [vectors/15-delivery-wallet.json](vectors/15-delivery-wallet.json), in the format of [vectors/README.md](vectors/README.md).
+This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, and the payment note that travels with a payment. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does. Test vectors for this chapter are in [vectors/15-delivery.json](vectors/15-delivery.json), [vectors/15-delivery-wallet.json](vectors/15-delivery-wallet.json) and [vectors/15-delivery-note.json](vectors/15-delivery-note.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -349,7 +349,7 @@ A note is a fixed 512 bytes before sealing:
 | `text_len` | 1 | 1 | `u8`, the text's length in bytes, from 0 to 200. |
 | `text` | 2 | 200 | The text in UTF-8, then zero bytes. |
 | `code_len` | 202 | 2 | `u16`, big-endian: the length of the payer's code in bytes, 0 for none. |
-| `code` | 204 | 276 | The payer's code ([16-codes.md](16-codes.md)): the bytes of a Licash code before bech32 (the network's tag byte, the 99-byte address and the records), then zero bytes. At most 276 bytes. |
+| `code` | 204 | 276 | The payer's code ([16-codes.md](16-codes.md)): the bytes of a Licash code before bech32 (the network's tag byte, the 99-byte address and the records), then zero bytes. At most 276 bytes: a payer MUST refuse to seal a longer code rather than cut it. |
 | `proof` | 480 | 32 | The tag proving the code, or 32 zero bytes when there is no code. |
 
 Total: 512 bytes. A writer MUST fill every unused byte with zero.

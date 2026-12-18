@@ -596,8 +596,8 @@ impl<T: Transport> Wallet<T> {
     /// answering as `source`, for that wallet to claim in a recovery of its
     /// own ([`Wallet::import_notes`]). Nothing that spends them: whoever
     /// holds the export may claim them, which voids them should this
-    /// wallet claim them too, but not spend them. Of format 1 without
-    /// locks, of format 2 with: read at once, the notes and the locks as
+    /// wallet claim them too, but not spend them. Of format 3 without
+    /// locks, of format 4 with: read at once, the notes and the locks as
     /// they are together.
     pub fn export_notes(&self, source: &[u8; 32], to: &[u8; 32]) -> Result<SealedNotes, Error> {
         self.seal_notes(source, to, None)
@@ -1254,3 +1254,6 @@ impl<T: Transport> Wallet<T> {
         })
     }
 }
+
+#[cfg(test)]
+mod vectors;

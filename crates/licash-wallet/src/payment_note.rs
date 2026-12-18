@@ -588,3 +588,6 @@ mod tests {
         assert!(note_text("a\u{0}b").is_err());
     }
 }
+
+#[cfg(test)]
+mod vectors;
