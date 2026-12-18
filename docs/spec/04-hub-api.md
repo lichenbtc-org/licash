@@ -219,7 +219,17 @@ The terms a hub offers now. A hub's quote, not its info, binds a contract ([08-o
 For example, the range a test pins:
 
 ```json
-{"min_cap":131071,"max_cap":134217727,"min_blocks":432,"max_blocks":26280,"per_coin":4294967295,"reserve":20000,"fee":3000,"ppm_year":10000,"ppm_year_funded":0}
+{
+  "min_cap": 131071,
+  "max_cap": 134217727,
+  "min_blocks": 432,
+  "max_blocks": 26280,
+  "per_coin": 4294967295,
+  "reserve": 20000,
+  "fee": 3000,
+  "ppm_year": 10000,
+  "ppm_year_funded": 0
+}
 ```
 
 `windows`, all in blocks:
@@ -352,7 +362,12 @@ A hub never sees the amounts of notes, so it charges flat: a number of msat that
 For example, fees of 100, 200 and 300 msat with 100 msat for each output:
 
 ```json
-{"spend":{"base_msat":100},"lock":{"base_msat":200},"refund":{"base_msat":300},"output_msat":100}
+{
+  "spend": {"base_msat": 100},
+  "lock": {"base_msat": 200},
+  "refund": {"base_msat": 300},
+  "output_msat": 100
+}
 ```
 
 ### What a branch must pay

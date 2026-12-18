@@ -13,21 +13,30 @@ Both directions are atomic by one hash $`H = \mathrm{SHA256}(\mathit{preimage})`
 ### Payout (notes to Bitcoin)
 
 ```text
-client (wallet)                        provider                          Bitcoin
-  | draw preimage, claim key c          |                                  |
-  | lock (value + fee) to provider       |                                  |
-  |   at hub `from` under H ============>| (hub certifies the lock)         |
-  | POST /v1/swaps/chain                 |                                  |
-  |   {from, lock, claim=X_c, value} ===>| check lock, draw refund key r    |
-  |<======== ChainSwap (accepted, X_r, timeout)                             |
-  |                                      | fund coin: Htlc(H, X_c, X_r, T) ->| in a block
-  | repeat POST until `funding` is set   |                                  |
-  |<======== ChainSwap (locked, funding) |                                  |
-  | check coin in a block, depth, script |                                  |
-  | claim coin: pays payee `amount`, ========================================> in a block
-  |   witness shows preimage             |                                  |
-  |                                      | reads preimage, claims the lock  |
-  |                                      |   at the hub (paid, then done)   |
+client (wallet)                         provider                         Bitcoin
+       | draw preimage, claim key c         |                               |
+       | lock (value + fee) to provider     |                               |
+       | at hub `from` under H              |                               |
+       |===================================>| (hub certifies the lock)      |
+       | POST /v1/swaps/chain               |                               |
+       | {from, lock, claim=X_c, value}     |                               |
+       |===================================>| check lock, draw refund key r |
+       | ChainSwap                          |                               |
+       | (accepted, X_r, timeout)           |                               |
+       |<===================================|                               |
+       |                                    | fund coin:                    |
+       |                                    | Htlc(H, X_c, X_r, T)          |
+       |                                    |==============================>| in a block
+       | repeat POST until `funding` is set |                               |
+       |<== ChainSwap (locked, funding) ====|                               |
+       | check coin in a block,             |                               |
+       | depth, script                      |                               |
+       | claim coin: pays payee `amount`,   |                               |
+       | witness shows preimage             |                               |
+       |====================================+==============================>| in a block
+       |                                    | reads preimage, claims        |
+       |                                    | the lock at the hub           |
+       |                                    | (paid, then done)             |
 ```
 
 What each party can lose if the other stops:
@@ -42,23 +51,36 @@ What each party can lose if the other stops:
 ### Deposit (Bitcoin to notes)
 
 ```text
-wallet                                 provider                          Bitcoin
-  | draw preimage, refund key r          |                                  |
-  | POST /v1/swaps/deposit               |                                  |
-  |   {hub, address, amount, hash, refund=X_r} ->| record, draw claim key c  |
-  |<======== Depositing {address, amount, claim=X_c, timeout, fund_by}       |
-  | check the address is Htlc(H, X_c, X_r, timeout)                          |
-  | pay exactly `amount` to the address ====================================> in a block by fund_by
-  | wait `depth` confirmations           |                                  |
-  | POST /v1/swaps/deposit/{hash}        |                                  |
-  |   {txid, vout, height} =============>| check the coin in the block      |
-  |                                      | lock `amount` notes to the wallet|
-  |                                      |   at the hub under H             |
-  |<======== ReceiveStatus (locked, lock)|                                  |
-  | claim the lock with the preimage     |                                  |
-  |   (the hub shows it to the provider) |                                  |
-  | POST .../cosign, POST .../sweep      | claims the coin (key path)       |
-  |   (cooperative close, optional)      |   or by the script leaf =======> | in a block before timeout
+    wallet                              provider                         Bitcoin
+       | draw preimage, refund key r        |                               |
+       | POST /v1/swaps/deposit             |                               |
+       | {hub, address, amount, hash,       |                               |
+       | refund=X_r}                        |                               |
+       |===================================>| record, draw claim key c      |
+       | Depositing {address, amount,       |                               |
+       | claim=X_c, timeout, fund_by}       |                               |
+       |<===================================|                               |
+       | check the address is               |                               |
+       | Htlc(H, X_c, X_r, timeout)         |                               |
+       | pay exactly `amount`               |                               |
+       | to the address                     |                               |
+       |====================================+==============================>| in a block
+       |                                    |                               | by fund_by
+       | wait `depth` confirmations         |                               |
+       | POST /v1/swaps/deposit/{hash}      |                               |
+       | {txid, vout, height}               |                               |
+       |===================================>| check the coin in the block   |
+       |                                    | lock `amount` notes to        |
+       |                                    | the wallet at the hub under H |
+       |<== ReceiveStatus (locked, lock) ===|                               |
+       | claim the lock with the preimage   |                               |
+       | (the hub shows it to the provider) |                               |
+       | POST .../cosign, POST .../sweep    |                               |
+       | (cooperative close, optional)      |                               |
+       |                                    | claims the coin (key path)    |
+       |                                    | or by the script leaf         |
+       |                                    |==============================>| in a block
+       |                                    |                               | before timeout
 ```
 
 | Step | If the other stops | Loss |

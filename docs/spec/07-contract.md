@@ -15,20 +15,23 @@ A recovery contract is one Bitcoin output, funded by one transaction `F` (vout 0
 - **The graph** is the tree of pre-signed transactions that follows `F`. Licash defines its front (the holder's request and publication, the hub's response and disclosure, the holder's contest) and Lichen defines everything after it (the hub's assertion, the holder's challenge and the two endings).
 
 ```text
-F, output 0: the contract output (key path: both payment keys, MuSig2; leaves: default, request)
-├─ default (after close_height)                          hub (and the holder's reserve before graph 18)
-├─ fold (key path, both sign)                            cooperative close
-└─ request (holder: b, E)                                slot S1 (publish / reclaim), anchor, purse
-   ├─ request_timeout (after w_H)                        holder: b
-   └─ respond (hub: b')                                  slot S2 (disclose), anchor
-      ├─ respond_timeout (after w_X)                     holder: b'
-      └─ contest (holder)                                anchor
-         ├─ contest_timeout (after w_A)                  holder: b
-         └─ assert (hub: pi_1)                           anchor
-            ├─ success (after Delta_2)                   holder: b'
-            └─ challenge_assert (holder: reveal)         anchor
-               ├─ wrongly_challenged_k (hub: msg_k)      holder: b'
-               └─ failure (after Delta_1)                holder: b
+F, output 0: the contract output
+(key path: both payment keys, MuSig2; leaves: default, request)
+├─ default (after close_height)                      hub (and the holder's reserve
+│                                                    before graph 18)
+├─ fold (key path, both sign)                        cooperative close
+└─ request (holder: b, E)                            slot S1 (publish / reclaim),
+                                                     anchor, purse
+   ├─ request_timeout (after w_H)                    holder: b
+   └─ respond (hub: b')                              slot S2 (disclose), anchor
+      ├─ respond_timeout (after w_X)                 holder: b'
+      └─ contest (holder)                            anchor
+         ├─ contest_timeout (after w_A)              holder: b
+         └─ assert (hub: pi_1)                       anchor
+            ├─ success (after Delta_2)               holder: b'
+            └─ challenge_assert (holder: reveal)     anchor
+               ├─ wrongly_challenged_k (hub: msg_k)  holder: b'
+               └─ failure (after Delta_1)            holder: b
 ```
 
 Here $`b`$ is what the holder claims and $`b'`$ what the hub says she is owed, both in whole satoshis; $`E`$ is the digest of her claim ([09-claim.md](09-claim.md)). The keys in the graph are the two parties' keys, the holder's one-time keys for $`b`$ and $`E`$ and her claim key, and the hub's one-time keys for $`b'`$ and $`\pi_1`$ with its adaptor keys ([Keys](#keys)).

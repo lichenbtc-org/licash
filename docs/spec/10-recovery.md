@@ -12,17 +12,20 @@ The dispute is a chain of transactions presigned when the contract opened ([07-c
 
 ```text
 F (contract output)
- └─ request R         holder: b, E. Outputs: main 0, anchor 1, slot 2, purse 3 (when it exists)
+ └─ request R                                       holder: b, E. Outputs: main 0, anchor 1,
+     │                                              slot 2, purse 3 (when it exists)
      ├─ request_timeout (w_H after R)               pays b
-     ├─ slot of R:  publish P (holder) or reclaim (hub, k after R)
-     └─ respond X     hub: b'. Outputs: main 0, anchor 1, disclose slot 2
+     ├─ slot of R                                   publish P (holder) or reclaim
+     │                                              (hub, k after R)
+     └─ respond X                                   hub: b'. Outputs: main 0, anchor 1,
+         │                                          disclose slot 2
          ├─ respond_timeout (w_X after X)           pays b'
-         ├─ slot of X:  disclose D (hub)
-         └─ contest C     holder
+         ├─ slot of X                               disclose D (hub)
+         └─ contest C                               holder
              ├─ contest_timeout (w_A after C)       pays b and the hub's reserve
-             └─ assert A     hub: pi_1
+             └─ assert A                            hub: pi_1
                  ├─ success (Delta_2 after A)       pays b'
-                 └─ challenge_assert H   holder
+                 └─ challenge_assert H              holder
                      ├─ wrongly_challenged_k (hub)  pays b'
                      └─ failure (Delta_1 after H)   pays b and the hub's reserve
 ```

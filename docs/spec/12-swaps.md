@@ -266,21 +266,27 @@ The provider refuses a tweak for which $`P`$ would be the identity ($`d = -t`$) 
 ### The sequence
 
 ```text
-Client                         Provider                     Hub from      Hub to
-  | draw t, d                     |                             |             |
-  | read info, check terms        |                             |             |
-  |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ lock amount+fee to provider, under T ~~~~~~~>|
-  |                               |                             |             |
-  | POST /v1/swaps {from, lock, to, address, amount_msat, tweak d, parts}     |
-  |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~>| check the lock at from      |             |
-  |                               |~~~~ lock amount to address, under P ~~~~~>|
-  |<~~~~~~~~ {state: locked, lock, expiry} ~~~~~~~|             |             |
-  | check the lock at to          |                             |             |
-  |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ claim with s = t + d ~~~~~~~~~~~~~~~~~~~~~>|
-  |                               |<~~~ the hub shows s ~~~~~~~~~~~~~~~~~~~~~|
-  |                               | t = s - d                   |             |
-  |                               |~~ claim the client's lock with t ~~~~~~~~>|
-  | (GET /v1/swaps/{id}: state done)                            |             |
+Client                              Provider                                Hub from  Hub to
+   | draw t, d                          |                                       |        |
+   | read info, check terms             |                                       |        |
+   |                                    | lock amount+fee to provider, under T  |        |
+   |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~>|        |
+   |                                    |                                       |        |
+   | POST /v1/swaps                     |                                       |        |
+   | {from, lock, to, address,          |                                       |        |
+   | amount_msat, tweak d, parts}       |                                       |        |
+   |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~>| check the lock at from                |        |
+   |                                    | lock amount to address, under P       |        |
+   |                                    |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~+~~~~~~~>|
+   |<~~ {state: locked, lock, expiry} ~~|                                       |        |
+   | check the lock at to               |                                       |        |
+   |                                    | claim with s = t + d                  |        |
+   |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~+~~~~~~~>|
+   |                                    | the hub shows s                       |        |
+   |                                    |<~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~+~~~~~~~~|
+   |                                    | t = s - d                             |        |
+   |                                    |~~ claim the client's lock with t ~~~~>|        |
+   | (GET /v1/swaps/{id}: state done)   |                                       |        |
 ```
 
 If the provider never locks, or the client never claims, each gets its own notes back once its lock has expired.

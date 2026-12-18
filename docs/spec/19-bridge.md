@@ -19,21 +19,24 @@ A bridge is a wallet of its own at one hub. It keeps accounts for people: an acc
 Setting up an account and a connection:
 
 ```text
-wallet                              bridge                          NWC client
-  |  GET /v1/bridge/info               |
-  |----------------------------------->|   info: hub, nostr key, relays, limits
-  |  derive account key from seed and info.nostr
-  |  POST /v1/bridge/register (signed) |
-  |----------------------------------->|   account (balance 0)
-  |  POST /v1/bridge/deposit (signed)  |
-  |----------------------------------->|   hub, code (where to pay)
-  |  pay the code in notes at the hub, note = "licash bridge deposit <key>"
-  |  POST /v1/bridge/deposit (signed, with the payment)
-  |----------------------------------->|   credited
-  |  POST /v1/bridge/connect (signed)  |
-  |----------------------------------->|   connection and its NWC URI (shown once)
-  |  hand the URI to the client ------------------------------------>|
-  |                                    |<---- NWC requests over Nostr relays
+wallet                                 bridge                                    NWC client
+   | GET /v1/bridge/info                  |                                           |
+   |------------------------------------->| info: hub, nostr key, relays, limits      |
+   | derive account key from seed         |                                           |
+   | and info.nostr                       |                                           |
+   | POST /v1/bridge/register (signed)    |                                           |
+   |------------------------------------->| account (balance 0)                       |
+   | POST /v1/bridge/deposit (signed)     |                                           |
+   |------------------------------------->| hub, code (where to pay)                  |
+   | pay the code in notes at the hub,    |                                           |
+   | note = "licash bridge deposit <key>" |                                           |
+   | POST /v1/bridge/deposit              |                                           |
+   | (signed, with the payment)           |                                           |
+   |------------------------------------->| credited                                  |
+   | POST /v1/bridge/connect (signed)     |                                           |
+   |------------------------------------->| connection and its NWC URI (shown once)   |
+   |-- hand the URI to the client --------+------------------------------------------>|
+   |                                      |<-- NWC requests over Nostr relays --------|
 ```
 
 ## Transport and problems

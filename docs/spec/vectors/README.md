@@ -62,11 +62,15 @@ Every value in `output` is computed by the reference implementation's own functi
 
 Check the committed files, one command per workspace:
 
-```text
-cargo test --locked -p licash -p licash-hub -p licash-swaps -p licash-onchain -p licash-wallet --test vectors
-cargo test --locked --manifest-path regtest/Cargo.toml -p licash-contract --test vectors
-cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts -p licash-nostr -p licash-wallet-cli -p licash-bridge -p licash-mobile --test vectors
-cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts --lib holder::backup::vectors
+```sh
+cargo test --locked --test vectors \
+  -p licash -p licash-hub -p licash-swaps -p licash-onchain -p licash-wallet
+cargo test --locked --manifest-path regtest/Cargo.toml --test vectors \
+  -p licash-contract
+cargo test --locked --manifest-path apps/Cargo.toml --test vectors \
+  -p licash-contracts -p licash-nostr -p licash-wallet-cli -p licash-bridge -p licash-mobile
+cargo test --locked --manifest-path apps/Cargo.toml --lib \
+  -p licash-contracts holder::backup::vectors
 ```
 
 Rewrite them after a change of the reference implementation by running the same commands with `LICASH_VECTORS=write` set; a failing check prints the command for its own crate.

@@ -7,25 +7,30 @@ This chapter covers how a holder and a hub open a recovery contract: the quote, 
 **Reference:** `crates/licash-contract/src/opening.rs` (`Holder`, `Hub`, `Phase`, `HubPhase`), `apps/contracts/src/lib.rs` (`QUOTE`, `OPEN`, `STEP`, `INSTANCE`, `FUNDED`), `docs/protocol.md` (Open)
 
 ```text
-holder                                              hub
-  | GET quote?cap&blocks[&funded][&setup] ---------> |
-  | <------------------------------ Offer (quote, bounds)
-  |  checks the offer, picks her deposit coin, a fresh opening id
-  | POST open: quote, Open envelope, coin signature ->|  checks, funds nothing yet
-  | <----------------------------------------- Terms |  (Base, hub's one-time keys)
-  |  checks Terms, garbles N instances
-  | POST openings/{id}: Commit -------------------->  |  chooses M instances to keep,
-  | <---------------------------------------- Choose |  funds F with its own coins
-  | POST openings/{id}: Opened (the N-M others) ---->  |  checks them
-  | POST openings/{id}/instances: Instance x M ----->  |  checks each against Commit
-  | <----------------------------------------- Offer |  (F unsigned, hub's signatures, presignatures)
-  |  checks Offer, signs her side of the graph, signs her deposit into F
-  | POST openings/{id}: Consent (signatures, her deposit's witness) ->
-  | <----------------------------------------- Funded|  hub signs its inputs, broadcasts F
-  | POST openings/{id}: Funded (courtesy) --------->  |
-  |  F confirms funding_depth deep: the contract is live
-  | POST openings/{id}/funded: FundedAsk ----------->  |  (when she funded part of it)
-  | <------------------------------------ FundedIssued|
+holder                                                      hub
+   |-- GET quote?cap&blocks[&funded][&setup] --------------->|
+   |<-- Offer (quote, bounds) -------------------------------|
+   | checks the offer, picks her deposit coin,               |
+   | a fresh opening id                                      |
+   |-- POST open: quote, Open envelope, coin signature ----->| checks, funds nothing yet
+   |<-- Terms -----------------------------------------------| (Base, hub's one-time keys)
+   | checks Terms, garbles N instances                       |
+   |-- POST openings/{id}: Commit -------------------------->| chooses M instances to keep,
+   |<-- Choose ----------------------------------------------| funds F with its own coins
+   |-- POST openings/{id}: Opened (the N-M others) --------->| checks them
+   |-- POST openings/{id}/instances: Instance x M ---------->| checks each against Commit
+   |<-- Offer -----------------------------------------------| (F unsigned, hub's
+   |                                                         | signatures, presignatures)
+   | checks Offer, signs her side of the graph,              |
+   | signs her deposit into F                                |
+   |-- POST openings/{id}: Consent ------------------------->|
+   | (signatures, her deposit's witness)                     |
+   |<-- Funded ----------------------------------------------| hub signs its inputs,
+   |                                                         | broadcasts F
+   |-- POST openings/{id}: Funded (courtesy) --------------->|
+   | F confirms funding_depth deep: the contract is live     |
+   |-- POST openings/{id}/funded: FundedAsk ---------------->| (when she funded part of it)
+   |<-- FundedIssued ----------------------------------------|
 ```
 
 What each side has committed at each step:

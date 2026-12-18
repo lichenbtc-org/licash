@@ -9,16 +9,18 @@ This chapter specifies how notes are spent at a hub and how the result reaches t
 A payment has three parties: the payer, who owns the notes spent; the hub, which retires them; and the payee, who is given the new notes. The payer builds a proposal (the notes spent, the notes made, a public fee) and a witness that proves it balanced. The hub checks the witness and answers a grant: for each output, an issuance sealed under a point $`T = tG`$ whose scalar $`t`$ (the unlock) only the hub knows. The payer verifies every seal, and each input's owner signs the proposal and the grant. The hub then retires the inputs, issues the outputs and answers $`t`$. Whoever holds $`t`$ and the signed proposal opens the outputs.
 
 ```text
-Payer                              Hub                              Payee
-  | proposal S, witness W           |                                  |
-  |== offer(S, W, holds?) ========>| check limits, fee, W, holds      |
-  |<============= grant (T, seals) =| keep the grant                   |
-  | verify every seal                                                  |
-  | each input's owner signs (id(S), grant)                            |
-  |== release(signed, W) ==========>| verify, retire inputs,           |
-  |<================== unlock t ====| issue outputs, keep t            |
-  |== payment(hub, keyset, signed, unlock, note?) ==================>|
-  |                                                  verify, open outputs, keep notes
+Payer                        Hub                          Payee
+  | proposal S, witness W     |                             |
+  |== offer(S, W, holds?) ===>| check limits, fee, W, holds |
+  |<== grant (T, seals) ======| keep the grant              |
+  | verify every seal         |                             |
+  | each input's owner signs  |                             |
+  | (id(S), grant)            |                             |
+  |== release(signed, W) ====>| verify, retire inputs,      |
+  |<== unlock t ==============| issue outputs, keep t       |
+  | payment(hub, keyset,      | signed, unlock, note?)      |
+  |===========================+============================>| verify, open outputs,
+  |                           |                             | keep notes
 ```
 
 What stays recoverable if the hub stops:

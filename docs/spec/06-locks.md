@@ -38,8 +38,8 @@ A transaction lock:
 LOCK (POST /v1/lock with transaction)
   |
   +- X buried at depth, in a block strictly between start and expiry => PAY once
-  +- a conflict of X, buried the same way ===========================> REFUND once
-  +- neither by expiry + depth (judged on a fully scanned chain) ====> PAY once
+  +- a conflict of X, buried the same way ============================> REFUND once
+  +- neither by expiry + depth (judged on a fully scanned chain) =====> PAY once
                                          (decide: never REFUND by expiry)
 ```
 

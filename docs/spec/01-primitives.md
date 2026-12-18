@@ -6,11 +6,11 @@ This chapter defines exactly what the notation of the [README](README.md) names:
 
 **Reference:** `crates/licash/src/crypto.rs` (`Point`, `ScalarBytes`, `scalar_from_hash`, `x_only_pub`), `crates/licash/src/ec.rs` (`Pt::to_point`)
 
-All group operations are on secp256k1, the curve $`y^2 = x^3 + 7`$ over the prime field of [SEC 2](https://www.secg.org/sec2-v2.pdf), with generator $`G`$ and prime order $`n`$:
+All group operations are on secp256k1, the curve $`y^2 = x^3 + 7`$ over the prime field of [SEC 2](https://www.secg.org/sec2-v2.pdf), with generator $`G`$ (written compressed, as in [Points](#points)) and prime order $`n`$:
 
 ```text
 n = FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE BAAEDCE6 AF48A03B BFD25E8C D0364141
-G = 0279BE66 7EF9DCBB AC55A062 95CE870B 07029BFC DB2DCE28 D959F281 5B16F817 98 (compressed, as in Points)
+G = 0279BE66 7EF9DCBB AC55A062 95CE870B 07029BFC DB2DCE28 D959F281 5B16F817 98
 ```
 
 $`kG`$ is the scalar $`k`$ times $`G`$, and $`P + Q`$ is the sum of two points, both on this curve. A sum that cancels is the identity.
