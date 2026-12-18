@@ -1,0 +1,2399 @@
+{
+  "chapter": "14-discovery.md",
+  "vectors": [
+    {
+      "name": "event/hub",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "network": "signet",
+        "role": "hub",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "ca6287a97a96961e5d6d6f519ef9ae7ec3fb0fbb47c98e696059bb900d22711a56a20d4cb46208053790be3570dc014eeaa4a70df1596bdd007006503010ff41",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\"}",
+        "id": "b778d6bf1f6001db9192355f48805786a5a9eb7de457680a33f85c66301f7743",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/hub-named",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "name": "Example",
+        "network": "signet",
+        "role": "hub",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "591a9c5d968f5e0c079e2603165d8c73a6e0d0cba150b7239f91de77648040b79fc79fbbae20210bb553bc886b0c9ef7b6f254960c33617e785248102c62c3d5",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\",\"name\":\"Example\"}",
+        "id": "407a8f87a9e043e441af7e006ffb8678efab60f46fba47dbe7595b7468dce68a",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/swaps",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "network": "signet",
+        "role": "swaps",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "bbf42780e47c695ea62808936aa7683f9d4e59dfe15bda5189185ea91fb5de862669f0c8ae11890b390f17d1953ccc87a86302836fc1f4d32b6d684d3d45eb97",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\"}",
+        "id": "e2b277d8983d176facc959a30bfb0d992e1279da38f91d68416f1b8524620e19",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "swaps"
+          ],
+          [
+            "t",
+            "licash-swaps"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/swaps-named",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "name": "Example",
+        "network": "signet",
+        "role": "swaps",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "95a4c04a023d4094c9f8220dcbd0e4416c0ecc37df1196d2fdc13710340234434a93834f54a6486122116de8157cec83682c19be7f23e8bfb9b5873c8c021e28",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\",\"name\":\"Example\"}",
+        "id": "afd5bed22cf3768dab4ce7f1c9d51e7cc7a382433f1e1827c3b7c03fc5468f57",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "swaps"
+          ],
+          [
+            "t",
+            "licash-swaps"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/bridge",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "network": "signet",
+        "role": "bridge",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "4b548eed739b1e3b9efc25df3ed706d88bd2c7dfee74e1849cfda6890a5ba3910697067f7f960c775e14e58a370381a3af0ba359fda60b271f2fcd900247e712",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\"}",
+        "id": "ef53624c0b7d7bc988b570790fa4e8083df8f06077c130d55df9742c1af0d7c5",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "bridge"
+          ],
+          [
+            "t",
+            "licash-bridge"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/bridge-named",
+      "section": "Tags",
+      "input": {
+        "created_at": 1800000000,
+        "name": "Example",
+        "network": "signet",
+        "role": "bridge",
+        "secret": "0303030303030303030303030303030303030303030303030303030303030303",
+        "sig": "f3da16ebd89b7afebbfa465f9ecb811e3a4e36f0ab18241cc20a7d5215bede9064adb73f3ae4d53cbcd9bb9234519377d0bd36dfdf073e0fb773c0838c5a79e7",
+        "urls": [
+          "https://hub.example",
+          "https://b.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"https://b.example\"],\"network\":\"signet\",\"name\":\"Example\"}",
+        "id": "2e8937d6c9f7e1f4e17ab9b041e029bebc870d3e4e1a8818490b9b83ec4dcdfa",
+        "kind": 38338,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "tags": [
+          [
+            "d",
+            "bridge"
+          ],
+          [
+            "t",
+            "licash-bridge"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "event/constants",
+      "section": "The event",
+      "input": {},
+      "output": {
+        "every_secs": 1800,
+        "kind": 38338,
+        "lifetime_secs": 7200
+      }
+    },
+    {
+      "name": "content/minimal",
+      "section": "Content",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}"
+      }
+    },
+    {
+      "name": "content/named",
+      "section": "Content",
+      "input": {
+        "name": "Example hub",
+        "network": "bitcoin",
+        "urls": [
+          "https://hub.example",
+          "http://a.onion"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\",\"http://a.onion\"],\"network\":\"bitcoin\",\"name\":\"Example hub\"}"
+      }
+    },
+    {
+      "name": "content/unicode-name",
+      "section": "Content",
+      "input": {
+        "name": "Café 日本",
+        "network": "mutinynet",
+        "urls": [
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"mutinynet\",\"name\":\"Café 日本\"}"
+      }
+    },
+    {
+      "name": "content/read-unknown-field",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"extra\":[1]}"
+      },
+      "output": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "content/read-name-null",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"name\":null}"
+      },
+      "output": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "content/read-whitespace",
+      "section": "Content",
+      "input": {
+        "content": "{ \"urls\" : [\"https://hub.example\"], \"network\" : \"signet\" }"
+      },
+      "output": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "content/read-urls-not-array",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":\"https://hub.example\",\"network\":\"signet\"}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "content/read-url-not-string",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[7],\"network\":\"signet\"}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "content/read-no-network",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"]}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "content/read-network-not-string",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":1}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "content/read-name-not-string",
+      "section": "Content",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"name\":5}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "content/read-not-object",
+      "section": "Content",
+      "input": {
+        "content": "[\"https://hub.example\"]"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/https",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/four",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example",
+          "https://hub.example",
+          "https://hub.example",
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/five",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example",
+          "https://hub.example",
+          "https://hub.example",
+          "https://hub.example",
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/none",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": []
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/onion-clear",
+      "section": "Publishing",
+      "input": {
+        "network": "bitcoin",
+        "urls": [
+          "http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/clear",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "http://hub.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/clear-regtest",
+      "section": "Publishing",
+      "input": {
+        "network": "regtest",
+        "urls": [
+          "http://hub.example"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/local-regtest",
+      "section": "Publishing",
+      "input": {
+        "network": "regtest",
+        "urls": [
+          "http://127.0.0.1:8338"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/ftp",
+      "section": "Publishing",
+      "input": {
+        "network": "regtest",
+        "urls": [
+          "ftp://hub.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/upper-scheme",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "HTTPS://hub.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/white-space",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://hub.example/a b"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/url-256",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/url-257",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.examplea"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/url-long",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/userinfo-onion-name",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "http://a.onion:pass@hub.example/"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/not-a-url",
+      "section": "Publishing",
+      "input": {
+        "network": "signet",
+        "urls": [
+          "https://"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/unknown-https",
+      "section": "Publishing",
+      "input": {
+        "network": null,
+        "urls": [
+          "https://hub.example"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/unknown-clear-public",
+      "section": "Publishing",
+      "input": {
+        "network": null,
+        "urls": [
+          "http://hub.example"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "publish/unknown-clear-local",
+      "section": "Publishing",
+      "input": {
+        "network": null,
+        "urls": [
+          "http://127.0.0.1:8338"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "publish/unknown-clear-name",
+      "section": "Publishing",
+      "input": {
+        "network": null,
+        "urls": [
+          "http://hub:8338"
+        ]
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "filter/hub",
+      "section": "Filters",
+      "input": {
+        "role": "hub"
+      },
+      "output": {
+        "filter": {
+          "#d": [
+            "hub"
+          ],
+          "#t": [
+            "licash-hub"
+          ],
+          "kinds": [
+            38338
+          ],
+          "limit": 500
+        }
+      }
+    },
+    {
+      "name": "filter/swaps",
+      "section": "Filters",
+      "input": {
+        "role": "swaps"
+      },
+      "output": {
+        "filter": {
+          "#d": [
+            "swaps"
+          ],
+          "#t": [
+            "licash-swaps"
+          ],
+          "kinds": [
+            38338
+          ],
+          "limit": 500
+        }
+      }
+    },
+    {
+      "name": "filter/bridge",
+      "section": "Filters",
+      "input": {
+        "role": "bridge"
+      },
+      "output": {
+        "filter": {
+          "#d": [
+            "bridge"
+          ],
+          "#t": [
+            "licash-bridge"
+          ],
+          "kinds": [
+            38338
+          ],
+          "limit": 500
+        }
+      }
+    },
+    {
+      "name": "filter/named-two",
+      "section": "Filters",
+      "input": {
+        "known": [
+          "989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+          "f991f944d1e1954a7fc8b9bf62e0d78f015f4c07762d505e20e6c45260a3661b"
+        ],
+        "role": "swaps"
+      },
+      "output": {
+        "filter": {
+          "#d": [
+            "swaps"
+          ],
+          "#t": [
+            "licash-swaps"
+          ],
+          "authors": [
+            "989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+            "f991f944d1e1954a7fc8b9bf62e0d78f015f4c07762d505e20e6c45260a3661b"
+          ],
+          "kinds": [
+            38338
+          ],
+          "limit": 2
+        }
+      }
+    },
+    {
+      "name": "filter/named-skips-bad",
+      "section": "Filters",
+      "input": {
+        "known": [
+          "not hex",
+          "989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+          "abcd"
+        ],
+        "role": "swaps"
+      },
+      "output": {
+        "filter": {
+          "#d": [
+            "swaps"
+          ],
+          "#t": [
+            "licash-swaps"
+          ],
+          "authors": [
+            "989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f"
+          ],
+          "kinds": [
+            38338
+          ],
+          "limit": 1
+        }
+      }
+    },
+    {
+      "name": "filter/named-none",
+      "section": "Filters",
+      "input": {
+        "known": [
+          "not hex"
+        ],
+        "role": "swaps"
+      },
+      "output": {
+        "filter": null
+      }
+    },
+    {
+      "name": "filter/named-empty",
+      "section": "Filters",
+      "input": {
+        "known": [],
+        "role": "swaps"
+      },
+      "output": {
+        "filter": null
+      }
+    },
+    {
+      "name": "filter/constants",
+      "section": "Limits",
+      "input": {},
+      "output": {
+        "max_ahead_secs": 900,
+        "max_events": 500,
+        "max_known": 500,
+        "max_name": 64
+      }
+    },
+    {
+      "name": "checks/valid",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/other-role",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "swaps",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/other-network",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "bitcoin",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/kind",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "9b244a12090ec75be5016297adfc70dc84a74bdae8638853e668339ee586af55",
+        "kind": 38339,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "2dc4561367ed8afa785c32d479bb73ac363b13744b149ac0c38a70dd06f50ec1210c1421b279b10ba1be9f0644dba8606b765f8e33a94e2f0d043fe955f42e2e",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/first-d-tag",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "1576410b7c1dc928e89e8bacf0904b7899d4b58b160413c5fa93d23b76304950",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "db357540d91e848cb1c1f49b2bac365d2b4850da5bbfed36a704170623306602fa56b6a4448f50e36ffd45682c3eb59551caff8059ae5a4dc26cac94f67ddbb6",
+        "tags": [
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "d",
+            "swaps"
+          ],
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/no-topic-tag",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "b1c40661925939dd2a7d7c778f8389bcc693a63c0a65641f7a72f68151ecde92",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "2c7a69b7f8f1d6d2c76f29e10c40ee18e0e6c55de663b73622f6c7f6122f61a808aafa492c3ab90f02f0765f52ef5c75b720116921c39591a9948fb540ef249c",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/expiration-last-second",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800007200,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/expired",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800007201,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/no-expiration",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "37fadfaf419731a22c0887e92a47b80c8e99179a6c1d934d2d62cb8d4c16b026",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1810000000,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "142cbc602aa943be2ed202d14ccc7c480478bbc46725e35677e1c003a074776073f884d91b694724f0f22548d11ff917f40a8bd6fdb4ec4d3d6fb184f28a8b9f",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/expiration-text",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "3cb702ad020ee9ddee767b69ec91b4b5a99f246738a5bba2240604b53f2f402c",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1810000000,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "80fbbd34cea473137ce3634f92108688d66931202e2a48ecc532c70b288c1d113bc521cec4c4702e97520409ec0c0a0840b77522349b524d27a7e9d79ad3ef20",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "soon"
+          ],
+          [
+            "expiration",
+            "1"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/expiration-negative",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "a380b4762b4f8c6a4a80a4923122269cd56f69a8a3c0fb53b9ddd37cc4ad6a30",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1810000000,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "25ab540d1e64a91a42e9daba7de02f529c41ca1bb83789fafaeca6080d67bff20f19b8942fd83fb48b799c27be26430015a669f449f1e0d92a5c5a319b434fc4",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "-5"
+          ],
+          [
+            "expiration",
+            "1"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/second-expiration-ignored",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "13afdd20d5b3e8e27e52c1fecd22373296feb87f66de26b584dc160c803d093f",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "fd438edc651eb7d7d896d2d48b8ece2c5bb980dbf8942c48eda1c84922458efc669d0e8d64cc55d0414444c42e14b002d04ae20cb271895b4c98bae4271a62f4",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ],
+          [
+            "expiration",
+            "1"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/ahead-900",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800001500,
+        "id": "a1879de100517ad3de291cccb8bfa1587738df9b3799d9d39fc2a6df188e4f5e",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "09f2bd062db2d8725be9d0b714bb0d9e6a4432d5b6016ebd00dea6391baaa21ea27ee5d45f4a66c83d425db201f5e08885b708ae754f2ece57ecfe429fc2bd74",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800008700"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800001500,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/ahead-901",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800001501,
+        "id": "7c9c0da9650aa41b86d18d88ed07b5ed938f5285b1247df8650f59af73aadfe2",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "8336cac7451c7002ca95e1021f49a514795e175cfaa56618f07e99b3a32e03570a1e390d99b39f192e983b11989522bf33977628bc25faf82c10d24918e3fafb",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800008701"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/content-8192",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+        "created_at": 1800000000,
+        "id": "86194987f016effb08d66c9821c11f9c67fe45d5891959360237e69f9a00586a",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "bf017e8a563805d466fe0edd4212c15eb1c72dad9cea17ef1965d15894a1360881a9d3bb058d6f121f13b19ec7abc04b8f2f871c21ba5c70d3e101bed8207b41",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/bad-id",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b0",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653fe",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/bad-sig",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "ac227af37a8a67f74fac8c56350a31cc66531e390b94ae3c51b5b98e265928b4",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "823fcfaa7003e63d57682977f10f402872083db3570596e3fceb5f4c53d2959a22525210a25444a4e6abed07dce8d55d302fb7bb066fe922fa5dda91e02653f0",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/content-not-json",
+      "section": "Checks",
+      "input": {
+        "content": "not json",
+        "created_at": 1800000000,
+        "id": "d7120eb9f830adcca291ad42d246eb6307696dcd4ebdc661445cd461ff029e57",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "b5d46403c1d9e08b46243f63fd3a7aff3916e08075f97eb01df444b9480da13b4bf9e98c48bcf1437f61e7eb1bf0eaec2e43f0b2582845311b37d9d468573965",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/content-urls-not-array",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":\"https://hub.example\",\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "90ec4bb57acca92661cf8e5f0089943d8042ec33334ef0ea40f965216979769c",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "26bed0f019d6bb81bc46af211ebb5d1772b804871269b843054aa5f40eb3deb8f0fc1fec7488c23f223a2033430a7e677c60e091f05f962a9e84966f065b8f83",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/content-no-network",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"]}",
+        "created_at": 1800000000,
+        "id": "bba1d895e758a4ddaee70157f9ab466065f8d1bb98c145284e11fe56fc1962c3",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "6818cc30632078abfaf401d318ea99ff48c8e8cbe44654826c689354f55b497c3b7fd8dd10ea0f5f3c599db69da67b26b4a175ddb01545065f249c52b8d365ac",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "checks/content-unknown-fields",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"name\":null,\"x\":1}",
+        "created_at": 1800000000,
+        "id": "734ca89db5960cac8e3b4a5fd34834b0c0cceb3ca78fc58f583d20350c549e54",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "e81c280a5ae66981b7ae594242c53c7d1933bef5fb1786bde5eedc6c58fe073d227fc0142cbcc65226d3d31f702bdfb22954f033f93c9749526f63b6852e9ef0",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "checks/name-cut",
+      "section": "Checks",
+      "input": {
+        "content": "{\"urls\":[\"https://hub.example\"],\"network\":\"signet\",\"name\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}",
+        "created_at": 1800000000,
+        "id": "5a7c02e480a8d39e4dc0ad4108ec4906863d8221a9bdac019d9c9ca9f991697b",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "05a44e64ae6d119d8ac6d1d616e2ff948c723440607aae7e3976cbd629d502ea8b95c156b89ae742bb5c533bce40f9e647aaf01a786795eb9fc1600faa5657da",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "network": "signet",
+        "urls": [
+          "https://hub.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "urls/mixed",
+      "section": "URLs",
+      "input": {
+        "content": "{\"urls\":[\"http://127.0.0.1:8338\",\"https://hub.example\",\"http://hub.example\",\"http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338\",\"https://[::1]/\",\"https://b.example\",\"https://c.example\",\"https://d.example\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "4df316d36b73a594545e52f70b3e2c034e9838cdd10b6184e4ec1ae0539caa82",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "9bb87bb66ecf6a79e2868aa0bbd472410ef728998e625e3704b2d9334f2cc0541292d4245329300a52f3b3041fabada783717efd76ce9bd4667563e9a4a6dd51",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "signet",
+        "urls": [
+          "https://hub.example",
+          "http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338",
+          "https://b.example",
+          "https://c.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "urls/regtest-unfiltered",
+      "section": "URLs",
+      "input": {
+        "content": "{\"urls\":[\"http://127.0.0.1:8338\",\"https://hub.example\",\"http://hub.example\",\"http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338\"],\"network\":\"regtest\"}",
+        "created_at": 1800000000,
+        "id": "be7dc8c0fd72286f0863ae719c74b819f525dd9c0cb61b036a7e0762282ab2c5",
+        "kind": 38338,
+        "network": "regtest",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "372554090b8aa7b07cb62247bd3d8e33500f2b71287f750808270a94f0ff227b79e635496738f660915e6d8be0fc1b3a84408e78f11e713f24e81e42cb006e88",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "at": 1800000000,
+        "key": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "network": "regtest",
+        "urls": [
+          "http://127.0.0.1:8338",
+          "https://hub.example",
+          "http://hub.example",
+          "http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "urls/none-left",
+      "section": "URLs",
+      "input": {
+        "content": "{\"urls\":[\"http://127.0.0.1:8338\",\"http://0x7f.1/\",\"https://[::1]/\"],\"network\":\"signet\"}",
+        "created_at": 1800000000,
+        "id": "831016f3d62bf2d21558efe4470eaa7a2214de70648278c2496c28b97611babb",
+        "kind": 38338,
+        "network": "signet",
+        "now": 1800000600,
+        "pubkey": "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+        "role": "hub",
+        "sig": "d0c9ca7745fbf6bf6518e30e2664dfff0569079d80b2aaa4888d11a31b2b613ae9721a93a85026bdbdb7ad87eded807296cff8b30a051ff49777c526b36148e4",
+        "tags": [
+          [
+            "d",
+            "hub"
+          ],
+          [
+            "t",
+            "licash-hub"
+          ],
+          [
+            "expiration",
+            "1800007200"
+          ]
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hosts/name",
+      "section": "URLs",
+      "input": {
+        "host": "hub.example"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/onion",
+      "section": "URLs",
+      "input": {
+        "host": "abc.onion"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/localhost",
+      "section": "URLs",
+      "input": {
+        "host": "localhost"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/under-localhost",
+      "section": "URLs",
+      "input": {
+        "host": "a.localhost"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/local",
+      "section": "URLs",
+      "input": {
+        "host": "hub.local"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/internal",
+      "section": "URLs",
+      "input": {
+        "host": "hub.internal"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/lan",
+      "section": "URLs",
+      "input": {
+        "host": "hub.lan"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/home-arpa",
+      "section": "URLs",
+      "input": {
+        "host": "hub.home.arpa"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/one-label",
+      "section": "URLs",
+      "input": {
+        "host": "hub"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/empty",
+      "section": "URLs",
+      "input": {
+        "host": ""
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-this-network",
+      "section": "URLs",
+      "input": {
+        "host": "0.1.2.3"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-10",
+      "section": "URLs",
+      "input": {
+        "host": "10.0.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-100-64",
+      "section": "URLs",
+      "input": {
+        "host": "100.64.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-100-128",
+      "section": "URLs",
+      "input": {
+        "host": "100.128.0.1"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/v4-loopback",
+      "section": "URLs",
+      "input": {
+        "host": "127.0.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-link-local",
+      "section": "URLs",
+      "input": {
+        "host": "169.254.169.254"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-172-16",
+      "section": "URLs",
+      "input": {
+        "host": "172.16.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-172-32",
+      "section": "URLs",
+      "input": {
+        "host": "172.32.0.1"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/v4-192-0-0",
+      "section": "URLs",
+      "input": {
+        "host": "192.0.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-192-0-2",
+      "section": "URLs",
+      "input": {
+        "host": "192.0.2.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-192-168",
+      "section": "URLs",
+      "input": {
+        "host": "192.168.1.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-198-18",
+      "section": "URLs",
+      "input": {
+        "host": "198.19.255.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-198-51-100",
+      "section": "URLs",
+      "input": {
+        "host": "198.51.100.7"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-203-0-113",
+      "section": "URLs",
+      "input": {
+        "host": "203.0.113.9"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-multicast",
+      "section": "URLs",
+      "input": {
+        "host": "224.0.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-reserved",
+      "section": "URLs",
+      "input": {
+        "host": "240.0.0.1"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-broadcast",
+      "section": "URLs",
+      "input": {
+        "host": "255.255.255.255"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v4-public",
+      "section": "URLs",
+      "input": {
+        "host": "8.8.8.8"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/v6-unspecified",
+      "section": "URLs",
+      "input": {
+        "host": "[::]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-loopback",
+      "section": "URLs",
+      "input": {
+        "host": "[::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-multicast",
+      "section": "URLs",
+      "input": {
+        "host": "[ff02::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-unique-local",
+      "section": "URLs",
+      "input": {
+        "host": "[fd00::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-link-local",
+      "section": "URLs",
+      "input": {
+        "host": "[fe80::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-site-local",
+      "section": "URLs",
+      "input": {
+        "host": "[fec0::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-documentation",
+      "section": "URLs",
+      "input": {
+        "host": "[2001:db8::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-nat64-local",
+      "section": "URLs",
+      "input": {
+        "host": "[64:ff9b:1::1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-mapped-private",
+      "section": "URLs",
+      "input": {
+        "host": "[::ffff:10.0.0.1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-mapped-public",
+      "section": "URLs",
+      "input": {
+        "host": "[::ffff:8.8.8.8]"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "hosts/v6-nat64-private",
+      "section": "URLs",
+      "input": {
+        "host": "[64:ff9b::7f00:1]"
+      },
+      "output": {
+        "public": false
+      }
+    },
+    {
+      "name": "hosts/v6-public",
+      "section": "URLs",
+      "input": {
+        "host": "[2606:4700::1111]"
+      },
+      "output": {
+        "public": true
+      }
+    },
+    {
+      "name": "newest/order",
+      "section": "Several events of one key",
+      "input": {
+        "found": [
+          {
+            "at": 5,
+            "key": "b",
+            "urls": [
+              "https://hub.example"
+            ]
+          },
+          {
+            "at": 5,
+            "key": "a",
+            "urls": [
+              "https://hub.example"
+            ]
+          },
+          {
+            "at": 3,
+            "key": "a",
+            "urls": [
+              "https://hub.example"
+            ]
+          },
+          {
+            "at": 9,
+            "key": "c",
+            "urls": [
+              "https://hub.example"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "found": [
+          {
+            "at": 9,
+            "key": "c",
+            "urls": [
+              "https://hub.example"
+            ]
+          },
+          {
+            "at": 5,
+            "key": "a",
+            "urls": [
+              "https://hub.example"
+            ]
+          },
+          {
+            "at": 5,
+            "key": "b",
+            "urls": [
+              "https://hub.example"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "newest/equal-keeps-first",
+      "section": "Several events of one key",
+      "input": {
+        "found": [
+          {
+            "at": 5,
+            "key": "a",
+            "urls": [
+              "https://first.example"
+            ]
+          },
+          {
+            "at": 5,
+            "key": "a",
+            "urls": [
+              "https://second.example"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "found": [
+          {
+            "at": 5,
+            "key": "a",
+            "urls": [
+              "https://first.example"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "newest/later-replaces",
+      "section": "Several events of one key",
+      "input": {
+        "found": [
+          {
+            "at": 3,
+            "key": "a",
+            "urls": [
+              "https://old.example"
+            ]
+          },
+          {
+            "at": 4,
+            "key": "a",
+            "urls": [
+              "https://new.example"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "found": [
+          {
+            "at": 4,
+            "key": "a",
+            "urls": [
+              "https://new.example"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "binding/same",
+      "section": "Binding",
+      "input": {
+        "key": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "nostr": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7"
+      },
+      "output": {
+        "bound": true
+      }
+    },
+    {
+      "name": "binding/upper-case",
+      "section": "Binding",
+      "input": {
+        "key": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "nostr": "62C0A046DACCE86DDD0343C6D3C7C79C2208BA0D9C9CF24A6D046D21D21F90F7"
+      },
+      "output": {
+        "bound": true
+      }
+    },
+    {
+      "name": "binding/other-key",
+      "section": "Binding",
+      "input": {
+        "key": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "nostr": "f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+      },
+      "output": {
+        "bound": false
+      }
+    },
+    {
+      "name": "binding/none",
+      "section": "Binding",
+      "input": {
+        "key": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "nostr": null
+      },
+      "output": {
+        "bound": false
+      }
+    },
+    {
+      "name": "binding/empty",
+      "section": "Binding",
+      "input": {
+        "key": "62c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+        "nostr": ""
+      },
+      "output": {
+        "bound": false
+      }
+    },
+    {
+      "name": "key/public-1",
+      "section": "Keys",
+      "input": {
+        "secret": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "public_key": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "valid": true
+      }
+    },
+    {
+      "name": "key/public-2",
+      "section": "Keys",
+      "input": {
+        "secret": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "public_key": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "valid": true
+      }
+    },
+    {
+      "name": "key/zero",
+      "section": "Keys",
+      "input": {
+        "secret": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "key/above-order",
+      "section": "Keys",
+      "input": {
+        "secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/signet-clear",
+      "section": "Relays",
+      "input": {
+        "network": "signet",
+        "over_tor": false
+      },
+      "output": {
+        "relays": [
+          "wss://relay.primal.net",
+          "wss://relay.snort.social",
+          "wss://relay.ditto.pub",
+          "wss://nostr.azzamo.net",
+          "wss://relay.angor.io",
+          "wss://nostr.oxtr.dev"
+        ]
+      }
+    },
+    {
+      "name": "relays/signet-tor",
+      "section": "Relays",
+      "input": {
+        "network": "signet",
+        "over_tor": true
+      },
+      "output": {
+        "relays": [
+          "wss://relay.primal.net",
+          "wss://relay.snort.social",
+          "wss://relay.ditto.pub",
+          "wss://nostr.azzamo.net",
+          "wss://relay.angor.io",
+          "wss://nostr.oxtr.dev",
+          "ws://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
+          "ws://oxtrdevav64z64yb7x6rjg4ntzqjhedm5b5zjqulugknhzr46ny2qbad.onion"
+        ]
+      }
+    },
+    {
+      "name": "relays/regtest",
+      "section": "Relays",
+      "input": {
+        "network": "regtest",
+        "over_tor": true
+      },
+      "output": {
+        "relays": []
+      }
+    },
+    {
+      "name": "relays/onion-ws",
+      "section": "Relays",
+      "input": {
+        "url": "ws://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion"
+      },
+      "output": {
+        "onion": true
+      }
+    },
+    {
+      "name": "relays/onion-upper",
+      "section": "Relays",
+      "input": {
+        "url": "ws://ABC.ONION:80/x"
+      },
+      "output": {
+        "onion": true
+      }
+    },
+    {
+      "name": "relays/clear",
+      "section": "Relays",
+      "input": {
+        "url": "wss://relay.primal.net"
+      },
+      "output": {
+        "onion": false
+      }
+    },
+    {
+      "name": "relays/onion-in-path",
+      "section": "Relays",
+      "input": {
+        "url": "wss://onion.example/x.onion"
+      },
+      "output": {
+        "onion": false
+      }
+    }
+  ]
+}

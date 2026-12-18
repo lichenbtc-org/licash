@@ -1,0 +1,138 @@
+{
+  "chapter": "10-recovery.md",
+  "vectors": [
+    {
+      "name": "digest/evidence",
+      "section": "Asking the hub off chain",
+      "input": {
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "txid": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      },
+      "output": {
+        "digest": "95a57b1c07d8302be2840a688619b755c5b3ba4cb40702bb4dce37cd97b24557",
+        "txid_bytes": "201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201"
+      }
+    },
+    {
+      "name": "digest/proof",
+      "section": "Asking the hub off chain",
+      "input": {
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "txid": "f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff"
+      },
+      "output": {
+        "digest": "9239cdded530be9ca81dffd2fa77d1341e53efc0a49b523054ce0198bd030369",
+        "txid_bytes": "ffeeddccbbaa998877665544332211000f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      }
+    },
+    {
+      "name": "digest/dispute",
+      "section": "Asking the hub off chain",
+      "input": {
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+      },
+      "output": {
+        "digest": "6c85c1d2d14d12cfde93085a4078d4415cb3922b6c6b95bfe30729cf07fec78a"
+      }
+    },
+    {
+      "name": "signature/evidence",
+      "section": "The evidence route",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "evidence",
+        "signature": "abb02dd10dad44b3d16bb6f2a845d5211b758b7290ed2af77007b431ef68cab13f933482eb3faba3bfdaeeed867a02b277d5b9f8fec4512ccda41a32ee87a2b6",
+        "txid": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      },
+      "output": {
+        "digest": "95a57b1c07d8302be2840a688619b755c5b3ba4cb40702bb4dce37cd97b24557",
+        "valid": true
+      }
+    },
+    {
+      "name": "signature/refuse-evidence-signature-on-the-proof-route",
+      "section": "The evidence route",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "proof",
+        "signature": "abb02dd10dad44b3d16bb6f2a845d5211b758b7290ed2af77007b431ef68cab13f933482eb3faba3bfdaeeed867a02b277d5b9f8fec4512ccda41a32ee87a2b6",
+        "txid": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/proof",
+      "section": "The proof route",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "proof",
+        "signature": "e4dccefd0333766e1c411a601747e375ffe3e3a015fcac0dde3e40ac33307c408800cef0ba2b1cd0af23f2e446f2c069610705823539459a3226c83031e40997",
+        "txid": "f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff"
+      },
+      "output": {
+        "digest": "9239cdded530be9ca81dffd2fa77d1341e53efc0a49b523054ce0198bd030369",
+        "valid": true
+      }
+    },
+    {
+      "name": "signature/refuse-proof-signature-on-the-dispute-route",
+      "section": "The proof route",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "dispute",
+        "signature": "e4dccefd0333766e1c411a601747e375ffe3e3a015fcac0dde3e40ac33307c408800cef0ba2b1cd0af23f2e446f2c069610705823539459a3226c83031e40997"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/dispute",
+      "section": "The dispute route (test feature)",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "dispute",
+        "signature": "1edc3ed759db019bb433a01e8b691e21c00fe77d2062dd4c4ebd64bdba42a934864248ce431814dcfaf90b6815c38b7fd50365acb6288ff1fa65570ffdca04c4"
+      },
+      "output": {
+        "digest": "6c85c1d2d14d12cfde93085a4078d4415cb3922b6c6b95bfe30729cf07fec78a",
+        "valid": true
+      }
+    },
+    {
+      "name": "signature/refuse-dispute-signature-on-the-evidence-route",
+      "section": "The dispute route (test feature)",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "evidence",
+        "signature": "1edc3ed759db019bb433a01e8b691e21c00fe77d2062dd4c4ebd64bdba42a934864248ce431814dcfaf90b6815c38b7fd50365acb6288ff1fa65570ffdca04c4",
+        "txid": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "signature/refuse-another-contract",
+      "section": "The evidence route",
+      "input": {
+        "claim_key": "e4d24944ed947bc34ed14ea4b2e063aa27ebd8da658577a263f55a631c7f656a",
+        "id": "a1a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "route": "evidence",
+        "signature": "abb02dd10dad44b3d16bb6f2a845d5211b758b7290ed2af77007b431ef68cab13f933482eb3faba3bfdaeeed867a02b277d5b9f8fec4512ccda41a32ee87a2b6",
+        "txid": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      },
+      "output": {
+        "valid": false
+      }
+    }
+  ]
+}

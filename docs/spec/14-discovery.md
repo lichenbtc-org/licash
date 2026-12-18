@@ -1,6 +1,6 @@
 # Discovery on Nostr
 
-This chapter specifies how a hub, a swap provider or a bridge announces itself on Nostr relays, how a client reads and filters what it finds, and how it binds an announcement to the service at the announced URL before using it. A reader needs [01-primitives.md](01-primitives.md) for the notation, and knows Nostr events as NIP-01 defines them (id, BIP340 signature, tags, filters); the info documents named below are specified in [04-hub-api.md](04-hub-api.md), [12-swaps.md](12-swaps.md) and [19-bridge.md](19-bridge.md).
+This chapter specifies how a hub, a swap provider or a bridge announces itself on Nostr relays, how a client reads and filters what it finds, and how it binds an announcement to the service at the announced URL before using it. A reader needs [01-primitives.md](01-primitives.md) for the notation, and knows Nostr events as NIP-01 defines them (id, BIP340 signature, tags, filters); the info documents named below are specified in [04-hub-api.md](04-hub-api.md), [12-swaps.md](12-swaps.md) and [19-bridge.md](19-bridge.md). Test vectors for this chapter are in [vectors/14-discovery.json](vectors/14-discovery.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

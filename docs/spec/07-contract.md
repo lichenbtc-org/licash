@@ -1,6 +1,6 @@
 # The recovery contract
 
-This chapter specifies the recovery contract: its terms (the Base and its digest), the parameters in them and the bounds the Base enforces, the keys each party binds, the transactions on Bitcoin that Licash defines and the ones it takes from Lichen, how each ending pays, who pays the fees, and the graph versions. Read [01-primitives.md](01-primitives.md) and [02-notes.md](02-notes.md) first. How a holder and a hub agree on a Base and fund the contract is [08-opening.md](08-opening.md), the claim a holder files is [09-claim.md](09-claim.md), the recovery in time is [10-recovery.md](10-recovery.md) and the hub's statement and its programs are [11-statement.md](11-statement.md).
+This chapter specifies the recovery contract: its terms (the Base and its digest), the parameters in them and the bounds the Base enforces, the keys each party binds, the transactions on Bitcoin that Licash defines and the ones it takes from Lichen, how each ending pays, who pays the fees, and the graph versions. Read [01-primitives.md](01-primitives.md) and [02-notes.md](02-notes.md) first. How a holder and a hub agree on a Base and fund the contract is [08-opening.md](08-opening.md), the claim a holder files is [09-claim.md](09-claim.md), the recovery in time is [10-recovery.md](10-recovery.md) and the hub's statement and its programs are [11-statement.md](11-statement.md). Test vectors for this chapter are in [vectors/07-contract.json](vectors/07-contract.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

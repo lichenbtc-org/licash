@@ -1,6 +1,6 @@
 # Codes and text forms
 
-This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys. Test vectors for this chapter are in [vectors/16-codes.json](vectors/16-codes.json), in the format of [vectors/README.md](vectors/README.md).
+This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys. Test vectors for this chapter are in [vectors/16-codes.json](vectors/16-codes.json) and [vectors/16-codes-words.json](vectors/16-codes-words.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

@@ -1,11 +1,21 @@
 //! `09-claim.json`: chapter 09, `docs/spec/09-claim.md`.
 
 use crate::harness::File;
+use bitcoin::{
+    absolute,
+    block::{Header, Version},
+    consensus::{deserialize, serialize},
+    hashes::Hash,
+    pow::CompactTarget,
+    transaction, Amount, Block, OutPoint, ScriptBuf, Transaction, TxIn, TxOut, Txid,
+};
 use hex::encode as h;
 use k256::Scalar;
 use licash::{
     address::{Ephemeral, OwnerKeys},
-    chain::{ActivationRef, TxReference},
+    authorization::{Authorization, SignedProposal},
+    base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts as BaseParts, Party, Recipe},
+    chain::{self, ActivationRef, Chain, Checkpoint, Inclusion, TxReference},
     claim::{
         ActivationRecord, Branch, Context, Item, OwnTerms, Parts, Source, TxFact, TxRecord,
         UnsignedClaim,
@@ -16,9 +26,13 @@ use licash::{
     },
     hold::{authorization_root, Envelope},
     note::{Derivation, IssuerKeys, Keyset, Message, Note},
-    recovery::{Filing, Format, Publication, Witness},
+    recovery::{ActivationWitness, Filing, Format, Publication, SourceWitness, Witness},
+    request::Request,
     source::{self, input_root, Certificate, Metadata},
-    spend::{ChainProfile, FundedOutput, LockTerms, PointTerms, ProposalId, TimedTerms, TxTerms},
+    spend::{
+        ChainProfile, FundedOutput, LockTerms, Output, PointTerms, Proposal, ProposalId, TimedLock,
+        TimedTerms, TxTerms,
+    },
     Error, Msat,
 };
 use serde_json::{json, Value};
@@ -748,6 +762,7 @@ fn analyze(env: &Env, spec: &Spec) -> Analysis {
 fn claim() {
     let mut f = File::new("09-claim", "09-claim.md");
     let env = Env::new(&f);
+    bind(&mut f, &env);
     items(&mut f, &env);
     well_formed(&mut f, &env);
     references(&mut f, &env);
@@ -758,6 +773,7 @@ fn claim() {
     digest(&mut f, &env);
     publications(&mut f, &env);
     filings(&mut f, &env);
+    anchored(&mut f, &env);
     f.check();
 }
 
@@ -1814,6 +1830,696 @@ fn filings(f: &mut File, env: &Env) {
                 "filing": h(bytes), "format": format_name(lean), "keyset": h(keyset.to_bytes()),
                 "max_authorizations": LIMIT,
             }),
+            valid(false),
+        );
+    }
+}
+
+fn base_point(value: u64) -> Point {
+    Point::from_projective(&generator_mul(&Scalar::from(value)))
+}
+
+fn party(value: u64) -> Party {
+    let mut script = vec![0x51, 0x20];
+    script.extend(base_point(value + 3).x_only());
+    Party {
+        funding: base_point(value).x_only(),
+        payment: base_point(value + 1).x_only(),
+        delayed: base_point(value + 2).x_only(),
+        payout_script: script,
+    }
+}
+
+fn contract_base(nonce: u8, deposit: [u8; 36], cap: u32, keyset: Keyset) -> Base {
+    let id = 20;
+    Base::new(BaseParts {
+        nonce: [nonce; 32],
+        holder_wots: [5; 32],
+        funded: [1; 32],
+        claim_key: base_point(19).x_only(),
+        keyset,
+        deposit,
+        cap,
+        parties: [party(23), party(29)],
+        graph: GraphTerms {
+            id,
+            unit_sats: 1,
+            bits: 21,
+            low_bits: 9,
+            deposit_units: 4,
+            close_height: 1_000,
+            reserve_alice: 0,
+            reserve_hub: 100_000,
+            to_self_delay: 6,
+            commit_fee: 1_000,
+            presign_fee: 1_000,
+            dust: 330,
+            delta: 6,
+            delta_prime: 6,
+            deadline_margin: 8,
+            request_height: 800,
+            response_window: 12,
+            publication_window: 3,
+            contest_window: 12,
+            assert_window: 12,
+            challenge_window: 24,
+            answer_window: 12,
+        },
+        recipe: Recipe {
+            graph_version: 3,
+            program: [11; 32],
+            setup: [13; 32],
+            instances: 4,
+            kept: 2,
+        },
+        chain: ChainTerms {
+            checkpoint: Checkpoint::genesis(PROFILE).unwrap(),
+            funding_depth: 1,
+            work_depth: 6,
+            max_headers: 1_000,
+        },
+        limits: Limits {
+            max_transaction_bytes: 100_000,
+            max_publication_bytes: 64_000,
+            max_authorizations: LIMIT as u32,
+            max_source_inputs: 128,
+        },
+        fees: Fees {
+            max_rate_sat_per_kvb: 10_000,
+            opening_fee_quote: 3_000,
+        },
+        close: Close {
+            script: vec![],
+            fee: 0,
+        },
+    })
+    .unwrap()
+}
+
+fn bind(f: &mut File, env: &Env) {
+    let keyset = env.keyset();
+    let base = contract_base(53, deposit(), CAP, keyset.clone());
+    let spec = Spec {
+        ctx: Context {
+            base: base.digest(),
+            deposit: base.parts().deposit,
+            cap: base.parts().cap,
+        },
+        ..env.one_item()
+    };
+    let claim = spec.claim(keyset).unwrap();
+    let fresh = Publication::sign(claim.clone(), &env.hold_keys(&claim), LIMIT).unwrap();
+    let p = f
+        .kept("bind/valid", "publication")
+        .and_then(|b| Publication::from_bytes(Format::Tx, keyset, LIMIT, &b).ok())
+        .filter(|p| p.claim().digest() == claim.digest())
+        .unwrap_or(fresh);
+    let bytes = p.to_bytes(Format::Tx);
+    let request = Request {
+        amount: claim.amount(),
+        claim_digest: *claim.digest(),
+    };
+    let mut other_deposit = deposit();
+    other_deposit[0] ^= 1;
+    let other_keyset = IssuerKeys::from_seed(&seed(), 1);
+    let flipped = {
+        let mut e = *claim.digest();
+        e[31] ^= 1;
+        e
+    };
+    let cases: Vec<(&str, Base, Request)> = vec![
+        ("valid", base.clone(), request),
+        (
+            "refuse-another-base",
+            contract_base(54, deposit(), CAP, keyset.clone()),
+            request,
+        ),
+        (
+            "refuse-another-deposit",
+            contract_base(53, other_deposit, CAP, keyset.clone()),
+            request,
+        ),
+        (
+            "refuse-another-cap",
+            contract_base(53, deposit(), CAP + 1, keyset.clone()),
+            request,
+        ),
+        (
+            "refuse-another-keyset",
+            contract_base(53, deposit(), CAP, other_keyset.keyset().clone()),
+            request,
+        ),
+        (
+            "refuse-another-amount",
+            base.clone(),
+            Request {
+                amount: request.amount - 1,
+                ..request
+            },
+        ),
+        (
+            "refuse-another-digest",
+            base.clone(),
+            Request {
+                claim_digest: flipped,
+                ..request
+            },
+        ),
+    ];
+    for (name, base, request) in cases {
+        let ok = name == "valid";
+        assert_eq!(p.bind(&base, &request).is_ok(), ok, "{name}");
+        let parts = base.parts();
+        let input = json!({
+            "base": {
+                "cap": parts.cap, "deposit": h(parts.deposit), "digest": h(base.digest()),
+                "keyset_id": h(parts.keyset.id()),
+            },
+            "format": "tx",
+            "publication": h(&bytes),
+            "request": { "E": h(request.claim_digest), "b": request.amount },
+        });
+        f.vector(
+            &format!("bind/{name}"),
+            "Overview",
+            input,
+            if ok {
+                json!({ "E": h(claim.digest()), "valid": true })
+            } else {
+                valid(false)
+            },
+        );
+    }
+}
+
+fn plain_tx(tag: u8, script: Vec<u8>) -> Transaction {
+    Transaction {
+        version: transaction::Version::TWO,
+        lock_time: absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: Txid::from_byte_array([tag; 32]),
+                vout: 1,
+            },
+            ..Default::default()
+        }],
+        output: vec![TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::from_bytes(script),
+        }],
+    }
+}
+
+fn coinbase() -> Transaction {
+    Transaction {
+        version: transaction::Version::TWO,
+        lock_time: absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint::null(),
+            script_sig: ScriptBuf::from_bytes(vec![1, 1, 0, 0]),
+            ..Default::default()
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(50_000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+        }],
+    }
+}
+
+struct Mined {
+    block: Block,
+    raw: Vec<u8>,
+    activation: ActivationRef,
+    chain: Chain,
+}
+
+fn mined(genesis: &Checkpoint) -> Mined {
+    let previous: Header = deserialize(genesis.header()).unwrap();
+    let txdata = vec![
+        coinbase(),
+        plain_tx(0x21, vec![0x6a, 1, 1]),
+        plain_tx(0x22, chain::activation_script(&PREIMAGE)),
+        plain_tx(0x23, vec![0x6a, 1, 3]),
+    ];
+    let mut block = Block {
+        header: Header {
+            version: Version::from_consensus(4),
+            prev_blockhash: previous.block_hash(),
+            merkle_root: previous.merkle_root,
+            time: previous.time + 600,
+            bits: CompactTarget::from_consensus(0x207fffff),
+            nonce: 0,
+        },
+        txdata,
+    };
+    block.header.merkle_root = block.compute_merkle_root().unwrap();
+    while block.header.validate_pow(block.header.target()).is_err() {
+        block.header.nonce += 1;
+    }
+    let activation = ActivationRef {
+        height: 1,
+        block_hash: block.block_hash().to_byte_array(),
+        txid: block.txdata[2].compute_txid().to_byte_array(),
+        output: 0,
+    };
+    let header = serialize(&block.header).try_into().unwrap();
+    let chain = Chain::verify(genesis.clone(), &genesis.commitment(), vec![header], 100).unwrap();
+    Mined {
+        raw: serialize(&block),
+        block,
+        activation,
+        chain,
+    }
+}
+
+fn blob(bytes: &[u8]) -> Vec<u8> {
+    [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat()
+}
+
+fn paths(list: &[[u8; 32]]) -> Vec<u8> {
+    [&(list.len() as u32).to_be_bytes()[..], &list.concat()].concat()
+}
+
+/// An inclusion's bytes by the layout of the chapter.
+fn inclusion_bytes(i: &Inclusion) -> Vec<u8> {
+    [
+        blob(&i.transaction),
+        i.index.to_be_bytes().to_vec(),
+        paths(&i.siblings),
+        blob(&i.coinbase),
+        paths(&i.coinbase_siblings),
+    ]
+    .concat()
+}
+
+fn inclusion_json(i: &Inclusion) -> Value {
+    json!({
+        "coinbase": h(&i.coinbase),
+        "coinbase_siblings": i.coinbase_siblings.iter().map(h).collect::<Vec<_>>(),
+        "index": i.index, "siblings": i.siblings.iter().map(h).collect::<Vec<_>>(),
+        "transaction": h(&i.transaction),
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> usize {
+    let at = haystack
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("the bytes are in the filing");
+    assert!(haystack[at + 1..]
+        .windows(needle.len())
+        .all(|w| w != needle));
+    at
+}
+
+struct Anchored {
+    spec: Spec,
+    funded: Spec,
+    certificate: Certificate,
+    certified: Vec<Signature>,
+    own_signed: SignedProposal,
+    own_note: Note,
+    witnesses: Vec<(ProposalId, SourceWitness)>,
+    mined: Mined,
+    genesis: Checkpoint,
+}
+
+impl Anchored {
+    fn new(f: &File, env: &Env) -> Anchored {
+        let (keyset, name) = (env.keyset(), "filing/anchored-lean");
+        let genesis = Checkpoint::genesis(PROFILE).unwrap();
+        let terms = TimedTerms::new(
+            PROFILE,
+            genesis.commitment(),
+            1_000,
+            3,
+            Sha256::digest(PREIMAGE).into(),
+        )
+        .unwrap();
+        let bob = OwnerKeys::from_seed(&[2; 32]).unwrap();
+        let payer = Ephemeral::from_scalar(ScalarBytes([0x35; 32]).to_scalar().unwrap()).unwrap();
+        let from_bob = |amount: u64, branch: Branch, position: usize| {
+            let d = payer.derive(&bob.address(), Msat::from_msat(amount), branch, position);
+            d.unwrap()
+        };
+        let output = |d: &Derivation| Output::from_derivation(keyset, d).unwrap();
+        let lock = |refund: &Derivation| {
+            TimedLock::new(terms.clone(), vec![output(refund)], Msat::ZERO).unwrap()
+        };
+        let proposal = |input: &Derivation, pay: &Derivation, refund: &Derivation| {
+            Proposal::new(
+                keyset,
+                vec![input.message().clone()],
+                payer.public(),
+                vec![output(pay)],
+                Msat::ZERO,
+                Some(lock(refund)),
+            )
+            .unwrap()
+        };
+
+        let bob_input = from_bob(5_000, Branch::Pay, 20);
+        let admitted = proposal(&bob_input, &env.ds[5], &from_bob(5_000, Branch::Refund, 21));
+        let bob_secret = bob_input
+            .ownership()
+            .owner_secret(bob.spend_secret())
+            .unwrap();
+        let certificate = f
+            .kept(name, "certificate")
+            .and_then(|b| Certificate::from_bytes(keyset, &b).ok());
+        let certified = f
+            .kept(name, "certified_signatures")
+            .filter(|b| b.len() % 64 == 0)
+            .map(|b| {
+                b.chunks(64)
+                    .map(|s| Signature(s.try_into().unwrap()))
+                    .collect::<Vec<_>>()
+            });
+        let kept = certificate.zip(certified).filter(|(c, s)| {
+            c.authenticate_source(keyset, &admitted, s).is_ok()
+                && c.metadata().source_id() == admitted.id()
+        });
+        let (certificate, certified) = kept.unwrap_or_else(|| {
+            let signed = SignedProposal::sign(
+                keyset,
+                admitted.clone(),
+                Authorization::Plain,
+                &[bob_secret],
+            )
+            .unwrap();
+            let c = Certificate::attest(&env.hub, &signed).unwrap();
+            (c, signed.signatures().to_vec())
+        });
+
+        let own_input = &env.ds[9];
+        let own = proposal(own_input, &from_bob(1_000, Branch::Pay, 22), &env.ds[3]);
+        let own_secret = own_input
+            .ownership()
+            .owner_secret(env.alice.spend_secret())
+            .unwrap();
+        let own_signed = f
+            .kept(name, "own_signed")
+            .and_then(|b| SignedProposal::from_bytes(keyset, &b).ok())
+            .filter(|s| s.proposal() == &own)
+            .unwrap_or_else(|| {
+                SignedProposal::sign(keyset, own.clone(), Authorization::Plain, &[own_secret])
+                    .unwrap()
+            });
+        let own_note = f
+            .kept(name, "own_note")
+            .and_then(|b| Note::from_bytes(keyset, &b).ok())
+            .filter(|n| n.message() == own_input.message() && n.amount() == own_input.amount())
+            .unwrap_or_else(|| {
+                let c = own_input.commitment(keyset);
+                let issued = env.hub.value().issue(&NOTE_CTX, 1, &c).unwrap();
+                Note::new(keyset, own_input.opening(), NOTE_CTX, 1, issued).unwrap()
+            });
+
+        let admitted_id = certificate.metadata().source_id();
+        let items = vec![
+            env.settled(0),
+            Item::Pending {
+                message: env.ds[3].message().clone(),
+                amount: env.ds[3].amount(),
+                blinding: env.ds[3].blinding(),
+                source: own.id(),
+                branch: Branch::Refund,
+                index: 0,
+                preimage: None,
+            },
+            Item::Pending {
+                message: env.ds[5].message().clone(),
+                amount: env.ds[5].amount(),
+                blinding: env.ds[5].blinding(),
+                source: admitted_id,
+                branch: Branch::Pay,
+                index: 0,
+                preimage: Some(PREIMAGE),
+            },
+        ];
+        let mut sources = vec![
+            Source::Admitted(certificate.clone()),
+            Source::OwnInputs {
+                id: own.id(),
+                inputs: vec![own_input.message().clone()],
+                terms: terms.clone().into(),
+            },
+        ];
+        sources.sort_by_key(|s| *s.id().as_bytes());
+        let mut witnesses = vec![
+            (
+                admitted_id,
+                SourceWitness::Certified {
+                    proposal: admitted,
+                    signatures: certified.clone(),
+                },
+            ),
+            (
+                own.id(),
+                SourceWitness::Signed {
+                    signed: own_signed.clone(),
+                    notes: vec![own_note.clone()],
+                },
+            ),
+        ];
+        witnesses.sort_by_key(|(id, _)| *id.as_bytes());
+        let mined = mined(&genesis);
+        let record = ActivationRecord {
+            source: admitted_id,
+            reference: mined.activation,
+        };
+        let spec = Spec::new(29, parts(items.clone(), sources.clone(), vec![record]));
+        let mut funded_items = items;
+        funded_items.insert(1, env.funded(1, 0));
+        let funded = Spec::new(29, parts(funded_items, sources, vec![record]));
+        Anchored {
+            spec,
+            funded,
+            certificate,
+            certified,
+            own_signed,
+            own_note,
+            witnesses,
+            mined,
+            genesis,
+        }
+    }
+
+    fn witness(&self, settled: &Note, funded: Vec<FundedOutput>) -> Witness {
+        let inclusion = Inclusion::capture(&self.mined.raw, 2, self.mined.raw.len()).unwrap();
+        Witness {
+            notes: vec![settled.clone()],
+            sources: self.witnesses.iter().map(|(_, w)| w.clone()).collect(),
+            activations: vec![ActivationWitness {
+                inclusion,
+                anchor: Some(self.genesis.clone()),
+            }],
+            funded,
+        }
+    }
+
+    fn sources_json(&self) -> Value {
+        json!(self
+            .witnesses
+            .iter()
+            .map(|(_, w)| match w {
+                SourceWitness::Signed { signed, notes } => json!({
+                    "kind": 0,
+                    "notes": notes.iter().map(|n| h(n.to_bytes())).collect::<Vec<_>>(),
+                    "signed": h(signed.to_bytes()),
+                }),
+                SourceWitness::Certified {
+                    proposal,
+                    signatures,
+                } => json!({
+                    "commitment": h(proposal.commitment_bytes()), "kind": 1,
+                    "signatures": signatures.iter().map(|s| h(s.0)).collect::<Vec<_>>(),
+                }),
+            })
+            .collect::<Vec<_>>())
+    }
+}
+
+fn anchored(f: &mut File, env: &Env) {
+    let keyset = env.keyset();
+    let a = Anchored::new(f, env);
+    let note = env.settled_note(f);
+    let funded_output = FundedOutput::from_opening(keyset, env.ds[1].opening()).unwrap();
+    let filing_section = "The filing";
+    let mut baseline: Option<(Vec<u8>, Inclusion)> = None;
+
+    let cases = [
+        ("anchored-lean", Format::Lean, false),
+        ("anchored-tx", Format::Tx, false),
+        ("funded-anchored-tx", Format::Tx, true),
+    ];
+    for (name, format, funded) in cases {
+        let spec = if funded { &a.funded } else { &a.spec };
+        let owner = if funded {
+            "filing/funded-anchored-tx"
+        } else {
+            "filing/anchored-lean"
+        };
+        let p = env.publish(f, owner, &spec.claim(keyset).unwrap());
+        let outputs = if funded { vec![funded_output] } else { vec![] };
+        let witness = a.witness(&note, outputs.clone());
+        let filing = Filing::new(p.clone(), witness.clone()).unwrap();
+        let bytes = filing.to_bytes(format);
+        let decoded = Filing::from_bytes(format, keyset, LIMIT, &bytes).unwrap();
+        assert_eq!(decoded.to_bytes(format), bytes);
+        let prefix = bytes[..9].to_vec();
+        let expected = match (format, funded) {
+            (Format::Lean, false) => 0x12,
+            (_, false) => 0x22,
+            _ => 0x23,
+        };
+        assert_eq!(prefix[8], expected);
+        let inclusion = &witness.activations[0].inclusion;
+        let included = inclusion_bytes(inclusion);
+        let at = find(&bytes, &included);
+        let anchor = a.genesis.to_bytes();
+        assert_eq!(
+            bytes[at + included.len()..][..4 + anchor.len()],
+            blob(&anchor)
+        );
+        let input = json!({
+            "activations": [{ "anchor": h(&anchor), "inclusion": inclusion_json(inclusion) }],
+            "certificate": h(a.certificate.to_bytes()),
+            "certified_signatures": h(a.certified.iter().flat_map(|s| s.0).collect::<Vec<u8>>()),
+            "claim": spec.input(keyset), "format": format_name(format),
+            "funded": outputs.iter().map(|o| h(o.to_bytes())).collect::<Vec<_>>(),
+            "note": h(note.to_bytes()), "own_note": h(a.own_note.to_bytes()),
+            "own_signed": h(a.own_signed.to_bytes()), "signatures": signatures(&p),
+            "sources": a.sources_json(),
+        });
+        f.vector(
+            &format!("filing/{name}"),
+            filing_section,
+            input,
+            json!({
+                "bytes": h(&bytes), "length": bytes.len(), "prefix": h(&prefix),
+                "publication": h(p.to_bytes(format)), "valid": true,
+            }),
+        );
+        if name == "anchored-lean" {
+            baseline = Some((bytes, inclusion.clone()));
+        }
+    }
+
+    let (bytes, inclusion) = baseline.unwrap();
+    let keyset_ref = keyset;
+    let included = inclusion_bytes(&inclusion);
+    let at = find(&bytes, &included);
+    let flip = |at: usize| replaced(&bytes, at, &[bytes[at] ^ 1]);
+    let commitment = a
+        .witnesses
+        .iter()
+        .find_map(|(_, w)| match w {
+            SourceWitness::Certified { proposal, .. } => Some(proposal.commitment_bytes()),
+            _ => None,
+        })
+        .unwrap();
+    let kind_at = find(&bytes, &commitment) - 5;
+    let path_count_at = at + 4 + inclusion.transaction.len() + 4;
+    assert_eq!(bytes[kind_at], 1);
+    let refused: Vec<(&str, &str, Vec<u8>)> = vec![
+        (
+            "source-witness-kind",
+            filing_section,
+            replaced(&bytes, kind_at, &[2]),
+        ),
+        (
+            "source-witness-of-another-proposal",
+            filing_section,
+            flip(kind_at + 5 + commitment.len() - 1),
+        ),
+        (
+            "path-count-beyond-the-bytes",
+            "The inclusion",
+            replaced(&bytes, path_count_at, &0xffff_ffffu32.to_be_bytes()),
+        ),
+        (
+            "anchor-checkpoint-flipped",
+            filing_section,
+            flip(at + included.len() + 4 + 9),
+        ),
+    ];
+    for (name, section, refused) in refused {
+        assert!(
+            Filing::from_bytes(Format::Lean, keyset_ref, LIMIT, &refused).is_err(),
+            "{name}"
+        );
+        f.vector(
+            &format!("filing/refuse-{name}"),
+            section,
+            json!({
+                "filing": h(refused), "format": format_name(Format::Lean),
+                "keyset": h(keyset.to_bytes()), "max_authorizations": LIMIT,
+            }),
+            valid(false),
+        );
+    }
+    inclusions(f, &a);
+}
+
+fn inclusions(f: &mut File, a: &Anchored) {
+    let m = &a.mined;
+    let header: [u8; 80] = serialize(&m.block.header).try_into().unwrap();
+    let section = "The inclusion";
+    let max = m.raw.len();
+    let capture = |index: usize| Inclusion::capture(&m.raw, index, max).unwrap();
+    let input = |i: &Inclusion| {
+        let mut v = inclusion_json(i);
+        v["header"] = json!(h(header));
+        v
+    };
+    for index in [1usize, 2, 3] {
+        let i = capture(index);
+        let included = i.verify(&m.chain, 1, max).unwrap();
+        assert_eq!(i.siblings.len(), 2);
+        assert_eq!(
+            included.transaction().txid(),
+            m.block.txdata[index].compute_txid().to_byte_array()
+        );
+        f.vector(
+            &format!("inclusion/index-{index}-of-4"),
+            section,
+            input(&i),
+            json!({
+                "bytes": h(inclusion_bytes(&i)), "merkle_root": h(&header[36..68]),
+                "txid": h(included.transaction().txid()), "valid": true,
+            }),
+        );
+    }
+    let good = capture(2);
+    let mut flipped = good.clone();
+    flipped.siblings[0][0] ^= 1;
+    let mut zero = good.clone();
+    zero.index = 0;
+    let mut beyond = good.clone();
+    beyond.index = 4;
+    let mut short = good.clone();
+    short.coinbase_siblings.pop();
+    let mut deep = good.clone();
+    deep.siblings = vec![[0x11; 32]; 32];
+    deep.coinbase_siblings = vec![[0x11; 32]; 32];
+    let mut as_coinbase = good.clone();
+    as_coinbase.transaction = good.coinbase.clone();
+    as_coinbase.index = 1;
+    let refused = [
+        ("sibling-flipped", flipped),
+        ("index-zero", zero),
+        ("index-beyond-the-tree", beyond),
+        ("paths-of-different-lengths", short),
+        ("32-siblings", deep),
+        ("coinbase-as-the-transaction", as_coinbase),
+    ];
+    for (name, i) in refused {
+        assert!(i.verify(&m.chain, 1, max).is_err(), "{name}");
+        f.vector(
+            &format!("inclusion/refuse-{name}"),
+            section,
+            input(&i),
             valid(false),
         );
     }

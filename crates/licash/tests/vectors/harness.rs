@@ -76,8 +76,8 @@ impl File {
             return fs::write(&self.path, self.render()).expect("write the file");
         }
         let rewrite = format!(
-            "LICASH_VECTORS=write cargo test --locked -p {} --test vectors",
-            env!("CARGO_PKG_NAME")
+            "LICASH_VECTORS=write cargo test --locked --manifest-path {}/Cargo.toml --test vectors",
+            env!("CARGO_MANIFEST_DIR")
         );
         let Some(committed) = &self.committed else {
             panic!("{} is missing: write it with `{rewrite}`", self.name);

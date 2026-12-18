@@ -55,7 +55,7 @@ The arguments for why the protocol is secure and private are in the [paper](../.
 
 ## Test vectors
 
-[vectors/](vectors/README.md) holds test vectors for chapters 01, 02, 03, 05, 06, 09, 13 and 16: for fixed inputs, the values the reference implementation computes by a chapter's rules and the inputs it refuses, as one JSON file a chapter. An implementation in another language computes each output from its input and compares. The files are built by the reference's own tests, which fail when a file and the code differ, so a vector that disagrees with a chapter shows an error in the chapter. The format, the commands and the list of files are in that directory's [README](vectors/README.md).
+[vectors/](vectors/README.md) holds test vectors for every chapter from 01 to 19: for fixed inputs, the values the reference implementation computes by a chapter's rules and the inputs it refuses, as one JSON file a chapter, or a few where crates of several workspaces compute its parts. An implementation in another language computes each output from its input and compares. The files are built by the reference's own tests, which fail when a file and the code differ, so a vector that disagrees with a chapter shows an error in the chapter. The format, the commands and the list of files are in that directory's [README](vectors/README.md).
 
 ## Conventions
 

@@ -1,0 +1,827 @@
+{
+  "chapter": "15-delivery.md",
+  "vectors": [
+    {
+      "name": "secret/payment-a",
+      "section": "The receipt secret",
+      "input": {
+        "ephemeral_secret": "3131313131313131313131313131313131313131313131313131313131313131",
+        "id": "5151515151515151515151515151515151515151515151515151515151515151",
+        "payee_wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "ack": "c0e4dac3c3b788c9fc58db09cbb9b77e4d661fe170762d86b2ca0c6cabf34cac",
+        "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+        "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tag": "5a7c9f91"
+      }
+    },
+    {
+      "name": "secret/payment-b",
+      "section": "The receipt secret",
+      "input": {
+        "ephemeral_secret": "3131313131313131313131313131313131313131313131313131313131313131",
+        "id": "5252525252525252525252525252525252525252525252525252525252525252",
+        "payee_wallet_seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "A": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+        "ack": "83f34218133ecdf83032d8d3160fcab0a09326060eb27925c64eea5c9a3631e0",
+        "commitment": "edd55bb86b08d097666cfa9dd9206ffcd943fc29c69e1e0623d57c6319dd97b7",
+        "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+        "shared": "fd9d7e7d1bc892bcbebd2af9e00c15b1d6254cd6e0147dd310b4fb00b42533f7",
+        "tag": "5a7c9f91"
+      }
+    },
+    {
+      "name": "keep/plain",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "keep/with-note",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "keep/tag-5-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "tag": "0101010101"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/tag-3-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "tag": "010101"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/key-31-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "01010101010101010101010101010101010101010101010101010101010101",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/commitment-33-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "010101010101010101010101010101010101010101010101010101010101010101",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/note-527-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "note": "0101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/note-529-bytes",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "note": "01010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/note-empty",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "note": "",
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/not-hex",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "0202020202020202020202020202020202020202020202020202020202020202",
+          "key": "0101010101010101010101010101010101010101010101010101010101010101",
+          "tag": "zz"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "keep/no-key",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "0202020202020202020202020202020202020202020202020202020202020202",
+          "tag": "01010101"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "release/with-keep",
+      "section": "Keeping a payment at release",
+      "input": {
+        "keep": {
+          "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+          "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+          "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "tag": "5a7c9f91"
+        },
+        "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "signed": "bbbbbbbbbbbbbbbb",
+        "witness": "cccccccccccccccc"
+      },
+      "output": {
+        "body": {
+          "keep": {
+            "commitment": "2a82cd8e78de5c13760f2187aa08681f6763aaa62b91c3c02b8f71facf25fcd4",
+            "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+            "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tag": "5a7c9f91"
+          },
+          "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+          "signed": "bbbbbbbbbbbbbbbb",
+          "witness": "cccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "released/kept",
+      "section": "Keeping a payment at release",
+      "input": {
+        "kept": true,
+        "unlock": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+      },
+      "output": {
+        "body": {
+          "kept": true,
+          "unlock": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+        }
+      }
+    },
+    {
+      "name": "released/not-kept",
+      "section": "Keeping a payment at release",
+      "input": {
+        "kept": false,
+        "unlock": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+      },
+      "output": {
+        "body": {
+          "unlock": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+        }
+      }
+    },
+    {
+      "name": "terms/full",
+      "section": "Terms",
+      "input": {
+        "body": {
+          "kept_for_secs": 3600,
+          "min_fee_msat": 1000
+        }
+      },
+      "output": {
+        "kept_for_secs": 3600,
+        "min_fee_msat": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "terms/default-kept-for",
+      "section": "Terms",
+      "input": {
+        "body": {
+          "min_fee_msat": 0
+        }
+      },
+      "output": {
+        "kept_for_secs": 126230400,
+        "min_fee_msat": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "terms/no-min-fee",
+      "section": "Terms",
+      "input": {
+        "body": {
+          "kept_for_secs": 5
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "terms/constants",
+      "section": "Terms",
+      "input": {},
+      "output": {
+        "default_kept_for_secs": 126230400
+      }
+    },
+    {
+      "name": "feed/query-0",
+      "section": "The feed",
+      "input": {
+        "after": "0"
+      },
+      "output": {
+        "body": {
+          "after": 0
+        },
+        "path": "/v1/inbox?after=0"
+      }
+    },
+    {
+      "name": "feed/query-1700000000123456",
+      "section": "The feed",
+      "input": {
+        "after": "1700000000123456"
+      },
+      "output": {
+        "body": {
+          "after": 1700000000123456
+        },
+        "path": "/v1/inbox?after=1700000000123456"
+      }
+    },
+    {
+      "name": "feed/page",
+      "section": "The feed",
+      "input": {
+        "entries": [
+          {
+            "ephemeral": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+            "seq": 7,
+            "tag": "5a7c9f91"
+          }
+        ],
+        "more": true
+      },
+      "output": {
+        "body": {
+          "entries": [
+            {
+              "ephemeral": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+              "seq": 7,
+              "tag": "5a7c9f91"
+            }
+          ],
+          "more": true
+        }
+      }
+    },
+    {
+      "name": "feed/empty",
+      "section": "The feed",
+      "input": {
+        "entries": [],
+        "more": false
+      },
+      "output": {
+        "body": {
+          "entries": [],
+          "more": false
+        }
+      }
+    },
+    {
+      "name": "feed/entry-decodes",
+      "section": "The feed",
+      "input": {
+        "entry": {
+          "ephemeral": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+          "seq": 7,
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "feed/entry-ephemeral-32",
+      "section": "The feed",
+      "input": {
+        "entry": {
+          "ephemeral": "0202020202020202020202020202020202020202020202020202020202020202",
+          "seq": 7,
+          "tag": "5a7c9f91"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "feed/entry-tag-8",
+      "section": "The feed",
+      "input": {
+        "entry": {
+          "ephemeral": "036930f46dd0b16d866d59d1054aa63298b357499cd1862ef16f3f55f1cafceb82",
+          "seq": 7,
+          "tag": "0202020202020202"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "take/request",
+      "section": "Taking a payment",
+      "input": {
+        "payments": [
+          {
+            "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+            "seq": 7
+          }
+        ]
+      },
+      "output": {
+        "body": {
+          "payments": [
+            {
+              "key": "0e75bd6b5252d5888105ec774da73ddefd7f7e5b8bc69e066e80dbccace4fe38",
+              "seq": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "take/answer",
+      "section": "Taking a payment",
+      "input": {
+        "payments": [
+          {
+            "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "signed": "bbbbbbbbbbbbbbbb",
+            "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          null,
+          {
+            "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "signed": "bbbbbbbbbbbbbbbb",
+            "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ]
+      },
+      "output": {
+        "body": {
+          "payments": [
+            {
+              "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+              "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "signed": "bbbbbbbbbbbbbbbb",
+              "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            },
+            null,
+            {
+              "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+              "signed": "bbbbbbbbbbbbbbbb",
+              "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "take/payment-from-receipt",
+      "section": "Taking a payment",
+      "input": {
+        "hub": "https://hub.example",
+        "receipt": {
+          "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+          "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "signed": "bbbbbbbbbbbbbbbb",
+          "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "output": {
+        "payment": {
+          "hub": "https://hub.example",
+          "keyset": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+          "note": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "signed": "bbbbbbbbbbbbbbbb",
+          "unlock": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "take/ask-100",
+      "section": "Taking a payment",
+      "input": {
+        "count": 100,
+        "key_bytes": 32
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "take/ask-101",
+      "section": "Taking a payment",
+      "input": {
+        "count": 101,
+        "key_bytes": 32
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "take/key-31",
+      "section": "Taking a payment",
+      "input": {
+        "count": 1,
+        "key_bytes": 31
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "ack/request",
+      "section": "Acknowledging",
+      "input": {
+        "acks": [
+          {
+            "ack": "0202020202020202020202020202020202020202020202020202020202020202",
+            "key": "0101010101010101010101010101010101010101010101010101010101010101"
+          }
+        ]
+      },
+      "output": {
+        "body": {
+          "acks": [
+            {
+              "ack": "0202020202020202020202020202020202020202020202020202020202020202",
+              "key": "0101010101010101010101010101010101010101010101010101010101010101"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ack/answer",
+      "section": "Acknowledging",
+      "input": {
+        "acked": [
+          true,
+          false
+        ]
+      },
+      "output": {
+        "body": {
+          "acked": [
+            true,
+            false
+          ]
+        }
+      }
+    },
+    {
+      "name": "acks/request",
+      "section": "Asking for acknowledgements",
+      "input": {
+        "keys": [
+          "0101010101010101010101010101010101010101010101010101010101010101",
+          "0303030303030303030303030303030303030303030303030303030303030303"
+        ]
+      },
+      "output": {
+        "body": {
+          "keys": [
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "0303030303030303030303030303030303030303030303030303030303030303"
+          ]
+        }
+      }
+    },
+    {
+      "name": "acks/answer",
+      "section": "Asking for acknowledgements",
+      "input": {
+        "acks": [
+          "0202020202020202020202020202020202020202020202020202020202020202",
+          null
+        ]
+      },
+      "output": {
+        "body": {
+          "acks": [
+            "0202020202020202020202020202020202020202020202020202020202020202",
+            null
+          ]
+        }
+      }
+    },
+    {
+      "name": "note/sealed-528",
+      "section": "Keeping a payment at release",
+      "input": {
+        "note_bytes": 528
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "note/sealed-527",
+      "section": "Keeping a payment at release",
+      "input": {
+        "note_bytes": 527
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/sealed-529",
+      "section": "Keeping a payment at release",
+      "input": {
+        "note_bytes": 529
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "note/sealed-0",
+      "section": "Keeping a payment at release",
+      "input": {
+        "note_bytes": 0
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "limits/constants",
+      "section": "The feed",
+      "input": {},
+      "output": {
+        "max_asked": 100,
+        "max_entries": 1000,
+        "note_sealed": 528,
+        "tag_bytes": 4
+      }
+    },
+    {
+      "name": "text/words",
+      "section": "The plaintext",
+      "input": {
+        "text": "  for the  pizza "
+      },
+      "output": {
+        "text": "for the pizza",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/white-space-kinds",
+      "section": "The plaintext",
+      "input": {
+        "text": "a\tb\nc d e"
+      },
+      "output": {
+        "text": "a b c d e",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/200-bytes",
+      "section": "The plaintext",
+      "input": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "output": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/201-bytes",
+      "section": "The plaintext",
+      "input": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/two-words-200",
+      "section": "The plaintext",
+      "input": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/multi-byte-200",
+      "section": "The plaintext",
+      "input": {
+        "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "output": {
+        "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/multi-byte-202",
+      "section": "The plaintext",
+      "input": {
+        "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/empty",
+      "section": "The plaintext",
+      "input": {
+        "text": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/only-white-space",
+      "section": "The plaintext",
+      "input": {
+        "text": " \t\n "
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/control-bell",
+      "section": "The plaintext",
+      "input": {
+        "text": "a\u0007b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/control-c1",
+      "section": "The plaintext",
+      "input": {
+        "text": "ab"
+      },
+      "output": {
+        "text": "a b",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/reorder-rlo",
+      "section": "The plaintext",
+      "input": {
+        "text": "a‮b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/reorder-isolate",
+      "section": "The plaintext",
+      "input": {
+        "text": "a⁦b⁩"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/reorder-mark",
+      "section": "The plaintext",
+      "input": {
+        "text": "a‎b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/arabic-letter-mark",
+      "section": "The plaintext",
+      "input": {
+        "text": "a؜b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/zero-width-space",
+      "section": "The plaintext",
+      "input": {
+        "text": "a​b"
+      },
+      "output": {
+        "text": "a​b",
+        "valid": true
+      }
+    },
+    {
+      "name": "text/emoji",
+      "section": "The plaintext",
+      "input": {
+        "text": "pizza 🍕"
+      },
+      "output": {
+        "text": "pizza 🍕",
+        "valid": true
+      }
+    }
+  ]
+}

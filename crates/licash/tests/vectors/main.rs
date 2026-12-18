@@ -4,6 +4,7 @@
 
 use licash::Error;
 
+mod chain;
 mod claim;
 /// The framing the chapters share is crate-private: compiled again here so
 /// that the vectors come from its own code.
@@ -16,3 +17,4 @@ mod notes;
 mod payments;
 mod primitives;
 mod proofs;
+mod recovery;

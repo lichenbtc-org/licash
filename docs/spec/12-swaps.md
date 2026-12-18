@@ -1,6 +1,6 @@
 # Swap providers
 
-This chapter specifies the HTTP API of a swap provider: what differs from a hub's transport and problems, the info document, features, fees, the table of every route, and the swaps of notes between hubs (one lock, several locks, and giving a lock up). The Lightning sections are in this chapter too, and everything on Bitcoin is in [13-swaps-onchain.md](13-swaps-onchain.md). A reader needs the notation of the [README](README.md), [01-primitives.md](01-primitives.md), the hub API of [04-hub-api.md](04-hub-api.md) and the locks of [06-locks.md](06-locks.md).
+This chapter specifies the HTTP API of a swap provider: what differs from a hub's transport and problems, the info document, features, fees, the table of every route, and the swaps of notes between hubs (one lock, several locks, and giving a lock up). The Lightning sections are in this chapter too, and everything on Bitcoin is in [13-swaps-onchain.md](13-swaps-onchain.md). A reader needs the notation of the [README](README.md), [01-primitives.md](01-primitives.md), the hub API of [04-hub-api.md](04-hub-api.md) and the locks of [06-locks.md](06-locks.md). Test vectors for this chapter are in [vectors/12-swaps.json](vectors/12-swaps.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

@@ -1,6 +1,6 @@
 # Delivering payments
 
-This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, and the payment note that travels with a payment. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does.
+This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, and the payment note that travels with a payment. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does. Test vectors for this chapter are in [vectors/15-delivery.json](vectors/15-delivery.json) and [vectors/15-delivery-wallet.json](vectors/15-delivery-wallet.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

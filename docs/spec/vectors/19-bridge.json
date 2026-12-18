@@ -1,0 +1,4062 @@
+{
+  "chapter": "19-bridge.md",
+  "vectors": [
+    {
+      "name": "account-key/alice-bridge-1",
+      "section": "The account key",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "bridges": "40539f596fac75393ff98358294b939d1bdf92e17e9511bdadf12d1c7aa1799d",
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "odd_y": true,
+        "secret": "9f7c7bd8237c2dc868f29364ad7f851b9cfdc54431cd1c9e3f3720ba515dd9bc"
+      }
+    },
+    {
+      "name": "account-key/alice-bridge-2",
+      "section": "The account key",
+      "input": {
+        "nostr": "4343434343434343434343434343434343434343434343434343434343434343",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "bridges": "40539f596fac75393ff98358294b939d1bdf92e17e9511bdadf12d1c7aa1799d",
+        "key": "918fc9f18c505144aa6370f793c4c60f8a1ba19ed3d0dcbbb76f0dc3c2bc5b0e",
+        "odd_y": false,
+        "secret": "5e04c2f166eb1e27ef0fa4852eac6ed700de7f1e9af7dea3f5c0592597e264fc"
+      }
+    },
+    {
+      "name": "account-key/bob-bridge-1",
+      "section": "The account key",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "bridges": "3f1f4588474c9eaaa5c7133e926fdb5e21d8980000b849ba5cfbb7f81170ac90",
+        "key": "f568958e1279db9028e8e9c864336c5e7dc9ea6a08239695e21f22961ff491e6",
+        "odd_y": true,
+        "secret": "699c08d7f1d8160dd9f238e832d37aa2b4bc22483b5de67bdba9b17e6f61d763"
+      }
+    },
+    {
+      "name": "account-key/hub-seed-bridge-1",
+      "section": "The account key",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "bridges": "c4955212b132298ad167383ac94329ac71b08de4f6655f071c912c18a737c90f",
+        "key": "bcf49983f41cf1c3643d3c66e6e19e1acd2ebc0d76c9493810b519a209696289",
+        "odd_y": false,
+        "secret": "e92c66e977f71dbedddbf171af34c8bc5eb86ae35a8735cad5eadb51157d5056"
+      }
+    },
+    {
+      "name": "account-key/nostr-uppercase",
+      "section": "The account key",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "account-key/nostr-too-short",
+      "section": "The account key",
+      "input": {
+        "nostr": "42424242424242424242424242424242424242424242424242424242424242",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "account-key/nostr-too-long",
+      "section": "The account key",
+      "input": {
+        "nostr": "424242424242424242424242424242424242424242424242424242424242424242",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "account-key/nostr-not-hex",
+      "section": "The account key",
+      "input": {
+        "nostr": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "account-key/nostr-empty",
+      "section": "The account key",
+      "input": {
+        "nostr": "",
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/plain",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com"
+      },
+      "output": {
+        "audience": "https://bridge.example.com"
+      }
+    },
+    {
+      "name": "audience/trailing-slash",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/"
+      },
+      "output": {
+        "audience": "https://bridge.example.com"
+      }
+    },
+    {
+      "name": "audience/many-trailing-slashes",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com///"
+      },
+      "output": {
+        "audience": "https://bridge.example.com"
+      }
+    },
+    {
+      "name": "audience/surrounding-whitespace",
+      "section": "Audience",
+      "input": {
+        "url": "  https://bridge.example.com/\n"
+      },
+      "output": {
+        "audience": "https://bridge.example.com"
+      }
+    },
+    {
+      "name": "audience/uppercase-scheme-and-host",
+      "section": "Audience",
+      "input": {
+        "url": "HTTPS://Bridge.Example.COM"
+      },
+      "output": {
+        "audience": "https://bridge.example.com"
+      }
+    },
+    {
+      "name": "audience/port",
+      "section": "Audience",
+      "input": {
+        "url": "http://LOCALHOST:8080"
+      },
+      "output": {
+        "audience": "http://localhost:8080"
+      }
+    },
+    {
+      "name": "audience/path-prefix",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/api"
+      },
+      "output": {
+        "audience": "https://bridge.example.com/api"
+      }
+    },
+    {
+      "name": "audience/path-prefix-trailing",
+      "section": "Audience",
+      "input": {
+        "url": "https://Bridge.example.com/Api/V1//"
+      },
+      "output": {
+        "audience": "https://bridge.example.com/Api/V1"
+      }
+    },
+    {
+      "name": "audience/path-case-kept",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/MixedCase"
+      },
+      "output": {
+        "audience": "https://bridge.example.com/MixedCase"
+      }
+    },
+    {
+      "name": "audience/path-holds-scheme",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/a://B"
+      },
+      "output": {
+        "audience": "https://bridge.example.com/a://B"
+      }
+    },
+    {
+      "name": "audience/non-ascii-host",
+      "section": "Audience",
+      "input": {
+        "url": "https://BÜCHER.example"
+      },
+      "output": {
+        "audience": "https://bÜcher.example"
+      }
+    },
+    {
+      "name": "audience/onion",
+      "section": "Audience",
+      "input": {
+        "url": "http://ABCDEFGHIJKLMNOP.onion"
+      },
+      "output": {
+        "audience": "http://abcdefghijklmnop.onion"
+      }
+    },
+    {
+      "name": "audience/ftp",
+      "section": "Audience",
+      "input": {
+        "url": "ftp://bridge.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/no-scheme",
+      "section": "Audience",
+      "input": {
+        "url": "bridge.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/scheme-only",
+      "section": "Audience",
+      "input": {
+        "url": "https://"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/empty-authority",
+      "section": "Audience",
+      "input": {
+        "url": "https:///api"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/userinfo",
+      "section": "Audience",
+      "input": {
+        "url": "https://user@bridge.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/userinfo-in-path",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/a@b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/query",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com?x=1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/query-in-path",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/api?x=1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/fragment",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/#top"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/backslash",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com\\api"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/inner-whitespace",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge .example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/control-character",
+      "section": "Audience",
+      "input": {
+        "url": "https://bridge.example.com/"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "audience/empty",
+      "section": "Audience",
+      "input": {
+        "url": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "digest/register",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/register",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "7de815cbb3658e0a397a3883d8bbc45331c6292bc8c279b543a427e3789fbe8b"
+      }
+    },
+    {
+      "name": "digest/pairing",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}"
+      },
+      "output": {
+        "digest": "e0375ec35155c0f55ec3f54ef2f4a93c1a7815192b5b89568f3cd66877b9eb49"
+      }
+    },
+    {
+      "name": "digest/account",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/account",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "8827e345a6b07871927375c81791645b47b1fdb16aa6d2f7570e804eebf5a677"
+      }
+    },
+    {
+      "name": "digest/path-prefix",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://b.example.com/api",
+        "path": "/v1/bridge/account",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "bb1fe3cc61be3c71ecb79494c6adaf65907997f5c67b00355f709d3e11a27b34"
+      }
+    },
+    {
+      "name": "digest/at-zero",
+      "section": "The digest",
+      "input": {
+        "at": "0",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/account",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "5f9fb34d0b0b70b471be55d019b15848b459be1804cc670c11def7e456f4dee1"
+      }
+    },
+    {
+      "name": "digest/at-negative",
+      "section": "The digest",
+      "input": {
+        "at": "-1",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/account",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "bf119809fe10fa1a4a7f18c8219437cf6e0e903010cb7f8ee98f10057a3d478f"
+      }
+    },
+    {
+      "name": "digest/at-max",
+      "section": "The digest",
+      "input": {
+        "at": "9223372036854775807",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/account",
+        "request": "{}"
+      },
+      "output": {
+        "digest": "f668c77638c2c1f83f35081aaf9a76096a3fecd26b0ad7a460501ab12011d3a6"
+      }
+    },
+    {
+      "name": "digest/empty-request",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/account",
+        "request": ""
+      },
+      "output": {
+        "digest": "b669b753332c08daef27a82e66337e4c982d6d06c6c3b7ad4bf30a103598d2de"
+      }
+    },
+    {
+      "name": "digest/long-request",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "path": "/v1/bridge/revoke",
+        "request": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "output": {
+        "digest": "16083516b5af5460b30606f61ae1111d7f408a7458a4c988ff75f7d7f2af0bf4"
+      }
+    },
+    {
+      "name": "digest/separator-binds-audience-and-path",
+      "section": "The digest",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://a.example.com/b",
+        "path": "",
+        "request": "c"
+      },
+      "output": {
+        "digest": "960b48401883c2fe42d3aa8c29e02ddd73423fd3e62d10dfce6732975827be3b"
+      }
+    },
+    {
+      "name": "signed/register",
+      "section": "Signed requests",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "digest": "e0375ec35155c0f55ec3f54ef2f4a93c1a7815192b5b89568f3cd66877b9eb49",
+        "envelope": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        },
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "signed/negative-time",
+      "section": "Signed requests",
+      "input": {
+        "at": "-1",
+        "audience": "https://bridge.example.com",
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "path": "/v1/bridge/account",
+        "request": "{}",
+        "signature": "1eb7ccde803d34c0fe9f01cad23b3065bba332af583326408a7192d8aa838ab2bd2552c6271d2570da5610e34250076df6e286c54a17d39c698ba17b63e2d1ec",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "digest": "bf119809fe10fa1a4a7f18c8219437cf6e0e903010cb7f8ee98f10057a3d478f",
+        "envelope": {
+          "at": -1,
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{}",
+          "signature": "1eb7ccde803d34c0fe9f01cad23b3065bba332af583326408a7192d8aa838ab2bd2552c6271d2570da5610e34250076df6e286c54a17d39c698ba17b63e2d1ec"
+        },
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "signed/messy-audience",
+      "section": "Audience",
+      "input": {
+        "at": "1700000000",
+        "audience": "  HTTPS://Bridge.Example.com/api/ ",
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "path": "/v1/bridge/register",
+        "request": "{}",
+        "signature": "80981bf37ba16b6c3999128542c4d5daa747ba385f8f5beebb5578f0252a98ad2656da050ce5514c23db22ee11ef78e08742afaf64bfe70df3bbb32b97066321",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "digest": "f05701cfb92f705d4ffba2ac4e95db84795312b6fa6ddb0fac1da978b2204822",
+        "envelope": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com/api",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{}",
+          "signature": "80981bf37ba16b6c3999128542c4d5daa747ba385f8f5beebb5578f0252a98ad2656da050ce5514c23db22ee11ef78e08742afaf64bfe70df3bbb32b97066321"
+        },
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "signed/no-audience",
+      "section": "Audience",
+      "input": {
+        "at": "1700000000",
+        "audience": "ftp://bridge.example.com",
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "path": "/v1/bridge/register",
+        "request": "{}",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/accepted",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "verify/clock-ahead-300",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1699999700",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "verify/clock-behind-300",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000300",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "verify/clock-ahead-301",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1699999699",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/clock-behind-301",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000301",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/another-audience",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/no-audience-listed",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/another-path",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/account",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/path-with-prefix",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/api/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/request-changed",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-124\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/at-changed",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000001",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/signature-changed",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/another-key",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "f568958e1279db9028e8e9c864336c5e7dc9ea6a08239695e21f22961ff491e6",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/key-31-bytes",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b94556",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/signature-63-bytes",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9cced"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/signature-65-bytes",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/audience-not-normalized",
+      "section": "Checks, in order",
+      "input": {
+        "at": "1700000000",
+        "audience": "https://BRIDGE.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{}",
+        "signature": "073d6125c3dcd47bf6eab1eeecd1d2b6fe2f0c5c0c6a7126e093d273c0610b92275a99a6c3fa9b536c60c746733b0b57710871fa458b919d17498ea74e3f641e"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "verify/at-minimum",
+      "section": "Checks, in order",
+      "input": {
+        "at": "-9223372036854775808",
+        "audience": "https://bridge.example.com",
+        "audiences": [
+          "https://bridge.example.com",
+          "https://other.example.com"
+        ],
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "now": "1700000000",
+        "path": "/v1/bridge/register",
+        "request": "{\"pairing\":\"abc-123\"}",
+        "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/uppercase-hex",
+      "section": "Signed requests",
+      "input": {
+        "audiences": [
+          "https://bridge.example.com"
+        ],
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "7C09B590E642943AD541B64DAAE6EB70B85E6119041BA13EDEEBCD79B9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49BAF508898B1230AB5006770A410E461BD2EE611919AE411A71AD150E22DBCE43F378CC9E1D3663C99195E058A2F854126EF5CBA5E3ED8814E48BA4B9CCEDE0"
+        },
+        "now": "1700000000",
+        "path": "/v1/bridge/register"
+      },
+      "output": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "valid": true
+      }
+    },
+    {
+      "name": "envelope/key-not-hex",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/signature-not-hex",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "0g"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/at-missing",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/at-text",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": "1700000000",
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/at-fractional",
+      "section": "Signed requests",
+      "input": {
+        "body": "{\"at\":1.5,\"audience\":\"https://bridge.example.com\",\"key\":\"7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605\",\"request\":\"{\\\"pairing\\\":\\\"abc-123\\\"}\",\"signature\":\"49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0\"}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/request-object",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": {},
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/audience-number",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": 7,
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/key-missing",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "envelope/unknown-field",
+      "section": "Signed requests",
+      "input": {
+        "body": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "extra": true,
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        }
+      },
+      "output": {
+        "json": {
+          "at": 1700000000,
+          "audience": "https://bridge.example.com",
+          "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+          "request": "{\"pairing\":\"abc-123\"}",
+          "signature": "49baf508898b1230ab5006770a410e461bd2ee611919ae411a71ad150e22dbce43f378cc9e1d3663c99195e058a2f854126ef5cba5e3ed8814e48ba4b9ccede0"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "export/empty",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "added": 0,
+        "amount": "0",
+        "ephemeral": "023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d",
+        "format": 3,
+        "known": 0,
+        "locked": "0",
+        "locks": 0,
+        "source": "4242424242424242424242424242424242424242424242424242424242424242",
+        "to": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605",
+        "unknown": 0,
+        "valid": true
+      }
+    },
+    {
+      "name": "export/refused-to-another-key",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "034242424242424242424242424242424242424242424242424242424242424242f568958e1279db9028e8e9c864336c5e7dc9ea6a08239695e21f22961ff491e6023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-source-changed",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0343434343434343434343434343434343434343434343434343434343434343437c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-ephemeral-identity",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605000000000000000000000000000000000000000000000000000000000000000000914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-ephemeral-off-curve",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b945560502ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-ephemeral-another-point",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b94556050279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-0",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0042424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-1",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0142424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-2",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0242424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-4",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0442424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-5",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0542424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-format-255",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "ff42424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a487",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-body-changed",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a486",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-body-cut",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a4",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-body-extended",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9ff85a731e0e2043f7e4f1679ec3c0da66c12595c525151a48700",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-tag-only",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2fa9",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-shorter-than-header-and-tag",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "0342424242424242424242424242424242424242424242424242424242424242427c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605023b9bd318c5cc0bba01d6c605d80c688f984227cc3314f525df041e74798f4a1d914560acdd0b80e41bd5b5863e3f2f",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "export/refused-empty",
+      "section": "The sealed export",
+      "input": {
+        "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+        "sealed": "",
+        "wallet_seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-full",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "lightning_address": "bridge.example.com",
+          "max_balance": 100000000,
+          "max_payment": 10000000,
+          "name": "Example bridge",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": false,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "relays": [
+            "wss://relay.example.com",
+            "wss://relay.example.org"
+          ]
+        },
+        "type": "Info"
+      },
+      "output": {
+        "json": {
+          "hub": "https://hub.example.com",
+          "lightning_address": "bridge.example.com",
+          "max_balance": 100000000,
+          "max_payment": 10000000,
+          "name": "Example bridge",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": false,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "relays": [
+            "wss://relay.example.com",
+            "wss://relay.example.org"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/info-required-only",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "bitcoin",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 0,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "json": {
+          "hub": "https://hub.example.com",
+          "network": "bitcoin",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 0,
+            "ppm": 0
+          },
+          "relays": []
+        }
+      }
+    },
+    {
+      "name": "json/info-unknown-field",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "color": "#ff9900",
+          "hub": "https://hub.example.com",
+          "network": "signet",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0,
+            "tier": "gold"
+          },
+          "relays": [
+            "wss://relay.example.com"
+          ]
+        },
+        "type": "Info"
+      },
+      "output": {
+        "json": {
+          "hub": "https://hub.example.com",
+          "network": "signet",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": [
+            "wss://relay.example.com"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/info-without-network",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-without-hub",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-without-nostr",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-without-relays",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          }
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-without-open",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-without-receive-fee",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-fee-without-ppm",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": true,
+          "receive_fee": {
+            "base_msat": 1000
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-open-text",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "hub": "https://hub.example.com",
+          "network": "regtest",
+          "nostr": "4242424242424242424242424242424242424242424242424242424242424242",
+          "open": "true",
+          "receive_fee": {
+            "base_msat": 1000,
+            "ppm": 0
+          },
+          "relays": []
+        },
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/info-negative-max-payment",
+      "section": "The info document",
+      "input": {
+        "body": "{\"hub\":\"https://hub.example.com\",\"max_payment\":-1,\"network\":\"regtest\",\"nostr\":\"4242424242424242424242424242424242424242424242424242424242424242\",\"open\":true,\"receive_fee\":{\"base_msat\":1000,\"ppm\":0},\"relays\":[]}",
+        "type": "Info"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/register-pairing",
+      "section": "register",
+      "input": {
+        "body": {
+          "pairing": "abc-123"
+        },
+        "type": "Register"
+      },
+      "output": {
+        "json": {
+          "pairing": "abc-123"
+        }
+      }
+    },
+    {
+      "name": "json/register-empty",
+      "section": "register",
+      "input": {
+        "body": {},
+        "type": "Register"
+      },
+      "output": {
+        "json": {}
+      }
+    },
+    {
+      "name": "json/register-unknown-field",
+      "section": "register",
+      "input": {
+        "body": {
+          "extra": 1,
+          "pairing": "x"
+        },
+        "type": "Register"
+      },
+      "output": {
+        "json": {
+          "pairing": "x"
+        }
+      }
+    },
+    {
+      "name": "json/register-pairing-number",
+      "section": "register",
+      "input": {
+        "body": {
+          "pairing": 7
+        },
+        "type": "Register"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/account-empty",
+      "section": "account",
+      "input": {
+        "body": {},
+        "type": "Empty"
+      },
+      "output": {
+        "json": {}
+      }
+    },
+    {
+      "name": "json/account-unknown-field",
+      "section": "account",
+      "input": {
+        "body": {
+          "extra": 1
+        },
+        "type": "Empty"
+      },
+      "output": {
+        "json": {}
+      }
+    },
+    {
+      "name": "json/connect-full",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 2000000,
+            "period": "monthly"
+          },
+          "expires_at": 1700086400,
+          "max_payment": 500000,
+          "name": "Stacker News",
+          "permissions": [
+            "receive",
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 2000000,
+            "period": "monthly"
+          },
+          "expires_at": 1700086400,
+          "max_payment": 500000,
+          "name": "Stacker News",
+          "permissions": [
+            "receive",
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-minimal",
+      "section": "connect",
+      "input": {
+        "body": {
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-budget-daily",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "daily"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 1000,
+            "period": "daily"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-budget-weekly",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "weekly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 1000,
+            "period": "weekly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-budget-monthly",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "monthly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 1000,
+            "period": "monthly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-budget-yearly",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "yearly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 1000,
+            "period": "yearly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-budget-never",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "never"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 1000,
+            "period": "never"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "json/connect-period-hourly",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000,
+            "period": "hourly"
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-permission-admin",
+      "section": "connect",
+      "input": {
+        "body": {
+          "name": "Zeus",
+          "permissions": [
+            "admin"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-permission-uppercase",
+      "section": "connect",
+      "input": {
+        "body": {
+          "name": "Zeus",
+          "permissions": [
+            "Pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-without-name",
+      "section": "connect",
+      "input": {
+        "body": {
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-without-permissions",
+      "section": "connect",
+      "input": {
+        "body": {
+          "name": "Zeus"
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-budget-without-period",
+      "section": "connect",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 1000
+          },
+          "name": "Zeus",
+          "permissions": [
+            "pay"
+          ]
+        },
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connect-fractional-max-payment",
+      "section": "connect",
+      "input": {
+        "body": "{\"max_payment\":1.5,\"name\":\"Zeus\",\"permissions\":[\"pay\"]}",
+        "type": "Connect"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connected",
+      "section": "connect",
+      "input": {
+        "body": {
+          "connection": {
+            "budget": {
+              "amount": 10000000,
+              "period": "weekly"
+            },
+            "created_at": 1700000000,
+            "key": "3131313131313131313131313131313131313131313131313131313131313131",
+            "name": "Stacker News",
+            "permissions": [
+              "pay",
+              "receive"
+            ],
+            "revoked": false,
+            "spent": 0
+          },
+          "uri": "nostr+walletconnect://4242424242424242424242424242424242424242424242424242424242424242?secret=3232323232323232323232323232323232323232323232323232323232323232&relay=wss%3A%2F%2Frelay.example.com"
+        },
+        "type": "Connected"
+      },
+      "output": {
+        "json": {
+          "connection": {
+            "budget": {
+              "amount": 10000000,
+              "period": "weekly"
+            },
+            "created_at": 1700000000,
+            "key": "3131313131313131313131313131313131313131313131313131313131313131",
+            "name": "Stacker News",
+            "permissions": [
+              "pay",
+              "receive"
+            ],
+            "revoked": false,
+            "spent": 0
+          },
+          "uri": "nostr+walletconnect://4242424242424242424242424242424242424242424242424242424242424242?secret=3232323232323232323232323232323232323232323232323232323232323232&relay=wss%3A%2F%2Frelay.example.com"
+        }
+      }
+    },
+    {
+      "name": "json/connection-full",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "budget": {
+            "amount": 2000000,
+            "period": "never"
+          },
+          "created_at": 1700000000,
+          "expires_at": 1700003600,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "max_payment": 500000,
+          "name": "Stacker News",
+          "permissions": [
+            "pay",
+            "receive"
+          ],
+          "revoked": true,
+          "spent": 123000
+        },
+        "type": "Connection"
+      },
+      "output": {
+        "json": {
+          "budget": {
+            "amount": 2000000,
+            "period": "never"
+          },
+          "created_at": 1700000000,
+          "expires_at": 1700003600,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "max_payment": 500000,
+          "name": "Stacker News",
+          "permissions": [
+            "pay",
+            "receive"
+          ],
+          "revoked": true,
+          "spent": 123000
+        }
+      }
+    },
+    {
+      "name": "json/connection-minimal",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "created_at": 1700000000,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "name": "Stacker News",
+          "permissions": [
+            "receive"
+          ],
+          "revoked": false,
+          "spent": 0
+        },
+        "type": "Connection"
+      },
+      "output": {
+        "json": {
+          "created_at": 1700000000,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "name": "Stacker News",
+          "permissions": [
+            "receive"
+          ],
+          "revoked": false,
+          "spent": 0
+        }
+      }
+    },
+    {
+      "name": "json/connection-without-spent",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "created_at": 1700000000,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "name": "Stacker News",
+          "permissions": [
+            "pay",
+            "receive"
+          ],
+          "revoked": false
+        },
+        "type": "Connection"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/connection-revoked-text",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "created_at": 1700000000,
+          "key": "3131313131313131313131313131313131313131313131313131313131313131",
+          "name": "Stacker News",
+          "permissions": [
+            "pay",
+            "receive"
+          ],
+          "revoked": "no",
+          "spent": 0
+        },
+        "type": "Connection"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/account-empty-account",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "activity": [],
+          "balance": 0,
+          "connections": [],
+          "reserved": 0
+        },
+        "type": "Account"
+      },
+      "output": {
+        "json": {
+          "activity": [],
+          "balance": 0,
+          "connections": [],
+          "reserved": 0
+        }
+      }
+    },
+    {
+      "name": "json/account-full",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "activity": [
+            {
+              "amount": 21000,
+              "connection": "3131313131313131313131313131313131313131313131313131313131313131",
+              "created_at": 1700000000,
+              "description": "coffee",
+              "direction": "outgoing",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "preimage": "1212121212121212121212121212121212121212121212121212121212121212",
+              "settled_at": 1700000005,
+              "state": "settled"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "incoming",
+              "failure": "no route",
+              "fee": 0,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "failed"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "description": "Dust donation",
+              "direction": "outgoing",
+              "dust_donation": true,
+              "fee": 0,
+              "hash": "1313131313131313131313131313131313131313131313131313131313131313",
+              "invoice": "",
+              "settled_at": 1700000000,
+              "state": "settled"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "incoming",
+              "dust_donation": false,
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "expired"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "outgoing",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "pending"
+            }
+          ],
+          "balance": 5000000,
+          "connections": [
+            {
+              "created_at": 1700000000,
+              "key": "3131313131313131313131313131313131313131313131313131313131313131",
+              "name": "Stacker News",
+              "permissions": [
+                "pay",
+                "receive"
+              ],
+              "revoked": false,
+              "spent": 0
+            }
+          ],
+          "dust": 800,
+          "lightning_address": "alice@bridge.example.com",
+          "reserved": 24000,
+          "withdrawable": 4900000,
+          "zap_key": "1414141414141414141414141414141414141414141414141414141414141414"
+        },
+        "type": "Account"
+      },
+      "output": {
+        "json": {
+          "activity": [
+            {
+              "amount": 21000,
+              "connection": "3131313131313131313131313131313131313131313131313131313131313131",
+              "created_at": 1700000000,
+              "description": "coffee",
+              "direction": "outgoing",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "preimage": "1212121212121212121212121212121212121212121212121212121212121212",
+              "settled_at": 1700000005,
+              "state": "settled"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "incoming",
+              "failure": "no route",
+              "fee": 0,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "failed"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "description": "Dust donation",
+              "direction": "outgoing",
+              "dust_donation": true,
+              "fee": 0,
+              "hash": "1313131313131313131313131313131313131313131313131313131313131313",
+              "invoice": "",
+              "settled_at": 1700000000,
+              "state": "settled"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "incoming",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "expired"
+            },
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "outgoing",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "pending"
+            }
+          ],
+          "balance": 5000000,
+          "connections": [
+            {
+              "created_at": 1700000000,
+              "key": "3131313131313131313131313131313131313131313131313131313131313131",
+              "name": "Stacker News",
+              "permissions": [
+                "pay",
+                "receive"
+              ],
+              "revoked": false,
+              "spent": 0
+            }
+          ],
+          "dust": 800,
+          "lightning_address": "alice@bridge.example.com",
+          "reserved": 24000,
+          "withdrawable": 4900000,
+          "zap_key": "1414141414141414141414141414141414141414141414141414141414141414"
+        }
+      }
+    },
+    {
+      "name": "json/account-without-activity",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "balance": 0,
+          "connections": [],
+          "reserved": 0
+        },
+        "type": "Account"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/account-negative-balance",
+      "section": "The shared objects",
+      "input": {
+        "body": "{\"activity\":[],\"balance\":-1,\"connections\":[],\"reserved\":0}",
+        "type": "Account"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/account-state-unknown",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "activity": [
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "outgoing",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "done"
+            }
+          ],
+          "balance": 0,
+          "connections": [],
+          "reserved": 0
+        },
+        "type": "Account"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/account-direction-unknown",
+      "section": "The shared objects",
+      "input": {
+        "body": {
+          "activity": [
+            {
+              "amount": 21000,
+              "created_at": 1700000000,
+              "direction": "both",
+              "fee": 3000,
+              "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "invoice": "lnbc10n1pexample",
+              "state": "settled"
+            }
+          ],
+          "balance": 0,
+          "connections": [],
+          "reserved": 0
+        },
+        "type": "Account"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "period/daily",
+      "section": "The shared objects",
+      "input": {
+        "period": "daily"
+      },
+      "output": {
+        "seconds": 86400
+      }
+    },
+    {
+      "name": "period/weekly",
+      "section": "The shared objects",
+      "input": {
+        "period": "weekly"
+      },
+      "output": {
+        "seconds": 604800
+      }
+    },
+    {
+      "name": "period/monthly",
+      "section": "The shared objects",
+      "input": {
+        "period": "monthly"
+      },
+      "output": {
+        "seconds": 2592000
+      }
+    },
+    {
+      "name": "period/yearly",
+      "section": "The shared objects",
+      "input": {
+        "period": "yearly"
+      },
+      "output": {
+        "seconds": 31536000
+      }
+    },
+    {
+      "name": "period/never",
+      "section": "The shared objects",
+      "input": {
+        "period": "never"
+      },
+      "output": {
+        "seconds": null
+      }
+    },
+    {
+      "name": "json/revoke",
+      "section": "revoke",
+      "input": {
+        "body": {
+          "key": "3131313131313131313131313131313131313131313131313131313131313131"
+        },
+        "type": "Revoke"
+      },
+      "output": {
+        "json": {
+          "key": "3131313131313131313131313131313131313131313131313131313131313131"
+        }
+      }
+    },
+    {
+      "name": "json/revoke-without-key",
+      "section": "revoke",
+      "input": {
+        "body": {},
+        "type": "Revoke"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/top-up",
+      "section": "top-up",
+      "input": {
+        "body": {
+          "amount": 21000000
+        },
+        "type": "TopUp"
+      },
+      "output": {
+        "json": {
+          "amount": 21000000
+        }
+      }
+    },
+    {
+      "name": "json/top-up-negative",
+      "section": "top-up",
+      "input": {
+        "body": "{\"amount\":-1}",
+        "type": "TopUp"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/top-up-fractional",
+      "section": "top-up",
+      "input": {
+        "body": "{\"amount\":1.5}",
+        "type": "TopUp"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/top-up-without-amount",
+      "section": "top-up",
+      "input": {
+        "body": {},
+        "type": "TopUp"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/invoice",
+      "section": "top-up",
+      "input": {
+        "body": {
+          "amount": 21000000,
+          "credits": 20978000,
+          "expires_at": 1700003600,
+          "hash": "1515151515151515151515151515151515151515151515151515151515151515",
+          "invoice": "lnbc210u1pexample"
+        },
+        "type": "Invoice"
+      },
+      "output": {
+        "json": {
+          "amount": 21000000,
+          "credits": 20978000,
+          "expires_at": 1700003600,
+          "hash": "1515151515151515151515151515151515151515151515151515151515151515",
+          "invoice": "lnbc210u1pexample"
+        }
+      }
+    },
+    {
+      "name": "json/invoice-without-credits",
+      "section": "top-up",
+      "input": {
+        "body": {
+          "amount": 21000000,
+          "expires_at": 1700003600,
+          "hash": "1515151515151515151515151515151515151515151515151515151515151515",
+          "invoice": "lnbc210u1pexample"
+        },
+        "type": "Invoice"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/withdraw-max-fee",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "invoice": "lnbc10n1pexample",
+          "max_fee": 5000
+        },
+        "type": "Withdraw"
+      },
+      "output": {
+        "json": {
+          "invoice": "lnbc10n1pexample",
+          "max_fee": 5000
+        }
+      }
+    },
+    {
+      "name": "json/withdraw",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "invoice": "lnbc10n1pexample"
+        },
+        "type": "Withdraw"
+      },
+      "output": {
+        "json": {
+          "invoice": "lnbc10n1pexample"
+        }
+      }
+    },
+    {
+      "name": "json/withdraw-without-invoice",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "max_fee": 5000
+        },
+        "type": "Withdraw"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/payment-settled",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "amount": 21000,
+          "fee": 3000,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "preimage": "1212121212121212121212121212121212121212121212121212121212121212",
+          "state": "settled"
+        },
+        "type": "Payment"
+      },
+      "output": {
+        "json": {
+          "amount": 21000,
+          "fee": 3000,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "preimage": "1212121212121212121212121212121212121212121212121212121212121212",
+          "state": "settled"
+        }
+      }
+    },
+    {
+      "name": "json/payment-failed",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "amount": 21000,
+          "failure": "no route",
+          "fee": 0,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "failed"
+        },
+        "type": "Payment"
+      },
+      "output": {
+        "json": {
+          "amount": 21000,
+          "failure": "no route",
+          "fee": 0,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "failed"
+        }
+      }
+    },
+    {
+      "name": "json/payment-state-expired-text",
+      "section": "withdraw",
+      "input": {
+        "body": {
+          "amount": 1,
+          "fee": 0,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "Settled"
+        },
+        "type": "Payment"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/deposit-ask",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "amount_msat": 1000000
+        },
+        "type": "Deposit"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 1000000
+        }
+      }
+    },
+    {
+      "name": "json/deposit-payment",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "amount_msat": 1000000,
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "note": "10",
+            "signed": "0a0b0c",
+            "unlock": "0d0e0f"
+          }
+        },
+        "type": "Deposit"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 1000000,
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "note": "10",
+            "signed": "0a0b0c",
+            "unlock": "0d0e0f"
+          }
+        }
+      }
+    },
+    {
+      "name": "json/deposit-payment-without-note",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "amount_msat": 0,
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "signed": "0a",
+            "unlock": "0b"
+          }
+        },
+        "type": "Deposit"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 0,
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "signed": "0a",
+            "unlock": "0b"
+          }
+        }
+      }
+    },
+    {
+      "name": "json/deposit-without-amount",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "note": "10",
+            "signed": "0a0b0c",
+            "unlock": "0d0e0f"
+          }
+        },
+        "type": "Deposit"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/deposit-payment-not-hex",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "amount_msat": 1,
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "zz",
+            "signed": "0a",
+            "unlock": "0b"
+          }
+        },
+        "type": "Deposit"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/deposited-code",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "code": "licash:example",
+          "hub": "https://hub.example.com"
+        },
+        "type": "Deposited"
+      },
+      "output": {
+        "json": {
+          "code": "licash:example",
+          "hub": "https://hub.example.com"
+        }
+      }
+    },
+    {
+      "name": "json/deposited-credited",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "code": "licash:example",
+          "credited": {
+            "amount": 1000000,
+            "id": "1616161616161616161616161616161616161616161616161616161616161616"
+          },
+          "hub": "https://hub.example.com"
+        },
+        "type": "Deposited"
+      },
+      "output": {
+        "json": {
+          "code": "licash:example",
+          "credited": {
+            "amount": 1000000,
+            "id": "1616161616161616161616161616161616161616161616161616161616161616"
+          },
+          "hub": "https://hub.example.com"
+        }
+      }
+    },
+    {
+      "name": "json/deposited-credited-without-amount",
+      "section": "deposit",
+      "input": {
+        "body": {
+          "code": "c",
+          "credited": {
+            "id": "1616161616161616161616161616161616161616161616161616161616161616"
+          },
+          "hub": "h"
+        },
+        "type": "Deposited"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposit-note/exact",
+      "section": "deposit",
+      "input": {
+        "text": "licash bridge deposit 7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "deposit-note/another-key",
+      "section": "deposit",
+      "input": {
+        "text": "licash bridge deposit 9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "deposit-note/empty-key",
+      "section": "deposit",
+      "input": {
+        "text": "licash bridge deposit "
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "deposit-note/no-space",
+      "section": "deposit",
+      "input": {
+        "text": "licash bridge deposit"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposit-note/uppercase",
+      "section": "deposit",
+      "input": {
+        "text": "LICASH BRIDGE DEPOSIT abc"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposit-note/embedded",
+      "section": "deposit",
+      "input": {
+        "text": "for the rent, licash bridge deposit x"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposit-note/empty",
+      "section": "deposit",
+      "input": {
+        "text": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposit-note/text-of-key",
+      "section": "deposit",
+      "input": {
+        "key": "7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605"
+      },
+      "output": {
+        "text": "licash bridge deposit 7c09b590e642943ad541b64daae6eb70b85e6119041ba13edeebcd79b9455605"
+      }
+    },
+    {
+      "name": "json/payout",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount_msat": 50000,
+          "code": "licash:example",
+          "id": "1717171717171717171717171717171717171717171717171717171717171717"
+        },
+        "type": "Payout"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 50000,
+          "code": "licash:example",
+          "id": "1717171717171717171717171717171717171717171717171717171717171717"
+        }
+      }
+    },
+    {
+      "name": "json/payout-without-code",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount_msat": 50000,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717"
+        },
+        "type": "Payout"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/payout-amount-text",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount_msat": "five",
+          "code": "licash:example",
+          "id": "1717171717171717171717171717171717171717171717171717171717171717"
+        },
+        "type": "Payout"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/paid-out-pending",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount": 50000,
+          "fee": 0,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "state": "pending"
+        },
+        "type": "PaidOut"
+      },
+      "output": {
+        "json": {
+          "amount": 50000,
+          "fee": 0,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "state": "pending"
+        }
+      }
+    },
+    {
+      "name": "json/paid-out-settled",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount": 50000,
+          "fee": 1000,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "note": "10",
+            "signed": "0a0b0c",
+            "unlock": "0d0e0f"
+          },
+          "state": "settled"
+        },
+        "type": "PaidOut"
+      },
+      "output": {
+        "json": {
+          "amount": 50000,
+          "fee": 1000,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "payment": {
+            "hub": "https://hub.example.com",
+            "keyset": "2121212121212121212121212121212121212121212121212121212121212121",
+            "note": "10",
+            "signed": "0a0b0c",
+            "unlock": "0d0e0f"
+          },
+          "state": "settled"
+        }
+      }
+    },
+    {
+      "name": "json/paid-out-failed",
+      "section": "payout",
+      "input": {
+        "body": {
+          "amount": 50000,
+          "failure": "the hub refused",
+          "fee": 0,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "state": "failed"
+        },
+        "type": "PaidOut"
+      },
+      "output": {
+        "json": {
+          "amount": 50000,
+          "failure": "the hub refused",
+          "fee": 0,
+          "id": "1717171717171717171717171717171717171717171717171717171717171717",
+          "state": "failed"
+        }
+      }
+    },
+    {
+      "name": "json/dust-donation",
+      "section": "dust-donation",
+      "input": {
+        "body": {
+          "amount_msat": 800,
+          "id": "1818181818181818181818181818181818181818181818181818181818181818"
+        },
+        "type": "DustDonation"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 800,
+          "id": "1818181818181818181818181818181818181818181818181818181818181818"
+        }
+      }
+    },
+    {
+      "name": "json/dust-donated",
+      "section": "dust-donation",
+      "input": {
+        "body": {
+          "amount": 800,
+          "created_at": 1700000000,
+          "id": "1818181818181818181818181818181818181818181818181818181818181818"
+        },
+        "type": "DustDonated"
+      },
+      "output": {
+        "json": {
+          "amount": 800,
+          "created_at": 1700000000,
+          "id": "1818181818181818181818181818181818181818181818181818181818181818"
+        }
+      }
+    },
+    {
+      "name": "json/dust-donated-without-time",
+      "section": "dust-donation",
+      "input": {
+        "body": {
+          "amount": 800,
+          "id": "1818181818181818181818181818181818181818181818181818181818181818"
+        },
+        "type": "DustDonated"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/username",
+      "section": "username",
+      "input": {
+        "body": {
+          "username": "alice"
+        },
+        "type": "Username"
+      },
+      "output": {
+        "json": {
+          "username": "alice"
+        }
+      }
+    },
+    {
+      "name": "json/username-clear",
+      "section": "username",
+      "input": {
+        "body": {},
+        "type": "Username"
+      },
+      "output": {
+        "json": {}
+      }
+    },
+    {
+      "name": "json/username-number",
+      "section": "username",
+      "input": {
+        "body": {
+          "username": 5
+        },
+        "type": "Username"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/zap-key",
+      "section": "zap-key",
+      "input": {
+        "body": {
+          "zap_key": "1414141414141414141414141414141414141414141414141414141414141414"
+        },
+        "type": "ZapKey"
+      },
+      "output": {
+        "json": {
+          "zap_key": "1414141414141414141414141414141414141414141414141414141414141414"
+        }
+      }
+    },
+    {
+      "name": "json/zap-key-clear",
+      "section": "zap-key",
+      "input": {
+        "body": {},
+        "type": "ZapKey"
+      },
+      "output": {
+        "json": {}
+      }
+    },
+    {
+      "name": "json/exported-notes",
+      "section": "export",
+      "input": {
+        "body": {
+          "amount_msat": 300000,
+          "export": "03aabb",
+          "notes": 2
+        },
+        "type": "Exported"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 300000,
+          "export": "03aabb",
+          "locked_msat": 0,
+          "locks": 0,
+          "notes": 2
+        }
+      }
+    },
+    {
+      "name": "json/exported-locks",
+      "section": "export",
+      "input": {
+        "body": {
+          "amount_msat": 300000,
+          "export": "04aabb",
+          "locked_msat": 70000,
+          "locks": 1,
+          "notes": 2
+        },
+        "type": "Exported"
+      },
+      "output": {
+        "json": {
+          "amount_msat": 300000,
+          "export": "04aabb",
+          "locked_msat": 70000,
+          "locks": 1,
+          "notes": 2
+        }
+      }
+    },
+    {
+      "name": "json/exported-export-not-hex",
+      "section": "export",
+      "input": {
+        "body": {
+          "amount_msat": 0,
+          "export": "xyz",
+          "notes": 0
+        },
+        "type": "Exported"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "json/exported-without-notes",
+      "section": "export",
+      "input": {
+        "body": {
+          "amount_msat": 0,
+          "export": "03"
+        },
+        "type": "Exported"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive-fee/base-only-1",
+      "section": "The info document",
+      "input": {
+        "amount": "1",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "1000"
+      }
+    },
+    {
+      "name": "receive-fee/base-only-999",
+      "section": "The info document",
+      "input": {
+        "amount": "999",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "1000"
+      }
+    },
+    {
+      "name": "receive-fee/base-only-1001",
+      "section": "The info document",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "1000"
+      }
+    },
+    {
+      "name": "receive-fee/base-only-21000",
+      "section": "The info document",
+      "input": {
+        "amount": "21000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "1000"
+      }
+    },
+    {
+      "name": "receive-fee/base-only-123456789",
+      "section": "The info document",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "1000"
+      }
+    },
+    {
+      "name": "credits/base-only-500",
+      "section": "top-up",
+      "input": {
+        "amount": "500",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "credits/base-only-1000",
+      "section": "top-up",
+      "input": {
+        "amount": "1000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "0",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-only-1001",
+      "section": "top-up",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "1",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-only-21000000",
+      "section": "top-up",
+      "input": {
+        "amount": "21000000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "20999000",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-only-123456789",
+      "section": "top-up",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "123455789",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive-fee/ppm-only-1",
+      "section": "The info document",
+      "input": {
+        "amount": "1",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "fee": "1"
+      }
+    },
+    {
+      "name": "receive-fee/ppm-only-999",
+      "section": "The info document",
+      "input": {
+        "amount": "999",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "fee": "10"
+      }
+    },
+    {
+      "name": "receive-fee/ppm-only-1001",
+      "section": "The info document",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "fee": "11"
+      }
+    },
+    {
+      "name": "receive-fee/ppm-only-21000",
+      "section": "The info document",
+      "input": {
+        "amount": "21000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "fee": "210"
+      }
+    },
+    {
+      "name": "receive-fee/ppm-only-123456789",
+      "section": "The info document",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "fee": "1234568"
+      }
+    },
+    {
+      "name": "credits/ppm-only-500",
+      "section": "top-up",
+      "input": {
+        "amount": "500",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "credits": "495",
+        "fee": "5",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/ppm-only-1000",
+      "section": "top-up",
+      "input": {
+        "amount": "1000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "credits": "990",
+        "fee": "10",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/ppm-only-1001",
+      "section": "top-up",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "credits": "991",
+        "fee": "10",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/ppm-only-21000000",
+      "section": "top-up",
+      "input": {
+        "amount": "21000000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "credits": "20792079",
+        "fee": "207921",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/ppm-only-123456789",
+      "section": "top-up",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "10000"
+        }
+      },
+      "output": {
+        "credits": "122234444",
+        "fee": "1222345",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive-fee/base-and-ppm-1",
+      "section": "The info document",
+      "input": {
+        "amount": "1",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "fee": "1001"
+      }
+    },
+    {
+      "name": "receive-fee/base-and-ppm-999",
+      "section": "The info document",
+      "input": {
+        "amount": "999",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "fee": "1005"
+      }
+    },
+    {
+      "name": "receive-fee/base-and-ppm-1001",
+      "section": "The info document",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "fee": "1006"
+      }
+    },
+    {
+      "name": "receive-fee/base-and-ppm-21000",
+      "section": "The info document",
+      "input": {
+        "amount": "21000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "fee": "1105"
+      }
+    },
+    {
+      "name": "receive-fee/base-and-ppm-123456789",
+      "section": "The info document",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "fee": "618284"
+      }
+    },
+    {
+      "name": "credits/base-and-ppm-500",
+      "section": "top-up",
+      "input": {
+        "amount": "500",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "credits/base-and-ppm-1000",
+      "section": "top-up",
+      "input": {
+        "amount": "1000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "credits": "0",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-and-ppm-1001",
+      "section": "top-up",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "credits": "0",
+        "fee": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-and-ppm-21000000",
+      "section": "top-up",
+      "input": {
+        "amount": "21000000",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "credits": "20894527",
+        "fee": "105473",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/base-and-ppm-123456789",
+      "section": "top-up",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "1000",
+          "ppm": "5000"
+        }
+      },
+      "output": {
+        "credits": "122841581",
+        "fee": "615208",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive-fee/free-1",
+      "section": "The info document",
+      "input": {
+        "amount": "1",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "0"
+      }
+    },
+    {
+      "name": "receive-fee/free-999",
+      "section": "The info document",
+      "input": {
+        "amount": "999",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "0"
+      }
+    },
+    {
+      "name": "receive-fee/free-1001",
+      "section": "The info document",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "0"
+      }
+    },
+    {
+      "name": "receive-fee/free-21000",
+      "section": "The info document",
+      "input": {
+        "amount": "21000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "0"
+      }
+    },
+    {
+      "name": "receive-fee/free-123456789",
+      "section": "The info document",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "fee": "0"
+      }
+    },
+    {
+      "name": "credits/free-500",
+      "section": "top-up",
+      "input": {
+        "amount": "500",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "500",
+        "fee": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/free-1000",
+      "section": "top-up",
+      "input": {
+        "amount": "1000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "1000",
+        "fee": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/free-1001",
+      "section": "top-up",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "1001",
+        "fee": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/free-21000000",
+      "section": "top-up",
+      "input": {
+        "amount": "21000000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "21000000",
+        "fee": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/free-123456789",
+      "section": "top-up",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "0"
+        }
+      },
+      "output": {
+        "credits": "123456789",
+        "fee": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive-fee/high-1",
+      "section": "The info document",
+      "input": {
+        "amount": "1",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "fee": "1"
+      }
+    },
+    {
+      "name": "receive-fee/high-999",
+      "section": "The info document",
+      "input": {
+        "amount": "999",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "fee": "500"
+      }
+    },
+    {
+      "name": "receive-fee/high-1001",
+      "section": "The info document",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "fee": "501"
+      }
+    },
+    {
+      "name": "receive-fee/high-21000",
+      "section": "The info document",
+      "input": {
+        "amount": "21000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "fee": "10500"
+      }
+    },
+    {
+      "name": "receive-fee/high-123456789",
+      "section": "The info document",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "fee": "61728395"
+      }
+    },
+    {
+      "name": "credits/high-500",
+      "section": "top-up",
+      "input": {
+        "amount": "500",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "credits": "333",
+        "fee": "167",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/high-1000",
+      "section": "top-up",
+      "input": {
+        "amount": "1000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "credits": "666",
+        "fee": "333",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/high-1001",
+      "section": "top-up",
+      "input": {
+        "amount": "1001",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "credits": "667",
+        "fee": "334",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/high-21000000",
+      "section": "top-up",
+      "input": {
+        "amount": "21000000",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "credits": "14000000",
+        "fee": "7000000",
+        "valid": true
+      }
+    },
+    {
+      "name": "credits/high-123456789",
+      "section": "top-up",
+      "input": {
+        "amount": "123456789",
+        "receive_fee": {
+          "base_msat": "0",
+          "ppm": "500000"
+        }
+      },
+      "output": {
+        "credits": "82304526",
+        "fee": "41152263",
+        "valid": true
+      }
+    },
+    {
+      "name": "limits/skew",
+      "section": "Checks, in order",
+      "input": {},
+      "output": {
+        "max_skew": 300
+      }
+    },
+    {
+      "name": "limits/body",
+      "section": "Transport and problems",
+      "input": {},
+      "output": {
+        "deposit_body": 2097152,
+        "max_depositing": 8,
+        "max_serving": 256
+      }
+    },
+    {
+      "name": "limits/default-budget",
+      "section": "connect",
+      "input": {},
+      "output": {
+        "budget": {
+          "amount": 10000000,
+          "period": "weekly"
+        },
+        "max_connections": 256
+      }
+    },
+    {
+      "name": "limits/pending",
+      "section": "top-up",
+      "input": {},
+      "output": {
+        "max_pending": 256
+      }
+    },
+    {
+      "name": "limits/accounts",
+      "section": "register",
+      "input": {},
+      "output": {
+        "max_accounts": "10000"
+      }
+    },
+    {
+      "name": "limits/dust-donation",
+      "section": "dust-donation",
+      "input": {},
+      "output": {
+        "most": "10000"
+      }
+    }
+  ]
+}

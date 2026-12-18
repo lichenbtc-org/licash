@@ -1,0 +1,1432 @@
+{
+  "chapter": "11-statement.md",
+  "vectors": [
+    {
+      "name": "work/mainnet-limit",
+      "section": "Work",
+      "input": {
+        "bits": 486604799
+      },
+      "output": {
+        "work": "4295032833"
+      }
+    },
+    {
+      "name": "work/mainnet-block-170000",
+      "section": "Work",
+      "input": {
+        "bits": 436591499
+      },
+      "output": {
+        "work": "12301577519373468"
+      }
+    },
+    {
+      "name": "work/mainnet-2024",
+      "section": "Work",
+      "input": {
+        "bits": 386095758
+      },
+      "output": {
+        "work": "360472098431522533297893"
+      }
+    },
+    {
+      "name": "work/signet-limit",
+      "section": "Work",
+      "input": {
+        "bits": 503543726
+      },
+      "output": {
+        "work": "4838420"
+      }
+    },
+    {
+      "name": "work/signet-quarter",
+      "section": "Work",
+      "input": {
+        "bits": 503373291
+      },
+      "output": {
+        "work": "19353850"
+      }
+    },
+    {
+      "name": "work/regtest",
+      "section": "Work",
+      "input": {
+        "bits": 545259519
+      },
+      "output": {
+        "work": "2"
+      }
+    },
+    {
+      "name": "work/target-2-to-the-248",
+      "section": "Work",
+      "input": {
+        "bits": 570425345
+      },
+      "output": {
+        "work": "256"
+      }
+    },
+    {
+      "name": "work/target-beyond-256-bits",
+      "section": "Work",
+      "input": {
+        "bits": 587202561
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/target-2-to-the-32",
+      "section": "Work",
+      "input": {
+        "bits": 520093697
+      },
+      "output": {
+        "work": "4294967296"
+      }
+    },
+    {
+      "name": "work/target-2-to-the-24",
+      "section": "Work",
+      "input": {
+        "bits": 503316481
+      },
+      "output": {
+        "work": "1099511627776"
+      }
+    },
+    {
+      "name": "work/shift-128",
+      "section": "Work",
+      "input": {
+        "bits": 318799871
+      },
+      "output": {
+        "work": "10384910639391414028241053725753600"
+      }
+    },
+    {
+      "name": "work/shift-136",
+      "section": "Work",
+      "input": {
+        "bits": 310378495
+      },
+      "output": {
+        "work": "10384594955009842116411449422118912"
+      }
+    },
+    {
+      "name": "work/shift-144",
+      "section": "Work",
+      "input": {
+        "bits": 293601279
+      },
+      "output": {
+        "work": "2658456308482519581801331052062441536"
+      }
+    },
+    {
+      "name": "work/shift-144-overflows",
+      "section": "Work",
+      "input": {
+        "bits": 285212673
+      },
+      "output": {
+        "work": "340282366920938463463374607431768211455"
+      }
+    },
+    {
+      "name": "work/shift-152-saturates",
+      "section": "Work",
+      "input": {
+        "bits": 268435457
+      },
+      "output": {
+        "work": "340282366920938463463374607431768211455"
+      }
+    },
+    {
+      "name": "work/target-1",
+      "section": "Work",
+      "input": {
+        "bits": 50331649
+      },
+      "output": {
+        "work": "340282366920938463463374607431768211455"
+      }
+    },
+    {
+      "name": "work/exponent-2-mantissa-0x0100-is-used-as-it-is",
+      "section": "Work",
+      "input": {
+        "bits": 33554688
+      },
+      "output": {
+        "work": "340282366920938463463374607431768211455"
+      }
+    },
+    {
+      "name": "work/target-zero-by-the-shift",
+      "section": "Work",
+      "input": {
+        "bits": 16777217
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/mantissa-nonzero-byte-at-byte-33",
+      "section": "Work",
+      "input": {
+        "bits": 587268095
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/mantissa-nonzero-byte-at-byte-32",
+      "section": "Work",
+      "input": {
+        "bits": 570490879
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/mantissa-up-to-byte-31",
+      "section": "Work",
+      "input": {
+        "bits": 553713663
+      },
+      "output": {
+        "work": "1"
+      }
+    },
+    {
+      "name": "work/sign-bit",
+      "section": "Work",
+      "input": {
+        "bits": 494993407
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/zero-mantissa",
+      "section": "Work",
+      "input": {
+        "bits": 486539264
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/exponent-0",
+      "section": "Work",
+      "input": {
+        "bits": 1
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "work/all-ones",
+      "section": "Work",
+      "input": {
+        "bits": 4294967295
+      },
+      "output": {
+        "work": "0"
+      }
+    },
+    {
+      "name": "leaf/block-0",
+      "section": "The chain program",
+      "input": {
+        "hash": "0101010101010101010101010101010101010101010101010101010101010101",
+        "height": 0,
+        "state": "0202020202020202020202020202020202020202020202020202020202020202",
+        "work": "0"
+      },
+      "output": {
+        "bytes": "000000000101010101010101010101010101010101010101010101010101010101010101020202020202020202020202020202020202020202020202020202020202020200000000000000000000000000000000",
+        "digest": "69078cb6df11e4b619a03386aa1d0a4299b8bb8314212780b739f52284d3b70f"
+      }
+    },
+    {
+      "name": "leaf/block-1000000",
+      "section": "The chain program",
+      "input": {
+        "hash": "abababababababababababababababababababababababababababababababab",
+        "height": 1000000,
+        "state": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "work": "1512366075204170928972419503379277431"
+      },
+      "output": {
+        "bytes": "000f4240ababababababababababababababababababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0123456789abcdef0011223344556677",
+        "digest": "50eafbdc62df2927e711a9fd26bbc2a9cd62a04c300fe9605d050ad7ffa21e1e"
+      }
+    },
+    {
+      "name": "leaf/largest",
+      "section": "The chain program",
+      "input": {
+        "hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "height": 4294967295,
+        "state": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "work": "340282366920938463463374607431768211455"
+      },
+      "output": {
+        "bytes": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "digest": "e64fc7acacabc1cb0099724523925b121394e73941413271f7cbe17f7d64f2f5"
+      }
+    },
+    {
+      "name": "tree/empty-subtrees",
+      "section": "The chain program",
+      "input": {
+        "depth": 32
+      },
+      "output": {
+        "empty": [
+          "3ee289aacb1efe413584c06182ed97e6c286efd3c2666fdedaf55a773996b2eb",
+          "037cafc0fd0074c5693e6aefb314866284c4018bf9db6a81c3156487bee44a82",
+          "d03e3ebe0112a4f2035cf87a7ef4666ab13ee8a6fab22ed34bea6608619a6c17",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039",
+          "bc1f04e49c70f8d892e1e839f67fb79ead983aea218daf5b7c551ea78e13ec22"
+        ]
+      }
+    },
+    {
+      "name": "tree/leaves-1",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b"
+        ]
+      },
+      "output": {
+        "count": 1,
+        "frontier": "cd1e6ba1d941ff38681602f2253105651da81f2117025655e6d0a0d7a612256d",
+        "frontier_nodes": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b"
+        ],
+        "root": "d17c20fac4f11585bc15ec136a4a976d1a301a9d31c3ce328e91e56838765abb",
+        "tree": "00000001b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b"
+      }
+    },
+    {
+      "name": "tree/leaves-2",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad"
+        ]
+      },
+      "output": {
+        "count": 2,
+        "frontier": "6b7f32ade61e61b3bc413902cbfcf8424d734db013fae143858dd3ca70653953",
+        "frontier_nodes": [
+          "cfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e"
+        ],
+        "root": "faffb1c71c14c719030bbe7163d72bc0975bdadfbfcf99c078b80ae08145a8b1",
+        "tree": "00000002cfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e"
+      }
+    },
+    {
+      "name": "tree/leaves-3",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c"
+        ]
+      },
+      "output": {
+        "count": 3,
+        "frontier": "e63bd267ab3580b7cbc7cd70a51ff6084821bdca8b83ab76dbcfa497d702b8e2",
+        "frontier_nodes": [
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "cfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e"
+        ],
+        "root": "5bf08f2ea3721b7dfa387cf2ff8ff0b268e14bf47d952d9b9c63f5a4b784ed1a",
+        "tree": "000000038143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26ccfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e"
+      }
+    },
+    {
+      "name": "tree/leaves-4",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5"
+        ]
+      },
+      "output": {
+        "count": 4,
+        "frontier": "35d81a668fd902e68715a40ea40539e1c554b78be1ea70d9c8c5ba989fb9374d",
+        "frontier_nodes": [
+          "34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+        ],
+        "root": "60db7030ed3d2391191e5e9d50651475e3ef61efdeacc6c1ae9bf08191bdb642",
+        "tree": "0000000434f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+      }
+    },
+    {
+      "name": "tree/leaves-5",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f"
+        ]
+      },
+      "output": {
+        "count": 5,
+        "frontier": "66a3ebb5a827462d8876384e65226116c9b73c8f8af41adc037b7962a81471a4",
+        "frontier_nodes": [
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f",
+          "34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+        ],
+        "root": "a835a3c60c620dcd2090ef8e28e906e7f3be804cef3f6644a660c0f8d713d0c6",
+        "tree": "000000059ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+      }
+    },
+    {
+      "name": "tree/leaves-7",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f",
+          "e76bb1afb4fa5feed9cdc85ce20b1d1ec7a34274f08497ed078f4a9fdb657ced",
+          "88a678712b98bb4287bb7683d083a6555fdb0f03f52643373c705677239b2e2b"
+        ]
+      },
+      "output": {
+        "count": 7,
+        "frontier": "6aca4a0a2a3e6e1e6c807d7057d8b99199a1477cd9e5009b374289343254f31b",
+        "frontier_nodes": [
+          "88a678712b98bb4287bb7683d083a6555fdb0f03f52643373c705677239b2e2b",
+          "ba799ca007f7ccd945cdd107eb08cf4bbaa838343dc599feb90abb52a087376a",
+          "34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+        ],
+        "root": "1fe85ef46ee044d4b95bd30ae068fc429974170893d8cd9d6e4ea46a78966de1",
+        "tree": "0000000788a678712b98bb4287bb7683d083a6555fdb0f03f52643373c705677239b2e2bba799ca007f7ccd945cdd107eb08cf4bbaa838343dc599feb90abb52a087376a34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5"
+      }
+    },
+    {
+      "name": "tree/leaves-8",
+      "section": "The chain program",
+      "input": {
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f",
+          "e76bb1afb4fa5feed9cdc85ce20b1d1ec7a34274f08497ed078f4a9fdb657ced",
+          "88a678712b98bb4287bb7683d083a6555fdb0f03f52643373c705677239b2e2b",
+          "37d1281f08155e327d1a83a975026cebd959df38071b12ceb5fcec0be8cdcdb0"
+        ]
+      },
+      "output": {
+        "count": 8,
+        "frontier": "613be133aa2fe9289d528774c8e7c110e14d800a45212bf7695514a662297c8d",
+        "frontier_nodes": [
+          "7a35eb5331d24a91cfbf299c84c5f8c2170cee286ec1e9d99e61d46f830b7a07"
+        ],
+        "root": "f989fa336ae3f9f9aab071e24be8252a5c783da63b394e4a208451b0481da822",
+        "tree": "000000087a35eb5331d24a91cfbf299c84c5f8c2170cee286ec1e9d99e61d46f830b7a07"
+      }
+    },
+    {
+      "name": "tree/opening-0-of-1",
+      "section": "The chain program",
+      "input": {
+        "index": 0,
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b"
+        ]
+      },
+      "output": {
+        "root": "d17c20fac4f11585bc15ec136a4a976d1a301a9d31c3ce328e91e56838765abb",
+        "siblings": [
+          "3ee289aacb1efe413584c06182ed97e6c286efd3c2666fdedaf55a773996b2eb",
+          "037cafc0fd0074c5693e6aefb314866284c4018bf9db6a81c3156487bee44a82",
+          "d03e3ebe0112a4f2035cf87a7ef4666ab13ee8a6fab22ed34bea6608619a6c17",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "tree/opening-2-of-5",
+      "section": "The chain program",
+      "input": {
+        "index": 2,
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f"
+        ]
+      },
+      "output": {
+        "root": "a835a3c60c620dcd2090ef8e28e906e7f3be804cef3f6644a660c0f8d713d0c6",
+        "siblings": [
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "cfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e",
+          "8152abd700c6721ade284953fe75617331d159bd59b2139324da60e9c09e66db",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "tree/opening-4-of-5",
+      "section": "The chain program",
+      "input": {
+        "index": 4,
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f"
+        ]
+      },
+      "output": {
+        "root": "a835a3c60c620dcd2090ef8e28e906e7f3be804cef3f6644a660c0f8d713d0c6",
+        "siblings": [
+          "3ee289aacb1efe413584c06182ed97e6c286efd3c2666fdedaf55a773996b2eb",
+          "037cafc0fd0074c5693e6aefb314866284c4018bf9db6a81c3156487bee44a82",
+          "34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "tree/opening-6-of-7",
+      "section": "The chain program",
+      "input": {
+        "index": 6,
+        "leaves": [
+          "b21464c9a628cde435c1ddd158fe3a80a0019e52f4500168cd41708655b7625b",
+          "6cfb33102fa2588b195c17824763c61f881a51833c63b662c09c20b89a07d1ad",
+          "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "9ae1528cfde89e5e276c50cd4b5c7e9efdbab8eb858a3e1bcbd32222ba8ffe6f",
+          "e76bb1afb4fa5feed9cdc85ce20b1d1ec7a34274f08497ed078f4a9fdb657ced",
+          "88a678712b98bb4287bb7683d083a6555fdb0f03f52643373c705677239b2e2b"
+        ]
+      },
+      "output": {
+        "root": "1fe85ef46ee044d4b95bd30ae068fc429974170893d8cd9d6e4ea46a78966de1",
+        "siblings": [
+          "3ee289aacb1efe413584c06182ed97e6c286efd3c2666fdedaf55a773996b2eb",
+          "ba799ca007f7ccd945cdd107eb08cf4bbaa838343dc599feb90abb52a087376a",
+          "34f886f7df9ab7d052b3178e37e685389c89bd3608433d625d5077a290c472a5",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "tree/refuse/opening-of-31-siblings",
+      "section": "The chain program",
+      "input": {
+        "index": 2,
+        "leaf": "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+        "siblings": [
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "cfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e",
+          "8152abd700c6721ade284953fe75617331d159bd59b2139324da60e9c09e66db",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "tree/refuse/opening-with-a-wrong-sibling",
+      "section": "The chain program",
+      "input": {
+        "index": 2,
+        "leaf": "8143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26c",
+        "root": "a835a3c60c620dcd2090ef8e28e906e7f3be804cef3f6644a660c0f8d713d0c6",
+        "siblings": [
+          "6200e225d5d73c20be117d724e768f7a2c338ff86e6fb9d3458b3c8a7d6ccbc5",
+          "cea33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc068e",
+          "8152abd700c6721ade284953fe75617331d159bd59b2139324da60e9c09e66db",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "tree/refuse/frontier-truncated",
+      "section": "The chain program",
+      "input": {
+        "bytes": "000000038143c2acb616fa70b57eb27dc917c62a0850d4db2d2db857935d7920142dd26ccfa33492f20cf31fa39fb551e20b1f5bb02adfb3fe238368ec8c5d987fbc06"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "journal/regtest-0-blocks-after-the-start",
+      "section": "The chain program",
+      "input": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "headers": []
+      },
+      "output": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "count": 1,
+        "frontier": "759fe2d6d3f2b11f0fbdb522f4052646ff23b1440dc5adf50643f5bde8ca0d63",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d00000000000000010b20d789d456c4705187b03803e16a3a3787f976b477b3e8640936396965d397759fe2d6d3f2b11f0fbdb522f4052646ff23b1440dc5adf50643f5bde8ca0d631cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc00000000000000000000000000000000",
+        "leaves": [],
+        "root": "0b20d789d456c4705187b03803e16a3a3787f976b477b3e8640936396965d397",
+        "start": 0,
+        "tip": "1cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc",
+        "valid": true,
+        "work": "0"
+      }
+    },
+    {
+      "name": "journal/regtest-3-blocks-after-the-start",
+      "section": "The chain program",
+      "input": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "headers": [
+          "0400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f2000000000",
+          "04000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000",
+          "04000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000"
+        ]
+      },
+      "output": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "count": 4,
+        "frontier": "869d7a7802cf7e42cef7b7213953b460110ac7d1d0b2e2208ed5d0e7948ad203",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d00000000000000048ed54b912ea75d452ad52bfc484f8da86592e646e555f56fd5dbfd8541e2f928869d7a7802cf7e42cef7b7213953b460110ac7d1d0b2e2208ed5d0e7948ad2032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c900000000000000000000000000000006",
+        "leaves": [
+          {
+            "digest": "fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f39",
+            "hash": "c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b",
+            "height": 1,
+            "state": "b308a2e00c6e9406781da6e448008289a516091d75bbc56b37c548fa21cb264b",
+            "work": "2"
+          },
+          {
+            "digest": "e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4",
+            "hash": "852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d",
+            "height": 2,
+            "state": "7eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a",
+            "work": "4"
+          },
+          {
+            "digest": "ade831c2ee6c994b0c7e7079bf75e628f55f2a2101b10e0fceb1bbc07a7615f5",
+            "hash": "546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f",
+            "height": 3,
+            "state": "2bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c9",
+            "work": "6"
+          }
+        ],
+        "root": "8ed54b912ea75d452ad52bfc484f8da86592e646e555f56fd5dbfd8541e2f928",
+        "start": 0,
+        "tip": "2bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c9",
+        "valid": true,
+        "work": "6"
+      }
+    },
+    {
+      "name": "journal/read/last-height-is-u32-max",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51dffffffff00000001310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004"
+      },
+      "output": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "count": 1,
+        "frontier": "ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a622",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51dffffffff00000001310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004",
+        "root": "310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9",
+        "start": 4294967295,
+        "tip": "7eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a",
+        "valid": true,
+        "work": "4"
+      }
+    },
+    {
+      "name": "journal/read/largest-work",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51dfffffffd00000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9affffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "count": 3,
+        "frontier": "ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a622",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51dfffffffd00000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9affffffffffffffffffffffffffffffff",
+        "root": "310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9",
+        "start": 4294967293,
+        "tip": "7eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a",
+        "valid": true,
+        "work": "340282366920938463463374607431768211455"
+      }
+    },
+    {
+      "name": "journal/refuse/count-0",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000000310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "journal/refuse/last-height-overflows",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51dffffffff00000002310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "journal/refuse/151-bytes",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "journal/refuse/153-bytes",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a0000000000000000000000000000000400"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/start",
+      "section": "The chain program",
+      "input": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "from": 1,
+        "headers": [
+          "0400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f2000000000",
+          "04000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000"
+        ]
+      },
+      "output": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d01000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00000000020400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f200000000004000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004",
+        "valid": true
+      }
+    },
+    {
+      "name": "batch/resume",
+      "section": "The chain program",
+      "input": {
+        "chain": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d",
+        "from": 0,
+        "headers": [
+          "04000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000",
+          "04000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+        ],
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004",
+        "tip": "4c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a00",
+        "tree": "00000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf88990"
+      },
+      "output": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000",
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008",
+        "valid": true,
+        "verifies": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004"
+      }
+    },
+    {
+      "name": "batch/refuse/from-2",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d02000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00000000020400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f200000000004000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/truncated",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d01000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00000000020400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f200000000004000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f20020000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/trailing-byte",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d01000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00000000020400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f200000000004000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f200200000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/header-count-above-the-bytes",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d01000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00000000030400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f200000000004000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/start-is-not-a-checkpoint",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d010000006749434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da0000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/journal-151-bytes",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009751c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a000000000000000000000000000000000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf8899000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/journal-count-0",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000000310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf8899000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/tip-is-not-a-checkpoint",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a0000000000000000000000000000000400000005010203040500000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf8899000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "batch/refuse/tree-truncated",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf88900000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/journal-of-another-program",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000098eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/tip-is-not-the-journals",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227fea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/frontier-is-not-the-journals",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ec56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/root-is-not-the-journals",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003300a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/count-is-not-the-trees",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000004310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/start-is-not-the-tips-height-less-count",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000100000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/work-overflows",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9afffffffffffffffffffffffffffffffe000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/tip-of-an-earlier-block",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a000000000000000000000000000000040000006c4c49434153482d43500201000000010400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f2000000000000000024d49e5da4d49e8320000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000204000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f200000000004000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/header-not-on-the-tip",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d000000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000003310a841e9c31bc5f0f81b8f8147a78e24bcc5436a5f79d21b655401e8b5335e9ed56822ec2f4532f350809a6283b64b2594c8ea187f14b0f5ad4d36a4356a6227eea086a3a947a9239d3dbe694a777907a5d97354dc839f0acbdd8e012264f9a00000000000000000000000000000004000000704c49434153482d435002010000000204000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000000000034d49e5da4d49e8324d49ea8a0000000003e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889900000000104000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "extend/refuse/start-with-a-header-not-on-the-start",
+      "section": "The chain program",
+      "input": {
+        "bytes": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d01000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da000000000104000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "opening/height-0",
+      "section": "The chain proof",
+      "input": {
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "headers": [
+          "0400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f2000000000",
+          "04000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000",
+          "04000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000",
+          "04000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+        ],
+        "height": 0,
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008"
+      },
+      "output": {
+        "bytes": "000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039",
+        "leaf": {
+          "digest": "9061348b916c8b1be7b3816e368e4eb4dd7da6e0332593d6934e1f893b75b6f0",
+          "hash": "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f",
+          "height": 0,
+          "state": "1cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc",
+          "work": "0"
+        },
+        "root": "380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dc",
+        "siblings": [
+          "fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f39",
+          "55f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e",
+          "5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "opening/height-3",
+      "section": "The chain proof",
+      "input": {
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "headers": [
+          "0400000006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f010101010101010101010101010101010101010101010101010101010101010132e8494dffff7f2000000000",
+          "04000000c48eec56e6caab8821c565d71ee0bd0853e81e970f6efe0b274f06990ec26e5b02020202020202020202020202020202020202020202020202020202020202028aea494dffff7f2002000000",
+          "04000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000",
+          "04000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000"
+        ],
+        "height": 3,
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008"
+      },
+      "output": {
+        "bytes": "000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039",
+        "leaf": {
+          "digest": "ade831c2ee6c994b0c7e7079bf75e628f55f2a2101b10e0fceb1bbc07a7615f5",
+          "hash": "546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f",
+          "height": 3,
+          "state": "2bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c9",
+          "work": "6"
+        },
+        "root": "380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dc",
+        "siblings": [
+          "e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4",
+          "ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf88990",
+          "5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32",
+          "808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b8",
+          "53a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0",
+          "f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060",
+          "f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788",
+          "c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51",
+          "c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9",
+          "ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab",
+          "89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766",
+          "ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f",
+          "786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af4",
+          "0779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0",
+          "dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd9",
+          "0df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b",
+          "2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269",
+          "b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f",
+          "242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e23",
+          "0791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e5",
+          "98b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f",
+          "2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe",
+          "996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5",
+          "e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fca",
+          "d19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923",
+          "f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446",
+          "915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46",
+          "159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce92",
+          "7a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2cc",
+          "c4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294",
+          "a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d16",
+          "58a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ]
+      }
+    },
+    {
+      "name": "chain-proof/two-openings",
+      "section": "The chain proof",
+      "input": {
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008",
+        "openings": [
+          "000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039",
+          "000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+        ],
+        "tip": "4c49434153482d435002010000000404000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000000000054d49e5da4d49e8324d49ea8a4d49ece24d49ef3a00"
+      },
+      "output": {
+        "bytes": "0000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008000000784c49434153482d435002010000000404000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000000000054d49e5da4d49e8324d49ea8a4d49ece24d49ef3a0000000002000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039",
+        "valid": true
+      }
+    },
+    {
+      "name": "chain-proof/refuse/count-above-the-bytes",
+      "section": "The chain proof",
+      "input": {
+        "bytes": "0000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008000000784c49434153482d435002010000000404000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000000000054d49e5da4d49e8324d49ea8a4d49ece24d49ef3a0000000003000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "chain-proof/refuse/last-opening-truncated",
+      "section": "The chain proof",
+      "input": {
+        "bytes": "0000009851c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008000000784c49434153482d435002010000000404000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000000000054d49e5da4d49e8324d49ea8a4d49ece24d49ef3a0000000002000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c90"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "chain-proof/refuse/journal-longer-than-the-bytes",
+      "section": "The chain proof",
+      "input": {
+        "bytes": "ffffffff51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008000000784c49434153482d435002010000000404000000546b37113747973ea2e07408907dd437005adc797b393890858e922749e1313f04040404040404040404040404040404040404040404040404040404040404043aef494dffff7f2001000000000000054d49e5da4d49e8324d49ea8a4d49ece24d49ef3a0000000002000000001cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000fbc05f69642c79b718e62f6a94d44b204fac531840145cb0e8f7097dd2943f3955f76a00c83925b02b1e1964378f70dd68ffb918e054608dbd8cdc98cf1ad51e5c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "opening/refuse/path-does-not-fold-to-the-root",
+      "section": "The chain proof",
+      "input": {
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008",
+        "opening": "000000032bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e63a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "opening/refuse/height-is-not-the-leafs",
+      "section": "The chain proof",
+      "input": {
+        "journal": "51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d0000000000000005380ba83060dde06923dd95983119cac60b8a78f39b0a3a9c10667955224ae8dcf7533b79cc824d0aee3630b52d87b7f6f7dfdb2b21e3d76a6b2b65bf5147e2514f4f96b1e6be4772c63fbea40a4aada5df6f5105f957027e29c8ac4c3e1111bf00000000000000000000000000000008",
+        "opening": "000000022bbc89e777bc2207c6b8bb4222594bd0145b82a9b1b1a51184596120260b94c90000000000000000000000000000000604000000852bd73257329b5a2256a8aa6cdb3b8223dc38bc017b52d769255362958a022d0303030303030303030303030303030303030303030303030303030303030303e2ec494dffff7f2000000000e73a633f117caad89850811cc7b2c9e8a5ccfa301297282c9f63ea301d9dd1f4ee12c11b4960271187142433111a37242c283751226a8a0182bfdd7cadf889905c95310c260b1986d208dc601f941b2705a908c9eeb7caad1a151bc937073a32808436404ae8fbe0da3ce5e097401a562e23c193c76fe9d7e5e057a3d91716b853a8c0971340374591d1536f6c4cbf94ed5c8f284ae46161f05c1b9feb6357f0f9a1e8c99a1548dd52ffb48422dd879c55bdb2577f358582ac8fcf169e2d4060f4caa64a2058e46ac582121e8a6a190bb3d88c4318c0b177ad9178399e6f8788c119492b3e534759d7750d7fb161ecd7d2ccbf8a27b1551ca4373411bf741d51c1819ce536b9d0fcf730c4d50e1633c01b00bdc94ac72ea5edfccf921c1a85e9ca9a6c6ccf249a1e1ee75198cf03b46818dddbc930be34d952831bd58fec97ab89c5767c4f10e1fa0045d64aba54bacda89a69555aa8e605567e6f9975e8e766ffd7e0bf031c6d8517c11f51180deb4c1966997d5cb97f789b571cead96fe15f786681b49017c22c72ad625970d3725530e2c7038c86dc73a0015d8d9bdd8af40779c8fadc1d8689818811e17c097fa589076e23938325750c29a901ad0099f0dc3e6fc14872b7d8dfbc1683ec934788f987f5f1e3cd6bf37366514f63041cd90df148045130a5c0ac73c60ff87d365a63d797829c02c04a287dee8f09a6126b2896ae590d5f9faa64d4208f8d6e46e58afc9d24d50ffc46326d8ff5eb3ef269b5c5211d9cb14f69fb8ca5c7408772c6f78ba6538ce86f7de6da7284a80f656f242da991455867af83d9e3946a6582d219567c6960b390dcf9e83c6ce6bd4e230791e27f09925ada65df16014b1f0f4f320317ae00d70cb08d4bba70b005f8e598b48663f69a0178758298e1b2392e167e1943ae5f6cf83bb4eeee556cb5983f2b00ca381811081b736f54a0a660113f29cbffd1002eec9e178bf2bb5d7fe4fe996d80f7e06660579e63171034cb21ea6985019611032b19458ac52d6942b4f5e06ade3daa139ae6935a84d9d5e00615fcd3ed73894bedd6931ce130d47e4fcad19a898dcadcee7e5b5b8b6265bfce9bb428e88ca179ebb50027709de2651923f8321d1240f6abb4782f1b7b404f3f612da965458b131a015c30d8bfcf9c1446915fd22a8a19fdf8aba9ed4f9c98a7a96eef935aeeeb6bcf500f61400c077b46159a49ac4cca86339090c25e10198ab3a3c404e04d4fbe46483b4aa9b705ce927a5aa0643692c4a2b8b3290a5b6be5095daade1fdd0cff1b956fee0bcbcfc2ccc4224daa20950f22a8e95be1f001675ef997db9f5604eb72b296b4d20e4e7294a598104442588f2f68163d2f010eb5b59747092110deb786c6e537037d959d1658a46f6c15ba105c9c1d0b8e9b4f8563c05389dd9b33f8cc660fbd9d457c9039"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "values/regtest-genesis",
+      "section": "Public values",
+      "input": {
+        "base": "4c49434153482d424153450807070707070707070707070707070707070707070707070707070707070707072b4ea0a797a443d293ef5cff444f4979f06acfebd7e86d277475656138385b6c000000ce4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609313131313131313131313131313131313131313131313131313131313131313107000000000000802fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3ffe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce9248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f54537140000002251206687cdb5b650d558f40cbdefc8e40997c03fe1b2abb840885e5cad81710c4c8ac44d12c7065d812e8acf28d7cbb19f9011ecd9e9fdf281b0e6a3b5e87d22e7db6d2b085e9e382ed10b69fc311a03f8641ccfff21574de0927513a49d9a688a006a245bf6dc698504c89a20cfded60853152b695336c28063b61c65cbd269e6b4000000225120d30199d74fb5a22d47b6e054e2f378cedacffcb89904a61d75d0dbd407143e6500000015000000000000000115090000000400002710000000000000000000000000000186a0000600000000000003e800000000000003e8000000000000014a000600060000000800000320000c0003000c00080018000c000000030b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00040002000000684c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da000000000100000006000007d0000186a00000fa00000000800000008000000000000027100000000000000bb8227cd3a51714dd85b4e34e509e3fb6cae57d951cfcccce8fa8194b4a981963350101010101010101010101010101010101010101010101010101010101010101000000000000000000000000",
+        "work_depth": 6
+      },
+      "output": {
+        "D": "18fdea7078c4e4bd9adb370debd13a485997a5030968f722033dbdfca20a1eaf",
+        "H": "c0930e3524d75d53c83fe036d3b854fd56bfaf2f82ce1b07b1bbdfee57bb5b89",
+        "W": "12",
+        "base_digest": "228f3e492b1f4bc10836c4e243102070996627599337ce7d6733d17b0f209bc8",
+        "c": 0,
+        "checkpoint_hash": "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f",
+        "checkpoint_height": 0,
+        "deposit": "313131313131313131313131313131313131313131313131313131313131313107000000",
+        "journal": "0000000018fdea7078c4e4bd9adb370debd13a485997a5030968f722033dbdfca20a1eafc0930e3524d75d53c83fe036d3b854fd56bfaf2f82ce1b07b1bbdfee57bb5b89",
+        "work_per_block": "2"
+      }
+    },
+    {
+      "name": "values/signet-genesis",
+      "section": "Public values",
+      "input": {
+        "base": "4c49434153482d424153450807070707070707070707070707070707070707070707070707070707070707072b4ea0a797a443d293ef5cff444f4979f06acfebd7e86d277475656138385b6c000000ce4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609323232323232323232323232323232323232323232323232323232323232323200000000000000802fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3ffe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce9248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f54537140000002251206687cdb5b650d558f40cbdefc8e40997c03fe1b2abb840885e5cad81710c4c8ac44d12c7065d812e8acf28d7cbb19f9011ecd9e9fdf281b0e6a3b5e87d22e7db6d2b085e9e382ed10b69fc311a03f8641ccfff21574de0927513a49d9a688a006a245bf6dc698504c89a20cfded60853152b695336c28063b61c65cbd269e6b4000000225120d30199d74fb5a22d47b6e054e2f378cedacffcb89904a61d75d0dbd407143e6500000015000000000000000115090000000400002710000000000000000000000000000186a0000600000000000003e800000000000003e8000000000000014a000600060000000800000320000c0003000c00160018000c000000030b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d000400020000006c4c49434153482d43500203000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a008f4d5fae77031e8ad22203000000015f4d8f00015f4d8f000000000100000014000007d0000186a00000fa00000000800000008000000000000027100000000000000bb8227cd3a51714dd85b4e34e509e3fb6cae57d951cfcccce8fa8194b4a981963350101010101010101010101010101010101010101010101010101010101010101000000000000000000000000",
+        "work_depth": 20
+      },
+      "output": {
+        "D": "e41b7664d884151447fbbd4afbc38a4561868a3431a3daabe6f788c937619917",
+        "H": "05f9a691ff44be8c08b0e4f6959c7bca5a3549c987a0c4aed9892670c4ac432f",
+        "W": "96768400",
+        "base_digest": "b1d641b6f96ddb228030755d38ac9dacde3a919768f401ca51655bfa558d4a65",
+        "c": 0,
+        "checkpoint_hash": "f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000",
+        "checkpoint_height": 0,
+        "deposit": "323232323232323232323232323232323232323232323232323232323232323200000000",
+        "journal": "00000000e41b7664d884151447fbbd4afbc38a4561868a3431a3daabe6f788c93761991705f9a691ff44be8c08b0e4f6959c7bca5a3549c987a0c4aed9892670c4ac432f",
+        "work_per_block": "4838420"
+      }
+    },
+    {
+      "name": "values/mainnet-genesis",
+      "section": "Public values",
+      "input": {
+        "base": "4c49434153482d424153450807070707070707070707070707070707070707070707070707070707070707072b4ea0a797a443d293ef5cff444f4979f06acfebd7e86d277475656138385b6c000000ce4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609333333333333333333333333333333333333333333333333333333333333333301000000000000802fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3ffe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce9248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f54537140000002251206687cdb5b650d558f40cbdefc8e40997c03fe1b2abb840885e5cad81710c4c8ac44d12c7065d812e8acf28d7cbb19f9011ecd9e9fdf281b0e6a3b5e87d22e7db6d2b085e9e382ed10b69fc311a03f8641ccfff21574de0927513a49d9a688a006a245bf6dc698504c89a20cfded60853152b695336c28063b61c65cbd269e6b4000000225120d30199d74fb5a22d47b6e054e2f378cedacffcb89904a61d75d0dbd407143e6500000015000000000000000115090000000400002710000000000000000000000000000186a0000600000000000003e800000000000003e8000000000000014a000600060000000800000320000c0003000c00660018000c000000030b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d000400020000006c4c49434153482d43500200000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c00000001495fab2901495fab290000000100000064000007d0000186a00000fa00000000800000008000000000000027100000000000000bb8227cd3a51714dd85b4e34e509e3fb6cae57d951cfcccce8fa8194b4a981963350101010101010101010101010101010101010101010101010101010101010101000000000000000000000000",
+        "work_depth": 100
+      },
+      "output": {
+        "D": "0571f4700149b33e49fe9819e84657daf892b75936e07712953cfd270f60e839",
+        "H": "226c04549d4961240af845a9bf81ebaac0867a862c1fb34b1219e5b73a432c6b",
+        "W": "429503283300",
+        "base_digest": "a6039ff53fe7cb19c4107fbe6188375b361f3dd2e48c0309b12096b4c2d5c38b",
+        "c": 0,
+        "checkpoint_hash": "6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000",
+        "checkpoint_height": 0,
+        "deposit": "333333333333333333333333333333333333333333333333333333333333333301000000",
+        "journal": "000000000571f4700149b33e49fe9819e84657daf892b75936e07712953cfd270f60e839226c04549d4961240af845a9bf81ebaac0867a862c1fb34b1219e5b73a432c6b",
+        "work_per_block": "4295032833"
+      }
+    },
+    {
+      "name": "values/byte-orders",
+      "section": "Public values",
+      "input": {
+        "D": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+        "W": "18446744073709551621",
+        "checkpoint_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "checkpoint_height": 168496141,
+        "deposit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa04030201"
+      },
+      "output": {
+        "H": "b1082659f3379dd448f02cf1de2a2e3cb7901dd307fa36ff08a2cdf5caf82e20",
+        "journal": "00000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0b1082659f3379dd448f02cf1de2a2e3cb7901dd307fa36ff08a2cdf5caf82e20"
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # The hub API
 
-This chapter specifies what is common to the HTTP interface of a hub: transport, JSON conventions, problems, the info document, versions and features, fees, and the index of every route a hub serves. The meaning of each group of routes is in the chapter the index links. A reader needs the notation of the [README](README.md) and the primitives of [01-primitives.md](01-primitives.md) first.
+This chapter specifies what is common to the HTTP interface of a hub: transport, JSON conventions, problems, the info document, versions and features, fees, and the index of every route a hub serves. The meaning of each group of routes is in the chapter the index links. A reader needs the notation of the [README](README.md) and the primitives of [01-primitives.md](01-primitives.md) first. Test vectors for this chapter are in [vectors/04-hub-api.json](vectors/04-hub-api.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Transport
 

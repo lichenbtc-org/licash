@@ -1,0 +1,4695 @@
+{
+  "chapter": "12-swaps.md",
+  "vectors": [
+    {
+      "name": "problem/invalid",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "invalid",
+          "message": "a message, for people"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "invalid",
+          "message": "a message, for people"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/unknown-lock",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "unknown_lock",
+          "message": "a message, for people"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "unknown_lock",
+          "message": "a message, for people"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/declined",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "declined",
+          "message": "a message, for people"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "declined",
+          "message": "a message, for people"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/unavailable",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "unavailable",
+          "message": "a message, for people"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "unavailable",
+          "message": "a message, for people"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/code-of-a-later-version",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "from_the_future",
+          "message": "read by its message alone"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "unknown",
+          "message": "read by its message alone"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/refuse-no-message",
+      "section": "Codes a provider answers",
+      "input": {
+        "body": {
+          "code": "declined"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/minimal",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/full",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "chain": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 3000
+            },
+            "margin": 24,
+            "max": 5000000,
+            "min": 10000,
+            "miner": 300,
+            "rate": 2000
+          },
+          "deposits": {
+            "depth": 3,
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 2000
+            },
+            "max": 2000000,
+            "min": 20000,
+            "miner": 250,
+            "timeout": 144,
+            "window": 12
+          },
+          "donations": {
+            "bound_name_fee_msat": 5000,
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 10000
+            },
+            "max_msat": 100000000,
+            "min_msat": 1000000,
+            "names": "pay.example.com",
+            "url": "https://pay.example.com"
+          },
+          "features": [
+            "point-locks",
+            "parts",
+            "release"
+          ],
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "lightning": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 5000
+            },
+            "max_msat": 400000000,
+            "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+            "notes": [
+              {
+                "blocks": 50,
+                "fee": {
+                  "base_msat": 0,
+                  "ppm": 1000
+                },
+                "hubs": [
+                  "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+                ],
+                "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+              }
+            ],
+            "slack": 40
+          },
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000,
+          "nostr": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "receive": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 2000
+            },
+            "max_msat": 50000000,
+            "min_msat": 1000000
+          }
+        }
+      },
+      "output": {
+        "json": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "chain": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 3000
+            },
+            "margin": 24,
+            "max": 5000000,
+            "min": 10000,
+            "miner": 300,
+            "rate": 2000
+          },
+          "deposits": {
+            "depth": 3,
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 2000
+            },
+            "max": 2000000,
+            "min": 20000,
+            "miner": 250,
+            "timeout": 144,
+            "window": 12
+          },
+          "donations": {
+            "bound_name_fee_msat": 5000,
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 10000
+            },
+            "max_msat": 100000000,
+            "min_msat": 1000000,
+            "names": "pay.example.com",
+            "url": "https://pay.example.com"
+          },
+          "features": [
+            "point-locks",
+            "parts",
+            "release"
+          ],
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "lightning": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 5000
+            },
+            "max_msat": 400000000,
+            "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+            "notes": [
+              {
+                "blocks": 50,
+                "fee": {
+                  "base_msat": 0,
+                  "ppm": 1000
+                },
+                "hubs": [
+                  "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+                ],
+                "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+              }
+            ],
+            "slack": 40
+          },
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000,
+          "nostr": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "receive": {
+            "fee": {
+              "base_msat": 1000,
+              "ppm": 2000
+            },
+            "max_msat": 50000000,
+            "min_msat": 1000000
+          }
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/unknown-field-and-feature-ignored",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "features": [
+            "point-locks",
+            "a-feature-of-a-later-version"
+          ],
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "future": {
+            "anything": 1
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "features": [
+            "point-locks",
+            "a-feature-of-a-later-version"
+          ],
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/empty-features-left-out",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "features": [],
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/refuse-missing-fee",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-missing-margin",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-missing-hubs",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-missing-max",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-address-of-98-bytes",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "0101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-amount-as-text",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": "1000000"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-negative-margin",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+                ],
+                "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": -1,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-not-an-object",
+      "section": "The info document",
+      "input": {
+        "body": []
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-pinned-65-keysets",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                ],
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/refuse-pinned-keyset-of-31-bytes",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                ],
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/pinned-64-keysets",
+      "section": "The info document",
+      "input": {
+        "body": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                ],
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "03235f9f9f0b0458793eba674215393aeeaa5c45f56016cd895d78e1ad13d27a5c028436ab26e93103c45b947d667238968b1ec3604e01ccb2dd906ee3fbbe37516503ca6479bc4bcee27f836f6db3c3b97442b537a6c2263f1706d03068a060541436",
+          "fee": {
+            "base_msat": 0,
+            "ppm": 2000
+          },
+          "hubs": [
+            {
+              "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+              "margin": 72,
+              "max_msat": 5000000000,
+              "pinned": {
+                "keysets": [
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                ],
+                "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              },
+              "takes_msat": 2000000000
+            }
+          ],
+          "margin": 60,
+          "max_msat": 1000000000,
+          "min_msat": 1000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "hub/minimal",
+      "section": "`hubs`",
+      "input": {
+        "body": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "max_msat": 5000000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "max_msat": 5000000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "hub/full",
+      "section": "`hubs`",
+      "input": {
+        "body": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "margin": 72,
+          "max_msat": 5000000000,
+          "pinned": {
+            "keysets": [
+              "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+            ],
+            "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+            "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          },
+          "takes_msat": 2000000000
+        }
+      },
+      "output": {
+        "json": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "margin": 72,
+          "max_msat": 5000000000,
+          "pinned": {
+            "keysets": [
+              "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+            ],
+            "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+            "proof": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          },
+          "takes_msat": 2000000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "hub/refuse-missing-max",
+      "section": "`hubs`",
+      "input": {
+        "body": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hub/refuse-margin-as-text",
+      "section": "`hubs`",
+      "input": {
+        "body": {
+          "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "margin": "72",
+          "max_msat": 5000000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "margin/hub-states-none",
+      "section": "`hubs`",
+      "input": {
+        "hub_margin": null,
+        "margin": 60
+      },
+      "output": {
+        "margin": 60
+      }
+    },
+    {
+      "name": "margin/hub-states-one",
+      "section": "`hubs`",
+      "input": {
+        "hub_margin": 72,
+        "margin": 60
+      },
+      "output": {
+        "margin": 72
+      }
+    },
+    {
+      "name": "pinned/proof-with-nostr",
+      "section": "`hubs`",
+      "input": {
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "keysets": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+        ],
+        "network": "regtest",
+        "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "proof": "4252c67130eefa3fac7b7fb99a27a98822f30248397f558cdd70be99a6940e0bd063d80089da1f0f8f833a28cfb3d8c500ae9bcb42285214fbf2d44e6bb6a966"
+      },
+      "output": {
+        "identity": "1cc79c28ea87a1cf67770a3416c0790a409161cce3774d6fb9a034751c358550",
+        "valid": true
+      }
+    },
+    {
+      "name": "pinned/proof-without-nostr",
+      "section": "`hubs`",
+      "input": {
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "keysets": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+        ],
+        "network": "regtest",
+        "nostr": null,
+        "proof": "36b82237235ff066f0fff7bc5b1a7d69779af1ea07d5e94ffda65eec44db239f93f48244b54089627abad144382e1f94d720f5b910dcef72755230a8ea3649ed"
+      },
+      "output": {
+        "identity": "93440edeb17ffb37785d8b5553cbf952b1ed65d13860b04cb89473641713d504",
+        "valid": true
+      }
+    },
+    {
+      "name": "pinned/proof-no-keysets",
+      "section": "`hubs`",
+      "input": {
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "keysets": [],
+        "network": "regtest",
+        "nostr": null,
+        "proof": "d6bb57dafedd0869e0eb26f68ec08246aaab44d116c84ef7b7a7e65f06008cbc5dd1055c01beefb09c5337f517e2daa217e1d4de50b4c8a76b4823b0703fb45a"
+      },
+      "output": {
+        "identity": "40a03891eaa18126da3d5b73a6f0ed2e90f3e7e542c6aa51cbfd79df156b0a3e",
+        "valid": true
+      }
+    },
+    {
+      "name": "pinned/refuse-flipped-proof",
+      "section": "`hubs`",
+      "input": {
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "keysets": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+        ],
+        "network": "regtest",
+        "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "proof": "4352c67130eefa3fac7b7fb99a27a98822f30248397f558cdd70be99a6940e0bd063d80089da1f0f8f833a28cfb3d8c500ae9bcb42285214fbf2d44e6bb6a966"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pinned/refuse-keysets-in-another-order",
+      "section": "`hubs`",
+      "input": {
+        "address": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+        "keysets": [
+          "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "network": "regtest",
+        "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "proof": "4252c67130eefa3fac7b7fb99a27a98822f30248397f558cdd70be99a6940e0bd063d80089da1f0f8f833a28cfb3d8c500ae9bcb42285214fbf2d44e6bb6a966"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pinned/refuse-proof-of-another-hub",
+      "section": "`hubs`",
+      "input": {
+        "address": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+        "keysets": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+        ],
+        "network": "regtest",
+        "nostr": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "proof": "4252c67130eefa3fac7b7fb99a27a98822f30248397f558cdd70be99a6940e0bd063d80089da1f0f8f833a28cfb3d8c500ae9bcb42285214fbf2d44e6bb6a966"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "chain/form",
+      "section": "`chain`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 3000
+          },
+          "margin": 24,
+          "max": 5000000,
+          "min": 10000,
+          "miner": 300,
+          "rate": 2000
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 3000
+          },
+          "margin": 24,
+          "max": 5000000,
+          "min": 10000,
+          "miner": 300,
+          "rate": 2000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "chain/refuse-missing-margin",
+      "section": "`chain`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 3000
+          },
+          "max": 5000000,
+          "min": 10000,
+          "miner": 300,
+          "rate": 2000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "chain/refuse-missing-fee",
+      "section": "`chain`",
+      "input": {
+        "body": {
+          "margin": 24,
+          "max": 5000000,
+          "min": 10000,
+          "miner": 300,
+          "rate": 2000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "chain/pays-usual",
+      "section": "`chain`",
+      "input": {
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 3000
+        },
+        "miner": 300,
+        "value": "100000"
+      },
+      "output": {
+        "pays_msat": "100601000"
+      }
+    },
+    {
+      "name": "chain/pays-fee-rounds-up",
+      "section": "`chain`",
+      "input": {
+        "fee": {
+          "base_msat": 0,
+          "ppm": 1
+        },
+        "miner": 0,
+        "value": "1500"
+      },
+      "output": {
+        "pays_msat": "1500002"
+      }
+    },
+    {
+      "name": "chain/pays-no-fee",
+      "section": "`chain`",
+      "input": {
+        "fee": {
+          "base_msat": 0,
+          "ppm": 0
+        },
+        "miner": 0,
+        "value": "21"
+      },
+      "output": {
+        "pays_msat": "21000"
+      }
+    },
+    {
+      "name": "chain/pays-value-past-msat",
+      "section": "`chain`",
+      "input": {
+        "fee": {
+          "base_msat": 0,
+          "ppm": 0
+        },
+        "miner": 7,
+        "value": "18446744073709552"
+      },
+      "output": {
+        "pays_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "lightning/form",
+      "section": "`lightning`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "blocks": 50,
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "hubs": [
+                "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+              ],
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ],
+          "slack": 40
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "blocks": 50,
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "hubs": [
+                "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+              ],
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ],
+          "slack": 40
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "lightning/notes-left-out-when-empty",
+      "section": "`lightning`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [],
+          "slack": 40
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "slack": 40
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "lightning/refuse-missing-slack",
+      "section": "`lightning`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "blocks": 50,
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "hubs": [
+                "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+              ],
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ]
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lightning/refuse-notes-entry-missing-blocks",
+      "section": "`lightning`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "hubs": [
+                "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+              ],
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ],
+          "slack": 40
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lightning/notes-entry-without-hubs",
+      "section": "`lightning`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "blocks": 50,
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ],
+          "slack": 40
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 5000
+          },
+          "max_msat": 400000000,
+          "node": "0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7",
+          "notes": [
+            {
+              "blocks": 50,
+              "fee": {
+                "base_msat": 0,
+                "ppm": 1000
+              },
+              "node": "03f006a18d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0a"
+            }
+          ],
+          "slack": 40
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "donations/form",
+      "section": "`donations`",
+      "input": {
+        "body": {
+          "bound_name_fee_msat": 5000,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "names": "pay.example.com",
+          "url": "https://pay.example.com"
+        }
+      },
+      "output": {
+        "json": {
+          "bound_name_fee_msat": 5000,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "names": "pay.example.com",
+          "url": "https://pay.example.com"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "donations/free-name-left-out",
+      "section": "`donations`",
+      "input": {
+        "body": {
+          "bound_name_fee_msat": 0,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "names": "pay.example.com",
+          "url": "https://pay.example.com"
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "names": "pay.example.com",
+          "url": "https://pay.example.com"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "donations/without-names",
+      "section": "`donations`",
+      "input": {
+        "body": {
+          "bound_name_fee_msat": 5000,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "url": "https://pay.example.com"
+        }
+      },
+      "output": {
+        "json": {
+          "bound_name_fee_msat": 5000,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "url": "https://pay.example.com"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "donations/refuse-missing-url",
+      "section": "`donations`",
+      "input": {
+        "body": {
+          "bound_name_fee_msat": 5000,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 10000
+          },
+          "max_msat": 100000000,
+          "min_msat": 1000000,
+          "names": "pay.example.com"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/form",
+      "section": "`receive`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max_msat": 50000000,
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "json": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max_msat": 50000000,
+          "min_msat": 1000000
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/refuse-missing-max",
+      "section": "`receive`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "min_msat": 1000000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposits/form",
+      "section": "`deposits`",
+      "input": {
+        "body": {
+          "depth": 3,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max": 2000000,
+          "min": 20000,
+          "miner": 250,
+          "timeout": 144,
+          "window": 12
+        }
+      },
+      "output": {
+        "json": {
+          "depth": 3,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max": 2000000,
+          "min": 20000,
+          "miner": 250,
+          "timeout": 144,
+          "window": 12
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "deposits/refuse-missing-timeout",
+      "section": "`deposits`",
+      "input": {
+        "body": {
+          "depth": 3,
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max": 2000000,
+          "min": 20000,
+          "miner": 250,
+          "window": 12
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposits/refuse-missing-depth",
+      "section": "`deposits`",
+      "input": {
+        "body": {
+          "fee": {
+            "base_msat": 1000,
+            "ppm": 2000
+          },
+          "max": 2000000,
+          "min": 20000,
+          "miner": 250,
+          "timeout": 144,
+          "window": 12
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "deposits/pays-usual",
+      "section": "`deposits`",
+      "input": {
+        "amount": "100000",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        },
+        "miner": "250"
+      },
+      "output": {
+        "pays": "100451"
+      }
+    },
+    {
+      "name": "deposits/pays-fee-rounds-up-to-the-satoshi",
+      "section": "`deposits`",
+      "input": {
+        "amount": "1500",
+        "fee": {
+          "base_msat": 0,
+          "ppm": 1
+        },
+        "miner": "0"
+      },
+      "output": {
+        "pays": "1501"
+      }
+    },
+    {
+      "name": "deposits/pays-base-below-a-satoshi",
+      "section": "`deposits`",
+      "input": {
+        "amount": "5",
+        "fee": {
+          "base_msat": 1,
+          "ppm": 0
+        },
+        "miner": "0"
+      },
+      "output": {
+        "pays": "6"
+      }
+    },
+    {
+      "name": "deposits/pays-saturates",
+      "section": "`deposits`",
+      "input": {
+        "amount": "1",
+        "fee": {
+          "base_msat": 0,
+          "ppm": 0
+        },
+        "miner": "18446744073709551615"
+      },
+      "output": {
+        "pays": "18446744073709551615"
+      }
+    },
+    {
+      "name": "features/names",
+      "section": "Features",
+      "input": {},
+      "output": {
+        "cosign": "cosign",
+        "lightning_quote": "lightning-quote",
+        "parts": "parts",
+        "point_locks": "point-locks",
+        "receive_exact": "receive-exact",
+        "release": "release"
+      }
+    },
+    {
+      "name": "fee/form",
+      "section": "Fees",
+      "input": {
+        "body": {
+          "base_msat": 100,
+          "ppm": 100
+        }
+      },
+      "output": {
+        "json": {
+          "base_msat": 100,
+          "ppm": 100
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "fee/refuse-missing-ppm",
+      "section": "Fees",
+      "input": {
+        "body": {
+          "base_msat": 100
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fee/refuse-missing-base",
+      "section": "Fees",
+      "input": {
+        "body": {
+          "ppm": 100
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fee/refuse-negative-ppm",
+      "section": "Fees",
+      "input": {
+        "body": {
+          "base_msat": 100,
+          "ppm": -1
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fee/due-the-example",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "10000",
+        "base_msat": "100",
+        "ppm": "100"
+      },
+      "output": {
+        "fee_msat": "101"
+      }
+    },
+    {
+      "name": "fee/due-zero-amount",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "0",
+        "base_msat": "100",
+        "ppm": "100"
+      },
+      "output": {
+        "fee_msat": "100"
+      }
+    },
+    {
+      "name": "fee/due-zero-fee",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000000",
+        "base_msat": "0",
+        "ppm": "0"
+      },
+      "output": {
+        "fee_msat": "0"
+      }
+    },
+    {
+      "name": "fee/due-base-only",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "123456789",
+        "base_msat": "5000",
+        "ppm": "0"
+      },
+      "output": {
+        "fee_msat": "5000"
+      }
+    },
+    {
+      "name": "fee/due-exact-division",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000000",
+        "base_msat": "0",
+        "ppm": "1000"
+      },
+      "output": {
+        "fee_msat": "1000"
+      }
+    },
+    {
+      "name": "fee/due-one-over-rounds-up",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000001",
+        "base_msat": "0",
+        "ppm": "1000"
+      },
+      "output": {
+        "fee_msat": "1001"
+      }
+    },
+    {
+      "name": "fee/due-one-part-in-a-million",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1",
+        "base_msat": "0",
+        "ppm": "1"
+      },
+      "output": {
+        "fee_msat": "1"
+      }
+    },
+    {
+      "name": "fee/due-ppm-of-a-million-is-the-amount",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "777777",
+        "base_msat": "0",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "777777"
+      }
+    },
+    {
+      "name": "fee/due-above-a-million-ppm",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1001",
+        "base_msat": "10",
+        "ppm": "2500000"
+      },
+      "output": {
+        "fee_msat": "2513"
+      }
+    },
+    {
+      "name": "fee/due-sum-saturates",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000000",
+        "base_msat": "18446744073709551615",
+        "ppm": "1000"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "fee/due-quotient-past-u64",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "18446744073709551615",
+        "base_msat": "0",
+        "ppm": "18446744073709551615"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "fee/due-quotient-past-u64-with-base",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000001",
+        "base_msat": "7",
+        "ppm": "18446744073709551615"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "fee/due-largest-quotient-that-fits",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "18446744073709551615",
+        "base_msat": "0",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "limits/usual-the-reference-limit",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "10000000"
+      },
+      "output": {
+        "fee_msat": "200000",
+        "margin": 1008,
+        "spare": 72
+      }
+    },
+    {
+      "name": "limits/usual-a-small-swap",
+      "section": "Fees",
+      "input": {
+        "amount_msat": "1000000"
+      },
+      "output": {
+        "fee_msat": "110000",
+        "margin": 1008,
+        "spare": 72
+      }
+    },
+    {
+      "name": "point/usual",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "P": "02edabbd16b41c8371b92ef2f04c1185b4f03b6dcd52ba9b78d9d7c89c8f221145",
+        "T": "02dcec806deb8da0774ec5a5d0f5097ffde1f70a9f40d44363bd3dc2dc2590ca5d",
+        "s": "4545454545454545454545454545454545454545454545454545454545454545",
+        "t_from_s": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      }
+    },
+    {
+      "name": "point/usual-pays",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02edabbd16b41c8371b92ef2f04c1185b4f03b6dcd52ba9b78d9d7c89c8f221145",
+        "secret": "4545454545454545454545454545454545454545454545454545454545454545"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "point/usual-t-does-not-pay-p",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02edabbd16b41c8371b92ef2f04c1185b4f03b6dcd52ba9b78d9d7c89c8f221145",
+        "secret": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/sum-wraps-the-order",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "0000000000000000000000000000000000000000000000000000000000000005",
+        "t": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      },
+      "output": {
+        "P": "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+        "T": "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "s": "0000000000000000000000000000000000000000000000000000000000000004",
+        "t_from_s": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      }
+    },
+    {
+      "name": "point/sum-wraps-the-order-pays",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+        "secret": "0000000000000000000000000000000000000000000000000000000000000004"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "point/sum-wraps-the-order-t-does-not-pay-p",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+        "secret": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/tweak-is-one",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "0000000000000000000000000000000000000000000000000000000000000001",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "P": "02239ea32d2b864ef1b7c05a4ddbb4c04cd2e7d69b97e886fae5c59fa0f9b35abc",
+        "T": "02dcec806deb8da0774ec5a5d0f5097ffde1f70a9f40d44363bd3dc2dc2590ca5d",
+        "s": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b",
+        "t_from_s": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      }
+    },
+    {
+      "name": "point/tweak-is-one-pays",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02239ea32d2b864ef1b7c05a4ddbb4c04cd2e7d69b97e886fae5c59fa0f9b35abc",
+        "secret": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "point/tweak-is-one-t-does-not-pay-p",
+      "section": "The secrets and the points",
+      "input": {
+        "point": "02239ea32d2b864ef1b7c05a4ddbb4c04cd2e7d69b97e886fae5c59fa0f9b35abc",
+        "secret": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/refuse-tweak-that-cancels-t",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e4a094c2cc952e8621a5b84472b61c2727",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/refuse-zero-tweak",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "0000000000000000000000000000000000000000000000000000000000000000",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/refuse-tweak-not-below-the-order",
+      "section": "The secrets and the points",
+      "input": {
+        "d": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "point/refuse-t-that-is-not-a-point",
+      "section": "The secrets and the points",
+      "input": {
+        "T": "050000000000000000000000000000000000000000000000000000000000000000",
+        "d": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parts/point-of-a-part",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "d": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+        "e": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+        "t": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "output": {
+        "P": "02edabbd16b41c8371b92ef2f04c1185b4f03b6dcd52ba9b78d9d7c89c8f221145",
+        "T": "02dcec806deb8da0774ec5a5d0f5097ffde1f70a9f40d44363bd3dc2dc2590ca5d",
+        "part_point": "03887b313b55d7c6706037fe7bd554364faccfe21bc2652a2a6a0b0d7026c585ea",
+        "part_scalar": "5656565656565656565656565656565656565656565656565656565656565656",
+        "part_scalar_from_s": "5656565656565656565656565656565656565656565656565656565656565656"
+      }
+    },
+    {
+      "name": "parts/part-scalar-pays-part-point",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "point": "03887b313b55d7c6706037fe7bd554364faccfe21bc2652a2a6a0b0d7026c585ea",
+        "secret": "5656565656565656565656565656565656565656565656565656565656565656"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "parts/part-scalar-does-not-pay-p",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "point": "02edabbd16b41c8371b92ef2f04c1185b4f03b6dcd52ba9b78d9d7c89c8f221145",
+        "secret": "5656565656565656565656565656565656565656565656565656565656565656"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/with-tweak",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "request/without-tweak-reads",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "request/with-a-part",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "request/tweak-below-the-order",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "request/refuse-lock-of-31-bytes",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "11111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-lock-of-33-bytes",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "111111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-lock-not-hex",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-zero-tweak",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-tweak-equal-to-the-order",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-tweak-of-31-bytes",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-missing-to",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-amount-as-text",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": "250000000",
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-eight-parts",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/seven-parts",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "request/refuse-part-with-zero-tweak",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "request/refuse-part-with-lock-of-31-bytes",
+      "section": "The request",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 250000000,
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "12121212121212121212121212121212121212121212121212121212121212",
+              "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            }
+          ],
+          "to": "0212bd5ba3cbff52561e3960d0de2aa6f25fad2c0872cc24673ca0d823e6dca3e103eb10f85bdda3848d0a00838d3fd2975991072cf3815638a97a0e6f5421c501db02f4b6577d870af302f28ecd2824c4b17bd6b0428827e64fc3ad24e98c7f11f269",
+          "tweak": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "swap/state-accepted",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "accepted"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "accepted"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-locked",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-paid",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "paid"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "paid"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-done",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "done"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "done"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-refunded",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "refunded"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "refunded"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-failed",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "failed"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "failed"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/state-of-a-later-version",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "settling"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "unknown"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/failed-without-lock-with-reason",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "reason": "not locked: no route",
+          "state": "failed"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "reason": "not locked: no route",
+          "state": "failed"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "swap/refuse-missing-expiry",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "swap/refuse-missing-state",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "swap/refuse-lock-of-31-bytes",
+      "section": "The answer and its states",
+      "input": {
+        "body": {
+          "amount_msat": 250000000,
+          "expiry": 812345,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock": "21212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "parts/most-locks",
+      "section": "Swaps paid by several locks",
+      "input": {},
+      "output": {
+        "max_parts": 8
+      }
+    },
+    {
+      "name": "part/with-tweak",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "body": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+          "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+          "tweak": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "part/without-tweak",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "body": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "part/refuse-zero-tweak",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "body": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212",
+          "tweak": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "part/refuse-lock-of-31-bytes",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "body": {
+          "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+          "lock": "12121212121212121212121212121212121212121212121212121212121212"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "part/refuse-missing-from",
+      "section": "Swaps paid by several locks",
+      "input": {
+        "body": {
+          "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "release/request",
+      "section": "Giving up a lock",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "release/refuse-lock-of-31-bytes",
+      "section": "Giving up a lock",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "11111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "release/refuse-missing-from",
+      "section": "Giving up a lock",
+      "input": {
+        "body": {
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "release/answer",
+      "section": "Giving up a lock",
+      "input": {
+        "body": {
+          "release": "00ff"
+        }
+      },
+      "output": {
+        "json": {
+          "release": "00ff"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "release/refuse-missing-release",
+      "section": "Giving up a lock",
+      "input": {
+        "body": {}
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "release/refuse-bytes-that-are-no-release",
+      "section": "Giving up a lock",
+      "input": {
+        "release": "00"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/request",
+      "section": "The request to pay an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pay/request-with-a-part",
+      "section": "The request to pay an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            }
+          ],
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            }
+          ],
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pay/refuse-lock-of-31-bytes",
+      "section": "The request to pay an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "11111111111111111111111111111111111111111111111111111111111111",
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/refuse-missing-request",
+      "section": "The request to pay an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/refuse-eight-parts",
+      "section": "The request to pay an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "lock": "1111111111111111111111111111111111111111111111111111111111111111",
+          "parts": [
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            },
+            {
+              "from": "0287d4763e9a3a96d9e5fb9dfb4173ef5386991367f5fd88258d61e7c7b9837614029c141a2e5aa9311925f7560d51b32bdddf941fc5338dc4d19314a0ad7adcf06b03a151e9542f0743cbbb19530717f52b94bdd8423ddea2795c94edfbdad5b0cbd1",
+              "lock": "1212121212121212121212121212121212121212121212121212121212121212"
+            }
+          ],
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/answer-accepted",
+      "section": "The answer",
+      "input": {
+        "body": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "accepted"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "accepted"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pay/answer-paid-with-preimage",
+      "section": "The answer",
+      "input": {
+        "body": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "preimage": "9999999999999999999999999999999999999999999999999999999999999999",
+          "state": "paid"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "preimage": "9999999999999999999999999999999999999999999999999999999999999999",
+          "state": "paid"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pay/answer-failed-with-reason",
+      "section": "The answer",
+      "input": {
+        "body": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "reason": "not paid: no route",
+          "state": "failed"
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "reason": "not paid: no route",
+          "state": "failed"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pay/refuse-preimage-of-31-bytes",
+      "section": "The answer",
+      "input": {
+        "body": {
+          "amount_msat": 100000000,
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "preimage": "99999999999999999999999999999999999999999999999999999999999999",
+          "state": "paid"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/refuse-missing-amount",
+      "section": "The answer",
+      "input": {
+        "body": {
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "state": "done"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "quote/request",
+      "section": "Quoting an invoice",
+      "input": {
+        "body": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "json": {
+          "from": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "quote/refuse-missing-from",
+      "section": "Quoting an invoice",
+      "input": {
+        "body": {
+          "request": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "quote/answer",
+      "section": "Quoting an invoice",
+      "input": {
+        "body": {
+          "amount_msat": 100500000,
+          "fee_msat": 500000,
+          "notes": false
+        }
+      },
+      "output": {
+        "json": {
+          "amount_msat": 100500000,
+          "fee_msat": 500000,
+          "notes": false
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "quote/refuse-missing-notes",
+      "section": "Quoting an invoice",
+      "input": {
+        "body": {
+          "amount_msat": 100500000,
+          "fee_msat": 500000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pay/lock-pays-usual",
+      "section": "The client's lock for an invoice",
+      "input": {
+        "amount_msat": "100000000",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "pays_msat": "100501000"
+      }
+    },
+    {
+      "name": "pay/routing-budget-usual",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "amount_msat": "100000000",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "budget_sat": "501",
+        "fee_msat": "501000"
+      }
+    },
+    {
+      "name": "pay/lock-pays-zero",
+      "section": "The client's lock for an invoice",
+      "input": {
+        "amount_msat": "0",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "pays_msat": "1000"
+      }
+    },
+    {
+      "name": "pay/routing-budget-zero",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "amount_msat": "0",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "budget_sat": "1",
+        "fee_msat": "1000"
+      }
+    },
+    {
+      "name": "pay/lock-pays-rounds-up",
+      "section": "The client's lock for an invoice",
+      "input": {
+        "amount_msat": "1000001",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "pays_msat": "1006002"
+      }
+    },
+    {
+      "name": "pay/routing-budget-rounds-up",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "amount_msat": "1000001",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 5000
+        }
+      },
+      "output": {
+        "budget_sat": "6",
+        "fee_msat": "6001"
+      }
+    },
+    {
+      "name": "pay/notes-lock-pays-usual",
+      "section": "The client's lock for an invoice",
+      "input": {
+        "amount_msat": "100000000",
+        "fee": {
+          "base_msat": 0,
+          "ppm": 1000
+        }
+      },
+      "output": {
+        "pays_msat": "100100000"
+      }
+    },
+    {
+      "name": "pay/notes-lock-pays-rounds-up",
+      "section": "The client's lock for an invoice",
+      "input": {
+        "amount_msat": "1000001",
+        "fee": {
+          "base_msat": 0,
+          "ppm": 1000
+        }
+      },
+      "output": {
+        "pays_msat": "1001002"
+      }
+    },
+    {
+      "name": "pay/final-delta-margin",
+      "section": "What the provider checks of an invoice",
+      "input": {},
+      "output": {
+        "cltv_margin": 3
+      }
+    },
+    {
+      "name": "limit/delta-of-18",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 1000,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 40,
+        "tip": 800
+      },
+      "output": {
+        "final_delta": 18,
+        "limit": 160,
+        "valid": true
+      }
+    },
+    {
+      "name": "limit/delta-of-40",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 1000,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqzpg7t0dw8j9xg0y6xydt5ll7sqdr0q0u2mauarj2ddcmsulcr08cz64h6fy2epktsjxdl4scamqanhzwxtsnhn8fmtd2xdwyg2c9ngnk9cqqlyegg",
+        "slack": 40,
+        "tip": 800
+      },
+      "output": {
+        "final_delta": 40,
+        "limit": 160,
+        "valid": true
+      }
+    },
+    {
+      "name": "limit/exactly-delta-and-margin",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 900,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 79,
+        "tip": 800
+      },
+      "output": {
+        "final_delta": 18,
+        "limit": 21,
+        "valid": true
+      }
+    },
+    {
+      "name": "limit/one-block-short",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 900,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 80,
+        "tip": 800
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "limit/long-delta-exactly",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 943,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqzpg7t0dw8j9xg0y6xydt5ll7sqdr0q0u2mauarj2ddcmsulcr08cz64h6fy2epktsjxdl4scamqanhzwxtsnhn8fmtd2xdwyg2c9ngnk9cqqlyegg",
+        "slack": 100,
+        "tip": 800
+      },
+      "output": {
+        "final_delta": 40,
+        "limit": 43,
+        "valid": true
+      }
+    },
+    {
+      "name": "limit/long-delta-one-short",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 943,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqzpg7t0dw8j9xg0y6xydt5ll7sqdr0q0u2mauarj2ddcmsulcr08cz64h6fy2epktsjxdl4scamqanhzwxtsnhn8fmtd2xdwyg2c9ngnk9cqqlyegg",
+        "slack": 101,
+        "tip": 800
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "limit/expiry-below-tip",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 700,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 0,
+        "tip": 800
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "limit/slack-beyond-the-lock",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 850,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 51,
+        "tip": 800
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "limit/no-slack",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 821,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 0,
+        "tip": 800
+      },
+      "output": {
+        "final_delta": 18,
+        "limit": 21,
+        "valid": true
+      }
+    },
+    {
+      "name": "limit/no-slack-one-short",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "expiry": 820,
+        "invoice": "lnbc1m1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqpjt202fapz2g39lpzqw4u07rlhducqdfs0tt29smzj2ujqxpvput49ddpg4dwxd5jgu2e50lnl6qcujq47ts8rgl9rvcx3v5furpcteaqpn9ve8h",
+        "slack": 0,
+        "tip": 800
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "invoice/refuse-not-bolt11",
+      "section": "What the provider checks of an invoice",
+      "input": {
+        "request": "lnbc1notaninvoice"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/request",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/request-asking-an-exact-total",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "asks_msat": 102000000,
+          "description_hash": "7878787878787878787878787878787878787878787878787878787878787878",
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "asks_msat": 102000000,
+          "description_hash": "7878787878787878787878787878787878787878787878787878787878787878",
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/request-with-memo",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "coffee for Bob"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "coffee for Bob"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/request-with-memo-of-100-characters",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "output": {
+        "json": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/refuse-hash-of-31-bytes",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "77777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-missing-hash",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-and-description-hash",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "description_hash": "7878787878787878787878787878787878787878787878787878787878787878",
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "coffee"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-description-hash-of-31-bytes",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "description_hash": "78787878787878787878787878787878787878787878787878787878787878",
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-with-two-spaces",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "a  b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-with-leading-space",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": " a"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-empty-memo",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": ""
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-of-101-characters",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-with-a-control-character",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "a\u0007b"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-memo-with-a-tab",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": 100000000,
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc",
+          "memo": "a\tb"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/refuse-amount-as-text",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "address": "02a6fe14e0db9e9d5b28f3fceb42ef6a46f8848c6570000aa6f3b6b6a4025b5ba30300c37f36188216ed67d1a48cfe65d9d3c94f9c00cbdb86a274cb2493476f0a8a02973715d7184a8d6f11f5ce8c95dc8ac59940aaa2f1f1b5df7cb32f3021aef5b4",
+          "amount_msat": "100000000",
+          "hash": "7777777777777777777777777777777777777777777777777777777777777777",
+          "hub": "0310af11ad33dde25e21dbb8ffb5e4c1797e298fec49b17ed8bfe0313dbe3ae9be02f2cfac4b72d997238d036330d8339d9434165613e07fa8eab49a0c6b144d072903490a25e7fe96bb3626c53f7d97846c0ca33f221705069d164e256dff2b5694fc"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/memo-is-normalized-by-the-wallet",
+      "section": "The request to receive",
+      "input": {
+        "text": "  a   b "
+      },
+      "output": {
+        "memo": "a b"
+      }
+    },
+    {
+      "name": "asks/none",
+      "section": "The request to receive",
+      "input": {
+        "amount_msat": "100000000",
+        "asks_msat": null,
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        }
+      },
+      "output": {
+        "invoice_asks_msat": "100201000",
+        "least_msat": "100201000",
+        "valid": true
+      }
+    },
+    {
+      "name": "asks/exactly-the-least",
+      "section": "The request to receive",
+      "input": {
+        "amount_msat": "100000000",
+        "asks_msat": "100201000",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        }
+      },
+      "output": {
+        "invoice_asks_msat": "100201000",
+        "least_msat": "100201000",
+        "valid": true
+      }
+    },
+    {
+      "name": "asks/more",
+      "section": "The request to receive",
+      "input": {
+        "amount_msat": "100000000",
+        "asks_msat": "150000000",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        }
+      },
+      "output": {
+        "invoice_asks_msat": "150000000",
+        "least_msat": "100201000",
+        "valid": true
+      }
+    },
+    {
+      "name": "asks/one-msat-less",
+      "section": "The request to receive",
+      "input": {
+        "amount_msat": "100000000",
+        "asks_msat": "100200999",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "asks/below-the-amount",
+      "section": "The request to receive",
+      "input": {
+        "amount_msat": "100000000",
+        "asks_msat": "99999999",
+        "fee": {
+          "base_msat": 1000,
+          "ppm": 2000
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "total/usual",
+      "section": "The request to receive",
+      "input": {
+        "base_msat": "1000",
+        "ppm": "2000",
+        "total_msat": "102000000"
+      },
+      "output": {
+        "amount_msat": "101795409",
+        "fee_msat": "204591",
+        "valid": true
+      }
+    },
+    {
+      "name": "total/exact-fit",
+      "section": "The request to receive",
+      "input": {
+        "base_msat": "0",
+        "ppm": "1000000",
+        "total_msat": "1000000"
+      },
+      "output": {
+        "amount_msat": "500000",
+        "fee_msat": "500000",
+        "valid": true
+      }
+    },
+    {
+      "name": "total/below-the-base",
+      "section": "The request to receive",
+      "input": {
+        "base_msat": "1000",
+        "ppm": "2000",
+        "total_msat": "999"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "total/base-only",
+      "section": "The request to receive",
+      "input": {
+        "base_msat": "1000",
+        "ppm": "0",
+        "total_msat": "5000"
+      },
+      "output": {
+        "amount_msat": "4000",
+        "fee_msat": "1000",
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/answer",
+      "section": "The request to receive",
+      "input": {
+        "body": {
+          "request": "lnbc1020u1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqzztsutpzxkxc25w5y9w3xkjn2fn3aum7ungkn3w9mc87y54hmtvhfcqwlsf6jre3sxtr766fwu0yax0t3sudejswl48xhrpuj260qmx26gpfj9e7f"
+        }
+      },
+      "output": {
+        "json": {
+          "request": "lnbc1020u1pj48ugqdqdvys8vetrw3hhypp547p5kg6hhtn26lkv6dwq5pg98zhn3vvsyvn47kx37weeung6qs6ssp59g4z52329g4z52329g4z52329g4z52329g4z52329g4z52329g4q9qrsgqxqrrsscqzztsutpzxkxc25w5y9w3xkjn2fn3aum7ungkn3w9mc87y54hmtvhfcqwlsf6jre3sxtr766fwu0yax0t3sudejswl48xhrpuj260qmx26gpfj9e7f"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "receive/refuse-answer-without-request",
+      "section": "The request to receive",
+      "input": {
+        "body": {}
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "receive/invoice-expiry",
+      "section": "What the provider checks of a receipt",
+      "input": {},
+      "output": {
+        "receive_blocks": 12,
+        "receive_expiry": 600
+      }
+    },
+    {
+      "name": "status/open",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "state": "open"
+        }
+      },
+      "output": {
+        "json": {
+          "state": "open"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "status/canceled",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "state": "canceled"
+        }
+      },
+      "output": {
+        "json": {
+          "state": "canceled"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "status/locked",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        }
+      },
+      "output": {
+        "json": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "status/settled",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "settled"
+        }
+      },
+      "output": {
+        "json": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "settled"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "status/state-of-a-later-version",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "expiring"
+        }
+      },
+      "output": {
+        "json": {
+          "lock": "2121212121212121212121212121212121212121212121212121212121212121",
+          "state": "unknown"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "status/refuse-lock-of-31-bytes",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {
+          "lock": "21212121212121212121212121212121212121212121212121212121212121",
+          "state": "locked"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/refuse-missing-state",
+      "section": "How the wallet claims",
+      "input": {
+        "body": {}
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "status/forgotten-after",
+      "section": "How the wallet claims",
+      "input": {},
+      "output": {
+        "seconds": 2592000
+      }
+    },
+    {
+      "name": "donate/metadata",
+      "section": "The pay request",
+      "input": {},
+      "output": {
+        "metadata": "[[\"text/plain\",\"A donation to a Licash wallet\"]]"
+      }
+    },
+    {
+      "name": "donate/invoice-terms",
+      "section": "The callback",
+      "input": {},
+      "output": {
+        "invoice_cltv": 40,
+        "invoice_expiry": 600
+      }
+    },
+    {
+      "name": "donate/settlement-terms",
+      "section": "After the invoice is paid",
+      "input": {},
+      "output": {
+        "settle_margin": 18,
+        "start_room": 6
+      }
+    },
+    {
+      "name": "names/metadata-usual",
+      "section": "Lightning Addresses",
+      "input": {
+        "address": "0123456789abcdef@pay.example.com"
+      },
+      "output": {
+        "metadata": "[[\"text/plain\",\"A donation to a Licash wallet\"],[\"text/identifier\",\"0123456789abcdef@pay.example.com\"]]"
+      }
+    },
+    {
+      "name": "names/metadata-with-a-port",
+      "section": "Lightning Addresses",
+      "input": {
+        "address": "0123456789abcdef@pay.example.com:8080"
+      },
+      "output": {
+        "metadata": "[[\"text/plain\",\"A donation to a Licash wallet\"],[\"text/identifier\",\"0123456789abcdef@pay.example.com:8080\"]]"
+      }
+    },
+    {
+      "name": "names/metadata-with-a-quote",
+      "section": "Lightning Addresses",
+      "input": {
+        "address": "a\"b@pay.example.com"
+      },
+      "output": {
+        "metadata": "[[\"text/plain\",\"A donation to a Licash wallet\"],[\"text/identifier\",\"a\\\"b@pay.example.com\"]]"
+      }
+    },
+    {
+      "name": "names/domain-https",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "regtest",
+        "url": "https://pay.example.com"
+      },
+      "output": {
+        "domain": "pay.example.com",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-trailing-slash",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://pay.example.com/"
+      },
+      "output": {
+        "domain": "pay.example.com",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-upper-case",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "HTTPS://Pay.Example.COM"
+      },
+      "output": {
+        "domain": "pay.example.com",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-port",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://pay.example.com:8443"
+      },
+      "output": {
+        "domain": "pay.example.com:8443",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-plain-http-onion",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "http://abcdefghij.onion"
+      },
+      "output": {
+        "domain": "abcdefghij.onion",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-plain-http-on-regtest",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "regtest",
+        "url": "http://localhost:8080"
+      },
+      "output": {
+        "domain": "localhost:8080",
+        "valid": true
+      }
+    },
+    {
+      "name": "names/domain-refuse-plain-http",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "http://pay.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-path",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://pay.example.com/swaps"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-credentials",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://user@pay.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-query",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://pay.example.com?x=1"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-fragment",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://pay.example.com#x"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-other-scheme",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "ftp://pay.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-no-host",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "https://"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/domain-refuse-not-a-url",
+      "section": "Lightning Addresses",
+      "input": {
+        "network": "bitcoin",
+        "url": "pay.example.com"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/request",
+      "section": "Registering a name",
+      "input": {
+        "body": {
+          "code": "licash1qqqp2dls5urdea82m9rele66zaa4yd7yy33jhqqq25memdd4yqfd4hgcrqrph7dscsgtw6e735jx0uewe60y5l8qqe0dcdgn5evjfx3m0p29q99ehzht3sj5ddugltn5vjhwg43vegz429u03kh0heve0xqs6aad5qggy5xdzw9l5xyggxtxwl4jcqtajywz8mkz"
+        }
+      },
+      "output": {
+        "json": {
+          "code": "licash1qqqp2dls5urdea82m9rele66zaa4yd7yy33jhqqq25memdd4yqfd4hgcrqrph7dscsgtw6e735jx0uewe60y5l8qqe0dcdgn5evjfx3m0p29q99ehzht3sj5ddugltn5vjhwg43vegz429u03kh0heve0xqs6aad5qggy5xdzw9l5xyggxtxwl4jcqtajywz8mkz"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "names/refuse-request-without-code",
+      "section": "Registering a name",
+      "input": {
+        "body": {}
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/refuse-code-as-number",
+      "section": "Registering a name",
+      "input": {
+        "body": {
+          "code": 1
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/answer",
+      "section": "Registering a name",
+      "input": {
+        "body": {
+          "name": "0123456789abcdef"
+        }
+      },
+      "output": {
+        "json": {
+          "name": "0123456789abcdef"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "names/refuse-answer-without-name",
+      "section": "Registering a name",
+      "input": {
+        "body": {}
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "names/limits",
+      "section": "Registering a name",
+      "input": {},
+      "output": {
+        "max_names": 100000,
+        "per_source": 8
+      }
+    },
+    {
+      "name": "lead/forced-reference",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 3,
+        "reaction": 6,
+        "span": 144,
+        "window": 144
+      },
+      "output": {
+        "lead": 202,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/trusted-reference",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 3,
+        "reaction": 6,
+        "span": 144,
+        "window": 144
+      },
+      "output": {
+        "lead": 47,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/forced-min-depth-zero-counts-one",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 0,
+        "reaction": 6,
+        "span": 144,
+        "window": 144
+      },
+      "output": {
+        "lead": 200,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/trusted-min-depth-zero-counts-one",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 0,
+        "reaction": 6,
+        "span": 144,
+        "window": 144
+      },
+      "output": {
+        "lead": 47,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/forced-other-settings",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 20,
+        "margin": 30,
+        "min_depth": 1,
+        "reaction": 2,
+        "span": 120,
+        "window": 100
+      },
+      "output": {
+        "lead": 177,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/trusted-other-settings",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 20,
+        "margin": 30,
+        "min_depth": 1,
+        "reaction": 2,
+        "span": 120,
+        "window": 100
+      },
+      "output": {
+        "lead": 52,
+        "valid": true
+      }
+    },
+    {
+      "name": "lead/forced-sum-overflows",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 4294967295,
+        "reaction": 1,
+        "span": 1,
+        "window": 1
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lead/trusted-sum-overflows",
+      "section": "The provider's lock",
+      "input": {
+        "confirm": 33,
+        "margin": 12,
+        "min_depth": 4294967295,
+        "reaction": 1,
+        "span": 1,
+        "window": 1
+      },
+      "output": {
+        "lead": 47,
+        "valid": true
+      }
+    },
+    {
+      "name": "margin/client-accepts-usual",
+      "section": "What a client checks of a provider",
+      "input": {
+        "min_depth": 3,
+        "reaction": 6,
+        "window": 144
+      },
+      "output": {
+        "forced": 153,
+        "margin": 225
+      }
+    },
+    {
+      "name": "margin/client-accepts-min-depth-zero-counts-one",
+      "section": "What a client checks of a provider",
+      "input": {
+        "min_depth": 0,
+        "reaction": 6,
+        "window": 144
+      },
+      "output": {
+        "forced": 151,
+        "margin": 223
+      }
+    },
+    {
+      "name": "margin/client-accepts-capped-at-a-week",
+      "section": "What a client checks of a provider",
+      "input": {
+        "min_depth": 1,
+        "reaction": 100,
+        "window": 2000
+      },
+      "output": {
+        "forced": 2101,
+        "margin": 1008
+      }
+    },
+    {
+      "name": "margin/client-accepts-overflow-saturates",
+      "section": "What a client checks of a provider",
+      "input": {
+        "min_depth": 4294967295,
+        "reaction": 4294967295,
+        "window": 4294967295
+      },
+      "output": {
+        "forced": 4294967295,
+        "margin": 1008
+      }
+    }
+  ]
+}

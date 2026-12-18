@@ -1,0 +1,210 @@
+{
+  "chapter": "16-codes.md",
+  "vectors": [
+    {
+      "name": "words/write/ones",
+      "section": "The words",
+      "input": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "output": {
+        "words": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic"
+      }
+    },
+    {
+      "name": "words/write/twos",
+      "section": "The words",
+      "input": {
+        "seed": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "output": {
+        "words": "acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount exchange"
+      }
+    },
+    {
+      "name": "words/write/sequence",
+      "section": "The words",
+      "input": {
+        "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+      },
+      "output": {
+        "words": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
+      }
+    },
+    {
+      "name": "words/write/zeros",
+      "section": "The words",
+      "input": {
+        "seed": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+      }
+    },
+    {
+      "name": "words/write/ff",
+      "section": "The words",
+      "input": {
+        "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "output": {
+        "words": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
+      }
+    },
+    {
+      "name": "words/read/single-spaces",
+      "section": "The words",
+      "input": {
+        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic"
+      },
+      "output": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "valid": true
+      }
+    },
+    {
+      "name": "words/read/leading-and-trailing-whitespace",
+      "section": "The words",
+      "input": {
+        "text": "  absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic\n"
+      },
+      "output": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "valid": true
+      }
+    },
+    {
+      "name": "words/read/double-spaces",
+      "section": "The words",
+      "input": {
+        "text": "absurd  amount  doctor  acoustic  avoid  letter  advice  cage  absurd  amount  doctor  acoustic  avoid  letter  advice  cage  absurd  amount  doctor  acoustic  avoid  letter  advice  comic"
+      },
+      "output": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "valid": true
+      }
+    },
+    {
+      "name": "words/read/tabs-and-newlines",
+      "section": "The words",
+      "input": {
+        "text": "absurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncage\t\nabsurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncage\t\nabsurd\t\namount\t\ndoctor\t\nacoustic\t\navoid\t\nletter\t\nadvice\t\ncomic"
+      },
+      "output": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "valid": true
+      }
+    },
+    {
+      "name": "words/read/one-word-a-line",
+      "section": "The words",
+      "input": {
+        "text": "absurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncage\nabsurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncage\nabsurd\namount\ndoctor\nacoustic\navoid\nletter\nadvice\ncomic"
+      },
+      "output": {
+        "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+        "valid": true
+      }
+    },
+    {
+      "name": "words/read/upper-case",
+      "section": "The words",
+      "input": {
+        "text": "ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE CAGE ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE CAGE ABSURD AMOUNT DOCTOR ACOUSTIC AVOID LETTER ADVICE COMIC"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-wrong-checksum",
+      "section": "The words",
+      "input": {
+        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice abandon"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-word-not-in-the-list",
+      "section": "The words",
+      "input": {
+        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice licash"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-23-words",
+      "section": "The words",
+      "input": {
+        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-25-words",
+      "section": "The words",
+      "input": {
+        "text": "absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice comic absurd"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-12-words-with-a-right-checksum",
+      "section": "The words",
+      "input": {
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-18-words-with-a-right-checksum",
+      "section": "The words",
+      "input": {
+        "text": "alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright thought alpha differ"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-empty",
+      "section": "The words",
+      "input": {
+        "text": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-whitespace-only",
+      "section": "The words",
+      "input": {
+        "text": " \n\t "
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "words/read/refuse-words-joined-without-spaces",
+      "section": "The words",
+      "input": {
+        "text": "absurdamountdoctoracousticavoidletteradvicecageabsurdamountdoctoracousticavoidletteradvicecageabsurdamountdoctoracousticavoidletteradvicecomic"
+      },
+      "output": {
+        "valid": false
+      }
+    }
+  ]
+}

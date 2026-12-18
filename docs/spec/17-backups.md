@@ -1,6 +1,6 @@
 # Hub backups
 
-This chapter specifies the routes a hub serves to keep backups for wallets, and the format of the sealed objects the reference wallet stores there, so that another hub can serve them and another wallet can write backups the reference wallet restores and restore those it wrote. Read [01-primitives.md](01-primitives.md) for the notation and [04-hub-api.md](04-hub-api.md) for the transport, the problem document and the info document first. The spend that pays for a write is [05-payments.md](05-payments.md)'s.
+This chapter specifies the routes a hub serves to keep backups for wallets, and the format of the sealed objects the reference wallet stores there, so that another hub can serve them and another wallet can write backups the reference wallet restores and restore those it wrote. Read [01-primitives.md](01-primitives.md) for the notation and [04-hub-api.md](04-hub-api.md) for the transport, the problem document and the info document first. The spend that pays for a write is [05-payments.md](05-payments.md)'s. Test vectors for this chapter are in [vectors/17-backups.json](vectors/17-backups.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 

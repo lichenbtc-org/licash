@@ -1,0 +1,3254 @@
+{
+  "chapter": "04-hub-api.md",
+  "vectors": [
+    {
+      "name": "hex/read-uppercase",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "ABCD01"
+      },
+      "output": {
+        "bytes": "abcd01",
+        "valid": true,
+        "written": "abcd01"
+      }
+    },
+    {
+      "name": "hex/refuse-odd-length",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "abc"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hex/refuse-not-hex",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "zz"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hex/refuse-prefix",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "0xab"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hex/refuse-space",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "ab "
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "hex/refuse-number",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": 12
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/read",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0"
+      },
+      "output": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "valid": true
+      }
+    },
+    {
+      "name": "address/read-uppercase",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "02824B0C2C8F4E02EA72355A2800CF9DA0F8B72E17B5058C4A7F9ECFCE843816AF024DDDC317B82018DE14EA67D5B79ABD12105449F6BBF28782B287FF0DBE115CF102969A9218BDEC6F7AAAE5709E2FA83FD44CD782BDE40D32942F92E2EAF459FBE0"
+      },
+      "output": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "valid": true
+      }
+    },
+    {
+      "name": "address/refuse-98-bytes",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fb"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-100-bytes",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe001"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "address/refuse-identity-point",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "000000000000000000000000000000000000000000000000000000000000000000024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/zero",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":0}}"
+      },
+      "output": {
+        "spend": "0",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount/u64-max",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":18446744073709551615}}"
+      },
+      "output": {
+        "spend": "18446744073709551615",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount/above-2-53",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":9007199254740993}}"
+      },
+      "output": {
+        "spend": "9007199254740993",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount/refuse-u64-overflow",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":18446744073709551616}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-negative",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":-1}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-fraction",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":100.5}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-whole-fraction",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":100.0}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-exponent",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":1e2}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-string",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":\"100\"}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/refuse-null",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":null}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/kept-for-i64-max",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"price_msat\":2000,\"kept_for_secs\":9223372036854775807}"
+      },
+      "output": {
+        "kept_for_secs": "9223372036854775807",
+        "valid": true
+      }
+    },
+    {
+      "name": "amount/kept-for-refuse-i64-overflow",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"price_msat\":2000,\"kept_for_secs\":9223372036854775808}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "amount/kept-for-refuse-fraction",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"price_msat\":2000,\"kept_for_secs\":86400.0}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fields/ignore-unknown",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":5,\"extra\":true},\"other\":[1,2]}"
+      },
+      "output": {
+        "spend": "5",
+        "valid": true
+      }
+    },
+    {
+      "name": "fields/null-reads-as-absent",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 0
+            }
+          },
+          "keysets": [],
+          "locks": null,
+          "max_outputs": null,
+          "nostr": null,
+          "proof": null,
+          "protocol": 2,
+          "tweaks": null
+        }
+      },
+      "output": {
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 0
+            }
+          },
+          "keysets": [],
+          "locks": null,
+          "protocol": 2
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "fields/null-optional-in-locks",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "locks": {
+          "checkpoint": "00",
+          "height": 1,
+          "max_headers": 5,
+          "min_depth": 4,
+          "reaction": 3,
+          "tx_min_depth": null,
+          "window": 2
+        }
+      },
+      "output": {
+        "locks": {
+          "checkpoint": "00",
+          "height": 1,
+          "max_headers": 5,
+          "min_depth": 4,
+          "reaction": 3,
+          "window": 2
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "enum/lock-kind",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "kinds": [
+          "hash",
+          "tx",
+          "point"
+        ]
+      },
+      "output": {
+        "json": [
+          "hash",
+          "tx",
+          "point"
+        ]
+      }
+    },
+    {
+      "name": "enum/settled",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "branches": [
+          "pay",
+          "refund"
+        ]
+      },
+      "output": {
+        "json": [
+          "pay",
+          "refund"
+        ]
+      }
+    },
+    {
+      "name": "enum/refuse-capitalized",
+      "section": "Bytes and numbers in JSON",
+      "input": {
+        "json": "Hash"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/lock-id-lowercase",
+      "section": "Requests and answers",
+      "input": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "decide": "/v1/lock/0000000000000000000000000000000000000000000000000000000000000000/decide",
+        "id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "state": "/v1/lock/0000000000000000000000000000000000000000000000000000000000000000",
+        "valid": true
+      }
+    },
+    {
+      "name": "path/lock-id-uppercase",
+      "section": "Requests and answers",
+      "input": {
+        "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
+      },
+      "output": {
+        "decide": "/v1/lock/abababababababababababababababababababababababababababababababab/decide",
+        "id": "abababababababababababababababababababababababababababababababab",
+        "state": "/v1/lock/abababababababababababababababababababababababababababababababab",
+        "valid": true
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-63-digits",
+      "section": "Requests and answers",
+      "input": {
+        "id": "000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-62-digits",
+      "section": "Requests and answers",
+      "input": {
+        "id": "00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-66-digits",
+      "section": "Requests and answers",
+      "input": {
+        "id": "000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-not-hex",
+      "section": "Requests and answers",
+      "input": {
+        "id": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-prefix",
+      "section": "Requests and answers",
+      "input": {
+        "id": "0x00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "path/refuse-lock-id-empty",
+      "section": "Requests and answers",
+      "input": {
+        "id": ""
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "problem/invalid",
+      "section": "Problems",
+      "input": {
+        "code": "invalid",
+        "message": "the request does not decode"
+      },
+      "output": {
+        "json": {
+          "code": "invalid",
+          "message": "the request does not decode"
+        },
+        "status": 400
+      }
+    },
+    {
+      "name": "problem/unknown-keyset",
+      "section": "Problems",
+      "input": {
+        "code": "unknown_keyset",
+        "message": "no such keyset"
+      },
+      "output": {
+        "json": {
+          "code": "unknown_keyset",
+          "message": "no such keyset"
+        },
+        "status": 404
+      }
+    },
+    {
+      "name": "problem/unknown-offer",
+      "section": "Problems",
+      "input": {
+        "code": "unknown_offer",
+        "message": "no offer was made"
+      },
+      "output": {
+        "json": {
+          "code": "unknown_offer",
+          "message": "no offer was made"
+        },
+        "status": 404
+      }
+    },
+    {
+      "name": "problem/not-issued",
+      "section": "Problems",
+      "input": {
+        "code": "not_issued",
+        "message": "not issued"
+      },
+      "output": {
+        "json": {
+          "code": "not_issued",
+          "message": "not issued"
+        },
+        "status": 404
+      }
+    },
+    {
+      "name": "problem/unknown-lock",
+      "section": "Problems",
+      "input": {
+        "code": "unknown_lock",
+        "message": "no such lock"
+      },
+      "output": {
+        "json": {
+          "code": "unknown_lock",
+          "message": "no such lock"
+        },
+        "status": 404
+      }
+    },
+    {
+      "name": "problem/unknown-object",
+      "section": "Problems",
+      "input": {
+        "code": "unknown_object",
+        "message": "no such object"
+      },
+      "output": {
+        "json": {
+          "code": "unknown_object",
+          "message": "no such object"
+        },
+        "status": 404
+      }
+    },
+    {
+      "name": "problem/unpaid",
+      "section": "Problems",
+      "input": {
+        "code": "unpaid",
+        "message": "the spend pays too little"
+      },
+      "output": {
+        "json": {
+          "code": "unpaid",
+          "message": "the spend pays too little"
+        },
+        "status": 402
+      }
+    },
+    {
+      "name": "problem/timed",
+      "section": "Problems",
+      "input": {
+        "code": "timed",
+        "message": "a timed spend"
+      },
+      "output": {
+        "json": {
+          "code": "timed",
+          "message": "a timed spend"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/spent",
+      "section": "Problems",
+      "input": {
+        "code": "spent",
+        "message": "an input is already spent"
+      },
+      "output": {
+        "json": {
+          "code": "spent",
+          "message": "an input is already spent"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/reissued",
+      "section": "Problems",
+      "input": {
+        "code": "reissued",
+        "message": "an output is already issued"
+      },
+      "output": {
+        "json": {
+          "code": "reissued",
+          "message": "an output is already issued"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/fee",
+      "section": "Problems",
+      "input": {
+        "code": "fee",
+        "message": "the fee is below the hub's"
+      },
+      "output": {
+        "json": {
+          "code": "fee",
+          "message": "the fee is below the hub's"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/not-a-lock",
+      "section": "Problems",
+      "input": {
+        "code": "not_a_lock",
+        "message": "not a plain timed lock"
+      },
+      "output": {
+        "json": {
+          "code": "not_a_lock",
+          "message": "not a plain timed lock"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/checkpoint",
+      "section": "Problems",
+      "input": {
+        "code": "checkpoint",
+        "message": "an unknown checkpoint"
+      },
+      "output": {
+        "json": {
+          "code": "checkpoint",
+          "message": "an unknown checkpoint"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/timing",
+      "section": "Problems",
+      "input": {
+        "code": "timing",
+        "message": "outside the hub's window"
+      },
+      "output": {
+        "json": {
+          "code": "timing",
+          "message": "outside the hub's window"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/preimage",
+      "section": "Problems",
+      "input": {
+        "code": "preimage",
+        "message": "not the preimage"
+      },
+      "output": {
+        "json": {
+          "code": "preimage",
+          "message": "not the preimage"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/settled",
+      "section": "Problems",
+      "input": {
+        "code": "settled",
+        "message": "settled the other way"
+      },
+      "output": {
+        "json": {
+          "code": "settled",
+          "message": "settled the other way"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/lock-expired",
+      "section": "Problems",
+      "input": {
+        "code": "lock_expired",
+        "message": "the lock expired"
+      },
+      "output": {
+        "json": {
+          "code": "lock_expired",
+          "message": "the lock expired"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/unexpired",
+      "section": "Problems",
+      "input": {
+        "code": "unexpired",
+        "message": "the lock has not expired"
+      },
+      "output": {
+        "json": {
+          "code": "unexpired",
+          "message": "the lock has not expired"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/activated",
+      "section": "Problems",
+      "input": {
+        "code": "activated",
+        "message": "activated in time"
+      },
+      "output": {
+        "json": {
+          "code": "activated",
+          "message": "activated in time"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/declined",
+      "section": "Problems",
+      "input": {
+        "code": "declined",
+        "message": "no such swap"
+      },
+      "output": {
+        "json": {
+          "code": "declined",
+          "message": "no such swap"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/taken",
+      "section": "Problems",
+      "input": {
+        "code": "taken",
+        "message": "the id holds another object"
+      },
+      "output": {
+        "json": {
+          "code": "taken",
+          "message": "the id holds another object"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/full",
+      "section": "Problems",
+      "input": {
+        "code": "full",
+        "message": "no room for backups"
+      },
+      "output": {
+        "json": {
+          "code": "full",
+          "message": "no room for backups"
+        },
+        "status": 507
+      }
+    },
+    {
+      "name": "problem/unavailable",
+      "section": "Problems",
+      "input": {
+        "code": "unavailable",
+        "message": "the hub cannot serve now"
+      },
+      "output": {
+        "json": {
+          "code": "unavailable",
+          "message": "the hub cannot serve now"
+        },
+        "status": 503
+      }
+    },
+    {
+      "name": "problem/unknown",
+      "section": "Unknown codes",
+      "input": {
+        "code": "unknown",
+        "message": "a code no service writes"
+      },
+      "output": {
+        "json": {
+          "code": "unknown",
+          "message": "a code no service writes"
+        },
+        "status": 409
+      }
+    },
+    {
+      "name": "problem/read-unlinked",
+      "section": "Unknown codes",
+      "input": {
+        "body": {
+          "code": "unlinked",
+          "message": "refused"
+        }
+      },
+      "output": {
+        "code": "unknown",
+        "message": "refused",
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/read-expired",
+      "section": "Unknown codes",
+      "input": {
+        "body": {
+          "code": "expired",
+          "message": "refused"
+        }
+      },
+      "output": {
+        "code": "unknown",
+        "message": "refused",
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/read-a-later-code",
+      "section": "Unknown codes",
+      "input": {
+        "body": {
+          "code": "a_later_code",
+          "message": "refused"
+        }
+      },
+      "output": {
+        "code": "unknown",
+        "message": "refused",
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/read-message-cleaned",
+      "section": "Showing a peer's message",
+      "input": {
+        "body": {
+          "code": "spent",
+          "message": "paid\u001b[2J‮tas\u0007"
+        }
+      },
+      "output": {
+        "code": "spent",
+        "message": "paid�[2J�tas�",
+        "valid": true
+      }
+    },
+    {
+      "name": "problem/refuse-no-message",
+      "section": "Problems",
+      "input": {
+        "body": {
+          "code": "spent"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "problem/refuse-no-code",
+      "section": "Problems",
+      "input": {
+        "body": {
+          "message": "an input is already spent"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "problem/refuse-code-number",
+      "section": "Problems",
+      "input": {
+        "body": {
+          "code": 409,
+          "message": "x"
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "problem/refuse-message-number",
+      "section": "Problems",
+      "input": {
+        "body": {
+          "code": "spent",
+          "message": 1
+        }
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "text/remote-controls",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "a\u001b[2J\r\n\t\u0007b"
+      },
+      "output": {
+        "text": "a�[2J������b"
+      }
+    },
+    {
+      "name": "text/remote-hidden-order",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "pay ؜​‏‪‮⁠⁤⁦⁩﻿ 1"
+      },
+      "output": {
+        "text": "pay ���������� 1"
+      }
+    },
+    {
+      "name": "text/remote-keeps-text",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "José paid 1 000 sat, שלום مرحبا"
+      },
+      "output": {
+        "text": "José paid 1 000 sat, שלום مرحبا"
+      }
+    },
+    {
+      "name": "text/remote-range-edges",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": " ​⁥⁦⁪"
+      },
+      "output": {
+        "text": " �⁥�⁪"
+      }
+    },
+    {
+      "name": "text/remote-exactly-512",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "output": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "text/remote-cut-by-characters",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "output": {
+        "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…"
+      }
+    },
+    {
+      "name": "text/remote-cut",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "output": {
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+      }
+    },
+    {
+      "name": "text/terminal-escapes",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "\u001b[2J\r\u0007x\n\ty"
+      },
+      "output": {
+        "text": "\\u{1b}[2J\\r\\u{7}\\u{9b}x\n\ty"
+      }
+    },
+    {
+      "name": "text/terminal-hidden-order",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "a‮b​c﻿d⁧e"
+      },
+      "output": {
+        "text": "a\\u{202e}b\\u{200b}c\\u{feff}d\\u{2067}e"
+      }
+    },
+    {
+      "name": "text/terminal-keeps-text",
+      "section": "Showing a peer's message",
+      "input": {
+        "text": "José\n\tpaid שלום"
+      },
+      "output": {
+        "text": "José\n\tpaid שלום"
+      }
+    },
+    {
+      "name": "identity/regtest",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad8"
+      },
+      "output": {
+        "fields": "0102824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d000000001bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "705a24da25e627b465dceca2b95d744ddaa90bc6a1740e3ebc3675e16979d883",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/bitcoin",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 0,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "17eb9de4b6046ecfb3b3ef1203d58d0e03011235b9dbf82e209b0be8f662dd7de708057e71019ef12812391d0c586bcdb47db6f23490925c3514d12a68f1a1a6"
+      },
+      "output": {
+        "fields": "0002824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d000000001bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "16cca76ee480ac74363c2ffc726dde09e0fddc5c71584b0f9baaa59bd966356d",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/signet",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 3,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "0558a3cafa9963dd54ebd4c857eb459c6f58acc6fa128e43ba2b70680a3d9b6618c0a7fca72eb7f1356fe2cfc716bfed393eec7cb251f35f20c34f3dac734606"
+      },
+      "output": {
+        "fields": "0302824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d000000001bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "47a7c3cda8745d8bbc3a3ba3db2de6979852f527c942c368fa5d7b036babbe24",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/mutinynet",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 4,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "2dbb55b3951da40d99e3a6e0d3aab68151d558abf44331b69bfa4672daf631ffd740c95efe3ae76deca75dc77971399b2bf245ce1c97b8721591090af7b18191"
+      },
+      "output": {
+        "fields": "0402824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d000000001bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "15726656841b456d3654d7f602eef1f1a5349d649640c3f6e160407b3dee3fa2",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/no-nostr",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "proof": "daa39cbcb77564790c08659414c1eb49b6ed00c029bac80aa9a8d3eaf22d2fe9eef3e1674a6b367632598ab66d91a20dfc894a974b20c2a18da142c1b5e92290"
+      },
+      "output": {
+        "fields": "0102824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe000000000000000000000000000000000000000000000000000000000000000000000000001bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "d3420c798403f6041db79cd4815eb84122e782ded12461607b4c4523595a44a2",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/two-keysets",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "7bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c10"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "cd68cc4673ca5361d5c1f7d768a50e17640ca5f130891c9733cabfc9af71aa6f501eb8901fa3666df2da12f2b056ab44e5022b894598c0cf2b635b9d4e03a9b4"
+      },
+      "output": {
+        "fields": "0102824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d000000002bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde8012327bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c10",
+        "identity": "f9cba5c05088fc46c392d47a86accb757c5455d81f8f19904d9eaeb8f489d87b",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/two-keysets-swapped",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "7bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c10",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "608f244f43aceea1a617f51d177c7c1dfb2685d79f9789e0cdda7c05c23b6bf56aa546a4566c4573e5d1bf2280fdca613d352f5397aa86a53b167d8afc935e70"
+      },
+      "output": {
+        "fields": "0102824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0013344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0000000027bc171eab998843b0de39cd01a84f7449d6b5670b2ed752920059c5958b45c10bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+        "identity": "fbd9ca0d10037c8f513e106b7a8f98aa8f62534c5b84bff5bc50b7b3630c2dd9",
+        "valid": true
+      }
+    },
+    {
+      "name": "identity/refuse-nostr-short",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "identity/refuse-nostr-not-hex",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "proof/absent",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "proof/refuse-wrong-network",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 3,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad8"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "proof/refuse-bit-flipped",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "15c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad8"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "proof/refuse-63-bytes",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548aca"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "proof/refuse-65-bytes",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad800"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pinned/of-info",
+      "section": "The hub identity",
+      "input": {
+        "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ],
+        "network": 1,
+        "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+        "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad8"
+      },
+      "output": {
+        "pinned": {
+          "keysets": [
+            "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+          ],
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "proof": "14c11de95f1686e3a34596dd875c4012594856ced9bbc95f85c40d965c80a722e48fc90ad7c80aa0d1ffb7ff43368b23e510f2986123cf8b8a1fc010548acad8"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "pinned/ids-64",
+      "section": "The hub identity",
+      "input": {
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ]
+      },
+      "output": {
+        "count": 64,
+        "valid": true
+      }
+    },
+    {
+      "name": "pinned/refuse-ids-65",
+      "section": "The hub identity",
+      "input": {
+        "keysets": [
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232",
+          "bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde801232"
+        ]
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "info/no-chain",
+      "section": "The info document",
+      "input": {
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "hub_index": 0,
+        "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "timing": {
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "tx_min_depth": 6,
+          "window": 144
+        }
+      },
+      "output": {
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "features": [
+            "dust-donations"
+          ],
+          "fees": {
+            "lock": {
+              "base_msat": 200
+            },
+            "output_msat": 100,
+            "refund": {
+              "base_msat": 300
+            },
+            "spend": {
+              "base_msat": 100
+            }
+          },
+          "keysets": [
+            "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+          ],
+          "locks": null,
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "protocol": 2
+        }
+      }
+    },
+    {
+      "name": "info/regtest",
+      "section": "The info document",
+      "input": {
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "hub_index": 0,
+        "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "network": 1,
+        "proof": "4b0670de3c9d845c0b8e9f692ce2be9f95f1612ad71c808ccb913289f081a9717f94dc7854b2292cd5f217a0091a70b548c7ec0b24660a56f7da8fa6c9166928",
+        "timing": {
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "tx_min_depth": 6,
+          "window": 144
+        }
+      },
+      "output": {
+        "identity": "705a24da25e627b465dceca2b95d744ddaa90bc6a1740e3ebc3675e16979d883",
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "features": [
+            "dust-donations"
+          ],
+          "fees": {
+            "lock": {
+              "base_msat": 200
+            },
+            "output_msat": 100,
+            "refund": {
+              "base_msat": 300
+            },
+            "spend": {
+              "base_msat": 100
+            }
+          },
+          "keysets": [
+            "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+          ],
+          "locks": {
+            "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+            "height": 0,
+            "max_headers": 4032,
+            "min_depth": 3,
+            "reaction": 6,
+            "tx_min_depth": 6,
+            "window": 144
+          },
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "proof": "4b0670de3c9d845c0b8e9f692ce2be9f95f1612ad71c808ccb913289f081a9717f94dc7854b2292cd5f217a0091a70b548c7ec0b24660a56f7da8fa6c9166928",
+          "protocol": 2
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/wide",
+      "section": "The info document",
+      "input": {
+        "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "hub_index": 0,
+        "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "network": 1,
+        "proof": "a41593fb74ee8e17fc6d5e92d66d9a04dd0d74d56d351f2f82a06cded6b134cfcfac33e9f98ce3dd0221b91e01a8c8a8173977834395c444ce23e9abf54ac0b4",
+        "reads": {
+          "outputs": 64,
+          "point_locks": true,
+          "tx_lock_bytes": 100000
+        },
+        "timing": {
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "tx_min_depth": 6,
+          "window": 144
+        }
+      },
+      "output": {
+        "identity": "705a24da25e627b465dceca2b95d744ddaa90bc6a1740e3ebc3675e16979d883",
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "features": [
+            "tx-locks",
+            "point-locks",
+            "dust-donations"
+          ],
+          "fees": {
+            "lock": {
+              "base_msat": 200
+            },
+            "output_msat": 100,
+            "refund": {
+              "base_msat": 300
+            },
+            "spend": {
+              "base_msat": 100
+            }
+          },
+          "keysets": [
+            "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+          ],
+          "locks": {
+            "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+            "height": 0,
+            "max_headers": 4032,
+            "min_depth": 3,
+            "reaction": 6,
+            "tx_min_depth": 6,
+            "window": 144
+          },
+          "max_outputs": 64,
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "proof": "a41593fb74ee8e17fc6d5e92d66d9a04dd0d74d56d351f2f82a06cded6b134cfcfac33e9f98ce3dd0221b91e01a8c8a8173977834395c444ce23e9abf54ac0b4",
+          "protocol": 2
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "info/optional-fields-leave-identity",
+      "section": "The info document",
+      "input": {
+        "added": {
+          "backups": {
+            "kept_for_secs": 7776000,
+            "price_msat": 2000
+          },
+          "contracts": {
+            "funds": 1000000,
+            "mock": false,
+            "range": {
+              "fee": 3000,
+              "max_blocks": 26280,
+              "max_cap": 134217727,
+              "min_blocks": 432,
+              "min_cap": 131071,
+              "per_coin": 4294967295,
+              "ppm_year": 10000,
+              "ppm_year_funded": 0,
+              "reserve": 20000
+            },
+            "windows": {
+              "answer": 72,
+              "assert": 72,
+              "challenge": 144,
+              "contest": 288,
+              "response": 144
+            }
+          },
+          "features": [
+            "dust-donations",
+            "note"
+          ],
+          "keeping": {
+            "kept_for_secs": 126230400,
+            "min_fee_msat": 1000
+          },
+          "max_outputs": 32,
+          "relays": [
+            "wss://relay.example",
+            "wss://relay.example/two"
+          ],
+          "software": {
+            "name": "licash-hub",
+            "revision": "0123abc",
+            "version": "0"
+          },
+          "tweaks": 800000,
+          "urls": [
+            "https://hub.example",
+            "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"
+          ]
+        },
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "features": [
+            "dust-donations"
+          ],
+          "fees": {
+            "lock": {
+              "base_msat": 200
+            },
+            "output_msat": 100,
+            "refund": {
+              "base_msat": 300
+            },
+            "spend": {
+              "base_msat": 100
+            }
+          },
+          "keysets": [
+            "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+          ],
+          "locks": {
+            "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+            "height": 0,
+            "max_headers": 4032,
+            "min_depth": 3,
+            "reaction": 6,
+            "tx_min_depth": 6,
+            "window": 144
+          },
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "proof": "4b0670de3c9d845c0b8e9f692ce2be9f95f1612ad71c808ccb913289f081a9717f94dc7854b2292cd5f217a0091a70b548c7ec0b24660a56f7da8fa6c9166928",
+          "protocol": 2
+        }
+      },
+      "output": {
+        "identity": "705a24da25e627b465dceca2b95d744ddaa90bc6a1740e3ebc3675e16979d883",
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "backups": {
+            "kept_for_secs": 7776000,
+            "price_msat": 2000
+          },
+          "contracts": {
+            "funds": 1000000,
+            "mock": false,
+            "range": {
+              "fee": 3000,
+              "max_blocks": 26280,
+              "max_cap": 134217727,
+              "min_blocks": 432,
+              "min_cap": 131071,
+              "per_coin": 4294967295,
+              "ppm_year": 10000,
+              "ppm_year_funded": 0,
+              "reserve": 20000
+            },
+            "windows": {
+              "answer": 72,
+              "assert": 72,
+              "challenge": 144,
+              "contest": 288,
+              "response": 144
+            }
+          },
+          "features": [
+            "dust-donations",
+            "note"
+          ],
+          "fees": {
+            "lock": {
+              "base_msat": 200
+            },
+            "output_msat": 100,
+            "refund": {
+              "base_msat": 300
+            },
+            "spend": {
+              "base_msat": 100
+            }
+          },
+          "keeping": {
+            "kept_for_secs": 126230400,
+            "min_fee_msat": 1000
+          },
+          "keysets": [
+            "4c49434153482d4b5307bd28cdfc849214d5e9adb5691e02217c1678d11513f79a513c684bdcde80123218d64b9800e86ba7da70fd6665e2cffc6f8ed6afe6157d94802b8770ef050e4f02548c53281a6f2f8b61b6f0f2baaf5bbc8d4bd74e76633cd7f3844b8974f0a7fc0388df50c82fcf5d9860828c71323fff3e9878dc348ca2c55fa304f69830c4676e022436a572c3ed9b8e3432dbaec6e7c15c151cc5293798e73e51dc3a363022c9e20306dd358e35562eba4e4ee04ae7c077bb708ba27215059529b0a8b9a6bbe7e609"
+          ],
+          "locks": {
+            "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+            "height": 0,
+            "max_headers": 4032,
+            "min_depth": 3,
+            "reaction": 6,
+            "tx_min_depth": 6,
+            "window": 144
+          },
+          "max_outputs": 32,
+          "nostr": "3344703f34d139d8d8689beb5596af3dfdd4979de4a98e2f8b1b0cc61f1cd1d0",
+          "proof": "4b0670de3c9d845c0b8e9f692ce2be9f95f1612ad71c808ccb913289f081a9717f94dc7854b2292cd5f217a0091a70b548c7ec0b24660a56f7da8fa6c9166928",
+          "protocol": 2,
+          "relays": [
+            "wss://relay.example",
+            "wss://relay.example/two"
+          ],
+          "software": {
+            "name": "licash-hub",
+            "revision": "0123abc",
+            "version": "0"
+          },
+          "tweaks": 800000,
+          "urls": [
+            "https://hub.example",
+            "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"
+          ]
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "software/with-revision",
+      "section": "`software`",
+      "input": {
+        "name": "licash-hub",
+        "revision": "0123abc",
+        "version": "0"
+      },
+      "output": {
+        "json": {
+          "name": "licash-hub",
+          "revision": "0123abc",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "name": "software/without",
+      "section": "`software`",
+      "input": {
+        "name": "licash-hub",
+        "revision": null,
+        "version": "0"
+      },
+      "output": {
+        "json": {
+          "name": "licash-hub",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "name": "locks/tx-depth-stated",
+      "section": "`locks`",
+      "input": {
+        "min_depth": 3,
+        "tx_min_depth": 6
+      },
+      "output": {
+        "json": {
+          "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+          "height": 0,
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "tx_min_depth": 6,
+          "window": 144
+        },
+        "tx_depth": 6
+      }
+    },
+    {
+      "name": "locks/tx-depth-absent",
+      "section": "`locks`",
+      "input": {
+        "min_depth": 3,
+        "tx_min_depth": null
+      },
+      "output": {
+        "json": {
+          "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+          "height": 0,
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "window": 144
+        },
+        "tx_depth": 3
+      }
+    },
+    {
+      "name": "locks/tx-depth-absent-least-one",
+      "section": "`locks`",
+      "input": {
+        "min_depth": 0,
+        "tx_min_depth": null
+      },
+      "output": {
+        "json": {
+          "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+          "height": 0,
+          "max_headers": 4032,
+          "min_depth": 0,
+          "reaction": 6,
+          "window": 144
+        },
+        "tx_depth": 1
+      }
+    },
+    {
+      "name": "locks/tx-depth-stated-zero",
+      "section": "`locks`",
+      "input": {
+        "min_depth": 3,
+        "tx_min_depth": 0
+      },
+      "output": {
+        "json": {
+          "checkpoint": "4c49434153482d43500201000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000000000014d49e5da00",
+          "height": 0,
+          "max_headers": 4032,
+          "min_depth": 3,
+          "reaction": 6,
+          "tx_min_depth": 0,
+          "window": 144
+        },
+        "tx_depth": 1
+      }
+    },
+    {
+      "name": "contracts/range-example",
+      "section": "`contracts`",
+      "input": {
+        "fee": "3000",
+        "max_blocks": 26280,
+        "max_cap": 134217727,
+        "min_blocks": 432,
+        "min_cap": 131071,
+        "per_coin": 4294967295,
+        "ppm_year": 10000,
+        "ppm_year_funded": 0,
+        "reserve": "20000"
+      },
+      "output": {
+        "json": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000
+        }
+      }
+    },
+    {
+      "name": "contracts/range-year-blocks-and-own-setup",
+      "section": "`contracts`",
+      "input": {
+        "fee": "3000",
+        "max_blocks": 26280,
+        "max_cap": 134217727,
+        "min_blocks": 432,
+        "min_cap": 131071,
+        "own_setup_fee": "500",
+        "per_coin": 4294967295,
+        "ppm_year": 10000,
+        "ppm_year_funded": 0,
+        "reserve": "20000",
+        "year_blocks": 1051200
+      },
+      "output": {
+        "json": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "own_setup_fee": 500,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000,
+          "year_blocks": 1051200
+        }
+      }
+    },
+    {
+      "name": "contracts/range-read-default-year",
+      "section": "`contracts`",
+      "input": {
+        "range": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000
+        }
+      },
+      "output": {
+        "valid": true,
+        "year_blocks": 52560
+      }
+    },
+    {
+      "name": "contracts/info-minimal",
+      "section": "`contracts`",
+      "input": {
+        "full": false,
+        "funds": null,
+        "mock": false,
+        "windows": null
+      },
+      "output": {
+        "json": {
+          "mock": false,
+          "range": {
+            "fee": 3000,
+            "max_blocks": 26280,
+            "max_cap": 134217727,
+            "min_blocks": 432,
+            "min_cap": 131071,
+            "per_coin": 4294967295,
+            "ppm_year": 10000,
+            "ppm_year_funded": 0,
+            "reserve": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "contracts/info-full",
+      "section": "`contracts`",
+      "input": {
+        "full": true,
+        "funds": 0,
+        "mock": false,
+        "windows": {
+          "answer": 72,
+          "assert": 72,
+          "challenge": 144,
+          "contest": 288,
+          "response": 144
+        }
+      },
+      "output": {
+        "json": {
+          "full": true,
+          "funds": 0,
+          "mock": false,
+          "range": {
+            "fee": 3000,
+            "max_blocks": 26280,
+            "max_cap": 134217727,
+            "min_blocks": 432,
+            "min_cap": 131071,
+            "per_coin": 4294967295,
+            "ppm_year": 10000,
+            "ppm_year_funded": 0,
+            "reserve": 20000
+          },
+          "windows": {
+            "answer": 72,
+            "assert": 72,
+            "challenge": 144,
+            "contest": 288,
+            "response": 144
+          }
+        }
+      }
+    },
+    {
+      "name": "contracts/info-funds-and-windows",
+      "section": "`contracts`",
+      "input": {
+        "full": false,
+        "funds": 1000000,
+        "mock": false,
+        "windows": {
+          "answer": 72,
+          "assert": 72,
+          "challenge": 144,
+          "contest": 288,
+          "response": 144
+        }
+      },
+      "output": {
+        "json": {
+          "funds": 1000000,
+          "mock": false,
+          "range": {
+            "fee": 3000,
+            "max_blocks": 26280,
+            "max_cap": 134217727,
+            "min_blocks": 432,
+            "min_cap": 131071,
+            "per_coin": 4294967295,
+            "ppm_year": 10000,
+            "ppm_year_funded": 0,
+            "reserve": 20000
+          },
+          "windows": {
+            "answer": 72,
+            "assert": 72,
+            "challenge": 144,
+            "contest": 288,
+            "response": 144
+          }
+        }
+      }
+    },
+    {
+      "name": "contracts/fee-hub-part",
+      "section": "`contracts`",
+      "input": {
+        "blocks": 26280,
+        "cap": 1000000,
+        "funded": 0,
+        "range": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000
+        }
+      },
+      "output": {
+        "interest": "5000",
+        "interest_funded": "0",
+        "opening": "3000",
+        "price": "28000",
+        "total": "8000"
+      }
+    },
+    {
+      "name": "contracts/fee-both-parts",
+      "section": "`contracts`",
+      "input": {
+        "blocks": 10000,
+        "cap": 1000000,
+        "funded": 250000,
+        "range": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 4000,
+          "reserve": 20000
+        }
+      },
+      "output": {
+        "interest": "1426",
+        "interest_funded": "190",
+        "opening": "3000",
+        "price": "24616",
+        "total": "4616"
+      }
+    },
+    {
+      "name": "contracts/fee-rounded-down",
+      "section": "`contracts`",
+      "input": {
+        "blocks": 432,
+        "cap": 131071,
+        "funded": 0,
+        "range": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000
+        }
+      },
+      "output": {
+        "interest": "10",
+        "interest_funded": "0",
+        "opening": "3000",
+        "price": "23010",
+        "total": "3010"
+      }
+    },
+    {
+      "name": "contracts/fee-year-blocks",
+      "section": "`contracts`",
+      "input": {
+        "blocks": 26280,
+        "cap": 1000000,
+        "funded": 0,
+        "range": {
+          "fee": 3000,
+          "max_blocks": 26280,
+          "max_cap": 134217727,
+          "min_blocks": 432,
+          "min_cap": 131071,
+          "per_coin": 4294967295,
+          "ppm_year": 10000,
+          "ppm_year_funded": 0,
+          "reserve": 20000,
+          "year_blocks": 1051200
+        }
+      },
+      "output": {
+        "interest": "250",
+        "interest_funded": "0",
+        "opening": "3000",
+        "price": "23250",
+        "total": "3250"
+      }
+    },
+    {
+      "name": "keeping/terms",
+      "section": "`keeping`",
+      "input": {
+        "kept_for_secs": 3600,
+        "min_fee_msat": "1000"
+      },
+      "output": {
+        "json": {
+          "kept_for_secs": 3600,
+          "min_fee_msat": 1000
+        }
+      }
+    },
+    {
+      "name": "keeping/kept-for-default",
+      "section": "`keeping`",
+      "input": {
+        "body": "{\"min_fee_msat\":1000}"
+      },
+      "output": {
+        "kept_for_secs": "126230400",
+        "valid": true
+      }
+    },
+    {
+      "name": "keeping/refuse-no-min-fee",
+      "section": "`keeping`",
+      "input": {
+        "body": "{\"kept_for_secs\":3600}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "backups/terms",
+      "section": "`backups`",
+      "input": {
+        "kept_for_secs": 7776000,
+        "price_msat": "2000"
+      },
+      "output": {
+        "json": {
+          "kept_for_secs": 7776000,
+          "price_msat": 2000
+        }
+      }
+    },
+    {
+      "name": "backups/refuse-no-kept-for",
+      "section": "`backups`",
+      "input": {
+        "body": "{\"price_msat\":2000}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-0",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://relay.example"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "relays/remote-1",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://relay.example:443/nostr"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "relays/remote-2",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://1.1.1.1"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "relays/remote-3",
+      "section": "`relays`",
+      "input": {
+        "url": "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "relays/remote-4",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:8080"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "relays/remote-5",
+      "section": "`relays`",
+      "input": {
+        "url": "ws://relay.example"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-6",
+      "section": "`relays`",
+      "input": {
+        "url": "https://relay.example"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-7",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://127.0.0.1:7777"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-8",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://localhost"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-9",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://relay.local"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-10",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://10.0.0.5"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-11",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://[::1]"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-12",
+      "section": "`relays`",
+      "input": {
+        "url": "wss://user:pass@relay.example"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/remote-13",
+      "section": "`relays`",
+      "input": {
+        "url": "not a url"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "relays/mailbox-bitcoin",
+      "section": "`relays`",
+      "input": {
+        "network": 0,
+        "relays": [
+          "wss://relay.example",
+          "wss://relay.example:443/nostr",
+          "wss://1.1.1.1",
+          "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+          "wss://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:8080",
+          "ws://relay.example",
+          "https://relay.example",
+          "wss://127.0.0.1:7777",
+          "wss://localhost",
+          "wss://relay.local",
+          "wss://10.0.0.5",
+          "wss://[::1]",
+          "wss://user:pass@relay.example",
+          "not a url"
+        ]
+      },
+      "output": {
+        "relays": [
+          "wss://relay.example",
+          "wss://relay.example:443/nostr",
+          "wss://1.1.1.1",
+          "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+          "wss://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:8080"
+        ]
+      }
+    },
+    {
+      "name": "relays/mailbox-regtest",
+      "section": "`relays`",
+      "input": {
+        "network": 1,
+        "relays": [
+          "wss://relay.example",
+          "wss://relay.example:443/nostr",
+          "wss://1.1.1.1",
+          "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+          "wss://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:8080",
+          "ws://relay.example",
+          "https://relay.example",
+          "wss://127.0.0.1:7777",
+          "wss://localhost",
+          "wss://relay.local",
+          "wss://10.0.0.5",
+          "wss://[::1]",
+          "wss://user:pass@relay.example",
+          "not a url"
+        ]
+      },
+      "output": {
+        "relays": [
+          "wss://relay.example",
+          "wss://relay.example:443/nostr",
+          "wss://1.1.1.1",
+          "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+          "wss://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:8080",
+          "ws://relay.example",
+          "https://relay.example",
+          "wss://127.0.0.1:7777",
+          "wss://localhost",
+          "wss://relay.local",
+          "wss://10.0.0.5",
+          "wss://[::1]",
+          "wss://user:pass@relay.example",
+          "not a url"
+        ]
+      }
+    },
+    {
+      "name": "relays/first-eight",
+      "section": "`relays`",
+      "input": {
+        "relays": [
+          "wss://r0.example",
+          "wss://r1.example",
+          "wss://r2.example",
+          "wss://r3.example",
+          "wss://r4.example",
+          "wss://r5.example",
+          "wss://r6.example",
+          "wss://r7.example",
+          "wss://r8.example",
+          "wss://r9.example"
+        ]
+      },
+      "output": {
+        "relays": [
+          "wss://r0.example",
+          "wss://r1.example",
+          "wss://r2.example",
+          "wss://r3.example",
+          "wss://r4.example",
+          "wss://r5.example",
+          "wss://r6.example",
+          "wss://r7.example"
+        ],
+        "valid": true
+      }
+    },
+    {
+      "name": "protocol/stated",
+      "section": "Protocol version",
+      "input": {},
+      "output": {
+        "protocol": 2
+      }
+    },
+    {
+      "name": "protocol/absent",
+      "section": "Protocol version",
+      "input": {
+        "info": {
+          "address": "02824b0c2c8f4e02ea72355a2800cf9da0f8b72e17b5058c4a7f9ecfce843816af024dddc317b82018de14ea67d5b79abd12105449f6bbf28782b287ff0dbe115cf102969a9218bdec6f7aaae5709e2fa83fd44cd782bde40d32942f92e2eaf459fbe0",
+          "fees": {
+            "lock": {
+              "base_msat": 0
+            },
+            "refund": {
+              "base_msat": 0
+            },
+            "spend": {
+              "base_msat": 0
+            }
+          },
+          "keysets": [],
+          "locks": null
+        }
+      },
+      "output": {
+        "protocol": null,
+        "valid": true
+      }
+    },
+    {
+      "name": "features/names",
+      "section": "Features",
+      "input": {},
+      "output": {
+        "dust_donations": "dust-donations",
+        "forced_disputes": "forced-disputes",
+        "note": "note",
+        "point_locks": "point-locks",
+        "refund_released": "refund-released",
+        "tx_locks": "tx-locks"
+      }
+    },
+    {
+      "name": "outputs/allowed-absent",
+      "section": "Limits the info states",
+      "input": {
+        "max_outputs": null
+      },
+      "output": {
+        "allowed": 16
+      }
+    },
+    {
+      "name": "outputs/allowed-sixteen",
+      "section": "Limits the info states",
+      "input": {
+        "max_outputs": 16
+      },
+      "output": {
+        "allowed": 16
+      }
+    },
+    {
+      "name": "outputs/allowed-thirty-two",
+      "section": "Limits the info states",
+      "input": {
+        "max_outputs": 32
+      },
+      "output": {
+        "allowed": 32
+      }
+    },
+    {
+      "name": "outputs/allowed-sixty-four",
+      "section": "Limits the info states",
+      "input": {
+        "max_outputs": 64
+      },
+      "output": {
+        "allowed": 64
+      }
+    },
+    {
+      "name": "outputs/allowed-past-the-most",
+      "section": "Limits the info states",
+      "input": {
+        "max_outputs": 1000
+      },
+      "output": {
+        "allowed": 64
+      }
+    },
+    {
+      "name": "outputs/hub-legacy",
+      "section": "Limits the info states",
+      "input": {
+        "reads": {
+          "outputs": 16
+        }
+      },
+      "output": {
+        "advertised": null,
+        "max_outputs": 16
+      }
+    },
+    {
+      "name": "outputs/hub-below-legacy",
+      "section": "Limits the info states",
+      "input": {
+        "reads": {
+          "outputs": 4
+        }
+      },
+      "output": {
+        "advertised": null,
+        "max_outputs": 16
+      }
+    },
+    {
+      "name": "outputs/hub-wide",
+      "section": "Limits the info states",
+      "input": {
+        "reads": {
+          "outputs": 64
+        }
+      },
+      "output": {
+        "advertised": 64,
+        "max_outputs": 64
+      }
+    },
+    {
+      "name": "fees/json-example",
+      "section": "`fees` in the info",
+      "input": {
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        }
+      },
+      "output": {
+        "json": {
+          "lock": {
+            "base_msat": 200
+          },
+          "output_msat": 100,
+          "refund": {
+            "base_msat": 300
+          },
+          "spend": {
+            "base_msat": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "fees/output-left-out-when-zero",
+      "section": "`fees` in the info",
+      "input": {
+        "fees": {
+          "lock": "200",
+          "output_msat": "0",
+          "refund": "300",
+          "spend": "100"
+        }
+      },
+      "output": {
+        "json": {
+          "lock": {
+            "base_msat": 200
+          },
+          "refund": {
+            "base_msat": 300
+          },
+          "spend": {
+            "base_msat": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "fees/read-absent-empty",
+      "section": "`fees` in the info",
+      "input": {
+        "body": "{}"
+      },
+      "output": {
+        "fees": {
+          "lock": "0",
+          "output_msat": "0",
+          "refund": "0",
+          "spend": "0"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "fees/read-absent-spend-only",
+      "section": "`fees` in the info",
+      "input": {
+        "body": "{\"spend\":{\"base_msat\":5}}"
+      },
+      "output": {
+        "fees": {
+          "lock": "0",
+          "output_msat": "0",
+          "refund": "0",
+          "spend": "5"
+        },
+        "valid": true
+      }
+    },
+    {
+      "name": "fees/refuse-base",
+      "section": "`fees` in the info",
+      "input": {
+        "body": "{\"spend\":{\"base\":100}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fees/refuse-base-sat",
+      "section": "`fees` in the info",
+      "input": {
+        "body": "{\"lock\":{\"base_sat\":1}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "fees/refuse-empty-spend",
+      "section": "`fees` in the info",
+      "input": {
+        "body": "{\"spend\":{}}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "branch/spend-4",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "outputs": 4
+      },
+      "output": {
+        "due": "500"
+      }
+    },
+    {
+      "name": "branch/pay-5",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "lock",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "outputs": 5
+      },
+      "output": {
+        "due": "700"
+      }
+    },
+    {
+      "name": "branch/refund-5",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "refund",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "outputs": 5
+      },
+      "output": {
+        "due": "800"
+      }
+    },
+    {
+      "name": "branch/spend-0",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "outputs": 0
+      },
+      "output": {
+        "due": "100"
+      }
+    },
+    {
+      "name": "branch/no-output-fee",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "lock",
+        "fees": {
+          "lock": "200",
+          "output_msat": "0",
+          "refund": "300",
+          "spend": "100"
+        },
+        "outputs": 7
+      },
+      "output": {
+        "due": "200"
+      }
+    },
+    {
+      "name": "branch/saturates-on-outputs",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "1",
+          "output_msat": "18446744073709551615",
+          "refund": "1",
+          "spend": "1"
+        },
+        "outputs": 2
+      },
+      "output": {
+        "due": "18446744073709551615"
+      }
+    },
+    {
+      "name": "branch/saturates-on-base",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "1",
+          "output_msat": "1",
+          "refund": "1",
+          "spend": "18446744073709551615"
+        },
+        "outputs": 1
+      },
+      "output": {
+        "due": "18446744073709551615"
+      }
+    },
+    {
+      "name": "branch/keeping-raises",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "least": "1000",
+        "outputs": 1
+      },
+      "output": {
+        "due": "1000"
+      }
+    },
+    {
+      "name": "branch/keeping-below-due",
+      "section": "What a branch must pay",
+      "input": {
+        "branch": "spend",
+        "fees": {
+          "lock": "200",
+          "output_msat": "100",
+          "refund": "300",
+          "spend": "100"
+        },
+        "least": "400",
+        "outputs": 4
+      },
+      "output": {
+        "due": "500"
+      }
+    },
+    {
+      "name": "ceiling/equal",
+      "section": "Fees that rise",
+      "input": {
+        "ceiling": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        },
+        "fees": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        }
+      },
+      "output": {
+        "above": false
+      }
+    },
+    {
+      "name": "ceiling/below",
+      "section": "Fees that rise",
+      "input": {
+        "ceiling": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        },
+        "fees": {
+          "lock": "2",
+          "output_msat": "0",
+          "refund": "3",
+          "spend": "1"
+        }
+      },
+      "output": {
+        "above": false
+      }
+    },
+    {
+      "name": "ceiling/spend-above",
+      "section": "Fees that rise",
+      "input": {
+        "ceiling": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        },
+        "fees": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1001"
+        }
+      },
+      "output": {
+        "above": true
+      }
+    },
+    {
+      "name": "ceiling/output-above",
+      "section": "Fees that rise",
+      "input": {
+        "ceiling": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        },
+        "fees": {
+          "lock": "2000",
+          "output_msat": "101",
+          "refund": "3000",
+          "spend": "1000"
+        }
+      },
+      "output": {
+        "above": true
+      }
+    },
+    {
+      "name": "ceiling/sum-below-one-above",
+      "section": "Fees that rise",
+      "input": {
+        "ceiling": {
+          "lock": "2000",
+          "output_msat": "100",
+          "refund": "3000",
+          "spend": "1000"
+        },
+        "fees": {
+          "lock": "1",
+          "output_msat": "0",
+          "refund": "1",
+          "spend": "1001"
+        }
+      },
+      "output": {
+        "above": true
+      }
+    },
+    {
+      "name": "ceiling/least-of-each",
+      "section": "Fees that rise",
+      "input": {
+        "a": {
+          "lock": "20",
+          "output_msat": "4",
+          "refund": "30",
+          "spend": "10"
+        },
+        "b": {
+          "lock": "5",
+          "output_msat": "1",
+          "refund": "30",
+          "spend": "15"
+        }
+      },
+      "output": {
+        "fees": {
+          "lock": "5",
+          "output_msat": "1",
+          "refund": "30",
+          "spend": "10"
+        }
+      }
+    },
+    {
+      "name": "dust/most",
+      "section": "Dust donations",
+      "input": {},
+      "output": {
+        "most_msat": "10000"
+      }
+    },
+    {
+      "name": "shape/json",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "100",
+        "ppm": "100"
+      },
+      "output": {
+        "json": {
+          "base_msat": 100,
+          "ppm": 100
+        }
+      }
+    },
+    {
+      "name": "shape/refuse-no-ppm",
+      "section": "The other fee shape",
+      "input": {
+        "body": "{\"base_msat\":100}"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "shape/msat-example-10-sat",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "10000",
+        "base_msat": "100",
+        "ppm": "100"
+      },
+      "output": {
+        "fee_msat": "101"
+      }
+    },
+    {
+      "name": "shape/msat-rounds-up",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "1",
+        "base_msat": "0",
+        "ppm": "1"
+      },
+      "output": {
+        "fee_msat": "1"
+      }
+    },
+    {
+      "name": "shape/msat-exact",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "7",
+        "base_msat": "5",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "12"
+      }
+    },
+    {
+      "name": "shape/msat-zero-amount",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "0",
+        "base_msat": "100",
+        "ppm": "100"
+      },
+      "output": {
+        "fee_msat": "100"
+      }
+    },
+    {
+      "name": "shape/msat-million-ppm",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "123456",
+        "base_msat": "0",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "123456"
+      }
+    },
+    {
+      "name": "shape/msat-quotient-past-u64",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "18446744073709551615",
+        "base_msat": "0",
+        "ppm": "18446744073709551615"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "shape/msat-sum-saturates",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "1",
+        "base_msat": "18446744073709551615",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "shape/msat-large-exact",
+      "section": "The other fee shape",
+      "input": {
+        "amount_msat": "18446744073709551615",
+        "base_msat": "0",
+        "ppm": "1000000"
+      },
+      "output": {
+        "fee_msat": "18446744073709551615"
+      }
+    },
+    {
+      "name": "shape/sat-example-10000",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "100",
+        "ppm": "100",
+        "sat": "10000"
+      },
+      "output": {
+        "fee_sat": "2"
+      }
+    },
+    {
+      "name": "shape/sat-rounds-up-to-a-satoshi",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "1",
+        "ppm": "0",
+        "sat": "1"
+      },
+      "output": {
+        "fee_sat": "1"
+      }
+    },
+    {
+      "name": "shape/sat-exact-satoshi",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "1000",
+        "ppm": "0",
+        "sat": "1"
+      },
+      "output": {
+        "fee_sat": "1"
+      }
+    },
+    {
+      "name": "shape/sat-zero",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "0",
+        "ppm": "0",
+        "sat": "0"
+      },
+      "output": {
+        "fee_sat": "0"
+      }
+    },
+    {
+      "name": "shape/sat-saturated-fee",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "18446744073709551615",
+        "ppm": "0",
+        "sat": "1"
+      },
+      "output": {
+        "fee_sat": "18446744073709552"
+      }
+    },
+    {
+      "name": "shape/sat-last-fitting",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "0",
+        "ppm": "1000000",
+        "sat": "18446744073709551"
+      },
+      "output": {
+        "fee_sat": "18446744073709551"
+      }
+    },
+    {
+      "name": "shape/sat-amount-past-u64",
+      "section": "The other fee shape",
+      "input": {
+        "base_msat": "0",
+        "ppm": "1000000",
+        "sat": "18446744073709552"
+      },
+      "output": {
+        "fee_sat": null
+      }
+    }
+  ]
+}

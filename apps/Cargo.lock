@@ -3964,6 +3964,7 @@ dependencies = [
  "async-wsocket",
  "bitcoin",
  "futures-util",
+ "hex",
  "licash",
  "licash-api",
  "licash-tor",
