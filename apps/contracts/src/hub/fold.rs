@@ -183,4 +183,22 @@ mod tests {
         assert!(Claim::asked(&o, 0, &[identity(1)]).is_err());
         assert!(Claim::asked(&o, o.base.parts().cap + 1, &[identity(1)]).is_err());
     }
+
+    /// A note named twice, next to each other or not, is refused as that,
+    /// not as a note that is none, before any note is read: the hub asks
+    /// its ledger and signs only what this accepts.
+    #[test]
+    fn an_ask_that_names_a_note_twice_is_refused_as_that() {
+        let o = contract();
+        for notes in [
+            vec![identity(1), identity(1)],
+            vec![identity(1), identity(2), identity(1)],
+            vec![[0; 64], [0; 64]],
+        ] {
+            let err = Claim::asked(&o, 3, &notes).unwrap_err();
+            assert_eq!(err.to_string(), "a note named twice");
+        }
+        let once = Claim::asked(&o, 3, &[identity(1), identity(2)]).unwrap();
+        assert_eq!(once.notes.len(), 2);
+    }
 }

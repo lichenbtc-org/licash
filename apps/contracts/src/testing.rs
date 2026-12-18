@@ -24,7 +24,7 @@ use licash_wallet::{Response, Transport};
 
 /// A hub's data directory `dir`: its database made, holding no component
 /// yet, for the hub's tables to be made in: made once.
-#[cfg(test)]
+#[cfg(all(test, feature = "node"))]
 pub(crate) fn hub_data(dir: &std::path::Path) -> std::path::PathBuf {
     let file = crate::hub_db(dir);
     if !file.exists() {
@@ -58,6 +58,7 @@ pub(crate) struct Opened {
     pub started: Vec<u8>,
     pub hub: Vec<u8>,
     /// The hub as it first awaited her instances.
+    #[cfg(feature = "node")]
     pub awaiting_instances: Vec<u8>,
 }
 /// An opening of the first graph Licash builds, whose `assert` carries π1
@@ -70,7 +71,7 @@ pub(crate) fn opened() -> &'static Opened {
 /// As [`opened`], of a graph whose statement counts the hub's
 /// disclosure only within the publication window after its response
 /// ([`licash::recovery::DISCLOSE_BY_FROM`]).
-#[cfg(test)]
+#[cfg(all(test, feature = "node"))]
 pub(crate) fn opened_disclose_by() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::DISCLOSE_BY_FROM))
@@ -287,6 +288,7 @@ pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
         holder: holder.to_bytes(),
         started,
         hub: hub.to_bytes(),
+        #[cfg(feature = "node")]
         awaiting_instances: awaiting_instances.expect("the hub awaited her instances"),
     }
 }
