@@ -14,13 +14,15 @@
 //! The wallet reveals the preimage of a lock that pays it only well before
 //! the lock expires, while its hub must still pay it.
 
+use bitcoin::hashes::{sha256, Hash};
 use licash::{
     address::{self, Address, Ephemeral},
     amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
-    crypto::Point,
+    crypto::{Point, Signature},
     note::{Keyset, Note},
+    receipt::{Invoice, Order},
     release::{covers_pay, Release},
     spend::{LockTerms, PointTerms, Proposal, ProposalId, TimedLock, TimedTerms},
     value::Issued as Issuance,
@@ -31,6 +33,8 @@ use licash_api::{
     FEATURE_LOCK_VOID, FEATURE_POINT_LOCKS, FEATURE_REFUND_RELEASED, REFUND_RELEASED,
 };
 use rusqlite::{params, OptionalExtension, Row};
+
+mod receipts;
 
 use crate::{
     hub_url, inquiry::Shown, insert_note, invalid, market, now, outputs, payment_id, prove, sql,
@@ -56,6 +60,7 @@ pub(crate) fn secret_terms(proposal: &Proposal) -> Result<&LockTerms, Error> {
 pub(crate) fn digest(terms: &LockTerms) -> [u8; 32] {
     match terms {
         LockTerms::Point(terms) => terms.point().x_only(),
+        LockTerms::Signature(terms) => *terms.commitment(),
         LockTerms::Hash(terms) => *terms.hash(),
         LockTerms::Tx(terms) => *terms.txid(),
     }
@@ -71,6 +76,7 @@ pub(crate) fn horizon(terms: &LockTerms) -> (u32, u32) {
     match terms {
         LockTerms::Hash(terms) => (terms.expiry(), terms.depth()),
         LockTerms::Point(terms) => (terms.expiry(), terms.depth()),
+        LockTerms::Signature(terms) => (terms.expiry(), terms.depth()),
         LockTerms::Tx(terms) => (terms.expiry(), terms.depth()),
     }
 }
@@ -81,6 +87,7 @@ pub(crate) fn checkpoint_of(terms: &LockTerms) -> [u8; 32] {
     match terms {
         LockTerms::Hash(terms) => *terms.checkpoint(),
         LockTerms::Point(terms) => *terms.checkpoint(),
+        LockTerms::Signature(terms) => *terms.checkpoint(),
         LockTerms::Tx(terms) => *terms.checkpoint(),
     }
 }
@@ -93,6 +100,7 @@ pub(crate) enum Condition {
     /// The scalar of a point (graph 21 or later), at a hub naming
     /// [`FEATURE_POINT_LOCKS`].
     Point(Point),
+    Signature([u8; 32], [u8; 32]),
 }
 
 impl From<[u8; 32]> for Condition {
@@ -596,6 +604,16 @@ impl<T: Transport> Wallet<T> {
             return Err(Error::Invalid("nothing to lock".into()));
         }
         let condition = condition.into();
+        if matches!(condition, Condition::Signature(..))
+            && !info
+                .features
+                .iter()
+                .any(|f| f == licash_api::FEATURE_SIGNATURE_LOCKS)
+        {
+            return Err(Error::Invalid(
+                "hub does not support signature locks".into(),
+            ));
+        }
         if matches!(condition, Condition::Point(_))
             && !info.features.iter().any(|f| f == FEATURE_POINT_LOCKS)
         {
@@ -678,6 +696,15 @@ impl<T: Transport> Wallet<T> {
             pay.push((me, selection.change()));
         }
         let terms: LockTerms = match condition {
+            Condition::Signature(key, commitment) => licash::spend::SignatureTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                key,
+                commitment,
+            )?
+            .into(),
             Condition::Hash(hash) => TimedTerms::new(
                 checkpoint.profile(),
                 checkpoint.commitment(),
@@ -896,6 +923,28 @@ impl<T: Transport> Wallet<T> {
         }
         let settled = match (view.settled, view.preimage) {
             (Some(Settled::Refund), _) => self.refund_lock(&url, id).await?,
+            (settled, None) if view.acceptance.is_some() => {
+                let signature = view.acceptance.expect("matched");
+                let digest = self
+                    .store
+                    .write(|tx| receipts::record_acceptance(tx, id, signature))?;
+                match self
+                    .post::<Issued>(
+                        &url,
+                        licash_api::ACCEPT,
+                        &licash_api::Accept::new(id, signature),
+                    )
+                    .await
+                {
+                    Ok(issued) => Some((Branch::Pay, issued, Some(digest))),
+                    Err(Error::Refused { problem, .. })
+                        if settled.is_none() && problem.code == Code::LockExpired =>
+                    {
+                        self.refund_deep(&url, id, horizon, height).await?
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             (settled, Some(preimage)) => {
                 let settle = Settle::new(id, &preimage);
                 crate::progress::stage("Settling with the hub");
@@ -1658,6 +1707,29 @@ impl<T: Transport> Wallet<T> {
         seen: u32,
         owner: Option<u32>,
     ) -> Result<Received, Error> {
+        self.claim_proof(
+            url,
+            id,
+            receipts::Proof::Secret(*preimage),
+            reveal,
+            least,
+            seen,
+            owner,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn claim_proof(
+        &self,
+        url: &str,
+        id: &str,
+        proof: receipts::Proof<'_>,
+        reveal: Reveal,
+        least: Option<Msat>,
+        seen: u32,
+        owner: Option<u32>,
+    ) -> Result<Received, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
         if self.released(&id)?.is_some() {
@@ -1669,7 +1741,8 @@ impl<T: Transport> Wallet<T> {
         let keyset = &keyset;
         let proposal = &view.proposal;
         let terms = secret_terms(proposal)?;
-        if !terms.pays(preimage) {
+        let preimage = proof.check(proposal, terms)?;
+        if terms.signature().is_none() && !terms.pays(&preimage) {
             return Err(Error::Invalid(match terms {
                 LockTerms::Point(_) => "not the scalar of the lock's point".into(),
                 _ => "not the preimage of the lock's hash".into(),
@@ -1686,7 +1759,7 @@ impl<T: Transport> Wallet<T> {
                 .filter(|r| r.branch == Branch::Pay)
                 .try_fold(Msat::ZERO, |sum, r| sum.checked_add(r.derivation.amount()))
                 .ok_or_else(|| Error::Invalid("its lock's amount overflows".into()))?;
-            if amount < least {
+            if amount < least || (proof.exact() && amount != least) {
                 return Err(Error::Invalid(format!("its lock pays {amount} of {least}")));
             }
         }
@@ -1698,7 +1771,7 @@ impl<T: Transport> Wallet<T> {
                 return Err(Error::Invalid("the lock was refunded".into()));
             }
             // Revealed already, as the preimage its hub shows proves.
-            Some(Settled::Pay) if view.preimage.is_some() => {}
+            Some(Settled::Pay) if view.preimage.is_some() || view.acceptance.is_some() => {}
             _ if matches!(reveal, Reveal::Public | Reveal::Issued) => {}
             // Revealed to it already, its answer lost: no one new learns it.
             _ if self.owes(&id)? => {}
@@ -1720,7 +1793,7 @@ impl<T: Transport> Wallet<T> {
                 // is claimed as a hash lock of the same reveal is, on trust;
                 // where one claims it, as a protected lock is.
                 let point = terms.point().is_some();
-                let guarded = reveal == Reveal::Protected || point;
+                let guarded = reveal == Reveal::Protected || point || terms.signature().is_some();
                 // Protected by what the wallet does on Bitcoin in the
                 // blocks left, which only a height of its own counts.
                 if reveal == Reveal::Protected && own.is_none() {
@@ -1743,6 +1816,11 @@ impl<T: Transport> Wallet<T> {
                 if guarded {
                     let anchor = anchor.as_ref().expect("checked above");
                     let guard = match point {
+                        _ if terms.signature().is_some() => self
+                            .signature_guard
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone(),
                         true => self.point_lock_guard(),
                         false => self.reveal_guard(),
                     };
@@ -1765,11 +1843,26 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if let Some(signatures) = (view.signatures.as_ref()).filter(|_| reveal != Reveal::Issued) {
-            self.owe(hub, keyset, &view, signatures, preimage, anchor, owner)?;
+            self.owe(
+                hub, keyset, &view, signatures, &preimage, anchor, owner, &proof,
+            )?;
+        } else if proof.exact() {
+            return Err(Error::Invalid("missing receipt lock evidence".into()));
         }
-        let issued: Issued = self
-            .post(&url, licash_api::SETTLE, &Settle::new(&id, preimage))
-            .await?;
+        let issued: Issued = match proof {
+            receipts::Proof::Signature(signature) => {
+                self.post(
+                    &url,
+                    licash_api::ACCEPT,
+                    &licash_api::Accept::new(&id, signature),
+                )
+                .await?
+            }
+            _ => {
+                self.post(&url, licash_api::SETTLE, &Settle::new(&id, &preimage))
+                    .await?
+            }
+        };
         let issued = issued.decode().map_err(|p| unavailable(&url, p))?;
         let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued, owner)?;
         // Asked in public, or issued by its hub at the amounts of a
@@ -1872,6 +1965,7 @@ impl<T: Transport> Wallet<T> {
         preimage: &[u8; 32],
         anchor: Option<licash::chain::Checkpoint>,
         owner: Option<u32>,
+        proof: &receipts::Proof<'_>,
     ) -> Result<(), Error> {
         let proposal = &view.proposal;
         let (expiry, depth) = horizon(secret_terms(proposal)?);
@@ -1889,6 +1983,7 @@ impl<T: Transport> Wallet<T> {
                     "the wallet released the lock early: it does not claim it".into(),
                 ));
             }
+            proof.record(t, &proposal.id())?;
             t.execute(
                 "INSERT INTO owed_locks (id, hub, keyset, proposal, certificate, signatures,
                     preimage, expiry_height, depth, anchor, created_at)

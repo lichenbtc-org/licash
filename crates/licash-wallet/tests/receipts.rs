@@ -1,0 +1,651 @@
+//! Signed receipts: a payee's signature is the proof that a payment was
+//! accepted. A payee asks it of an invoice, a payment to a point whose scalar
+//! completes the payee's signature, or a payer asks it of a payee's address,
+//! a payment a signature of the payee's alone releases.
+
+#[allow(dead_code)]
+mod net;
+
+use std::sync::Arc;
+
+use licash::{receipt::Invoice, spend::ChainProfile};
+use licash_api::{LockKind, LockState as HubLockState, SpendFee};
+use licash_wallet::{Error, LicashCode, LockState, Msat, Protection, Wallet};
+use net::{Link, Net, HUB};
+use serde_json::{json, Value};
+
+const FEE: SpendFee = SpendFee {
+    base: Msat::sats(2),
+};
+const GOODS: [u8; 32] = [5; 32];
+
+struct Party {
+    dir: tempfile::TempDir,
+    wallet: Wallet<Link>,
+}
+
+impl std::ops::Deref for Party {
+    type Target = Wallet<Link>;
+    fn deref(&self) -> &Wallet<Link> {
+        &self.wallet
+    }
+}
+
+async fn party(net: &Arc<Net>, seed: u8) -> Party {
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("w.sqlite"),
+        &[seed; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    wallet.add_hub(HUB).await.unwrap();
+    Party { dir, wallet }
+}
+
+/// The wallet closed and opened again from its file, its contracts told to
+/// it as they are of every opening.
+fn reload(net: &Arc<Net>, party: Party) -> Party {
+    let Party { dir, wallet } = party;
+    drop(wallet);
+    let wallet = Wallet::open(&dir.path().join("w.sqlite"), Link(net.clone())).unwrap();
+    protect(&wallet, net);
+    Party { dir, wallet }
+}
+
+/// What a wallet of contracts that claim every lock says, and the chain it
+/// sees.
+fn protect(wallet: &Wallet<Link>, net: &Net) {
+    wallet.guard_point_locks(Arc::new(|_| Ok(Protection::Claimable)));
+    wallet.guard_signature_locks(Arc::new(|_| Ok(Protection::Claimable)));
+    let view = net.view(HUB);
+    wallet.saw_tip(view.height());
+    wallet.see_checkpoints(Arc::new(move |height| {
+        let checkpoint = view.checkpoint(height);
+        Box::pin(async move { Ok(checkpoint) })
+    }));
+}
+
+/// Alice, holding one note of 64, and Bob, holding nothing, at a hub that
+/// reads point and signature locks, Bob's contracts claiming them.
+async fn parties() -> (Arc<Net>, Party, Party) {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    net.open_signature_locks(HUB);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
+    protect(&bob, &net);
+    (net, alice, bob)
+}
+
+fn available(wallet: &Wallet<Link>) -> (Msat, Msat) {
+    let balance = wallet.balance().unwrap();
+    (balance[0].available, balance[0].pending)
+}
+
+fn hub_state(net: &Net, id: &str) -> HubLockState {
+    let response = net
+        .serve(&format!("{HUB}/v1/lock/{id}"), None)
+        .expect("served");
+    assert_eq!(response.status, 200);
+    serde_json::from_slice(&response.body).unwrap()
+}
+
+fn settled(net: &Net, id: &str) -> bool {
+    hub_state(net, id).settled.is_some()
+}
+
+async fn invoice(bob: &Party, amount: u64, expiry: Option<u32>) -> Invoice {
+    bob.receipt_invoice(HUB, Msat::sats(amount), GOODS, expiry)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_payee_invoice_is_paid_and_its_receipt_is_the_payees_signature() {
+    let (net, alice, bob) = parties().await;
+    let invoice = invoice(&bob, 10, None).await;
+    let lock = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    assert_eq!(
+        (lock.amount, &lock.state, lock.point.is_some()),
+        (Msat::sats(10), &LockState::Locked, true)
+    );
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let alice = reload(&net, alice);
+    let bob = reload(&net, bob);
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+    let received = bob
+        .accept_receipt_invoice(HUB, &lock.id, &invoice)
+        .await
+        .unwrap();
+    assert_eq!(
+        (received.id.as_str(), received.amount),
+        (lock.id.as_str(), Msat::sats(10))
+    );
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+    assert!(settled(&net, &lock.id));
+
+    let paid = alice.follow_lock(&lock.id).await.unwrap();
+    assert!(matches!(paid.state, LockState::Paid(_)), "{:?}", paid.state);
+    let receipt = alice.signed_receipt(&lock.id).unwrap().expect("a receipt");
+    invoice.verify_receipt(&receipt).unwrap();
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+
+    let alice = reload(&net, alice);
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), Some(receipt));
+    let bob = reload(&net, bob);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+    assert!(matches!(
+        bob.accept_receipt_invoice(HUB, &lock.id, &invoice).await,
+        Err(Error::AlreadyReceived)
+    ));
+}
+
+#[tokio::test]
+async fn a_payer_requires_a_signature_and_its_receipt_is_the_payees_acceptance() {
+    let (net, alice, bob) = parties().await;
+    let (lock, order) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (lock.amount, &lock.state, lock.point),
+        (Msat::sats(10), &LockState::Locked, None)
+    );
+    let state = hub_state(&net, &lock.id);
+    assert_eq!(
+        (state.kind, state.acceptance),
+        (Some(LockKind::Signature), None)
+    );
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let alice = reload(&net, alice);
+    let bob = reload(&net, bob);
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+    let received = bob
+        .accept_receipt_order(HUB, &lock.id, &order)
+        .await
+        .unwrap();
+    assert_eq!(
+        (received.id.as_str(), received.amount),
+        (lock.id.as_str(), Msat::sats(10))
+    );
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+    let state = hub_state(&net, &lock.id);
+    assert_eq!(state.kind, Some(LockKind::Signature));
+    let accepted = state.acceptance.expect("kept with the settlement");
+
+    let paid = alice.follow_lock(&lock.id).await.unwrap();
+    assert!(matches!(paid.state, LockState::Paid(_)), "{:?}", paid.state);
+    let receipt = alice.signed_receipt(&lock.id).unwrap().expect("a receipt");
+    assert_eq!(receipt, accepted);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+
+    let alice = reload(&net, alice);
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), Some(receipt));
+    let bob = reload(&net, bob);
+    assert!(matches!(
+        bob.accept_receipt_order(HUB, &lock.id, &order).await,
+        Err(Error::AlreadyReceived)
+    ));
+}
+
+#[tokio::test]
+async fn an_acceptance_disclosed_is_kept_and_retried_after_a_reload() {
+    let (net, alice, bob) = parties().await;
+    let (lock, order) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await
+        .unwrap();
+    net.fail(licash_api::ACCEPT, net::Fault::Lost);
+    assert!(bob
+        .accept_receipt_order(HUB, &lock.id, &order)
+        .await
+        .is_err());
+    assert!(!settled(&net, &lock.id));
+
+    let bob = reload(&net, bob);
+    let received = bob
+        .accept_receipt_order(HUB, &lock.id, &order)
+        .await
+        .unwrap();
+    assert_eq!(received.amount, Msat::sats(10));
+    let accepted = hub_state(&net, &lock.id).acceptance.expect("kept");
+    alice.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(alice.signed_receipt(&lock.id).unwrap(), Some(accepted));
+}
+
+#[tokio::test]
+async fn an_invoice_is_paid_once_and_its_second_payment_is_refused() {
+    let (net, alice, bob) = parties().await;
+    let invoice = invoice(&bob, 10, None).await;
+    let lock = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    let again = alice.pay_receipt_invoice(HUB, &invoice).await;
+    assert!(
+        matches!(&again, Err(Error::Invalid(why)) if why.contains("already attempted")),
+        "{again:?}"
+    );
+    assert_eq!(alice.locks().unwrap().len(), 1);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let alice = reload(&net, alice);
+    let again = alice.pay_receipt_invoice(HUB, &invoice).await;
+    assert!(
+        matches!(&again, Err(Error::Invalid(why)) if why.contains("already attempted")),
+        "{again:?}"
+    );
+    assert_eq!(alice.locks().unwrap()[0].id, lock.id);
+    assert_eq!(alice.locks().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_invoice_of_another_order_or_amount_or_payee_is_not_accepted() {
+    let (net, alice, bob) = parties().await;
+    let carol = party(&net, 3).await;
+    protect(&carol, &net);
+    let invoice = invoice(&bob, 10, None).await;
+    let other = self::invoice(&bob, 10, None).await;
+    let lock = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+
+    let refused = bob.accept_receipt_invoice(HUB, &lock.id, &other).await;
+    assert!(matches!(&refused, Err(Error::Invalid(_))), "{refused:?}");
+    let foreign = self::invoice(&carol, 10, None).await;
+    assert!(bob
+        .accept_receipt_invoice(HUB, &lock.id, &foreign)
+        .await
+        .is_err());
+    assert!(carol
+        .accept_receipt_invoice(HUB, &lock.id, &invoice)
+        .await
+        .is_err());
+    assert!(!settled(&net, &lock.id));
+
+    // A payment of another amount to the invoice's point is not its payment.
+    let short = self::invoice(&bob, 10, None).await;
+    let paid = alice
+        .lock_point(
+            HUB,
+            &bob.address(),
+            Msat::sats(8),
+            &short.point().unwrap(),
+            Some(short.order().expiry),
+        )
+        .await
+        .unwrap();
+    let refused = bob.accept_receipt_invoice(HUB, &paid.id, &short).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("pays")),
+        "{refused:?}"
+    );
+    assert!(!settled(&net, &paid.id));
+    assert_eq!(alice.signed_receipt(&paid.id).unwrap(), None);
+
+    assert_eq!(
+        bob.accept_receipt_invoice(HUB, &lock.id, &invoice)
+            .await
+            .unwrap()
+            .amount,
+        Msat::sats(10)
+    );
+}
+
+#[tokio::test]
+async fn an_order_of_other_terms_or_payee_or_lock_is_not_accepted() {
+    let (net, alice, bob) = parties().await;
+    let carol = party(&net, 3).await;
+    protect(&carol, &net);
+    let (lock, order) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await
+        .unwrap();
+    let (second, other) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await
+        .unwrap();
+
+    let mut amount = order.clone();
+    amount.amount = Msat::sats(9);
+    let mut description = order.clone();
+    description.description = [6; 32];
+    let mut reference = order.clone();
+    reference.reference = [7; 32];
+    for wrong in [&amount, &description, &reference, &other] {
+        assert!(
+            bob.accept_receipt_order(HUB, &lock.id, wrong)
+                .await
+                .is_err(),
+            "{wrong:?}"
+        );
+    }
+    assert!(carol
+        .accept_receipt_order(HUB, &lock.id, &order)
+        .await
+        .is_err());
+    assert!(bob
+        .accept_receipt_order(HUB, &second.id, &order)
+        .await
+        .is_err());
+    assert!(!settled(&net, &lock.id) && !settled(&net, &second.id));
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+
+    assert_eq!(
+        bob.accept_receipt_order(HUB, &lock.id, &order)
+            .await
+            .unwrap()
+            .amount,
+        Msat::sats(10)
+    );
+    assert_eq!(
+        bob.accept_receipt_order(HUB, &second.id, &other)
+            .await
+            .unwrap()
+            .amount,
+        Msat::sats(10)
+    );
+}
+
+#[tokio::test]
+async fn a_hub_without_signature_locks_makes_no_signature_lock() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    net.open_point_locks(HUB);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
+    let refused = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("signature-locks")),
+        "{refused:?}"
+    );
+    assert!(alice.locks().unwrap().is_empty());
+    assert_eq!(available(&alice), (Msat::sats(64), Msat::sats(0)));
+}
+
+#[tokio::test]
+async fn no_receipt_is_given_for_a_lock_refunded() {
+    let (net, alice, bob) = parties().await;
+    let invoice = invoice(&bob, 10, Some(8)).await;
+    let by_invoice = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    let (by_order, order) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, Some(8))
+        .await
+        .unwrap();
+    for id in [&by_invoice.id, &by_order.id] {
+        assert_eq!(alice.signed_receipt(id).unwrap(), None);
+    }
+    net.mine(HUB, 6, None);
+    let alice = reload(&net, alice);
+    let resumed = alice.resume().await.unwrap();
+    assert!(resumed
+        .locks
+        .iter()
+        .all(|lock| lock.state == LockState::Refunded));
+    for id in [&by_invoice.id, &by_order.id] {
+        assert_eq!(
+            alice.follow_lock(id).await.unwrap().state,
+            LockState::Refunded
+        );
+        assert_eq!(alice.signed_receipt(id).unwrap(), None);
+    }
+    assert_eq!(available(&alice), (Msat::sats(56), Msat::sats(0)));
+
+    assert!(bob
+        .accept_receipt_invoice(HUB, &by_invoice.id, &invoice)
+        .await
+        .is_err());
+    assert!(bob
+        .accept_receipt_order(HUB, &by_order.id, &order)
+        .await
+        .is_err());
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+}
+
+async fn act(wallet: &Wallet<Link>, request: Value) -> Value {
+    let answer = wallet.receipt_action(&request.to_string()).await.unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+async fn refused(wallet: &Wallet<Link>, request: Value) -> bool {
+    wallet.receipt_action(&request.to_string()).await.is_err()
+}
+
+fn text(item: &Value) -> &str {
+    item["text"].as_str().unwrap()
+}
+
+fn code(party: &Party) -> String {
+    let code = LicashCode {
+        network: ChainProfile::Core30DefaultRegtest,
+        address: party.address(),
+        mailbox: None,
+        hubs: Vec::new(),
+        locations: Vec::new(),
+    };
+    format!("licash:{code}")
+}
+
+#[tokio::test]
+async fn a_lost_lock_reply_keeps_the_offer_and_retries_the_same_encrypted_notice() {
+    let (net, alice, bob) = parties().await;
+    let made = act(
+        &bob,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"coffee"}),
+    )
+    .await;
+    net.fail(licash_api::LOCK, net::Fault::Dropped);
+    assert!(refused(&alice, json!({"action":"pay","text":text(&made)})).await);
+    let alice = reload(&net, alice);
+    net.fail(licash_api::notices::PATH, net::Fault::Dropped);
+    let sent = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(sent[0]["description"], "coffee");
+    let alice = reload(&net, alice);
+    assert_eq!(act(&alice, json!({"action":"list"})).await, sent);
+    let incoming = act(&bob, json!({"action":"list"})).await;
+    assert_eq!(incoming.as_array().unwrap().len(), 1);
+    assert_eq!(text(&incoming[0]), text(&sent[0]));
+    assert_eq!(alice.locks().unwrap().len(), 1);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+}
+
+#[tokio::test]
+async fn an_invoice_paid_through_the_ui_contract_shows_to_an_offline_payee_and_its_payer() {
+    let (net, alice, bob) = parties().await;
+    let made = act(
+        &bob,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"coffee"}),
+    )
+    .await;
+    let offer = made["text"].as_str().unwrap().to_owned();
+    assert_eq!(act(&alice, json!({"action":"list"})).await, json!([]));
+
+    let shown = act(&alice, json!({"action":"inspect","text":offer})).await;
+    assert_eq!(
+        (&shown["kind"], &shown["state"], &shown["amount_msat"]),
+        (&json!("invoice"), &json!("pending"), &json!(10_000))
+    );
+    let bob = reload(&net, bob);
+    let sent = act(&alice, json!({"action":"pay","text":offer})).await;
+    assert_eq!(sent["delivered"], json!(true));
+    let paid = sent["text"].as_str().unwrap().to_owned();
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+
+    let bob = reload(&net, bob);
+    let incoming = act(&bob, json!({"action":"list"})).await;
+    let [item] = incoming.as_array().unwrap().as_slice() else {
+        panic!("{incoming}");
+    };
+    assert_eq!(text(item), paid);
+    assert_eq!(
+        (
+            &item["incoming"],
+            &item["kind"],
+            &item["state"],
+            &item["amount_msat"],
+            &item["description"]
+        ),
+        (
+            &json!(true),
+            &json!("offer"),
+            &json!("pending"),
+            &json!(10_000),
+            &json!("coffee")
+        )
+    );
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+
+    let mine = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(mine[0]["incoming"], json!(false));
+    assert_eq!(
+        (&mine[0]["state"], &mine[0]["receipt"]),
+        (&json!("pending"), &Value::Null)
+    );
+
+    let accepted = act(&bob, json!({"action":"accept","text":paid})).await;
+    assert_eq!(accepted["id"], item["id"]);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+    let after = act(&reload(&net, bob), json!({"action":"list"})).await;
+    assert_eq!(after[0]["state"], json!("paid"));
+
+    let mine = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(mine[0]["state"], json!("paid"));
+    let proof = mine[0]["receipt"].as_str().expect("a receipt");
+    assert!(
+        proof.starts_with("licash-proof:") && proof.ends_with(&paid),
+        "{proof}"
+    );
+    let id = item["id"].as_str().unwrap();
+    let signature = alice.signed_receipt(id).unwrap().unwrap();
+    assert!(proof.starts_with(&format!("licash-proof:{}:", hex::encode(signature.0))));
+    let verified = act(&alice, json!({"action":"inspect","text":proof})).await;
+    assert_eq!(verified["attribution"], "invoice");
+    assert_ne!(verified["id"], id);
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+}
+
+#[tokio::test]
+async fn a_signature_request_sent_through_the_ui_contract_is_accepted_into_a_receipt() {
+    let (net, alice, bob) = parties().await;
+    let request = json!({"action":"send","url":HUB,"code":code(&bob),
+        "amount_msat":10_000,"description":"parcel"});
+    assert!(
+        refused(
+            &alice,
+            json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10_000,
+            "description":"bad\ntext"})
+        )
+        .await
+    );
+    assert!(alice.locks().unwrap().is_empty());
+    let sent = act(&alice, request).await;
+    assert_eq!(sent["delivered"], json!(true));
+    let offer = sent["text"].as_str().unwrap().to_owned();
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+    assert_eq!(
+        hub_state(&net, sent["id"].as_str().unwrap()).kind,
+        Some(LockKind::Signature)
+    );
+
+    let bob = reload(&net, bob);
+    let incoming = act(&bob, json!({"action":"list"})).await;
+    assert_eq!(incoming.as_array().unwrap().len(), 1);
+    assert_eq!(text(&incoming[0]), offer);
+    assert_eq!(incoming[0]["state"], json!("pending"));
+    assert_eq!(incoming[0]["description"], json!("parcel"));
+
+    let mine = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(mine[0]["receipt"], Value::Null);
+    act(&bob, json!({"action":"accept","text":offer})).await;
+    assert!(refused(&bob, json!({"action":"accept","text":offer})).await);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+
+    let mine = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(mine[0]["state"], json!("paid"));
+    let accepted = hub_state(&net, sent["id"].as_str().unwrap())
+        .acceptance
+        .expect("kept");
+    assert_eq!(
+        mine[0]["receipt"],
+        json!(format!("licash-proof:{}:{offer}", hex::encode(accepted.0)))
+    );
+    let verified = act(
+        &alice,
+        json!({"action":"inspect","text":mine[0]["receipt"]}),
+    )
+    .await;
+    assert_eq!(verified["attribution"], "offer");
+    assert_eq!(verified["id"], sent["id"]);
+    assert!(
+        refused(
+            &alice,
+            json!({"action":"inspect","text":format!("licash-proof:{}:{offer}","00".repeat(64))})
+        )
+        .await
+    );
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+}
+
+#[tokio::test]
+async fn both_receipts_can_be_recovered_from_public_disclosure_before_contacting_the_hub() {
+    let (net, alice, bob) = parties().await;
+    let inv = invoice(&bob, 10, None).await;
+    let a = alice.pay_receipt_invoice(HUB, &inv).await.unwrap();
+    let (b, order) = alice
+        .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
+        .await
+        .unwrap();
+    bob.accept_receipt_invoice(HUB, &a.id, &inv).await.unwrap();
+    bob.accept_receipt_order(HUB, &b.id, &order).await.unwrap();
+    let sig = hub_state(&net, &b.id).acceptance.unwrap();
+    let z = hub_state(&net, &a.id).preimage.unwrap().0;
+    let disclosure = [z.as_slice(), &sig.0].concat();
+    for lock in [&a, &b] {
+        let id = licash_api::lock_id(&lock.id).unwrap();
+        alice.recover_receipt(&id, &[0; 96]).unwrap();
+        alice.recover_receipt(&id, &disclosure[..95]).unwrap();
+        assert!(alice.signed_receipt(&lock.id).unwrap().is_none());
+        alice.recover_receipt(&id, &disclosure).unwrap();
+    }
+    let alice = reload(&net, alice);
+    inv.verify_receipt(&alice.signed_receipt(&a.id).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(alice.signed_receipt(&b.id).unwrap(), Some(sig));
+}
+
+#[tokio::test]
+async fn a_receipt_offer_is_private_to_its_payee() {
+    let (net, alice, bob) = parties().await;
+    let carol = party(&net, 3).await;
+    protect(&carol, &net);
+    for request in [
+        json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10_000,"description":"a"}),
+        json!({"action":"pay","text":act(&bob, json!({"action":"invoice","url":HUB,
+            "amount_msat":10_000,"description":"b"})).await["text"]}),
+    ] {
+        act(&alice, request).await;
+    }
+    assert_eq!(act(&carol, json!({"action":"list"})).await, json!([]));
+    assert_eq!(
+        act(&alice, json!({"action":"list"}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let bobs = act(&bob, json!({"action":"list"})).await;
+    assert_eq!(bobs.as_array().unwrap().len(), 2);
+    for item in bobs.as_array().unwrap() {
+        assert!(refused(&carol, json!({"action":"inspect","text":text(item)})).await);
+        assert!(refused(&carol, json!({"action":"accept","text":text(item)})).await);
+    }
+    assert_eq!(available(&carol), (Msat::sats(0), Msat::sats(0)));
+    assert_eq!(
+        act(&reload(&net, carol), json!({"action":"list"})).await,
+        json!([])
+    );
+}

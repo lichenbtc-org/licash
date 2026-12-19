@@ -40,9 +40,10 @@ pub(crate) use licash_store::now;
 /// tables, empty for every wallet before, whose withdrawals have none.
 /// 13 adds to `locks` the hub's refusal of a lock request and of its void,
 /// and a mark for locks an earlier version gave up: null, null and zero
-/// for every lock before, none of which is touched at open.
+/// for every lock before, none of which is touched at open. 14 adds the
+/// signed receipts: three tables, empty for every wallet before.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 13;
+pub(crate) const VERSION: i64 = 14;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -212,6 +213,40 @@ ALTER TABLE locks ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
     };
 }
 
+/// The signed receipts (invoices a payee signed, the orders the wallet
+/// made and the acceptances it was given): empty for every
+/// wallet before. No row references a table of the wallet, as a selected
+/// lock may be one that pays it.
+macro_rules! receipts_ddl {
+    () => {
+        "
+CREATE TABLE IF NOT EXISTS receipt_invoices (
+    invoice BLOB PRIMARY KEY,
+    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    selected BLOB CHECK (selected IS NULL OR length(selected) = 32)
+) STRICT;
+CREATE TABLE IF NOT EXISTS receipt_orders (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    data BLOB NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS receipt_acceptances (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    signature BLOB NOT NULL CHECK (length(signature) = 64)
+) STRICT;
+CREATE TABLE IF NOT EXISTS receipt_offers (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    text TEXT NOT NULL,
+    pending TEXT,
+    incoming INTEGER NOT NULL CHECK (incoming IN (0,1))
+) STRICT;
+CREATE TABLE IF NOT EXISTS receipt_cursors (
+    url TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL
+) STRICT;
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[
@@ -234,6 +269,10 @@ const STEPS: &[licash_store::Step] = &[
     licash_store::Step {
         from: 12,
         run: licash_store::Run::Sql(lock_refusals_ddl!()),
+    },
+    licash_store::Step {
+        from: 13,
+        run: licash_store::Run::Sql(receipts_ddl!()),
     },
 ];
 
@@ -657,7 +696,8 @@ CREATE TABLE cold_coins (
     tx_locks_ddl!(),
     point_locks_ddl!(),
     cold_privacy_ddl!(),
-    lock_refusals_ddl!()
+    lock_refusals_ddl!(),
+    receipts_ddl!()
 );
 
 /// What a wallet file holds of its owner.

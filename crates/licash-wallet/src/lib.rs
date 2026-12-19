@@ -720,6 +720,7 @@ pub struct Wallet<T> {
     /// What tells whether a contract of graph 21 or later claims a point
     /// lock paying the wallet ([`Wallet::guard_point_locks`]).
     point_guard: Mutex<Option<RevealGuard>>,
+    signature_guard: Mutex<Option<RevealGuard>>,
     /// The chain's checkpoints as its application sees them
     /// ([`Wallet::see_checkpoints`]).
     checkpoints: Mutex<Option<ChainCheckpoints>>,
@@ -895,6 +896,7 @@ impl<T: Transport> Wallet<T> {
             horizon: Mutex::default(),
             reveals: Mutex::default(),
             point_guard: Mutex::default(),
+            signature_guard: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             waiting: Mutex::default(),
@@ -950,6 +952,7 @@ impl<T: Transport> Wallet<T> {
             horizon: Mutex::default(),
             reveals: Mutex::default(),
             point_guard: Mutex::default(),
+            signature_guard: Mutex::default(),
             checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             waiting: Mutex::default(),
@@ -1091,6 +1094,14 @@ impl<T: Transport> Wallet<T> {
     /// wallet is open only: whoever opens it sets it.
     pub fn guard_point_locks(&self, guard: RevealGuard) {
         *self.point_guard.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    }
+
+    /// Check graph and recovery eligibility before revealing a signature.
+    pub fn guard_signature_locks(&self, guard: RevealGuard) {
+        *self
+            .signature_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(guard);
     }
 
     /// Check the checkpoints of locks against `checkpoints`, the chain as

@@ -274,6 +274,19 @@ impl Net {
         }));
     }
 
+    /// [`Net::open_point_locks`], and every contract of the hub at `url`
+    /// reads signature locks too: the hub takes them and names
+    /// `signature-locks`.
+    #[allow(dead_code)]
+    pub fn open_signature_locks(&self, url: &str) {
+        let hub = self.hub(url);
+        hub.read_with(Arc::new(|| {
+            licash_hub::Reads::wide(100_000)
+                .with_point_locks()
+                .with_signature_locks()
+        }));
+    }
+
     /// The chain of the hub at `url`, as a wallet reads it.
     #[allow(dead_code)]
     pub fn view(&self, url: &str) -> View {
@@ -493,6 +506,7 @@ impl Net {
                 backups::id_of(path).and_then(|id| stored.lock().unwrap().write(&hub, &id, &body))
             }
             (licash_api::RELEASE, Some(body)) => release(&hub, &kept, &body),
+            (path, None) if path.starts_with(licash_api::notices::PATH) => notice_feed(&hub, path),
             (path, None) if path.starts_with("/v1/lock/") => {
                 let lies = self.lock_lies.lock().unwrap().clone();
                 lock_state(&hub, &path[9..], &lies)
@@ -559,10 +573,25 @@ impl Net {
     }
 }
 
+/// The entries of the notice feed after the `after` the path asks.
+fn notice_feed(hub: &Hub, path: &str) -> Result<Vec<u8>, Problem> {
+    let after = path
+        .split_once("?after=")
+        .and_then(|(_, after)| after.parse().ok())
+        .ok_or_else(|| Problem::invalid("after must be a number"))?;
+    let entries = hub.lock_notices(after).map_err(problem)?;
+    Ok(serde_json::to_vec(&licash_api::notices::Page { entries }).unwrap())
+}
+
 fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
     let json = |e: serde_json::Error| Problem::invalid(e.to_string());
     let lookup = |id: &[u8; 32]| hub.keyset(id);
     let answer = match path {
+        licash_api::notices::PATH => {
+            let notice: licash_api::notices::Notice = serde_json::from_slice(body).map_err(json)?;
+            hub.post_notice(&notice).map_err(problem)?;
+            serde_json::to_vec(&licash_api::notices::Posted {})
+        }
         licash_api::OFFER => {
             let offer: Offer = serde_json::from_slice(body).map_err(json)?;
             let (proposal, witness) = offer.decode(lookup)?;
@@ -609,6 +638,13 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
             let settle: Settle = serde_json::from_slice(body).map_err(json)?;
             let (id, preimage) = settle.decode()?;
             let issued = hub.settle(&id, &preimage).map_err(problem)?;
+            serde_json::to_vec(&Issued::new(&issued))
+        }
+        licash_api::ACCEPT => {
+            let accept: licash_api::Accept = serde_json::from_slice(body).map_err(json)?;
+            let issued = hub
+                .settle_signature(&accept.id()?, &accept.signature)
+                .map_err(problem)?;
             serde_json::to_vec(&Issued::new(&issued))
         }
         licash_api::REFUND => {
@@ -696,6 +732,11 @@ fn lock_state(hub: &Hub, id: &str, lies: &[LockLie]) -> Result<Vec<u8>, Problem>
     let named = match terms {
         licash::spend::LockTerms::Point(terms) => {
             state = state.of_point();
+            *terms.checkpoint()
+        }
+        licash::spend::LockTerms::Signature(terms) => {
+            state.kind = Some(licash_api::LockKind::Signature);
+            state.acceptance = lock.signature;
             *terms.checkpoint()
         }
         terms => *terms.hash().unwrap().checkpoint(),

@@ -56,7 +56,7 @@ use licash::{
     note::{Derivation, Keyset, Message, Note, Ownership},
     recovery::{ActivationWitness, SourceWitness},
     source::Certificate,
-    spend::{FundedOutput, Proposal, ProposalId},
+    spend::{FundedOutput, LockTerms, Proposal, ProposalId, SignatureTerms},
     value::Opening,
 };
 use rusqlite::{params, OptionalExtension};
@@ -272,8 +272,12 @@ pub struct OwedLock {
     pub hash: [u8; 32],
     /// Of a point lock, the compressed point whose scalar `preimage` is.
     pub point: Option<[u8; 33]>,
-    /// What revealed it: of a point lock, the scalar.
+    /// What revealed it: of a point lock, the scalar; of a signature lock,
+    /// the SHA256 of its [`OwedLock::acceptance`].
     pub preimage: [u8; 32],
+    /// Of a signature lock, the complete signature its activation reveals,
+    /// verified against its proposal and its `preimage`.
+    pub acceptance: Option<Signature>,
     pub expiry: u32,
     pub depth: u32,
     /// The commitment of the checkpoint its terms name, and the checkpoint
@@ -789,6 +793,12 @@ impl<T: Transport> Wallet<T> {
                 ) = row?;
                 let proposal = Proposal::from_commitment_bytes(&proposal)?;
                 let terms = crate::locks::secret_terms(&proposal)?;
+                let acceptance = match terms {
+                    LockTerms::Signature(terms) => {
+                        Some(acceptance_of(c, &proposal, terms, &preimage)?)
+                    }
+                    _ => None,
+                };
                 owed.push(OwedLock {
                     id: ProposalId::from_bytes(id),
                     hub,
@@ -796,6 +806,7 @@ impl<T: Transport> Wallet<T> {
                     hash: crate::locks::digest(terms),
                     point: crate::locks::point_of(terms),
                     preimage,
+                    acceptance,
                     expiry,
                     depth,
                     checkpoint: crate::locks::checkpoint_of(terms),
@@ -1017,6 +1028,10 @@ impl<T: Transport> Wallet<T> {
         let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
         let owner = self.owner_keys(row.owner)?;
         let received = self.received(keyset, &proposal, row.owner)?;
+        let preimage = match crate::locks::secret_terms(&proposal)? {
+            LockTerms::Signature(_) => None,
+            _ => Some(row.preimage),
+        };
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
             keys.push((message.clone(), r.derivation.hold_key(owner.hold_root())?));
@@ -1027,7 +1042,7 @@ impl<T: Transport> Wallet<T> {
                 branch: Branch::Pay,
                 index: r.position,
                 blinding: r.derivation.blinding(),
-                preimage: Some(row.preimage),
+                preimage,
             });
             value = value.saturating_add(r.derivation.amount());
         }
@@ -1873,6 +1888,43 @@ struct OwedRow {
     activation: Option<String>,
     /// The one-time owner it pays, if not the main owner.
     owner: Option<u32>,
+}
+
+/// The complete signature kept as the acceptance of the signature lock of
+/// `proposal` (`receipt_acceptances`), refused unless it is the terms' key's
+/// over the proposal and its SHA256 is the `preimage` the lock was owed by.
+fn acceptance_of(
+    c: &rusqlite::Connection,
+    proposal: &Proposal,
+    terms: &SignatureTerms,
+    preimage: &[u8; 32],
+) -> Result<Signature, Error> {
+    use bitcoin::hashes::{sha256, Hash};
+
+    let bad = |why: &str| {
+        Error::Invalid(format!(
+            "lock {}: its acceptance {why}",
+            hex::encode(proposal.id().as_bytes())
+        ))
+    };
+    let bytes: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT signature FROM receipt_acceptances WHERE id = ?1",
+            [proposal.id().as_bytes()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let bytes = bytes.ok_or_else(|| bad("is not kept"))?;
+    let signature = <[u8; 64]>::try_from(bytes.as_slice())
+        .map(Signature)
+        .map_err(|_| bad("is not a complete signature"))?;
+    if !terms.pays(&proposal.id(), &signature) {
+        return Err(bad("is not its key's over the proposal"));
+    }
+    if sha256::Hash::hash(&signature.0).to_byte_array() != *preimage {
+        return Err(bad("is not what revealed the lock"));
+    }
+    Ok(signature)
 }
 
 /// The owed locks of keyset `?1` a recovery may claim at tip `?2`: unpaid
