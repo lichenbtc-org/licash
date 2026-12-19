@@ -6,7 +6,7 @@ mod net;
 
 use std::{collections::HashSet, sync::Arc};
 
-use licash::{crypto::tagged_hash, spend::ChainProfile};
+use licash::{address::OwnerKeys, crypto::tagged_hash, spend::ChainProfile};
 use licash_api::backups::{Terms, OBJECT};
 use licash_wallet::{
     open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, BackupTurn, ClaimSlot,
@@ -435,6 +435,49 @@ async fn a_write_is_renewed_before_it_expires() {
     at(&net, HUB, late(soon));
     let round = wallet.backup_round(late(soon)).await.unwrap();
     assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
+}
+
+/// A hub's inbox is one feed for all its users: another's payment there moves
+/// the wallet's place in it, and is no change of the wallet to pay a write for.
+#[tokio::test]
+async fn a_mailbox_payment_of_another_is_no_change_to_write() {
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    wallet.backup_round(late(D)).await.unwrap();
+    let cursor = wallet.backup_view().unwrap().inbox_after;
+    let stranger = OwnerKeys::from_seed(&[0xee; 32]).unwrap().address();
+    net.pay_kept(HUB, &stranger, 4, &stranger);
+    let collected = wallet.collect_inbox().await.unwrap();
+    assert!(collected.received.is_empty() && collected.failed.is_empty());
+    assert_ne!(
+        wallet.backup_view().unwrap().inbox_after,
+        cursor,
+        "it moved"
+    );
+    at(&net, HUB, late(D + 1));
+    let round = wallet.backup_round(late(D + 1)).await.unwrap();
+    assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue, "{round:?}");
+    assert_eq!(writes(&net, HUB), 1);
+}
+
+/// An idle wallet writes only to renew: as the newest write nears its end,
+/// and not again when an older write's record is dropped.
+#[tokio::test]
+#[ignore = "a pruned write's payment counts as a change again"]
+async fn an_idle_wallet_writes_on_its_renewal_days_only() {
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    let kept_for = Terms::default().kept_for as u64 / DAY;
+    let mut days = Vec::new();
+    for day in D..=D + 200 {
+        at(&net, HUB, late(day));
+        let before = writes(&net, HUB);
+        wallet.backup_round(late(day)).await.unwrap();
+        if writes(&net, HUB) > before {
+            days.push(day - D);
+        }
+    }
+    let every = kept_for - 30 + 1;
+    assert_eq!(every, 61);
+    assert_eq!(days, [0, every, 2 * every, 3 * every]);
 }
 
 /// One hub failing does not stop the others, and a hub keeping no backups

@@ -38,7 +38,8 @@
 //! carry the change), kept in the wallet's file until the hub kept them, and
 //! posted again with the same payment if an answer was lost. Whether the
 //! checkpoint changed ignores the payments that wrote it, which would
-//! change it for ever.
+//! change it for ever, and the places in the hubs' inboxes, which every
+//! payment there by anyone moves.
 //!
 //! [`Wallet::backup_round_now`] and [`Wallet::backup_audit_now`] do the same
 //! without waiting for a hub's time of the day.
@@ -615,7 +616,8 @@ impl Checkpoint {
     }
 
     /// What the wallet's file holds: of notes spendable, or, if `logical`,
-    /// as they would be had no write of a checkpoint paid anything, for the
+    /// as they would be had no write of a checkpoint paid anything and
+    /// with no place in a hub's inbox, which others' payments move, for the
     /// hash of what changed.
     fn of(c: &Connection, network: &str, made_at: u64, logical: bool) -> Result<Self, Error> {
         let ours = match logical && made(c)? {
@@ -705,7 +707,9 @@ impl Checkpoint {
                 urls: urls.collect::<Result<_, _>>()?,
                 address: info.address.to_bytes().to_vec(),
                 trusted,
-                inbox_after: inbox_after.and_then(|v| u64::try_from(v).ok()),
+                inbox_after: inbox_after
+                    .filter(|_| !logical)
+                    .and_then(|v| u64::try_from(v).ok()),
                 deposit_next: deposit_next.and_then(|v| u64::try_from(v).ok()),
             });
         }
