@@ -98,6 +98,7 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
             outputs: read.outputs,
             tx_lock_bytes: read.tx_lock_bytes,
             point_locks: read.point_locks,
+            signature_locks: read.signature_locks,
         }
     }));
     let issuer = hub.clone();
@@ -106,10 +107,12 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
     }));
     let ledger = hub.clone();
     openings.evidence_with(Arc::new(move |claim, published_at| {
-        let timed =
-            claim.parts().sources.iter().any(|s| {
-                s.terms().is_some() || s.tx_terms().is_some() || s.point_terms().is_some()
-            });
+        let timed = claim.parts().sources.iter().any(|s| {
+            s.terms().is_some()
+                || s.tx_terms().is_some()
+                || s.point_terms().is_some()
+                || s.signature_terms().is_some()
+        });
         let top = ledger.scanned()?.map(|(top, _)| top);
         scanned_for(timed, top, published_at)?;
         let found = ledger.found(claim)?;
@@ -382,6 +385,11 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .route(licash_api::LOCK_VOID, post(lock_void))
         .route(licash_api::LOCK_STATE, get(lock_state))
         .route(licash_api::SETTLE, post(settle))
+        .route(licash_api::ACCEPT, post(accept_signature))
+        .route(
+            licash_api::notices::PATH,
+            get(notice_feed).post(notice_post),
+        )
         .route(licash_api::REFUND, post(refund))
         .route(licash_api::LOCK_DECIDE, post(decide))
         .route(licash_api::REFUND_RELEASED, post(refund_released))
@@ -678,10 +686,52 @@ async fn lock_state(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Answ
         if lock.lock_terms().point().is_some() {
             state = state.of_point();
         }
+        if lock.lock_terms().signature().is_some() {
+            state.kind = Some(licash_api::LockKind::Signature);
+            state.acceptance = lock.signature;
+        }
         Ok(match checkpoint {
             Some(checkpoint) => state.with_checkpoint(&checkpoint),
             None => state,
         })
+    })
+    .await
+}
+
+async fn notice_post(
+    State(hub): State<Arc<Hub>>,
+    body: Result<Json<licash_api::notices::Notice>, JsonRejection>,
+) -> Answer<licash_api::notices::Posted> {
+    let Json(body) = body?;
+    blocking(hub, move |hub| {
+        hub.post_notice(&body)?;
+        Ok(licash_api::notices::Posted {})
+    })
+    .await
+}
+
+async fn notice_feed(
+    State(hub): State<Arc<Hub>>,
+    query: Result<Query<licash_api::notices::Query>, QueryRejection>,
+) -> Answer<licash_api::notices::Page> {
+    let Query(query) = query.map_err(|e| Problem::invalid(e.body_text()))?;
+    blocking(hub, move |hub| {
+        Ok(licash_api::notices::Page {
+            entries: hub.lock_notices(query.after)?,
+        })
+    })
+    .await
+}
+
+async fn accept_signature(
+    State(hub): State<Arc<Hub>>,
+    body: Result<Json<licash_api::Accept>, JsonRejection>,
+) -> Answer<Issued> {
+    let Json(body) = body?;
+    blocking(hub, move |hub| {
+        Ok(Issued::new(
+            &hub.settle_signature(&body.id()?, &body.signature)?,
+        ))
     })
     .await
 }

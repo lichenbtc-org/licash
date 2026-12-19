@@ -66,7 +66,8 @@ hub's prover lacking one responds to no contested claim of its contracts
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d` |
 | signet | `hp` (the Hub's statement), value notes (graph id 19, Base `\x08`), in `SIGNET_BEFORE` (`SIGNET_GRAPH_19`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
 | signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20), in `SIGNET_BEFORE` (`SIGNET_GRAPH_20`) | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
-| signet | `hp`, point locks (graph id 21 and on), `SIGNET` | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
+| signet | `hp`, point locks (graph id 21), in `SIGNET_BEFORE` (`SIGNET_GRAPH_21`) | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
+| signet | `hp`, signature locks (graph id 22 and on), `SIGNET` | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
 
 Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
 was: no contract opened before is read or proven by this release, so
@@ -105,6 +106,20 @@ which the commit that names the program leaves as they are), twice, to the
 same ELF (`2456c3e1…`). It reads the lock of her own notes the hub never
 certified as a point lock too (`licash::claim::OwnTerms`), which a hash
 lock's source tag 1 keeps its bytes beside.
+
+Graph 22 (signature locks, [`licash::recovery::SIGNATURE_LOCKS_FROM`]) is the
+next: `00a4c02f…` moved to `SIGNET_BEFORE` beside `00856902…` and
+`00bfbfef…`, and `SIGNET` is `00959fd8…`. `Trust::program_for` names
+`00bfbfef…` for the graphs before 20, `00856902…` for 20, `00a4c02f…` for 21,
+and `00959fd8…` from 22 on (`Trust::before_signatures` holds the one of 21).
+A holder refuses a quote of graph 22 under a program that does not read
+signature locks (`Trust::signature_locks`), and a hub quotes it only under
+one that does. The chain program is that of `sp1/hp-guest/chain.id` still,
+`51c88711…`. `00959fd8…` was built by `sp1/build-guest.sh hp` from commit
+`4fb9ad99`, which adds the dedicated `signature_key` and `acceptance_digest`
+helpers the statement reads a recipient's signature through. The contracts of
+graphs 19 to 21 keep their programs and fixtures: persisted contexts bound to
+a Base keep the program it names.
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a

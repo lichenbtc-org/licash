@@ -20,7 +20,10 @@ use bitcoin::hashes::Hash as _;
 use bitcoin::{FeeRate, ScriptBuf};
 use licash::amount::Msat;
 use licash::base::Base;
-use licash::chain::{activation_script, Activation, ActivationRef, Chain as Headers, Inclusion};
+use licash::chain::{
+    activation_script, signature_activation_script, Activation, ActivationRef, Chain as Headers,
+    Inclusion,
+};
 use licash::recovery::SourceWitness;
 use licash::spend::{LockTerms, ProposalId};
 use licash_contract::opening::{Context, Holder};
@@ -138,7 +141,10 @@ async fn step<T: Transport, C: Chain>(
     let Some(anchor) = o.anchor.clone() else {
         return Ok(None);
     };
-    let script = ScriptBuf::from_bytes(activation_script(&o.preimage));
+    let script = ScriptBuf::from_bytes(match &o.acceptance {
+        Some(signature) => signature_activation_script(signature),
+        None => activation_script(&o.preimage),
+    });
     let lead = lead();
     let last = o.expiry.saturating_sub(1);
     let spends = wallet.silent_spends_paying(&script)?;
@@ -211,11 +217,15 @@ async fn step<T: Transport, C: Chain>(
         return Ok(Some("unprotected"));
     }
     // Its hub knows the preimage already: it may pay it still.
-    if wallet
-        .claim_revealed(&o.hub, &hex::encode(o.id.as_bytes()), &o.preimage)
-        .await
-        .is_ok()
-    {
+    let id = hex::encode(o.id.as_bytes());
+    let revealed = match &o.acceptance {
+        Some(signature) => (wallet
+            .claim_signature_revealed(&o.hub, &id, signature)
+            .await)
+            .is_ok(),
+        None => (wallet.claim_revealed(&o.hub, &id, &o.preimage).await).is_ok(),
+    };
+    if revealed {
         return Ok(Some("paid"));
     }
     let fee = (rate.fee_vb(ACTIVATION_VB)).context("an activation's fee overflows")?;
@@ -339,6 +349,7 @@ pub(super) fn claimant<T: Transport>(
         tip,
         tx: None,
         point: o.point.is_some(),
+        signature: o.acceptance.is_some(),
     };
     let seed = wallet.contract_secrets().seed;
     Ok(
@@ -373,6 +384,7 @@ pub(super) fn claimant_tx<T: Transport>(
         tip,
         tx: Some(w.value),
         point: false,
+        signature: false,
     };
     let seed = wallet.contract_secrets().seed;
     Ok(
@@ -399,6 +411,9 @@ struct Claimed<'a> {
     /// Whether it is a point lock: only a contract of a graph that reads
     /// them ([`licash::recovery::point_locks`]) claims it.
     point: bool,
+    /// Whether it is a signature lock: only a contract of a graph that
+    /// reads them ([`licash::recovery::signature_locks`]) claims it.
+    signature: bool,
 }
 
 /// What claims a lock paying her once activated ([`claimant_of`]).
@@ -471,6 +486,14 @@ fn claimant_of(
             ));
             continue;
         }
+        if lock.signature && !licash::recovery::signature_locks(parts.graph.id) {
+            why.push(format!(
+                "contract {id} reads graph {}, before {} which reads signature locks",
+                parts.graph.id,
+                licash::recovery::SIGNATURE_LOCKS_FROM
+            ));
+            continue;
+        }
         if let Some(amount) = lock.tx {
             let graph = parts.graph.id;
             if !licash::recovery::tx_locks(graph) {
@@ -508,18 +531,23 @@ fn claimant_of(
 /// protected invoice only where a contract of hers in `wallet_file` claims
 /// it once activated (`claimant_of`), or where none protects notes at
 /// its hub ([`Wallet::guard_reveals`]); and the scalar of a point lock only
-/// where one of graph 21 or later does ([`Wallet::guard_point_locks`]), the
-/// others not counted. Their anchors are checked against the chain
-/// [`see_chain`] tells the wallet of.
+/// where one of graph 21 or later does ([`Wallet::guard_point_locks`]), and
+/// the signature of a signature lock only where one of graph 22 or later does
+/// ([`Wallet::guard_signature_locks`]), the others not counted. Their
+/// anchors are checked against the chain [`see_chain`] tells the wallet of.
 pub fn guard_reveals<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) {
     let (seed, network) = (wallet.contract_secrets().seed, wallet.network());
     let file = wallet_file.to_path_buf();
     wallet.guard_reveals(Arc::new(move |r: &Revealing<'_>| {
-        protection_of(&seed, network, &file, r, false).map_err(|e| format!("{e:#}"))
+        protection_of(&seed, network, &file, r, false, false).map_err(|e| format!("{e:#}"))
     }));
     let file = wallet_file.to_path_buf();
     wallet.guard_point_locks(Arc::new(move |r: &Revealing<'_>| {
-        protection_of(&seed, network, &file, r, true).map_err(|e| format!("{e:#}"))
+        protection_of(&seed, network, &file, r, true, false).map_err(|e| format!("{e:#}"))
+    }));
+    let file = wallet_file.to_path_buf();
+    wallet.guard_signature_locks(Arc::new(move |r: &Revealing<'_>| {
+        protection_of(&seed, network, &file, r, false, true).map_err(|e| format!("{e:#}"))
     }));
 }
 
@@ -531,7 +559,7 @@ pub fn protection<T: Transport>(
     r: &Revealing<'_>,
 ) -> Result<Protection> {
     let seed = wallet.contract_secrets().seed;
-    protection_of(&seed, wallet.network(), wallet_file, r, false)
+    protection_of(&seed, wallet.network(), wallet_file, r, false, false)
 }
 
 /// What [`guard_reveals`] answers of point lock `r` paying `wallet`: as
@@ -542,7 +570,7 @@ pub fn point_protection<T: Transport>(
     r: &Revealing<'_>,
 ) -> Result<Protection> {
     let seed = wallet.contract_secrets().seed;
-    protection_of(&seed, wallet.network(), wallet_file, r, true)
+    protection_of(&seed, wallet.network(), wallet_file, r, true, false)
 }
 
 fn protection_of(
@@ -551,6 +579,7 @@ fn protection_of(
     wallet_file: &Path,
     r: &Revealing<'_>,
     point: bool,
+    signature: bool,
 ) -> Result<Protection> {
     let Some(store) = Store::existing(wallet_file)? else {
         return Ok(Protection::NoContract);
@@ -564,6 +593,7 @@ fn protection_of(
         tip: r.tip,
         tx: r.tx,
         point,
+        signature,
     };
     Ok(
         match claimant_of(seed, network, wallet_file, &store, &lock)? {
@@ -682,6 +712,7 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     let depth = match terms {
         LockTerms::Hash(terms) => terms.depth(),
         LockTerms::Point(terms) => terms.depth(),
+        LockTerms::Signature(terms) => terms.depth(),
         LockTerms::Tx(_) => bail!("a transaction lock is not activated by a secret"),
     };
     ensure!(
@@ -714,6 +745,10 @@ async fn verify<C: Chain>(chain: &C, claim: &LockClaim, from: u32, max: usize) -
     match terms {
         LockTerms::Hash(terms) => activation.verify(&headers, anchor, terms, max),
         LockTerms::Point(terms) => activation.verify_point(&headers, anchor, terms, max),
+        LockTerms::Signature(terms) => {
+            activation.verify_signature(&headers, anchor, terms, &record.source, max)?;
+            return Ok(());
+        }
         LockTerms::Tx(_) => bail!("a transaction lock is not activated by a secret"),
     }?;
     Ok(())
@@ -793,7 +828,7 @@ mod tests {
                 tip,
                 tx: None,
             };
-            protection_of(&saved.seed, regtest, &file, &r, false).unwrap()
+            protection_of(&saved.seed, regtest, &file, &r, false, false).unwrap()
         };
         // No contract ever opened: her hub trusted.
         assert_eq!(
@@ -861,12 +896,12 @@ mod tests {
             tip,
             tx: Some(Msat::sats(1)),
         };
-        let judged = protection_of(&saved.seed, regtest, &file, &tx, false).unwrap();
+        let judged = protection_of(&saved.seed, regtest, &file, &tx, false, false).unwrap();
         unclaimable(judged, "reads graph");
         // A point lock, by graph 21 or later: a contract of this earlier
         // graph claims none.
         let plain = Revealing { tx: None, ..tx };
-        let point = protection_of(&saved.seed, regtest, &file, &plain, true).unwrap();
+        let point = protection_of(&saved.seed, regtest, &file, &plain, true, false).unwrap();
         unclaimable(point, "reads point locks");
         // Being forced closed: what the hub keeps is not left to it.
         assert!(store.start_recovery(&id, 1, "requested", b"state").unwrap());
@@ -901,7 +936,7 @@ mod tests {
             tip,
             tx: None,
         };
-        assert!(protection_of(&saved.seed, regtest, &file, &r, false).is_err());
+        assert!(protection_of(&saved.seed, regtest, &file, &r, false, false).is_err());
     }
 
     /// A point lock paying her is claimable by a live contract of graph 21 or
@@ -962,7 +997,8 @@ mod tests {
                 tip,
                 tx: None,
             };
-            let judge = |point| protection_of(&saved.seed, regtest, &file, &r, point).unwrap();
+            let judge =
+                |point| protection_of(&saved.seed, regtest, &file, &r, point, false).unwrap();
             (judge(false), judge(true))
         };
         let (hash, point) = judged(crate::testing::opened_points());

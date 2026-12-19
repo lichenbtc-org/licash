@@ -3482,22 +3482,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             amount,
             claim_digest,
         };
-        let filed = self.filed(&self.filing_of(state)?);
+        let filing = self.filing_of(state)?;
+        let filed = self.filed(&filing);
         let parts = self.o.base.parts();
-
-        // What the hub responded on.
-        let hub = &self.hub_url()?;
-        let digest = crate::evidence_digest(&self.id, &response.compute_txid());
-        let url = format!(
-            "{hub}{}",
-            crate::EVIDENCE.replace("{id}", &crate::hex_id(&self.id))
-        );
-        let body = self.keys.sign_as_claim(&digest).to_vec();
-        let bytes = super::fold::post(self.wallet, hub, &url, body).await?;
-        let evidence = match bytes.is_empty() {
-            true => Vec::new(),
-            false => licash::recovery::evidence_from_bytes(&parts.keyset, parts.graph.id, &bytes)?,
-        };
 
         // The headers through her publication's block, from Base's checkpoint.
         let published = state.p_height.context("no publication height")?;
@@ -3545,6 +3532,25 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                 }
             };
 
+        if let Some(bytes) = disclosed.as_deref() {
+            for source in &filing.publication().claim().parts().sources {
+                if let Err(error) = self.wallet.recover_receipt(&source.id(), bytes) {
+                    tracing::warn!(%error,"could not retain disclosed receipt");
+                }
+            }
+        }
+        let hub = &self.hub_url()?;
+        let digest = crate::evidence_digest(&self.id, &response.compute_txid());
+        let url = format!(
+            "{hub}{}",
+            crate::EVIDENCE.replace("{id}", &crate::hex_id(&self.id))
+        );
+        let body = self.keys.sign_as_claim(&digest).to_vec();
+        let bytes = super::fold::post(self.wallet, hub, &url, body).await?;
+        let evidence = match bytes.is_empty() {
+            true => Vec::new(),
+            false => licash::recovery::evidence_from_bytes(&parts.keyset, parts.graph.id, &bytes)?,
+        };
         match licash_hp::bears_out(
             &self.o.base,
             &request,

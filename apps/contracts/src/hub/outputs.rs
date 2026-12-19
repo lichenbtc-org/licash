@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use licash::{
-    recovery::{point_locks, wide},
+    recovery::{point_locks, signature_locks, wide},
     spend::LEGACY_MAX_OUTPUTS,
 };
 
@@ -29,6 +29,8 @@ pub struct Reads {
     /// Whether every contract reads point locks
     /// ([`licash::recovery::point_locks`]).
     pub point_locks: bool,
+    /// Whether the quoted graph and all live contracts can read signature locks.
+    pub signature_locks: bool,
 }
 
 impl Reads {
@@ -37,6 +39,7 @@ impl Reads {
             outputs,
             tx_lock_bytes: None,
             point_locks: false,
+            signature_locks: false,
         }
     }
 
@@ -45,6 +48,7 @@ impl Reads {
             outputs: licash::spend::MAX_OUTPUTS,
             tx_lock_bytes: Some(tx_lock_bytes),
             point_locks,
+            signature_locks: false,
         }
     }
 }
@@ -68,6 +72,7 @@ pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
     }
     let mut bytes = super::terms::quoted_limits().max_transaction_bytes as usize;
     let mut points = point_locks(quoting);
+    let mut signatures = signature_locks(quoting);
     for (format, state) in Store::live(data)? {
         if ![store::FORMAT, store::OWN_KEY].contains(&format) {
             return Ok(legacy);
@@ -76,11 +81,15 @@ pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
             Ok(peek) if wide(peek.base.parts().graph.id) => {
                 bytes = bytes.min(peek.base.parts().limits.max_transaction_bytes as usize);
                 points &= point_locks(peek.base.parts().graph.id);
+                signatures &= signature_locks(peek.base.parts().graph.id);
             }
             _ => return Ok(legacy),
         }
     }
-    Ok(Reads::wide(bytes, points))
+    Ok(Reads {
+        signature_locks: signatures,
+        ..Reads::wide(bytes, points)
+    })
 }
 
 /// [`allowed`] kept: once wide, and reading point locks where the hub quotes
@@ -98,7 +107,9 @@ impl Kept {
     fn reads(&self) -> Reads {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((at, reads)) = *state {
-            if (reads.tx_lock_bytes.is_some() && (reads.point_locks || !point_locks(self.quoting)))
+            if (reads.tx_lock_bytes.is_some()
+                && (reads.point_locks || !point_locks(self.quoting))
+                && (reads.signature_locks || !signature_locks(self.quoting)))
                 || at.elapsed() < RECHECK
             {
                 return reads;
@@ -172,6 +183,21 @@ mod tests {
         assert_eq!(allowed(&dir, wide).unwrap(), closed);
         store.end(&[3; 32], 9).unwrap();
         assert_eq!(allowed(&dir, wide).unwrap(), open);
+    }
+
+    #[test]
+    fn signature_locks_require_every_live_graph_to_read_them() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = crate::testing::hub_data(data.path());
+        let store = Store::open(&dir).unwrap();
+        let graph = licash::recovery::SIGNATURE_LOCKS_FROM;
+        assert!(allowed(&dir, graph).unwrap().signature_locks);
+        assert!(!allowed(&dir, graph - 1).unwrap().signature_locks);
+        insert(&store, 1, &crate::testing::opened_points().hub);
+        assert!(!allowed(&dir, graph).unwrap().signature_locks);
+        assert!(allowed(&dir, graph).unwrap().point_locks);
+        store.end(&[1; 32], 9).unwrap();
+        assert!(allowed(&dir, graph).unwrap().signature_locks);
     }
 
     /// Point locks only where the hub quotes graph 21 or later and every

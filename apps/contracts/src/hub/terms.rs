@@ -5,7 +5,8 @@ use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
 use licash::recovery::{
-    DISCLOSE_BY_FROM, PI1_ALONE_FROM, POINT_LOCKS_FROM, SLIM_FROM, TX_LOCK_FROM,
+    DISCLOSE_BY_FROM, PI1_ALONE_FROM, POINT_LOCKS_FROM, SIGNATURE_LOCKS_FROM, SLIM_FROM,
+    TX_LOCK_FROM,
 };
 use licash::spend::ChainProfile;
 use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
@@ -761,8 +762,10 @@ impl Timing {
         proof_blocks(self.assert_window(), self.work_depth)
     }
 
-    /// The id of the graphs it quotes: the one of point locks if the program
-    /// contracts open under reads it ([`Trust::point_locks`]), else the one
+    /// The id of the graphs it quotes: the one of signature locks if the
+    /// program contracts open under reads it ([`Trust::signature_locks`]),
+    /// else the one of point locks if it reads that
+    /// ([`Trust::point_locks`]), else the one
     /// of transaction locks and spends of 64 outputs if it reads that
     /// ([`Trust::tx_locks`]), else the slim graph if it reads that
     /// ([`Trust::slim`]), else the last before it if it reads that, else the
@@ -775,6 +778,20 @@ impl Timing {
     /// alone, where no fixture binds it, and ignored under a genuine one.
     pub(super) fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
+            Ok(t)
+                if t.signature_locks
+                    && t.point_locks
+                    && t.tx_locks
+                    && t.slim
+                    && t.chained.is_some()
+                    && t.own_claims
+                    && t.leaf
+                    && t.two_claims
+                    && t.disclose_by
+                    && !(t.mock && self.before_slim) =>
+            {
+                SIGNATURE_LOCKS_FROM
+            }
             Ok(t)
                 if t.point_locks
                     && t.tx_locks
@@ -1039,16 +1056,16 @@ mod tests {
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             let timing = on(profile);
-            assert_eq!(graph(timing), licash::recovery::POINT_LOCKS_FROM);
+            assert_eq!(graph(timing), licash::recovery::SIGNATURE_LOCKS_FROM);
             // No option quotes an earlier id under a genuine program.
             assert_eq!(
                 graph(timing.with_before_slim()),
-                licash::recovery::POINT_LOCKS_FROM
+                licash::recovery::SIGNATURE_LOCKS_FROM
             );
         }
         // Regtest's mock reads every graph: the newest, and the one
         // before the slim one told to.
-        assert_eq!(graph(regtest), licash::recovery::POINT_LOCKS_FROM);
+        assert_eq!(graph(regtest), licash::recovery::SIGNATURE_LOCKS_FROM);
         assert_eq!(
             graph(regtest.with_before_slim()),
             licash::recovery::DISCLOSE_BY_FROM
