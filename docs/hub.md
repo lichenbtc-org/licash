@@ -77,6 +77,8 @@ activations it scanned before when it admits its first point lock.
 
 A signature lock (`LockTerms::Signature`, certificate `LICASH-SRC` tag 6) pays on a BIP340 signature over its proposal ID and an order commitment. The hub advertises `signature-locks` and admits these locks only when its quoted graph and every live contract use graph 22 or later (`licash::recovery::SIGNATURE_LOCKS_FROM`). Otherwise `POST /v1/lock` returns `unavailable` for this kind.
 
+Install the graph 22 program and upgrade the wallets the hub serves before enabling `--contracts-signature-locks` with `--contracts`. New installations and upgrades keep quoting graph 21 until activation. Activation is permanent for this hub database. Removing the option on a later start leaves graph 22 enabled. Existing contracts keep the programs they opened under.
+
 `POST /v1/lock/accept` takes the signature. `GET /v1/lock/{id}` reports `kind` as `signature` and returns the signature as `acceptance` once known. An activation on Bitcoin (`LICASH-ACT\x02`) reveals all 64 bytes. A hub citing the signature against a refund claim must disclose it in two consecutive slots.
 
 On upgrade the hub creates empty `signature_locks` and `notices` components. The first keeps signature settlements and scanned activations. The second serves encrypted notices for point and signature locks through `POST` and `GET /v1/lock/notices`. The public feed exposes the lock ID and timing. It contains no recipient field.

@@ -117,7 +117,7 @@ impl Openings {
         self.terms_for(own)?
             .allows(opening.quote.cap, terms::lock_of(&opening.quote))
             .map_err(Refused::bad)?;
-        self.terms_of(&opening.quote, steps, own).await?;
+        self.terms_of(&opening.quote, steps, own, new).await?;
         // Before she garbles for it; again, held, as it is funded.
         self.room_for(&envelope.id, quote_cycles(&opening.quote))?;
         let confirmed = self.confirmed(open.deposit, &open.coin).await;
@@ -268,8 +268,12 @@ impl Openings {
         quote: &Quote,
         steps: std::ops::RangeInclusive<u32>,
         own: Option<[u8; 32]>,
+        new: bool,
     ) -> Result<(), Refused> {
-        let terms = self.terms_for(own)?;
+        let mut terms = self.terms_for(own)?;
+        if !new && quote.graph.id == licash::recovery::POINT_LOCKS_FROM {
+            terms = terms.with_signature_quotes(false);
+        }
         let height = quote.chain.checkpoint.height();
         let tip = self
             .source

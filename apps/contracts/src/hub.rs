@@ -480,8 +480,9 @@ impl Openings {
             ),
             Err(e) => tracing::warn!("the contracts' wallet, {wallet}: {e:#}"),
         }
-        let store = Store::open(data)?;
+        let mut store = Store::open(data)?;
         refuse_unreadable(&store, data)?;
+        let timing = timing.with_signature_quotes(store.signature_quotes(false)?);
         // The chain program's headers are the hub's, kept from the first
         // contract's checkpoint.
         let mut chain_told = None;
@@ -870,6 +871,15 @@ impl Openings {
     pub fn lend(&self, lending: terms::Lending) {
         let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
         *timing = timing.with_lending(lending);
+    }
+
+    /// Permanently enable graph 22 quotes for this hub. Call before connecting
+    /// the ledger's read limit so admission uses the same generation.
+    pub fn enable_signature_quotes(&self) -> Result<()> {
+        let enabled = self.store().signature_quotes(true)?;
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_signature_quotes(enabled);
+        Ok(())
     }
 
     /// Quote the graph before the slim one from now on

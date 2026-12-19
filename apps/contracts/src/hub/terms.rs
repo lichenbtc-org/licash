@@ -322,6 +322,7 @@ pub struct Timing {
     /// Whether it quotes the graph before the slim one where the program
     /// reads that too ([`Timing::with_before_slim`]).
     before_slim: bool,
+    signature_quotes: bool,
     /// What it lends ([`Timing::with_lending`]).
     lending: Lending,
     /// What it charges besides its fee for a contract under its holder's
@@ -402,6 +403,7 @@ impl Timing {
             work_depth: Floors::of(profile).work_depth,
             opening_fee: OPENING_FEE,
             before_slim: false,
+            signature_quotes: false,
             lending: Lending::default(),
             own_setup_fee: None,
             own: false,
@@ -411,6 +413,13 @@ impl Timing {
     /// These terms, the hub lending its holders as much as `lending` says.
     pub fn with_lending(self, lending: Lending) -> Self {
         Self { lending, ..self }
+    }
+
+    pub(super) fn with_signature_quotes(self, signature_quotes: bool) -> Self {
+        Self {
+            signature_quotes,
+            ..self
+        }
     }
 
     /// These terms, quoting the graph before the slim one
@@ -779,20 +788,6 @@ impl Timing {
     pub(super) fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
             Ok(t)
-                if t.signature_locks
-                    && t.point_locks
-                    && t.tx_locks
-                    && t.slim
-                    && t.chained.is_some()
-                    && t.own_claims
-                    && t.leaf
-                    && t.two_claims
-                    && t.disclose_by
-                    && !(t.mock && self.before_slim) =>
-            {
-                SIGNATURE_LOCKS_FROM
-            }
-            Ok(t)
                 if t.point_locks
                     && t.tx_locks
                     && t.slim
@@ -803,7 +798,11 @@ impl Timing {
                     && t.disclose_by
                     && !(t.mock && self.before_slim) =>
             {
-                POINT_LOCKS_FROM
+                if self.signature_quotes && t.signature_locks {
+                    SIGNATURE_LOCKS_FROM
+                } else {
+                    POINT_LOCKS_FROM
+                }
             }
             Ok(t)
                 if t.tx_locks
@@ -1056,20 +1055,41 @@ mod tests {
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             let timing = on(profile);
-            assert_eq!(graph(timing), licash::recovery::SIGNATURE_LOCKS_FROM);
+            assert_eq!(graph(timing), licash::recovery::POINT_LOCKS_FROM);
             // No option quotes an earlier id under a genuine program.
             assert_eq!(
                 graph(timing.with_before_slim()),
-                licash::recovery::SIGNATURE_LOCKS_FROM
+                licash::recovery::POINT_LOCKS_FROM
             );
         }
         // Regtest's mock reads every graph: the newest, and the one
         // before the slim one told to.
-        assert_eq!(graph(regtest), licash::recovery::SIGNATURE_LOCKS_FROM);
+        assert_eq!(graph(regtest), licash::recovery::POINT_LOCKS_FROM);
         assert_eq!(
             graph(regtest.with_before_slim()),
             licash::recovery::DISCLOSE_BY_FROM
         );
+    }
+
+    #[test]
+    fn opting_into_signature_locks_changes_only_the_graph_id_of_the_quote() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        for profile in [
+            ChainProfile::Core30DefaultRegtest,
+            ChainProfile::Core30Signet,
+            ChainProfile::Mutinynet,
+        ] {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let quote = |t: &Timing| least(t, &parts.keyset, &parts.chain.checkpoint);
+            let mut expected = quote(&timing);
+            expected.graph.id = SIGNATURE_LOCKS_FROM;
+            let enabled = timing.with_signature_quotes(true);
+            assert_eq!(digest(&quote(&enabled)), digest(&expected));
+            assert_eq!(
+                digest(&quote(&enabled.with_signature_quotes(false))),
+                digest(&quote(&timing))
+            );
+        }
     }
 
     /// A graph of the compact filing is quoted where the program trusted

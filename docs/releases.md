@@ -195,6 +195,8 @@ starting the hub; then the apps; a hub of this build quotes graph 21, which an
 app of a build before refuses, so a hub runs this build only once the apps it
 serves read graph 21.
 
+Graph 22 is `base8-graph22-00959fd8`. It adds signature locks and the two-slot signature disclosure under statement program `00959fd8` with chain program `51c88711`. The new fixture is frozen beside the earlier ones. Install the new program alongside all previous programs, upgrade hubs and providers, then upgrade wallets. This build still quotes graph 21 until the operator explicitly enables `--contracts-signature-locks`. The hub records activation in its database before serving graph 22. Pending graph 21 openings can finish and existing contracts continue under their own programs. Signature lock admission waits until every live contract can read them. Wallet schema 14 adds empty tables for invoices, orders, acceptances, offers and notice cursors without replaying prior payments.
+
 Value notes are a reset: graphs 16 to 18 (programs `006df8db` and
 `002cc80c`) are played by the build before, and their fixtures are retired
 here. Graph 19, the first generation of value notes, is frozen in

@@ -329,6 +329,14 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_max_blocks: u32,
+    /// Permanently enable graph 22 quotes after upgrading the wallets this
+    /// hub serves. Signature locks require all live contracts to support them.
+    #[arg(
+        long,
+        env = "LICASH_HUB_CONTRACTS_SIGNATURE_LOCKS",
+        requires = "contracts"
+    )]
+    contracts_signature_locks: bool,
     /// What a contract costs over the hub's fee, in millionths of the
     /// part of its cap the hub lends for each year it lasts (52 560
     /// blocks, Mutinynet's 1 051 200): 50 000 is 5% a year, the price of
@@ -1249,6 +1257,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let lock_window = policy.timing.window;
             let (indexing, tweaks_from) = (chain.tweaks, chain.tweaks_from);
             let contracting = chain.contracts;
+            let signature_quotes = chain.contracts_signature_locks;
             let response_poll = Duration::from_secs(chain.chain_poll);
             let range = chain.range();
             let lending = chain.lending();
@@ -1363,6 +1372,9 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                         range,
                     );
                     let openings = runtime.block_on(opening).context("open the contracts")?;
+                    if signature_quotes {
+                        openings.enable_signature_quotes()?;
+                    }
                     let count = witnesses.count();
                     runtime
                         .block_on(openings.witnessed_by(witnesses))
@@ -2140,6 +2152,19 @@ mod tests {
             Command::Run { announce, .. } => announce.mailboxes(),
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn signature_quotes_require_explicit_activation() {
+        let enabled = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
+            match cli.command {
+                Command::Run { chain, .. } => chain.contracts_signature_locks,
+                _ => unreachable!(),
+            }
+        };
+        assert!(!enabled(&["--contracts"]));
+        assert!(enabled(&["--contracts", "--contracts-signature-locks"]));
     }
 
     /// Contracts are of terms holders choose, a deposit funding her part,
