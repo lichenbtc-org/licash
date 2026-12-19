@@ -217,6 +217,8 @@ data class Ui(
     val watch: Watch = Watch.NONE,
     /** When a Lightning invoice was last asked, in seconds since the epoch. */
     val asked: Long? = null,
+    /** When the last invoice its payer may still pay expires, in seconds since the epoch: none if none. */
+    val payableUntil: Long? = null,
     /** Payments made still on their way to their payees: kept at their hubs, or to mail. */
     val onTheirWay: UInt = 0u,
     /** Cold storage, if configured: notes withdrawn to an external wallet. */
@@ -1040,11 +1042,14 @@ class Engine(context: Context) {
                 if (state.value.chain.synced) rounds.update { it + 1 }
                 autoBackup()
                 if (state.value.chain.synced) hubBackupRound()
+                // An invoice's time passes whether or not the round read the wallet.
+                if (state.value.wallet) keepWatching()
             }
             // Out of sight, what is watched waits for blocks: no hurry,
-            // unless catching up.
+            // unless catching up, or an invoice may be paid, its payer
+            // waiting on the wallet's claim.
             val ms = when {
-                !foreground && !behind(state.value) -> AWAY_MS
+                !foreground && !behind(state.value) && !payable(state.value, System.currentTimeMillis() / 1000) -> AWAY_MS
                 !foreground -> ROUND_MS
                 eager -> EAGER_MS
                 else -> ROUND_MS
@@ -1476,6 +1481,9 @@ class Engine(context: Context) {
                 val onTheirWay = runCatching { it.onTheirWay() }
                     .onFailure { e -> AppLog.warn("reading the payments on their way", e) }
                     .getOrDefault(state.value.onTheirWay)
+                val payableUntil = runCatching { it.payableUntil() }
+                    .onFailure { e -> AppLog.warn("reading the invoices that may be paid", e) }
+                    .getOrDefault(state.value.payableUntil)
                 val cold = runCatching { it.cold() }
                     .onFailure { e -> AppLog.warn("reading cold storage", e) }
                     .getOrDefault(state.value.cold)
@@ -1493,7 +1501,7 @@ class Engine(context: Context) {
                     .getOrDefault(state.value.hubBackupStatus)
                 Shown(
                     it.network(), it.balance(), history, it.hubs(), raised, it.tor(), contracts, paid, recoveries,
-                    under, onTheirWay, cold, contacts, hubBackups, hubBackupStatus,
+                    under, onTheirWay, payableUntil, cold, contacts, hubBackups, hubBackupStatus,
                 )
             }
         }.onFailure { AppLog.warn("reading the wallet", it) }.getOrNull()
@@ -1521,6 +1529,7 @@ class Engine(context: Context) {
                     under = shown.under,
                     asked = prefs.askedAt,
                     onTheirWay = shown.onTheirWay,
+                    payableUntil = shown.payableUntil,
                     cold = shown.cold,
                     contacts = shown.contacts,
                     backup = prefs.backupFolder?.let { _ -> it.backup ?: AutoBackup(prefs.backupAt) },
@@ -1549,8 +1558,7 @@ class Engine(context: Context) {
     @Synchronized
     private fun watch() {
         val ui = state.value
-        val level = watchOf(ui, System.currentTimeMillis() / 1000)
-        state.update { it.copy(watch = level) }
+        keepWatching()
         val look = look(ui.history, prefs.watched, seen)
         prefs.watched = look.under
         seen = ui.history.map { it.key }.toSet()
@@ -1581,6 +1589,16 @@ class Engine(context: Context) {
             told = told + notice.key
         }
         prefs.exitsTold = told
+    }
+
+    /**
+     * How closely to watch what is under way, as of now: the service started
+     * while in sight, the periodic look kept while anything is.
+     */
+    @Synchronized
+    private fun keepWatching() {
+        val level = watchOf(state.value, System.currentTimeMillis() / 1000)
+        state.update { it.copy(watch = level) }
         if (level == Watch.NOW && foreground) WatchService.start(app)
         val periodic = level != Watch.NONE
         if (periodic != looking) {
@@ -1601,6 +1619,7 @@ class Engine(context: Context) {
         val recoveries: List<Recovery>,
         val under: Map<String, Details>,
         val onTheirWay: UInt,
+        val payableUntil: Long?,
         val cold: ColdStorage?,
         val contacts: Map<String, String>,
         val hubBackups: Boolean,

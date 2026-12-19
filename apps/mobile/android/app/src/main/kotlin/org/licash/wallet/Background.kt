@@ -66,6 +66,11 @@ class Notifier(private val context: Context) {
      */
     fun watching(ui: Ui? = null): Notification {
         val b = builder(WATCHING).setOngoing(true).setSilent(true).setOnlyAlertOnce(true)
+        if (ui != null && waitingForLightning(ui, System.currentTimeMillis() / 1000)) {
+            return b.setContentTitle("Waiting for a Lightning payment")
+                .setContentText("Licash claims it as it is paid.")
+                .build()
+        }
         val step = ui?.takeIf { it.watch != Watch.NOW && behind(it) }
             ?.let { u -> stages(u).firstOrNull { it.state != Progress.DONE } }
         if (step == null) {
@@ -156,8 +161,9 @@ class WatchService : Service() {
     private var watching: Job? = null
 
     /**
-     * Held while catching up, at most [CATCH_UP_MS]: the screen off, the
-     * phone would sleep between rounds, the download halted.
+     * Held while catching up, or while an invoice may be paid, at most
+     * [CATCH_UP_MS]: the screen off, the phone would sleep between rounds,
+     * the download halted or the payer's payment left unclaimed.
      */
     private var awake: PowerManager.WakeLock? = null
 
@@ -182,7 +188,7 @@ class WatchService : Service() {
             running = true
             engine.keep(true)
             AppLog.info(if (engine.ui.value.watch == Watch.NOW) "watching payments under way" else "catching up out of sight")
-            if (behind(engine.ui.value)) stayAwake()
+            if (behind(engine.ui.value) || payable(engine.ui.value, System.currentTimeMillis() / 1000)) stayAwake()
             watching = scope.launch {
                 val began = SystemClock.elapsedRealtime()
                 var shown: String? = null
@@ -199,8 +205,10 @@ class WatchService : Service() {
                         }
                         // A light client that cannot catch up does not keep it at work for ever.
                         val catching = behind(ui) && SystemClock.elapsedRealtime() - began < CATCH_UP_MS
+                        // An invoice that may be paid: its payer waits on the claim, minutes at most.
+                        val waiting = payable(ui, System.currentTimeMillis() / 1000)
                         // Caught up: payments under way wait for blocks, asleep between.
-                        if (!catching) letSleep()
+                        if (waiting) stayAwake() else if (!catching) letSleep()
                         ui.watch != Watch.NOW && !catching
                     }
                 }

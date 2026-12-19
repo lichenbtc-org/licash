@@ -43,6 +43,32 @@ internal const val STALE_SECS = 7 * 24 * 3600L
 /** A Lightning invoice asked is looked for so long after: perhaps paid out of sight. */
 internal const val ASKED_SECS = 24 * 3600L
 
+/**
+ * Seconds past an invoice's expiry the app stays at work: a payment made in
+ * time is locked to the wallet by its provider a round or two later.
+ */
+internal const val PAYABLE_GRACE_SECS = 60L
+
+/** The most an invoice keeps the app at work, from when one was last asked. */
+internal const val PAYABLE_MOST_SECS = 3600L
+
+/**
+ * Whether a payment of an invoice asked may still come at `now`: before
+ * the last one expires and a minute after, within an hour of the last
+ * asked. Its provider gives the wallet minutes to claim it once paid, or the
+ * payment goes back to the payer, so the app stays at work meanwhile. Not
+ * known when one was asked (another install's, restored): not payable.
+ */
+internal fun payable(ui: Ui, now: Long): Boolean {
+    val until = ui.payableUntil ?: return false
+    val asked = ui.asked ?: return false
+    return now <= until + PAYABLE_GRACE_SECS && now < asked + PAYABLE_MOST_SECS
+}
+
+/** Whether only an invoice that may still be paid keeps the app at work now, nothing else under way. */
+internal fun waitingForLightning(ui: Ui, now: Long): Boolean =
+    payable(ui, now) && watchOf(ui.copy(payableUntil = null), now) != Watch.NOW
+
 /** How closely to watch what `ui` shows under way, at `now` in seconds since the epoch. */
 internal fun watchOf(ui: Ui, now: Long): Watch {
     val contracting = ui.opening != null || ui.balance.moving > 0uL || ui.paid.isNotEmpty() ||
@@ -60,7 +86,7 @@ internal fun watchOf(ui: Ui, now: Long): Watch {
     // A contract protecting nears its end by blocks: its exit is looked at now and then.
     val protecting = ui.contracts.any { it.state == ContractState.Protecting }
     return when {
-        contracting || disputed || under.any { it.kind != Kind.REFRESHED && !unpaid(it, ui.under[it.key]) } -> Watch.NOW
+        contracting || disputed || payable(ui, now) || under.any { it.kind != Kind.REFRESHED && !unpaid(it, ui.under[it.key]) } -> Watch.NOW
         under.isNotEmpty() || asked || forcing || delivering || protecting -> Watch.LATER
         else -> Watch.NONE
     }

@@ -325,6 +325,36 @@ class WatchTest {
     }
 
     @Test
+    fun an_invoice_that_may_still_be_paid_keeps_the_app_at_work_until_a_minute_past_its_expiry() {
+        val asked = Ui(asked = now - 60, payableUntil = now + 540)
+        assertEquals(Watch.NOW, watchOf(asked, now))
+        assertTrue(waitingForLightning(asked, now))
+        assertEquals(Watch.NOW, watchOf(asked, now + 540 + PAYABLE_GRACE_SECS))
+        // Past it, looked for now and then, as any invoice asked.
+        assertFalse(payable(asked, now + 540 + PAYABLE_GRACE_SECS + 1))
+        assertEquals(Watch.LATER, watchOf(asked, now + 540 + PAYABLE_GRACE_SECS + 1))
+    }
+
+    @Test
+    fun an_invoice_keeps_the_app_at_work_an_hour_at_most_and_never_unknown_when_asked() {
+        val long = Ui(asked = now - PAYABLE_MOST_SECS, payableUntil = now + 3_600)
+        assertFalse(payable(long, now))
+        assertEquals(Watch.LATER, watchOf(long, now))
+        assertFalse(payable(Ui(payableUntil = now + 600), now))
+        assertEquals(Watch.NONE, watchOf(Ui(payableUntil = now + 600), now))
+        assertFalse(payable(Ui(asked = now), now))
+    }
+
+    @Test
+    fun only_an_invoice_alone_keeping_the_app_at_work_is_waiting_for_lightning() {
+        val asked = Ui(asked = now - 60, payableUntil = now + 540)
+        val paying = asked.copy(history = listOf(line(Kind.LIGHTNING, State.PENDING)))
+        assertEquals(Watch.NOW, watchOf(paying, now))
+        assertFalse(waitingForLightning(paying, now))
+        assertFalse(waitingForLightning(Ui(asked = now - 60), now))
+    }
+
+    @Test
     fun an_invoice_paid_at_once_is_told_if_not_seen_before_in_this_run() {
         val paid = line(Kind.INVOICE, State.DONE, "i")
         val old = line(Kind.PAYOUT, State.DONE, "o")
