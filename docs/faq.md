@@ -21,6 +21,11 @@ lasts, and nothing needs refreshing meanwhile.
 
 No. Come back before your contract ends. Only during a recovery you
 started must the wallet be online for its deadlines, and the app tells you.
+A Lightning invoice is the other exception: the payer's payment waits on
+your wallet's claim, so keep the app open and online until it is paid. Once
+paid, the wallet has about 15 blocks to claim it (minutes on a test network),
+after which the payment goes back to the payer. A donation address is paid
+while you are offline.
 
 ### Who pays the Bitcoin fees of a recovery?
 

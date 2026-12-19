@@ -413,7 +413,13 @@ far, and it stops once caught up, or after an hour. This is checked every
 second in sight, apart from the sync rounds, since Android lets the
 service start only then. While catching up, the service holds a partial
 wake lock (an hour at most) so the download does not halt with the screen
-off. In advanced mode only, History shows each
+off. A Lightning invoice the payer may still pay (until it expires and a
+minute after, within an hour of the last asked) also keeps the service and
+its wake lock, its notification "Waiting for a Lightning payment", with a
+round every 20 seconds: once paid, the wallet has about 15 blocks to claim
+the provider's lock before the payment goes back to the payer, minutes on
+Mutinynet, and a payer's wallet waits on that claim. Invoices of an extra
+code are claimed as before, in sight or by the periodic job. In advanced mode only, History shows each
 refresh as "Refreshing notes", its fee alone, with how many notes went in
 and how many it keeps. An amount paid to the wallet's own address is "Paid
 to yourself", in every mode, its fee alone shown as its cost. The drawing of
@@ -452,7 +458,10 @@ amount of its own, none reaching another; the code alone, the
 silent payment address alone, a bearer note
 to take and a payment file to open are under a fourth tab, Other. A shown
 invoice is replaced by "New invoice", which asks the amount again and sends nothing
-to the provider: the old one expires on its own.
+to the provider: the old one expires on its own. Under a shown invoice,
+"Keep Licash open and online until it's paid, or the payment goes back to
+the payer.": its payment waits on the app's claim (see background work
+above), as on the web and desktop apps.
 Once a swap provider announced on the hubs' relays takes donations
 (`licash-swaps run` with `--lnd` and `--lnurl-url URL`) at a hub of the code, Other also
 offers a donation address: a static LNURL any Lightning wallet pays, again
