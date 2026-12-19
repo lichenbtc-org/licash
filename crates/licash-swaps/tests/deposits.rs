@@ -64,9 +64,16 @@ struct Pool {
     txs: Arc<Mutex<Vec<Transaction>>>,
     estimate: Arc<Mutex<Result<Option<FeeRate>, String>>>,
     asked: Arc<Mutex<Vec<u16>>>,
+    refusing: Arc<Mutex<bool>>,
 }
 
 impl Pool {
+    /// From now on (or no more) refuses every transaction, as a source
+    /// does that holds none of the coins it spends.
+    fn refuse(&self, refusing: bool) {
+        *self.refusing.lock().unwrap() = refusing;
+    }
+
     fn mine(&self) -> Vec<Transaction> {
         let txs: Vec<Transaction> = std::mem::take(&mut *self.txs.lock().unwrap());
         self.net.confirm(A, txs.clone());
@@ -110,6 +117,9 @@ impl Chain for Pool {
         &self,
         tx: &Transaction,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        if *self.refusing.lock().unwrap() {
+            return std::future::ready(Err("missing inputs".to_string()));
+        }
         let mut txs = self.txs.lock().unwrap();
         let spends = |t: &Transaction| {
             t.input.iter().any(|i| {
@@ -203,6 +213,7 @@ impl Eco {
             txs: Arc::default(),
             estimate: Arc::new(Mutex::new(Ok(Some(FeeRate::from_sat_per_vb_u32(1))))),
             asked: Arc::default(),
+            refusing: Arc::default(),
         };
         Self {
             net,
@@ -411,6 +422,61 @@ async fn a_deposit_told_of_is_locked_to_the_wallet_and_its_coin_claimed_once_it_
     assert_eq!(eco.state(&hash), DepositState::Swept);
     assert_eq!(eco.provider.open_deposits().unwrap(), 0);
     assert!(eco.alerts().is_empty());
+}
+
+impl Eco {
+    /// A deposit of 1,000 under the preimage `[5; 32]` told of, claimed by
+    /// its payee and paid on, its claim of the coin not yet mined: its hash
+    /// and the height of its coin.
+    async fn paid_on(&self) -> ([u8; 32], u32) {
+        let hash = self.funded(1_000, 5).await;
+        let lock = self.lock(&hash);
+        self.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+        self.follow().await;
+        assert_eq!(self.state(&hash), DepositState::Paid);
+        let (_, height) = self
+            .provider
+            .deposit_record(&hash)
+            .unwrap()
+            .unwrap()
+            .funding
+            .unwrap();
+        (hash, height)
+    }
+}
+
+#[tokio::test]
+async fn a_coin_reorganized_out_after_its_deposit_was_paid_on_is_alerted_once() {
+    let eco = Eco::new(TERMS).await;
+    let (hash, height) = eco.paid_on().await;
+    eco.net.reorg(A, height - 1);
+    eco.mine(3).await;
+    eco.pool.refuse(true);
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    let alerts: Vec<String> = eco
+        .alerts()
+        .into_iter()
+        .filter(|m| m.contains("reorganization"))
+        .collect();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(
+        alerts[0].contains(&hex::encode(hash)) && alerts[0].contains(&format!("height {height}")),
+        "{alerts:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_claim_refused_while_its_coin_is_in_its_block_is_not_alerted_as_reorganized() {
+    let eco = Eco::new(TERMS).await;
+    let (hash, _) = eco.paid_on().await;
+    eco.mine(3).await;
+    eco.pool.refuse(true);
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    assert!(eco.alerts().is_empty(), "{:?}", eco.alerts());
 }
 
 #[tokio::test]

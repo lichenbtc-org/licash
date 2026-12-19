@@ -551,7 +551,9 @@ the chain for it: the wallet finds its own payment and tells the provider
 (3); the provider checks that block, then locks its notes to the wallet
 under the wallet's hash. The wallet claims them with the preimage, which
 the hub shows the provider, who claims the coin within `--deposit-sweep`
-blocks (24). The timeout leaves room for the hub's response window, the
+blocks (24). A coin a reorganization takes out of the chain, so that its
+claim is refused, is alerted once; nothing else changes, as it may be mined
+again. The timeout leaves room for the hub's response window, the
 wallet's claim, the provider's lead and its sweep; deposits at hubs that
 would need more than `--deposit-timeout` blocks (1,008) are declined. A
 coin paid wrong, late or never locked is the wallet's to refund after the

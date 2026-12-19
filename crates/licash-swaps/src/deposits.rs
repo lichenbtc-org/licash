@@ -1116,6 +1116,14 @@ impl<T: Transport> Provider<T> {
         };
         if let Err(e) = chain.broadcast(&tx).await {
             tracing::debug!(hash = %name, "claim not broadcast: {e}");
+            if self.coin_reorganized(outpoint, height, chain).await {
+                let message = format!(
+                    "The coin {outpoint} of deposit {name}, confirmed at height {height}, is no \
+                     longer in the chain: a reorganization took it out, and its claim is refused \
+                     until it is mined again."
+                );
+                self.alert_deposit(taker, format!("reorganized {name}"), &message)?;
+            }
         }
         if left <= taker.terms.sweep / 2 {
             let message = format!(
@@ -1126,6 +1134,29 @@ impl<T: Transport> Provider<T> {
             self.alert_deposit(taker, format!("unclaimed {name}"), &message)?;
         }
         Ok(())
+    }
+
+    /// Whether the best chain's block at `height` holds no transaction of
+    /// the coin, as [`Self::deposit_funded`] looked it up: not when the
+    /// chain could not tell.
+    async fn coin_reorganized(&self, outpoint: OutPoint, height: u32, chain: &impl Chain) -> bool {
+        let looked = async {
+            let block_hash = chain
+                .hash(height)
+                .await
+                .map_err(licash_wallet::Error::Chain)?;
+            checked_block(chain, &block_hash).await
+        };
+        match looked.await {
+            Ok(block) => !block
+                .txdata
+                .iter()
+                .any(|tx| tx.compute_txid() == outpoint.txid),
+            Err(e) => {
+                tracing::debug!(%outpoint, "coin's block not checked: {e}");
+                false
+            }
+        }
     }
 
     /// Where the deposit's coin is claimed to: where it was claimed to
