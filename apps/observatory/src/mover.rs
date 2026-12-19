@@ -965,7 +965,13 @@ impl<T: Transport + 'static> Mover<T> {
             }
             match wallet.follow_lock(&lock).await {
                 Ok(followed) => match (&followed.state, followed.failure) {
-                    (LockState::Refunded | LockState::Abandoned(_), failure) => {
+                    (
+                        LockState::Refunded
+                        | LockState::Abandoned(_)
+                        | LockState::Refused(_)
+                        | LockState::Voided(_),
+                        failure,
+                    ) => {
                         let why = failure.unwrap_or_else(|| "its lock was refunded".into());
                         return Err(format!("the invoice was not paid: {why}"));
                     }

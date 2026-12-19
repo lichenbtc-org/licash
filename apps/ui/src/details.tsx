@@ -62,7 +62,7 @@ const confirming = (secs: number) => `Confirming, about ${blocksSpan(1, secs)}`;
 export function statusOf(a: Activity, coming: boolean, d: Details | null, secs = 600): string {
   if (coming) return confirming(secs);
   if (a.state === "failed") {
-    if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : "Nothing was taken."}`;
+    if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : d.progress.lock === "refused" ? "Your money stays set aside until it is recovered." : "Nothing was taken."}`;
     if (d?.type === "swap") return `${a.detail}. ${d.lock === null ? "Nothing was taken." : "Your money comes back by itself."}`;
     if (a.kind === "dust_donation") return "Not donated";
     if (d?.type === "contract" && d.funding === null) return `${a.detail}. Nothing was taken.`;
@@ -565,6 +565,10 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
         return ["next", `Given back to you at ${where}`];
       case "abandoned":
         return ["next", "Never made: your notes stayed yours"];
+      case "refused":
+        return ["next", `Refused by ${where}; funds stay reserved until recovered`];
+      case "voided":
+        return ["next", `Refused by ${where}; refunded`];
     }
     return ["next", where];
   })();

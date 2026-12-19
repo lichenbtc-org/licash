@@ -1058,7 +1058,7 @@ export interface Onchain {
   confirmations: number;
 }
 
-export type LockStep = "requested" | "locked" | "paid" | "refunded" | "abandoned";
+export type LockStep = "requested" | "locked" | "paid" | "refunded" | "abandoned" | "refused" | "voided";
 
 /** How far a payout has come, step by step. */
 export interface PayoutSteps {

@@ -1280,7 +1280,10 @@ impl<T: Transport> Bridge<T> {
             LockState::Paid(preimage) => self.store.write(|tx| {
                 store::decide_payment(tx, hash, State::Settled, cost(lock), Some(*preimage), None)
             })?,
-            LockState::Refunded | LockState::Abandoned(_) => {
+            LockState::Refunded
+            | LockState::Abandoned(_)
+            | LockState::Refused(_)
+            | LockState::Voided(_) => {
                 let failure = lock.failure.clone().unwrap_or_else(|| "not paid".into());
                 let charged = lock.cost.unwrap_or_default().msat();
                 self.store.write(|tx| {

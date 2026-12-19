@@ -68,6 +68,10 @@ describe("a payout not done is left as it was", () => {
     expect(statusOf(payout("done", 60_000_000, 251_000), false, details())).toBe("Arrived");
     expect(statusOf(payout("pending", 60_000_000, 251_000), false, details({ progress: steps({ claim: null }) }))).toBe("On its way");
   });
+  test("a failed one whose lock its hub refused says its money stays set aside", () => {
+    const failed = { ...payout("failed", 60_000_000, 0), detail: "refused" };
+    expect(statusOf(failed, false, details({ progress: steps({ lock: "refused" }) }))).toBe("refused. Your money stays set aside until it is recovered.");
+  });
 });
 
 describe("the fee is not counted twice", () => {

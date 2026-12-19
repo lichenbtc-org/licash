@@ -920,6 +920,11 @@ pub enum LockStep {
     Refunded,
     /// Never made: the notes stayed the wallet's.
     Abandoned,
+    /// Refused by the hub, which did not void it: the notes stay
+    /// reserved until a recovery claims their refund.
+    Refused,
+    /// Refused by the hub, which refunded it at once: the refund kept.
+    Voided,
 }
 
 /// Where a contract stands.

@@ -2384,7 +2384,7 @@ async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     lines.extend(resumed.swaps.iter().map(swap_line));
     lines.extend(resumed.deposits.iter().map(deposit_line));
     for (id, reason) in &resumed.abandoned {
-        lines.push(format!("abandoned {id}: {reason}"));
+        lines.push(format!("given up or refused {id}: {reason}"));
     }
     for (id, reason) in &resumed.pending {
         lines.push(format!("pending {id}: {reason}"));
@@ -3131,6 +3131,8 @@ fn lock_state(state: &LockState) -> String {
         LockState::Locked => "locked".into(),
         LockState::Paid(_) => "paid".into(),
         LockState::Refunded => "refunded".into(),
+        LockState::Refused(reason) => format!("refused ({reason}); notes stay reserved"),
+        LockState::Voided(reason) => format!("voided ({reason}); refunded"),
         LockState::Abandoned(reason) => format!("abandoned ({reason})"),
         _ => "unknown".into(),
     }

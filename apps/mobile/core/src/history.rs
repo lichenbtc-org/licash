@@ -441,7 +441,9 @@ pub fn details<T: Transport>(
             let via = lock.via.clone().ok_or_else(unknown)?;
             let (preimage, failure) = match &lock.state {
                 licash_wallet::LockState::Paid(p) => (Some(hex::encode(p)), None),
-                licash_wallet::LockState::Abandoned(why) => (None, Some(why.clone())),
+                licash_wallet::LockState::Abandoned(why)
+                | licash_wallet::LockState::Refused(why)
+                | licash_wallet::LockState::Voided(why) => (None, Some(why.clone())),
                 _ => (None, lock.failure.clone()),
             };
             // Only a provider's payment waits for its lock to expire.
@@ -687,6 +689,8 @@ fn payout_steps(progress: PayoutProgress, tip: u32) -> PayoutSteps {
                 licash_wallet::LockState::Paid(_) => LockStep::Paid,
                 licash_wallet::LockState::Refunded => LockStep::Refunded,
                 licash_wallet::LockState::Abandoned(_) => LockStep::Abandoned,
+                licash_wallet::LockState::Refused(_) => LockStep::Refused,
+                licash_wallet::LockState::Voided(_) => LockStep::Voided,
                 // A state of a later library: under way still.
                 _ => LockStep::Requested,
             };
@@ -918,7 +922,10 @@ pub fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity
             lock.failure.clone().unwrap_or_else(|| "refunded".into()),
             lock.cost.unwrap_or_default(),
         ),
-        LockState::Abandoned(why) => (State::Failed, why.clone(), Msat::ZERO),
+        LockState::Abandoned(why) | LockState::Refused(why) => {
+            (State::Failed, why.clone(), Msat::ZERO)
+        }
+        LockState::Voided(why) => (State::Failed, why.clone(), lock.cost.unwrap_or_default()),
         LockState::Locked if lock.via.is_some() && lock.failure.is_some() => (
             State::Pending,
             format!(

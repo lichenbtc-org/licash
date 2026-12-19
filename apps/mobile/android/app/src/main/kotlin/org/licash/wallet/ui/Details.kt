@@ -288,6 +288,7 @@ internal fun status(
     coming -> confirming(blockSecs)
     activity.state == State.FAILED && details is Details.Payout -> when (details.progress.lock) {
         LockStep.LOCKED -> "${activity.detail}. Your money comes back by itself."
+        LockStep.REFUSED -> "${activity.detail}. Your money stays set aside until it is recovered."
         else -> "${activity.detail}. Nothing was taken."
     }
     activity.state == State.FAILED && details is Details.Swap -> when (details.lock) {
@@ -519,6 +520,8 @@ private fun PayoutTimeline(
             LockStep.PAID -> Mark.DONE to "Paid to the provider at $hub"
             LockStep.REFUNDED -> Mark.FAILED to "Given back to you at $hub"
             LockStep.ABANDONED -> Mark.FAILED to "Never made: your notes stayed yours"
+            LockStep.REFUSED -> Mark.FAILED to "Refused by $hub; funds stay reserved until recovered"
+            LockStep.VOIDED -> Mark.FAILED to "Refused by $hub; refunded"
         }
         Step(lockMark, "Set aside", said(lockDetail), tag = "step locked")
         Step(
