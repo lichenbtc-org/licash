@@ -183,6 +183,22 @@ class StatsFiguresTest {
     }
 
     @Test
+    fun a_hub_backup_is_a_cost_of_its_own_apart_from_refreshing() {
+        val events = listOf(
+            event(Flow.REFRESHED, amount = 0uL, fee = 3uL, hub = 3uL),
+            event(Flow.HUB_BACKUP, amount = 0uL, fee = 3_100uL, hub = 3_100uL, took = 5uL),
+        )
+        val f = fees(events)
+        assertEquals(3_103uL, f.total)
+        assertEquals(3uL, f.upkeep)
+        assertEquals(3_100uL, f.backups)
+        assertEquals(0uL, f.payments)
+        val s = summarize(events, EVER)
+        assertEquals(1, s.refreshing!!.count)
+        assertEquals(Tally(1, 0uL), s.refreshed)
+    }
+
+    @Test
     fun each_way_of_paying_has_its_costs_and_so_has_note_upkeep_and_protection() {
         val events = listOf(
             event(Flow.SENT, Way.LICASH, 1_000uL, fee = 1uL, took = 1uL),

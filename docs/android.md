@@ -287,13 +287,13 @@ the one before: the fees paid (with their share of what was sent), the
 balance over the period, what came in and went out and how many, each by
 way (in Licash, over Lightning, on Bitcoin), and what each way of paying
 usually cost and took, the cheapest first, its average a tap away. Fees are
-by purpose (sending, moving, refreshing notes, protection) and, folded,
+by purpose (sending, moving, refreshing notes, hub backups, protection) and, folded,
 by whom they were paid; times are how long each kind of payment, and a refresh,
 took. It is worked out on the phone from the wallet's own
 records when it opens: nothing is stored or asked of the network, so a wallet
 of an earlier version has all its past at once. Fees count once settled (a
 payment that failed costs nothing), and the usual is the median. A refresh, which the
-history shows in advanced mode only, counts as upkeep.
+history shows in advanced mode only, counts as upkeep. A hub backup's payment has its own line, "Hub backups", after refreshing, counted apart from it and with no time or share.
 A payment's time is known only for those done, and the balance is replayed
 from when notes came and were spent and coins were found and spent, so it is
 about, not exact, around a move from Bitcoin into notes. The notes a swap
@@ -422,7 +422,7 @@ Mutinynet, and a payer's wallet waits on that claim. Invoices of an extra
 code are claimed as before, in sight or by the periodic job. In advanced mode only, History shows each
 refresh as "Refreshing notes", its fee alone, with how many notes went in
 and how many it keeps. An amount paid to the wallet's own address is "Paid
-to yourself", in every mode, its fee alone shown as its cost. The drawing of
+to yourself", in every mode, its fee alone shown as its cost. A hub's backup payment is "Hub backup", in every mode: the price that hub asks to keep part of the wallet's encrypted backup, which only the recovery words open, plus its fee for the payment, shown as one cost. The home line tells it in advanced mode only, like a refresh, and no notification speaks of it. The drawing of
 any line's notes says how many went in and out and how many of those out it
 kept (its change; the hub's fee is one bar, not notes). In advanced mode, a line's "Export as JSON"
 shares everything known of it (the line, its details and its notes, each

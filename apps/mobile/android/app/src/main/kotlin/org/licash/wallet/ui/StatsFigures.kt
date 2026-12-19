@@ -134,6 +134,8 @@ internal data class Fees(
     val moving: ULong = 0uL,
     /** Refreshing: notes paid to the wallet itself, as their hub knew their amounts. */
     val upkeep: ULong = 0uL,
+    /** Hub backups: prices paid to hubs to keep parts of the wallet's encrypted backup. */
+    val backups: ULong = 0uL,
     val protection: ULong = 0uL,
     /** Of the total, the hub's, swap providers' and Bitcoin's, as recorded. */
     val hub: ULong = 0uL,
@@ -217,6 +219,7 @@ internal fun fees(events: List<StatEvent>): Fees {
             Purpose.SENT -> f.copy(sending = f.sending + (e.way to ((f.sending[e.way] ?: 0uL) + e.feeMsat)))
             Purpose.MOVED -> f.copy(moving = f.moving + e.feeMsat)
             in UPKEEP -> f.copy(upkeep = f.upkeep + e.feeMsat)
+            Purpose.HUB_BACKUP -> f.copy(backups = f.backups + e.feeMsat)
             Purpose.PROTECTION -> f.copy(protection = f.protection + e.feeMsat)
             else -> f
         }

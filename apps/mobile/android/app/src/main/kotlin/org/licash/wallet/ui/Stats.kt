@@ -343,13 +343,14 @@ private fun Spending(s: Summary, developer: Boolean) {
     Group("Fees by purpose") {
         // The purposes are read against each other, and so are who was paid: each list to the same decimals (a row not shown holds none).
         val ways = f.sending.entries.toList()
-        val said = msatGroup(ways.map { it.value } + listOf(f.moving, f.upkeep, f.protection))
+        val said = msatGroup(ways.map { it.value } + listOf(f.moving, f.upkeep, f.backups, f.protection))
         ways.forEachIndexed { i, (way, fee) ->
             Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", said[i], share = share(fee, s.sent[way]?.amount ?: 0uL))
         }
         if (f.moving > 0uL) Line("Moving", said[ways.size], share = share(f.moving, s.moved.amount))
         if (f.upkeep > 0uL) Line("Refreshing your balance", said[ways.size + 1], share = share(f.upkeep, s.refreshed.amount))
-        if (f.protection > 0uL) Line("Contracts", said[ways.size + 2], share = share(f.protection, s.covered.amount))
+        if (f.backups > 0uL) Line("Hub backups", said[ways.size + 2])
+        if (f.protection > 0uL) Line("Contracts", said[ways.size + 3], share = share(f.protection, s.covered.amount))
         More("Who was paid") {
             val (hubs, providers, miners, unsplit) = msatGroup(listOf(f.hub, f.provider, f.network, f.unsplit))
             Line("Hubs", hubs, tag = "paid-hubs")

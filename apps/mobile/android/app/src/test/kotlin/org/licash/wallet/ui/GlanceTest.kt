@@ -72,6 +72,7 @@ class GlanceTest {
             Kind.SWAP to "Moving 10,000 sat",
             Kind.CONTRACT to "Opening a contract",
             Kind.REFRESHED to "Refreshing your balance",
+            Kind.HUB_BACKUP to "Hub backup",
             Kind.CLOSED to "Receiving 10,000 sat",
             Kind.SENT_TO_SELF to "Paying yourself",
             Kind.DUST_DONATION to "Donating 10,000 sat",
@@ -92,6 +93,14 @@ class GlanceTest {
         assertNull(glance(Ui(history = shaping, chain = synced, hubs = listOf(hub())), now))
         val advanced = glance(Ui(history = shaping, chain = synced, hubs = listOf(hub()), developer = true), now)
         assertEquals("Refreshing your balance", advanced?.text)
+    }
+
+    @Test
+    fun a_hub_backup_under_way_is_left_out_unless_advanced() {
+        val backing = listOf(line(Kind.HUB_BACKUP))
+        assertNull(glance(Ui(history = backing, chain = synced, hubs = listOf(hub())), now))
+        val advanced = glance(Ui(history = backing, chain = synced, hubs = listOf(hub()), developer = true), now)
+        assertEquals("Hub backup", advanced?.text)
     }
 
     @Test

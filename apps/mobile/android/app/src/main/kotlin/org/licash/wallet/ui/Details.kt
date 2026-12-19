@@ -255,6 +255,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
         Kind.REFRESHED -> "Refreshing your balance"
+        Kind.HUB_BACKUP -> "Hub backup"
         Kind.SENT_TO_SELF -> "Paid to yourself"
         Kind.CLOSED -> "Contract closed"
         Kind.DUST_DONATION -> "Dust donation"
@@ -265,11 +266,11 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
     activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
-        activity.kind == Kind.CONTRACT || activity.kind == Kind.REFRESHED || activity.kind == Kind.BEARER ||
+        activity.kind == Kind.CONTRACT || activity.kind == Kind.REFRESHED || activity.kind == Kind.HUB_BACKUP || activity.kind == Kind.BEARER ||
         activity.kind == Kind.SENT_TO_SELF || activity.kind == Kind.DUST_DONATION
 
 /** Whether it costs its fee and pays nothing away: it shows that cost, not an amount. */
-internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.REFRESHED || activity.kind == Kind.SENT_TO_SELF
+internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.REFRESHED || activity.kind == Kind.HUB_BACKUP || activity.kind == Kind.SENT_TO_SELF
 
 /** What a wait for a block is, said the same way wherever one shows. */
 private fun confirming(blockSecs: UInt): String = "Confirming, about ${span(1, blockSecs)}"
@@ -696,12 +697,18 @@ private fun Summary(
                     Line("Added to your balance", gained, tag = "gained")
                 }
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
-                if (activity.kind == Kind.REFRESHED) {
+                if (activity.kind == Kind.REFRESHED || activity.kind == Kind.HUB_BACKUP) {
                     // How many went in and how many it keeps, not to count them.
                     if (developer && !failed) {
                         notes?.let(::refreshedNotes)?.let { Line("Notes", it, tag = "refreshed-notes") }
                     }
-                    Say("Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it.")
+                    Say(
+                        if (activity.kind == Kind.REFRESHED) {
+                            "Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it."
+                        } else {
+                            "The price this hub asks to keep part of this wallet's encrypted backup, which only the recovery words open, and its fee for the payment."
+                        },
+                    )
                 }
             }
         }

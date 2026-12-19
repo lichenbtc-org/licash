@@ -113,6 +113,18 @@ class WatchTest {
     }
 
     @Test
+    fun a_hub_backup_under_way_is_looked_at_later_never_kept_at_work_and_says_nothing() {
+        val backing = line(Kind.HUB_BACKUP, State.PENDING, amount = 0uL)
+        assertEquals(Watch.LATER, watchOf(Ui(history = listOf(backing)), now))
+        val paying = line(Kind.SENT, State.PENDING, "b")
+        assertEquals(Watch.NOW, watchOf(Ui(history = listOf(backing, paying)), now))
+        for (state in listOf(State.DONE, State.FAILED)) {
+            assertNull(news(backing.copy(state = state)))
+            assertNull(settled(backing.copy(state = state)))
+        }
+    }
+
+    @Test
     fun a_bearer_note_waiting_keeps_nothing_at_work() {
         val waiting = line(Kind.BEARER, State.PENDING)
         assertEquals(Watch.NONE, watchOf(Ui(history = listOf(waiting)), now))

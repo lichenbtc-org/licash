@@ -230,6 +230,13 @@ class DetailsTest {
     }
 
     @Test
+    fun a_hub_backup_is_named_paid_out_and_costs_its_fee_only() {
+        assertEquals("Hub backup", title(line(Kind.HUB_BACKUP), coming = false))
+        assertTrue(paid(line(Kind.HUB_BACKUP)))
+        assertTrue(costOnly(line(Kind.HUB_BACKUP)))
+    }
+
+    @Test
     fun a_bearer_note_is_named_and_paid_out_waiting_or_not() {
         assertEquals("Bearer note, waiting", title(line(Kind.BEARER, State.PENDING), coming = false))
         assertEquals("Bearer note", title(line(Kind.BEARER, State.DONE), coming = false))

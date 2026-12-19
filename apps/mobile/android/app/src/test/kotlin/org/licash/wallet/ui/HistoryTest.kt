@@ -23,6 +23,13 @@ class HistoryTest {
     }
 
     @Test
+    fun a_hub_backup_is_a_line_in_every_mode() {
+        val lines = listOf(line(Kind.SENT, "a"), line(Kind.HUB_BACKUP, "h"), line(Kind.REFRESHED, "b"))
+        assertEquals(listOf("a", "h"), shown(Ui(history = lines)).map { it.id })
+        assertEquals(listOf("a", "h", "b"), shown(Ui(history = lines, developer = true)).map { it.id })
+    }
+
+    @Test
     fun pending_lists_everything_pending_a_bearer_note_waiting_among_it() {
         fun with(kind: Kind, id: String, state: State) = line(kind, id).copy(state = state)
         val all = listOf(

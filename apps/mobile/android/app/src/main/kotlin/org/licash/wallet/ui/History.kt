@@ -239,7 +239,7 @@ private fun glyph(activity: Activity, coming: Boolean, failed: Boolean): ImageVe
     coming -> Glyphs.down
     else -> when (activity.kind) {
         Kind.LIGHTNING, Kind.INVOICE -> Glyphs.bolt
-        Kind.SWAP, Kind.REFRESHED, Kind.SENT_TO_SELF -> Glyphs.swap
+        Kind.SWAP, Kind.REFRESHED, Kind.HUB_BACKUP, Kind.SENT_TO_SELF -> Glyphs.swap
         Kind.CONTRACT, Kind.CLOSED -> Glyphs.shield
         Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN, Kind.BEARER, Kind.DUST_DONATION -> Glyphs.up
         Kind.RECEIVED, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> Glyphs.down
