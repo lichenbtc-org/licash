@@ -203,10 +203,11 @@ version 11, which adds the table empty: a payment of one lock has no row)
 in one transaction before any is sent, sends the locks beside the first
 first, and asks the provider once, naming every lock, only when each is
 certified. A lock not sent when the wallet stops is sent when it resumes,
-and the provider is asked only then. A lock refused by its hub or given up
-fails the payment, and the wallet has every other lock released at once
-(`release`, with the hub's refund of it), those it could not release waiting
-for their expiry. So does the provider's declining or giving up the payment.
+and the provider is asked only then. A lock refused by its hub (its notes stay
+reserved while the wallet asks the hub to void the request, which refunds it at
+once, less the hub's refund fee) or given up fails the payment, and the wallet
+has every other lock released at once (`release`, with the hub's refund of it),
+those it could not release waiting for their expiry. So does the provider's declining or giving up the payment.
 
 With `--chain URL` (Bitcoin Core's RPC, `http://user:password@host:8332`, or
 Esplora, `esplora+https://esplora.example/api`), the provider also pays notes
