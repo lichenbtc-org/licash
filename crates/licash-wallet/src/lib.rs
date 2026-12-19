@@ -641,15 +641,18 @@ pub struct Resumed {
     pub swaps: Vec<Swap>,
     /// Deposits taken on, where each stands now.
     pub deposits: Vec<Deposit>,
-    /// Given up, their notes freed, by id and why.
+    /// Given up or refused by their hubs, by id and why: the notes of a
+    /// lock refused stay reserved until its hub voids it or it is
+    /// recovered.
     pub abandoned: Vec<(String, String)>,
     /// Still under way, by id and why.
     pub pending: Vec<(String, String)>,
 }
 
 /// The step of a payment its hub refused, past which it is not given up:
-/// a send unsigned, a send signed whose hub proves an input spent otherwise
-/// or refuses the offer it forgot, a lock its hub has not certified.
+/// a send unsigned, a send signed or a lock its hub has not certified,
+/// whose hub proves an input spent by another proposal. Their owners'
+/// signatures may be at the hub, so its word alone frees none of them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     Offer,
@@ -673,7 +676,7 @@ impl Step {
             Self::Lock => {
                 "UPDATE locks SET abandoned = ?2
                  WHERE id = ?1 AND certificate IS NULL AND abandoned IS NULL
-                 AND claimed_by IS NULL"
+                 AND claimed_by IS NULL AND id NOT IN (SELECT id FROM lock_settlements)"
             }
         }
     }
@@ -2278,7 +2281,8 @@ impl<T: Transport> Wallet<T> {
     /// unreleased long. An honest hub can never release that signature
     /// now, its offer's salt gone, but one that kept it could: it is kept
     /// until the new one replaces it, and with the send if the new offer
-    /// is refused, which gives the send up as [`Self::sign`]'s would.
+    /// is refused, which leaves the send pending, and offered again as it
+    /// was, unless its hub proves an input spent by another proposal.
     async fn offer_again<'k>(
         &self,
         url: &str,
@@ -2293,7 +2297,8 @@ impl<T: Transport> Wallet<T> {
 
     /// The hub's offer for `offer`, signed and recorded: from then on the
     /// send is given up only once its hub proves an input spent otherwise
-    /// ([`Self::spent_release`]). Refused, the send is given up.
+    /// ([`Self::spent_release`]). Refused, the send is given up: it holds
+    /// no signature yet.
     async fn sign<'k>(
         &self,
         url: &str,
@@ -2475,22 +2480,27 @@ impl<T: Transport> Wallet<T> {
             })?;
             return Ok((shown, unlock));
         }
-        if shown.spent.is_empty() {
+        let gone = shown.elsewhere(id);
+        if gone.is_empty() {
             return Err(Error::Pending {
                 id: hex::encode(id.as_bytes()),
-                reason: format!("hub {url} refused its release, proving no input spent: {problem}"),
+                reason: format!(
+                    "hub {url} refused its release, proving no input spent by another: {problem}"
+                ),
             });
         }
-        Err(self.given_up(url, id, problem, Step::Release, &shown)?)
+        Err(self.given_up(url, id, problem, Step::Release, &gone, &shown.locks)?)
     }
 
     /// Give payment `id` up on its hub's refusal `problem` of `step`, unless
-    /// it went past it: its notes freed, but those the hub shows spent
-    /// dropped. The error to answer with.
+    /// it went past it: its notes freed, but those the hub shows spent by
+    /// another proposal dropped. The error to answer with.
     ///
     /// Of a signed send, only one whose hub forgot its offer and refuses
-    /// it again ([`Self::offer_again`]): its signature is kept, as its hub
-    /// may have kept it too.
+    /// it again ([`Self::offer_again`]), and proves an input spent by
+    /// another proposal: its signature is kept, as its hub may have kept it
+    /// too, and with no such proof the send stays pending. Of a lock, see
+    /// [`Wallet::lock_refused`].
     pub(crate) async fn refused(
         &self,
         url: &str,
@@ -2502,27 +2512,29 @@ impl<T: Transport> Wallet<T> {
             true => self.spent_inputs(url, id).await,
             false => inquiry::Shown::default(),
         };
-        // Its hub shows this very lock made: it is kept.
-        if step == Step::Lock && shown.locks.iter().any(|(lock, _)| lock == id) {
+        let gone = shown.elsewhere(id);
+        if step == Step::Release && gone.is_empty() {
             return Ok(Error::Pending {
                 id: hex::encode(id.as_bytes()),
-                reason: format!("hub {url} refused it, showing it made: {problem}"),
+                reason: format!("hub {url} refused it again, which frees nothing: {problem}"),
             });
         }
-        self.given_up(url, id, problem, step, &shown)
+        self.given_up(url, id, problem, step, &gone, &shown.locks)
     }
 
-    /// [`Self::refused`], on what its hub showed of its notes.
-    fn given_up(
+    /// [`Self::refused`], the notes `gone` shown spent by another proposal
+    /// dropped, and the notes of `locks` the wallet's own, reserved to them.
+    pub(crate) fn given_up(
         &self,
         url: &str,
         id: &ProposalId,
         problem: Problem,
         step: Step,
-        shown: &inquiry::Shown,
+        gone: &[[u8; 64]],
+        locks: &[(ProposalId, Vec<[u8; 64]>)],
     ) -> Result<Error, Error> {
         let reason = problem.to_string();
-        if self.give_up(step, id, &reason, &shown.spent, &shown.locks)? {
+        if self.give_up(step, id, &reason, gone, locks)? {
             return Ok(Error::Refused {
                 hub: url.to_owned(),
                 problem,

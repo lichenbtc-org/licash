@@ -38,8 +38,11 @@ pub(crate) use licash_store::now;
 /// payments each had one lock. 12 adds the privacy of withdrawals to cold
 /// storage (`crate::ColdPrivacy`) and the plan drawn under it: two
 /// tables, empty for every wallet before, whose withdrawals have none.
+/// 13 adds to `locks` the hub's refusal of a lock request and of its void,
+/// and a mark for locks an earlier version gave up: null, null and zero
+/// for every lock before.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 12;
+pub(crate) const VERSION: i64 = 13;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -184,6 +187,27 @@ CREATE TABLE cold_plan (
     };
 }
 
+/// What a hub said of a lock request the wallet signed and sent, which it
+/// did not certify (`crate::locks`).
+macro_rules! lock_refusals_ddl {
+    () => {
+        "
+-- Why the hub refused the lock request, once it did: the lock is then
+-- never asked of it again, and its notes stay spent by it, for the request
+-- carries the owners' signatures and the hub may hold them. NULL of every
+-- lock before, and of every lock the hub did not refuse.
+ALTER TABLE locks ADD COLUMN refused TEXT;
+-- Why the hub refused to void that request, once it did: the lock then
+-- waits as an uncertified one, its refund claimed by a recovery after its
+-- expiry. NULL while the void is not asked or not answered.
+ALTER TABLE locks ADD COLUMN void_refused TEXT;
+-- Set for a lock an earlier version gave up on its hub's word, which a
+-- later version takes up again. Zero of every lock this version makes.
+ALTER TABLE locks ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[
@@ -202,6 +226,10 @@ const STEPS: &[licash_store::Step] = &[
     licash_store::Step {
         from: 11,
         run: licash_store::Run::Sql(cold_privacy_ddl!()),
+    },
+    licash_store::Step {
+        from: 12,
+        run: licash_store::Run::Sql(lock_refusals_ddl!()),
     },
 ];
 
@@ -322,8 +350,9 @@ CREATE INDEX notes_spent_by ON notes (spent_by);
 -- Notes locked to a payee on the preimage of `hash` until `expiry_height`, else
 -- refunded: the lock asked for (a Lock body), then the hub's certificate,
 -- then its settlement, once the wallet kept its notes of the branch its hub
--- settled. An uncertified lock is given up only once its hub refused it,
--- which proves the hub never recorded it. A lock to the hub may pay a
+-- settled. An uncertified lock is given up only once an input of it is
+-- shown spent by another proposal: a hub's refusal proves nothing, for it
+-- may hold the owners' signatures of the request. A lock to the hub may pay a
 -- Lightning `invoice` through it, and record why the hub failed or refused
 -- to. claimed_by is the recovery of a contract claiming its refund on
 -- Bitcoin.
@@ -623,7 +652,8 @@ CREATE TABLE cold_coins (
     lock_releases_ddl!(),
     tx_locks_ddl!(),
     point_locks_ddl!(),
-    cold_privacy_ddl!()
+    cold_privacy_ddl!(),
+    lock_refusals_ddl!()
 );
 
 /// What a wallet file holds of its owner.

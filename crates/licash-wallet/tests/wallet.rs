@@ -1309,9 +1309,9 @@ async fn a_signed_send_refused_as_spent_that_its_hub_shows_released_finishes() {
 }
 
 /// A signed send whose hub forgot its offer, and refuses the offer made
-/// again, is given up as an unsigned one refused is: its notes are freed.
+/// again, stays pending with its notes: the hub may hold its signature.
 #[tokio::test]
-async fn a_signed_send_whose_forgotten_offer_is_refused_again_is_given_up() {
+async fn a_signed_send_whose_forgotten_offer_is_refused_again_stays_pending() {
     let net = network();
     let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
     alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
@@ -1324,14 +1324,25 @@ async fn a_signed_send_whose_forgotten_offer_is_refused_again_is_given_up() {
     net.fail(RELEASE, Fault::Refused(Code::UnknownOffer));
     net.fail(OFFER, Fault::Refused(Code::Fee));
     let resumed = alice.resume().await.unwrap();
-    assert_eq!((resumed.paid.len(), resumed.pending.len()), (0, 0));
-    assert_eq!(resumed.abandoned[0].0, id);
-    assert!(resumed.abandoned[0].1.contains("Fee"), "{resumed:?}");
-    assert!(matches!(
-        alice.sends().unwrap()[0].state,
-        State::Abandoned(_)
-    ));
-    assert_eq!(available(&alice), (Msat::sats(64), Msat::sats(0)));
+    assert_eq!((resumed.paid.len(), resumed.abandoned.len()), (0, 0));
+    assert_eq!(resumed.pending[0].0, id);
+    assert!(resumed.pending[0].1.contains("Fee"), "{resumed:?}");
+    assert_eq!(alice.sends().unwrap()[0].state, State::Signed);
+    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(64)));
+    use licash::claim::Source;
+    use licash_wallet::ClaimSlot;
+    let keyset = *net.hub(HUB).info().keysets[0].id();
+    let slot = ClaimSlot {
+        id: [7; 32],
+        keyset,
+        cap: 1_000,
+        max: 32,
+    };
+    let (notes, locks) = alice
+        .claim_with_locks(&[7; 32], &[slot], 100, None, true)
+        .unwrap();
+    assert_eq!((notes.len(), locks.len()), (1, 1));
+    assert!(matches!(&locks[0].source, Source::Plain { .. }));
 }
 
 #[tokio::test]

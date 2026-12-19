@@ -1194,6 +1194,10 @@ impl<T: Transport> Wallet<T> {
                 self.fail_payout(hash, "no coin was claimed: its lock was refunded")?;
                 return Ok(None);
             }
+            LockState::Refused(reason) | LockState::Voided(reason) => {
+                self.fail_payout(hash, &format!("its hub refused its lock: {reason}"))?;
+                return Ok(None);
+            }
             _ => {}
         }
         // The provider is asked only once every lock is certified.

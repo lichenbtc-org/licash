@@ -943,7 +943,13 @@ impl<T: Transport> Wallet<T> {
             l.hub == url
                 && l.payee == *payee
                 && l.hash == *hash
-                && !matches!(l.state, LockState::Refunded | LockState::Abandoned(_))
+                && !matches!(
+                    l.state,
+                    LockState::Refunded
+                        | LockState::Abandoned(_)
+                        | LockState::Refused(_)
+                        | LockState::Voided(_)
+                )
         }))
     }
 

@@ -2228,7 +2228,7 @@ async fn a_payout_consumes_the_plan_and_the_notes_under_the_threshold_forget_it(
 }
 
 /// A wallet of schema 11 with cold storage, a coin found and a withdrawal
-/// under way steps to 12 at open keeping all three: no privacy, no plan,
+/// under way steps on to 13 at open keeping all three: no privacy, no plan,
 /// and its withdrawals as the rules alone said.
 #[tokio::test]
 async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_storage() {
@@ -2268,7 +2268,10 @@ async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_stor
     {
         let db = rusqlite::Connection::open(dir.path().join("client.sqlite")).unwrap();
         db.execute_batch(
-            "DROP TABLE cold_privacy;
+            "ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+             DROP TABLE cold_privacy;
              DROP TABLE cold_plan;
              UPDATE schema_versions SET version = 11 WHERE component = 'wallet';
              INSERT INTO cold_coins (txid, vout, idx, value, height)
@@ -2289,7 +2292,7 @@ async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_stor
     let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         count("SELECT version FROM schema_versions WHERE component = 'wallet'"),
-        12
+        13
     );
     assert_eq!(count("SELECT COUNT(*) FROM cold_privacy"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM cold_plan"), 0);

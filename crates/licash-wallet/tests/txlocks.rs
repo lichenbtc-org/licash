@@ -9,12 +9,12 @@ use bitcoin::{
 };
 use licash::claim::Branch;
 use licash::spend::ChainProfile;
-use licash_api::{Settled, SpendFee};
+use licash_api::{Code, Settled, SpendFee};
 use licash_hub::Timing;
 use licash_wallet::{
     ClaimSlot, Error, LockState, Msat, Protection, TxExpected, TxHandover, TxLockTerms, Wallet,
 };
-use net::{Link, Net, HUB, TIMING};
+use net::{Fault, Link, Net, HUB, TIMING};
 
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(2),
@@ -381,6 +381,33 @@ async fn a_lock_no_graph_20_contract_protects_is_refused_as_unprotected() {
         .await
         .unwrap_err();
     assert!(e.to_string().contains("not of the chain"), "{e}");
+}
+
+/// A hub that refuses a transaction lock may hold its request signed: the
+/// request is voided, and its refund kept, not its notes freed.
+#[tokio::test]
+async fn a_transaction_lock_its_hub_refuses_is_voided_and_its_refund_kept() {
+    let (net, alice, makers) = coinjoin().await;
+    net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    let refused = alice
+        .lock_tx(
+            HUB,
+            &payees(&makers),
+            &bytes(&x_tx()),
+            TxLockTerms::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, Error::Refused { .. }), "{refused:?}");
+    let locks = alice.locks().unwrap();
+    assert!(
+        matches!(&locks[0].state, LockState::Voided(_)),
+        "{:?}",
+        locks[0].state
+    );
+    assert_eq!(held(&alice), Msat::sats(100 - 2));
+    let followed = alice.follow_lock(&locks[0].id).await.unwrap();
+    assert_eq!(followed.state, locks[0].state);
 }
 
 #[tokio::test]

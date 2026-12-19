@@ -587,26 +587,32 @@ async fn a_change_worth_more_than_the_split_is_split_off_before_the_lock() {
     }
 }
 
-/// A split is a payment to herself, recorded before the lock: a lock that
-/// fails after it leaves her notes whole, less the split's fee, and the
-/// lock's retry finds its exact note, splitting no more.
+/// A split is a payment to herself, recorded before the lock: a lock its
+/// hub refuses after it is voided, its refund kept, so her notes are whole
+/// less the split's fee and the refund's; the retried lock splits again
+/// for its exact note, and is certified.
 #[tokio::test]
-async fn a_lock_that_fails_after_its_split_is_retried_on_the_note_made() {
+async fn a_lock_refused_after_its_split_is_voided_and_its_retry_splits_again() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
     assert!(alice
         .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
         .await
         .is_err());
-    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
+    assert!(matches!(
+        alice.locks().unwrap()[0].state,
+        LockState::Voided(_)
+    ));
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
     let lock = alice
         .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
         .await
         .unwrap();
     assert_eq!(lock.state, LockState::Locked);
-    // One split, for both attempts.
-    assert_eq!(alice.sends().unwrap().len(), 1);
-    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+    // A split for each attempt: the refund is a note of 10, not the 12 the
+    // retry spends exactly.
+    assert_eq!(alice.sends().unwrap().len(), 2);
+    assert_eq!(available(&alice), (Msat::sats(46), Msat::sats(12)));
 }
 
 #[tokio::test]
@@ -769,8 +775,10 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
     }
 }
 
+/// A hub that refuses a lock request may hold it, signed: its notes stay
+/// the lock's, and the hub voids the request, issuing its refund at once.
 #[tokio::test]
-async fn a_lock_its_hub_refuses_is_given_up() {
+async fn a_lock_its_hub_refuses_is_voided_and_its_refund_kept() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
     let refused = alice
@@ -780,14 +788,23 @@ async fn a_lock_its_hub_refuses_is_given_up() {
         matches!(&refused, Err(Error::Refused { problem, .. }) if problem.code == Code::Timing),
         "{refused:?}"
     );
-    // Its notes freed, less the split's fee of 2.
-    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
+    // The split's fee of 2 and the refund's of 2 are spent: the note of 12
+    // is the request's, its refund of 10 hers.
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
     let lock = &alice.locks().unwrap()[0];
-    assert!(matches!(&lock.state, LockState::Abandoned(_)));
-    assert!(matches!(
-        alice.follow_lock(&lock.id).await,
-        Err(Error::Abandoned { .. })
-    ));
+    assert!(
+        matches!(&lock.state, LockState::Voided(reason) if reason.contains("Timing")),
+        "{:?}",
+        lock.state
+    );
+    let spent = alice.operation_notes(&lock.id).unwrap().spent;
+    assert_eq!(spent.len(), 1);
+    assert!(!spent[0].gone, "{:?}", spent[0]);
+    // Later steps answer its record, and ask its hub nothing more.
+    let asked = net.asked.lock().unwrap().len();
+    let followed = alice.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(followed.state, lock.state);
+    assert_eq!(net.asked.lock().unwrap().len(), asked);
     // Out of the hub's window.
     let refused = alice
         .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(40))
@@ -1027,12 +1044,45 @@ async fn a_recovery_takes_the_notes_of_a_payment_its_hub_never_signed() {
     );
 }
 
-/// A lock its hub refused while serving it is given up, its notes freed,
-/// until its hub shows the wallet's own lock spent them: then it is the
-/// wallet's lock again, followed to its end, its notes not dropped.
+/// A hub that refuses a lock it admitted cannot make the wallet lose it:
+/// its notes stay the lock's, the void answers `admitted`, and the wallet
+/// takes the stored certificate and follows the lock to its end.
 #[tokio::test]
-async fn a_lock_its_hub_refused_but_served_is_taken_on_again_once_shown() {
+async fn a_lock_its_hub_refused_but_admitted_is_certified_by_its_void_answer() {
     let (net, alice, bob) = parties().await;
+    net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Pending { .. })),
+        "{refused:?}"
+    );
+    let id = alice.locks().unwrap()[0].id.clone();
+    // Never freed: the split's change and the lock's note.
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(12)));
+    let followed = alice.follow_lock(&id).await.unwrap();
+    assert_eq!(followed.state, LockState::Locked);
+    assert_eq!(
+        bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
+        Msat::sats(10)
+    );
+    assert_eq!(
+        alice.follow_lock(&id).await.unwrap().state,
+        LockState::Paid(PREIMAGE)
+    );
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+}
+
+/// A lock an earlier version gave up on its hub's refusal, while the hub
+/// served it, is given up until its hub shows the wallet's own lock spent
+/// its notes: then it is the wallet's lock again, followed to its end, its
+/// notes not dropped.
+#[tokio::test]
+async fn a_lock_given_up_by_an_earlier_version_is_taken_on_again_once_shown() {
+    let (net, alice, bob) = parties().await;
+    net.without_lock_void
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
     let refused = alice
         .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
@@ -1042,6 +1092,14 @@ async fn a_lock_its_hub_refused_but_served_is_taken_on_again_once_shown() {
         "{refused:?}"
     );
     let id = alice.locks().unwrap()[0].id.clone();
+    {
+        let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
+        db.execute_batch(
+            "UPDATE locks SET abandoned = 'Timing: refused', refused = NULL;
+             UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_kind = 'lock';",
+        )
+        .unwrap();
+    }
     assert!(matches!(
         &alice.locks().unwrap()[0].state,
         LockState::Abandoned(_)
@@ -1095,12 +1153,14 @@ async fn a_lock_its_hub_refused_as_spent_by_itself_is_kept() {
     assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
 }
 
-/// A lock its hub refused while serving it, its notes then spent again by
-/// a payment its hub refuses as spent by the lock: the payment is given
-/// up, and the notes are the lock's, not dropped.
+/// A lock its hub refused while serving it, at a hub that voids no request:
+/// its notes stay the lock's, which no payment can spend, and it is never
+/// asked of the hub again.
 #[tokio::test]
-async fn a_payment_refused_as_spent_by_a_lock_given_up_hands_its_notes_to_it() {
+async fn a_lock_refused_while_served_keeps_its_notes_from_a_payment_and_is_not_asked_again() {
     let (net, alice, bob) = exact_parties().await;
+    net.without_lock_void
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
     let refused = alice
         .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
@@ -1110,25 +1170,34 @@ async fn a_payment_refused_as_spent_by_a_lock_given_up_hands_its_notes_to_it() {
         "{refused:?}"
     );
     let id = alice.locks().unwrap()[0].id.clone();
-    assert_eq!(available(&alice), (Msat::sats(12), Msat::sats(0)));
+    assert!(matches!(
+        alice.locks().unwrap()[0].state,
+        LockState::Refused(_)
+    ));
+    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(12)));
     let sent = alice.send(HUB, &bob.address(), Msat::sats(5)).await;
-    assert!(matches!(&sent, Err(Error::Refused { .. })), "{sent:?}");
-    assert_eq!(alice.locks().unwrap()[0].state, LockState::Requested);
-    assert_eq!(available(&alice).0, Msat::sats(0));
+    assert!(matches!(&sent, Err(Error::Insufficient { .. })), "{sent:?}");
     let inputs = alice.operation_notes(&id).unwrap().spent;
     assert_eq!(inputs.len(), 1);
     assert!(!inputs[0].gone, "{:?}", inputs[0]);
+    let locks = net
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(u, _)| u.ends_with("/v1/lock"))
+        .count();
     let resumed = alice.resume().await.unwrap();
-    assert_eq!(resumed.locks[0].state, LockState::Locked);
-    assert_eq!(
-        bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
-        Msat::sats(10)
-    );
-    assert_eq!(
-        alice.follow_lock(&id).await.unwrap().state,
-        LockState::Paid(PREIMAGE)
-    );
-    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(0)));
+    assert!(matches!(resumed.locks[0].state, LockState::Refused(_)));
+    let after = net
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(u, _)| u.ends_with("/v1/lock"))
+        .count();
+    assert_eq!(locks, after);
+    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(12)));
 }
 
 /// A payment signed whose release its hub never answered: a force close

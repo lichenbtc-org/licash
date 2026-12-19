@@ -29,6 +29,7 @@ use licash::{
 use licash_api::{Code, Decided, Info, Issued, Locks, Settled, FEATURE_TX_LOCKS};
 use rusqlite::{params, OptionalExtension};
 
+use crate::locks::Voiding;
 use crate::{
     hub_url, invalid, msat, now, outputs, payment_id, prove, sql, unavailable, Error, Revealing,
     Transport, Wallet,
@@ -665,28 +666,39 @@ impl<T: Transport> Wallet<T> {
     /// keep the branch the hub decided, if it did. The lock where it
     /// stands ([`Wallet::advance_lock`] reaches this for such a lock).
     pub(crate) async fn advance_tx_lock(&self, id: &ProposalId) -> Result<(), Error> {
-        type Row = (i64, String, String, bool, bool, Option<String>, [u8; 32]);
-        let (hub, url, request, certified, done, abandoned, txid): Row = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT l.hub, r.url, l.request, l.certificate IS NOT NULL, s.id IS NOT NULL,
-                    l.abandoned, l.hash
-                 FROM locks l JOIN reach r ON r.hub = l.hub
-                 LEFT JOIN lock_settlements s ON s.id = l.id
-                 WHERE l.id = ?1",
-                [id.as_bytes()],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                },
-            )?)
-        })?;
+        type Row = (
+            i64,
+            String,
+            String,
+            bool,
+            bool,
+            Option<String>,
+            [u8; 32],
+            bool,
+        );
+        let (hub, url, request, certified, done, abandoned, txid, refused): Row =
+            self.store.read(|c| {
+                Ok(c.query_row(
+                    "SELECT l.hub, r.url, l.request, l.certificate IS NOT NULL, s.id IS NOT NULL,
+                        l.abandoned, l.hash, l.refused IS NOT NULL
+                     FROM locks l JOIN reach r ON r.hub = l.hub
+                     LEFT JOIN lock_settlements s ON s.id = l.id
+                     WHERE l.id = ?1",
+                    [id.as_bytes()],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                        ))
+                    },
+                )?)
+            })?;
         if let Some(reason) = abandoned {
             let id = hex::encode(id.as_bytes());
             return Err(Error::Abandoned { id, reason });
@@ -700,27 +712,28 @@ impl<T: Transport> Wallet<T> {
         let (signed, _) = request.decode(lookup).map_err(invalid)?;
         let keyset = lookup(signed.proposal().keyset_id())
             .ok_or_else(|| Error::Invalid("a lock under a keyset its hub no longer has".into()))?;
-        if !certified {
-            let locked = match self
+        if !certified && refused {
+            match self
+                .void_request(&url, id, &request, keyset, &signed)
+                .await?
+            {
+                Voiding::Voided | Voiding::Waiting => return Ok(()),
+                Voiding::Certified => {}
+            }
+        } else if !certified {
+            match self
                 .post::<licash_api::Locked>(&url, licash_api::LOCK, &request)
                 .await
             {
-                Ok(locked) => locked,
+                Ok(locked) => self.keep_certificate(&url, id, keyset, &signed, locked)?,
                 Err(Error::Refused { problem, .. }) => {
-                    return Err(self.refused(&url, id, problem, crate::Step::Lock).await?);
+                    let refused = self
+                        .lock_refused(&url, id, &request, keyset, &signed, problem)
+                        .await?;
+                    return Err(refused);
                 }
                 Err(e) => return Err(e),
-            };
-            let certificate = locked
-                .decode(keyset, &signed)
-                .map_err(|p| unavailable(&url, p))?;
-            self.store.write(|tx| {
-                tx.execute(
-                    "UPDATE locks SET certificate = ?2 WHERE id = ?1 AND certificate IS NULL",
-                    params![id.as_bytes(), certificate.to_bytes()],
-                )?;
-                Ok(())
-            })?;
+            }
             tracing::info!(id = %hex::encode(id.as_bytes()), %url, "locked on a transaction");
         }
         let state: licash_api::LockState = self.get(&url, &licash_api::lock_state(id)).await?;

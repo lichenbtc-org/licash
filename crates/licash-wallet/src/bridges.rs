@@ -926,7 +926,12 @@ impl<T: Transport> Wallet<T> {
                 lock => lock,
             };
             match lock.map(|l| l.state) {
-                Some(LockState::Refunded | LockState::Abandoned(_)) => continue,
+                Some(
+                    LockState::Refunded
+                    | LockState::Abandoned(_)
+                    | LockState::Refused(_)
+                    | LockState::Voided(_),
+                ) => continue,
                 Some(LockState::Requested | LockState::Locked) => return Ok(None),
                 Some(LockState::Paid(_)) => {
                     let hash = hex::encode(hash);

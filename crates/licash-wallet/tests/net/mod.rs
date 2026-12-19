@@ -148,6 +148,9 @@ pub struct Net {
     /// Whether the hubs leave the early refund of released locks out of
     /// their features, as a hub of before it.
     pub without_early_refund: std::sync::atomic::AtomicBool,
+    /// Whether the hubs leave voiding a refused lock request out of their
+    /// features, as a hub of before it, which answers no such route.
+    pub without_lock_void: std::sync::atomic::AtomicBool,
     /// The URLs asked, each with the lane it was asked in
     /// ([`licash_wallet::current_lane`]).
     pub asked: Mutex<Vec<(String, Option<u64>)>>,
@@ -541,6 +544,12 @@ impl Net {
             info.features
                 .push(licash_api::FEATURE_REFUND_RELEASED.into());
         }
+        if !self
+            .without_lock_void
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            info.features.push(licash_api::FEATURE_LOCK_VOID.into());
+        }
         info.keeping = *self.keeping.lock().unwrap();
         info.relays = self.relays.lock().unwrap().clone();
         if let Some(proof) = self.proof.lock().unwrap().clone() {
@@ -576,6 +585,12 @@ fn post(hub: &Hub, path: &str, body: &[u8]) -> Result<Vec<u8>, Problem> {
             }
             .map_err(problem)?;
             serde_json::to_vec(&Locked::new(&certificate))
+        }
+        licash_api::LOCK_VOID => {
+            let lock: Lock = serde_json::from_slice(body).map_err(json)?;
+            let (signed, witness) = lock.decode(lookup)?;
+            let issued = hub.void_lock(&signed, &witness).map_err(problem)?;
+            serde_json::to_vec(&Issued::new(&issued))
         }
         decide if decide.starts_with("/v1/lock/") && decide.ends_with("/decide") => {
             let id =

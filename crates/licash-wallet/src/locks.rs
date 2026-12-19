@@ -5,8 +5,11 @@
 //! certifies it, then settles one branch: the pay branch once someone
 //! reveals the preimage, the refund branch once the lock expired at depth
 //! unactivated. The wallet keeps its notes of the branch settled, its
-//! change or its refund. A lock its hub refused before certifying it was
-//! never recorded there, so it is given up and its notes freed.
+//! change or its refund. A lock its hub refused before certifying it may
+//! yet be recorded there, for the request carries its owners' signatures:
+//! its notes stay reserved, and the hub is asked to void the request,
+//! which issues its refund branch at once. Only an input shown spent by
+//! another proposal gives a lock up and frees its notes.
 //!
 //! The wallet reveals the preimage of a lock that pays it only well before
 //! the lock expires, while its hub must still pay it.
@@ -14,7 +17,7 @@
 use licash::{
     address::{self, Address, Ephemeral},
     amount::Msat,
-    authorization::Authorization,
+    authorization::{Authorization, SignedProposal},
     claim::Branch,
     crypto::Point,
     note::{Keyset, Note},
@@ -24,14 +27,14 @@ use licash::{
 };
 use licash_api::{
     swaps::{self, ReleaseRequest, Released, FEATURE_RELEASE, RELEASE},
-    Code, Info, Issued, Locked, Refund, RefundReleased, Settle, Settled, FEATURE_POINT_LOCKS,
-    FEATURE_REFUND_RELEASED, REFUND_RELEASED,
+    Code, Info, Issued, Locked, Problem, Refund, RefundReleased, Settle, Settled,
+    FEATURE_LOCK_VOID, FEATURE_POINT_LOCKS, FEATURE_REFUND_RELEASED, REFUND_RELEASED,
 };
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
-    hub_url, insert_note, invalid, market, now, outputs, payment_id, prove, sql, unavailable,
-    Error, Received, Step, Transport, Wallet,
+    hub_url, inquiry::Shown, insert_note, invalid, market, now, outputs, payment_id, prove, sql,
+    unavailable, Error, Received, Step, Transport, Wallet,
 };
 
 /// The terms of `proposal`'s lock that a secret pays: a hash lock's or a
@@ -335,7 +338,8 @@ pub struct Incoming {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LockState {
-    /// Not certified yet: its hub may refuse it, which frees its notes.
+    /// Not certified yet: its hub may refuse it, which frees nothing, for
+    /// it may hold its owners' signatures.
     Requested,
     /// Certified: it pays on the preimage, or is refunded once expired.
     Locked,
@@ -343,12 +347,32 @@ pub enum LockState {
     Paid([u8; 32]),
     /// Refunded, and the refund kept.
     Refunded,
-    /// Given up, its notes freed, and why.
+    /// Refused by its hub, which did not void it (and why, with the
+    /// refusal of the void if any): never asked again, its notes stay
+    /// reserved, for the hub may hold its signatures. A recovery claims
+    /// its refund once it expired at depth.
+    Refused(String),
+    /// Refused by its hub, which issued its refund branch at once, the
+    /// refund kept: refused for good, its notes spent for that refund
+    /// (and why it was refused).
+    Voided(String),
+    /// Given up by an earlier version, its notes freed, and why.
     Abandoned(String),
 }
 
 /// The branch a hub issued, its issuances and the preimage it paid on.
 type Settlement = (Branch, Issued, Option<[u8; 32]>);
+
+/// What asking a hub to void the lock request it refused came to.
+pub(crate) enum Voiding {
+    /// Its refund kept: the lock is refused for good.
+    Voided,
+    /// The hub admitted the lock after all, and its certificate is kept.
+    Certified,
+    /// Nothing changed that ends the refusal: not asked, refused, not
+    /// answered, or taken on elsewhere.
+    Waiting,
+}
 
 /// A signed lock not yet recorded or sent. The selected notes are taken
 /// in the same transaction as its record, optionally alongside the
@@ -372,6 +396,27 @@ pub(crate) struct PreparedLock {
 
 impl PreparedLock {
     pub(crate) fn record(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
+        // The secret of a lock paid reveals itself to whoever pays it, and
+        // a public one voids the refund of a lock its hub refused and may
+        // hold: no lock is made under the secret of one.
+        let refused: Option<[u8; 32]> = tx
+            .query_row(
+                "SELECT l.id FROM locks l
+                 WHERE l.hash = ?1 AND l.refused IS NOT NULL AND l.certificate IS NULL
+                    AND l.abandoned IS NULL
+                    AND l.id NOT IN (SELECT id FROM lock_settlements)
+                 LIMIT 1",
+                [self.hash],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = refused {
+            return Err(Error::Invalid(format!(
+                "lock {} under the same secret was refused by its hub, which may still hold it: \
+                 a lock under it would void its refund",
+                hex::encode(id)
+            )));
+        }
         // One lock pays an invoice, however often or concurrently asked: a
         // second under its hash would pay it twice on its one preimage.
         if self.via.is_some() {
@@ -765,12 +810,14 @@ impl<T: Transport> Wallet<T> {
             bool,
             Option<String>,
             Option<(String, String)>,
+            bool,
         );
         let row: Row = self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT l.hub, r.url, l.request, l.certificate IS NOT NULL,
                     s.id IS NOT NULL, l.abandoned,
-                    CASE WHEN l.failure IS NULL THEN v.provider END, v.invoice
+                    CASE WHEN l.failure IS NULL THEN v.provider END, v.invoice,
+                    l.refused IS NOT NULL
                  FROM locks l JOIN reach r ON r.hub = l.hub
                  LEFT JOIN lock_settlements s ON s.id = l.id
                  LEFT JOIN lock_routes v ON v.id = l.id
@@ -785,11 +832,12 @@ impl<T: Transport> Wallet<T> {
                         r.get(4)?,
                         r.get(5)?,
                         r.get::<_, Option<String>>(6)?.zip(r.get(7)?),
+                        r.get(8)?,
                     ))
                 },
             )?)
         })?;
-        let (hub, url, request, certified, done, abandoned, via) = row;
+        let (hub, url, request, certified, done, abandoned, via, refused) = row;
         if let Some(reason) = abandoned {
             let id = hex::encode(id.as_bytes());
             return Err(Error::Abandoned { id, reason });
@@ -803,25 +851,27 @@ impl<T: Transport> Wallet<T> {
         let (signed, _) = request.decode(lookup).map_err(invalid)?;
         let keyset = lookup(signed.proposal().keyset_id())
             .ok_or_else(|| Error::Invalid("a lock under a keyset its hub no longer has".into()))?;
-        if !certified {
+        if !certified && refused {
+            // Never asked again: the void is, until the hub answers it.
+            match self
+                .void_request(&url, id, &request, keyset, &signed)
+                .await?
+            {
+                Voiding::Voided | Voiding::Waiting => return Ok(()),
+                Voiding::Certified => {}
+            }
+        } else if !certified {
             crate::progress::stage("Locking funds at the hub");
-            let locked = match self.post::<Locked>(&url, licash_api::LOCK, &request).await {
-                Ok(locked) => locked,
+            match self.post::<Locked>(&url, licash_api::LOCK, &request).await {
+                Ok(locked) => self.keep_certificate(&url, id, keyset, &signed, locked)?,
                 Err(Error::Refused { problem, .. }) => {
-                    return Err(self.refused(&url, id, problem, Step::Lock).await?);
+                    let refused = self
+                        .lock_refused(&url, id, &request, keyset, &signed, problem)
+                        .await?;
+                    return Err(refused);
                 }
                 Err(e) => return Err(e),
-            };
-            let certificate = locked
-                .decode(keyset, &signed)
-                .map_err(|p| unavailable(&url, p))?;
-            self.store.write(|tx| {
-                tx.execute(
-                    "UPDATE locks SET certificate = ?2 WHERE id = ?1 AND certificate IS NULL",
-                    params![id.as_bytes(), certificate.to_bytes()],
-                )?;
-                Ok(())
-            })?;
+            }
             tracing::info!(id = %hex::encode(id.as_bytes()), %url, "locked");
         }
         // Each step until it settles: the provider answers where its
@@ -871,6 +921,175 @@ impl<T: Transport> Wallet<T> {
         self.keep_settlement(&url, keyset, signed.proposal(), settlement)
     }
 
+    /// Keep the certificate `locked` its hub issued for lock `id`, which
+    /// no refusal of it stands against any more.
+    pub(crate) fn keep_certificate(
+        &self,
+        url: &str,
+        id: &ProposalId,
+        keyset: &Keyset,
+        signed: &SignedProposal,
+        locked: Locked,
+    ) -> Result<(), Error> {
+        let certificate = locked
+            .decode(keyset, signed)
+            .map_err(|p| unavailable(url, p))?;
+        self.store.write(|tx| {
+            tx.execute(
+                "UPDATE locks SET certificate = ?2, refused = NULL, void_refused = NULL
+                 WHERE id = ?1 AND certificate IS NULL",
+                params![id.as_bytes(), certificate.to_bytes()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lock `id` (`request`, signed as `signed`) was refused by its hub at
+    /// `url` with `problem`. Its hub may hold the owners' signatures of it,
+    /// so that word frees nothing: but an input it proves spent by another
+    /// proposal gives the lock up, and one it shows the lock itself
+    /// spending leaves it pending. Else the refusal is recorded, with the
+    /// notes still the lock's, and the hub is asked to void the request
+    /// ([`Wallet::void_request`]): the refusal is then never asked again.
+    /// The error to answer with: the refusal, unless the hub admitted the
+    /// lock after all.
+    pub(crate) async fn lock_refused(
+        &self,
+        url: &str,
+        id: &ProposalId,
+        request: &licash_api::Lock,
+        keyset: &Keyset,
+        signed: &SignedProposal,
+        problem: Problem,
+    ) -> Result<Error, Error> {
+        let shown = match problem.code == Code::Spent {
+            true => self.spent_inputs(url, id).await,
+            false => Shown::default(),
+        };
+        let pending = |reason: String| Error::Pending {
+            id: hex::encode(id.as_bytes()),
+            reason,
+        };
+        if shown.locks.iter().any(|(lock, _)| lock == id) {
+            return Ok(pending(format!(
+                "hub {url} refused it, showing it made: {problem}"
+            )));
+        }
+        let gone = shown.elsewhere(id);
+        if !gone.is_empty() {
+            return self.given_up(url, id, problem, Step::Lock, &gone, &shown.locks);
+        }
+        let reason = problem.to_string();
+        let recorded = self.store.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE locks SET refused = COALESCE(refused, ?2)
+                 WHERE id = ?1 AND certificate IS NULL AND abandoned IS NULL
+                    AND claimed_by IS NULL AND id NOT IN (SELECT id FROM lock_settlements)",
+                params![id.as_bytes(), reason],
+            )? == 1)
+        })?;
+        if !recorded {
+            // Another process took it on, claimed it or gave it up, meanwhile.
+            return Ok(pending(format!(
+                "hub {url} refused it, which a lock taken on elsewhere keeps: {problem}"
+            )));
+        }
+        tracing::warn!(id = %hex::encode(id.as_bytes()), %url, %reason, "lock refused, its notes kept");
+        match self.void_request(url, id, request, keyset, signed).await {
+            Ok(Voiding::Certified) => Ok(pending(format!(
+                "hub {url} refused it, then admitted it: {problem}"
+            ))),
+            Ok(_) => Ok(Error::Refused {
+                hub: url.to_owned(),
+                problem,
+            }),
+            Err(e) => {
+                tracing::info!(%url, error = %e, "a refused lock not voided yet");
+                Ok(Error::Refused {
+                    hub: url.to_owned(),
+                    problem,
+                })
+            }
+        }
+    }
+
+    /// Ask the hub at `url` to void the request of lock `id` it refused,
+    /// which this wallet never asks it for again, if it names
+    /// [`FEATURE_LOCK_VOID`]. Not for a lock claimed on Bitcoin, certified
+    /// or settled, nor once the hub refused to void it. Its answer:
+    /// - the refund branch: kept, the lock refused for good
+    ///   ([`LockState::Voided`]), unless a recovery claimed the lock
+    ///   meanwhile, which owns its refund, as the hub's issuance is not
+    ///   kept then;
+    /// - [`Code::Admitted`]: its certificate, asked as for any lock;
+    /// - any other refusal: recorded, and the void never asked again.
+    ///
+    /// Nothing else answered leaves the lock as it was, for the next step.
+    pub(crate) async fn void_request(
+        &self,
+        url: &str,
+        id: &ProposalId,
+        request: &licash_api::Lock,
+        keyset: &Keyset,
+        signed: &SignedProposal,
+    ) -> Result<Voiding, Error> {
+        let open: bool = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT refused IS NOT NULL AND void_refused IS NULL AND certificate IS NULL
+                    AND claimed_by IS NULL AND abandoned IS NULL
+                    AND id NOT IN (SELECT id FROM lock_settlements)
+                 FROM locks WHERE id = ?1",
+                [id.as_bytes()],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !open {
+            return Ok(Voiding::Waiting);
+        }
+        let (_, info) = self.refresh_info(url).await?;
+        if !info.features.iter().any(|f| f == FEATURE_LOCK_VOID) {
+            return Ok(Voiding::Waiting);
+        }
+        crate::progress::stage("Voiding the refused lock at the hub");
+        match self
+            .post::<Issued>(url, licash_api::LOCK_VOID, request)
+            .await
+        {
+            Ok(issued) => {
+                let settlement = (Branch::Refund, issued, None);
+                match self.keep_branch(url, keyset, signed.proposal(), settlement, true)? {
+                    true => Ok(Voiding::Voided),
+                    false => Ok(Voiding::Waiting),
+                }
+            }
+            Err(Error::Refused { problem, .. }) if problem.code == Code::Admitted => {
+                match self.post::<Locked>(url, licash_api::LOCK, request).await {
+                    Ok(locked) => {
+                        self.keep_certificate(url, id, keyset, signed, locked)?;
+                        Ok(Voiding::Certified)
+                    }
+                    Err(Error::Refused { problem, .. }) => Err(unavailable(url, problem)),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(Error::Refused { problem, .. }) => {
+                let reason = problem.to_string();
+                self.store.write(|tx| {
+                    tx.execute(
+                        "UPDATE locks SET void_refused = ?2
+                         WHERE id = ?1 AND refused IS NOT NULL AND certificate IS NULL
+                            AND void_refused IS NULL",
+                        params![id.as_bytes(), reason],
+                    )?;
+                    Ok(())
+                })?;
+                tracing::warn!(id = %hex::encode(id.as_bytes()), %url, %reason, "refused lock not voided");
+                Ok(Voiding::Waiting)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Keep the wallet's notes of the branch its hub `settlement` issued
     /// for lock `proposal`, and record the lock settled.
     pub(crate) fn keep_settlement(
@@ -878,8 +1097,23 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         keyset: &Keyset,
         proposal: &Proposal,
-        (branch, issued, preimage): Settlement,
+        settlement: Settlement,
     ) -> Result<(), Error> {
+        self.keep_branch(url, keyset, proposal, settlement, false)
+            .map(|_| ())
+    }
+
+    /// [`Wallet::keep_settlement`], and whether it kept: with `voided`,
+    /// the refund of a request its hub voided, only while the lock is
+    /// still refused, uncertified, unsettled and not claimed on Bitcoin.
+    fn keep_branch(
+        &self,
+        url: &str,
+        keyset: &Keyset,
+        proposal: &Proposal,
+        (branch, issued, preimage): Settlement,
+        voided: bool,
+    ) -> Result<bool, Error> {
         let id = &proposal.id();
         let issued = issued.decode().map_err(|p| unavailable(url, p))?;
         let ours = self.opened_branch(url, keyset, proposal, branch, &issued, None)?;
@@ -888,7 +1122,19 @@ impl<T: Transport> Wallet<T> {
             Branch::Pay => "pay",
             Branch::Refund => "refund",
         };
-        self.store.write(|tx| {
+        let kept = self.store.write(|tx| {
+            if voided {
+                let open: bool = tx.query_row(
+                    "SELECT refused IS NOT NULL AND certificate IS NULL AND claimed_by IS NULL
+                        AND abandoned IS NULL AND id NOT IN (SELECT id FROM lock_settlements)
+                     FROM locks WHERE id = ?1",
+                    [id.as_bytes()],
+                    |r| r.get(0),
+                )?;
+                if !open {
+                    return Ok(false);
+                }
+            }
             for (r, note) in &ours {
                 insert_note(
                     tx, keyset, note, id, &ephemeral, r.branch, r.position, false,
@@ -902,10 +1148,16 @@ impl<T: Transport> Wallet<T> {
             if settled_now == 1 {
                 market::route_settled(tx, id.as_bytes(), branch == Branch::Pay)?;
             }
-            Ok(())
+            Ok(true)
         })?;
-        tracing::info!(id = %hex::encode(id.as_bytes()), %url, settled, "lock settled");
-        Ok(())
+        match kept {
+            true => tracing::info!(id = %hex::encode(id.as_bytes()), %url, settled, "lock settled"),
+            false => tracing::info!(
+                id = %hex::encode(id.as_bytes()), %url,
+                "a voided lock's refund not kept: its lock was taken on elsewhere"
+            ),
+        }
+        Ok(kept)
     }
 
     /// The refund of lock `id`, of the expiry and depth given, once its hub scanned past its
@@ -1694,7 +1946,7 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     l.created_at, l.failure, v.provider, v.invoice,
     (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
     (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id),
-    l.tx_bytes IS NOT NULL, l.point
+    l.tx_bytes IS NOT NULL, l.point, l.refused, l.void_refused
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
@@ -1724,10 +1976,17 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
     let preimage: Option<[u8; 32]> = r.get(9)?;
     let done: bool = r.get(10)?;
     let abandoned: Option<String> = r.get(11)?;
-    let state = match (abandoned, done, settled.as_deref(), preimage) {
+    let refused: Option<String> = r.get(20)?;
+    let void_refused: Option<String> = r.get(21)?;
+    let state = match (abandoned, done, settled.as_deref(), preimage, refused) {
         (Some(reason), ..) => LockState::Abandoned(reason),
-        (None, true, Some("pay"), Some(preimage)) => LockState::Paid(preimage),
-        (None, true, Some("refund"), _) => LockState::Refunded,
+        (None, true, Some("pay"), Some(preimage), _) => LockState::Paid(preimage),
+        (None, true, Some("refund"), _, Some(reason)) => LockState::Voided(reason),
+        (None, true, Some("refund"), _, None) => LockState::Refunded,
+        (None, _, _, _, Some(reason)) if !certified => LockState::Refused(match void_refused {
+            Some(void) => format!("{reason}; its void: {void}"),
+            None => reason,
+        }),
         _ if certified => LockState::Locked,
         _ => LockState::Requested,
     };
@@ -1739,7 +1998,7 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         lightning_address: None,
     });
     let cost = match state {
-        LockState::Paid(_) | LockState::Refunded => {
+        LockState::Paid(_) | LockState::Refunded | LockState::Voided(_) => {
             spent.map(|s| crate::store::msat(s.saturating_sub(kept)))
         }
         _ => None,

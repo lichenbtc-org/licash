@@ -462,6 +462,7 @@ pub(crate) fn pending(c: &Connection) -> Result<Pending, Error> {
          JOIN locks l ON l.id = v.id
          LEFT JOIN lock_settlements s ON s.id = l.id
          WHERE s.id IS NULL AND l.abandoned IS NULL AND l.failure IS NULL
+           AND l.refused IS NULL
          GROUP BY v.provider",
     )?;
     let has = |name: &str| -> Result<bool, Error> {
@@ -1433,18 +1434,18 @@ mod tests {
     fn open_operations_come_from_the_tables_they_are_in() {
         let c = file();
         c.execute_batch(
-            "CREATE TABLE locks (id BLOB, abandoned TEXT, failure TEXT);
+            "CREATE TABLE locks (id BLOB, abandoned TEXT, failure TEXT, refused TEXT);
              CREATE TABLE lock_settlements (id BLOB);
              CREATE TABLE lock_routes (id BLOB, provider TEXT);
              INSERT INTO swaps VALUES ('https://a', 1, NULL, NULL);
              INSERT INTO swaps VALUES ('https://a', 1, 2, NULL);
              INSERT INTO swaps VALUES ('https://a', 1, NULL, 'x');
              INSERT INTO payouts VALUES ('https://b', 1, NULL, NULL);
-             INSERT INTO locks VALUES (x'01', NULL, NULL), (x'02', NULL, 'declined'),
-                (x'03', NULL, NULL);
+             INSERT INTO locks VALUES (x'01', NULL, NULL, NULL), (x'02', NULL, 'declined', NULL),
+                (x'03', NULL, NULL, NULL), (x'04', NULL, NULL, 'refused');
              INSERT INTO lock_settlements VALUES (x'03');
              INSERT INTO lock_routes VALUES (x'01', 'https://c'), (x'02', 'https://c'),
-                (x'03', 'https://c');",
+                (x'03', 'https://c'), (x'04', 'https://c');",
         )
         .unwrap();
         let open = pending(&c).unwrap();

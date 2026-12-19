@@ -34,7 +34,7 @@ fn a_wallet_file_says_what_it_is_and_is_whole() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     let broken: Option<String> = db
         .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
         .ok()
@@ -123,12 +123,15 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
     let kept = wallet.balance().unwrap();
     drop(wallet);
     {
-        // Schema 8 had neither the releases nor what 10 to 12 add.
+        // Schema 8 had neither the releases nor what 10 to 13 add.
         let db = Connection::open(path(&dir)).unwrap();
         db.execute_batch(
             "DROP TABLE cold_privacy;
              DROP TABLE cold_plan;
-             DROP TABLE lock_releases;
+             ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+                          DROP TABLE lock_releases;
              DROP TABLE lock_payees;
              DROP TABLE owed_tx_locks;
              DROP TABLE tx_evidence;
@@ -156,11 +159,11 @@ async fn a_wallet_of_schema_8_steps_to_9_keeping_what_it_holds() {
     let released: i64 = db
         .query_row("SELECT COUNT(*) FROM lock_releases", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((version, released), (12, 0));
+    assert_eq!((version, released), (13, 0));
 }
 
 /// A wallet file of the build before transaction locks (schema 9) is
-/// brought to 10 at open, and on to 12: its locks kept, none of them a
+/// brought to 10 at open, and on to 13: its locks kept, none of them a
 /// transaction's, the new tables empty.
 #[tokio::test]
 async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
@@ -194,7 +197,10 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
         db.execute_batch(
             "DROP TABLE cold_privacy;
              DROP TABLE cold_plan;
-             DROP TABLE lock_payees;
+             ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+                          DROP TABLE lock_payees;
              DROP TABLE owed_tx_locks;
              DROP TABLE tx_evidence;
              ALTER TABLE locks DROP COLUMN tx_anchor;
@@ -229,7 +235,7 @@ async fn a_wallet_of_schema_9_steps_to_10_keeping_what_it_holds() {
         db.query_row("SELECT COUNT(*) FROM owed_tx_locks", [], |r| r.get(0))
             .unwrap(),
     );
-    assert_eq!((version, payees, owed), (12, 0, 0));
+    assert_eq!((version, payees, owed), (13, 0, 0));
 }
 
 /// A wallet file of the build before point locks (schema 10) is brought to
@@ -268,7 +274,10 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
         db.execute_batch(
             "DROP TABLE cold_privacy;
              DROP TABLE cold_plan;
-             DROP TABLE lock_parts;
+             ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+                          DROP TABLE lock_parts;
              ALTER TABLE locks DROP COLUMN point;
              ALTER TABLE swaps DROP COLUMN tweak;
              UPDATE schema_versions SET version = 10 WHERE component = 'wallet';",
@@ -309,7 +318,7 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     let tweak: Option<Vec<u8>> = db
         .query_row("SELECT tweak FROM swaps", [], |r| r.get(0))
         .unwrap();
@@ -320,6 +329,73 @@ async fn a_wallet_of_schema_10_steps_to_11_keeping_its_locks_hash_locks() {
     assert_eq!(parts, 0);
 }
 
+/// A wallet file of the build before refused locks (schema 12) is brought
+/// to 13 at open: its locks kept, none of them refused, voided or marked
+/// as given up by an earlier version, and its new columns usable.
+#[tokio::test]
+async fn a_wallet_of_schema_12_steps_to_13_keeping_its_locks_unrefused() {
+    let net = Net::new();
+    net.start(
+        HUB,
+        SpendFee {
+            base: Msat::sats(0),
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(net.clone())).unwrap();
+    wallet.add_hub(HUB).await.unwrap();
+    wallet
+        .receive(&net.pay(HUB, &wallet.address(), 100))
+        .unwrap();
+    let lock = wallet
+        .lock(
+            HUB,
+            &wallet.address(),
+            Msat::sats(40),
+            lock_hash(&[9; 32]),
+            None,
+        )
+        .await
+        .unwrap();
+    let kept = wallet.balance().unwrap();
+    drop(wallet);
+    {
+        let db = Connection::open(path(&dir)).unwrap();
+        db.execute_batch(
+            "ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+             UPDATE schema_versions SET version = 12 WHERE component = 'wallet';",
+        )
+        .unwrap();
+    }
+    let wallet = Wallet::open(&path(&dir), Link(net.clone())).unwrap();
+    assert_eq!(wallet.balance().unwrap(), kept);
+    let locks = wallet.locks().unwrap();
+    assert_eq!(
+        (locks[0].id.as_str(), &locks[0].state),
+        (lock.id.as_str(), &licash_wallet::LockState::Locked)
+    );
+    drop(wallet);
+    let db = Connection::open(path(&dir)).unwrap();
+    let version: i64 = db
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'wallet'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let (refused, void_refused, legacy): (Option<String>, Option<String>, i64) = db
+        .query_row("SELECT refused, void_refused, legacy FROM locks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(
+        (version, refused, void_refused, legacy),
+        (13, None, None, 0)
+    );
+}
+
 /// A wallet file of a later build is refused, and left byte for byte.
 #[test]
 fn a_wallet_of_a_later_schema_is_refused_and_left_as_it_is() {
@@ -328,14 +404,14 @@ fn a_wallet_of_a_later_schema_is_refused_and_left_as_it_is() {
     Connection::open(path(&dir))
         .unwrap()
         .execute(
-            "UPDATE schema_versions SET version = 13 WHERE component = 'wallet'",
+            "UPDATE schema_versions SET version = 14 WHERE component = 'wallet'",
             [],
         )
         .unwrap();
     let before = std::fs::read(path(&dir)).unwrap();
     let refused = Wallet::open(&path(&dir), Link(Net::new())).err().unwrap();
     assert!(
-        refused.to_string().contains("wallet schema 13"),
+        refused.to_string().contains("wallet schema 14"),
         "{refused}"
     );
     assert_eq!(std::fs::read(path(&dir)).unwrap(), before);
@@ -455,7 +531,7 @@ fn one_backup_holds_the_tables_of_every_component_in_the_file() {
     assert_eq!(n, 42);
     assert_eq!(
         licash_store::component_version(&copy, "wallet").unwrap(),
-        Some(12)
+        Some(13)
     );
 }
 

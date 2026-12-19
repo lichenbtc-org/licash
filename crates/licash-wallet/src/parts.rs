@@ -231,6 +231,12 @@ impl<T: Transport> Wallet<T> {
                         reason: "a part's lock was refunded".into(),
                     });
                 }
+                Ok(lock) if matches!(lock.state, LockState::Refused(_) | LockState::Voided(_)) => {
+                    return Err(Error::Abandoned {
+                        id: lock.id,
+                        reason: "a part's lock was refused by its hub".into(),
+                    });
+                }
                 Ok(_) => {}
                 Err(e @ (Error::Refused { .. } | Error::Abandoned { .. })) => return Err(e),
                 Err(e) => waiting = Some(e),

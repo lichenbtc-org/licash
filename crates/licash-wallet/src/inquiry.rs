@@ -21,7 +21,7 @@ use licash::{
     inquiry,
     note::{Keyset, Message},
     recovery::{voids_note, Evidence},
-    spend::ProposalId,
+    spend::{body_id, ProposalId},
 };
 use licash_api::{Evidenced, Inquire, Payment};
 use rusqlite::{params, OptionalExtension};
@@ -49,6 +49,24 @@ pub(crate) struct Shown {
     /// The wallet's own locks its hub never certified among that evidence,
     /// each with the notes it spends: its hub made them, whatever it said.
     pub locks: Vec<(ProposalId, Vec<[u8; 64]>)>,
+    /// Each note with the proposal its evidence shows spending it: none
+    /// of a claim of it elsewhere, which is no proposal at all.
+    voided_by: Vec<([u8; 64], Option<ProposalId>)>,
+}
+
+impl Shown {
+    /// The notes some evidence shows spent by another proposal than `id`,
+    /// or claimed elsewhere. A hub that holds the signatures of `id` shows
+    /// it spending its own inputs whenever it likes: that frees nothing.
+    pub(crate) fn elsewhere(&self, id: &ProposalId) -> Vec<[u8; 64]> {
+        let mut gone = Vec::new();
+        for (y, by) in &self.voided_by {
+            if by.as_ref() != Some(id) && !gone.contains(y) {
+                gone.push(*y);
+            }
+        }
+        gone
+    }
 }
 
 /// What [`Wallet::check`] found.
@@ -125,7 +143,15 @@ impl<T: Transport> Wallet<T> {
             let mut spent = false;
             for e in evidence {
                 match voids_note(keyset, held.note.message(), e) {
-                    Ok(true) => spent = true,
+                    Ok(true) => {
+                        spent = true;
+                        let by = match e {
+                            Evidence::Spend { signed, .. } => Some(signed.proposal().id()),
+                            Evidence::Signed { body, .. } => Some(body_id(body)),
+                            _ => None,
+                        };
+                        shown.voided_by.push((*y, by));
+                    }
                     Ok(false) => continue,
                     Err(error) => {
                         tracing::warn!(%url, %error, "evidence of a spent note that does not verify");
@@ -313,4 +339,28 @@ pub(crate) fn reserve_for_lock(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_of_the_operation_itself_is_no_proof_of_another_spend() {
+        let (own, other) = (
+            ProposalId::from_bytes([1; 32]),
+            ProposalId::from_bytes([2; 32]),
+        );
+        let shown = Shown {
+            voided_by: vec![
+                ([1; 64], Some(own)),
+                ([2; 64], Some(own)),
+                ([2; 64], Some(other)),
+                ([3; 64], None),
+            ],
+            ..Shown::default()
+        };
+        assert_eq!(shown.elsewhere(&own), vec![[2; 64], [3; 64]]);
+        assert_eq!(shown.elsewhere(&other), vec![[1; 64], [2; 64], [3; 64]]);
+    }
 }

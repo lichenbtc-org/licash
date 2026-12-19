@@ -399,7 +399,7 @@ async fn a_point_claim_whose_settle_was_lost_is_owed_and_finished_after_a_restar
 }
 
 #[tokio::test]
-async fn a_point_lock_its_hub_refused_is_given_up() {
+async fn a_point_lock_its_hub_refused_is_voided_and_its_refund_kept() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Refused(Code::Invalid));
     let refused = alice
@@ -408,10 +408,10 @@ async fn a_point_lock_its_hub_refused_is_given_up() {
     assert!(refused.is_err());
     assert!(matches!(
         alice.locks().unwrap()[0].state,
-        LockState::Abandoned(_)
+        LockState::Voided(_)
     ));
-    // Its notes freed, less the split's fee of 2.
-    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
+    // Its refund kept, less the split's fee of 2 and the refund's of 2.
+    assert_eq!(available(&alice), (Msat::sats(60), Msat::sats(0)));
 }
 
 /// A point lock its hub never answered for: once expired at depth, a recovery

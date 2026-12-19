@@ -630,6 +630,9 @@ impl<T: Transport> Wallet<T> {
                 reason: "its lock is not certified yet".into(),
             });
         }
+        if let LockState::Refused(reason) | LockState::Voided(reason) = &ours.state {
+            return self.fail_swap(hash, &format!("its hub refused its lock: {reason}"));
+        }
         let theirs = match record.theirs {
             Some(theirs) => theirs,
             None => {
