@@ -107,6 +107,7 @@ async fn a_payee_invoice_is_paid_and_its_receipt_is_the_payees_signature() {
     let (net, alice, bob) = parties().await;
     let invoice = invoice(&bob, 10, None).await;
     let lock = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    assert!(!lock.signature_lock);
     assert_eq!(
         (lock.amount, &lock.state, lock.point.is_some()),
         (Msat::sats(10), &LockState::Locked, true)
@@ -151,6 +152,7 @@ async fn a_payer_requires_a_signature_and_its_receipt_is_the_payees_acceptance()
         .send_for_receipt(HUB, bob.address(), Msat::sats(10), GOODS, None)
         .await
         .unwrap();
+    assert!(lock.signature_lock);
     assert_eq!(
         (lock.amount, &lock.state, lock.point),
         (Msat::sats(10), &LockState::Locked, None)

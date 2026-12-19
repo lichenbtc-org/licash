@@ -37,6 +37,7 @@ mod parts;
 mod pay;
 mod payout;
 mod qr;
+mod receipt;
 mod receive;
 mod restore;
 mod say;
@@ -109,7 +110,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "bearer", "code", "swap", "lock", "tx-lock", "onchain", "payment", "notes", "backup",
+            "bearer", "code", "swap", "lock", "tx-lock", "receipt", "onchain", "payment", "notes",
+            "backup",
         ],
     ),
     ("Contracts", &["contract"]),
@@ -360,6 +362,18 @@ enum Command {
     TxLock {
         #[command(subcommand)]
         command: TxLockCommand,
+    },
+    /// Payments that return the payee's signed acceptance as a receipt.
+    ///
+    /// Two ways, both paid only once the payee accepts and signs: the payee
+    /// issues an invoice (`invoice`, `pay`, `accept`), or the payer sends an
+    /// order to a static address (`send`, `accept`). The payer then exports
+    /// the signature (`export`), which anyone checks offline (`verify`).
+    /// Everything shared is hex. The payee needs the lock's id, and for
+    /// `send` the order too: the lock alone names neither.
+    Receipt {
+        #[command(subcommand)]
+        command: receipt::ReceiptCommand,
     },
     /// Coins on Bitcoin: scan, spend, move to notes.
     ///
@@ -946,6 +960,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     if let Command::Upgrade { give_up_notes, yes } = cli.command {
         return upgrade::run(&path, give_up_notes, yes, cli.json);
     }
+    if let Command::Receipt {
+        command: receipt::ReceiptCommand::Verify(ref args),
+    } = cli.command
+    {
+        return receipt::verify(args, cli.json);
+    }
     let (transport, tor) = transport_at(&path, cli.tor, cli.proxy.as_deref())?;
     let json = cli.json;
     match cli.command {
@@ -1429,6 +1449,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             show(json, lock_json(&lock), lock_line(&lock));
         }
         Command::TxLock { command } => tx_lock(&wallet, command, json).await?,
+        Command::Receipt { command } => receipt::run(&wallet, command, json).await?,
         Command::History {
             kind: Some(HistoryKind::Locks),
         } => {
@@ -3145,7 +3166,7 @@ fn lock_state(state: &LockState) -> String {
 
 fn lock_json(lock: &Lock) -> serde_json::Value {
     let preimage = match &lock.state {
-        LockState::Paid(preimage) => Some(hex::encode(preimage)),
+        LockState::Paid(preimage) if !lock.signature_lock => Some(hex::encode(preimage)),
         _ => None,
     };
     json!({

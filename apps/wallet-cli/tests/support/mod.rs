@@ -188,9 +188,10 @@ impl Server {
             timing,
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
-        // Swaps of notes are of point locks only.
         hub.read_with(Arc::new(|| {
-            licash_hub::Reads::wide(100_000).with_point_locks()
+            licash_hub::Reads::wide(100_000)
+                .with_point_locks()
+                .with_signature_locks()
         }));
         let chain = chain::Chain::new();
         hub.add_checkpoint(&chain.checkpoint(0)).unwrap();

@@ -382,6 +382,16 @@ default once the chain reaches the expiry at depth; the payer's Refund with a
 transaction spending an input of the CoinJoin. The wallet reads the blocks of
 the window from its chain source at that time.
 
+A receipt is the payee's signature of what a payment bought, which the payer holds only once the payee accepted that payment: until then the lock pays no one, and it returns to the payer at its expiry. `receipt` has two flows, and everything shared is hex.
+
+By invoice (the payee starts): the payee runs `receipt invoice <amount>` (`--description` a 32-byte hex digest of what is sold, `--hub`, `--expiry`) and hands the printed invoice to the payer, who runs `receipt pay <invoice|@file>` (a lock to a point only the payee's acceptance reveals, once per invoice). The payee runs `receipt accept <lock id> --invoice <invoice>`: refused unless the lock pays that exact amount, by that deadline, at that hub's keyset. The invoice signs the order only and names no lock, so its signature proves the payee accepted that order, not which payment it was.
+
+By order (the payer starts): the payer runs `receipt send <address> <amount>` (same options) to a static address and gets the lock's id and the order. The payee cannot learn either from the lock, which carries neither the order nor its meaning, so the payer must hand it both, and the payee runs `receipt accept <lock id> --order <order>`: its wallet signs that order for that exact lock, so the signature is that payment's receipt and the same order paid twice has two signatures, one for each lock. An `--order` of terms the lock does not match is refused.
+
+Accepting discloses the signature to the hub and so to the payer, and for an order a wallet with no contract at the hub holds nothing that enforces payment: it trusts the hub for the whole amount until the lock settles, and the hub may keep the signature without paying. A lock of an order shows `"preimage": null` in `history --kind locks` (its secret is a digest of the signature, which `receipt export` prints instead), while an invoice's shows its scalar, the second half of its signature.
+
+After `resume` follows the lock to paid, the payer runs `receipt export <lock id>` for the signature in hex. `receipt verify <signature> --invoice <invoice>`, or `--order <order> --lock <lock id>`, checks it offline with no wallet at all. It shows the payee accepted, and for an order that it did so as that lock; the lock id is opaque, so only the hub's record of the lock shows who funded it.
+
 Hubs pay and make no Lightning invoices: swap providers do, from their own
 nodes. `receive <amount> --lightning` has a provider taking payments for
 wallets (`licash-swaps run --receive`) make an invoice paying the wallet:

@@ -156,6 +156,9 @@ pub struct Lock {
     /// Of a point lock ([`Wallet::lock_point`]), the compressed point whose
     /// scalar pays it: none of a hash lock.
     pub point: Option<[u8; 33]>,
+    /// Whether this lock pays on a signed acceptance. Its paid value is
+    /// the digest of the signature kept by [`Wallet::signed_receipt`].
+    pub signature_lock: bool,
     /// Whether it waits for a transaction ([`Wallet::lock_tx`]), not for
     /// the preimage of `hash`; its [`LockState::Paid`] names the
     /// transaction's id.
@@ -2051,7 +2054,8 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     l.created_at, l.failure, v.provider, v.invoice,
     (SELECT SUM(n.amount) FROM notes n WHERE n.spent_by = l.id),
     (SELECT COALESCE(SUM(n.amount), 0) FROM notes n WHERE n.proposal = l.id),
-    l.tx_bytes IS NOT NULL, l.point, l.refused, l.void_refused
+    l.tx_bytes IS NOT NULL, l.point, l.refused, l.void_refused,
+    l.point IS NULL AND EXISTS (SELECT 1 FROM receipt_orders o WHERE o.id = l.id)
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
@@ -2117,6 +2121,7 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         payee,
         hash: r.get(3)?,
         point: r.get(19)?,
+        signature_lock: r.get(22)?,
         tx: r.get(18)?,
         amount: crate::store::msat(amount),
         fee: crate::store::msat(fee),
