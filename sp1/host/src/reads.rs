@@ -178,7 +178,7 @@ mod tests {
         let dir = exported();
         let pinned = probe::program(Some(&signet())).unwrap();
         let client = zkvm::light().await;
-        let refused = ["unanswered", "disclosed-late"];
+        let refused = ["unanswered", "disclosed-late", "signature-truncated"];
         for name in [
             "answered",
             "unanswered",
@@ -209,6 +209,8 @@ mod tests {
             // A point lock paid by its scalar, activated, and the refund of
             // one of her own notes: what `SIGNET_POINT_LOCKS` says it reads.
             "point-locks",
+            "signature-lock",
+            "signature-truncated",
         ] {
             let bytes = read(dir.path().join(format!("{name}.bin"))).unwrap();
             let expected = crate::hp::expected(&bytes);

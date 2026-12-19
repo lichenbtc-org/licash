@@ -2527,6 +2527,46 @@ mod chained {
         assert_eq!((before.owed, before.ineligible.is_some()), (0, true));
     }
 
+    fn signature_exit(f: &Filed, disclosed: Option<&[u8]>) -> Exit {
+        use licash_statement::testing::leaf_published;
+        let window = f.base.parts().graph.publication_window as usize;
+        let witness = signed_request(3, &f.e, f.b).1;
+        let before = headers_on(&contract(&f.base).checkpoint.hash, 6);
+        let mut x = carried_exit_after(&f.base, before, &witness, &f.bytes, 4, leaf_published);
+        if let Some(bytes) = disclosed {
+            disclose_after(&mut x, bytes, window, leaf_published);
+        }
+        x
+    }
+
+    #[test]
+    fn export_signature_lock_inputs() {
+        let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
+            return;
+        };
+        let (f, cite) = signature_refund(licash::recovery::SIGNATURE_LOCKS_FROM);
+        let evidence = std::slice::from_ref(&cite);
+        let mut posted = disclosures(evidence).unwrap();
+        let chain = chain_id();
+        for (name, used) in [("signature-lock", 2), ("signature-truncated", 1)] {
+            posted.used = used;
+            if used == 1 {
+                posted.values[1] = [0; 32];
+            }
+            let x = signature_exit(&f, Some(&posted.encode(Format::of(&f.base).lean())));
+            let last = &x.disclosure.as_ref().unwrap().header;
+            let through = lineage(&f.base, &x).height_of(last).unwrap();
+            let (input, _) = on_chain(chain, &f.base, &x, evidence, through);
+            let result = licash_hp::check_on(&input, &program_of(chain));
+            if used == 1 {
+                assert_eq!(result, Err(Refusal::Undisclosed));
+            } else {
+                assert_eq!(result, Ok(contract(&f.base).journal()));
+            }
+            std::fs::write(format!("{dir}/{name}.bin"), input.to_bytes()).unwrap();
+        }
+    }
+
     /// The refund of a signature lock Bob's signature voids, in a contract of
     /// graph [`SIGNATURE_LOCKS_FROM`] (22): the Hub's response owes it
     /// nothing only if the signature, which it cites, is disclosed whole on
@@ -2535,7 +2575,6 @@ mod chained {
     /// [`SIGNATURE_LOCKS_FROM`]: licash::recovery::SIGNATURE_LOCKS_FROM
     #[test]
     fn a_refund_of_a_signature_lock_is_voided_by_its_signature_disclosed_whole() {
-        use licash_statement::testing::leaf_published;
         let (f, cite) = signature_refund(licash::recovery::SIGNATURE_LOCKS_FROM);
         let lean = Format::of(&f.base).lean();
         let posted = disclosures(std::slice::from_ref(&cite)).unwrap();
@@ -2543,23 +2582,6 @@ mod chained {
         let mut half = posted.clone();
         half.used = 1;
         half.values[1] = [0; 32];
-        let window = f.base.parts().graph.publication_window as usize;
-        let witness = signed_request(3, &f.e, f.b).1;
-        let before = headers_on(&contract(&f.base).checkpoint.hash, 6);
-        let exit = |b2, disclosed: Option<&[u8]>| {
-            let mut x = carried_exit_after(
-                &f.base,
-                before.clone(),
-                &witness,
-                &f.bytes,
-                b2,
-                leaf_published,
-            );
-            if let Some(bytes) = disclosed {
-                disclose_after(&mut x, bytes, window, leaf_published);
-            }
-            x
-        };
         let checked = |x: &Exit, evidence: &[Evidence]| {
             let last = x
                 .disclosure
@@ -2572,27 +2594,30 @@ mod chained {
         let evidence = std::slice::from_ref(&cite);
         let journal = contract(&f.base).journal();
 
-        let (owed, _) = dense(&f.base, &exit(4, None), evidence);
+        let (owed, _) = dense(&f.base, &signature_exit(&f, None), evidence);
         assert_eq!((owed.owed, owed.ineligible.as_deref()), (4, None));
         assert_eq!(owed.disclosures, posted);
-        let (owed, _) = dense(&f.base, &exit(4, None), &[]);
+        let (owed, _) = dense(&f.base, &signature_exit(&f, None), &[]);
         assert_eq!(owed.owed, 8);
 
-        assert_eq!(checked(&exit(4, None), evidence), Err(Refusal::Undisclosed));
         assert_eq!(
-            checked(&exit(4, Some(&half.encode(lean))), evidence),
+            checked(&signature_exit(&f, None), evidence),
             Err(Refusal::Undisclosed)
         );
         assert_eq!(
-            checked(&exit(4, Some(&[0; 1024])), evidence),
+            checked(&signature_exit(&f, Some(&half.encode(lean))), evidence),
             Err(Refusal::Undisclosed)
         );
         assert_eq!(
-            checked(&exit(4, Some(&posted.encode(lean))), evidence),
+            checked(&signature_exit(&f, Some(&[0; 1024])), evidence),
+            Err(Refusal::Undisclosed)
+        );
+        assert_eq!(
+            checked(&signature_exit(&f, Some(&posted.encode(lean))), evidence),
             Ok(journal)
         );
         assert_eq!(
-            checked(&exit(4, Some(&posted.encode(lean))), &[]),
+            checked(&signature_exit(&f, Some(&posted.encode(lean))), &[]),
             Err(Refusal::Owed)
         );
     }
