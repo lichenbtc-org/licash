@@ -1505,6 +1505,13 @@ impl Wallet {
         Ok(u32::try_from(self.wallet.delivering()?).unwrap_or(u32::MAX))
     }
 
+    /// When the last invoice asked for the wallet's own that its payer may
+    /// still pay expires, in seconds since the Unix epoch, if any: until
+    /// then a payment may come, which only the wallet at work claims.
+    pub fn payable_until(&self) -> Result<Option<i64>, LicashError> {
+        Ok(self.wallet.payable_until()?)
+    }
+
     /// Finish what was under way: payments, and moves to notes; and mail
     /// the payments due to their payees.
     pub fn resume(&self) -> Result<(), LicashError> {

@@ -1310,6 +1310,10 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
         "{invoice:?}"
     );
     assert_eq!(invoice.state, State::Pending);
+    // Payable for the minutes its invoice lasts: the app kept at work meanwhile.
+    let until = phone.payable_until().unwrap().unwrap();
+    let now = licash_store::now();
+    assert!(until > now && until <= now + 600, "{until} at {now}");
     let hash: [u8; 32] = hex::decode(&invoice.hash).unwrap().try_into().unwrap();
     let cltv = node.held_cltv(hash).unwrap() as u32;
     node.pay_held(hash, 3 + cltv);
@@ -1327,6 +1331,7 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
     let followed = followed.unwrap();
     assert_eq!(followed.state, State::Done, "{followed:?}");
     assert_eq!(held(&hubs, &phone, 1), before + 495_522);
+    assert_eq!(phone.payable_until().unwrap(), None);
     for _ in 0..50 {
         if node.held(hash).unwrap().0 == licash_lightning::HeldState::Settled {
             break;
