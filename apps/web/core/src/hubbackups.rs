@@ -4,7 +4,9 @@
 //! turned off, or unless the wallet's file stores no seed and its owner never
 //! chose ([`due`]), written and read back by the page's rounds, each hub
 //! having a time of day of its own, so a round is cheap whenever it is
-//! called.
+//! called, and a round writes and reads at one hub at most (an urgent change
+//! of a contract's record excepted), so that two hubs do not see the wallet
+//! at once.
 
 #[cfg(feature = "vaults")]
 use licash_contracts::holder::backup::Brought;
@@ -183,13 +185,16 @@ fn count_writes(done: &mut Round, round: BackupRound) {
     done.reasons.extend(round.warnings);
 }
 
-/// Write a backup at each hub whose time of day, as of `now` in Unix
-/// seconds, has come and that needs one, then read one back at each whose
-/// audit is due. Nothing is done while the backups are off.
+/// Write a backup at the first hub whose time of day, as of `now` in Unix
+/// seconds, has come and that needs one (the others wait for a later round,
+/// unless an urgent change of a contract's record is not yet written there),
+/// then read one back at that hub, or, if none was written, at the first
+/// whose audit is due. Nothing is done while the backups are off.
 pub async fn round<T: Transport>(wallet: &Wallet<T>, now: u64) -> Result<Round, Failure> {
     let mut done = Round::default();
-    count_writes(&mut done, wallet.backup_round(now).await?);
-    for (_, outcome) in wallet.backup_audit(now).await? {
+    let turn = wallet.backup_turn(now).await?;
+    count_writes(&mut done, turn.round);
+    for (_, outcome) in turn.audits {
         match outcome {
             AuditOutcome::NotDue | AuditOutcome::Nothing => {}
             AuditOutcome::Passed => done.audited += 1,

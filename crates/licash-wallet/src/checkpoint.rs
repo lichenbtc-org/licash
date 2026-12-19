@@ -43,6 +43,17 @@
 //! [`Wallet::backup_round_now`] and [`Wallet::backup_audit_now`] do the same
 //! without waiting for a hub's time of the day.
 //!
+//! [`Wallet::backup_turn`] is the apps' scheduled round, and keeps the hubs
+//! apart: a round of [`Wallet::backup_round`] after the hubs' times passed
+//! writes at all of them in one pass, and two hubs seeing the wallet's
+//! backups at the same moment could tie its notes together by timing. A
+//! turn writes at the first hub where a write was attempted, and audits
+//! only that one; the others wait for a later turn. If none wrote, it
+//! audits at the first hub that is asked. A hub where an urgent change of
+//! a record is not yet in a checkpoint is written all the same, safety
+//! coming before privacy, and as in a round the bodies are written at
+//! every hub before any checkpoint, so that the first lists them all.
+//!
 //! The writes are on unless [`Wallet::set_hub_backups`] turns them off; a
 //! wallet whose file stores no seed writes only once it turned them on.
 //! A hub asking more than [`MOST_PRICE`] an object, or a wallet holding less
@@ -972,6 +983,13 @@ pub struct BackupRound {
     pub warnings: Vec<String>,
 }
 
+/// What [`Wallet::backup_turn`] did: the round, and the audits made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackupTurn {
+    pub round: BackupRound,
+    pub audits: Vec<(String, AuditOutcome)>,
+}
+
 /// How a hub fared in [`Wallet::backup_audit`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditOutcome {
@@ -1372,60 +1390,118 @@ impl<T: Transport> Wallet<T> {
 
     /// Write the checkpoint to the hubs that keep backups and are due one,
     /// at `now`, in unix seconds: see the module's rules. One hub failing
-    /// does not stop the others.
+    /// does not stop the others. The apps' scheduled rounds use
+    /// [`Wallet::backup_turn`], which keeps the hubs apart.
     pub async fn backup_round(&self, now: u64) -> Result<BackupRound, Error> {
-        self.round(now, Turn::Hub).await
+        Ok(self.round(now, (Turn::Hub, false)).await?.0)
     }
 
     /// [`Wallet::backup_round`] without waiting for each hub's time of the
     /// day, for a wallet's owner asking for one: a hub written to today
     /// whose checkpoint did not change is left alone, as at any time.
     pub async fn backup_round_now(&self, now: u64) -> Result<BackupRound, Error> {
-        self.round(now, Turn::Any).await
+        Ok(self.round(now, (Turn::Any, false)).await?.0)
     }
 
-    async fn round(&self, now: u64, turn: Turn) -> Result<BackupRound, Error> {
+    /// A scheduled round at `now`, in unix seconds, and the audit that goes
+    /// with it, at one hub at most: the first where a write was attempted,
+    /// or, if none, the first that is asked. The other hubs are not written
+    /// to, and wait for a later turn, unless an urgent change of a record is
+    /// not yet in a checkpoint there. See the module's rules.
+    pub async fn backup_turn(&self, now: u64) -> Result<BackupTurn, Error> {
+        let (round, hubs, taken) = self.round(now, (Turn::Hub, true)).await?;
+        let mut turn = BackupTurn {
+            round,
+            audits: Vec::new(),
+        };
+        let audited = match taken {
+            Some(i) => &hubs[i..=i],
+            None => &hubs[..],
+        };
+        for hub in audited {
+            let outcome = in_lane(
+                Lane::Fresh,
+                self.audit_at(&self.backup_keys, hub, now, Turn::Hub),
+            )
+            .await?;
+            let asked = !matches!(outcome, AuditOutcome::NotDue | AuditOutcome::Nothing);
+            turn.audits.push((hub.url.clone(), outcome));
+            if asked {
+                break;
+            }
+        }
+        Ok(turn)
+    }
+
+    /// A round: the bodies at every hub before any checkpoint. With
+    /// `one_hub`, once a hub has attempted a write (it takes the turn, and
+    /// its index is returned) the hubs after it are left alone, as those
+    /// before it that did not write, unless an urgent change of a record is
+    /// not yet in a checkpoint there. The hubs are returned in the order
+    /// they were gone through.
+    async fn round(
+        &self,
+        now: u64,
+        (turn, one_hub): (Turn, bool),
+    ) -> Result<(BackupRound, Vec<Candidate>, Option<usize>), Error> {
         let mut round = BackupRound::default();
         if !self.hub_backups()? {
-            return Ok(round);
+            return Ok((round, Vec::new(), None));
         }
         self.prune_backups(now)?;
         let hubs = shuffled(self.backup_hubs()?);
+        let mut taken = None;
         let mut early = Vec::new();
-        for hub in &hubs {
+        for (i, hub) in hubs.iter().enumerate() {
+            if one_hub && taken.is_some() && !self.urgent_at(&hub.id)? {
+                early.push(Some(BackupOutcome::NotDue));
+                continue;
+            }
             let bodies = in_lane(
                 Lane::Fresh,
                 self.bodies_at(&self.backup_keys, hub, (now, turn), &mut round.warnings),
             )
             .await;
-            early.push(match bodies {
-                Ok(None) => None,
-                Ok(Some(outcome)) => Some(self.settled(hub, now, Ok(outcome))?),
+            let (outcome, wrote) = match bodies {
+                Ok((None, wrote)) => (None, wrote),
+                Ok((Some(outcome), wrote)) => (Some(self.settled(hub, now, Ok(outcome))?), wrote),
                 Err(e) => {
                     tracing::info!(url = %hub.url, %e, "a record body not written for now");
                     round
                         .warnings
                         .push(format!("{}: a record body not written: {e}", hub.url));
                     self.note_body_reason(hub, now, Some(&e.to_string()))?;
-                    None
+                    (None, true)
                 }
-            });
+            };
+            if wrote && taken.is_none() {
+                taken = Some(i);
+            }
+            early.push(outcome);
         }
-        for (hub, early) in hubs.into_iter().zip(early) {
+        for (i, (hub, early)) in hubs.iter().zip(early).enumerate() {
             let outcome = match early {
                 Some(outcome) => outcome,
+                None if one_hub && taken.is_some_and(|t| t != i) && !self.urgent_at(&hub.id)? => {
+                    BackupOutcome::NotDue
+                }
                 None => {
                     let written = in_lane(
                         Lane::Fresh,
-                        self.backup_at(&self.backup_keys, &hub, (now, turn), &mut round.warnings),
+                        self.backup_at(&self.backup_keys, hub, (now, turn), &mut round.warnings),
                     )
                     .await;
-                    self.settled(&hub, now, written)?
+                    self.settled(hub, now, written)?
                 }
             };
-            round.hubs.push((hub.url, outcome));
+            if taken.is_none()
+                && !matches!(outcome, BackupOutcome::NotDue | BackupOutcome::Skipped(_))
+            {
+                taken = Some(i);
+            }
+            round.hubs.push((hub.url.clone(), outcome));
         }
-        Ok(round)
+        Ok((round, hubs, taken))
     }
 
     /// What a round did at `hub`, given what it came to, with the reason it
@@ -1472,19 +1548,20 @@ impl<T: Transport> Wallet<T> {
 
     /// The first part of a round at `hub`: the bodies of the records, before
     /// the checkpoints that list where they are. The outcome if the hub is
-    /// passed over, none to go on with the checkpoint.
+    /// passed over, none to go on with the checkpoint, and whether a write
+    /// was attempted.
     async fn bodies_at(
         &self,
         keys: &Keys,
         hub: &Candidate,
         at: (u64, Turn),
         warnings: &mut Vec<String>,
-    ) -> Result<Option<BackupOutcome>, Error> {
+    ) -> Result<(Option<BackupOutcome>, bool), Error> {
         if let Some(why) = self.passed_over(hub)? {
-            return Ok(Some(BackupOutcome::Skipped(why)));
+            return Ok((Some(BackupOutcome::Skipped(why)), false));
         }
-        self.write_records(keys, hub, at, warnings).await?;
-        Ok(None)
+        let wrote = self.write_records(keys, hub, at, warnings).await?;
+        Ok((None, wrote))
     }
 
     async fn backup_at(
@@ -1510,31 +1587,34 @@ impl<T: Transport> Wallet<T> {
     /// Write the body of each record the hub keeps no copy of, or one that
     /// expires within [`RENEW_WITHIN`], at the hub's time of the day or, for
     /// an urgent change, at once; those begun before first, and no other
-    /// the round one was.
+    /// the round one was. Whether any group was finished or begun.
     async fn write_records(
         &self,
         keys: &Keys,
         hub: &Candidate,
         (now, turn): (u64, Turn),
         warnings: &mut Vec<String>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let mut finished = false;
         while let Some(group) = self.pending_fresh(Kind::Record, &hub.id, now)? {
             self.finish_group(keys, hub, group, now, warnings).await?;
             finished = true;
         }
         if finished {
-            return self.note_body_reason(hub, now, None);
+            self.note_body_reason(hub, now, None)?;
+            return Ok(true);
         }
         if self.body_failed_today(&hub.id, now)? {
-            return Ok(());
+            return Ok(false);
         }
         let waiting = turn == Turn::Hub
             && now % DAY < keys.offset("licash/checkpoint/time", &hub.id, day_of(now));
+        let mut begun = false;
         for (digest, parts, urgent) in self.bodies_due(&hub.id, now)? {
             if waiting && !urgent {
                 continue;
             }
+            begun = true;
             self.note_record_hub(hub, 0)?;
             let place = Place {
                 kind: Kind::Record,
@@ -1545,7 +1625,8 @@ impl<T: Transport> Wallet<T> {
             let group = self.begin(keys, &place, parts, now)?;
             self.finish_group(keys, hub, group, now, warnings).await?;
         }
-        self.note_body_reason(hub, now, None)
+        self.note_body_reason(hub, now, None)?;
+        Ok(begun)
     }
 
     /// Whether a body written at `hub` failed today: no other is begun
@@ -2239,7 +2320,9 @@ impl<T: Transport> Wallet<T> {
 
     /// Read back an object at each hub whose turn has come today, one
     /// audited a day: at `now`. A missing or altered one fails the audit,
-    /// which the next [`Wallet::backup_round`] answers by writing again.
+    /// which the next [`Wallet::backup_round`] answers by writing again. The
+    /// apps' scheduled audits are those of [`Wallet::backup_turn`], at one
+    /// hub at most.
     pub async fn backup_audit(&self, now: u64) -> Result<Vec<(String, AuditOutcome)>, Error> {
         self.audit(now, Turn::Hub).await
     }

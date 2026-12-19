@@ -131,15 +131,15 @@ pub async fn run(
     Ok(())
 }
 
-/// One look of `watch`: write and audit what is due, telling what was done
-/// and warning of what failed, never failing.
+/// One look of `watch`: write and audit what is due at one hub at most,
+/// telling what was done and warning of what failed, never failing.
 pub async fn cycle(wallet: &Wallet<Http>, background: &Collection, json: bool) {
     let now = now();
     let _turn = background.wait_for_turn().await;
     set_contract_records(wallet);
-    match wallet.backup_round(now).await {
-        Ok(round) => {
-            for (url, outcome) in &round.hubs {
+    match wallet.backup_turn(now).await {
+        Ok(turn) => {
+            for (url, outcome) in &turn.round.hubs {
                 if !matches!(outcome, BackupOutcome::NotDue) {
                     let (written, said) = wrote(outcome);
                     show(
@@ -149,15 +149,10 @@ pub async fn cycle(wallet: &Wallet<Http>, background: &Collection, json: bool) {
                     );
                 }
             }
-            for warning in &round.warnings {
+            for warning in &turn.round.warnings {
                 warn(warning);
             }
-        }
-        Err(e) => warn(&format!("backups not written ({e})")),
-    }
-    match wallet.backup_audit(now).await {
-        Ok(audits) => {
-            for (url, outcome) in &audits {
+            for (url, outcome) in &turn.audits {
                 if !matches!(outcome, AuditOutcome::NotDue) {
                     let (audited, said) = audited(outcome);
                     let said = said.unwrap_or_default();
@@ -169,7 +164,7 @@ pub async fn cycle(wallet: &Wallet<Http>, background: &Collection, json: bool) {
                 }
             }
         }
-        Err(e) => warn(&format!("backups not audited ({e})")),
+        Err(e) => warn(&format!("backups not written ({e})")),
     }
 }
 

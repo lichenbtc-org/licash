@@ -9,8 +9,8 @@ use std::{collections::HashSet, sync::Arc};
 use licash::{crypto::tagged_hash, spend::ChainProfile};
 use licash_api::backups::{Terms, OBJECT};
 use licash_wallet::{
-    open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, ClaimSlot, HubId, Msat,
-    Restored, RestoredRecord, State, Wallet, MOST_RECORD_PARTS, MOST_STATUS,
+    open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, BackupTurn, ClaimSlot,
+    HubId, Msat, Restored, RestoredRecord, State, Wallet, MOST_RECORD_PARTS, MOST_STATUS,
 };
 use net::{Link, Lost, Net, HUB};
 
@@ -1543,4 +1543,191 @@ async fn a_seedless_wallets_records_are_restored_into_another_of_its_seed() {
         }]
     );
     assert_eq!(held(&b), held(&a));
+}
+
+/// The hubs a turn wrote at, and those it left alone.
+fn split(turn: &BackupTurn) -> (Vec<&str>, Vec<&str>) {
+    let (wrote, rest): (Vec<_>, Vec<_>) = (turn.round.hubs.iter())
+        .map(|(url, outcome)| (url.as_str(), outcome))
+        .partition(|(_, outcome)| matches!(outcome, BackupOutcome::Wrote { .. }));
+    (
+        wrote.into_iter().map(|(url, _)| url).collect(),
+        rest.into_iter().map(|(url, _)| url).collect(),
+    )
+}
+
+/// Two hubs both due write one after the other, a turn at a time, so that
+/// they never see the wallet at once; a hub left waiting is not asked.
+#[tokio::test]
+async fn a_turn_writes_at_one_hub_and_the_next_at_the_other() {
+    let (net, _dir, wallet) = two_hubs().await;
+    let first = wallet.backup_turn(late(D)).await.unwrap();
+    let (wrote, waiting) = split(&first);
+    assert_eq!((wrote.len(), waiting.len()), (1, 1), "{first:?}");
+    let (wrote, waiting) = (wrote[0], waiting[0]);
+    assert_eq!(outcome(&first.round, waiting), BackupOutcome::NotDue);
+    assert_eq!((writes(&net, wrote), writes(&net, waiting)), (1, 0));
+    assert_eq!(payments(&wallet), 1);
+
+    let second = wallet.backup_turn(late(D)).await.unwrap();
+    assert!(
+        matches!(outcome(&second.round, waiting), BackupOutcome::Wrote { .. }),
+        "{second:?}"
+    );
+    assert_eq!(outcome(&second.round, wrote), BackupOutcome::NotDue);
+    assert_eq!((writes(&net, wrote), writes(&net, waiting)), (1, 1));
+
+    let third = wallet.backup_turn(late(D)).await.unwrap();
+    assert!(split(&third).0.is_empty(), "{third:?}");
+    assert_eq!((writes(&net, wrote), writes(&net, waiting)), (1, 1));
+}
+
+/// A turn audits the hub it wrote at and no other; one that wrote nothing
+/// asks one hub at most, the others waiting for a later turn.
+#[tokio::test]
+async fn a_turn_audits_at_one_hub_only() {
+    let (net, _dir, wallet) = two_hubs().await;
+    let first = wallet.backup_turn(late(D)).await.unwrap();
+    let wrote = split(&first).0[0].to_owned();
+    assert_eq!(first.audits, [(wrote.clone(), AuditOutcome::Passed)]);
+    let second = wallet.backup_turn(late(D)).await.unwrap();
+    let other = split(&second).0[0].to_owned();
+    assert_ne!(other, wrote);
+    assert_eq!(second.audits, [(other.clone(), AuditOutcome::Passed)]);
+
+    for url in [HUB, HUB2] {
+        at(&net, url, late(D + 1));
+    }
+    let idle = wallet.backup_turn(late(D + 1)).await.unwrap();
+    assert!(split(&idle).0.is_empty(), "{idle:?}");
+    let asked = |turn: &BackupTurn| {
+        (turn.audits.iter())
+            .filter(|(_, outcome)| *outcome != AuditOutcome::NotDue)
+            .count()
+    };
+    assert_eq!(asked(&idle), 1, "{idle:?}");
+    assert_eq!(idle.audits.last().unwrap().1, AuditOutcome::Passed);
+    let next = wallet.backup_turn(late(D + 1)).await.unwrap();
+    assert_eq!(asked(&next), 1, "{next:?}");
+    assert_ne!(next.audits.last().unwrap().0, idle.audits.last().unwrap().0);
+    let done = wallet.backup_turn(late(D + 1)).await.unwrap();
+    assert_eq!(asked(&done), 0, "{done:?}");
+}
+
+/// An urgent change of a record is written at every hub in one turn, though
+/// a hub took the turn already.
+#[tokio::test]
+async fn an_urgent_change_is_written_at_both_hubs_in_one_turn() {
+    let (net, _dir, wallet) = two_hubs().await;
+    wallet
+        .set_backup_records(vec![record(body(40_000, 1), b"a", false)])
+        .unwrap();
+    wallet.backup_round(late(D)).await.unwrap();
+    assert_eq!((writes(&net, HUB), writes(&net, HUB2)), (3, 3));
+
+    wallet
+        .set_backup_records(vec![record(body(40_000, 1), b"b", true)])
+        .unwrap();
+    let turn = wallet.backup_turn(late(D)).await.unwrap();
+    for url in [HUB, HUB2] {
+        assert!(
+            matches!(outcome(&turn.round, url), BackupOutcome::Wrote { .. }),
+            "{turn:?}"
+        );
+    }
+    assert_eq!((writes(&net, HUB), writes(&net, HUB2)), (4, 4));
+    assert_eq!(turn.audits.len(), 1, "{turn:?}");
+
+    let again = wallet.backup_turn(late(D)).await.unwrap();
+    assert!(split(&again).0.is_empty(), "{again:?}");
+}
+
+/// An urgent change with a new body is written at both hubs in one turn,
+/// the bodies at both before either checkpoint, so that each checkpoint
+/// lists the body at both hubs.
+#[tokio::test]
+async fn an_urgent_new_body_is_listed_at_both_hubs_by_each_checkpoint() {
+    let (net, _dir, wallet) = two_hubs().await;
+    wallet
+        .set_backup_records(vec![record(body(40_000, 1), b"a", false)])
+        .unwrap();
+    wallet.backup_round(late(D)).await.unwrap();
+    assert_eq!((writes(&net, HUB), writes(&net, HUB2)), (3, 3));
+
+    wallet
+        .set_backup_records(vec![record(body(40_000, 2), b"b", true)])
+        .unwrap();
+    let turn = wallet.backup_turn(late(D)).await.unwrap();
+    for url in [HUB, HUB2] {
+        assert!(
+            matches!(outcome(&turn.round, url), BackupOutcome::Wrote { .. }),
+            "{turn:?}"
+        );
+        assert_eq!(
+            writes(&net, url),
+            3 + 3,
+            "a body of two objects, a checkpoint"
+        );
+        for part in 0..2 {
+            assert!(has(&net, url, &record_id(&wallet, url, D, 1, part)));
+        }
+        let listed = checkpoint_at(&net, &wallet, url, D, 1);
+        assert_eq!(listed.records, [(KEY, b"b".to_vec(), 2)], "{url}");
+    }
+}
+
+/// A hub passed over, too dear or holding too little of the wallet's, does
+/// not take the turn: the other is written in it, whatever their order.
+#[tokio::test]
+async fn a_hub_passed_over_does_not_take_the_turn() {
+    for dear in [true, false] {
+        for _ in 0..4 {
+            let net = Net::new();
+            for hub in [HUB, HUB2] {
+                net.start(hub, FEE);
+                net.keep_backups(
+                    hub,
+                    terms(if hub == HUB && dear { 6 } else { 2 }),
+                    (D * DAY) as i64,
+                );
+            }
+            let (_dir, wallet) = match dear {
+                true => wallet_with(&net, &[HUB, HUB2], 3).await,
+                false => {
+                    let made = wallet_with(&net, &[HUB2], 3).await;
+                    made.1.add_hub(HUB).await.unwrap();
+                    made.1
+                        .receive(&net.pay(HUB, &made.1.address(), 1999))
+                        .unwrap();
+                    made
+                }
+            };
+            let turn = wallet.backup_turn(late(D)).await.unwrap();
+            assert!(
+                matches!(
+                    outcome(&turn.round, HUB),
+                    BackupOutcome::Skipped(_) | BackupOutcome::NotDue
+                ),
+                "{turn:?}"
+            );
+            assert!(
+                matches!(outcome(&turn.round, HUB2), BackupOutcome::Wrote { .. }),
+                "{turn:?}"
+            );
+            assert_eq!((writes(&net, HUB), writes(&net, HUB2)), (0, 1));
+            assert_eq!(turn.audits, [(HUB2.to_owned(), AuditOutcome::Passed)]);
+        }
+    }
+}
+
+/// A turn does nothing while backups are off.
+#[tokio::test]
+async fn a_turn_does_nothing_while_backups_are_off() {
+    let (net, _dir, wallet) = two_hubs().await;
+    wallet.set_hub_backups(false).unwrap();
+    assert_eq!(
+        wallet.backup_turn(late(D)).await.unwrap(),
+        BackupTurn::default()
+    );
+    assert_eq!((writes(&net, HUB), writes(&net, HUB2)), (0, 0));
 }

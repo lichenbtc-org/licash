@@ -1,8 +1,10 @@
-//! Backups at the wallet's hubs ([`licash_wallet::Wallet::backup_round`]):
+//! Backups at the wallet's hubs ([`licash_wallet::Wallet::backup_turn`]):
 //! on unless turned off, written and read back by the app's periodic
 //! rounds. Each hub has a time of day of its own, so a round is cheap
-//! whenever it is called. A hub frozen is passed over by the wallet itself,
-//! as it spends nothing there.
+//! whenever it is called, and a round writes and reads at one hub at most
+//! (an urgent change of a contract's record excepted), so that two hubs do
+//! not see the wallet at once. A hub frozen is passed over by the wallet
+//! itself, as it spends nothing there.
 //!
 //! The other way, [`Wallet::restore_from_hubs`]: the newest checkpoint the
 //! given hubs keep of the wallet, merged into it, for a wallet made of its
@@ -99,9 +101,12 @@ impl Wallet {
         Ok(self.wallet.set_hub_backups(on)?)
     }
 
-    /// Write a backup at each hub whose time of day has come and that needs
-    /// one, then read one back at each whose audit is due: what the app's
-    /// periodic rounds call. Nothing is done while the backups are off.
+    /// Write a backup at the first hub whose time of day has come and that
+    /// needs one (the others wait for a later round, unless an urgent change
+    /// of a contract's record is not yet written there), then read one back
+    /// at that hub, or, if none was written, at the first whose audit is
+    /// due: what the app's periodic rounds call. Nothing is done while the
+    /// backups are off.
     pub fn hub_backup_round(&self) -> Result<HubBackupRound, LicashError> {
         self.hub_backup_round_at(now())
     }
@@ -151,8 +156,8 @@ impl Wallet {
     pub fn hub_backup_round_at(&self, now: u64) -> Result<HubBackupRound, LicashError> {
         self.set_contract_records();
         let mut done = HubBackupRound::default();
-        let round = self.runtime.block_on(self.wallet.backup_round(now))?;
-        for (_, outcome) in round.hubs {
+        let turn = self.runtime.block_on(self.wallet.backup_turn(now))?;
+        for (_, outcome) in turn.round.hubs {
             match outcome {
                 BackupOutcome::NotDue => {}
                 BackupOutcome::Wrote { .. } => done.written += 1,
@@ -162,8 +167,7 @@ impl Wallet {
                 }
             }
         }
-        let audits = self.runtime.block_on(self.wallet.backup_audit(now))?;
-        for (_, outcome) in audits {
+        for (_, outcome) in turn.audits {
             match outcome {
                 AuditOutcome::NotDue | AuditOutcome::Nothing => {}
                 AuditOutcome::Passed => done.audited += 1,
