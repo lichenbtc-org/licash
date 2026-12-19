@@ -114,6 +114,14 @@ internal fun senderWords(way: Way, test: Boolean = false): String = when (way) {
     Way.ADDRESS -> "Any Lightning wallet, again and again, into your bridge account."
 }
 
+/**
+ * What an invoice shown (`request`) asks of the wallet: its payment waits on
+ * the wallet's claim, minutes at most, then goes back to its payer.
+ */
+internal fun invoiceOnlineWords(way: Way, request: String?): String? =
+    "Keep Licash open and online until it's paid, or the payment goes back to the payer."
+        .takeIf { way == Way.LIGHTNING && request != null }
+
 /** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
@@ -803,6 +811,15 @@ internal fun Receive(
             says?.let {
                 Text(
                     it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            invoiceOnlineWords(way, request).takeIf { !editing }?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 8.dp).testTag("invoice-online"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

@@ -34,6 +34,18 @@ class ReceiveTest {
     }
 
     @Test
+    fun an_invoice_shown_says_the_wallet_must_stay_online_until_it_is_paid() {
+        assertEquals(
+            "Keep Licash open and online until it's paid, or the payment goes back to the payer.",
+            invoiceOnlineWords(Way.LIGHTNING, "lnbc1"),
+        )
+        // Not before it is made, nor of a way paid while offline.
+        assertNull(invoiceOnlineWords(Way.LIGHTNING, null))
+        assertNull(invoiceOnlineWords(Way.DONATIONS, "lnbc1"))
+        assertNull(invoiceOnlineWords(Way.CODE, null))
+    }
+
+    @Test
     fun an_invoice_asks_the_amount_entered_and_says_what_the_wallet_gets() {
         // No fee: nothing to say.
         assertNull(invoiceWords(4_000_000u, 4_000_000u, 4_000_000u))
