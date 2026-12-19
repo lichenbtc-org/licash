@@ -912,6 +912,7 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
         (offer.terms.min, offer.max),
         (Msat::sats(10), Msat::sats(500))
     );
+    assert_eq!(wallet.payable_until().unwrap(), None);
     let invoice = wallet
         .invoice_through(PROVIDER, A, Msat::sats(100), Some("Lunch"))
         .await
@@ -922,6 +923,9 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
     let request: Bolt11Invoice = invoice.request.unwrap().parse().unwrap();
     assert_eq!(request.amount_milli_satoshis(), Some(102_000));
     let hash: [u8; 32] = request.payment_hash().to_byte_array();
+    // Payable until its invoice expires.
+    let expires = i64::try_from(request.expires_at().unwrap().as_secs()).unwrap();
+    assert_eq!(wallet.payable_until().unwrap(), Some(expires));
     // Unpaid, nothing to claim yet.
     let open = wallet.follow_invoice(&invoice.hash).await.unwrap();
     assert_eq!((open.state, open.lock), (InvoiceState::Open, None));
@@ -932,6 +936,7 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
     let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
     assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
     assert!(paid.lock.is_some());
+    assert_eq!(wallet.payable_until().unwrap(), None);
     let balance = wallet.balance().unwrap();
     assert_eq!(balance[0].available, Msat::sats(100));
     eco.follow().await;
@@ -1135,6 +1140,7 @@ async fn an_invoice_forgotten_by_its_provider_is_canceled_once_that_old() {
         matches!(&followed.state, InvoiceState::Canceled(why) if why.contains("forgotten")),
         "{followed:?}"
     );
+    assert_eq!(wallet.payable_until().unwrap(), None);
 }
 
 #[tokio::test]

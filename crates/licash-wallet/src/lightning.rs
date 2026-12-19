@@ -1587,6 +1587,26 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
+    /// When the last invoice the wallet's payer may still pay expires, in
+    /// seconds since the Unix epoch: of those made and not paid, received
+    /// or canceled, whose request reads as an invoice. None if none is.
+    /// Past it no payment of its comes; one paid before is under way.
+    pub fn payable_until(&self) -> Result<Option<i64>, Error> {
+        let requests: Vec<String> = self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT request FROM invoices WHERE request IS NOT NULL AND lock IS NULL
+                 AND done_at IS NULL AND canceled IS NULL",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?;
+        Ok(requests
+            .iter()
+            .filter_map(|request| Payable::read(request).ok())
+            .map(|payable| payable.expires_at)
+            .max())
+    }
+
     /// The invoices under way, oldest first.
     pub(crate) fn open_invoices(&self) -> Result<Vec<[u8; 32]>, Error> {
         self.store.read(|c| {
