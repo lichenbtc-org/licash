@@ -55,6 +55,11 @@ const RESTS: [Duration; 4] = [
 /// one taking longer replaces it after.
 const FASTEST_FOR: Duration = Duration::from_secs(5 * 60);
 
+/// The most hosts whose answers are remembered, past which the one told
+/// of longest ago is forgotten: anyone may announce new peers to a swap
+/// provider each round.
+const MOST_HOSTS: usize = 1024;
+
 /// The most an answer may hold: far above any grant.
 const MAX_ANSWER: usize = 4 << 20;
 
@@ -90,12 +95,13 @@ pub struct Http {
 #[derive(Default)]
 struct Hosts(Mutex<HashMap<String, Host>>);
 
-#[derive(Default)]
 struct Host {
     /// How many requests in a row got no answer, and when the last.
     unanswered: Option<(usize, Instant)>,
     /// The fastest answer lately, and when.
     fastest: Option<(Duration, Instant)>,
+    /// When it was last told of.
+    told: Instant,
 }
 
 impl Hosts {
@@ -114,7 +120,21 @@ impl Hosts {
     /// it rests longer.
     fn answered(&self, origin: &str, took: Option<Duration>, now: Instant) {
         let mut hosts = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let host = hosts.entry(origin.to_owned()).or_default();
+        if hosts.len() >= MOST_HOSTS && !hosts.contains_key(origin) {
+            let oldest = hosts
+                .iter()
+                .min_by_key(|(_, host)| host.told)
+                .map(|(origin, _)| origin.clone());
+            if let Some(oldest) = oldest {
+                hosts.remove(&oldest);
+            }
+        }
+        let host = hosts.entry(origin.to_owned()).or_insert(Host {
+            unanswered: None,
+            fastest: None,
+            told: now,
+        });
+        host.told = now;
         let Some(took) = took else {
             let times = host.unanswered.map_or(0, |(times, _)| times);
             host.unanswered = Some((times + 1, now));
@@ -1114,6 +1134,26 @@ mod tests {
         assert_eq!(hosts.fastest(hub, later), None);
         hosts.answered(hub, Some(ms(1_500)), later);
         assert_eq!(hosts.fastest(hub, later), Some(ms(1_500)));
+    }
+
+    #[test]
+    fn so_many_hosts_are_remembered_at_most_the_one_told_of_longest_ago_forgotten() {
+        let hosts = Hosts::default();
+        let (hub, now) = ("https://hub.example", Instant::now());
+        let peer = |n: usize| format!("https://peer{n}.example");
+        let last = now + Duration::from_secs(2 * MOST_HOSTS as u64 - 1);
+        for n in 0..2 * MOST_HOSTS {
+            let at = now + Duration::from_secs(n as u64);
+            hosts.answered(&peer(n), Some(Duration::from_millis(900)), at);
+            hosts.answered(hub, None, at);
+        }
+        let remembered = |origin: &str| hosts.0.lock().unwrap().contains_key(origin);
+        assert_eq!(hosts.0.lock().unwrap().len(), MOST_HOSTS);
+        assert_eq!(hosts.left(hub, last), Some(RESTS[3]));
+        assert!(remembered(&peer(2 * MOST_HOSTS - 1)));
+        assert!(remembered(&peer(MOST_HOSTS + 1)));
+        assert!(!remembered(&peer(MOST_HOSTS)));
+        assert!(!remembered(&peer(0)));
     }
 
     /// Asked in the background, a host that did not answer is passed over
