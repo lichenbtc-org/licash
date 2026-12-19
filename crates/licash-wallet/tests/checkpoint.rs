@@ -459,25 +459,92 @@ async fn a_mailbox_payment_of_another_is_no_change_to_write() {
     assert_eq!(writes(&net, HUB), 1);
 }
 
+/// Rounds run each day from `first` to `last` of `wallet`: the days written.
+async fn days_written(net: &Net, wallet: &Wallet<Link>, first: u64, last: u64) -> Vec<u64> {
+    let mut days = Vec::new();
+    for day in first..=last {
+        at(net, HUB, late(day));
+        let before = writes(net, HUB);
+        wallet.backup_round(late(day)).await.unwrap();
+        if writes(net, HUB) > before {
+            days.push(day);
+        }
+    }
+    days
+}
+
+/// The days after a write on day `first` that its renewal is due, by day.
+fn renewals(first: u64, count: u64) -> Vec<u64> {
+    let kept_for = Terms::default().kept_for as u64 / DAY;
+    let every = kept_for - 30 + 1;
+    (1..=count).map(|n| first + n * every).collect()
+}
+
 /// An idle wallet writes only to renew: as the newest write nears its end,
 /// and not again when an older write's record is dropped.
 #[tokio::test]
-#[ignore = "a pruned write's payment counts as a change again"]
 async fn an_idle_wallet_writes_on_its_renewal_days_only() {
     let (net, _dir, wallet) = one_hub(2, 3).await;
-    let kept_for = Terms::default().kept_for as u64 / DAY;
-    let mut days = Vec::new();
-    for day in D..=D + 200 {
-        at(&net, HUB, late(day));
-        let before = writes(&net, HUB);
-        wallet.backup_round(late(day)).await.unwrap();
-        if writes(&net, HUB) > before {
-            days.push(day - D);
-        }
+    let days = days_written(&net, &wallet, D, D + 200).await;
+    assert_eq!(days, [vec![D], renewals(D, 3)].concat());
+    assert_eq!(renewals(D, 1), [D + 61]);
+}
+
+/// The payments of a write of several parts, and of a group given up, stay
+/// no change once those writes are forgotten, also in a wallet opened again.
+#[tokio::test]
+async fn forgotten_multi_part_and_given_up_writes_stay_no_change_after_reopening() {
+    let (net, dir, wallet) = one_hub(2, 90).await;
+    at(&net, HUB, late(D));
+    wallet.backup_round(late(D)).await.unwrap();
+    assert_eq!(payments(&wallet), 2);
+    let stored = net.backups(HUB);
+    for object in stored.lock().unwrap().objects.values_mut() {
+        object.body[100] ^= 1;
     }
-    let every = kept_for - 30 + 1;
-    assert_eq!(every, 61);
-    assert_eq!(days, [0, every, 2 * every, 3 * every]);
+    at(&net, HUB, late(D + 1));
+    let audited = wallet.backup_audit(late(D + 1)).await.unwrap();
+    assert!(matches!(&audited[0].1, AuditOutcome::Failed(_)));
+    let mut days = days_written(&net, &wallet, D + 1, D + 100).await;
+    drop(wallet);
+    let wallet = reopened(&dir, &net);
+    days.extend(days_written(&net, &wallet, D + 101, D + 200).await);
+    assert_eq!(days, [vec![D + 1], renewals(D + 1, 3)].concat());
+    assert_eq!(
+        payments(&wallet),
+        writes(&net, HUB),
+        "each object paid once"
+    );
+}
+
+/// A change made on the day older writes are forgotten is written all the
+/// same, and the next day nothing is.
+#[tokio::test]
+async fn a_change_is_written_on_the_day_older_writes_are_forgotten() {
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    at(&net, HUB, late(D));
+    wallet.backup_round(late(D)).await.unwrap();
+    let days = days_written(&net, &wallet, D + 1, D + 89).await;
+    assert_eq!(days, renewals(D, 1));
+    at(&net, HUB, late(D + 90));
+    wallet
+        .receive(&net.pay(HUB, &wallet.address(), 4000))
+        .unwrap();
+    let round = wallet.backup_round(late(D + 90)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
+    let days = days_written(&net, &wallet, D + 91, D + 100).await;
+    assert!(days.is_empty(), "{days:?}");
+}
+
+/// A price paid the hub under a key of the wallet's own, not a write's, is
+/// a change of the wallet: written once, then no more.
+#[tokio::test]
+async fn a_price_paid_under_another_key_is_a_change_written_once() {
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    wallet.backup_round(late(D)).await.unwrap();
+    wallet.pay_hub(HUB, Msat::sats(2), [7; 32]).await.unwrap();
+    let days = days_written(&net, &wallet, D + 1, D + 100).await;
+    assert_eq!(days, [vec![D + 1], renewals(D + 1, 1)].concat());
 }
 
 /// One hub failing does not stop the others, and a hub keeping no backups

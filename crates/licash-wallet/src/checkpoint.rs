@@ -38,8 +38,9 @@
 //! carry the change), kept in the wallet's file until the hub kept them, and
 //! posted again with the same payment if an answer was lost. Whether the
 //! checkpoint changed ignores the payments that wrote it, which would
-//! change it for ever, and the places in the hubs' inboxes, which every
-//! payment there by anyone moves.
+//! change it for ever, even once their write is forgotten (their keys are
+//! kept in a component of its own, "checkpoint_paid"). It also ignores the
+//! wallet's places in the hubs' inboxes, which anyone's payment there moves.
 //!
 //! [`Wallet::backup_round_now`] and [`Wallet::backup_audit_now`] do the same
 //! without waiting for a hub's time of the day.
@@ -174,6 +175,17 @@ pub const CHUNK: usize = PLAIN - HEADER;
 
 const COMPONENT: &str = "checkpoints";
 const VERSION: i64 = 1;
+
+const PAID: &str = "checkpoint_paid";
+const PAID_VERSION: i64 = 1;
+
+const PAID_SCHEMA: &str = "
+-- The payment keys of checkpoint writes forgotten once kept out their time,
+-- or given up, for ever: what paid for a write is no change of the wallet.
+CREATE TABLE backup_paid (
+    pay_key BLOB PRIMARY KEY CHECK (length(pay_key) = 32)
+) STRICT, WITHOUT ROWID;
+";
 
 const RECORDS: &str = "checkpoint_records";
 const RECORDS_VERSION: i64 = 1;
@@ -620,9 +632,15 @@ impl Checkpoint {
     /// with no place in a hub's inbox, which others' payments move, for the
     /// hash of what changed.
     fn of(c: &Connection, network: &str, made_at: u64, logical: bool) -> Result<Self, Error> {
-        let ours = match logical && made(c)? {
-            true => "(SELECT s.id FROM sends s WHERE s.key IN (SELECT pay_key FROM writes))",
-            false => "(SELECT NULL WHERE 0)",
+        let ours = match (logical && made(c)?, paid_made(c)?) {
+            (true, true) => {
+                "(SELECT s.id FROM sends s WHERE s.key IN
+                    (SELECT pay_key FROM writes UNION ALL SELECT pay_key FROM backup_paid))"
+            }
+            (true, false) => {
+                "(SELECT s.id FROM sends s WHERE s.key IN (SELECT pay_key FROM writes))"
+            }
+            (false, _) => "(SELECT NULL WHERE 0)",
         };
         let mut stmt = c.prepare(&format!(
             "SELECT n.id, n.keyset, n.amount, n.blinding, n.issuance, n.proposal, n.ephemeral,
@@ -1135,6 +1153,20 @@ struct Last {
 
 fn made(c: &Connection) -> Result<bool, Error> {
     Ok(licash_store::component_version(c, COMPONENT).map_err(stored)? == Some(VERSION))
+}
+
+fn paid_made(c: &Connection) -> Result<bool, Error> {
+    Ok(licash_store::component_version(c, PAID).map_err(stored)? == Some(PAID_VERSION))
+}
+
+fn writable_paid(tx: &Connection) -> Result<(), Error> {
+    match licash_store::component_version(tx, PAID).map_err(stored)? {
+        Some(PAID_VERSION) => Ok(()),
+        Some(_) => Err(Error::Invalid(
+            "backup payments, the wallet's file keeping them as a later version does".into(),
+        )),
+        None => licash_store::component_in(tx, PAID, PAID_VERSION, PAID_SCHEMA).map_err(stored),
+    }
 }
 
 fn records_made(c: &Connection) -> Result<bool, Error> {
@@ -1783,10 +1815,25 @@ impl<T: Transport> Wallet<T> {
     fn prune_backups(&self, now: u64) -> Result<(), Error> {
         self.store.write(|tx| {
             if made(tx)? {
+                let forgotten = "(done_at IS NOT NULL AND kept_until <= ?1)
+                        OR (retired = 1 AND day < ?2)";
+                let any: bool = tx.query_row(
+                    &format!("SELECT EXISTS (SELECT 1 FROM writes WHERE {forgotten})"),
+                    params![secs(now), day_of(now)],
+                    |r| r.get(0),
+                )?;
+                if any {
+                    writable_paid(tx)?;
+                    tx.execute(
+                        &format!(
+                            "INSERT OR IGNORE INTO backup_paid
+                             SELECT pay_key FROM writes WHERE {forgotten}"
+                        ),
+                        params![secs(now), day_of(now)],
+                    )?;
+                }
                 tx.execute(
-                    "DELETE FROM writes
-                     WHERE (done_at IS NOT NULL AND kept_until <= ?1)
-                        OR (retired = 1 AND day < ?2)",
+                    &format!("DELETE FROM writes WHERE {forgotten}"),
                     params![secs(now), day_of(now)],
                 )?;
                 tx.execute(
