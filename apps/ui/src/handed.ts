@@ -38,6 +38,12 @@ export async function headOf(file: Pick<Blob, "slice">): Promise<{ head: Uint8Ar
   return { head: bytes.subarray(0, MOST_READ), more: bytes.length > MOST_READ };
 }
 
+/** A payment file's text, trimmed, or null if it has more than `MOST_READ` bytes, which is more than a payment. */
+export async function paymentText(file: Pick<Blob, "slice">): Promise<string | null> {
+  const { head, more } = await headOf(file);
+  return more ? null : new TextDecoder().decode(head).trim();
+}
+
 /** A file's bytes arrived: a payment waits to open Send, anything else is said once the wallet is open. */
 export function fileArrived(head: Uint8Array, more = false): void {
   const held = handed(head, more);

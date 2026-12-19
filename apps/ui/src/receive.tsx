@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
-import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
+import { ALREADY_RECEIVED, alreadyReceived, paymentText } from "./handed";
 import { msat, msatDigits, msatOf, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
@@ -145,7 +145,8 @@ export function Receive() {
       <OpenFile
         chosen={async (chosen) => {
           setFile(null);
-          const text = (await chosen.text()).trim();
+          const text = await paymentText(chosen);
+          if (text === null) return setFile({ failure: NOT_LICASH });
           try {
             const kind = await core.call<Scanned>("scanned", { text });
             const way = fileWay(kind.type);

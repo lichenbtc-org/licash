@@ -8,7 +8,7 @@ import { attemptFetch, dropFetchWords } from "./bearer-logic";
 import { BearerTake, MakeBearer } from "./bearer";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
+import { ALREADY_RECEIVED, alreadyReceived, paymentText } from "./handed";
 import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
@@ -20,6 +20,7 @@ import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
 import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, Segmented, TopBar, Toggle } from "./parts";
 import { Providers } from "./providers";
 import { NO_QR, readImage } from "./qr-decode";
+import { NOT_LICASH } from "./receive-logic";
 import { ScanSheet, useImageTarget } from "./scanner";
 import { useAdvanced } from "./prefs";
 import { Trail, useTrail } from "./trail";
@@ -469,7 +470,9 @@ export function Send() {
                 label="Open a payment file"
                 testid="open-file"
                 chosen={async ([file]) => {
-                  setText((await file!.text()).trim());
+                  const held = await paymentText(file!);
+                  if (held === null) return fail({ kind: "invalid", message: NOT_LICASH }, "Couldn't read it");
+                  setText(held);
                   setReading((n) => n + 1);
                 }}
               />

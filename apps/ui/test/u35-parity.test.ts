@@ -1,7 +1,7 @@
 // U35: a file opened in the app (Handover.kt, MainActivity.kt), and what the page's address may carry.
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { ALREADY_RECEIVED, BACKUP_OPENED, MOST_READ, alreadyReceived, fileArrived, handed, headOf } from "../src/handed";
+import { ALREADY_RECEIVED, BACKUP_OPENED, MOST_READ, alreadyReceived, fileArrived, handed, headOf, paymentText } from "../src/handed";
 import { SHARE_CLOSED, captureLaunchLink, takeLink, takeNotice } from "../src/payment-link";
 
 const PAYMENT = JSON.stringify({ hub: "https://hub.example", signed: "00", notes: [], unlock: "00" });
@@ -32,6 +32,23 @@ describe("what a file holds decides, not its name", () => {
     expect(read.head.length).toBe(MOST_READ);
     expect(read.more).toBe(true);
     expect((await headOf(new Blob([bytes("abc")]))).more).toBe(false);
+  });
+});
+
+describe("a payment file opened in Send or Receive", () => {
+  test("is its trimmed text, if no more than a payment can be", async () => {
+    expect(await paymentText(new Blob([bytes(`  ${PAYMENT}\n`)]))).toBe(PAYMENT);
+    expect(typeof (await paymentText(new Blob([new Uint8Array(MOST_READ).fill(97)])))).toBe("string");
+  });
+  test("is nothing if it has more than a payment can", async () => {
+    expect(await paymentText(new Blob([new Uint8Array(MOST_READ + 1).fill(97)]))).toBeNull();
+  });
+  test("is read through paymentText, never whole", async () => {
+    for (const name of ["send", "receive"]) {
+      const source = await Bun.file(`src/${name}.tsx`).text();
+      expect(source).toContain("paymentText(");
+      expect(source).not.toContain(".text()");
+    }
   });
 });
 
