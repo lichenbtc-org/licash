@@ -396,6 +396,72 @@ async fn a_wallet_of_schema_12_steps_to_13_keeping_its_locks_unrefused() {
     );
 }
 
+/// A wallet file of schema 12 whose lock an earlier version gave up opens
+/// with it as it was: no work is done at open, the hub is not asked, and
+/// its notes stay free.
+#[tokio::test]
+async fn a_wallet_of_schema_12_with_a_given_up_lock_opens_with_it_unchanged() {
+    let net = Net::new();
+    net.start(
+        HUB,
+        SpendFee {
+            base: Msat::sats(0),
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(net.clone())).unwrap();
+    wallet.add_hub(HUB).await.unwrap();
+    wallet
+        .receive(&net.pay(HUB, &wallet.address(), 100))
+        .unwrap();
+    wallet
+        .lock(
+            HUB,
+            &wallet.address(),
+            Msat::sats(40),
+            lock_hash(&[9; 32]),
+            None,
+        )
+        .await
+        .unwrap();
+    drop(wallet);
+    let rows = |db: &Connection| -> (Option<String>, i64, i64) {
+        db.query_row(
+            "SELECT abandoned, (SELECT COUNT(*) FROM notes WHERE spent_by IS NULL AND gone_at IS NULL),
+                (SELECT COUNT(*) FROM notes WHERE spent_kind = 'lock') FROM locks",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    };
+    {
+        let db = Connection::open(path(&dir)).unwrap();
+        db.execute_batch(
+            "UPDATE locks SET abandoned = 'Timing: refused', certificate = NULL;
+             UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_kind = 'lock';
+             ALTER TABLE locks DROP COLUMN refused;
+             ALTER TABLE locks DROP COLUMN void_refused;
+             ALTER TABLE locks DROP COLUMN legacy;
+             UPDATE schema_versions SET version = 12 WHERE component = 'wallet';",
+        )
+        .unwrap();
+    }
+    let asked = net.asked.lock().unwrap().len();
+    let wallet = Wallet::open(&path(&dir), Link(net.clone())).unwrap();
+    drop(wallet);
+    assert_eq!(net.asked.lock().unwrap().len(), asked);
+    let db = Connection::open(path(&dir)).unwrap();
+    let (abandoned, free, reserved) = rows(&db);
+    assert_eq!(abandoned.as_deref(), Some("Timing: refused"));
+    assert!(free > 0 && reserved == 0);
+    let (refused, void_refused, legacy): (Option<String>, Option<String>, i64) = db
+        .query_row("SELECT refused, void_refused, legacy FROM locks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!((refused, void_refused, legacy), (None, None, 0));
+}
+
 /// A wallet file of a later build is refused, and left byte for byte.
 #[test]
 fn a_wallet_of_a_later_schema_is_refused_and_left_as_it_is() {

@@ -40,7 +40,7 @@ pub(crate) use licash_store::now;
 /// tables, empty for every wallet before, whose withdrawals have none.
 /// 13 adds to `locks` the hub's refusal of a lock request and of its void,
 /// and a mark for locks an earlier version gave up: null, null and zero
-/// for every lock before.
+/// for every lock before, none of which is touched at open.
 pub(crate) const COMPONENT: &str = "wallet";
 pub(crate) const VERSION: i64 = 13;
 
@@ -202,7 +202,11 @@ ALTER TABLE locks ADD COLUMN refused TEXT;
 -- expiry. NULL while the void is not asked or not answered.
 ALTER TABLE locks ADD COLUMN void_refused TEXT;
 -- Set for a lock an earlier version gave up on its hub's word, which a
--- later version takes up again. Zero of every lock this version makes.
+-- later version takes up again to void its request at the hub: 1 once it
+-- did on resume, or gave it up again as its hub refused to void it; 2
+-- while a recovery's claim of its refund holds it, until given back.
+-- Zero of every lock before and of every lock made since, which a
+-- refusal never gives up.
 ALTER TABLE locks ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
 "
     };

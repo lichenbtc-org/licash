@@ -369,6 +369,10 @@ pub(crate) enum Voiding {
     Voided,
     /// The hub admitted the lock after all, and its certificate is kept.
     Certified,
+    /// The hub refused to void the request of a lock an earlier version
+    /// gave up, which was taken on again for it: given up as before, its
+    /// notes freed, for the reason it was given up.
+    Released(String),
     /// Nothing changed that ends the refusal: not asked, refused, not
     /// answered, or taken on elsewhere.
     Waiting,
@@ -858,6 +862,10 @@ impl<T: Transport> Wallet<T> {
                 .await?
             {
                 Voiding::Voided | Voiding::Waiting => return Ok(()),
+                Voiding::Released(reason) => {
+                    let id = hex::encode(id.as_bytes());
+                    return Err(Error::Abandoned { id, reason });
+                }
                 Voiding::Certified => {}
             }
         } else if !certified {
@@ -1022,7 +1030,9 @@ impl<T: Transport> Wallet<T> {
     ///   meanwhile, which owns its refund, as the hub's issuance is not
     ///   kept then;
     /// - [`Code::Admitted`]: its certificate, asked as for any lock;
-    /// - any other refusal: recorded, and the void never asked again.
+    /// - any other refusal: recorded, and the void never asked again; of a
+    ///   lock an earlier version gave up, which [`crate::legacy`] took on
+    ///   again, that gives it up as before ([`Voiding::Released`]).
     ///
     /// Nothing else answered leaves the lock as it was, for the next step.
     pub(crate) async fn void_request(
@@ -1074,17 +1084,17 @@ impl<T: Transport> Wallet<T> {
             }
             Err(Error::Refused { problem, .. }) => {
                 let reason = problem.to_string();
-                self.store.write(|tx| {
+                let released = self.store.write(|tx| {
                     tx.execute(
                         "UPDATE locks SET void_refused = ?2
                          WHERE id = ?1 AND refused IS NOT NULL AND certificate IS NULL
                             AND void_refused IS NULL",
                         params![id.as_bytes(), reason],
                     )?;
-                    Ok(())
+                    crate::legacy::release(tx, id)
                 })?;
                 tracing::warn!(id = %hex::encode(id.as_bytes()), %url, %reason, "refused lock not voided");
-                Ok(Voiding::Waiting)
+                Ok(released.map_or(Voiding::Waiting, Voiding::Released))
             }
             Err(e) => Err(e),
         }

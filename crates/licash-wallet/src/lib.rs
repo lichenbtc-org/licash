@@ -55,6 +55,7 @@ mod imports;
 mod inquiry;
 mod journal;
 mod lane;
+mod legacy;
 mod lightning;
 mod lnurl;
 mod locks;
@@ -643,7 +644,9 @@ pub struct Resumed {
     pub deposits: Vec<Deposit>,
     /// Given up or refused by their hubs, by id and why: the notes of a
     /// lock refused stay reserved until its hub voids it or it is
-    /// recovered.
+    /// recovered. A lock an earlier version gave up is taken on again to
+    /// have its request voided, and is listed here if its hub refuses to,
+    /// its notes free as before.
     pub abandoned: Vec<(String, String)>,
     /// Still under way, by id and why.
     pub pending: Vec<(String, String)>,
@@ -2634,6 +2637,7 @@ impl<T: Transport> Wallet<T> {
                 Err(e) => resumed.pending.push((key, e.to_string())),
             }
         }
+        self.take_up_given_up_locks().await?;
         let ids: Vec<[u8; 32]> = self.store.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT id FROM locks

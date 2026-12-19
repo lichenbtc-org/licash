@@ -191,7 +191,9 @@ impl<T: Transport> Wallet<T> {
     /// hub's refusal was a lie. Those of its inputs still free are its own
     /// again, not dropped as spent; a lock its hub certified or settled is
     /// as it was. The points of its inputs if `id` is a lock of the
-    /// wallet's, not certified, now under way.
+    /// wallet's, not certified, now under way. It is no given up lock of an
+    /// earlier version any more ([`crate::legacy`]): a refusal of it now
+    /// keeps its notes reserved.
     fn revive_lock(
         &self,
         id: &ProposalId,
@@ -200,7 +202,7 @@ impl<T: Transport> Wallet<T> {
         let ys: Vec<[u8; 64]> = inputs.iter().map(Message::to_bytes).collect();
         let (revived, live) = self.store.write(|tx| {
             let revived = tx.execute(
-                "UPDATE locks SET abandoned = NULL
+                "UPDATE locks SET abandoned = NULL, legacy = 0
                  WHERE id = ?1 AND abandoned IS NOT NULL AND certificate IS NULL",
                 [id.as_bytes()],
             )? == 1;

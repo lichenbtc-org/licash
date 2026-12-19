@@ -701,3 +701,319 @@ async fn a_lock_under_the_secret_of_a_refused_lock_is_refused() {
         .unwrap();
     assert_eq!(made.state, LockState::Locked);
 }
+
+/// The lock marks of the only lock of `alice`: given up, refused, its void
+/// refused, `legacy`, claimed.
+type Marks = (Option<String>, Option<String>, Option<String>, i64, bool);
+
+fn marks(alice: &Party_) -> Marks {
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    db.query_row(
+        "SELECT abandoned, refused, void_refused, legacy, claimed_by IS NOT NULL FROM locks",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )
+    .unwrap()
+}
+
+fn sql(alice: &Party_, statements: &str) {
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    db.execute_batch(statements).unwrap();
+}
+
+/// A lock of 10 that the hub refused with `fault`, then given up by an
+/// earlier version, its notes freed: a hub that voids nothing meanwhile,
+/// its flag left set.
+async fn given_up(net: &Arc<Net>, alice: &Party_, bob: &Party_, fault: Fault) -> String {
+    net.without_lock_void.store(true, SeqCst);
+    net.fail(licash_api::LOCK, fault);
+    let refused = alice
+        .wallet
+        .lock(
+            HUB,
+            &bob.wallet.address(),
+            Msat::sats(10),
+            lock_hash(&PREIMAGE),
+            None,
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Refused { .. })),
+        "{refused:?}"
+    );
+    sql(
+        alice,
+        "UPDATE locks SET abandoned = refused, refused = NULL;
+         UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_kind = 'lock';",
+    );
+    let lock = lock_of(alice, lock_hash(&PREIMAGE));
+    assert!(matches!(lock.state, LockState::Abandoned(_)));
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+    lock.id
+}
+
+/// A lock an earlier version gave up is taken on again at a hub that
+/// voids requests, and the void issues its refund: its notes are spent
+/// for it, the balance short of the refund's fee.
+#[tokio::test]
+async fn a_lock_given_up_by_an_earlier_version_is_voided_on_resume() {
+    let (net, alice, bob) = setup().await;
+    let id = given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+    net.without_lock_void.store(false, SeqCst);
+    let resumed = alice.wallet.resume().await.unwrap();
+    assert!(
+        matches!(resumed.locks[0].state, LockState::Voided(_)),
+        "{resumed:?}"
+    );
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(10));
+    let notes = alice.wallet.operation_notes(&id).unwrap();
+    assert_eq!(notes.spent.len(), 1);
+    assert_eq!(marks(&alice).3, 1);
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+}
+
+/// A void the hub refuses frees the notes again, as before, and the lock
+/// is never revived nor its void asked again.
+#[tokio::test]
+async fn a_lock_given_up_by_an_earlier_version_whose_void_is_refused_is_freed_again() {
+    let (net, alice, bob) = setup().await;
+    let id = given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+    net.without_lock_void.store(false, SeqCst);
+    net.fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let resumed = alice.wallet.resume().await.unwrap();
+    assert_eq!(resumed.abandoned.len(), 1, "{resumed:?}");
+    assert_eq!(resumed.abandoned[0].0, id);
+    assert!(resumed.abandoned[0].1.contains("Timing"), "{resumed:?}");
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Abandoned(_)
+    ));
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+    let (abandoned, refused, void_refused, legacy, claimed) = marks(&alice);
+    assert!(abandoned.is_some() && refused.is_none() && void_refused.is_some());
+    assert_eq!((legacy, claimed), (1, false));
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+}
+
+/// A hub that does not void requests leaves the lock as it was, now or on
+/// any resume, until it names the feature.
+#[tokio::test]
+async fn a_lock_given_up_by_an_earlier_version_is_left_at_a_hub_that_voids_nothing() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+    let before = marks(&alice);
+    let resumed = alice.wallet.resume().await.unwrap();
+    assert!(resumed.locks.is_empty() && resumed.abandoned.is_empty());
+    assert_eq!(marks(&alice), before);
+    assert_eq!(asked(&net, "/v1/lock/void"), 0);
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+    net.without_lock_void.store(false, SeqCst);
+    alice.wallet.resume().await.unwrap();
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Voided(_)
+    ));
+}
+
+/// With an input gone or spent elsewhere the lock is left exactly as it
+/// is: two signatures would be outstanding.
+#[tokio::test]
+async fn a_lock_given_up_with_an_input_gone_or_spent_is_left_as_it_is() {
+    for statement in [
+        "UPDATE notes SET gone_at = 1",
+        "UPDATE notes SET spent_by = x'01', spent_kind = 'send'",
+    ] {
+        let (net, alice, bob) = setup().await;
+        given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+        net.without_lock_void.store(false, SeqCst);
+        sql(&alice, statement);
+        let before = marks(&alice);
+        alice.wallet.resume().await.unwrap();
+        assert_eq!(marks(&alice), before, "{statement}");
+        assert_eq!(asked(&net, "/v1/lock/void"), 0, "{statement}");
+        assert!(matches!(
+            lock_of(&alice, lock_hash(&PREIMAGE)).state,
+            LockState::Abandoned(_)
+        ));
+    }
+}
+
+/// A stop after the lock was taken on again, before the hub answered the
+/// void, resumes with the void.
+#[tokio::test]
+async fn an_interrupted_void_of_a_lock_given_up_earlier_is_asked_again() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+    net.without_lock_void.store(false, SeqCst);
+    net.fail(licash_api::LOCK_VOID, Fault::Lost);
+    let resumed = alice.wallet.resume().await.unwrap();
+    assert_eq!(resumed.pending.len(), 1, "{resumed:?}");
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Refused(_)
+    ));
+    assert_eq!(marks(&alice).3, 1);
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+    alice.wallet.resume().await.unwrap();
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Voided(_)
+    ));
+    assert_eq!(available(&alice.wallet), Msat::sats(10));
+}
+
+/// A recovery after the lock's expiry claims the refund of a lock given
+/// up earlier, whose hub may hold its request: owed in full whatever the
+/// hub cites of it.
+#[tokio::test]
+async fn a_lock_given_up_earlier_is_claimed_as_its_refund_once_due() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Belied(Code::Timing)).await;
+    let kept = sent_lock(&alice.dir, &net.hub(HUB).info().keysets);
+    let cites = Evidence::Spend {
+        signed: kept,
+        unlock: None,
+    };
+    let recovered = recover(&net, &alice, 30, &[cites]).await;
+    assert!(recovered.notes.is_empty());
+    assert_eq!(recovered.locks.len(), 1);
+    assert!(matches!(
+        recovered.locks[0].source,
+        Source::OwnInputs { .. }
+    ));
+    assert_eq!(recovered.clean, 10);
+    assert!(
+        recovered.cited.iter().all(|owed| *owed == 10),
+        "{:?}",
+        recovered.cited
+    );
+    let (abandoned, refused, _, legacy, claimed) = marks(&alice);
+    assert!(abandoned.is_none() && refused.is_some());
+    assert_eq!((legacy, claimed), (2, true));
+}
+
+/// A lock given up whose refund is not due is not taken on again: its
+/// notes are claimed plain, as before, and what its request cited voids
+/// them.
+#[tokio::test]
+async fn a_lock_given_up_earlier_not_yet_due_is_claimed_as_plain_notes() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Belied(Code::Timing)).await;
+    let before = marks(&alice);
+    let kept = sent_lock(&alice.dir, &net.hub(HUB).info().keysets);
+    let cites = Evidence::Spend {
+        signed: kept,
+        unlock: None,
+    };
+    let recovered = recover(&net, &alice, 0, &[cites]).await;
+    assert_eq!(recovered.clean, 12);
+    assert!(
+        !recovered.cited.is_empty() && recovered.cited.iter().all(|owed| *owed == 0),
+        "its notes plain, what the request cited voids them: {:?}",
+        recovered.cited
+    );
+    assert!(recovered.locks.is_empty());
+    assert_eq!(recovered.notes.len(), 1);
+    assert_eq!(marks(&alice), before);
+}
+
+/// A claim narrowed to notes alone gives the revived lock back as given
+/// up, its notes free for the claim of them that follows.
+#[tokio::test]
+async fn a_claim_given_back_returns_a_revived_lock_to_given_up() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Belied(Code::Timing)).await;
+    let before = marks(&alice);
+    let recovered = recover(&net, &alice, 30, &[]).await;
+    assert_eq!(recovered.locks.len(), 1);
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+    alice.wallet.unclaim_notes(&CONTRACT).unwrap();
+    let (abandoned, refused, _, legacy, claimed) = marks(&alice);
+    assert!(abandoned.is_some() && refused.is_none());
+    assert_eq!((legacy, claimed), (0, false));
+    assert_eq!(marks(&alice), before);
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+    let keyset = net.hub(HUB).info().keysets[0].clone();
+    let slot = ClaimSlot {
+        id: CONTRACT,
+        keyset: *keyset.id(),
+        cap: 1_000,
+        max: 32,
+    };
+    let tip = net.view(HUB).height();
+    let (notes, locks) = alice
+        .wallet
+        .claim_with_locks(&CONTRACT, &[slot], tip, None, false)
+        .unwrap();
+    assert_eq!((notes.len(), locks.len()), (1, 0));
+}
+
+/// A lock revived for a claim and given back is marked as before, so a
+/// resume at a hub that voids requests still voids it later.
+#[tokio::test]
+async fn a_lock_given_back_is_voided_on_a_later_resume() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Refused(Code::Timing)).await;
+    recover(&net, &alice, 30, &[]).await;
+    assert_eq!(marks(&alice).3, 2);
+    alice.wallet.unclaim_notes(&CONTRACT).unwrap();
+    assert_eq!(marks(&alice).3, 0);
+    net.without_lock_void.store(false, SeqCst);
+    alice.wallet.resume().await.unwrap();
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Voided(_)
+    ));
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+}
+
+/// One whose void its hub refused stays so when given back: never asked
+/// again.
+#[tokio::test]
+async fn a_lock_given_back_whose_void_was_refused_stays_marked() {
+    let (net, alice, bob) = setup().await;
+    given_up(&net, &alice, &bob, Fault::Belied(Code::Timing)).await;
+    net.without_lock_void.store(false, SeqCst);
+    net.fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    alice.wallet.resume().await.unwrap();
+    let before = marks(&alice);
+    assert_eq!((before.2.is_some(), before.3), (true, 1));
+    recover(&net, &alice, 30, &[]).await;
+    assert_eq!(marks(&alice).3, 2);
+    alice.wallet.unclaim_notes(&CONTRACT).unwrap();
+    assert_eq!(marks(&alice), before);
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, "/v1/lock/void"), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(12));
+}
+
+/// A lock the hub shows made, taken on again from a given up one, is a
+/// lock of this version: refused again, it stays reserved though its
+/// hub refuses to void it.
+#[tokio::test]
+async fn a_lock_shown_made_and_refused_again_stays_reserved() {
+    let (net, alice, bob) = setup().await;
+    let id = given_up(&net, &alice, &bob, Fault::Belied(Code::Timing)).await;
+    sql(&alice, "UPDATE locks SET legacy = 1");
+    alice.wallet.check().await.unwrap();
+    assert_eq!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Requested
+    );
+    assert_eq!(marks(&alice).3, 0);
+    net.without_lock_void.store(false, SeqCst);
+    net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
+    net.fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let again = alice.wallet.follow_lock(&id).await;
+    assert!(matches!(&again, Err(Error::Refused { .. })), "{again:?}");
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Refused(_)
+    ));
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+}

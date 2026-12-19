@@ -718,6 +718,10 @@ impl<T: Transport> Wallet<T> {
                 .await?
             {
                 Voiding::Voided | Voiding::Waiting => return Ok(()),
+                Voiding::Released(reason) => {
+                    let id = hex::encode(id.as_bytes());
+                    return Err(Error::Abandoned { id, reason });
+                }
                 Voiding::Certified => {}
             }
         } else if !certified {

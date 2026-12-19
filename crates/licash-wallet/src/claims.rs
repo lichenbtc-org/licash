@@ -540,7 +540,13 @@ impl<T: Transport> Wallet<T> {
     /// whose activation is at depth by `tip`, of those `pays` keeps: an
     /// activation the claim's chain would not show voids it all, so the
     /// caller checks each against it. With `uncertified`, the refunds of
-    /// the wallet's locks its hub never certified too, on their own inputs.
+    /// the wallet's locks its hub never certified too, on their own inputs,
+    /// and those an earlier version gave up, whose refunds are due, are
+    /// taken on again for it, as their hub may hold their requests
+    /// (`crate::legacy`): [`Wallet::unclaim_notes`] gives them back as
+    /// given up. A hub that kept such a request can then void none of
+    /// their notes, for the claim owes the refund, at the cost of the
+    /// refund's fee if it never did.
     ///
     /// The payments of the keyset's notes never signed are given up first,
     /// for good, their notes claimed as any: their hub can release none.
@@ -561,8 +567,18 @@ impl<T: Transport> Wallet<T> {
                 ));
             }
             give_up_unsigned(t, keyset.id())?;
+            let revived = match uncertified {
+                true => crate::legacy::revive_for_claim(t, &keyset, tip)?,
+                false => vec![],
+            };
             let due = self.due_locks(t, &keyset, tip, pays, uncertified)?;
             let (cap, max, locks) = fit(&slot, due);
+            for id in revived
+                .iter()
+                .filter(|id| !locks.iter().any(|l| l.id == **id))
+            {
+                crate::legacy::release(t, id)?;
+            }
             let left: Vec<_> = (slots.iter())
                 .map(|s| match s.id == *id {
                     true => ClaimSlot { cap, max, ..*s },
@@ -1234,16 +1250,21 @@ impl<T: Transport> Wallet<T> {
                 }
             }
             let freed = freed + crate::imports::release(t, id)?;
-            let locks = t.execute(
-                "UPDATE locks SET claimed_by = NULL WHERE claimed_by = ?1",
-                [id],
-            )? + t.execute(
-                "UPDATE owed_locks SET claimed_by = NULL WHERE claimed_by = ?1",
-                [id],
-            )? + t.execute(
-                "UPDATE owed_tx_locks SET claimed_by = NULL WHERE claimed_by = ?1",
-                [id],
-            )? + crate::imports::release_locks(t, id)?;
+            let locks = crate::legacy::give_back(t, id)?;
+            let locks = locks
+                + t.execute(
+                    "UPDATE locks SET claimed_by = NULL WHERE claimed_by = ?1",
+                    [id],
+                )?
+                + t.execute(
+                    "UPDATE owed_locks SET claimed_by = NULL WHERE claimed_by = ?1",
+                    [id],
+                )?
+                + t.execute(
+                    "UPDATE owed_tx_locks SET claimed_by = NULL WHERE claimed_by = ?1",
+                    [id],
+                )?
+                + crate::imports::release_locks(t, id)?;
             Ok((freed, locks))
         })?;
         tracing::info!(id = %hex::encode(id), freed, locks, "claimed notes given back");
