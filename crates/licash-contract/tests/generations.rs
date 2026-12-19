@@ -34,7 +34,7 @@
 //! before were retired, and graph 19 is the first with value notes, frozen
 //! under statement program `00bfbfef…`; graph 20 (64 outputs a branch and
 //! transaction locks) under `00856902…`; graph 21 (point locks) under
-//! `00a4c02f…`. To add a generation, build its
+//! `00a4c02f…`; graph 22 (signed receipts) under `00959fd8…`. To add a generation, build its
 //! program, then run the three writers with `LICASH_FIXTURES_WRITE=1
 //! LICASH_FIXTURE_GRAPH=<id> LICASH_FIXTURE_PROGRAM=<program id, 64 hex>`:
 //! `write_generation` here, `write_generation_rows` in `src/opening.rs` (lib
@@ -64,7 +64,7 @@ use lichen_btc::bitcoin::{OutPoint, Txid};
 /// program that reads its Base (`SIGNET` of apps/contracts when it was
 /// added, 64 hex digits). Its directory is [`name`]'s. Adding one is adding
 /// a line and a directory.
-const GENERATIONS: [(u32, &str); 3] = [
+const GENERATIONS: [(u32, &str); 4] = [
     (
         19,
         "00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a",
@@ -76,6 +76,10 @@ const GENERATIONS: [(u32, &str); 3] = [
     (
         21,
         "00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324",
+    ),
+    (
+        22,
+        "00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8",
     ),
 ];
 
@@ -388,6 +392,16 @@ fn generation_21_is_frozen() {
     assert!(
         GENERATIONS.iter().any(|(graph, _)| *graph == 21),
         "add (21, <program id>) to GENERATIONS once its fixtures are written"
+    );
+}
+
+/// Graph 22, of signed receipts, is frozen with the program that reads
+/// them, beside graph 19's, 20's and 21's, which its contracts keep.
+#[test]
+fn generation_22_is_frozen() {
+    assert!(
+        GENERATIONS.iter().any(|(graph, _)| *graph == 22),
+        "add (22, <program id>) to GENERATIONS once its fixtures are written"
     );
 }
 
