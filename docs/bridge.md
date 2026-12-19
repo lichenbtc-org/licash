@@ -246,7 +246,9 @@ or NIP-04 as the request was, and publishes its info event hourly. A
 connection reads only its own activity: `lookup_invoice` and
 `list_transactions` return the payments and invoices that connection
 made, their proofs included, and never the owner's or another
-connection's. `get_balance` is what the connection may still spend, the
+connection's; a `pay_invoice` of an invoice the owner or another
+connection paid, or is paying, is refused rather than answered with its
+proof. `get_balance` is what the connection may still spend, the
 lower of the account's balance and its budget's left; one that only
 receives is refused it and is not offered it. A
 payment reserves its amount and the most fee first; what it did not spend

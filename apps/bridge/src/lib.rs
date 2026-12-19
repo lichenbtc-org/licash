@@ -1142,10 +1142,16 @@ impl<T: Transport> Bridge<T> {
             // A failed payment holds nothing and owns nothing: whichever
             // account asks next takes it over, so a failure never keeps
             // others from paying the invoice. Under way or paid, it is
-            // its account's.
+            // its account's, and a connection's if one made it: another
+            // connection is not shown its proof.
             if earlier.state != State::Failed {
                 if earlier.account != id {
                     return Err(Error::Restricted("an invoice another account pays".into()));
+                }
+                if link.is_some_and(|link| earlier.connection != Some(link.key)) {
+                    return Err(Error::Restricted(
+                        "an invoice another connection, or the owner, pays".into(),
+                    ));
                 }
                 drop(turn);
                 return self.follow_payment(&hash).await;

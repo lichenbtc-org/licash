@@ -1147,6 +1147,88 @@ async fn a_connection_lists_and_looks_up_only_its_own_payments_and_invoices() {
     }
 }
 
+/// An invoice paid already, or being paid, is answered as its payment
+/// stands to the connection that pays it alone, and to the owner: another
+/// connection, or one asking what the owner paid, is refused at once,
+/// shown no proof and charged nothing.
+#[tokio::test]
+async fn a_connection_paying_an_invoice_paid_otherwise_is_refused_its_proof() {
+    let net = Net::new(false).await;
+    let owner = net.owner(80_000).await;
+    let mut uris = Vec::new();
+    for _ in 0..2 {
+        let connected = net
+            .bridge
+            .connect(&owner, &connect(&[Permission::Pay], None))
+            .unwrap();
+        uris.push(NostrWalletConnectUri::parse(&connected.uri).unwrap());
+    }
+    let (a, b) = (&uris[0], &uris[1]);
+    let pay = |invoice: &String| {
+        nip47::Request::pay_invoice(PayInvoiceRequest {
+            id: None,
+            invoice: invoice.clone(),
+            amount: None,
+        })
+    };
+    let refused = |answer: nip47::Response| {
+        assert!(answer.result.is_none(), "{answer:?}");
+        let error = answer.error.unwrap();
+        assert_eq!(error.code, ErrorCode::Restricted, "{}", error.message);
+        assert!(
+            error.message.contains("another connection"),
+            "{}",
+            error.message
+        );
+    };
+    let withdraw = |invoice: &String| bridge::Withdraw {
+        invoice: invoice.clone(),
+        max_fee: None,
+    };
+
+    let owners = [7; 32];
+    let owners_request = net
+        .node
+        .invoice(10_000, lock_hash(&owners), 18, Outcome::Pay(owners));
+    let withdrawn = net
+        .bridge
+        .withdraw(&owner, &withdraw(&owners_request))
+        .await;
+    assert_eq!(withdrawn.unwrap().state, State::Settled);
+    let preimage = [5; 32];
+    let a_request = net
+        .node
+        .invoice(10_000, lock_hash(&preimage), 18, Outcome::Pay(preimage));
+    let paid = ask(&net, a, pay(&a_request), Nip47Ciphers::NIP44V2).await;
+    let Some(ResponseResult::PayInvoice(paid)) = paid.result else {
+        panic!("{paid:?}");
+    };
+    assert_eq!(paid.preimage, hex::encode(preimage));
+
+    let before = (balance(&net, &owner), net.node.sent().len());
+    for (asker, request) in [(b, &a_request), (b, &owners_request), (a, &owners_request)] {
+        refused(ask(&net, asker, pay(request), Nip47Ciphers::NIP44V2).await);
+    }
+    // Its own again, and the owner: the same payment, paid once.
+    let again = ask(&net, a, pay(&a_request), Nip47Ciphers::NIP04).await;
+    let Some(ResponseResult::PayInvoice(again)) = again.result else {
+        panic!("{again:?}");
+    };
+    assert_eq!(again.preimage, hex::encode(preimage));
+    let owners_view = net.bridge.withdraw(&owner, &withdraw(&a_request)).await;
+    assert_eq!(owners_view.unwrap().preimage, Some(hex::encode(preimage)));
+    assert_eq!((balance(&net, &owner), net.node.sent().len()), before);
+
+    // Being paid by one: the other is refused at once, not kept waiting.
+    let request = net.node.invoice(10_000, [11; 32], 18, Outcome::Hang);
+    tokio::time::pause();
+    let under_way = ask(&net, a, pay(&request), Nip47Ciphers::NIP44V2).await;
+    assert_eq!(under_way.error.unwrap().code, ErrorCode::Other);
+    let started = tokio::time::Instant::now();
+    refused(ask(&net, b, pay(&request), Nip47Ciphers::NIP44V2).await);
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
 /// What a connection asks the balance of is what it may still spend: the
 /// lower of its account's and its budget's left. One that only receives
 /// is not told, nor offered it.

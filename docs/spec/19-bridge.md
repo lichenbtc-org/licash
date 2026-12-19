@@ -687,7 +687,7 @@ Checks, in order. Each failure answers with the code given.
 6. The invoice has not expired, else `OTHER`.
 7. The amount is at most the bridge's `max_payment` of its info document, if it has one, else `QUOTA_EXCEEDED`.
 8. No payment of this invoice's payment hash is being made in this instant by this bridge, else `OTHER` (`under way: this invoice is being paid now`).
-9. If the bridge already holds a payment of this hash that is under way or settled, it is not made again: if it is another account's, `RESTRICTED` (`restricted: an invoice another account pays`); if it is this account's, the answer is that payment as it stands, as at the end of this list (also when another connection of the account made it). A payment that failed is held by nobody: this request makes a new attempt, whichever account made the first.
+9. If the bridge already holds a payment of this hash that is under way or settled, it is not made again: if it is another account's, `RESTRICTED` (`restricted: an invoice another account pays`); if this connection made it, the answer is that payment as it stands, as at the end of this list; if another connection of the account or its owner made it, `RESTRICTED` (`restricted: an invoice another connection, or the owner, pays`), so that a connection is never shown the proof of a payment it did not make. A payment that failed is held by nobody: this request makes a new attempt, whichever account made the first.
 10. The account's balance is at least the invoice's amount, else `INSUFFICIENT_BALANCE`.
 11. The bridge asks its swap provider and hub what paying the invoice costs on top of its amount: the provider's fee (its routing fees included) and the hub's fee on the lock to the provider ([12-swaps.md](12-swaps.md)). The provider is asked only now: with none named, the answer is `INTERNAL` (`unavailable: the bridge names no swap provider to use Lightning through`). A refusal here is `OTHER` if the provider or hub cannot pay such an invoice, `PAYMENT_FAILED` if the wallet reports a fee that rose, a refusal or an abandonment, and `INTERNAL` otherwise (including no provider named and a wallet that holds too little).
 12. The payment reserves $`\mathit{amount} + \mathit{fees}`$, called the reserve. Under one atomic update with the checks that follow: the bridge is not frozen, else `RESTRICTED`; the connection is still live, else `UNAUTHORIZED`; the reserve is at most the connection's `max_payment`, if it has one, else `QUOTA_EXCEEDED`; the connection's spending in its current period plus the reserve is at most its budget, if it has one, else `QUOTA_EXCEEDED`; the account's balance is at least the reserve, else `INSUFFICIENT_BALANCE`. The reserve is then taken from the account's balance and the payment is recorded as pending.
@@ -701,7 +701,7 @@ If the payment is still pending after step 13, the bridge stops holding the requ
 | Failed | `PAYMENT_FAILED`, the message saying why. |
 | Pending | `OTHER`, `under way: not paid yet: ask with lookup_invoice later`. An app that gets this does not know the payment failed. |
 
-Asking again with the same invoice answers the same payment (step 9). The failure of a payment is not an answer to be retried blindly: a client MUST look the payment up if it got the pending answer or none.
+Asking again with the same invoice, by the connection that made the payment, answers the same payment (step 9). The failure of a payment is not an answer to be retried blindly: a client MUST look the payment up if it got the pending answer or none.
 
 ### `make_invoice`
 
