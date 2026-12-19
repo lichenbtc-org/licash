@@ -237,13 +237,14 @@ A prefix is the first bytes of the encoding it starts, and a reader MUST refuse 
 
 ## Feature names
 
-**Reference:** `crates/licash-api/src/lib.rs` (`FEATURE_REFUND_RELEASED`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_COSIGN`, `FEATURE_FORCED_DISPUTES`), `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`), `crates/licash-api/src/swaps.rs` (`FEATURE_RECEIVE_EXACT`, `FEATURE_LIGHTNING_QUOTE`, `FEATURE_RELEASE`, `FEATURE_POINT_SWAPS`, `FEATURE_PARTS`, `FEATURE_COSIGN`)
+**Reference:** `crates/licash-api/src/lib.rs` (`FEATURE_REFUND_RELEASED`, `FEATURE_LOCK_VOID`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_COSIGN`, `FEATURE_FORCED_DISPUTES`), `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`), `crates/licash-api/src/swaps.rs` (`FEATURE_RECEIVE_EXACT`, `FEATURE_LIGHTNING_QUOTE`, `FEATURE_RELEASE`, `FEATURE_POINT_SWAPS`, `FEATURE_PARTS`, `FEATURE_COSIGN`)
 
 A feature is a string in the `features` array of an info document. A name is meant by the document that lists it: `point-locks` is a hub's feature and a swap provider's, two promises under one name, and `cosign` is a swap provider's only. The bridge's info document has no `features` field ([19-bridge.md](19-bridge.md#the-info-document)): a bridge names none.
 
 | Name | Named by | What it promises | Chapter |
 | --- | --- | --- | --- |
 | `refund-released` | Hub | It serves `POST /v1/refund/released`, the refund of a lock before it expires on the release of its Pay outputs | [04-hub-api.md](04-hub-api.md#features), [06-locks.md](06-locks.md#post-v1refundreleased) |
+| `lock-void` | Hub | It serves `POST /v1/lock/void`, the refund of a lock request it never admitted | [04-hub-api.md](04-hub-api.md#features), [06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid) |
 | `tx-locks` | Hub | It admits locks of a transaction's terms: every one of its contracts reads them | [04-hub-api.md](04-hub-api.md#features), [06-locks.md](06-locks.md#transaction-terms) |
 | `point-locks` | Hub | It admits point locks: every one of its contracts reads them | [04-hub-api.md](04-hub-api.md#features), [06-locks.md](06-locks.md#point-terms) |
 | `point-locks` | Swap provider | It takes swaps of notes under point locks, between hubs that name `point-locks` themselves | [12-swaps.md](12-swaps.md#features), [Swapping notes between hubs](12-swaps.md#swapping-notes-between-hubs) |
@@ -280,6 +281,7 @@ The table lists every code a problem document carries. The status is that of `Co
 | `timing` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#acceptable-expiry-depth-and-start) |
 | `preimage` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#post-v1settle) |
 | `settled` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#settling-refunding-and-deciding) |
+| `admitted` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid) |
 | `lock_expired` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#post-v1settle) |
 | `unexpired` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#post-v1refund) |
 | `activated` | 409 | Hub | [04-hub-api.md](04-hub-api.md#problems), [06-locks.md](06-locks.md#post-v1refund) |

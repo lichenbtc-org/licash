@@ -103,6 +103,17 @@ gets them empty at its first start) and cites them against any claim of the
 notes they gave up, as it cites an owner-signed spend. A lock refunded so
 and activated in time raises no alert, as its pay is given up.
 
+A lock request the hub refused, and never admitted, is voided by
+`POST /v1/lock/void` (the feature `lock-void`), with the body of
+`POST /v1/lock`: the hub issues its refund branch, which its owners signed
+with the rest, at once, retires its inputs by the request, and counts the
+refund fee. It checks the refund branch's fee floor, the witness and that it can
+cite the spend, and nothing of the lock's checkpoint, timing, sync, or the
+pay branch's fee. A lock it admitted is `admitted`, and a voided request is
+never admitted after: `settled`. The hub keeps the request in the `voided`
+component, which a hub of before is given, empty, when it first opens its file,
+and cites it against any claim of the notes it retired.
+
 The wallet gives up what a lock pays it with `Wallet::release_incoming`,
 which records the release (table `lock_releases` of the wallet, version 9: a
 wallet of version 8 gets it empty at its first open) before returning it, and

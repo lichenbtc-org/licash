@@ -101,7 +101,8 @@ The status follows from the code, as the table gives it. A client MUST decide by
 | `checkpoint` | 409 | The lock names a checkpoint the hub does not follow. |
 | `timing` | 409 | The lock's expiry or depth is outside what `locks` of the info allows. |
 | `preimage` | 409 | Not the preimage of the lock's hash, nor the scalar of its point. |
-| `settled` | 409 | The lock was settled the other way. |
+| `settled` | 409 | The lock was settled the other way, or the request was voided ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)) and is no more admitted. |
+| `admitted` | 409 | The hub admitted this lock, so it is no more voidable: its certificate is at `POST /v1/lock`, its state at `GET /v1/lock/{id}`. |
 | `lock_expired` | 409 | The lock expired before it was paid: it is refunded. |
 | `unexpired` | 409 | The lock has not expired at depth: retry later. |
 | `activated` | 409 | The lock was activated on Bitcoin in time: it pays. |
@@ -303,7 +304,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 
 ## Versions and features
 
-**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `Info::features`, `Info::outputs_allowed`, `FEATURE_REFUND_RELEASED`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_FORCED_DISPUTES`); `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`); `crates/licash-hub/src/lib.rs` (`Hub::advertise`, `Hub::max_outputs`, `Reads`); `apps/hub/src/lib.rs` (`info`); `apps/contracts/src/hub/outputs.rs` (`allowed`).
+**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `Info::features`, `Info::outputs_allowed`, `FEATURE_REFUND_RELEASED`, `FEATURE_LOCK_VOID`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_FORCED_DISPUTES`); `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`); `crates/licash-hub/src/lib.rs` (`Hub::advertise`, `Hub::max_outputs`, `Reads`); `apps/hub/src/lib.rs` (`info`); `apps/contracts/src/hub/outputs.rs` (`allowed`).
 
 ### Protocol version
 
@@ -319,6 +320,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 | Feature | The hub promises | A client may, only when it is named |
 | --- | --- | --- |
 | `refund-released` | It serves `POST /v1/refund/released`, the refund of a lock before it expires, on the release of its Pay outputs by their owners ([06-locks.md](06-locks.md)). | Ask for that early refund. Hubs before it have no such path. |
+| `lock-void` | It serves `POST /v1/lock/void`, which issues the refund branch of a lock request it never admitted ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)). | Ask that refund of a refused lock request. Hubs before it have no such path. |
 | `tx-locks` | It admits locks of a transaction's terms (the `transaction` field of `POST /v1/lock`, decided at `POST /v1/lock/{id}/decide`): every one of its contracts reads them ([06-locks.md](06-locks.md)). | Make a transaction lock there. |
 | `point-locks` | It admits point locks: timed locks paid by the scalar of a point rather than a preimage, which every one of its contracts reads ([06-locks.md](06-locks.md)). | Make a point lock there, and a swap of notes between hubs that both name it ([12-swaps.md](12-swaps.md)). |
 | `dust-donations` | It takes a dust donation ([Dust donations](#dust-donations)). | Give it a balance too small to pay out. |
@@ -329,7 +331,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 
 When the reference hub names them:
 
-- `dust-donations` and `refund-released` always.
+- `dust-donations`, `refund-released` and `lock-void` always.
 - `note` while it runs its inbox.
 - `forced-disputes` while it is built and told to dispute on request.
 - `tx-locks` while every contract it has not ended reads transaction locks (is of a graph that does) and the hub quotes such a graph. A hub with no contracts never names it.
@@ -439,6 +441,7 @@ Every route a hub serves, in its API version 1. A route under a condition that t
 | `POST /v1/refund` | `lock` | `issuances` | Always. | [06-locks.md](06-locks.md) |
 | `POST /v1/lock/{id}/decide` | none | `branch`, `issuances` | Always. For transaction locks. | [06-locks.md](06-locks.md) |
 | `POST /v1/refund/released` | `lock`, `releases` | `issuances` | The feature `refund-released`. | [06-locks.md](06-locks.md) |
+| `POST /v1/lock/void` | `keyset`, `signed`, `witness`, optional `transaction` (ignored) | `issuances` | The feature `lock-void`. | [06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid) |
 | `GET /v1/inbox?after={seq}` | query | The feed after `seq` | The hub keeps payments (`keeping`). | [15-delivery.md](15-delivery.md) |
 | `POST /v1/inbox/take` | `payments` of `{seq, key}` | `payments` | The hub keeps payments. | [15-delivery.md](15-delivery.md) |
 | `POST /v1/inbox/ack` | `acks` of `{key, ack}` | `acked` | The hub keeps payments. | [15-delivery.md](15-delivery.md) |

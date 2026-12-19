@@ -179,8 +179,9 @@ The info's `features` ([04-hub-api.md](04-hub-api.md)) name what a hub reads:
 | `tx-locks` | Every contract of the hub that is not ended is of a graph that reads transaction locks (graph 20 or later) and the hub quotes one. A hub that does not name it MUST refuse a transaction lock. |
 | `point-locks` | Every contract of the hub that is not ended is of graph 21 or later and the hub quotes one. A hub that does not name it MUST refuse a point lock. |
 | `refund-released` | The hub answers `POST /v1/refund/released`. |
+| `lock-void` | The hub answers `POST /v1/lock/void`. |
 
-A lock admitted while a feature was named is served whatever is read later. A wallet makes a lock of a kind only at a hub naming its feature, and asks for an early refund only of a hub naming `refund-released`.
+A lock admitted while a feature was named is served whatever is read later. A wallet makes a lock of a kind only at a hub naming its feature, asks for an early refund only of a hub naming `refund-released`, and voids a refused lock request only at a hub naming `lock-void`.
 
 ### Acceptable expiry, depth and start
 
@@ -238,7 +239,7 @@ The hub makes these checks in this order. Each failure answers a problem ([04-hu
 | 4 | The proposal has a lock part. | `not_a_lock` |
 | 5 | The terms are not a transaction lock's (the request has no `transaction`). | `not_a_lock` |
 | 6 | The authorization is plain. | `not_a_lock` |
-| 7 | The proposal id is not that of a lock already admitted. If it is, the hub answers the stored certificate now ([Repeating](#repeating)). | none |
+| 7 | The proposal id is not that of a lock already admitted. If it is, the hub answers the stored certificate now ([Repeating](#repeating)). If the request was voided ([Voiding a lock request](#voiding-a-lock-request-post-v1lockvoid)), the hub refuses it. | none, `settled` |
 | 8 | Of a point lock, the hub names `point-locks`. | `unavailable` |
 | 9 | Each branch has no more outputs than the hub takes. | `invalid` |
 | 10 | Each branch's fee is at least its due ([The lock proposal](#the-lock-proposal)). | `fee` |
@@ -261,7 +262,7 @@ The hub makes these checks in this order, after checks 1 to 3 above:
 | 4 | The proposal has a lock part. | `not_a_lock` |
 | 5 | The terms are a transaction lock's. | `invalid` |
 | 6 | The authorization is plain. | `not_a_lock` |
-| 7 | The proposal id is not that of a transaction lock already admitted (else the stored certificate is answered). | none |
+| 7 | The proposal id is not that of a transaction lock already admitted (else the stored certificate is answered), nor of a request voided. | none, `settled` |
 | 8 | The hub names `tx-locks`. | `unavailable` |
 | 9 | `transaction` is at most the number of bytes its contracts read (the least `max_transaction_bytes` of the limits of its contracts' Bases, [07-contract.md](07-contract.md)), is not 64 bytes long, parses as a transaction in the canonical form without witnesses (parsing it and serializing it again without witnesses gives the same bytes), has the terms' `txid`, is not a coinbase, and has at least one input. | `invalid` |
 
@@ -458,6 +459,33 @@ For a transaction lock only. The path is as in [Lock state](#lock-state-get-v1lo
 | 4 | The branch has not changed in the transaction that records it. | `unexpired`, `settled` |
 
 Asked before the lock is decided, the hub answers `unexpired` and records nothing: a wallet retries later. Asked again once decided, it answers the same. The hub does not need a synced scan to answer it.
+
+## Voiding a lock request (POST /v1/lock/void)
+
+**Reference:** `crates/licash-api/src/lib.rs` (`LOCK_VOID`, `FEATURE_LOCK_VOID`, `Code::Admitted`), `crates/licash-hub/src/locks.rs` (`Hub::void_lock`), `crates/licash-hub/src/evidence.rs` (`Hub::spend`), `apps/hub/src/lib.rs` (`lock_void`)
+
+A lock request carries the owners' signatures of the whole proposal, both branches. A hub that refuses it (for its timing, its checkpoint, its fee, a gate that is closed) admits no lock, yet it holds a signed spend of the inputs that it could cite against a claim of them ([10-recovery.md](10-recovery.md)). A wallet that frees the inputs of a refused request would let such a hub keep the request and void the notes later. So a wallet keeps the inputs reserved after any refusal, and asks the hub to void the request: the hub issues the Refund branch the owners signed already, makes no signature of theirs, and retires the inputs by the request it holds.
+
+The body is the same as the body of `POST /v1/lock`, and the answer is `{"issuances": [hex]}` of the Refund branch, as `POST /v1/refund` answers it. A hub that answers it names `lock-void`. A `transaction` in the body is ignored: a transaction lock's request is voided the same, with no look at its transaction.
+
+| # | Check | Code |
+| --- | --- | --- |
+| 1 | The body decodes and the signed proposal verifies, as checks 1 to 3 of a lock. | `invalid`, `unknown_keyset` |
+| 2 | The proposal has a lock part, and its authorization is plain. | `not_a_lock` |
+| 3 | The id is not that of a lock the hub admitted (hash, point or transaction, in any state, or its own). | `admitted` |
+| 4 | If the request was voided already, the stored issuances are answered now, and nothing is committed. | none |
+| 5 | Each branch has no more outputs than the hub takes. | `invalid` |
+| 6 | The Refund branch's fee is at least its due ([The lock proposal](#the-lock-proposal)). The Pay branch's fee is not checked. | `fee` |
+| 7 | The witness verifies, as check 11 of a lock. | `invalid` |
+| 8 | The spend is one the hub can cite, as check 12 of a lock. | `invalid` |
+| 9 | No output commitment of the Refund branch is issued or reserved already. | `reissued` |
+| 10 | No input is spent by another proposal or held by a claim on Bitcoin. | `spent` |
+
+The hub makes checks 3 and 9 to 10 and the records atomically. The hub makes none of check 13 of a lock: not the checkpoint, the timing, the depth, the sync of its scan, nor whether a point lock is read yet. On success the hub records the request as signed, reserves and issues the Refund branch's outputs, retires the inputs, and counts the refund fee as income. It reserves nothing of the Pay branch, which it never issues.
+
+A voided request is never admitted afterwards: `POST /v1/lock` answers it `settled`, and `GET /v1/lock/{id}` of its id, `POST /v1/settle` and `POST /v1/refund` answer `unknown_lock`. A lock the hub admitted is never voided, whatever its state: `admitted`. The two exclude each other in one atomic step, so that no request is both.
+
+Voiding is safe because no payee can be paid by a lock the hub did not certify: a payee's claim of a Pay output rests on the hub's certificate ([The certificate](#the-certificate)), a voided request has none, and the hub issues its Pay branch never. The owners signed the Refund branch with the rest, so issuing it adds no authority that the request did not give: the notes of the Refund outputs are the payer's, and its inputs are retired as the request's owner-signed spend, which the hub cites against any claim of them as it cites a lock's.
 
 ## The hub's own locks
 
