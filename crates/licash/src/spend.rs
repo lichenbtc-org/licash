@@ -499,9 +499,13 @@ impl SignatureTerms {
 
     /// What the key signs to pay `source`: its id and the commitment.
     pub fn digest(&self, source: &ProposalId) -> [u8; 32] {
+        Self::acceptance_digest(source, self.commitment())
+    }
+
+    pub(crate) fn acceptance_digest(source: &ProposalId, commitment: &[u8; 32]) -> [u8; 32] {
         tagged_hash(
             "licash/signature-lock-accept/v1",
-            &[source.as_bytes(), self.commitment()],
+            &[source.as_bytes(), commitment],
         )
     }
 

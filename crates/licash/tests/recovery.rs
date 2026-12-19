@@ -5866,12 +5866,10 @@ fn the_signature_of_a_signature_lock_voids_its_refund_and_discloses_all_of_it() 
     };
     assert!(decide(&l.o, &request, &p, &witness, &[preimage], Some(&chain)).is_err());
 
-    // Nor is a signature a secret of a hash or a point lock.
-    for lock in [point_lock(SIGNATURE_GRAPH, Z)] {
-        let (p, request, witness) = lock.file(Branch::Refund, None, None).unwrap();
-        let evidence = cited(lock.id(), acceptance(&bob_key(), RECEIPT, &lock.id()));
-        assert!(decide(&lock.o, &request, &p, &witness, &[evidence], Some(&chain)).is_err());
-    }
+    let lock = point_lock(SIGNATURE_GRAPH, Z);
+    let (p, request, witness) = lock.file(Branch::Refund, None, None).unwrap();
+    let evidence = cited(lock.id(), acceptance(&bob_key(), RECEIPT, &lock.id()));
+    assert!(decide(&lock.o, &request, &p, &witness, &[evidence], Some(&chain)).is_err());
 
     // Two different signatures of one source are two secrets of it: none is
     // disclosed.

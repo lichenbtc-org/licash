@@ -695,6 +695,9 @@ fn evidence_json(e: &Evidence) -> Value {
         Evidence::PayPreimage { source, preimage } => json!({
             "kind": "pay_preimage", "secret": h(preimage), "source": h(source.as_bytes()),
         }),
+        Evidence::PaySignature { source, signature } => json!({
+            "kind": "pay_signature", "signature": h(signature.0), "source": h(source.as_bytes()),
+        }),
         Evidence::Expired { source } => {
             json!({ "kind": "expired", "source": h(source.as_bytes()) })
         }

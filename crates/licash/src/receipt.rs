@@ -130,22 +130,27 @@ impl Order {
 
     /// The public key specific to this order. The hub sees only this key
     /// and the commitment, while the verifier can check the recipient.
-    pub fn signature_terms(
-        &self,
-        checkpoint: [u8; 32],
-        depth: u32,
-    ) -> Result<SignatureTerms, Error> {
+    pub fn signature_key(&self) -> Result<[u8; 32], Error> {
         self.validate()?;
         let point = self.recipient.spend().to_projective()? + generator_mul(&self.tweak()?);
         if point == k256::ProjectivePoint::IDENTITY {
             return Err(Error::InvalidPoint);
         }
+        Ok(Point::from_projective(&point).x_only())
+    }
+
+    /// The signature condition at the chosen checkpoint and confirmation depth.
+    pub fn signature_terms(
+        &self,
+        checkpoint: [u8; 32],
+        depth: u32,
+    ) -> Result<SignatureTerms, Error> {
         SignatureTerms::new(
             self.profile,
             checkpoint,
             self.expiry,
             depth,
-            Point::from_projective(&point).x_only(),
+            self.signature_key()?,
             self.commitment(),
         )
     }
@@ -174,8 +179,8 @@ impl Order {
         source: &ProposalId,
         signature: &Signature,
     ) -> Result<(), Error> {
-        let terms = self.signature_terms([0; 32], 1)?;
-        schnorr_verify(terms.key(), &terms.digest(source), signature)
+        let digest = SignatureTerms::acceptance_digest(source, &self.commitment());
+        schnorr_verify(&self.signature_key()?, &digest, signature)
     }
 
     fn spend_x(&self) -> [u8; 32] {

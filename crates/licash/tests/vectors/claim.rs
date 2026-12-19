@@ -192,7 +192,7 @@ fn source_json(source: &Source) -> Value {
         }
         Source::OwnInputs { id, inputs, terms } => json!({
             "id": h(id.as_bytes()), "inputs": msgs(inputs), "terms": h(terms.to_bytes()),
-            "kind": match terms { OwnTerms::Hash(_) => 1, OwnTerms::Point(_) => 3 },
+            "kind": match terms { OwnTerms::Hash(_) => 1, OwnTerms::Point(_) => 3, OwnTerms::Signature(_) => 4 },
         }),
         Source::Admitted(cert) => json!({
             "certificate": h(cert.to_bytes()), "id": h(cert.metadata().source_id().as_bytes()),
@@ -234,6 +234,7 @@ fn admission_message(keyset: &Keyset, metadata: &Metadata) -> [u8; 32] {
         LockTerms::Hash(_) => "licash/timed-lock-admission/v1",
         LockTerms::Tx(_) => "licash/tx-lock-admission/v1",
         LockTerms::Point(_) => "licash/point-lock-admission/v1",
+        LockTerms::Signature(_) => "licash/signature-lock-admission/v1",
     };
     tagged_hash(
         domain,

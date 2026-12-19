@@ -18,8 +18,8 @@ use licash::{
     route::{admissible, expiries, forced_span, Hop},
     source::{input_root, Certificate},
     spend::{
-        body_id, lock_hash, ChainProfile, LockTerms, Output, PointTerms, Proposal, TimedLock,
-        TimedTerms, TxTerms,
+        body_id, lock_hash, ChainProfile, LockTerms, Output, PointTerms, Proposal, SignatureTerms,
+        TimedLock, TimedTerms, TxTerms,
     },
     value::{note_m, own_lock_context, public_prove, public_verify, PublicProof},
     Msat,
@@ -39,6 +39,7 @@ const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
 const HASH_DOMAIN: &str = "licash/timed-lock-admission/v1";
 const TX_DOMAIN: &str = "licash/tx-lock-admission/v1";
 const POINT_DOMAIN: &str = "licash/point-lock-admission/v1";
+const SIGNATURE_DOMAIN: &str = "licash/signature-lock-admission/v1";
 const RELEASE_HEAD: usize = 15 + 32 + 32 + 4;
 const RELEASE_ENTRY: usize = 64 + 4 + 64 + 96;
 
@@ -107,6 +108,7 @@ fn kind_name(terms: &LockTerms) -> &'static str {
     match terms {
         LockTerms::Hash(_) => "hash",
         LockTerms::Point(_) => "point",
+        LockTerms::Signature(_) => "signature",
         LockTerms::Tx(_) => "tx",
     }
 }
@@ -115,6 +117,7 @@ fn terms_decode(kind: &str, bytes: &[u8]) -> bool {
     match kind {
         "hash" => TimedTerms::from_bytes(bytes).is_ok(),
         "point" => PointTerms::from_bytes(bytes).is_ok(),
+        "signature" => SignatureTerms::from_bytes(bytes).is_ok(),
         _ => TxTerms::from_bytes(bytes).is_ok(),
     }
 }
@@ -784,6 +787,7 @@ fn domain_of(terms: &LockTerms) -> &'static str {
         LockTerms::Hash(_) => HASH_DOMAIN,
         LockTerms::Tx(_) => TX_DOMAIN,
         LockTerms::Point(_) => POINT_DOMAIN,
+        LockTerms::Signature(_) => SIGNATURE_DOMAIN,
     }
 }
 
