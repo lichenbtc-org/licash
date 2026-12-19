@@ -282,6 +282,13 @@ fn notes_refresh_leaves_known_notes_alone_when_the_hub_fee_is_over_max_fee() {
     let paid = json(&alice, &["notes", "refresh", "--max-fee", "1"]);
     assert_eq!(paid["refreshed"], 1);
     assert_eq!(available(&alice), (99, 0));
+
+    let history = json(&alice, &["history"]);
+    assert_eq!(history[0]["refresh"], true, "{history}");
+    assert_eq!(history[0]["hub_price"], false, "{history}");
+    let text = ok(wallet(&alice, &["history"], None));
+    assert!(text.contains("refreshed notes, fee 1 sat"), "{text}");
+    assert!(!text.contains("hub's price"), "{text}");
 }
 
 #[test]
@@ -4328,6 +4335,12 @@ fn backup_hub_now_writes_to_a_hub_keeping_backups_and_status_tells_it() {
     assert_eq!(now["hubs"][0]["audit"]["status"], "passed", "{now}");
     // The spend's fee of 1 sat and the price of 2.
     assert_eq!(available(&alice), (4_997, 0));
+    let history = json(&alice, &["history"]);
+    assert_eq!(history[0]["refresh"], false, "{history}");
+    assert_eq!(history[0]["hub_price"], true, "{history}");
+    let text = ok(wallet(&alice, &["history"], None));
+    assert!(text.contains("hub's price, fee 3 sat"), "{text}");
+    assert!(!text.contains("refreshed notes"), "{text}");
 
     let status = json(&alice, &["backup", "hub", "status"]);
     let hub_status = &status["hubs"][0];

@@ -210,7 +210,9 @@ for a lower fee or more notes, so the hub still knows their amounts.
 per spend (there may be several), without lifting a contract's fee ceilings.
 Notes worth no more than the fee stay as they are. `history` lists the spend as
 a payment to the wallet's own address, `refreshed notes` with its fee
-(`"refresh": true` with `--json`), and `receive`, `lock claim`, `swap`,
+(`"refresh": true` with `--json`) and, for a price paid to a hub (a backup
+or a setup check), `hub's price` with its fee (`"hub_price": true`, no
+refresh). `receive`, `lock claim`, `swap`,
 `bearer` and `resume` tell how many notes they refreshed (`"refreshed"` with
 `--json`, none if the hub did not answer: the next try refreshes them). A
 failed refresh never fails the command.

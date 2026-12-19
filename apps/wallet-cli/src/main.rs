@@ -1284,15 +1284,18 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         } => {
             let sends = wallet.sends()?;
             let notes = wallet.payment_notes()?;
-            // The wallet's notes paid to itself by a refresh, no payment.
-            let refreshes = wallet.journal()?.maintenance;
+            // The wallet's notes paid to itself, no payment: a refresh, or a
+            // hub's price.
+            let maintenance = wallet.journal()?.maintenance;
             if json {
                 let rows = sends.iter().map(|s| {
                     let (note, from) = note_json(notes.get(&s.id));
+                    let hub_price = s.paid_hub;
                     let row = json!({
                         "id": s.id, "hub": s.hub, "payee": encode(&s.payee),
                         "amount": say::json_sat(s.amount), "fee": say::json_sat(s.fee), "state": state(&s.state), "created_at": s.created_at,
-                        "refresh": refreshes.contains(&s.id),
+                        "refresh": maintenance.contains(&s.id) && !hub_price,
+                        "hub_price": hub_price,
                         "note": note, "shared_code": from.is_some(),
                     });
                     row
@@ -1301,7 +1304,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             } else {
                 let receipts = wallet.receipts()?;
                 let sent = sends.iter().map(|s| {
-                    let amount = if refreshes.contains(&s.id) {
+                    let amount = if s.paid_hub {
+                        format!("hub's price, fee {}", say::sat(s.fee))
+                    } else if maintenance.contains(&s.id) {
                         format!("refreshed notes, fee {}", say::sat(s.fee))
                     } else {
                         say::plus(s.amount, s.fee)
