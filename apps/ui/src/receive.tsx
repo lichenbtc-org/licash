@@ -27,6 +27,7 @@ import {
   hubsKey,
   NO_LIGHTNING,
   initialWay,
+  invoiceOnlineWords,
   invoiceWords,
   licashCodeOpen,
   lightningOpen,
@@ -332,6 +333,7 @@ function MainWay(props: {
   const paying = invoice?.request && amount ? invoiceWords(amount, invoice.asks_msat ?? amount, invoice.amount_msat) : null;
   const test = !!host?.network && host.network !== "bitcoin";
   const says = way === "onchain" ? `${onchainSenders(test)} Arrives once in a block, about ${blocksSpan(1, blockSeconds(host?.network ?? null))}.` : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
+  const online = invoiceOnlineWords(way, request);
   const copy = async () => {
     if (!shown) return;
     await navigator.clipboard.writeText(shown);
@@ -387,6 +389,7 @@ function MainWay(props: {
               </p>
             ) : null}
             {says ? <p class="receive-says" data-testid="receive-says">{says}</p> : null}
+            {online ? <p class="receive-says" data-testid="invoice-online">{online}</p> : null}
             {props.note}
             {/* Where the page has a share sheet (a phone's): the address or the request, shared as text. */}
             {canShare() && shown ? <Button label="Share" kind="text" onClick={() => void shareText(shown)} testid="share-address" /> : null}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADD_HUB_ROUTE, ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, hubsKey, initialWay, licashCodeOpen, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
+import { ADD_HUB_ROUTE, ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, hubsKey, initialWay, invoiceOnlineWords, licashCodeOpen, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
 import { donation } from "./fixtures";
 
 const SILENT_AND_DONATIONS = { silent: true, donations: true, address: false };
@@ -101,5 +101,14 @@ describe("the Licash code without a hub", () => {
     expect(hubsKey([{ url: "a" }])).not.toBe(hubsKey([{ url: "a" }, { url: "b" }]));
     expect(hubsKey([{ url: "a" }])).not.toBe(hubsKey([]));
     expect(hubsKey([{ url: "a" }, { url: "b" }])).toBe(hubsKey([{ url: "a" }, { url: "b" }]));
+  });
+});
+
+describe("an invoice shown (Receive.kt invoiceOnlineWords)", () => {
+  test("says the wallet must stay online until it is paid, of a shown invoice only", () => {
+    expect(invoiceOnlineWords("lightning", "lnbc1")).toBe("Keep Licash open and online until it's paid, or the payment goes back to the payer.");
+    expect(invoiceOnlineWords("lightning", null)).toBeNull();
+    expect(invoiceOnlineWords("donations", "lnbc1")).toBeNull();
+    expect(invoiceOnlineWords("licash", undefined)).toBeNull();
   });
 });

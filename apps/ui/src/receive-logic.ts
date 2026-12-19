@@ -101,6 +101,13 @@ export function invoiceWords(amount: number, asks: number, gets: number): string
   return lines.length ? lines.join("\n") : null;
 }
 
+/**
+ * What an invoice shown (`request`) asks of the wallet: its payment waits on the
+ * wallet's claim, minutes at most, then goes back to its payer (Receive.kt `invoiceOnlineWords`).
+ */
+export const invoiceOnlineWords = (way: string, request: string | null | undefined): string | null =>
+  way === "lightning" && request ? "Keep Licash open and online until it's paid, or the payment goes back to the payer." : null;
+
 /** Receive's entry to a bearer note pasted or scanned: its own screen, Take a bearer note, which reads nothing else (Receive.kt `takeBearer`). `sub` is `sendSub({ bearerOnly: true })`. */
 export const TAKE_BEARER = { label: "Take a bearer note", route: { page: "send", sub: "send:take=bearer" } as const };
 
