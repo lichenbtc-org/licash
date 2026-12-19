@@ -370,6 +370,7 @@ async fn a_refresh_pays_a_fee_of_at_most_a_tenth_of_the_notes_or_2_sat() {
         if spends {
             assert_eq!((refreshed, sends.len()), (1, 1), "fee {fee} on {total}");
             assert_eq!(sends[0].fee, Msat::from_msat(fee));
+            assert!(sends[0].maintenance && !sends[0].paid_hub);
             assert_eq!(held(&p.wallet), [(Msat::from_msat(total - fee), false)]);
         } else {
             assert_eq!((refreshed, sends.len()), (0, 0), "fee {fee} on {total}");

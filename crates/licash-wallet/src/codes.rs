@@ -702,6 +702,7 @@ mod tests {
             state,
             created_at: at,
             maintenance: false,
+            paid_hub: false,
             dust_donation: false,
         };
         // Nothing taken: nothing to wait for.

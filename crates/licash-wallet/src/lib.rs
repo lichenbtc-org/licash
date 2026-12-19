@@ -518,6 +518,11 @@ pub struct Sent {
     /// Whether it was the wallet's notes paid to itself to keep them in
     /// shape ([`Wallet::refresh`], [`Wallet::reshape`]), which nobody asked for.
     pub maintenance: bool,
+    /// Whether it paid its hub a price for a service the hub sells
+    /// ([`Wallet::pay_hub`]): keeping an object of the wallet's backup, or
+    /// checking a contract's setup. [`Sent::fee`] is the price and the
+    /// hub's due on the spend.
+    pub paid_hub: bool,
     /// Whether it was a dust donation to its hub ([`Wallet::donate_dust`]):
     /// notes of no worth to pay out, all taken as its fee, nothing paid to
     /// anyone.
@@ -2786,7 +2791,7 @@ impl<T: Transport> Wallet<T> {
             let mut stmt = c.prepare(
                 "SELECT s.id, r.url, s.payee, s.amount, s.fee, s.release IS NOT NULL,
                     s.done_at IS NOT NULL, s.abandoned, s.created_at, s.maintenance,
-                    h.info
+                    h.info, s.key IS NOT NULL
                  FROM sends s JOIN reach r ON r.hub = s.hub JOIN hubs h ON h.id = s.hub
                  WHERE ?1 IS NULL OR s.key = ?1
                  ORDER BY s.created_at DESC, s.rowid DESC",
@@ -2808,10 +2813,12 @@ impl<T: Transport> Wallet<T> {
                     r.get(8)?,
                     r.get::<_, bool>(9)?,
                     r.get::<_, String>(10)?,
+                    r.get::<_, bool>(11)?,
                 ))
             })?;
             rows.map(|row| {
-                let (id, hub, payee, amount, fee, state, created_at, maintenance, info) = row?;
+                let (id, hub, payee, amount, fee, state, created_at, maintenance, info, keyed) =
+                    row?;
                 let payee = Address::from_bytes(&payee)?;
                 let dust_donation = amount == 0
                     && serde_json::from_str::<Info>(&info).is_ok_and(|info| info.address == payee);
@@ -2824,6 +2831,7 @@ impl<T: Transport> Wallet<T> {
                     state,
                     created_at,
                     maintenance,
+                    paid_hub: maintenance && keyed,
                     dust_donation,
                 })
             })

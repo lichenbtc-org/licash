@@ -54,7 +54,7 @@ async fn a_price_paid_to_the_hub_is_the_fee_beyond_what_the_spend_owes() {
         (paid.id.as_str(), State::Done)
     );
     assert_eq!(sent.fee, Msat::sats(22));
-    assert!(sent.maintenance);
+    assert!(sent.maintenance && sent.paid_hub);
     assert_eq!(sent.payee, wallet.address());
     // Kept with the send: the release of a payment made is found again, as
     // the hub is asked to release it.
