@@ -177,6 +177,39 @@ pub fn failure(e: LicashError) -> Failure {
     value
 }
 
+/// What the app's window must ask the person, in a dialog the page cannot
+/// reach, before the call is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Confirmation {
+    /// The dialog's title, a question.
+    pub title: &'static str,
+    /// One sentence on what the call hands over.
+    pub body: &'static str,
+}
+
+/// The confirmation the call `method` needs before the app forwards it, if
+/// any: those that read the seed phrase or the whole wallet's state, which
+/// a script in the page must not be able to take silently. The view calls
+/// them only from a person's press.
+pub fn confirmation(method: &str) -> Option<Confirmation> {
+    match method {
+        "words" => Some(Confirmation {
+            title: "Show your recovery words?",
+            body: "Anyone who sees your recovery words can take your money.",
+        }),
+        "export_state_bundle" => Some(Confirmation {
+            title: "Export your wallet's full state?",
+            body: "The export is not encrypted, and anyone who gets it can take your money.",
+        }),
+        _ => None,
+    }
+}
+
+/// The failure of a call whose confirmation the person declined.
+pub fn declined() -> Failure {
+    invalid("declined in the confirmation")
+}
+
 fn invalid(reason: impl Into<String>) -> Failure {
     failure(LicashError::Invalid {
         reason: reason.into(),
@@ -1282,6 +1315,23 @@ mod tests {
 
     fn host(dir: &Path) -> Arc<Host> {
         Host::new(dir, |_| {}).unwrap()
+    }
+
+    /// The seed and the whole state are asked about, and nothing else is,
+    /// so that the dialog is not worn out by ordinary calls.
+    #[test]
+    fn only_the_secret_reads_are_confirmed() {
+        for method in ["words", "export_state_bundle"] {
+            let asked = confirmation(method).unwrap();
+            assert!(asked.title.ends_with('?'));
+            assert!(asked.body.contains("take your money"));
+        }
+        for method in ["state", "balance", "export_backup", "restore", "unknown"] {
+            assert_eq!(confirmation(method), None, "{method}");
+        }
+        let declined = declined();
+        assert_eq!(declined["kind"], "invalid");
+        assert_eq!(declined["message"], "declined in the confirmation");
     }
 
     /// The opening is answered once it is in the file, while it goes on

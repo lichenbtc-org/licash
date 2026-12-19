@@ -36,9 +36,28 @@ use tauri::{
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
-/// The host's answer to `method`, on a thread that may block.
+/// Whether the person confirmed `asked` in a native warning dialog, which
+/// the page cannot press: blocks until they answer, so only off the async
+/// runtime's threads.
+fn confirmed(app: &tauri::AppHandle, asked: licash_desktop::Confirmation) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    app.dialog()
+        .message(asked.body)
+        .title(asked.title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Continue".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show()
+}
+
+/// The host's answer to `method`, on a thread that may block. The calls that
+/// hand over the seed or the whole state (`licash_desktop::confirmation`) are
+/// made only after the person confirms them in a native dialog.
 #[tauri::command]
 async fn call(
+    app: tauri::AppHandle,
     host: tauri::State<'_, Arc<Host>>,
     method: String,
     args: Value,
@@ -49,6 +68,11 @@ async fn call(
     let progress = progress.map(|id| id.channel_on::<_, String>(webview));
     let answered = tauri::async_runtime::spawn_blocking(move || {
         use licash_desktop::progress;
+        if let Some(asked) = licash_desktop::confirmation(&method) {
+            if !confirmed(&app, asked) {
+                return Err(licash_desktop::declined());
+            }
+        }
         let listener = progress.map(|channel| {
             std::rc::Rc::new(move |label: &'static str| {
                 let _ = channel.send(label.into());

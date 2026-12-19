@@ -21,7 +21,11 @@ the wallet view shared with the web page (`apps/ui`) in a Tauri window
   in-process hub and a mock Esplora server.
 - **The app** (`apps/desktop/app`, its own Cargo workspace, as Tauri needs
   the system's web view libraries) gives the view one command, `call`, and
-  one event, `state`. No plugin is loaded: the view has no file, shell,
+  one event, `state`. The two calls that hand over the seed or the whole
+  state (`words`, `export_state_bundle`; `licash_desktop::confirmation`) are
+  forwarded only after the person confirms them in a native dialog, so a
+  script in the page cannot read them silently; declined, they fail with
+  "declined in the confirmation". No plugin is loaded: the view has no file, shell,
   network or updater access of its own. Its content security policy lets
   it load only its own files and talk only to the app over IPC.
 
