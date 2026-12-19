@@ -14,8 +14,8 @@ use licash::{
 use licash_api::{
     backups, host, inbox, text, Code, ContractRange, ContractWindows, Contracts, Fee, Fees, Hex,
     Info, LockKind, Locks, Pinned, Problem, Settled, Software, SpendFee, DUST_DONATION_MOST,
-    FEATURE_DUST_DONATIONS, FEATURE_FORCED_DISPUTES, FEATURE_POINT_LOCKS, FEATURE_REFUND_RELEASED,
-    FEATURE_TX_LOCKS, MAX_PINNED, MAX_RELAYS, PROTOCOL,
+    FEATURE_DUST_DONATIONS, FEATURE_FORCED_DISPUTES, FEATURE_LOCK_VOID, FEATURE_POINT_LOCKS,
+    FEATURE_REFUND_RELEASED, FEATURE_TX_LOCKS, MAX_PINNED, MAX_RELAYS, PROTOCOL,
 };
 use licash_hub::{Hub, Policy, Reads, Timing};
 use serde_json::{json, Value};
@@ -40,7 +40,7 @@ const FEES_INFO: &str = "`fees` in the info";
 const BRANCH: &str = "What a branch must pay";
 const SHAPE: &str = "The other fee shape";
 
-const PROBLEM_CODES: [(Code, &str, &str); 23] = [
+const PROBLEM_CODES: [(Code, &str, &str); 24] = [
     (Code::Invalid, "invalid", "the request does not decode"),
     (Code::UnknownKeyset, "unknown_keyset", "no such keyset"),
     (Code::UnknownOffer, "unknown_offer", "no offer was made"),
@@ -57,6 +57,7 @@ const PROBLEM_CODES: [(Code, &str, &str); 23] = [
     (Code::Timing, "timing", "outside the hub's window"),
     (Code::Preimage, "preimage", "not the preimage"),
     (Code::Settled, "settled", "settled the other way"),
+    (Code::Admitted, "admitted", "no longer voidable"),
     (Code::LockExpired, "lock_expired", "the lock expired"),
     (Code::Unexpired, "unexpired", "the lock has not expired"),
     (Code::Activated, "activated", "activated in time"),
@@ -1173,6 +1174,7 @@ fn versions(f: &mut File) {
         json!({}),
         json!({
             "refund_released": FEATURE_REFUND_RELEASED,
+            "lock_void": FEATURE_LOCK_VOID,
             "tx_locks": FEATURE_TX_LOCKS,
             "point_locks": FEATURE_POINT_LOCKS,
             "dust_donations": FEATURE_DUST_DONATIONS,

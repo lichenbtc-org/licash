@@ -224,13 +224,15 @@ impl Hub {
     }
 
     /// The spend `id` as its owners signed it and, granted, its unlock: none
-    /// if it is neither a lock nor a released grant.
+    /// if it is neither a lock (admitted or voided) nor a released grant.
     fn spend(&self, c: &Connection, id: &ProposalId) -> Result<Option<Evidence>, Error> {
         let signed: Option<Vec<u8>> = c
             .query_row(
                 "SELECT signed FROM locks WHERE id = ?1
                  UNION ALL
                  SELECT signed FROM tx_locks WHERE id = ?1
+                 UNION ALL
+                 SELECT signed FROM voided WHERE id = ?1
                  UNION ALL
                  SELECT signed FROM grants WHERE id = ?1 AND released_at IS NOT NULL",
                 [id.as_bytes()],

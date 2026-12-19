@@ -2522,3 +2522,303 @@ fn the_hub_cites_the_scalar_of_a_point_lock_against_the_refund_of_a_claim() {
 fn hub_certificate(hub: &Hub, l: &Locking) -> licash::source::Certificate {
     hub.locked(&l.id()).unwrap().certificate
 }
+
+// Voiding a lock request the hub never admitted.
+
+/// The notes the hub issued of `l`'s refund branch when it voided it.
+fn voided_notes(files: &Files, l: &Locking, issued: &[Issued]) -> Vec<Note> {
+    let keyset = issuer(files).keyset().clone();
+    opened(&keyset, &l.id(), Branch::Refund, issued, &l.refund)
+}
+
+fn input_spent(hub: &Hub, l: &Locking) -> bool {
+    hub.spent(&[l.input.note.message().clone()]).unwrap()[0]
+}
+
+#[test]
+fn a_lock_request_voided_issues_its_refund_branch_only_and_retires_its_inputs() {
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    assert!(!input_spent(&hub, &l));
+    let issued = hub.void_lock(&l.signed, &l.witness).unwrap();
+    let notes = voided_notes(&files, &l, &issued);
+    assert_eq!(notes[0].amount(), l.refund[0].amount());
+    assert!(input_spent(&hub, &l));
+
+    assert_eq!(
+        (
+            rows(&files.db, "voided"),
+            rows(&files.db, "locks"),
+            rows(&files.db, "issued")
+        ),
+        (1, 0, 1)
+    );
+    assert_eq!(refused(hub.settle(&l.id(), &SECRET)), Refusal::UnknownLock);
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::UnknownLock);
+    assert!(hub.locked(&l.id()).is_err());
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!((stats.locks, stats.spent, stats.issued), (0, 1, 1));
+    assert_eq!(stats.income, due(1).1);
+    assert_eq!(kinds(&hub), ["started", "settled"]);
+}
+
+#[test]
+fn a_lock_request_voided_again_answers_the_same_issuances_and_commits_nothing() {
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let first = hub.void_lock(&l.signed, &l.witness).unwrap();
+    let commits_before = commits(&files.db);
+    let again = hub.void_lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(bytes(&again), bytes(&first));
+    assert_eq!(commits(&files.db), commits_before);
+    drop(hub);
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    assert_eq!(
+        bytes(&hub.void_lock(&l.signed, &l.witness).unwrap()),
+        bytes(&first)
+    );
+}
+
+#[test]
+fn a_voided_request_is_never_admitted_as_a_lock() {
+    let (files, hub, chain) = setup(policy());
+    wide(&hub, 100_000);
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.void_lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(refused(hub.lock(&l.signed, &l.witness)), Refusal::Settled);
+    assert_eq!(rows(&files.db, "locks"), 0);
+
+    let x = x_tx();
+    let t = standard(&files, tx_terms(&hub, chain.height(), 20, 1, &x));
+    hub.void_lock(&t.signed, &t.witness).unwrap();
+    assert_eq!(
+        refused(hub.lock_tx(&t.signed, &t.witness, &unsigned(&x))),
+        Refusal::Settled
+    );
+    assert_eq!(rows(&files.db, "tx_locks"), 0);
+    assert_eq!(rows(&files.db, "voided"), 2);
+}
+
+#[test]
+fn an_admitted_lock_is_not_voidable_in_any_state() {
+    let (files, hub, mut chain) = setup(policy());
+    wide(&hub, 100_000);
+    let paid = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let open = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let x = x_tx();
+    let tx = standard(&files, tx_terms(&hub, chain.height(), 20, 1, &x));
+    hub.lock(&paid.signed, &paid.witness).unwrap();
+    hub.lock(&open.signed, &open.witness).unwrap();
+    hub.lock_tx(&tx.signed, &tx.witness, &unsigned(&x)).unwrap();
+    hub.settle(&paid.id(), &SECRET).unwrap();
+    for l in [&paid, &open, &tx] {
+        assert_eq!(
+            refused(hub.void_lock(&l.signed, &l.witness)),
+            Refusal::Admitted
+        );
+    }
+    chain.mine(&hub, 7);
+    chain.sync(&hub);
+    hub.refund(&open.id()).unwrap();
+    assert_eq!(
+        refused(hub.void_lock(&open.signed, &open.witness)),
+        Refusal::Admitted
+    );
+    assert_eq!(rows(&files.db, "voided"), 0);
+}
+
+#[test]
+fn a_lock_request_with_an_input_spent_by_another_proposal_is_not_voided_and_commits_nothing() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let value = l.input.note.amount();
+    let fee = sats(1);
+    Spend::new(
+        &keyset,
+        std::slice::from_ref(&l.input),
+        &[(owner(4).address(), value - fee)],
+        fee,
+    )
+    .complete(&hub);
+    let before = (
+        rows(&files.db, "proposals"),
+        rows(&files.db, "issued"),
+        rows(&files.db, "spent"),
+    );
+    assert_eq!(
+        refused(hub.void_lock(&l.signed, &l.witness)),
+        Refusal::Spent
+    );
+    assert_eq!(
+        (
+            rows(&files.db, "proposals"),
+            rows(&files.db, "issued"),
+            rows(&files.db, "spent")
+        ),
+        before
+    );
+    assert_eq!(rows(&files.db, "voided"), 0);
+    assert_eq!(kinds(&hub).iter().filter(|k| *k == "settled").count(), 0);
+}
+
+#[test]
+fn a_lock_request_voided_owes_the_refund_fee_floor_only_and_no_timing() {
+    let (files, hub, chain) = setup(policy());
+    let (bob, payer) = (owner(2).address(), owner(1).address());
+    let (pay_due, _) = due(1);
+    let (_, refund_due) = due(1);
+    let short = Msat::from_msat(1);
+    let build = |pay_fee: Msat, refund_fee: Msat, terms: TimedTerms| {
+        let value = sats(2) + pay_due;
+        locking(
+            &files,
+            &[(bob, sats(2) + pay_due - pay_fee)],
+            pay_fee,
+            &[(payer, value - refund_fee)],
+            refund_fee,
+            terms,
+        )
+    };
+    let near = terms(&hub, chain.height() + 5, 1);
+
+    let below_refund = build(pay_due, refund_due - short, near.clone());
+    assert_eq!(
+        refused(hub.void_lock(&below_refund.signed, &below_refund.witness)),
+        Refusal::Fee {
+            due: refund_due,
+            paid: refund_due - short
+        }
+    );
+    assert!(!input_spent(&hub, &below_refund));
+
+    let free = build(Msat::ZERO, refund_due, near.clone());
+    assert!(matches!(
+        refused(hub.lock(&free.signed, &free.witness)),
+        Refusal::Fee { .. }
+    ));
+    hub.void_lock(&free.signed, &free.witness).unwrap();
+    assert!(input_spent(&hub, &free));
+
+    let far = TimedTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        near.checkpoint().to_owned(),
+        chain.height() + 10_000,
+        1,
+        lock_hash(&SECRET),
+    )
+    .unwrap();
+    let late = build(pay_due, refund_due, far);
+    assert!(matches!(
+        refused(hub.lock(&late.signed, &late.witness)),
+        Refusal::Timing(_)
+    ));
+    hub.void_lock(&late.signed, &late.witness).unwrap();
+
+    let unknown = TimedTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        [9; 32],
+        chain.height() + 5,
+        1,
+        lock_hash(&SECRET),
+    )
+    .unwrap();
+    let lost = build(pay_due, refund_due, unknown);
+    assert!(matches!(
+        refused(hub.lock(&lost.signed, &lost.witness)),
+        Refusal::Checkpoint(_)
+    ));
+    hub.void_lock(&lost.signed, &lost.witness).unwrap();
+    assert_eq!(rows(&files.db, "voided"), 3);
+}
+
+#[test]
+fn only_a_plain_lock_of_a_valid_witness_is_voided() {
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let other = standard(&files, terms(&hub, chain.height() + 5, 1));
+    assert!(invalid(hub.void_lock(&l.signed, &other.witness)));
+    assert!(!input_spent(&hub, &l));
+    assert_eq!(rows(&files.db, "voided"), 0);
+
+    let keyset = issuer(&files).keyset().clone();
+    let value = sats(3);
+    let spend = Spend::new(
+        &keyset,
+        &[mint(&issuer(&files), &owner(1), value)],
+        &[(owner(2).address(), value - sats(1))],
+        sats(1),
+    );
+    let signed = spend.sign(Authorization::Plain);
+    assert_eq!(
+        refused(hub.void_lock(&signed, &spend.witness())),
+        Refusal::NotALock
+    );
+}
+
+#[test]
+fn a_voided_request_is_cited_as_the_spend_of_its_inputs() {
+    let (files, hub, chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let at = unix();
+    let asked = [ask(&keyset, at, &l.input)];
+    assert!(hub.inquire(keyset.id(), at, &asked).unwrap()[0].is_empty());
+    hub.void_lock(&l.signed, &l.witness).unwrap();
+
+    let told = hub.inquire(keyset.id(), at, &asked).unwrap();
+    assert!(matches!(
+        &told[0][..],
+        [Evidence::Spend { signed, unlock: None }] if signed.to_bytes() == l.signed.to_bytes()
+    ));
+    assert!(voids_note(&keyset, l.input.note.message(), &told[0][0]).unwrap());
+
+    let claim = claim_of(&keyset, &[&l.input.derivation]);
+    let found = hub.found(&claim).unwrap();
+    assert!(found.unread.is_empty());
+    assert!(found.evidence.iter().any(
+        |e| matches!(e, Evidence::Spend { signed, .. } if signed.to_bytes() == l.signed.to_bytes())
+    ));
+}
+
+#[test]
+fn a_point_lock_request_is_voided_while_no_contract_reads_point_locks() {
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, point_terms(&hub, chain.height() + 5, 1));
+    assert_eq!(
+        refused(hub.lock(&l.signed, &l.witness)),
+        Refusal::PointLockClosed
+    );
+    let issued = hub.void_lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(voided_notes(&files, &l, &issued).len(), 1);
+    assert!(input_spent(&hub, &l));
+    points(&hub);
+    assert_eq!(refused(hub.lock(&l.signed, &l.witness)), Refusal::Settled);
+}
+
+#[test]
+fn a_ledger_before_voided_requests_is_given_their_table_when_opened() {
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    drop(hub);
+    sql(&files.db)
+        .execute_batch("DROP TABLE voided; DELETE FROM schema_versions WHERE component = 'voided';")
+        .unwrap();
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    assert_eq!(rows(&files.db, "voided"), 0);
+    assert_eq!(rows(&files.db, "locks"), 1);
+    let version: i64 = sql(&files.db)
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'voided'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 1);
+    assert_eq!(hub.settle(&l.id(), &SECRET).unwrap().len(), 2);
+    let fresh = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.void_lock(&fresh.signed, &fresh.witness).unwrap();
+    assert_eq!(rows(&files.db, "voided"), 1);
+}

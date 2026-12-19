@@ -379,6 +379,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         .route(licash_api::OFFER, post(offer))
         .route(licash_api::INQUIRE, post(inquire))
         .route(licash_api::LOCK, post(lock))
+        .route(licash_api::LOCK_VOID, post(lock_void))
         .route(licash_api::LOCK_STATE, get(lock_state))
         .route(licash_api::SETTLE, post(settle))
         .route(licash_api::REFUND, post(refund))
@@ -531,6 +532,7 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     info.backups = services.backups.as_ref().map(|backups| backups.terms());
     info.features
         .push(licash_api::FEATURE_REFUND_RELEASED.into());
+    info.features.push(licash_api::FEATURE_LOCK_VOID.into());
     if (services.contracts.as_ref()).is_some_and(|openings| openings.disputes_on_request()) {
         info.features
             .push(licash_api::FEATURE_FORCED_DISPUTES.into());
@@ -627,6 +629,18 @@ async fn lock(
             Some(transaction) => hub.lock_tx(&signed, &notes, transaction)?,
             None => hub.lock(&signed, &notes)?,
         }))
+    })
+    .await
+}
+
+async fn lock_void(
+    State(hub): State<Arc<Hub>>,
+    body: Result<Json<Lock>, JsonRejection>,
+) -> Answer<Issued> {
+    let Json(body) = body?;
+    blocking(hub, move |hub| {
+        let (signed, notes) = body.decode(|id| hub.keyset(id))?;
+        Ok(Issued::new(&hub.void_lock(&signed, &notes)?))
     })
     .await
 }

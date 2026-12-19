@@ -274,6 +274,7 @@ fn problems_and_their_statuses_are_the_wire_contract() {
         (Code::Timing, "timing", 409),
         (Code::Preimage, "preimage", 409),
         (Code::Settled, "settled", 409),
+        (Code::Admitted, "admitted", 409),
         (Code::LockExpired, "lock_expired", 409),
         (Code::Unexpired, "unexpired", 409),
         (Code::Activated, "activated", 409),

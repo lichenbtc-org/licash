@@ -159,6 +159,8 @@ pub enum Refusal {
     Preimage,
     #[error("the lock was settled the other way")]
     Settled,
+    #[error("the hub admitted this lock: it is no longer voidable")]
+    Admitted,
     #[error("the lock expired: it is refunded")]
     LockExpired,
     #[error("the lock has not expired at depth")]
@@ -216,6 +218,7 @@ impl Refusal {
             Self::UnknownLock => Code::UnknownLock,
             Self::Preimage => Code::Preimage,
             Self::Settled => Code::Settled,
+            Self::Admitted => Code::Admitted,
             Self::LockExpired => Code::LockExpired,
             Self::Unexpired => Code::Unexpired,
             Self::Activated => Code::Activated,

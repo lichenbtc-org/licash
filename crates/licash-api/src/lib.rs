@@ -96,6 +96,15 @@ pub const REFUND_RELEASED: &str = "/v1/refund/released";
 /// The [`Info::features`] of a hub that answers [`REFUND_RELEASED`]. Older
 /// hubs have no such path: a wallet asks only of a hub naming this.
 pub const FEATURE_REFUND_RELEASED: &str = "refund-released";
+/// Issue the refund branch of a lock request the hub never admitted
+/// ([`Lock`]), answered as [`REFUND`] is, and retire the inputs the request
+/// cites: the owners signed that branch already, so no second signature is
+/// made. A hub that admitted the lock refuses it [`Code::Admitted`]. As a
+/// route: POST.
+pub const LOCK_VOID: &str = "/v1/lock/void";
+/// The [`Info::features`] of a hub that answers [`LOCK_VOID`]. Older hubs
+/// have no such path: a wallet asks only of a hub naming this.
+pub const FEATURE_LOCK_VOID: &str = "lock-void";
 /// Named by a hub that admits locks of a transaction's terms
 /// ([`Lock::transaction`], decided at [`LOCK_DECIDE`]): every one of its
 /// contracts reads them. A wallet makes such a lock only at a hub naming it.
@@ -1004,6 +1013,10 @@ pub enum Code {
     Preimage,
     /// The lock was settled the other way.
     Settled,
+    /// The hub admitted this lock: it is no longer voidable at
+    /// [`LOCK_VOID`]. Fetch its certificate at [`LOCK`] or its state at
+    /// [`LOCK_STATE`].
+    Admitted,
     /// The lock expired before it was paid: it is refunded.
     LockExpired,
     /// The lock has not expired at depth: retry later.

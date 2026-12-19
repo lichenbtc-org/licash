@@ -704,6 +704,21 @@
       }
     },
     {
+      "name": "problem/admitted",
+      "section": "Problems",
+      "input": {
+        "code": "admitted",
+        "message": "no longer voidable"
+      },
+      "output": {
+        "json": {
+          "code": "admitted",
+          "message": "no longer voidable"
+        },
+        "status": 409
+      }
+    },
+    {
       "name": "problem/lock-expired",
       "section": "Problems",
       "input": {
@@ -2544,6 +2559,7 @@
       "output": {
         "dust_donations": "dust-donations",
         "forced_disputes": "forced-disputes",
+        "lock_void": "lock-void",
         "note": "note",
         "point_locks": "point-locks",
         "refund_released": "refund-released",

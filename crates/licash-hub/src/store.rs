@@ -409,6 +409,25 @@ CREATE TABLE tx_sightings (
 CREATE INDEX tx_sightings_height ON tx_sightings (height);
 ";
 
+/// The lock requests the hub voided ([`crate::Hub::void_lock`]), a component
+/// of their own beside the ledger's: a file of before has none, made empty
+/// when it is opened, for no release before voided one. It touches no row
+/// of the ledger, and the ledger's version stays.
+pub(crate) const VOIDED: &str = "voided";
+pub(crate) const VOIDED_VERSION: i64 = 1;
+
+const VOIDED_SCHEMA: &str = "
+-- A lock request the hub never admitted, whose refund branch it issued at
+-- once, as its owners signed it: kept as signed, and cited against any claim
+-- of the notes it retired. Never deleted. A request of an id in this table
+-- is never admitted as a lock.
+CREATE TABLE voided (
+    id BLOB PRIMARY KEY REFERENCES proposals (id),
+    signed BLOB NOT NULL,
+    voided_at INTEGER NOT NULL
+) STRICT;
+";
+
 /// Make the unlocks' tables in `tx` unless the file has them: whether it
 /// made them, for the hub to fill them in `tx` with the unlock of each
 /// grant it released before. Another version of them is refused.
@@ -509,6 +528,7 @@ impl Store {
             licash_store::component_in(tx, MINTED, MINTED_VERSION, MINTED_SCHEMA).map_err(setup)?;
             licash_store::component_in(tx, TX_LOCKS, TX_LOCKS_VERSION, TX_LOCKS_SCHEMA)
                 .map_err(setup)?;
+            licash_store::component_in(tx, VOIDED, VOIDED_VERSION, VOIDED_SCHEMA).map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -552,6 +572,8 @@ impl Store {
         // A file of before admitted no transaction lock: the tables, empty.
         licash_store::component(&mut conn, TX_LOCKS, TX_LOCKS_VERSION, TX_LOCKS_SCHEMA)
             .map_err(setup)?;
+        // A file of before voided no lock request: the table, empty.
+        licash_store::component(&mut conn, VOIDED, VOIDED_VERSION, VOIDED_SCHEMA).map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
             inner: Mutex::new(Inner {

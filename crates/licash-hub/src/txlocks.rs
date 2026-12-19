@@ -26,7 +26,9 @@ use licash::{
 use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 
 use crate::citable::Citable;
-use crate::locks::{checkpoint_of, is_hash_lock, issue, issue_all, issued_branch, tip, Settled};
+use crate::locks::{
+    checkpoint_of, is_hash_lock, is_voided, issue, issue_all, issued_branch, tip, Settled,
+};
 use crate::{count_fee, notify, now, retire, sql, Error, Hub, Notice, Refusal};
 
 /// What the hub issued of a transaction lock, or would: the branch its scan
@@ -90,6 +92,9 @@ impl Hub {
         if let Some(row) = self.store.read(|c| self.tx_row(c, &id))? {
             return Ok(row.lock.certificate);
         }
+        if self.store.read(|c| is_voided(c, &id))? {
+            return Err(Refusal::Settled.into());
+        }
         let max_bytes = self.reads().tx_lock_bytes.ok_or(Refusal::TxLockClosed)?;
         let inputs = watched(terms, transaction, max_bytes)?;
         self.check_cost(proposal, timed)?;
@@ -101,6 +106,9 @@ impl Hub {
         let locked = self.store.write(|tx| {
             if let Some(row) = self.tx_row(tx, &id)? {
                 return Ok((row.lock.certificate, false));
+            }
+            if is_voided(tx, &id)? {
+                return Err(Refusal::Settled.into());
             }
             let decide_by = self.admit_window(
                 tx,

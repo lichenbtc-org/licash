@@ -528,6 +528,9 @@ impl Hub {
         if let Some(row) = self.store.read(|c| self.row(c, &id))? {
             return Ok(row.lock.certificate);
         }
+        if self.store.read(|c| is_voided(c, &id))? {
+            return Err(Refusal::Settled.into());
+        }
         if matches!(terms, Timed::Point(_)) && !self.reads().point_locks {
             return Err(Refusal::PointLockClosed.into());
         }
@@ -546,6 +549,9 @@ impl Hub {
         let locked = self.store.write(|tx| {
             if let Some(row) = self.row(tx, &id)? {
                 return Ok((row.lock.certificate, false));
+            }
+            if is_voided(tx, &id)? {
+                return Err(Refusal::Settled.into());
             }
             let decide_by = self.admit(tx, terms)?;
             self.record(tx, signed, &certificate, amount, decide_by, false)?;
@@ -575,6 +581,91 @@ impl Hub {
             tracing::info!(proposal = %hex::encode(id.as_bytes()), expiry, "locked");
         }
         Ok(certificate)
+    }
+
+    /// The issuances of the refund branch of the lock request `signed`, which
+    /// the hub never admitted and now never will: its owners signed that
+    /// branch with the rest, so issuing it makes no signature of theirs. Its
+    /// inputs are retired, as the spend its owners signed, and cited against
+    /// any claim of them ([`Hub::found`]). It pays no payee: no pay branch of
+    /// a lock the hub did not certify is ever issued. So it is checked as
+    /// [`Hub::lock`] checks a request, but for the hub's timing, checkpoint
+    /// and sync, which a request it never admits has no use of, and for the
+    /// fee of its pay branch, which it never owes: only the fee of its refund
+    /// branch, which the hub earns. A lock it admitted, whatever its state,
+    /// is [`Refusal::Admitted`]; once voided, the request is no more admitted
+    /// ([`Refusal::Settled`]), and asked again it answers the same issuances
+    /// and commits nothing. A transaction lock's request is voided the same:
+    /// its transaction is not read.
+    pub fn void_lock(
+        &self,
+        signed: &SignedProposal,
+        witness: &SpendWitness,
+    ) -> Result<Vec<Issued>, Error> {
+        let proposal = signed.proposal();
+        let (keys, keyset) = self.keys(proposal.keyset_id())?;
+        let timed = proposal.lock().ok_or(Refusal::NotALock)?;
+        if !matches!(signed.authorization(), Authorization::Plain) {
+            return Err(Refusal::NotALock.into());
+        }
+        let id = proposal.id();
+        match self.store.read(|c| standing(c, &id))? {
+            Standing::Admitted => return Err(Refusal::Admitted.into()),
+            Standing::Voided => return self.store.read(|c| issued_branch(c, &id, Branch::Refund)),
+            Standing::Unknown => {}
+        }
+        for outputs in [proposal.outputs().len(), timed.refund().len()] {
+            self.check_outputs(outputs)?;
+        }
+        let paid = timed.fee();
+        let due = self.policy.fees().refunding().due(timed.refund().len());
+        if paid < due {
+            return Err(Refusal::Fee { due, paid }.into());
+        }
+        witness.verify(keys.value(), proposal)?;
+        let citable = Citable::check(keyset, signed, None)?;
+        let issuances = issue_all(keys, &id, Branch::Refund, timed.refund())?;
+        let mut spent_by = None;
+        let voided = self.store.write(|tx| {
+            match standing(tx, &id)? {
+                Standing::Admitted => return Err(Refusal::Admitted.into()),
+                Standing::Voided => return Ok(false),
+                Standing::Unknown => {}
+            }
+            tx.execute(
+                "INSERT INTO proposals (id, keyset, created_at) VALUES (?1, ?2, ?3)",
+                params![id.as_bytes(), proposal.keyset_id(), now()],
+            )?;
+            reserve_outputs(tx, proposal, Branch::Refund, timed.refund())?;
+            if let Some(by) = retire(tx, &id, &citable)? {
+                spent_by = Some(by);
+                return Err(Refusal::Spent.into());
+            }
+            issue(tx, &id, timed.refund(), &issuances)?;
+            count_fee(tx, &id, Branch::Refund, paid)?;
+            tx.execute(
+                "INSERT INTO voided (id, signed, voided_at) VALUES (?1, ?2, ?3)",
+                params![id.as_bytes(), signed.to_bytes(), now()],
+            )?;
+            notify(
+                tx,
+                &Notice::Settled {
+                    proposal: hex::encode(id.as_bytes()),
+                    amount: None,
+                    fee: paid,
+                    branch: Settled::Refund,
+                },
+            )?;
+            Ok(true)
+        });
+        if let Some(by) = spent_by {
+            let (proposal, spent_by) = (hex::encode(id.as_bytes()), hex::encode(by));
+            tracing::warn!(%proposal, %spent_by, "double spend refused");
+        }
+        if voided? {
+            tracing::info!(proposal = %hex::encode(id.as_bytes()), "lock request voided");
+        }
+        self.store.read(|c| issued_branch(c, &id, Branch::Refund))
     }
 
     /// Lock notes the hub issues itself to `pay` under `terms`, with
@@ -1104,28 +1195,8 @@ impl Hub {
         proposal: &Proposal,
         timed: &TimedLock,
     ) -> Result<(), Error> {
-        let id = proposal.id();
-        for (branch, outputs) in [
-            (Branch::Pay, proposal.outputs()),
-            (Branch::Refund, timed.refund()),
-        ] {
-            for (i, output) in outputs.iter().enumerate() {
-                let inserted = tx.execute(
-                    "INSERT INTO issued (commitment, keyset, proposal, position)
-                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                    params![
-                        &output.commitment().0,
-                        proposal.keyset_id(),
-                        id.as_bytes(),
-                        address::index(branch, i)?,
-                    ],
-                )?;
-                if inserted == 0 {
-                    return Err(Refusal::Reissued.into());
-                }
-            }
-        }
-        Ok(())
+        reserve_outputs(tx, proposal, Branch::Pay, proposal.outputs())?;
+        reserve_outputs(tx, proposal, Branch::Refund, timed.refund())
     }
 
     fn row(&self, c: &Connection, id: &ProposalId) -> Result<Option<Row>, Error> {
@@ -1208,6 +1279,63 @@ impl Hub {
             sum.saturating_add(r.derivation.amount())
         })))
     }
+}
+
+/// Reserve `outputs`, the `branch` of lock `proposal`'s, once each: an
+/// output issued or reserved before is [`Refusal::Reissued`].
+fn reserve_outputs(
+    tx: &Savepoint<'_>,
+    proposal: &Proposal,
+    branch: Branch,
+    outputs: &[Output],
+) -> Result<(), Error> {
+    let id = proposal.id();
+    for (i, output) in outputs.iter().enumerate() {
+        let inserted = tx.execute(
+            "INSERT INTO issued (commitment, keyset, proposal, position)
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            params![
+                &output.commitment().0,
+                proposal.keyset_id(),
+                id.as_bytes(),
+                address::index(branch, i)?,
+            ],
+        )?;
+        if inserted == 0 {
+            return Err(Refusal::Reissued.into());
+        }
+    }
+    Ok(())
+}
+
+/// What the hub holds of the lock request `id`.
+enum Standing {
+    /// Admitted as a hash, point or transaction lock, in any state.
+    Admitted,
+    /// Voided ([`Hub::void_lock`]).
+    Voided,
+    Unknown,
+}
+
+fn standing(c: &Connection, id: &ProposalId) -> Result<Standing, Error> {
+    if is_hash_lock(c, id)? || txlocks::is_tx_lock(c, id)? {
+        Ok(Standing::Admitted)
+    } else if is_voided(c, id)? {
+        Ok(Standing::Voided)
+    } else {
+        Ok(Standing::Unknown)
+    }
+}
+
+/// Whether the lock request `id` was voided ([`Hub::void_lock`]).
+pub(crate) fn is_voided(c: &Connection, id: &ProposalId) -> Result<bool, Error> {
+    Ok(c.query_row(
+        "SELECT 1 FROM voided WHERE id = ?1",
+        [id.as_bytes()],
+        |_| Ok(()),
+    )
+    .optional()?
+    .is_some())
 }
 
 /// Why a lock is refunded.

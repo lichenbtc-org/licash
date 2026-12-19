@@ -1131,6 +1131,92 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_lock_request_the_hub_refused_is_voided_through_the_api_and_one_it_admitted_is_not() {
+    let service = service_with(Policy {
+        lock: SpendFee { base: sats(1) },
+        refund: SpendFee { base: sats(1) },
+        timing: licash_hub::Timing {
+            window: 20,
+            reaction: 2,
+            min_depth: 1,
+            ..licash_hub::Timing::default()
+        },
+        ..Policy::default()
+    });
+    let keyset = &service.keyset;
+    assert!(service
+        .info()
+        .await
+        .features
+        .iter()
+        .any(|f| f == licash_api::FEATURE_LOCK_VOID));
+    let mut chain = chain::Chain::new();
+    service.follow(&mut chain, 3);
+    let locks = service.info().await.locks.unwrap();
+    let alice = owner(1);
+    let pay = [(owner(2).address(), 4), (owner(2).address(), 3)];
+    let refund = [(alice.address(), 7)];
+    let lock = |expiry| {
+        locking(
+            keyset,
+            &service.mint(&alice, 8),
+            (&pay, 1),
+            (&refund, 1),
+            terms(&locks, expiry, 1),
+        )
+    };
+
+    // Beyond the hub's window it is refused, and its owners' branch is
+    // issued at once.
+    let late = lock(30);
+    let id = late.signed.proposal().id();
+    let body = json(&Lock::new(&late.signed, &late.witness));
+    assert_eq!(
+        service.problem(licash_api::LOCK, body.clone()).await.code,
+        Code::Timing
+    );
+    let voided: Issued = service
+        .post(
+            licash_api::LOCK_VOID,
+            &Lock::new(&late.signed, &late.witness),
+        )
+        .await;
+    opened(keyset, &id, Branch::Refund, &voided, &late.refund);
+    let again: Issued = service
+        .post(
+            licash_api::LOCK_VOID,
+            &Lock::new(&late.signed, &late.witness),
+        )
+        .await;
+    assert_eq!(again.issuances, voided.issuances);
+    assert_eq!(
+        service.problem(licash_api::LOCK, body).await.code,
+        Code::Settled
+    );
+    assert_eq!(
+        service
+            .get::<LockState>(&licash_api::lock_state(&id))
+            .await
+            .unwrap_err()
+            .code,
+        Code::UnknownLock
+    );
+
+    // A lock the hub admitted is no more voidable.
+    let admitted = lock(6);
+    let _: Locked = service
+        .post(
+            licash_api::LOCK,
+            &Lock::new(&admitted.signed, &admitted.witness),
+        )
+        .await;
+    let body = json(&Lock::new(&admitted.signed, &admitted.witness));
+    let problem = service.problem(licash_api::LOCK_VOID, body).await;
+    assert_eq!(problem.code, Code::Admitted);
+    assert_eq!(problem.code.status(), 409);
+}
+
+#[tokio::test]
 async fn a_point_lock_is_admitted_once_its_contracts_read_it_and_paid_by_its_scalar_through_the_api(
 ) {
     use licash::crypto::{generator_mul, Point, ScalarBytes};
