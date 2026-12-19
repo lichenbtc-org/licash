@@ -1,6 +1,6 @@
 # Delivering payments
 
-This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, and the payment note that travels with a payment. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does. Test vectors for this chapter are in [vectors/15-delivery.json](vectors/15-delivery.json), [vectors/15-delivery-wallet.json](vectors/15-delivery-wallet.json) and [vectors/15-delivery-note.json](vectors/15-delivery-note.json), in the format of [vectors/README.md](vectors/README.md).
+This chapter specifies how a payment reaches its payee after the hub released it: the hub's inbox, the mailbox on Nostr, the payment note that travels with a payment, and the lock notice feed that tells a payee of a receipt lock it is to accept. A reader needs [01-primitives.md](01-primitives.md) for the notation, [02-notes.md](02-notes.md) for the receipt secret, [04-hub-api.md](04-hub-api.md) for transport and problems, and [05-payments.md](05-payments.md) for the `Payment` object, which this chapter carries and does not define again. It knows Nostr events as NIP-01 defines them, and gift wraps as NIP-59 does. Test vectors for this chapter are in [vectors/15-delivery.json](vectors/15-delivery.json), [vectors/15-delivery-wallet.json](vectors/15-delivery-wallet.json) and [vectors/15-delivery-note.json](vectors/15-delivery-note.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -332,6 +332,103 @@ The mailbox has no acknowledgement. A payee that took a mailed payment tells nob
 ### Drops
 
 A bearer note can be left for whoever holds a one-off key, in the same envelope: the rumor has kind 8339 (`DROP`) and the bearer note's text as `content` ([16-codes.md](16-codes.md)), the wrap is addressed to the one-off key's public key, and a reader opens only kind 8339 as a drop and only kind 8338 as a payment. The seal, the wrap, the tags, the proof of work and the expiry are the same. A drop is read with `{"kinds": [1059], "#p": [key in hex], "limit": 16}` and never paged. Relays keep a drop at least 12 days (`DROP_KEPT`): a drop not found after that has expired.
+
+## The lock notice feed
+
+**Reference:** `crates/licash-api/src/notices.rs` (`Notice`, `Entry`, `Page`, `Query`, `Posted`, `PATH`, `SEALED`, `MAX_ENTRIES`, `feed`), `crates/licash-hub/src/notices.rs` (`Hub::post_notice`, `Hub::lock_notices`), `apps/hub/src/lib.rs` (`notice_post`, `notice_feed`), `crates/licash-wallet/src/locks/receipts/delivery.rs` (`seal_receipt`, `mail_receipt`, `collect_receipts`, `open`), `crates/licash-wallet/src/locks/receipts/app.rs` (`Offer`)
+
+A point lock or a signature lock of a signed receipt ([06-locks.md](06-locks.md#signed-receipts)) is not a payment the payee can take: the lock holds a point or a key and a commitment that hide the order, the payer has nothing to release, and the inbox of this chapter carries only released payments. The payee needs the order, the offer of [16-codes.md](16-codes.md#signed-receipts), and the id of the lock. The payer can hand both over by any means. A hub that admits such locks also keeps a public feed of notices, so that the payer's wallet delivers them to a payee that it cannot reach and the hub cannot tell who the payee is.
+
+| Route | Body or query | Answer |
+| --- | --- | --- |
+| `POST /v1/lock/notices` | A notice | `{}` |
+| `GET /v1/lock/notices?after={seq}` | Query | `entries` |
+
+Both routes are public and need no authentication, like the inbox's. A hub keeps a notice only of a point lock or a signature lock it admitted, so that a hub that admits neither has an empty feed.
+
+### The notice
+
+A notice is a JSON object:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | `hex(32)` | yes | The proposal id of the lock it is of. |
+| `ephemeral` | `hex(33)` | yes | A fresh compressed point $`E`$, used for this notice only. |
+| `sealed` | `hex(1536)` | yes | The sealed message ([Sealing](#sealing-a-notice)). |
+| `signature` | `hex(64)` | yes | The payer's BIP340 signature, by the owner key of the lock's first input, over the digest below. |
+
+The digest is $`\mathrm{TH}(\texttt{"licash/lock-notice/v1"}, \mathrm{BE64}(32), \mathit{id}, E, \mathrm{BE64}(1536), \mathit{sealed})`$, with $`E`$ as 33 bytes and the two lengths the byte lengths of the two fields they come before. A notice names no recipient: only its lock, a fresh key and a message of one size.
+
+### What the hub checks
+
+The hub makes these checks, in this order, and answers a problem ([04-hub-api.md](04-hub-api.md#problems)) of the code shown:
+
+| # | Check | Code |
+| --- | --- | --- |
+| 1 | The body decodes, `id` is 32 bytes and `sealed` is exactly 1536 bytes. | `invalid` |
+| 2 | `ephemeral` has the prefix `0x02` or `0x03` and is a point of the curve (so not the identity). | `invalid` |
+| 3 | The id is a lock of the hub's. | `unknown_lock` (404) |
+| 4 | The lock is a point lock or a signature lock. | `invalid` |
+| 5 | `ephemeral` is not the lock's proposal's own ephemeral key. | `invalid` |
+| 6 | `signature` verifies under the owner key $`P`$ of the first input of the lock's proposal over the digest. | `invalid` |
+| 7 | If the lock has a notice already: the same `ephemeral` and `sealed` is answered `{}` and keeps nothing; any other is refused. | none, `taken` |
+| 8 | No other notice of the feed has this `ephemeral`. | `invalid` |
+
+The hub keeps the notice under the next sequence number. A kept notice is never changed or removed, and a lock has at most one. The hub reads nothing of `sealed` and keeps no recipient, key or address of one.
+
+### The feed
+
+`GET /v1/lock/notices?after={seq}`: `after` is a `u64` and is required, and a query that lacks it or does not read answers `invalid`. The answer is `{"entries": [...]}`, the notices kept after `seq` in the order kept, at most 32 (`MAX_ENTRIES`), each `{"seq": u64, "notice": notice}`. The sequence numbers only grow and are never reused. A page of fewer than 32 holds the last notice kept; the next page is read from the last `seq`. An `after` that is not a number the hub keeps (above $`2^{63} - 1`$) answers no entries. The path does not collide with a lock's state, `GET /v1/lock/{id}`: an id is 64 hexadecimal digits.
+
+### Sealing a notice
+
+The payer seals the offer text ([16-codes.md](16-codes.md#signed-receipts), at most 1,518 bytes) for the order's recipient. Let $`a`$ be a fresh ephemeral scalar, $`E`$ its public key, $`B_v`$ the scan key of the recipient, and $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(a \cdot B_v))`$ the receipt secret as [The receipt secret](#the-receipt-secret) computes it, with this $`E`$ and not the lock's. The sealed bytes are the ChaCha20-Poly1305 AEAD (RFC 8439) of 1,520 bytes of plaintext:
+
+| Parameter | Value |
+| --- | --- |
+| Key | $`\mathrm{TH}(\texttt{"licash/receipt-notice/v1"}, \mathit{shared}, \mathit{id}, E)`$, 32 bytes. |
+| Nonce | 12 zero bytes. The key depends on $`E`$, which a notice uses once. |
+| Associated data | None. |
+
+| Plaintext field | Size | Value |
+| --- | --- | --- |
+| `length` | 2 | `u16` big-endian: the text's length in bytes. |
+| `text` | `length` | The offer's text, UTF-8. |
+| padding | $`1518 - \mathit{length}`$ | Zero bytes. |
+
+The ciphertext is 1,520 bytes and the Poly1305 tag 16: 1,536 (`SEALED`). The size is fixed for good: a hub refuses another, so that none tells by its size what it says, and an offer whose text is above 1,518 bytes is not sent as a notice. A payer MUST NOT post a notice for another lock than the offer's (the offer's `id` is the notice's), nor any for a lock with no order to deliver.
+
+### What a payer does
+
+**Reference default:** the payer's wallet records the notice with the lock before it sends the lock, so that a lost answer loses neither. It posts the notice when the lock is sent, and again, until the hub answers, each time it follows the lock while it is still locked. A payer that cannot post one, or whose payee finds none, hands the offer's text over itself: the lock is still paid if the payee accepts it, and refunded when it expires if not.
+
+### What a payee does
+
+The payee reads the feed of each hub it trusts, from a cursor it keeps for the hub (the last `seq` it read, 0 at first). **Reference default:** it reads at most four pages a time. It MUST refuse a page of more than 32 entries, and an entry whose `seq` is not above the cursor or above $`2^{63} - 1`$: a hub that does that is unavailable, and the cursor stays. For each entry it opens the notice, which succeeds only for a payee whose scan key the payer sealed to:
+
+1. $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(b_v \cdot E))`$ from its scan secret, $`E`$ the notice's `ephemeral`.
+2. The AEAD opens under the key above, with the notice's `id` and $`E`$.
+3. `length` is at most 1,518, and `text` is UTF-8 and an offer ([16-codes.md](16-codes.md#signed-receipts)) whose `id` is the notice's.
+4. The offer's `url` is the hub whose feed it read, and the order's recipient is the payee's own address.
+
+An entry that fails a step is not for the payee and is passed: it is no error and the payee tells nothing of it. A kept offer is the payee's to inspect and to accept ([06-locks.md](06-locks.md#signed-receipts)). The cursor moves past every entry read, whether or not it opened, and is stored with the offers in one step.
+
+### What it shows and what it does not
+
+| Party | Learns | Does not learn |
+| --- | --- | --- |
+| Hub | That the payer of a lock (the owner of its first input, whom it knows) posted a notice for it, and when. The `ephemeral` key and the 1,536 bytes. The address and time of whoever reads the feed, and the cursor they ask from. | Whom the notice is for: no key or address of the payee is in it, the feed answers every reader the same, and the `ephemeral` is unrelated to the lock's own (check 5). The order or the offer, which are sealed. Whether the notice says anything more than another does: they are of one size. |
+| Reader of the feed | Every notice of the hub, and so which locks have one. | The same as the hub does not learn, and which payee opens which. |
+| Payee | The offer, its payer's order, its lock's id. | Who paid: the payer is not named (the owner key of the first input signs the notice, and is no address). |
+| Relay | Nothing: the feed is the hub's alone. | |
+
+What the feed does not hide:
+
+- Notices are kept and never removed, so a scan key that leaks later opens every notice sealed to it before: there is no forward secrecy.
+- A hub that withholds, delays or refuses to keep a notice cannot read it or stop an offer handed over by hand, but it can make a payee miss a notice before the lock expires. Every reader of the feed learns which locks have a notice, and so which payments carry an offer: not whom for.
+- A reader of the feed pays one trial decryption of every notice, an ECDH and an AEAD. It cannot ask the hub for only its own notices without telling the hub which they are: the feed is read whole, and the cursor a payee asks from tells when it last read.
+- The time a notice is posted tells the hub when the payer sent the payment, and a reader that reads right after tells it when the payee looked. The sizes tell nothing, and the signature of the notice shows only the payer's one-time owner key.
+- The offer sealed in a notice carries the order in the clear for the payee: its recipient's address, amount, expiry and a description of at most 160 bytes. Whoever the payee shows it to reads them. A signature the payee reveals later, on Bitcoin or at a hub ([06-locks.md](06-locks.md#signed-receipts)), is of no use to a party that holds no order: it ties to nothing.
 
 ## The payment note
 

@@ -200,7 +200,7 @@ Cases that follow from the table:
 
 ## Evidence
 
-**Reference:** `crates/licash/src/recovery.rs` (`Evidence`, `evidence_to_bytes`, `evidence_from_bytes`, `cite`, `by_signature`, `signed_by`, `spent_by`, `voids_note`, `void`, `MAX_EVIDENCE`), `crates/licash/src/inquiry.rs`, `crates/licash-hub/src/evidence.rs` (`Hub::found`, `Hub::inquire`, `against_timed`), `crates/licash-hub/src/claims.rs` (`second_claims`, `claims_of`), `crates/licash-hub/src/txlocks.rs` (`against_tx`), `crates/licash-hub/src/citable.rs`, `crates/licash-api/src/lib.rs` (`Evidenced`), `apps/contracts/src/hub/dispute.rs` (`select`, `cited`, `idle`)
+**Reference:** `crates/licash/src/recovery.rs` (`Evidence`, `evidence_to_bytes`, `evidence_from_bytes`, `cite`, `by_signature`, `signed_by`, `spent_by`, `voids_note`, `void`, `MAX_EVIDENCE`), `crates/licash/src/inquiry.rs`, `crates/licash-hub/src/evidence.rs` (`Hub::found`, `Hub::inquire`, `against_timed`, `against_signature`), `crates/licash-hub/src/claims.rs` (`second_claims`, `claims_of`), `crates/licash-hub/src/txlocks.rs` (`against_tx`), `crates/licash-hub/src/citable.rs`, `crates/licash-api/src/lib.rs` (`Evidenced`), `apps/contracts/src/hub/dispute.rs` (`select`, `cited`, `idle`)
 
 Evidence is what the hub holds against a claim: a fact that a note of the claim was already given up, or that a lock's outputs are not owed, which the hub can show with a signature, a secret or a block. The hub produces it from what it saw: the owner-signed spends that retired notes and locks ([05-payments.md](05-payments.md), [06-locks.md](06-locks.md)), the hold signatures of other claims of the same notes, the secrets of locks, and the transactions of transaction locks it watched on Bitcoin. A claim with no evidence against it is owed its amount (less what its own rules leave out, see [What is owed](#what-is-owed)). Evidence only lowers what a claim is owed, and it is never taken on the hub's word: the holder and the hub's statement verify every piece themselves.
 
@@ -214,6 +214,7 @@ Each piece is of one kind. A list of evidence is what a response is judged again
 | `3` | Expired | A lock's expiry. It voids nothing and makes every judgment that reads it an error. | every graph |
 | `4` | Signed | A spend by the signatures of the inputs relied on, with the grant's head and unlock if it was granted. | every graph (no code gates it; the hub cites spends so, [What a hub cites in a response](#what-a-hub-cites-in-a-response)) |
 | `5` | Conflict | A transaction that conflicts with a transaction lock's transaction, buried in its window. | 20 |
+| `6` | Pay signature | The signature that pays a signature lock, which voids the lock's Refund items. | 22 |
 
 ### The list
 
@@ -224,7 +225,7 @@ A list of evidence is:
 | `count` | 4 | `u32`, at most 128 (`MAX_EVIDENCE`, twice the 64 items of a claim: one piece per item it voids and one per source). |
 | `entries` | variable | `count` entries, each its kind's tag byte followed by its fields below. |
 
-A reader MUST refuse a count above 128, a tag that is not in the table (including tag `5` under a graph id below 20), a truncated entry, a blob longer than 64,000 bytes (`MAX_PUBLICATION_BYTES`), trailing bytes, and bytes that do not equal the re-encoding of what was read (the encoding is canonical: a flag byte other than `0` or `1`, or a field out of its place, is refused). An empty list is `00 00 00 00`. Reading a list checks its structure and its signatures where a kind says so below; whether a piece shows anything is decided in [What is owed](#what-is-owed).
+A reader MUST refuse a count above 128, a tag that is not in the table (including tag `5` under a graph id below 20 and tag `6` under one below 22), a truncated entry, a blob longer than 64,000 bytes (`MAX_PUBLICATION_BYTES`), trailing bytes, and bytes that do not equal the re-encoding of what was read (the encoding is canonical: a flag byte other than `0` or `1`, or a field out of its place, is refused). An empty list is `00 00 00 00`. Reading a list checks its structure and its signatures where a kind says so below; whether a piece shows anything is decided in [What is owed](#what-is-owed).
 
 The order of a list matters: the pieces are checked in order, and each must void something no earlier piece voided (see [Voiding](#voiding)), so a list in which a later piece adds nothing is an error, while the same pieces in another order may not be.
 
@@ -304,6 +305,18 @@ The secret that pays a timed lock of the claim. It voids that lock's Refund item
 
 Total 65 bytes. Judging it requires, in this order: the source is a source of the claim; it is not a transaction lock (an error); it has timed terms, that is, it is an admitted or own-inputs hash or point lock (a Plain source is an error); and the secret pays it. A hash lock is paid by $`\mathrm{SHA256}(\mathit{secret})`$ equal to its hash, and a point lock by a nonzero scalar $`t`$ with $`tG`$ equal to its point (a claim may name a point lock from graph id 21 only, see the table at the end). A secret that does not pay is an error.
 
+### Pay signature (tag 6)
+
+The signature that pays a signature lock of the claim ([06-locks.md](06-locks.md#signature-terms)). It voids that lock's Refund items, as a Pay preimage does a hash or point lock's. Graph id 22 and above.
+
+| Field | Size | Value |
+| --- | --- | --- |
+| `tag` | 1 | `0x06` |
+| `source` | 32 | The lock's id: the proposal id of its source in the claim. |
+| `signature` | 64 | The BIP340 signature $`R_x \mathbin{\Vert} s`$ that pays the lock's terms for this id. |
+
+Total 97 bytes. Judging it requires, in this order: the graph id is 22 or above; the source is a source of the claim with signature terms (an admitted or own-inputs signature lock: any other source is an error); and the signature pays the terms for the source's id: a BIP340 signature by the terms' key $`K`$ of $`\mathrm{TH}(\texttt{"licash/signature-lock-accept/v1"}, \mathit{source}, \mathit{commitment})`$. A signature that does not pay is an error. Reading a list refuses only the structure: the signature is 64 bytes whatever they are. A secret of a hash or point lock is not read as a signature, and a signature pays no other kind.
+
 ### Expired (tag 3)
 
 | Field | Size | Value |
@@ -334,11 +347,11 @@ Every piece MUST void at least one item of the claim that no earlier piece of th
 
 ### What a hub cites in a response
 
-The ledger of the reference hub (`Hub::found`) offers candidates in this order: each owner-signed spend that retired one of the claim's notes or a source's inputs (a lock, a transaction lock, or a released grant with its unlock), each lock another claim showed, each early release of a lock, and then for each source in the claim's order: of a transaction lock, the conflict it saw buried in the lock's window on its best chain with the checkpoint the terms name, if it has not paid the Pay (`against_tx`); of a hash or point lock, a Pay preimage if it saw the lock's secret and either paid the lock or has not settled it and cannot refund it yet (never of a lock it did not admit), and an Expired piece if it refunded the lock, or has not settled it and offers no secret (`against_timed`); and last each other claim of any of the claim's notes it holds a hold signature of (Second claim pieces, of this contract or another).
+The ledger of the reference hub (`Hub::found`) offers candidates in this order: each owner-signed spend that retired one of the claim's notes or a source's inputs (a lock, a transaction lock, or a released grant with its unlock), each lock another claim showed, each early release of a lock, and then for each source in the claim's order: of a transaction lock, the conflict it saw buried in the lock's window on its best chain with the checkpoint the terms name, if it has not paid the Pay (`against_tx`); of a hash or point lock, a Pay preimage if it saw the lock's secret and either paid the lock or has not settled it and cannot refund it yet (never of a lock it did not admit), and an Expired piece if it refunded the lock, or has not settled it and offers no secret (`against_timed`); of a signature lock, a Pay signature if it kept a signature that pays the lock's terms for its id (from a settlement or from an activation in the lock's window) and either paid the lock or has not settled it and cannot refund it yet (never of a lock it did not admit, nor of one it refunded), and an Expired piece if it refunded the lock, or has not settled it and keeps none (`against_signature`); and last each other claim of any of the claim's notes it holds a hold signature of (Second claim pieces, of this contract or another).
 
 It then cites each spend as a Signed piece (`cite`): the hub signs for the inputs of the spend that are items of the claim; for every input if the claim names the spend as a Plain source (a spend of a Plain source MUST be cited by all its inputs, [What is owed](#what-is-owed)); for each other source of the claim that shares an input with the spend, the first such input if none is relied on yet; and for input 0 if none is. A hub MAY choose any signers that void what its response relies on.
 
-Then it selects, and only the selection is cited (`select`, `cited`). It cites nothing if the filing is ineligible or owed 0 without evidence. Otherwise it keeps a candidate, in the order offered, when all of these hold for the list of the pieces kept so far plus the candidate: the list encodes and reads back as a statement reads it (`evidence_to_bytes`, `evidence_from_bytes` under the contract's graph id and keyset), else the candidate is left out and said to the operator as evidence the hub cannot cite; [What is owed](#what-is-owed) over the list is not an error; and the items the candidate voids beyond those voided by the pieces kept before it are not all invalid items (a candidate that voids new items and every one of them is invalid is left out, as it saves nothing; one that voids nothing new but executes a Plain source is kept). So an Expired piece is always left out, because any list holding it is an error, and so is a Pay preimage that does not pay, a Second claim of a claim of the same contract from graph id 12, and a piece that adds nothing. This is how a hub keeps the rule that it MUST NOT respond with evidence that gives an error.
+Then it selects, and only the selection is cited (`select`, `cited`). It cites nothing if the filing is ineligible or owed 0 without evidence. Otherwise it keeps a candidate, in the order offered, when all of these hold for the list of the pieces kept so far plus the candidate: the list encodes and reads back as a statement reads it (`evidence_to_bytes`, `evidence_from_bytes` under the contract's graph id and keyset), else the candidate is left out and said to the operator as evidence the hub cannot cite; [What is owed](#what-is-owed) over the list is not an error; and the items the candidate voids beyond those voided by the pieces kept before it are not all invalid items (a candidate that voids new items and every one of them is invalid is left out, as it saves nothing; one that voids nothing new but executes a Plain source is kept). So an Expired piece is always left out, because any list holding it is an error, and so is a Pay preimage or a Pay signature that does not pay, a Second claim of a claim of the same contract from graph id 12, and a piece that adds nothing. This is how a hub keeps the rule that it MUST NOT respond with evidence that gives an error.
 
 ### What a hub answers to an inquiry
 
@@ -348,20 +361,21 @@ A holder asks a hub what it holds against notes of one keyset with a signed inqu
 
 **Reference:** `crates/licash/src/disclosure.rs` (`Disclosures`, `SLOTS`, `BYTES`), `crates/licash/src/recovery.rs` (`disclosures`, `disclosed_in_time`, `DISCLOSE_BY_FROM`), `crates/licash-hp/src/lib.rs` (`verdict`, `disclosed_in_time`)
 
-A granted spend seals the payee's notes under an unlock that only the payer's hub could release, and a timed lock's Refund is voided by a secret the payee may not have. A hub that cites either to lower a claim MUST publish the secret on Bitcoin with its response, so that the party it was withheld from can use it. Which secrets are due depends on the evidence alone:
+A granted spend seals the payee's notes under an unlock that only the payer's hub could release, and a timed lock's Refund is voided by a secret (of a signature lock, a signature) the payee may not have. A hub that cites either to lower a claim MUST publish the secret on Bitcoin with its response, so that the party it was withheld from can use it. Which secrets are due depends on the evidence alone:
 
 | Evidence | Its secret | Its source id |
 | --- | --- | --- |
 | Spend with an unlock | The unlock (32 bytes). | The spend's proposal id. |
 | Signed with a grant | The unlock (32 bytes). | $`\mathrm{TH}(\texttt{"licash/source-proposal/v3"}, \mathit{body})`$. |
 | Pay preimage | The secret (32 bytes). | The `source` field. |
+| Pay signature | The signature (64 bytes, two slots). | The `source` field. |
 | Second claim, Expired, Conflict, and a plain Spend or Signed | None. | |
 
-There is one slot for each source. The secrets are collected over the whole list, and the pieces that cite one source with the same secret share a slot. Two different secrets for one source are an error, so that none is cited and kept unpublished.
+There is one secret for each source: a secret of 32 bytes takes one 32-byte slot and a signature of 64 bytes takes two adjacent slots. The secrets are collected over the whole list, and the pieces that cite one source with the same secret share its slots. Two different secrets for one source are an error, so that none is cited and kept unpublished.
 
 ### The bytes
 
-The disclosure is the secrets sorted by source id (the 32 bytes compared as unsigned big-endian numbers, smallest first), one 32-byte slot each, with no count and no separator. Its used slots are the first $`\mathit{used}`$, $`\mathit{used}`$ being the number of sources that have a secret. The secrets are raw bytes, never decoded as scalars: a preimage can be zero or above $`n`$.
+The disclosure is the secrets sorted by source id (the 32 bytes compared as unsigned big-endian numbers, smallest first), each in its slots, with no count and no separator. A signature is written in its two slots as its two halves in order: the first slot holds its first 32 bytes $`R_x`$, the second its last 32 bytes $`s`$, so that the 64 bytes of the signature are contiguous in the disclosure and begin at a slot's boundary. Its used slots are the first $`\mathit{used}`$, $`\mathit{used}`$ being the number of sources that have a preimage or a scalar, plus twice the number that have a signature: at most 128, as the slots are. The secrets are raw bytes, never decoded as scalars: a preimage can be zero or above $`n`$. A list that needs more than 128 slots is an error, so that none is cited.
 
 | Format | Bytes | Meaning |
 | --- | --- | --- |
@@ -374,7 +388,11 @@ A reader of the padded form refuses any other length. The padded form belongs to
 
 The disclosure is due when the secrets are due. If the computation of [What is owed](#what-is-owed) returns no used slot (its disclosures equal the empty set: all slots zero and $`\mathit{used} = 0`$), nothing is required of the response's disclosure and whatever it carries is ignored. Otherwise the response's disclosure bytes MUST equal the encoding above exactly: the same secrets, in the same order, no more and no fewer, with nothing before or after. A secret of zero counts: its slot is 32 zero bytes and is used. Missing, short, long or different bytes are the response not disclosing what its evidence uses.
 
-From graph id 17 the disclosure counts only if its block is at most $`k`$ blocks above the response's, $`k`$ being the contract's publication window ([07-contract.md](07-contract.md)). One in a later block counts as no disclosure, so that whoever waits on a secret knows $`k`$ blocks after the response whether it is on Bitcoin. Below graph id 17 any later block counts. When it must be published, and what a holder does when it is not, are in the section [Deadlines](#deadlines) of this chapter; the block a disclosure is read in is [11-statement.md](11-statement.md)'s.
+From graph id 17 the disclosure counts only if its block is at most $`k`$ blocks above the response's, $`k`$ being the contract's publication window ([07-contract.md](07-contract.md)). One in a later block counts as no disclosure, so that whoever waits on a secret knows $`k`$ blocks after the response whether it is on Bitcoin. Below graph id 17 any later block counts.
+
+A disclosure is on Bitcoin for anyone to read, so a signature that it carries is public from then on: that is the price a payee pays for taking a payment at a hub that may need to show it in a dispute, and the way a payer holds the receipt of a payment whose refund it claimed on Bitcoin. **Reference default:** a holder wallet that reads a disclosure, before it asks the hub for evidence, looks in it for the receipt of each lock it holds an order of ([06-locks.md](06-locks.md#signed-receipts)) and keeps what it finds, so that its receipt needs neither the hub's evidence nor the hub: for a signature lock, each 64 bytes that begin at a slot (a slot and the one after it) and pay the lock's terms for its id, and for an invoice's point lock, each slot that is the scalar that completes the invoice. A disclosure of the wrong length is read as nothing.
+
+When it must be published, and what a holder does when it is not, are in the section [Deadlines](#deadlines) of this chapter; the block a disclosure is read in is [11-statement.md](11-statement.md)'s.
 
 ## What is owed
 
@@ -415,11 +433,11 @@ Licash builds contracts of graph id 16 and above only (`supported`, [07-contract
 3. **Decode.** Read `filed` as the format's filing ([09-claim.md](09-claim.md): its magic, layout, limits and canonical encoding) under the Base's keyset and limit `max_authorizations`. A filing that does not decode, or that is not canonical (its re-encoding differs), is ineligible. Under the Lean and Tx formats the hold signatures and the settled notes' issuance proofs are not verified here; the set of hold records is still checked against the claim's authorizations, and the issued notes that a lock of her own notes shows for its inputs are still verified.
 4. **Eligibility.** In this order, any failure making the filing ineligible:
    1. The publication is for this contract and request: its context's Base digest, deposit and cap are the Base's, its keyset id is the Base's keyset id, the request's amount is its amount, and the request's claim digest is its claim digest.
-   2. No source of the claim is a point lock while the graph id is below 21.
-   3. Every source's witness authenticates it. Of a certified source (certificate verifies under the keyset's issuer key, [06-locks.md](06-locks.md)): with a certified witness, the proposal names the keyset, every owner signature verifies on the plain digest, and the certificate's metadata (keyset, source id, inputs, terms) is the proposal's; with a signed witness, which shows no input notes, the metadata is the signed proposal's. Of a plain source or a lock of her own notes, with a signed witness only: the signed proposal verifies under the keyset; its lock, if any, has hash or point terms (a transaction lock's terms fail) that equal the source's own terms, a plain source's body having no lock; its inputs sorted are the source's inputs; and a lock of her own notes shows the issued note of each input, in body order, where a plain source shows none. Any other pairing of source and witness fails.
+   2. No source of the claim is a point lock while the graph id is below 21, nor a signature lock while it is below 22.
+   3. Every source's witness authenticates it. Of a certified source (certificate verifies under the keyset's issuer key, [06-locks.md](06-locks.md)): with a certified witness, the proposal names the keyset, every owner signature verifies on the plain digest, and the certificate's metadata (keyset, source id, inputs, terms) is the proposal's; with a signed witness, which shows no input notes, the metadata is the signed proposal's. Of a plain source or a lock of her own notes, with a signed witness only: the signed proposal verifies under the keyset; its lock, if any, has hash, point or signature terms (a transaction lock's terms fail) that equal the source's own terms, a plain source's body having no lock; its inputs sorted are the source's inputs; and a lock of her own notes shows the issued note of each input, in body order, where a plain source shows none. Any other pairing of source and witness fails.
    4. If the witness lists funded outputs: their root is the Base's funded root, and their amounts sum to the units funded (in satoshis). Each Funded item's index names one of them and the item opens its commitment.
    5. Each Pending item opens the output it names: the source body's output at its index for a Pay item, the lock's refund output at its index for a Refund item (a Refund of a source with no lock is a failure), under the item's amount and blinding.
-   6. Each advertised activation is verified as [11-statement.md](11-statement.md#activation) says, with the anchor the filing carries beside it and the lock's terms, under the opening's `max_transaction_bytes`: the anchor is a block of the chain, the lock's terms name that checkpoint, the lock's expiry is above the anchor, the activation is in a block after the anchor and before the lock's expiry, buried at the terms' depth by the chain, its output holds the activation record of a secret, and that secret pays the lock; its inclusion verifies ([06-locks.md](06-locks.md)). A lock advertising an activation with no anchor is a failure.
+   6. Each advertised activation is verified as [11-statement.md](11-statement.md#activation) says, with the anchor the filing carries beside it and the lock's terms, under the opening's `max_transaction_bytes`: the anchor is a block of the chain, the lock's terms name that checkpoint, the lock's expiry is above the anchor, the activation is in a block after the anchor and before the lock's expiry, buried at the terms' depth by the chain, its output holds the activation record of a secret, and that secret pays the lock (of a signature lock, its output holds the activation record of a signature, which pays the lock's terms for the source's id); its inclusion verifies ([06-locks.md](06-locks.md)). A lock advertising an activation with no anchor is a failure.
    7. Each transaction lock has its witness: the anchor is the lock's checkpoint, a block of the chain, at or below the lock's start (same network profile, the terms' commitment is the anchor's commitment). If the claim advertises that the transaction was included, the inclusion verifies in the lock's window and at its depth, and its txid is the lock's. If it advertises a conflict, a conflict as in [Conflict](#conflict-tag-5) verifies against this anchor. A lock with neither advertisement is no failure.
 5. **Ineligible.** If the filing is ineligible: with a non-empty evidence list the result is an error, otherwise the result is owed 0 with no mask, no invalid items, no disclosures and a reason.
 6. **Invalid items** (Lean and Tx). An item $`i`$ is valid when its hold key's record signs the claim for its note (the digest of [Second claim](#second-claim-tag-1) with the claim's own context) and, if it is Settled, its note's issuance verifies under the keyset ([03-note-proofs.md](03-note-proofs.md)). Without flags, the invalid items are all those that are not valid. With flags, a flag beyond the claim's items is an error, and a flagged item that is valid is an error; the invalid items are exactly the flagged ones (an invalid item the hub does not flag stays worth its amount, which only raises the claim's owed). Under other formats there are none.
@@ -434,11 +452,11 @@ Licash builds contracts of graph id 16 and above only (`supported`, [07-contract
    | --- | --- |
    | Settled or Funded | Always. |
    | Pending, source of no timed terms (a Plain source) | The source is in the executed set. |
-   | Pending Pay, a hash or point lock | The claim advertises an activation of the source (only a certified source can, so the Pay of a lock of her own notes is never counted). |
-   | Pending Refund, a hash or point lock | $`\mathit{expiry} + \mathit{depth}`$ does not overflow and $`\mathit{judged}`$ is at least that. |
+   | Pending Pay, a hash, point or signature lock | The claim advertises an activation of the source (only a certified source can, so the Pay of a lock of her own notes is never counted). |
+   | Pending Refund, a hash, point or signature lock | $`\mathit{expiry} + \mathit{depth}`$ does not overflow and $`\mathit{judged}`$ is at least that. |
    | Pending, a transaction lock | `tx_lock_owes` is this item's branch: the lock's advertised fact owes its branch (inclusion owes Pay, a conflict owes Refund); with no fact, $`\mathit{judged}`$ at least $`\mathit{expiry} + \mathit{depth}`$ (without overflow) owes Pay; Refund is never owed by expiry alone. |
 
-10. **Disclosures.** Collect the secrets of the evidence as in [Disclosure](#disclosure); an error if two differ for one source.
+10. **Disclosures.** Collect the secrets of the evidence as in [Disclosure](#disclosure) (a signature is two slots); an error if two differ for one source, or if they need more than 128 slots.
 11. **Result.** The owed amount, the mask, the invalid mask, the disclosures and no reason.
 
 The result never exceeds the claim's amount, which step 4.1 makes the request's amount $`b`$ and which the claim's own rules keep at most the Base's cap ([09-claim.md](09-claim.md)).
@@ -472,6 +490,7 @@ The mask has bit $`i`$ for item $`i`$ (items are at most 64). Each piece, in lis
 | Spend or Signed | Let `spent` be the notes the piece consumes and $`\mathit{id}`$ its spend's id. If $`\mathit{id}`$ is a Plain source of the claim, the spend MUST consume every input of that source (else an error) and shows it executed. The spend's id enters the executed set. Each item whose note is in `spent` is voided. Each Pending item of a source other than $`\mathit{id}`$, that is not immune, and whose source has an input in `spent`, is voided. |
 | Second claim | Each Pending item of a lock of her own notes (an own-inputs source) whose inputs hold the piece's note, and each item whose note is the piece's note. |
 | Pay preimage | Each Pending item of that source on the Refund branch. |
+| Pay signature | Each Pending item of that source on the Refund branch. |
 | Expired | An error. |
 | Conflict | Each Pending item of that source on the Pay branch. |
 
@@ -507,6 +526,7 @@ A graph id selects, by $`\ge`$ on each row, what changes. The rows are cumulativ
 | 18 | Slim contract: no reserve of the holder and no default close. No change to what is owed. |
 | 20 | A spend reads 64 outputs a branch and bodies of 9,525 bytes, not 16 and 5,585. Transaction locks: a filing carries their records and witnesses (and a source of an own point lock is read), a claim advertises facts of them, Conflict evidence is read, and their Pay is immune to a shared input. |
 | 21 | Point locks: a claim may name one, a Pay preimage may be a scalar of a point lock's point. Below it a claim naming one is ineligible. |
+| 22 | Signature locks: a claim may name one (an admitted source with a `LICASH-SRC\x06` certificate, or an own-inputs source of kind `0x04`), an activation record of one is of a signature, the Pay signature piece (tag 6) is read, and a signature is disclosed in two slots. Below it a claim naming one is ineligible and tag 6 is refused when a list is read. |
 
 ## What the holder checks of a response
 

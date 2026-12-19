@@ -146,7 +146,7 @@ The hub's fee is $`\mathit{opening\_fee\_quote} = \mathit{opening} + \mathit{int
 | Bitcoin mainnet | 288 | 144 | 144 | 6 | 144 | 144 | 60,000 | 1,296 |
 | Mutinynet | 288 | 144 | 144 | 3 | 144 | 2,880 | 60,000 | 4,032 |
 
-`work_depth` is the floor of the table in the next section. `reserve_alice` is 0 from graph id 18 on (the slim graph) and 34,700 sat before it. `instances` and `kept` are 4 and 2 on regtest and 78 and 10 elsewhere. The limits are `max_transaction_bytes` 100,000, `max_publication_bytes` 64,000, `max_authorizations` 128 and `max_source_inputs` 128. The graph id a hub quotes is 21 when its trusted program decides every rule of [the holder's checks](#what-the-holder-checks-before-opening) (compact, lean, chained, own claims, leaf, two claims, disclose-by, slim, transaction locks and point locks), 20 when it decides all but point locks, 18 when it decides all but those two, 17 when it decides the rules below the slim graph (an operator may quote 17 under the mock program), else 16.
+`work_depth` is the floor of the table in the next section. `reserve_alice` is 0 from graph id 18 on (the slim graph) and 34,700 sat before it. `instances` and `kept` are 4 and 2 on regtest and 78 and 10 elsewhere. The limits are `max_transaction_bytes` 100,000, `max_publication_bytes` 64,000, `max_authorizations` 128 and `max_source_inputs` 128. The graph id a hub quotes is 22 when its trusted program decides every rule of [the holder's checks](#what-the-holder-checks-before-opening) (compact, lean, chained, own claims, leaf, two claims, disclose-by, slim, transaction locks, point locks and signature locks), 21 when it decides all but signature locks, 20 when it decides all but those and point locks, 18 when it decides all but those and transaction locks, 17 when it decides the rules below the slim graph (an operator may quote 17 under the mock program), else 16.
 
 ### What a hub holds to for a quote it gave
 
@@ -192,6 +192,7 @@ The graph id turns on these rules ([07-contract.md](07-contract.md)). The holder
 | 18 | The slim graph: no reserve of hers, no default close, a Winternitz key for the hub's $`\pi_1`$. |
 | 20 | Spends of up to 64 outputs a branch, and transaction locks. |
 | 21 | Point locks. |
+| 22 | Signature locks. |
 
 The program she trusts is named in the Base (`program`) and its setup in `setup`: she names the digest she trusts for the graph id (a contract opens under the program of its graph id, which a party that opens contracts of several ids holds each of), and she and the hub refuse a Base that names another. **Reference default:** regtest trusts the mock authority (a program of 32 bytes `0x0b`, a setup of 32 bytes `0x0d`, every rule decided), signet and Mutinynet trust the genuine programs of `apps/contracts/src/lib.rs` under SP1's public Groth16 setup, and no contract opens on mainnet yet.
 

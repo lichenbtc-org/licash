@@ -19,8 +19,21 @@ lasts, and nothing needs refreshing meanwhile.
 
 ### Do I have to stay online?
 
-No. Come back before your contract ends. Only during a recovery you
-started must the wallet be online for its deadlines, and the app tells you.
+No. Come back before your contract ends and meet any deadlines during a recovery. If someone pays you conditionally, open the wallet early enough to accept before the lock expires. The wallet needs a safety margin for claiming on Bitcoin, so waiting until the last block can be too late.
+
+### Can I ask for a signed receipt?
+
+Yes. Open **Signed receipts** and agree on the amount and description. For an online order the merchant can issue an invoice. Paying it locks the funds until acceptance. The merchant's signature acknowledges that order. Anyone with a copy of the invoice can pay to the same point, so the signature alone cannot establish which payment revealed it.
+
+With a static Licash code, choose **Send** under **Signed receipts** to require a signature for your exact payment. This needs a hub offering `signature-locks`. The merchant can leave their phone offline and open **Receipts** later to find the encrypted offer. If delivery fails, send the offer text directly. The merchant checks the amount and terms and taps **Accept**, or leaves the offer to expire. A merchant needs no server. Accepting reveals the signature. Without a protective contract you rely on the hub for the full amount, and with one you still depend on it for any excess over protected capacity.
+
+The payer can copy the receipt from the list and anyone can verify it locally in **Pay**. Compare the recipient identifier with the one you expect. The signature shows acceptance and says nothing about delivery of the goods. During a dispute a hub that relies on acceptance to defeat a refund must disclose the scalar that completes the invoice signature or the full signature for a signature lock.
+
+### Can I restore signed receipts from my seed?
+
+Keep a current full wallet backup. Update it after issuing an invoice, accepting a payment and receiving a receipt. A seed alone cannot recreate a random invoice signature, tell you which lock was selected for it or restore saved offers. A stale copy can lose that history. Avoid accepting the same invoice from two copies of the wallet.
+
+Opening a wallet from schema 13 adds five empty receipt tables. The hub adds empty storage for signature locks, activations and notices. Existing payments keep their original terms. Upgrading starts no historical scan and issues no receipts for past payments. Existing contracts keep their original verifier. A hub enables signature locks only when its quoted graph and all live contracts can read them.
 A Lightning invoice is the other exception: the payer's payment waits on
 your wallet's claim, so keep the app open and online until it is paid. Once
 paid, the wallet has about 15 blocks to claim it (minutes on a test network),

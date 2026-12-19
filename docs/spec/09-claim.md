@@ -52,7 +52,7 @@ A claim is refused unless all of these hold. They are the checks of `UnsignedCla
 - No two items have the same $`P \mathbin{\Vert} Q`$.
 - No two funded items have the same `index`, no two pending items have the same `(source, branch, index)`, and each pending item's `source` is a source of the claim.
 - All pending items of one source have the same branch.
-- A pending item of a transaction lock has no preimage (either branch). A pending item of a point lock is Pay with a preimage $`z`$ that pays the lock's terms, or Refund with none ([06-locks.md](06-locks.md) says what pays a lock). A pending item of a hash lock is Pay with a preimage that pays the lock's terms, or Refund with none.
+- A pending item of a transaction lock has no preimage (either branch). A pending item of a point lock is Pay with a preimage $`z`$ that pays the lock's terms, or Refund with none ([06-locks.md](06-locks.md) says what pays a lock). A pending item of a signature lock has no preimage (either branch): its Pay is owed by an activation record, and what pays it is a signature, which an item does not carry. A pending item of a hash lock is Pay with a preimage that pays the lock's terms, or Refund with none.
 - A pending item of a plain source is Pay with no preimage, and every input of that source is a settled item of the claim.
 - The amount $`b`$ is at most the whole satoshis of the sum of the amounts, in msat, of every item that is not of a plain source: $`b \le \lfloor \mathit{sum} / 1000 \rfloor`$, the sum taken without wrapping. The items of a plain source are the fallbacks: they are not counted.
 - Every source is named by at least one pending item.
@@ -65,14 +65,15 @@ What a verifier checks beyond this (that the opening matches the commitment of t
 
 **Reference:** `crates/licash/src/claim.rs` (`Source`, `OwnTerms`, `Source::reference_bytes`), `crates/licash/src/source.rs` (`Certificate`, `Metadata`, `input_root`, `metadata_root`), `crates/licash/src/recovery.rs` (`MAX_CERTIFICATE_BYTES`)
 
-A source is the spend or lock whose outputs the pending items name. A claim carries one source for each distinct spend or lock its pending items refer to. A writer MUST list the sources in strictly increasing order of the source id (32 bytes, compared as bytes), once each, and $`E`$ is computed over that order ([The claim digest](#the-claim-digest)). **Reference default:** `UnsignedClaim` sorts the sources it is given by id when it builds the claim, and joins two of one id with the same unsigned metadata into one (two of one id with different metadata refuse the claim), so that the order a caller gives them in never changes $`E`$; it is the decoder of a publication that refuses sources out of order or repeated, as bytes that are not canonical (step 6 of [What a reader checks](#what-a-reader-checks)), because it compares the bytes with the encoding of the claim it built. A source states which notes it spends (its inputs, as identities $`P \mathbin{\Vert} Q`$, nonempty, in strictly increasing byte order) and, of a lock, its terms. There are four kinds, by their byte:
+A source is the spend or lock whose outputs the pending items name. A claim carries one source for each distinct spend or lock its pending items refer to. A writer MUST list the sources in strictly increasing order of the source id (32 bytes, compared as bytes), once each, and $`E`$ is computed over that order ([The claim digest](#the-claim-digest)). **Reference default:** `UnsignedClaim` sorts the sources it is given by id when it builds the claim, and joins two of one id with the same unsigned metadata into one (two of one id with different metadata refuse the claim), so that the order a caller gives them in never changes $`E`$; it is the decoder of a publication that refuses sources out of order or repeated, as bytes that are not canonical (step 6 of [What a reader checks](#what-a-reader-checks)), because it compares the bytes with the encoding of the claim it built. A source states which notes it spends (its inputs, as identities $`P \mathbin{\Vert} Q`$, nonempty, in strictly increasing byte order) and, of a lock, its terms. There are five kinds, by their byte:
 
 | Kind | Byte | Meaning |
 | --- | --- | --- |
 | Plain | `0x00` | A payment the holder signed and does not know to be complete. Its pending items are Pay fallbacks: worth nothing by themselves, they stand in for the inputs, which the claim holds as settled items, if the hub shows the payment released. Carries its id and inputs. |
 | Own inputs, hash lock | `0x01` | A hash lock of the holder's own notes that the hub never certified. Carries id, inputs and the lock's terms of a hash lock (73 bytes, [06-locks.md](06-locks.md)). |
-| Admitted | `0x02` | A hash, point or transaction lock the hub certified: carries the certificate. Its terms and inputs are the certificate's. |
+| Admitted | `0x02` | A hash, point, signature or transaction lock the hub certified: carries the certificate. Its terms and inputs are the certificate's. |
 | Own inputs, point lock | `0x03` | As `0x01`, with the terms of a point lock (74 bytes). A publication decodes it only in the Tx format, and a claim naming any point lock is ineligible below graph id 21 ([The published bytes](#the-published-bytes)). |
+| Own inputs, signature lock | `0x04` | As `0x01`, with the terms of a signature lock (105 bytes). A publication decodes it only in the Tx format, and a claim naming any signature lock is ineligible below graph id 22 ([The published bytes](#the-published-bytes)). |
 
 A transaction lock is never of her own notes: its source is admitted or it is not claimed.
 
@@ -86,13 +87,13 @@ The bytes that stand for a source in $`E`$ (`reference_bytes`) are:
 | `id` | 32 | The source id. |
 | `count` | 4 | `u32`, the number of inputs. Not for an admitted source. |
 | `inputs` | 64 each | $`P \mathbin{\Vert} Q`$ of each input. Not for an admitted source. |
-| `terms` | 73 or 74 | The terms of the lock of her own notes. Only for kinds `0x01` and `0x03`. |
+| `terms` | 73, 74 or 105 | The terms of the lock of her own notes. Only for kinds `0x01`, `0x03` and `0x04`. |
 
 An admitted source is its kind byte and id alone: its inputs and terms are hashed in the metadata root ([The claim digest](#the-claim-digest)). A claim built from a source of the same id given twice, identical in every field except an admitted source's signature, counts it once, but a publication that repeats a source is refused as not canonical. Two different descriptions of one id are refused, even when both are signed.
 
 ### The certificate
 
-An admitted source carries the hub's certificate: the bytes of [06-locks.md](06-locks.md) (`LICASH-SRC\x03` for a hash lock, `\x04` for a transaction lock, `\x05` for a point lock), at most 8,192 bytes. A claim is refused if a certificate does not verify under the claim's keyset. The certificate's signature and its tag are not hashed into $`E`$: its metadata is, and two valid signatures on the same metadata give the same $`E`$. The metadata of an admitted source, hashed in $`E`$, is (`Metadata::unsigned_bytes`):
+An admitted source carries the hub's certificate: the bytes of [06-locks.md](06-locks.md) (`LICASH-SRC\x03` for a hash lock, `\x04` for a transaction lock, `\x05` for a point lock, `\x06` for a signature lock), at most 8,192 bytes. A claim is refused if a certificate does not verify under the claim's keyset. The certificate's signature and its tag are not hashed into $`E`$: its metadata is, and two valid signatures on the same metadata give the same $`E`$. The metadata of an admitted source, hashed in $`E`$, is (`Metadata::unsigned_bytes`):
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -100,7 +101,7 @@ An admitted source carries the hub's certificate: the bytes of [06-locks.md](06-
 | `source` | 32 | The source id. |
 | `count` | 4 | `u32`, the number of inputs. |
 | `inputs` | 64 each | $`P \mathbin{\Vert} Q`$, strictly increasing. |
-| `terms` | 73, 77 or 74 | The lock's terms: hash lock, transaction lock, point lock. |
+| `terms` | 73, 77, 74 or 105 | The lock's terms: hash lock, transaction lock, point lock, signature lock. |
 
 ### How items refer to sources
 
@@ -114,7 +115,7 @@ A claim advertises what it relies on from Bitcoin about a lock. An advertisement
 
 ### Activation records
 
-An activation record says that the lock's secret was published on Bitcoin, which makes the Pay branch of a certified hash or point lock owed. Each is 104 bytes, in strictly increasing order of `source`:
+An activation record says that the lock's secret was published on Bitcoin, which makes the Pay branch of a certified hash or point lock owed, or, of a signature lock, that a signature that pays its terms for its source id was ([11-statement.md](11-statement.md#activation)). Each is 104 bytes, in strictly increasing order of `source`:
 
 | Field | Size | Value |
 | --- | --- | --- |
@@ -124,7 +125,7 @@ An activation record says that the lock's secret was published on Bitcoin, which
 | `txid` | 32 | The transaction's id. |
 | `output` | 4 | `u32`, the output of the transaction that records the secret. |
 
-A claim is refused if the records are not in strictly increasing source order, or if a record's source is not an admitted source with hash or point terms whose branch in the claim is Pay.
+A claim is refused if the records are not in strictly increasing source order, or if a record's source is not an admitted source with hash, point or signature terms whose branch in the claim is Pay.
 
 ### Transaction records
 
@@ -146,7 +147,7 @@ Records are written and hashed only of a claim that has a transaction lock (the 
 
 **Reference:** `crates/licash/src/hold.rs` (`Context`, `Context::signing_digest`, `Record`, `Envelope::sign`, `authorization_root`, `CONTEXT_BYTES`), `crates/licash/tests/hold.rs`
 
-Each note a claim names is authorized by its hold key $`Q`$, a BIP340 key of the holder ([02-notes.md](02-notes.md): its secret is $`b_h + \text{hold tweak}`$, and a signer negates it if the point has an odd y). That signature is the whole of the authority to recover the note: no ownership of the spend key is checked. A claim needs one record for each item's identity and one for each input of a source of her own notes (kinds `0x01` and `0x03`); an input of an admitted or a plain source needs none.
+Each note a claim names is authorized by its hold key $`Q`$, a BIP340 key of the holder ([02-notes.md](02-notes.md): its secret is $`b_h + \text{hold tweak}`$, and a signer negates it if the point has an odd y). That signature is the whole of the authority to recover the note: no ownership of the spend key is checked. A claim needs one record for each item's identity and one for each input of a source of her own notes (kinds `0x01`, `0x03` and `0x04`); an input of an admitted or a plain source needs none.
 
 ### The hold root
 
@@ -224,7 +225,7 @@ The `count` of `references_root` is the number of distinct sources, and the inpu
 
 ## The published bytes
 
-**Reference:** `crates/licash/src/recovery.rs` (`Format`, `Publication::to_bytes`, `Publication::decode`, `Filing`, `Witness`, `MAX_PUBLICATION_BYTES`, `MAX_CERTIFICATE_BYTES`, `COMPACT_FROM`, `LEAN_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`)
+**Reference:** `crates/licash/src/recovery.rs` (`Format`, `Publication::to_bytes`, `Publication::decode`, `Filing`, `Witness`, `MAX_PUBLICATION_BYTES`, `MAX_CERTIFICATE_BYTES`, `COMPACT_FROM`, `LEAN_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `SIGNATURE_LOCKS_FROM`)
 
 What the holder publishes on Bitcoin is the filing: the publication $`P`$ (the claim and its hold signatures) followed by the public witness that lets the hub's statement evaluate the claim. The format is fixed by the contract's graph id (the `id` of the Base's graph terms, [07-contract.md](07-contract.md)), so that a contract is read by the same codec for as long as it lives. A reader MUST refuse bytes of another format's prefix.
 
@@ -235,7 +236,7 @@ What the holder publishes on Bitcoin is the filing: the publication $`P`$ (the c
 | Lean | 10 to 19 | `LICASH-P\x03` | `LICASH-F\x11`, `\x12`, `\x13` |
 | Tx | 20 and above | `LICASH-P\x04` | `LICASH-F\x21`, `\x22`, `\x23` |
 
-Each prefix is 9 bytes: the 8 ASCII bytes `LICASH-P` or `LICASH-F`, then one byte. The reference builds contracts of graph id 16 and above only (`supported`, refused when a contract is opened), so an implementation that only serves new contracts needs the Lean (16 to 19) and Tx (20 and above) formats; the reference's codec still decodes Legacy and Compact for contracts opened before. Transaction locks are read from graph id 20 (`TX_LOCK_FROM`) and point locks from graph id 21 (`POINT_LOCKS_FROM`). In a format below Tx a publication with a point source of her own notes (kind `0x03`) or a transaction lock is refused when it is decoded. A point lock certified by the hub (kind `0x02`) decodes in every format, and a claim that names a point lock in a contract of graph id below 21 is ineligible. Compact and Lean write the same bytes and judge differently ([10-recovery.md](10-recovery.md)).
+Each prefix is 9 bytes: the 8 ASCII bytes `LICASH-P` or `LICASH-F`, then one byte. The reference builds contracts of graph id 16 and above only (`supported`, refused when a contract is opened), so an implementation that only serves new contracts needs the Lean (16 to 19) and Tx (20 and above) formats; the reference's codec still decodes Legacy and Compact for contracts opened before. Transaction locks are read from graph id 20 (`TX_LOCK_FROM`), point locks from graph id 21 (`POINT_LOCKS_FROM`) and signature locks from graph id 22 (`SIGNATURE_LOCKS_FROM`). The Tx format is that of every graph id from 20: graphs 21 and 22 add no format. In a format below Tx a publication with a point or signature source of her own notes (kind `0x03` or `0x04`) or a transaction lock is refused when it is decoded. A point or signature lock certified by the hub (kind `0x02`) decodes in every format, and a claim that names a point lock in a contract of graph id below 21, or a signature lock in one below 22, is ineligible. Compact and Lean write the same bytes and judge differently ([10-recovery.md](10-recovery.md)).
 
 ### The publication
 
@@ -260,7 +261,7 @@ The publication is, in the Compact, Lean and Tx formats:
 | `record count` | 4 | `u32`, at most the opening's `max_authorizations`. |
 | `records` | per record | See below. |
 
-A source is, for kinds `0x00`, `0x01` and `0x03`, the reference bytes of [Sources and references](#the-reference-bytes) (kind, id, count, inputs, and the terms for `0x01` and `0x03`; the count is at most `max_authorizations`), and for kind `0x02`: the byte `0x02`, a `u32` length of at most 8,192 and the certificate's bytes.
+A source is, for kinds `0x00`, `0x01`, `0x03` and `0x04`, the reference bytes of [Sources and references](#the-reference-bytes) (kind, id, count, inputs, and the terms for `0x01`, `0x03` and `0x04`; the count is at most `max_authorizations`), and for kind `0x02`: the byte `0x02`, a `u32` length of at most 8,192 and the certificate's bytes.
 
 A record is, in Compact, Lean and Tx, one of two forms followed by the signature:
 
@@ -279,7 +280,7 @@ A reader of a publication, with the opening's note keyset and `max_authorization
 
 1. Bytes longer than 64,000 or without the format's prefix.
 2. A keyset id other than the opening's.
-3. A count above its limit, a truncated field, an item, source, branch, flag, transaction record kind or record form byte it does not know, a source of kind `0x03` outside the Tx format, a record's item index beyond the items, and a certificate that does not verify under the keyset.
+3. A count above its limit, a truncated field, an item, source, branch, flag, transaction record kind or record form byte it does not know, a source of kind `0x03` or `0x04` outside the Tx format, a record's item index beyond the items, and a certificate that does not verify under the keyset.
 4. A claim that is not well formed ([What makes the items well formed](#what-makes-the-items-well-formed)), and a transaction lock in a format below Tx.
 5. A record set that is not the claim's hold set, or whose context is not the claim's, or one of whose signatures does not verify. The hub's statement of a Lean or Tx contract does not verify signatures at this step: it verifies only those of the items the hub flags ([10-recovery.md](10-recovery.md)).
 6. Bytes that are not the canonical encoding of what was decoded: a source out of order, a duplicate source, an item-form record written in the other form, trailing bytes.
@@ -388,7 +389,7 @@ A reader (`SlotSpend::carrying`, which calls `carried`) takes the transaction fr
 A wallet that builds a claim chooses its items, signs the hold records and computes $`E`$ before it signs its request. These are the rules it meets; which notes to prefer is the reference's choice.
 
 - **Notes.** Each note the wallet claims is a settled item, with the opening of the note it holds. The reference never claims a note worth less than one satoshi on its own: such notes are claimed only as inputs of a payment claimed whole or as outputs of a lock branch.
-- **Locks.** A refund of a lock the wallet made and the hub certified, once it expired at depth and neither branch was settled, is a pending Refund item of an admitted source. A pay branch of a lock that pays the wallet, which the hub did not issue, once activated on Bitcoin at depth, is a pending Pay item with the preimage and an activation record. The refund of a lock the hub never certified is a pending Refund item of a source of her own notes, with every input of the lock also signed for in the hold set. The outputs of a payment the wallet signed and has not seen completed are pending Pay items of a plain source, and its inputs settled items.
+- **Locks.** A refund of a lock the wallet made and the hub certified, once it expired at depth and neither branch was settled, is a pending Refund item of an admitted source. A pay branch of a lock that pays the wallet, which the hub did not issue, once activated on Bitcoin at depth, is a pending Pay item with the preimage and an activation record; of a signature lock, the pending Pay item has no preimage, and the activation record is of the activation that published the signature the wallet kept for the lock. The refund of a lock the hub never certified is a pending Refund item of a source of her own notes, with every input of the lock also signed for in the hold set. The outputs of a payment the wallet signed and has not seen completed are pending Pay items of a plain source, and its inputs settled items.
 - **Funded notes.** A note the holder funded the contract with is a funded item, claimed first within the cap.
 - **Hold records.** The wallet signs every hold record with the hold secret of each note ([02-notes.md](02-notes.md)), after it has $`E`$.
 - **The amount.** $`b`$ is whole satoshis, at most the cap and at most the face value counted as in [What makes the items well formed](#what-makes-the-items-well-formed). The reference counts each note's value to the satoshi above against the cap, and lets a note above what is left of the cap be claimed for that much only.

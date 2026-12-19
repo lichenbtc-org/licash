@@ -422,7 +422,7 @@ The graph exists only when every link's value, after its floor, anchor and extra
 
 ## Graph versions
 
-**Reference:** `crates/licash/src/recovery.rs` (`COMPACT_FROM`, `LEAN_FROM`, `CHAINED_FROM`, `OWN_CLAIMS_FROM`, `BOUND_BASE_FROM`, `SIGNED_FROM`, `LEAF_FROM`, `PI1_ALONE_FROM`, `DISCLOSE_BY_FROM`, `SLIM_FROM`, `WIDE_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `supported`, `reserve_free`, `pi1_wots`, `no_equiv`), `crates/licash-contract/src/graph.rs` (`RETURNING`), `crates/licash-contract/src/wire.rs` (`VERSION`, `VERSION_WOTS`, `version_of`), `crates/licash/src/base.rs` (`GRAPH_VERSION`), `crates/licash-contract/src/opening.rs` (`Trust`, `Trust::program_for`), `apps/contracts/src/lib.rs` (`trust`, `SIGNET`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`)
+**Reference:** `crates/licash/src/recovery.rs` (`COMPACT_FROM`, `LEAN_FROM`, `CHAINED_FROM`, `OWN_CLAIMS_FROM`, `BOUND_BASE_FROM`, `SIGNED_FROM`, `LEAF_FROM`, `PI1_ALONE_FROM`, `DISCLOSE_BY_FROM`, `SLIM_FROM`, `WIDE_FROM`, `TX_LOCK_FROM`, `POINT_LOCKS_FROM`, `SIGNATURE_LOCKS_FROM`, `supported`, `reserve_free`, `pi1_wots`, `no_equiv`), `crates/licash-contract/src/graph.rs` (`RETURNING`), `crates/licash-contract/src/wire.rs` (`VERSION`, `VERSION_WOTS`, `version_of`), `crates/licash/src/base.rs` (`GRAPH_VERSION`), `crates/licash-contract/src/opening.rs` (`Trust`, `Trust::program_for`), `apps/contracts/src/lib.rs` (`trust`, `SIGNET`, `SIGNET_GRAPH_21`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`)
 
 ### Three numbers
 
@@ -453,12 +453,13 @@ The ids from which each rule applies. Each is compared with $`\ge`$, so a rule a
 | 18 | `SLIM_FROM` | The hub's key for $`\pi_1`$ is Winternitz; payout outputs have no `equiv_b` leaf and the signer's reserve is paid to its `payout_script`; the holder has no reserve, no purse and no default close; the opening's messages are version 4. |
 | 20 | `WIDE_FROM`, `TX_LOCK_FROM` | The statement reads spends of up to 64 outputs a branch (16 below), and transaction locks ([06-locks.md](06-locks.md)); the filing is the transaction-lock format. A hub accepts a spend of more than 16 outputs only while none of its live contracts is of a graph below 20. |
 | 21 | `POINT_LOCKS_FROM` | The statement reads point locks ([06-locks.md](06-locks.md)). |
+| 22 | `SIGNATURE_LOCKS_FROM` | The statement reads signature locks, the Pay signature evidence and a signature disclosed in two slots ([06-locks.md](06-locks.md), [10-recovery.md](10-recovery.md)). |
 
 No rule starts at 19: the programs of ids 16 to 19 are one (the reference's comments call 19 the first id of value notes). The gates 8 to 15 hold in every graph built (16 and above), so for an implementation that builds only those they select nothing: they select a rule only for a contract of an older id, which the reference's statement and codec still read ([09-claim.md](09-claim.md)) but its graph no longer builds.
 
 ### The lowest graph and unknown ids
 
-A graph id below 16 carries $`\pi_2`$ and $`\pi_3`$ on chain; no contract was opened under one. The reference refuses to build its graph (`graph::build`) and a holder refuses to open one (`supported`, `Holder::start`), though a Base of such an id is a valid Base. The reference has no highest id: it compares every gate with $`\ge`$, so an id above 21 is read by the rules of 21. Nothing in the reference bounds an id from above. A holder accepts a quote's id when it is at least 16 and her trusted program decides every gate up to it ([08-opening.md](08-opening.md)); the program the Base must name is `Trust::program_for(id)`, which is one program for every id from 21 up, and she and the hub refuse a Base that names another. A reference hub quotes only the highest id whose rules its program decides, which is 21 for the reference's programs and lower for a program that decides fewer rules, so an id above 21 comes only from a hub that is not the reference.
+A graph id below 16 carries $`\pi_2`$ and $`\pi_3`$ on chain; no contract was opened under one. The reference refuses to build its graph (`graph::build`) and a holder refuses to open one (`supported`, `Holder::start`), though a Base of such an id is a valid Base. The reference has no highest id: it compares every gate with $`\ge`$, so an id above 22 is read by the rules of 22. Nothing in the reference bounds an id from above. A holder accepts a quote's id when it is at least 16 and her trusted program decides every gate up to it ([08-opening.md](08-opening.md)); the program the Base must name is `Trust::program_for(id)`, which is one program for every id from 22 up, and she and the hub refuse a Base that names another. A reference hub quotes only the highest id whose rules its program decides, which is 22 for the reference's programs and lower for a program that decides fewer rules, so an id above 22 comes only from a hub that is not the reference.
 
 As this specification's own recommendation, not the reference's behavior: an implementation SHOULD NOT open a contract whose graph id it does not implement, since a later id may add a rule that the reference's $`\ge`$ would read without anyone having written it, and a wallet SHOULD refuse a quote or a Base of an id above the highest it implements.
 
@@ -470,6 +471,7 @@ The program in the Base is the one the hub proves with ([11-statement.md](11-sta
 | --- | --- |
 | 16 to 19 | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
 | 20 | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
-| 21 and above | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
+| 21 | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
+| 22 and above | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
 
 On regtest the reference opens under a mock authority in which any proof verifies: its `program` is 32 bytes of `0x0b` and its `setup` 32 bytes of `0x0d`; a contract under it is for tests only. The reference opens no contract on mainnet.

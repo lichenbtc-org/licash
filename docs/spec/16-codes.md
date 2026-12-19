@@ -1,6 +1,6 @@
 # Codes and text forms
 
-This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys. Test vectors for this chapter are in [vectors/16-codes.json](vectors/16-codes.json) and [vectors/16-codes-words.json](vectors/16-codes-words.json), in the format of [vectors/README.md](vectors/README.md).
+This chapter specifies every text a wallet shows, scans or pastes: the payment code and its `licash:` URI, codes to pay on Bitcoin, donation codes with their LNURL and Lightning Address, bearer notes, bearer drops, signed receipt offers and proofs, references and memos, and the wallet seed with the derivations these codes rest on. Read [01-primitives.md](01-primitives.md) for the notation, amounts in text and the networks, and [02-notes.md](02-notes.md) for the address and owner keys. Test vectors for this chapter are in [vectors/16-codes.json](vectors/16-codes.json) and [vectors/16-codes-words.json](vectors/16-codes-words.json), in the format of [vectors/README.md](vectors/README.md).
 
 ## Overview
 
@@ -16,6 +16,8 @@ This chapter specifies every text a wallet shows, scans or pastes: the payment c
 | Bearer note | `licash:licashbearer1`, `licash:tlicashbearer1` | A seed and the notes paid to it: money | The sender's wallet | The taker's wallet |
 | Bearer note frames | `ur:licash-bearer/` | The bytes of a bearer note, as an animated QR code | The sender's wallet | The taker's wallet |
 | Bearer drop | `licash:licashdrop1`, `licash:tlicashdrop1` | The key to a bearer note left on Nostr relays, and the relays | The sender's wallet | The taker's wallet |
+| Receipt offer | `licash-receipt:` | An invoice, or an order and the lock paying it | The payee's wallet (an invoice), the payer's wallet (an order) | The other party's wallet |
+| Receipt proof | `licash-proof:` | A signature and the offer it signs | The payer's wallet | Anyone |
 | Recovery words | 24 words | The wallet seed | The wallet | The wallet, to restore |
 
 After the scheme `licash:` the text is a payment code, a bearer note or a bearer drop, told apart by the prefix of the bech32 text that follows (`licash1`, `licashbearer1`, `licashdrop1`, each with a `t` in front on test networks). A reader of one form refuses the others by that prefix. A bech32 text is read in all lowercase or all uppercase, and one with both cases is refused: the bech32 library the reference uses checks the case of the whole text, its prefix included, for payment codes, silent payment addresses, LNURLs, bearer notes and bearer drops alike. The case of the scheme `licash:` and of a URI's parameters is independent of the case of the bech32 text. A writer writes lowercase except for a QR code ([The QR form of a URI](#the-qr-form-of-a-uri)). The limits on the length of a bech32 text (1,023 characters for a payment code or a drop, 8,192 for a bearer note) count the whole text: prefix, separator `1`, data and checksum.
@@ -384,3 +386,56 @@ The text is `licash:` and the bech32m of the bytes, lowercase: the prefix `licas
 The sender sends the note's text to the mailbox key, wrapped for Nostr as [15-delivery.md](15-delivery.md) specifies for a drop. The note's seed gives the same `secret` and mailbox every time, so one note is always left at the same mailbox.
 
 The taker reads the drop, refuses it if it is of another network, derives the mailbox secret, and fetches the messages addressed to that key from the relays the drop names ([15-delivery.md](15-delivery.md)). Of the texts it opens, it ignores each that is not a bearer note, is of another network, or whose seed does not give `secret` ($`\mathrm{TH}(\texttt{"licash/bearer/drop"}, \mathit{seed})`$ cut to 16 bytes), and takes the first that is. No such note is a refusal. It then takes the note as [Taking a bearer note](#taking-a-bearer-note) says.
+
+## Signed receipts
+
+**Reference:** `crates/licash-wallet/src/locks/receipts/app.rs` (`Offer`, `Offer::parse`, `Offer::details`, `Offer::verify_proof`, `Wallet::inspect_offer`), `crates/licash/src/receipt.rs` (`ORDER_BYTES`, `INVOICE_BYTES`), `apps/ui/src/receipts-logic.ts` (`ATTRIBUTION`, `ReceiptInspection`, `ReceiptProof`)
+
+A signed receipt ([06-locks.md](06-locks.md#signed-receipts)) travels as two texts: an offer, from the party that starts it to the party that completes it, and a proof, from the payer to anyone. Neither starts with `licash:`: a reader of a payment code or URI refuses them, and a reader of these refuses every other text.
+
+### The text of an offer
+
+The text is `licash-receipt:` followed by one JSON object, written compact, with no space, and of at most 1,518 bytes in all (the size of a notice's text, [15-delivery.md](15-delivery.md#the-lock-notice-feed)):
+
+| Member | Type | Value |
+| --- | --- | --- |
+| `url` | string | The hub the payment is made at: the URL of a hub the reader trusts. |
+| `id` | string or `null` | The lock's proposal id, 64 hexadecimal digits, once a payment was made. `null`, or absent, of an invoice no payment has filled. |
+| `data` | string | Hexadecimal, lowercase when written, of an invoice (336 bytes, 672 digits) or an order (223 bytes, 446 digits) of [06-locks.md](06-locks.md#signed-receipts). |
+| `description` | string | What the order is for, in plain text of at most 160 bytes with no control character. |
+
+A writer writes the members in this order. A reader MUST refuse a text without the prefix, one that is not such an object, one with another member, one of more than 1,518 bytes, an `id` that is not 64 hexadecimal digits, a `data` of another length, an order or an invoice that does not decode, a `description` of more than 160 bytes or with a control character, and one whose SHA-256 is not the order's `description`. An offer with no `id` MUST be an invoice: an order is offered with the id of the lock that pays it, as the lock holds no order. Whitespace around the text is ignored.
+
+Its attribution is `invoice` when `data` is an invoice and `offer` when it is an order. The attribution is for the reader and for what it shows ([What a reader shows](#what-a-reader-shows)); it is not a member.
+
+| Offer | `id` | Made by | For |
+| --- | --- | --- | --- |
+| Invoice | `null` | The payee | The payer, who pays it: the lock is under the invoice's point $`T`$. |
+| Invoice paid | The lock | The payer | The payee, who accepts the lock that paid it. |
+| Order paid | The lock | The payer | The payee, who accepts the lock or ignores it. |
+
+An invoice is paid and an offer with an `id` is accepted: a wallet refuses to pay an offer with an `id`, and to accept one without.
+
+### What a reader checks
+
+Before it pays or accepts, a reader MUST: find `url` among the hubs it trusts and refuse otherwise; refuse an order of another network than its own, or of a keyset that hub does not issue under; and, of an offer with an `id`, refuse one whose order is not for its own address and read the lock at the hub ([06-locks.md](06-locks.md#lock-state-get-v1lockid)): the lock's amount and expiry are the order's, and its terms are the invoice's point $`T`$ (an invoice) or a signature lock with the order's commitment (an order). The state of an offer it shows is `pending` (the lock is unsettled and its expiry not reached), `paid`, `refunded`, or `expired` (unsettled with the hub's height at or past the expiry). Then it reveals nothing before the checks of [Before revealing a secret](06-locks.md#before-revealing-a-secret).
+
+### The text of a proof
+
+The text is `licash-proof:`, the 128 hexadecimal digits of the payee's signature (64 bytes), `:`, and the offer text of the lock that returned it: `licash-proof:<signature>:licash-receipt:{...}`. The payer makes it when the signature is known to it ([06-locks.md](06-locks.md#what-a-signature-reveals)); it is not a secret, and anyone it is shown to checks it with no hub, no chain and no wallet. A verifier MUST read the offer as above and then check:
+
+- of an invoice, that the signature is the recipient's acceptance of the order with the invoice's nonce (BIP340 under the x-only key of $`B_s`$ over the order's acceptance digest, with the invoice's $`R_x`$ as its first 32 bytes);
+- of an order, that the offer has an `id` and that the signature is the order's key's signature of the lock with that id and the order's commitment ([06-locks.md](06-locks.md#offers)).
+
+It shows what the order says: the recipient's address (198 hexadecimal digits, to be compared with an identifier it already holds, as a proof proves nothing of whose address that is), the amount in msat, the description, the expiry, and the keyset's id. The proof's identifier is the order's `reference` (hexadecimal, 64 digits) for an invoice and the lock's id for an order. It does not show that a payment was made at `url`: the hub of the offer is not signed.
+
+### What a reader shows
+
+A reader that shows an offer or a proof MUST say what the signature attributes, in the words of its attribution:
+
+| Attribution | Title | What it says |
+| --- | --- | --- |
+| `invoice` | Order only | The recipient's signature acknowledges this order. It does not identify a particular payment. |
+| `offer` | A proposal | This payment is a proposal: the recipient may accept or ignore it until it expires. The signature, if they accept, names this payment and no other. |
+
+The reference wallet also tells a payer, before a lock, the cost of it: the amount is locked at the hub until the payee accepts or the expiry passes, and returns to the payer only after it; and it tells a payee, before it accepts, that accepting reveals its signature to the hub and the payer, and that without a contract it trusts the hub for the payment. It shows an offer or a proof as a QR code only when its text is at most 1,800 characters, else as text alone.

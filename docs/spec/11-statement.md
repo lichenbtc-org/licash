@@ -207,6 +207,8 @@ The txid of a transaction is $`\mathrm{SHA256}(\mathrm{SHA256}(\text{its bytes w
 
 An activation publishes a secret on Bitcoin, activating the locks under it that have not expired. The output script that publishes `secret` (32 bytes) is 45 bytes: `0x6a 0x2b` then `LICASH-ACT\x01` then `secret`. A reader takes the secret only from a script of exactly that form.
 
+An activation of a signature lock (graph id 22 and above) publishes a signature (64 bytes) instead. Its output script is 77 bytes: `0x6a 0x4b` then `LICASH-ACT\x02` then the signature. A reader takes the signature only from a script of exactly that form: the magic distinguishes the two, so that a script of one is never read as the other's. Reading the 64 bytes checks nothing of them.
+
 A claim names an activation by its reference, 72 bytes:
 
 | Field | Size | Value |
@@ -221,8 +223,8 @@ To verify an activation against a chain, an `anchor` checkpoint (the filing carr
 1. The anchor's profile is the chain's, and the chain's block at the anchor's height has the hash of the anchor's header.
 2. The terms' profile is the anchor's, the terms' checkpoint equals the anchor's commitment, the terms' expiry is above the anchor's height, the reference's height is above the anchor's height and below the terms' expiry, the chain's block at the reference's height has the reference's `block_hash`, and its confirmations are at least the terms' depth. Confirmations are $`\text{tip height} - \mathit{height} + 1`$, the tip being the last block of the chain judged on, which is the block of the publication.
 3. The inclusion verifies at the reference's height, and the transaction's txid equals `txid`.
-4. The transaction has an output `output` whose script is an activation script.
-5. The secret satisfies the terms: for a hash lock its SHA-256 is the lock's hash, for a point lock it is a nonzero scalar $`t`$ with $`tG`$ the lock's point ([06-locks.md](06-locks.md)).
+4. The transaction has an output `output` whose script is an activation script (of a signature lock, a signature activation script).
+5. The secret satisfies the terms: for a hash lock its SHA-256 is the lock's hash, for a point lock it is a nonzero scalar $`t`$ with $`tG`$ the lock's point, and for a signature lock the signature is a BIP340 signature by the terms' key of the digest that names the id of the source the claim's activation record is of ([06-locks.md](06-locks.md)): the source id is the record's, and a signature that pays another lock's id does not pay this one.
 
 ### Transaction inclusion and conflict
 
@@ -404,7 +406,7 @@ Each party recomputes the values from the Base: the holder to garble the contrac
 
 ## Programs
 
-**Reference:** `apps/contracts/src/lib.rs` (`SIGNET`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`, `CHAIN`, `trust`), `crates/licash-contract/src/opening.rs` (`Trust`, `program_for`, `MOCK_CHAIN`, `MOCK_SETUP`), `crates/licash/src/base.rs` (`Recipe`, `Base::check`), `sp1/build-guest.sh`, `sp1/hp-guest/chain.id`, `sp1/programs`, `docs/sp1.md`
+**Reference:** `apps/contracts/src/lib.rs` (`SIGNET`, `SIGNET_GRAPH_21`, `SIGNET_GRAPH_20`, `SIGNET_GRAPH_19`, `CHAIN`, `trust`), `crates/licash-contract/src/opening.rs` (`Trust`, `program_for`, `MOCK_CHAIN`, `MOCK_SETUP`), `crates/licash/src/base.rs` (`Recipe`, `Base::check`), `sp1/build-guest.sh`, `sp1/hp-guest/chain.id`, `sp1/programs`, `docs/sp1.md`
 
 A program is identified by a 32-byte id derived from its verifying key by SP1. The id of a statement program is its verifying key's hash as SP1's Groth16 proofs bind it (`vk.bytes32()`), written as 64 hexadecimal digits. The id of the chain program is its verifying key's eight words (`vk.hash_u32()`), each little-endian in the 32 bytes. Each program kept is the ELF `sp1/programs/<id>.elf`, built by `sp1/build-guest.sh` in SP1 6.10.0's build image (`ghcr.io/succinctlabs/sp1`, pinned by the digest in the script) from a commit's sources alone, offline; the same commit builds the same ELF and id on any machine, and `docs/sp1.md` names the commit each program was built from.
 
@@ -417,7 +419,8 @@ A contract's Base names the statement program (`recipe.program`) and the setup (
 | Chain | `51c887113f7e70209542e502ab5a780e93517422e65d7a46ebde4f4476e0b51d` | Every statement program below: it verifies proofs of this program alone |
 | Statement | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` | Graph ids below 20 |
 | Statement | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` | Graph id 20 |
-| Statement | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` | Graph ids 21 and above (the program hubs open new contracts under) |
+| Statement | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` | Graph id 21 |
+| Statement | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` | Graph ids 22 and above (the program hubs open new contracts under) |
 
 These are the ids on signet and Mutinynet (one set serves both: the program reads the profile of the checkpoint, and the Base's digest binds it). A contract is proven with the program its Base names for as long as it lives, so older programs stay. Mainnet has none: a build opens no contract there. On regtest the mock authority is used ([Mock](#mock)).
 
@@ -429,7 +432,7 @@ The chain program's id is compiled into each statement program as a constant (th
 
 ### What a party trusts
 
-Each party carries a table of programs by graph id and a setup digest, fixed by its release (`Trust`). A quote does not name a program: it names a graph id ([08-opening.md](08-opening.md)). Both parties derive the Base from the quote and the holder's Open, writing into it the program their own table names for that graph id (`program_for`: the row of the table above whose range holds the id) and the setup digest of the Open (her own key's if the Open carries one, else the one the party trusts). A party MUST refuse a Base that differs from the one it derives, and, before it garbles or funds, MUST check that the Base's `recipe.program` equals the program its own table names for the Base's graph id and that its `recipe.setup` equals the setup it trusts (`Base::check`), and that the funding still lets the holder request in time. A party also refuses an opening whose trust (mock or genuine) differs from its own. A party also refuses a graph whose rules its program does not read: a table records which features its program decides (the compact and lean filings, the chain, own claims, leaf envelopes, the doubly signed $`E`$, the disclosure window, the slim graph, the transaction locks, the point locks), and a quote of a graph id that needs one the program lacks is refused.
+Each party carries a table of programs by graph id and a setup digest, fixed by its release (`Trust`). A quote does not name a program: it names a graph id ([08-opening.md](08-opening.md)). Both parties derive the Base from the quote and the holder's Open, writing into it the program their own table names for that graph id (`program_for`: the row of the table above whose range holds the id) and the setup digest of the Open (her own key's if the Open carries one, else the one the party trusts). A party MUST refuse a Base that differs from the one it derives, and, before it garbles or funds, MUST check that the Base's `recipe.program` equals the program its own table names for the Base's graph id and that its `recipe.setup` equals the setup it trusts (`Base::check`), and that the funding still lets the holder request in time. A party also refuses an opening whose trust (mock or genuine) differs from its own. A party also refuses a graph whose rules its program does not read: a table records which features its program decides (the compact and lean filings, the chain, own claims, leaf envelopes, the doubly signed $`E`$, the disclosure window, the slim graph, the transaction locks, the point locks, the signature locks), and a quote of a graph id that needs one the program lacks is refused. A party whose table names no program that reads the signature locks refuses a quote of graph id 22 or above, and a hub quotes one only when its program does ([08-opening.md](08-opening.md)).
 
 A party that does not trust the ids above rebuilds each program from the commit `docs/sp1.md` names, compares the ids, and installs its own table. A program that accepts anything would let the hub void any claim, and a program built from other sources is another id.
 

@@ -87,7 +87,7 @@ The status follows from the code, as the table gives it. A client MUST decide by
 
 | Code | Status | Meaning |
 | --- | --- | --- |
-| `invalid` | 400 | The request does not decode or verify: malformed JSON, path or query, a field of the wrong type, width or hex, a body past the limit or too slow, a branch of more outputs than the hub accepts ([Versions and features](#versions-and-features)), a spend too large to be cited in a dispute, a note offered in too many spends not released, a transaction lock whose transaction fails its checks, a refund on release that the releases do not allow ([06-locks.md](06-locks.md)). |
+| `invalid` | 400 | The request does not decode or verify: malformed JSON, path or query, a field of the wrong type, width or hex, a body past the limit or too slow, a branch of more outputs than the hub accepts ([Versions and features](#versions-and-features)), a spend too large to be cited in a dispute, a note offered in too many spends not released, a transaction lock whose transaction fails its checks, a refund on release that the releases do not allow ([06-locks.md](06-locks.md)), a lock notice that does not verify ([15-delivery.md](15-delivery.md#the-lock-notice-feed)). |
 | `unknown_keyset` | 404 | The keyset named is not one of the hub's. |
 | `unknown_offer` | 404 | The hub made no offer for this proposal (a release without an offer). |
 | `not_issued` | 404 | Defined by the protocol. The reference hub never answers it. |
@@ -101,16 +101,16 @@ The status follows from the code, as the table gives it. A client MUST decide by
 | `not_a_lock` | 409 | The proposal is not a plainly authorized timed lock, or is a transaction lock where only a hash lock or a point lock is served. |
 | `checkpoint` | 409 | The lock names a checkpoint the hub does not follow. |
 | `timing` | 409 | The lock's expiry or depth is outside what `locks` of the info allows. |
-| `preimage` | 409 | Not the preimage of the lock's hash, nor the scalar of its point. |
+| `preimage` | 409 | Not the preimage of the lock's hash, nor the scalar of its point, nor the signature its terms require of this proposal ([06-locks.md](06-locks.md#signature-terms)): a preimage of a signature lock and a signature of a lock of another kind are this too. |
 | `settled` | 409 | The lock was settled the other way, or the request was voided ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)) and is no more admitted. |
 | `admitted` | 409 | The hub admitted this lock, so it is no more voidable: its certificate is at `POST /v1/lock`, its state at `GET /v1/lock/{id}`. |
 | `lock_expired` | 409 | The lock expired before it was paid: it is refunded. |
 | `unexpired` | 409 | The lock has not expired at depth: retry later. |
 | `activated` | 409 | The lock was activated on Bitcoin in time: it pays. |
 | `declined` | 409 | A swap provider or a bridge takes no such request ([12-swaps.md](12-swaps.md), [19-bridge.md](19-bridge.md)). A hub never answers it. |
-| `taken` | 409 | A backup id holds another object, or the spend paid for another ([17-backups.md](17-backups.md)). |
+| `taken` | 409 | A backup id holds another object, or the spend paid for another ([17-backups.md](17-backups.md)); a lock has another notice already ([15-delivery.md](15-delivery.md#the-lock-notice-feed)). |
 | `full` | 507 | The hub keeps all the backup objects it will ([17-backups.md](17-backups.md)). |
-| `unavailable` | 503 | The hub cannot serve now: it is behind the chain or follows none, its contracts do not yet all read transaction locks or point locks, it is too busy, it halted, or a failure of its own. |
+| `unavailable` | 503 | The hub cannot serve now: it is behind the chain or follows none, its contracts do not yet all read transaction locks, point locks or signature locks, it is too busy, it halted, or a failure of its own. |
 | `unknown` | 409 | Not a code any service writes: what a client reads a code it does not know as ([Unknown codes](#unknown-codes)). |
 
 ### How failures answer
@@ -305,7 +305,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 
 ## Versions and features
 
-**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `Info::features`, `Info::outputs_allowed`, `FEATURE_REFUND_RELEASED`, `FEATURE_LOCK_VOID`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_FORCED_DISPUTES`); `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`); `crates/licash-hub/src/lib.rs` (`Hub::advertise`, `Hub::max_outputs`, `Reads`); `apps/hub/src/lib.rs` (`info`); `apps/contracts/src/hub/outputs.rs` (`allowed`).
+**Reference:** `crates/licash-api/src/lib.rs` (`PROTOCOL`, `Info::features`, `Info::outputs_allowed`, `FEATURE_REFUND_RELEASED`, `FEATURE_LOCK_VOID`, `FEATURE_TX_LOCKS`, `FEATURE_POINT_LOCKS`, `FEATURE_SIGNATURE_LOCKS`, `FEATURE_DUST_DONATIONS`, `FEATURE_FORCED_DISPUTES`); `crates/licash-api/src/inbox.rs` (`FEATURE_NOTE`); `crates/licash-hub/src/lib.rs` (`Hub::advertise`, `Hub::max_outputs`, `Reads`); `apps/hub/src/lib.rs` (`info`); `apps/contracts/src/hub/outputs.rs` (`allowed`).
 
 ### Protocol version
 
@@ -324,6 +324,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 | `lock-void` | It serves `POST /v1/lock/void`, which issues the refund branch of a lock request it never admitted ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)). | Ask that refund of a refused lock request. Hubs before it have no such path. |
 | `tx-locks` | It admits locks of a transaction's terms (the `transaction` field of `POST /v1/lock`, decided at `POST /v1/lock/{id}/decide`): every one of its contracts reads them ([06-locks.md](06-locks.md)). | Make a transaction lock there. |
 | `point-locks` | It admits point locks: timed locks paid by the scalar of a point rather than a preimage, which every one of its contracts reads ([06-locks.md](06-locks.md)). | Make a point lock there, and a swap of notes between hubs that both name it ([12-swaps.md](12-swaps.md)). |
+| `signature-locks` | It admits signature locks: timed locks paid by the signature of a key over the lock's own proposal id, which every one of its contracts reads (graph 22 or later), and serves `POST /v1/lock/accept` ([06-locks.md](06-locks.md)). | Make a signature lock there, which returns the payee's signed receipt. |
 | `dust-donations` | It takes a dust donation ([Dust donations](#dust-donations)). | Give it a balance too small to pay out. |
 | `note` | It keeps the sealed note of a payment with it ([15-delivery.md](15-delivery.md)). Hubs before it drop one. | Send a note with a payment to be kept there. |
 | `forced-disputes` | It disputes a contract's claim on its holder's request though the claim is owed whole, and serves `POST /v1/contracts/openings/{id}/dispute` ([10-recovery.md](10-recovery.md)). It is named only by a hub built for tests of disputes, on a test network. | Ask it, to try its wallet's contest of a false response. |
@@ -337,6 +338,7 @@ When the reference hub names them:
 - `forced-disputes` while it is built and told to dispute on request.
 - `tx-locks` while every contract it has not ended reads transaction locks (is of a graph that does) and the hub quotes such a graph. A hub with no contracts never names it.
 - `point-locks` while every contract it has not ended reads point locks and the hub quotes a graph that does. A hub with no contracts never names it.
+- `signature-locks` while every contract it has not ended reads signature locks (is of graph 22 or later) and the hub quotes a graph that does. A hub with no contracts never names it. A hub that names it names `point-locks` too, as a graph that reads the one reads the other.
 
 ### Limits the info states
 
@@ -436,9 +438,12 @@ Every route a hub serves, in its API version 1. A route under a condition that t
 | `POST /v1/offer` | `proposal`, `witness`, optional `holds` | `grant` | Always. | [05-payments.md](05-payments.md) |
 | `POST /v1/release` | `keyset`, `signed`, `witness`, optional `keep` | `unlock`, and `kept: true` when the hub keeps the payment | Always. A hub that keeps no payments ignores `keep`. | [05-payments.md](05-payments.md), [15-delivery.md](15-delivery.md) |
 | `POST /v1/inquire` | `keyset`, `at`, `notes` of `{note, signature}` | `evidence`, an array of `hex` | Always. | [05-payments.md](05-payments.md) |
-| `POST /v1/lock` | `keyset`, `signed`, `witness`, optional `transaction` | `certificate` | Always. Refused `unavailable` while the hub follows no chain or is behind; a `transaction` needs `tx-locks`, a point lock needs `point-locks`. | [06-locks.md](06-locks.md) |
-| `GET /v1/lock/{id}` | none | `proposal`, `certificate`, `settled` and `preimage` (each `null` until known), and when it has them `signatures`, `checkpoint`, `kind`, `decision` | Always. | [06-locks.md](06-locks.md) |
+| `POST /v1/lock` | `keyset`, `signed`, `witness`, optional `transaction` | `certificate` | Always. Refused `unavailable` while the hub follows no chain or is behind; a `transaction` needs `tx-locks`, a point lock needs `point-locks`, a signature lock needs `signature-locks`. | [06-locks.md](06-locks.md) |
+| `GET /v1/lock/{id}` | none | `proposal`, `certificate`, `settled` and `preimage` (each `null` until known), and when it has them `signatures`, `checkpoint`, `kind`, `decision`, `acceptance` | Always. | [06-locks.md](06-locks.md) |
 | `POST /v1/settle` | `lock`, `preimage` | `issuances` | Always. | [06-locks.md](06-locks.md) |
+| `POST /v1/lock/accept` | `lock`, `signature` | `issuances` | Always. For signature locks: any other is refused `preimage`. | [06-locks.md](06-locks.md#post-v1lockaccept) |
+| `POST /v1/lock/notices` | `id`, `ephemeral`, `sealed`, `signature` | `{}` | Always. A notice is kept only of a point or signature lock the hub admitted. | [15-delivery.md](15-delivery.md#the-lock-notice-feed) |
+| `GET /v1/lock/notices?after={seq}` | query | `entries` of `{seq, notice}`, at most 32 | Always. | [15-delivery.md](15-delivery.md#the-lock-notice-feed) |
 | `POST /v1/refund` | `lock` | `issuances` | Always. | [06-locks.md](06-locks.md) |
 | `POST /v1/lock/{id}/decide` | none | `branch`, `issuances` | Always. For transaction locks. | [06-locks.md](06-locks.md) |
 | `POST /v1/refund/released` | `lock`, `releases` | `issuances` | The feature `refund-released`. | [06-locks.md](06-locks.md) |
@@ -466,7 +471,7 @@ Every route a hub serves, in its API version 1. A route under a condition that t
 | `PUT /v1/contracts/setups/{digest}/{part}` | The part's bytes | The setup's status, JSON | As the setup's status. | [08-opening.md](08-opening.md) |
 | `GET /health` | none | The text `ok` | Always. | [Health](#health) |
 
-Every JSON body of the table is specified in the chapter of its row, with the field names given there. A route of `/v1/contracts/` that the table marks bytes carries the bytes that chapter lays out, with no JSON, and answers an error as a status with a plain-text reason ([Answers that are no problem](#answers-that-are-no-problem)). `{id}` of a lock is its proposal's identifier, 32 bytes; `{id}` of a backup is 32 bytes the wallet chooses; `{id}` of an opening (the contract's identifier) and `{digest}` of a setup (the digest of its verifying key) are 32 bytes each, in hexadecimal of 64 digits, written lowercase and read in either case; and `{part}` is `phase1` or `phase2` ([08-opening.md](08-opening.md)). A hub serves no Lightning: swap providers do ([12-swaps.md](12-swaps.md)).
+Every JSON body of the table is specified in the chapter of its row, with the field names given there. A route of `/v1/contracts/` that the table marks bytes carries the bytes that chapter lays out, with no JSON, and answers an error as a status with a plain-text reason ([Answers that are no problem](#answers-that-are-no-problem)). `{id}` of a lock is its proposal's identifier, 32 bytes (`notices` and `accept` are not ids: `GET /v1/lock/notices` and `POST /v1/lock/accept` are the paths of the table, and a lock's state is read only at an `{id}` of 64 hexadecimal digits); `{id}` of a backup is 32 bytes the wallet chooses; `{id}` of an opening (the contract's identifier) and `{digest}` of a setup (the digest of its verifying key) are 32 bytes each, in hexadecimal of 64 digits, written lowercase and read in either case; and `{part}` is `phase1` or `phase2` ([08-opening.md](08-opening.md)). A hub serves no Lightning: swap providers do ([12-swaps.md](12-swaps.md)).
 
 ## Health
 
