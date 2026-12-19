@@ -230,6 +230,7 @@ fn bytes_longer_than_any_valid_proposal_are_refused_before_decoding() {
         p.message
     };
     let state = |proposal: Vec<u8>| LockState {
+        acceptance: None,
         proposal: Hex(proposal),
         certificate: Hex(vec![]),
         settled: None,

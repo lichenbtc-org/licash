@@ -2822,3 +2822,635 @@ fn a_ledger_before_voided_requests_is_given_their_table_when_opened() {
     hub.void_lock(&fresh.signed, &fresh.witness).unwrap();
     assert_eq!(rows(&files.db, "voided"), 1);
 }
+
+// Signature locks: paid by the recipient's signature of the proposal, which
+// an activation may publish.
+
+const SIGNER: u8 = 13;
+const COMMITMENT: [u8; 32] = [43; 32];
+
+fn signing_key_of(n: u8) -> [u8; 32] {
+    let sk = licash::crypto::ScalarBytes([n; 32]).to_nonzero().unwrap();
+    licash::crypto::x_only_pub(&sk)
+}
+
+fn sign_as(n: u8, digest: &[u8; 32]) -> licash::crypto::Signature {
+    let sk = licash::crypto::ScalarBytes([n; 32]).to_nonzero().unwrap();
+    licash::crypto::schnorr_sign(&sk, digest).unwrap()
+}
+
+fn signature_terms(hub: &Hub, expiry: u32, depth: u32) -> licash::spend::SignatureTerms {
+    licash::spend::SignatureTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        hub.checkpoint().unwrap().commitment(),
+        expiry,
+        depth,
+        signing_key_of(SIGNER),
+        COMMITMENT,
+    )
+    .unwrap()
+}
+
+/// What a hub reads once every contract of it is of graph 22 or later.
+fn signatures(hub: &Hub) {
+    hub.read_with(std::sync::Arc::new(|| {
+        licash_hub::Reads::wide(100_000).with_signature_locks()
+    }));
+}
+
+/// A hub scanned to height 10 that admits signature locks.
+fn signing() -> (Files, Hub, Chain) {
+    let (files, hub, chain) = setup(policy());
+    signatures(&hub);
+    (files, hub, chain)
+}
+
+/// What `signer` signs to pay `l` of `terms`.
+fn accepted(
+    signer: u8,
+    l: &Locking,
+    terms: &licash::spend::SignatureTerms,
+) -> licash::crypto::Signature {
+    sign_as(signer, &terms.digest(&l.id()))
+}
+
+/// A standard lock of `terms` and the signature that pays it.
+fn signed_lock(
+    files: &Files,
+    terms: &licash::spend::SignatureTerms,
+) -> (Locking, licash::crypto::Signature) {
+    let l = standard(files, terms.clone());
+    let signature = accepted(SIGNER, &l, terms);
+    (l, signature)
+}
+
+impl Chain {
+    /// Mine a block that publishes `signature` in an activation output: its
+    /// height.
+    fn activate_signature(&mut self, hub: &Hub, signature: &licash::crypto::Signature) -> u32 {
+        let mut block = self.block(None);
+        block.txdata[0].output.push(TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::from_bytes(licash::chain::signature_activation_script(
+                signature,
+            )),
+        });
+        block.header.merkle_root = block.compute_merkle_root().unwrap();
+        block.header.nonce = 0;
+        while block.header.validate_pow(block.header.target()).is_err() {
+            block.header.nonce += 1;
+        }
+        hub.observe(self.height() + 1, &block).unwrap();
+        self.blocks.push(block);
+        self.height()
+    }
+}
+
+#[test]
+fn a_signature_lock_is_refused_until_every_contract_reads_it_and_retires_nothing() {
+    for reads in [
+        None,
+        Some(licash_hub::Reads::wide(100_000).with_point_locks()),
+    ] {
+        let (files, hub, chain) = setup(policy());
+        if let Some(reads) = reads {
+            hub.read_with(std::sync::Arc::new(move || reads));
+        }
+        assert!(!features(&hub).contains(&"signature-locks".to_owned()));
+        let terms = signature_terms(&hub, chain.height() + 5, 1);
+        let (l, _) = signed_lock(&files, &terms);
+        assert_eq!(
+            refused(hub.lock(&l.signed, &l.witness)),
+            Refusal::SignatureLockClosed
+        );
+        assert_eq!(
+            hub.spent(&[l.input.note.message().clone()]).unwrap(),
+            [false]
+        );
+        assert!(hub.locked(&l.id()).is_err());
+        assert_eq!(rows(&files.db, "locks"), 0);
+        assert_eq!(rows(&files.db, "signature_locks"), 0);
+    }
+
+    let (files, hub, chain) = signing();
+    assert!(features(&hub).contains(&"signature-locks".to_owned()));
+    let terms = signature_terms(&hub, chain.height() + 5, 1);
+    let (l, _) = signed_lock(&files, &terms);
+    hub.lock(&l.signed, &l.witness).unwrap();
+    assert_eq!(
+        hub.spent(&[l.input.note.message().clone()]).unwrap(),
+        [true]
+    );
+    assert_eq!(
+        (rows(&files.db, "locks"), rows(&files.db, "signature_locks")),
+        (1, 1)
+    );
+}
+
+#[test]
+fn a_signature_lock_is_certified_once_and_paid_on_its_signature_alone() {
+    let (files, hub, chain) = signing();
+    let keyset = issuer(&files).keyset().clone();
+    let terms = signature_terms(&hub, chain.height() + 5, 1);
+    let (l, signature) = signed_lock(&files, &terms);
+    let certificate = hub.lock(&l.signed, &l.witness).unwrap();
+    certificate.verify(&keyset).unwrap();
+    assert_eq!(certificate.metadata().terms().signature(), Some(&terms));
+    assert!(certificate.to_bytes().starts_with(b"LICASH-SRC\x06"));
+    assert_eq!(
+        hub.lock(&l.signed, &l.witness).unwrap().to_bytes(),
+        certificate.to_bytes()
+    );
+    let lock = hub.locked(&l.id()).unwrap();
+    assert_eq!(
+        (lock.settled, lock.preimage, lock.signature, lock.own),
+        (None, None, None, false)
+    );
+    assert_eq!(lock.lock_terms().signature(), Some(&terms));
+    assert_eq!(hub.lock_signatures(&l.id()).unwrap().len(), 1);
+
+    let (other, other_signature) = signed_lock(&files, &terms);
+    hub.lock(&other.signed, &other.witness).unwrap();
+    let hashed = standard(&files, terms_of_hash(&hub, chain.height() + 5));
+    hub.lock(&hashed.signed, &hashed.witness).unwrap();
+    let wrong_key = accepted(SIGNER + 1, &l, &terms);
+    for wrong in [
+        &other_signature,
+        &wrong_key,
+        &licash::crypto::Signature([0; 64]),
+    ] {
+        assert_eq!(
+            refused(hub.settle_signature(&l.id(), wrong)),
+            Refusal::Signature
+        );
+    }
+    assert_eq!(
+        refused(hub.settle_signature(&hashed.id(), &signature)),
+        Refusal::Signature
+    );
+    assert_eq!(
+        refused(hub.settle_signature(&ProposalId::from_bytes([9; 32]), &signature)),
+        Refusal::UnknownLock
+    );
+    assert_eq!(refused(hub.settle(&l.id(), &SECRET)), Refusal::Preimage);
+    assert_eq!(
+        refused(hub.settle(&l.id(), &signature.0[..32].try_into().unwrap())),
+        Refusal::Preimage
+    );
+    let lock = hub.locked(&l.id()).unwrap();
+    assert_eq!((lock.settled, lock.signature), (None, None));
+    let issued = |files: &Files| -> i64 {
+        sql(&files.db)
+            .query_row(
+                "SELECT count(*) FROM issued WHERE proposal = ?1 AND issued_at IS NOT NULL",
+                [l.id().as_bytes()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(issued(&files), 0);
+
+    let paid = hub.settle_signature(&l.id(), &signature).unwrap();
+    let notes = opened(&keyset, &l.id(), Branch::Pay, &paid, &l.pay);
+    assert_eq!(notes.iter().map(Note::amount).sum::<Msat>(), sats(3));
+    assert_eq!(
+        bytes(&hub.settle_signature(&l.id(), &signature).unwrap()),
+        bytes(&paid)
+    );
+    assert_eq!(refused(hub.refund(&l.id())), Refusal::Settled);
+    assert_eq!(issued(&files), 2);
+    let lock = hub.locked(&l.id()).unwrap();
+    assert_eq!(
+        (lock.settled, lock.preimage, lock.signature),
+        (Some(Settled::Pay), None, Some(signature))
+    );
+    let stored: i64 = sql(&files.db)
+        .query_row(
+            "SELECT count(*) FROM locks WHERE id = ?1 AND preimage IS NULL AND settled IS NULL",
+            [l.id().as_bytes()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stored, 1,
+        "no preimage is made up, nor the lock's own row settled"
+    );
+
+    let ledger = Ledger::open(&files.db).unwrap();
+    let stats = ledger.stats().unwrap();
+    assert_eq!((stats.locks, stats.open_locks), (3, 2));
+    assert_eq!(stats.income, due(2).0);
+    let record = ledger
+        .locks()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == *l.id().as_bytes())
+        .unwrap();
+    assert_eq!(record.paid, Some(true));
+    assert!(record.settled_at.is_some());
+    assert_eq!(
+        kinds(&hub),
+        ["started", "locked", "locked", "locked", "settled"]
+    );
+}
+
+fn terms_of_hash(hub: &Hub, expiry: u32) -> TimedTerms {
+    terms(hub, expiry, 1)
+}
+
+#[test]
+fn a_signature_lock_is_refunded_at_expiry_at_depth_unless_activated_in_its_window() {
+    let (files, hub, mut chain) = signing();
+    let keyset = issuer(&files).keyset().clone();
+    let h0 = chain.height();
+    let expiry = h0 + 5;
+    let terms = signature_terms(&hub, expiry, 1);
+    let (active, active_signature) = signed_lock(&files, &terms);
+    let (late, late_signature) = signed_lock(&files, &terms);
+    let (idle, _) = signed_lock(&files, &terms);
+    let (foreign, _) = signed_lock(&files, &terms);
+    for l in [&active, &late, &idle, &foreign] {
+        hub.lock(&l.signed, &l.witness).unwrap();
+    }
+    assert_eq!(refused(hub.refund(&idle.id())), Refusal::Unexpired);
+
+    // An activation inside the window is for the proposal its signature
+    // signs: the lock of the same terms it does not sign is not activated.
+    chain.activate_signature(&hub, &active_signature);
+    chain.mine(&hub, 3);
+    // Neither one at the expiry itself nor one of a key that is not the
+    // terms', which no terms read.
+    assert_eq!(chain.activate_signature(&hub, &late_signature), expiry);
+    let other_key = accepted(SIGNER + 1, &foreign, &terms);
+    chain.mine(&hub, 1);
+    chain.activate_signature(&hub, &other_key);
+    chain.mine(&hub, 1);
+    chain.sync(&hub);
+
+    assert_eq!(refused(hub.refund(&active.id())), Refusal::Activated);
+    for l in [&idle, &late, &foreign] {
+        let refunded = hub.refund(&l.id()).unwrap();
+        opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
+        assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+    }
+    let lock = hub.locked(&active.id()).unwrap();
+    assert_eq!(
+        (lock.settled, lock.signature),
+        (None, Some(active_signature))
+    );
+    assert_eq!(
+        activations(&hub),
+        [(hex::encode(active.id().as_bytes()), false)]
+    );
+
+    // Past its expiry it is paid, as the activation showed its signature.
+    let paid = hub
+        .settle_signature(&active.id(), &active_signature)
+        .unwrap();
+    opened(&keyset, &active.id(), Branch::Pay, &paid, &active.pay);
+    assert_eq!(
+        refused(hub.settle_signature(&late.id(), &late_signature)),
+        Refusal::Settled
+    );
+    assert_eq!(rows(&files.db, "signature_records"), 1);
+    assert_eq!(rows(&files.db, "signature_activations"), 3);
+}
+
+#[test]
+fn a_signature_scanned_before_the_lock_is_admitted_still_keeps_it_from_a_refund() {
+    let (files, hub, mut chain) = signing();
+    let expiry = chain.height() + 6;
+    let terms = signature_terms(&hub, expiry, 1);
+    let (early, early_signature) = signed_lock(&files, &terms);
+    let (bare, _) = signed_lock(&files, &terms);
+    chain.activate_signature(&hub, &early_signature);
+    chain.mine(&hub, 1);
+    chain.sync(&hub);
+    assert_eq!(rows(&files.db, "signature_records"), 0);
+
+    hub.lock(&early.signed, &early.witness).unwrap();
+    hub.lock(&bare.signed, &bare.witness).unwrap();
+    assert_eq!(rows(&files.db, "signature_records"), 1);
+    assert_eq!(
+        hub.locked(&early.id()).unwrap().signature,
+        Some(early_signature)
+    );
+    assert_eq!(hub.locked(&bare.id()).unwrap().signature, None);
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    assert_eq!(refused(hub.refund(&early.id())), Refusal::Activated);
+    hub.refund(&bare.id()).unwrap();
+    hub.settle_signature(&early.id(), &early_signature).unwrap();
+}
+
+#[test]
+fn a_signature_lock_expired_unactivated_is_not_paid_and_a_retry_after_payment_is_the_same() {
+    let (files, hub, mut chain) = signing();
+    let terms = signature_terms(&hub, chain.height() + 5, 1);
+    let (l, signature) = signed_lock(&files, &terms);
+    let (paid, paid_signature) = signed_lock(&files, &terms);
+    hub.lock(&l.signed, &l.witness).unwrap();
+    hub.lock(&paid.signed, &paid.witness).unwrap();
+    let issued = hub.settle_signature(&paid.id(), &paid_signature).unwrap();
+    chain.mine(&hub, 5);
+    chain.sync(&hub);
+    assert_eq!(
+        refused(hub.settle_signature(&l.id(), &signature)),
+        Refusal::LockExpired
+    );
+    assert_eq!(hub.locked(&l.id()).unwrap().signature, None);
+    assert_eq!(
+        bytes(&hub.settle_signature(&paid.id(), &paid_signature).unwrap()),
+        bytes(&issued),
+        "paid in time, answered again once expired"
+    );
+    chain.mine(&hub, 1);
+    chain.sync(&hub);
+    hub.refund(&l.id()).unwrap();
+    assert_eq!(
+        refused(hub.settle_signature(&l.id(), &signature)),
+        Refusal::Settled
+    );
+    assert_eq!(refused(hub.refund(&paid.id())), Refusal::Settled);
+}
+
+#[test]
+fn a_signature_lock_released_early_is_refunded_and_a_signature_after_it_is_no_alert() {
+    let (files, hub, mut chain) = signing();
+    let keyset = issuer(&files).keyset().clone();
+    let terms = signature_terms(&hub, chain.height() + 20, 1);
+    let l = shared_pay(&files, terms.clone());
+    let signature = accepted(SIGNER, &l, &terms);
+    hub.lock(&l.signed, &l.witness).unwrap();
+    let releases = [
+        released_by(&keyset, &l, &owner(2)),
+        released_by(&keyset, &l, &owner(3)),
+    ];
+    let refunded = hub.refund_released(&l.id(), &releases).unwrap();
+    opened(&keyset, &l.id(), Branch::Refund, &refunded, &l.refund);
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+    assert_eq!(
+        refused(hub.settle_signature(&l.id(), &signature)),
+        Refusal::Settled
+    );
+    let before = seq(&files);
+    assert_eq!(
+        bytes(&hub.refund_released(&l.id(), &releases).unwrap()),
+        bytes(&refunded)
+    );
+    assert_eq!(seq(&files), before);
+
+    chain.activate_signature(&hub, &signature);
+    assert!(activations(&hub).is_empty());
+    assert_eq!(rows(&files.db, "signature_records"), 1);
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+}
+
+#[test]
+fn a_signature_lock_refunded_and_activated_in_time_after_a_reorganization_is_alerted() {
+    let (files, hub, mut chain) = signing();
+    let expiry = chain.height() + 4;
+    let terms = signature_terms(&hub, expiry, 1);
+    let (l, signature) = signed_lock(&files, &terms);
+    hub.lock(&l.signed, &l.witness).unwrap();
+    chain.mine(&hub, 5);
+    chain.sync(&hub);
+    hub.refund(&l.id()).unwrap();
+    chain.reorg(&hub, expiry - 1);
+    chain.activate_signature(&hub, &signature);
+    assert_eq!(activations(&hub), [(hex::encode(l.id().as_bytes()), true)]);
+    assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
+}
+
+#[test]
+fn the_hub_cites_the_signature_of_a_signature_lock_against_the_refund_of_a_claim() {
+    use licash::claim::Source;
+    let (files, hub, mut chain) = signing();
+    let keyset = issuer(&files).keyset().clone();
+    let expiry = chain.height() + 5;
+    let terms = signature_terms(&hub, expiry, 1);
+    let (l, signature) = signed_lock(&files, &terms);
+    let (other, other_signature) = signed_lock(&files, &terms);
+    let (refunded, _) = signed_lock(&files, &terms);
+    for l in [&l, &other, &refunded] {
+        hub.lock(&l.signed, &l.witness).unwrap();
+    }
+    let claim = |l: &Locking, branch: Branch| -> UnsignedClaim {
+        let derivations = match branch {
+            Branch::Pay => &l.pay,
+            Branch::Refund => &l.refund,
+        };
+        let items: Vec<_> = derivations
+            .iter()
+            .enumerate()
+            .map(|(i, d)| Item::Pending {
+                message: d.message().clone(),
+                amount: d.amount(),
+                blinding: d.blinding(),
+                source: l.id(),
+                branch,
+                index: i as u32,
+                preimage: None,
+            })
+            .collect();
+        let mut authorizations: Vec<_> = items.iter().map(|i| i.message().clone()).collect();
+        authorizations.sort();
+        UnsignedClaim::new(
+            Context {
+                base: [3; 32],
+                deposit: [8; 36],
+                cap: 1_000,
+            },
+            &keyset,
+            1,
+            Parts {
+                items,
+                sources: vec![Source::Admitted(hub_certificate(&hub, l))],
+                activations: vec![],
+                authorizations,
+            },
+            128,
+        )
+        .unwrap()
+    };
+    let cited = |claim: &UnsignedClaim| -> Vec<Evidence> {
+        hub.found(claim)
+            .unwrap()
+            .evidence
+            .into_iter()
+            .filter(|e| matches!(e, Evidence::PaySignature { .. } | Evidence::Expired { .. }))
+            .collect()
+    };
+    let shown = |e: &Evidence| match e {
+        Evidence::PaySignature { source, signature } => Some((*source, *signature)),
+        _ => None,
+    };
+
+    // Unsettled and not yet refundable: no signature is known, and its
+    // expiry is what the statement checks.
+    let found = cited(&claim(&l, Branch::Pay));
+    assert!(matches!(&found[..], [Evidence::Expired { source }] if *source == l.id()));
+
+    // Paid on the signature the hub was shown: cited against its Refund.
+    hub.settle_signature(&l.id(), &signature).unwrap();
+    let found = cited(&claim(&l, Branch::Refund));
+    assert_eq!(
+        found.iter().filter_map(shown).collect::<Vec<_>>(),
+        [(l.id(), signature)]
+    );
+
+    // Activated on Bitcoin and unsettled, the signature the activation showed.
+    chain.activate_signature(&hub, &other_signature);
+    let found = cited(&claim(&other, Branch::Refund));
+    assert_eq!(
+        found.iter().filter_map(shown).collect::<Vec<_>>(),
+        [(other.id(), other_signature)]
+    );
+
+    // Refunded: its expiry voids the Pay a claim names.
+    chain.mine(&hub, 7);
+    chain.sync(&hub);
+    hub.refund(&refunded.id()).unwrap();
+    let found = cited(&claim(&refunded, Branch::Pay));
+    assert!(matches!(&found[..], [Evidence::Expired { source }] if *source == refunded.id()));
+}
+
+#[test]
+fn signature_locks_settle_and_refund_again_after_a_restart_and_an_older_ledger_is_given_their_tables(
+) {
+    let (files, hub, mut chain) = signing();
+    let expiry = chain.height() + 5;
+    let terms = signature_terms(&hub, expiry, 1);
+    let (paid, paid_signature) = signed_lock(&files, &terms);
+    let (back, _) = signed_lock(&files, &terms);
+    let (open, open_signature) = signed_lock(&files, &terms);
+    for l in [&paid, &back, &open] {
+        hub.lock(&l.signed, &l.witness).unwrap();
+    }
+    let issued = hub.settle_signature(&paid.id(), &paid_signature).unwrap();
+    chain.mine(&hub, 6);
+    chain.sync(&hub);
+    let refunded = hub.refund(&back.id()).unwrap();
+    let certificate = hub.locked(&open.id()).unwrap().certificate;
+    drop(hub);
+
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    assert!(!features(&hub).contains(&"signature-locks".to_owned()));
+    assert_eq!(
+        bytes(&hub.settle_signature(&paid.id(), &paid_signature).unwrap()),
+        bytes(&issued)
+    );
+    assert_eq!(bytes(&hub.refund(&back.id()).unwrap()), bytes(&refunded));
+    assert_eq!(
+        hub.lock(&open.signed, &open.witness).unwrap().to_bytes(),
+        certificate.to_bytes()
+    );
+    assert_eq!(
+        hub.locked(&paid.id()).unwrap().signature,
+        Some(paid_signature)
+    );
+    assert_eq!(
+        hub.locked(&back.id()).unwrap().settled,
+        Some(Settled::Refund)
+    );
+    assert_eq!(refused(hub.refund(&paid.id())), Refusal::Settled);
+    // A signature scanned after the restart is read for the lock still open.
+    assert_eq!(
+        refused(hub.settle_signature(&open.id(), &open_signature)),
+        Refusal::LockExpired
+    );
+    drop(hub);
+
+    let (files, hub, chain) = setup(policy());
+    let l = standard(&files, terms_of_hash(&hub, chain.height() + 5));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    drop(hub);
+    sql(&files.db)
+        .execute_batch(
+            "DROP TABLE signature_records; DROP TABLE signature_locks;
+             DROP TABLE signature_activations;
+             DELETE FROM schema_versions WHERE component = 'signature_locks';",
+        )
+        .unwrap();
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    assert_eq!(rows(&files.db, "signature_locks"), 0);
+    assert_eq!(rows(&files.db, "locks"), 1);
+    assert_eq!(hub.settle(&l.id(), &SECRET).unwrap().len(), 2);
+    assert_eq!(
+        Ledger::open(&files.db).unwrap().stats().unwrap().open_locks,
+        0
+    );
+}
+
+#[test]
+fn a_signature_lock_with_a_damaged_extension_issues_and_refunds_nothing() {
+    let damages = [
+        "DELETE FROM signature_locks",
+        "UPDATE signature_locks SET terms = x'00'",
+        "UPDATE locks SET settled = 'refund', settled_at = 1",
+        "UPDATE locks SET preimage = zeroblob(32)",
+    ];
+    for damage in damages {
+        let (files, hub, mut chain) = signing();
+        let terms = signature_terms(&hub, chain.height() + 5, 1);
+        let (l, signature) = signed_lock(&files, &terms);
+        hub.lock(&l.signed, &l.witness).unwrap();
+        chain.mine(&hub, 6);
+        chain.sync(&hub);
+        drop(hub);
+        sql(&files.db).execute_batch(damage).unwrap();
+        let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+        chain.sync(&hub);
+
+        let issued = |files: &Files| -> i64 {
+            sql(&files.db)
+                .query_row(
+                    "SELECT count(*) FROM issued WHERE issued_at IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let fees = rows(&files.db, "fees");
+        assert!(
+            matches!(hub.refund(&l.id()), Err(Error::Halted)),
+            "{damage}"
+        );
+        assert!(
+            matches!(
+                hub.settle_signature(&l.id(), &signature),
+                Err(Error::Halted)
+            ),
+            "{damage}"
+        );
+        assert!(
+            matches!(hub.locked(&l.id()), Err(Error::Halted)),
+            "{damage}"
+        );
+        assert_eq!(
+            (issued(&files), rows(&files.db, "fees")),
+            (0, fees),
+            "{damage}"
+        );
+    }
+}
+
+#[test]
+fn a_hash_lock_with_a_stray_signature_extension_issues_nothing() {
+    let (files, hub, chain) = signing();
+    let l = standard(&files, terms_of_hash(&hub, chain.height() + 5));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    drop(hub);
+    sql(&files.db)
+        .execute(
+            "INSERT INTO signature_locks (id, terms) VALUES (?1, x'00')",
+            [l.id().as_bytes()],
+        )
+        .unwrap();
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    chain.sync(&hub);
+    assert!(matches!(hub.settle(&l.id(), &SECRET), Err(Error::Halted)));
+    assert_eq!(rows(&files.db, "fees"), 0);
+}

@@ -20,7 +20,7 @@ use licash::{
     note::Message,
     recovery::{evidence_from_bytes, Evidence, WIDE_FROM},
     release::Release,
-    spend::ProposalId,
+    spend::{ProposalId, SignatureTerms},
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -97,15 +97,21 @@ impl Hub {
                     evidence.extend(self.against_tx(c, &source.id(), terms, &mut unread)?);
                     continue;
                 }
-                let timed = match (source.terms(), source.point_terms()) {
-                    (Some(terms), _) => Timed::from(terms),
-                    (None, Some(terms)) => Timed::from(terms),
-                    (None, None) => continue,
+                let timed = match (
+                    source.terms(),
+                    source.point_terms(),
+                    source.signature_terms(),
+                ) {
+                    (Some(terms), _, _) => Timed::from(terms),
+                    (None, Some(terms), _) => Timed::from(terms),
+                    (None, None, Some(terms)) => Timed::from(terms),
+                    (None, None, None) => continue,
                 };
                 let id = source.id();
                 let admitted: Option<Option<String>> = c
                     .query_row(
-                        "SELECT settled FROM locks WHERE id = ?1",
+                        "SELECT coalesce(l.settled, s.settled) FROM locks l
+                         LEFT JOIN signature_locks s ON s.id = l.id WHERE l.id = ?1",
                         [id.as_bytes()],
                         |r| r.get(0),
                     )
@@ -117,13 +123,14 @@ impl Hub {
                 // lock's of its hash, not public. Unsettled and refundable
                 // now, its preimage is another lock's of its hash, or came
                 // after its expiry: as refunded.
-                let seen = if !is_admitted
-                    || (settled.is_none() && crate::locks::refundable(c, timed)?)
-                {
-                    None
-                } else {
-                    preimage(c, timed)?
-                };
+                let unseen = !is_admitted
+                    || (settled.is_none() && crate::locks::refundable(c, &id, timed)?);
+                if let Timed::Signature(terms) = timed {
+                    let signature = if unseen { None } else { accepted(c, &id, terms)? };
+                    evidence.extend(against_signature(id, settled.as_deref(), signature));
+                    continue;
+                }
+                let seen = if unseen { None } else { preimage(c, timed)? };
                 evidence.extend(against_timed(id, settled.as_deref(), seen));
             }
             let context = claim.hold_context();
@@ -322,6 +329,42 @@ fn against_timed(
     }
 }
 
+/// As [`against_timed`], of a signature lock: `signature` is one its terms
+/// require of the source, which voids the refund she claims. It is never
+/// cited against the pay she claims, nor for a lock the hub refunded.
+fn against_signature(
+    id: ProposalId,
+    settled: Option<&str>,
+    signature: Option<Signature>,
+) -> Option<Evidence> {
+    match (settled, signature) {
+        (Some("refund"), _) | (None, None) => Some(Evidence::Expired { source: id }),
+        (_, Some(signature)) => Some(Evidence::PaySignature {
+            source: id,
+            signature,
+        }),
+        (_, None) => None,
+    }
+}
+
+/// The signature the hub saw that `terms` require of source `id`: the one a
+/// lock was settled with or an activation in its window published, read
+/// again as the terms' ([`SignatureTerms::pays`]), so that none else is cited.
+fn accepted(
+    c: &Connection,
+    id: &ProposalId,
+    terms: &SignatureTerms,
+) -> Result<Option<Signature>, Error> {
+    let bytes: Option<[u8; 64]> = c
+        .query_row(
+            "SELECT signature FROM signature_locks WHERE id = ?1 AND signature IS NOT NULL",
+            [id.as_bytes()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(bytes.map(Signature).filter(|s| terms.pays(id, s)))
+}
+
 /// The proposals that retired any of `ys`, each once, by id.
 fn spenders(c: &Connection, ys: &[[u8; 64]]) -> Result<BTreeSet<ProposalId>, Error> {
     let mut stmt = c.prepare_cached("SELECT proposal FROM spent WHERE y = ?1")?;
@@ -355,6 +398,7 @@ fn preimage(c: &Connection, terms: Timed<'_>) -> Result<Option<[u8; 32]>, Error>
             [&terms.point().0[..]],
             |r| r.get(0),
         ),
+        Timed::Signature(_) => return Ok(None),
     }
     .optional()?)
 }

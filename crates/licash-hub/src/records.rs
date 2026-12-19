@@ -157,10 +157,11 @@ impl Ledger {
 
     /// Every lock, oldest first.
     pub fn locks(&self) -> Result<Vec<LockRecord>, Error> {
-        let mut stmt = self.conn.prepare(
-            "SELECT l.id, l.amount, l.own, l.expiry_height, p.created_at, l.settled, l.settled_at
-             FROM locks l JOIN proposals p ON p.id = l.id ORDER BY p.created_at, l.rowid",
-        )?;
+        let (join, settled, settled_at) = self.settlement()?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT l.id, l.amount, l.own, l.expiry_height, p.created_at, {settled}, {settled_at}
+             FROM locks l JOIN proposals p ON p.id = l.id {join} ORDER BY p.created_at, l.rowid"
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, Vec<u8>>(0)?,

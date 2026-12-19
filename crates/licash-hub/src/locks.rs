@@ -7,7 +7,13 @@
 //! refunded, and refunds only once its scan shows the lock expired at depth
 //! with no activation of its secret between the lock's checkpoint and its
 //! expiry, on any branch of the chain it ever scanned. An activation reveals
-//! 32 bytes: the preimage of a hash, or the scalar of a point.
+//! 32 bytes: the preimage of a hash, or the scalar of a point. A signature
+//! lock (admitted once every contract reads them:
+//! [`crate::Reads::signature_locks`]) is paid by a signature instead, which
+//! an activation publishes with no id: the hub keeps each one it scans and
+//! records it for the lock whose terms it satisfies for the lock's proposal.
+//! Its settlement and signature are kept in `signature_locks`, never as a
+//! preimage in `locks`.
 
 use std::time::{Duration, Instant};
 
@@ -16,7 +22,7 @@ use licash::{
     address::{self, Ephemeral, REFUND_INDEX},
     amount::Msat,
     authorization::{Authorization, SignedProposal},
-    chain::{activation_secret, Checkpoint},
+    chain::{activation_secret, activation_signature, Checkpoint},
     claim::Branch,
     crypto::{self, Point, Signature},
     recovery::{evidence_from_bytes, evidence_to_bytes, voids_note},
@@ -25,7 +31,7 @@ use licash::{
     source::Certificate,
     spend::{
         lock_hash, ChainProfile, FundedOutput, LockTerms, Output, PointTerms, Proposal, ProposalId,
-        SpendWitness, TimedLock, TimedTerms,
+        SignatureTerms, SpendWitness, TimedLock, TimedTerms,
     },
     value::{own_lock_context, public_verify, Issued, PublicProof, RANGE_BITS},
 };
@@ -104,6 +110,9 @@ pub struct Lock {
     pub settled: Option<Settled>,
     /// Once known, from a settlement or an activation on Bitcoin.
     pub preimage: Option<[u8; 32]>,
+    /// Of a signature lock, once known, from a settlement or an activation
+    /// on Bitcoin: the signature its terms require of its proposal.
+    pub signature: Option<Signature>,
     /// Whether the hub locked notes it issued itself ([`Hub::lock_own`]).
     pub own: bool,
 }
@@ -118,7 +127,7 @@ impl Lock {
             .expect("a hash lock")
     }
 
-    /// Its terms, a hash lock's or a point lock's: the hub holds no other
+    /// Its terms, a hash, point or signature lock's: the hub holds no other
     /// kind in a lock ([`Hub::decide`] serves the transaction locks).
     pub fn lock_terms(&self) -> &LockTerms {
         (self.proposal.lock())
@@ -132,16 +141,23 @@ impl Lock {
     }
 
     pub(crate) fn timed(&self) -> Timed<'_> {
-        Timed::of(self.lock_terms()).expect("a hash or a point lock")
+        Timed::of(self.lock_terms()).expect("a hash, point or signature lock")
     }
 }
 
-/// The terms of a lock paid by a secret an activation reveals: all the hub
+/// The terms of a lock paid by what an activation reveals: all the hub
 /// reads of when it expires and which activations are its.
 #[derive(Clone, Copy)]
 pub(crate) enum Timed<'a> {
     Hash(&'a TimedTerms),
     Point(&'a PointTerms),
+    Signature(&'a SignatureTerms),
+}
+
+impl<'a> From<&'a SignatureTerms> for Timed<'a> {
+    fn from(terms: &'a SignatureTerms) -> Self {
+        Self::Signature(terms)
+    }
 }
 
 impl<'a> From<&'a TimedTerms> for Timed<'a> {
@@ -157,11 +173,13 @@ impl<'a> From<&'a PointTerms> for Timed<'a> {
 }
 
 impl<'a> Timed<'a> {
-    /// The terms of a hash or a point lock, none of a transaction lock.
+    /// The terms of a hash, point or signature lock, none of a transaction
+    /// lock.
     pub(crate) fn of(terms: &'a LockTerms) -> Option<Self> {
         match terms {
             LockTerms::Hash(terms) => Some(Self::Hash(terms)),
             LockTerms::Point(terms) => Some(Self::Point(terms)),
+            LockTerms::Signature(terms) => Some(Self::Signature(terms)),
             LockTerms::Tx(_) => None,
         }
     }
@@ -170,6 +188,7 @@ impl<'a> Timed<'a> {
         match self {
             Self::Hash(terms) => terms.checkpoint(),
             Self::Point(terms) => terms.checkpoint(),
+            Self::Signature(terms) => terms.checkpoint(),
         }
     }
 
@@ -177,6 +196,7 @@ impl<'a> Timed<'a> {
         match self {
             Self::Hash(terms) => terms.profile(),
             Self::Point(terms) => terms.profile(),
+            Self::Signature(terms) => terms.profile(),
         }
     }
 
@@ -184,6 +204,7 @@ impl<'a> Timed<'a> {
         match self {
             Self::Hash(terms) => terms.expiry(),
             Self::Point(terms) => terms.expiry(),
+            Self::Signature(terms) => terms.expiry(),
         }
     }
 
@@ -191,22 +212,27 @@ impl<'a> Timed<'a> {
         match self {
             Self::Hash(terms) => terms.depth(),
             Self::Point(terms) => terms.depth(),
+            Self::Signature(terms) => terms.depth(),
         }
     }
 
     /// The `locks` columns that key it: its hash, and its point if it has
-    /// one. A point lock's hash is [`point_key`], which no activation's hash
-    /// is, so that nothing finding locks by a hash finds it.
-    fn keys(&self) -> ([u8; 32], Option<[u8; 33]>) {
+    /// one. A point lock's hash is [`point_key`], and a signature lock's
+    /// [`signature_key`] of its id, which no activation's hash is, so that
+    /// nothing finding locks by a hash finds them.
+    fn keys(&self, id: &ProposalId) -> ([u8; 32], Option<[u8; 33]>) {
         match self {
             Self::Hash(terms) => (*terms.hash(), None),
             Self::Point(terms) => (point_key(terms.point()), Some(terms.point().0)),
+            Self::Signature(_) => (signature_key(id), None),
         }
     }
 
-    /// The secret an activation the hub scanned revealed for it, if any.
+    /// The secret an activation the hub scanned revealed for it, if any: a
+    /// signature lock's is a signature, not read here.
     fn revealed(&self, c: &Connection) -> Result<Option<[u8; 32]>, Error> {
         Ok(match self {
+            Self::Signature(_) => return Ok(None),
             Self::Hash(terms) => c.query_row(
                 "SELECT secret FROM activations WHERE hash = ?1 LIMIT 1",
                 [terms.hash()],
@@ -226,6 +252,12 @@ impl<'a> Timed<'a> {
 /// no preimage's hash.
 fn point_key(point: &Point) -> [u8; 32] {
     crypto::tagged_hash("licash/hub/point-lock-key/v1", &[&point.0])
+}
+
+/// What a signature lock's `hash` column holds: a tagged hash of its id,
+/// of no preimage's hash.
+fn signature_key(id: &ProposalId) -> [u8; 32] {
+    crypto::tagged_hash("licash/hub/signature-lock-key/v1", &[id.as_bytes()])
 }
 
 /// The point `t*G` of the 32 bytes `secret`, compressed, empty if they are
@@ -251,6 +283,118 @@ fn read_points(tx: &Savepoint<'_>) -> Result<(), Error> {
             "UPDATE activations SET point = ?2 WHERE rowid = ?1",
             params![row, point_of(&secret)],
         )?;
+    }
+    Ok(())
+}
+
+/// Keep the signature that the activation output `txid:output` of block
+/// `block`, scanned at `height`, publishes, and for each signature lock
+/// unpaid whose window `height` is in whose terms it satisfies for its
+/// proposal, the record of it ([`Hub::observe`]). An activation names no
+/// lock: the terms decide which it is for. Those the owners of its Pay
+/// outputs did not give up are returned, with whether each was refunded.
+fn observe_signature(
+    tx: &Savepoint<'_>,
+    height: u32,
+    block: &[u8; 32],
+    txid: &[u8; 32],
+    output: u32,
+    signature: &Signature,
+) -> Result<Vec<([u8; 32], bool)>, Error> {
+    let new = tx.execute(
+        "INSERT INTO signature_activations (block, txid, output, height, signature)
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+        params![block, txid, output, height, &signature.0[..]],
+    )?;
+    if new == 0 {
+        return Ok(Vec::new());
+    }
+    type Candidate = ([u8; 32], Vec<u8>, bool, bool);
+    let candidates: Vec<Candidate> = tx
+        .prepare(
+            "SELECT l.id, s.terms, s.settled IS 'refund',
+                    EXISTS (SELECT 1 FROM releases r WHERE r.lock = l.id)
+             FROM signature_locks s JOIN locks l ON l.id = s.id
+             JOIN checkpoints c ON c.commitment = l.checkpoint
+             WHERE c.height < ?1 AND ?1 < l.expiry_height AND s.settled IS NOT 'pay'",
+        )?
+        .query_map([height], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut activated = Vec::new();
+    for (id, terms, refunded, released) in candidates {
+        let terms = SignatureTerms::from_bytes(&terms).map_err(|_| Error::Halted)?;
+        if !terms.pays(&ProposalId::from_bytes(id), signature) {
+            continue;
+        }
+        keep_signature(tx, &id, (block, txid, output, height), signature)?;
+        if released {
+            continue;
+        }
+        notify(
+            tx,
+            &Notice::Activated {
+                proposal: hex::encode(id),
+                height,
+                refunded,
+            },
+        )?;
+        activated.push((id, refunded));
+    }
+    Ok(activated)
+}
+
+/// Keep `signature`, published at `at` (block, txid, output, height), as one
+/// of lock `id`'s, which is then known to it.
+fn keep_signature(
+    tx: &Savepoint<'_>,
+    id: &[u8; 32],
+    (block, txid, output, height): (&[u8; 32], &[u8; 32], u32, u32),
+    signature: &Signature,
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO signature_records (proposal, block, txid, output, height, signature)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+        params![id, block, txid, output, height, &signature.0[..]],
+    )?;
+    tx.execute(
+        "UPDATE signature_locks SET signature = ?2 WHERE id = ?1 AND signature IS NULL",
+        params![id, &signature.0[..]],
+    )?;
+    Ok(())
+}
+
+/// The records of the signature lock `id` of `terms`, from the checkpoint
+/// at `anchor`, among the signatures scanned before it was admitted: those
+/// strictly between the anchor and its expiry that its terms require of
+/// its proposal.
+fn read_signatures(
+    tx: &Savepoint<'_>,
+    id: &ProposalId,
+    terms: &SignatureTerms,
+    anchor: u32,
+) -> Result<(), Error> {
+    type Scanned = ([u8; 32], [u8; 32], u32, u32, Vec<u8>);
+    let scanned: Vec<Scanned> = tx
+        .prepare(
+            "SELECT block, txid, output, height, signature FROM signature_activations
+             WHERE height > ?1 AND height < ?2",
+        )?
+        .query_map(params![anchor, terms.expiry()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (block, txid, output, height, bytes) in scanned {
+        let signature = Signature(bytes.try_into().map_err(|_| Error::Halted)?);
+        if terms.pays(id, &signature) {
+            keep_signature(
+                tx,
+                id.as_bytes(),
+                (&block, &txid, output, height),
+                &signature,
+            )?;
+        }
     }
     Ok(())
 }
@@ -349,10 +493,14 @@ impl Hub {
         let hash = block.block_hash().to_byte_array();
         let prev = block.header.prev_blockhash.to_byte_array();
         let mut found = Vec::new();
+        let mut signed = Vec::new();
         for tx in &block.txdata {
             for (output, out) in (0u32..).zip(&tx.output) {
-                if let Some(secret) = activation_secret(out.script_pubkey.as_bytes()) {
+                let script = out.script_pubkey.as_bytes();
+                if let Some(secret) = activation_secret(script) {
                     found.push((tx.compute_txid().to_byte_array(), output, secret));
+                } else if let Some(signature) = activation_signature(script) {
+                    signed.push((tx.compute_txid().to_byte_array(), output, signature));
                 }
             }
         }
@@ -414,6 +562,11 @@ impl Hub {
                     )?;
                     activated.push((id, refunded));
                 }
+            }
+            for (txid, output, signature) in &signed {
+                activated.extend(observe_signature(
+                    tx, height, &hash, txid, *output, signature,
+                )?);
             }
             Ok(activated)
         })?;
@@ -504,8 +657,9 @@ impl SyncedTip {
 /// Timed locks.
 impl Hub {
     /// The certificate of the timed lock `signed`, of a hash or (at a hub
-    /// whose contracts all read them, [`Refusal::PointLockClosed`]) a point,
-    /// makes of the notes its
+    /// whose contracts all read them, [`Refusal::PointLockClosed`] and
+    /// [`Refusal::SignatureLockClosed`]) a point or a signature, makes of
+    /// the notes its
     /// `witness` shows issued and balanced in both branches, plainly
     /// authorized: its inputs are retired and both branches' outputs
     /// reserved. Its pay branch owes the hub [`crate::Policy::lock`], its
@@ -533,6 +687,9 @@ impl Hub {
         }
         if matches!(terms, Timed::Point(_)) && !self.reads().point_locks {
             return Err(Refusal::PointLockClosed.into());
+        }
+        if matches!(terms, Timed::Signature(_)) && !self.reads().signature_locks {
+            return Err(Refusal::SignatureLockClosed.into());
         }
         // The count of its outputs and its fees, which need no witness.
         for outputs in [proposal.outputs().len(), timed.refund().len()] {
@@ -808,6 +965,26 @@ impl Hub {
     /// hub, only while the lock has not expired or once an activation
     /// published the preimage in time: the payer may count on a refund.
     pub fn settle(&self, id: &ProposalId, preimage: &[u8; 32]) -> Result<Vec<Issued>, Error> {
+        self.pay(id, Paid::Preimage(preimage))
+    }
+
+    /// The issuances of the pay branch of signature lock `id`, for the
+    /// signature its terms require of its proposal ([`SignatureTerms::pays`]),
+    /// as [`Hub::settle`] gives them for a preimage: unless the hub refunded
+    /// it, and where the payee is not the hub, only while the lock has not
+    /// expired or once an activation published a signature of it in time.
+    /// The signature is kept with the settlement. A preimage, or the
+    /// signature of another proposal or lock, is [`Refusal::Signature`]; a
+    /// lock of another kind is too.
+    pub fn settle_signature(
+        &self,
+        id: &ProposalId,
+        signature: &Signature,
+    ) -> Result<Vec<Issued>, Error> {
+        self.pay(id, Paid::Signature(signature))
+    }
+
+    fn pay(&self, id: &ProposalId, paid: Paid<'_>) -> Result<Vec<Issued>, Error> {
         let Row {
             lock,
             keyset,
@@ -816,8 +993,18 @@ impl Hub {
             .store
             .read(|c| self.row(c, id))?
             .ok_or_else(|| self.not_a_hash_lock(id))?;
-        if !lock.lock_terms().pays(preimage) {
-            return Err(Refusal::Preimage.into());
+        let pays = match paid {
+            Paid::Preimage(preimage) => lock.lock_terms().pays(preimage),
+            Paid::Signature(signature) => {
+                (lock.lock_terms().signature()).is_some_and(|terms| terms.pays(id, signature))
+            }
+        };
+        if !pays {
+            return Err(match paid {
+                Paid::Preimage(_) => Refusal::Preimage,
+                Paid::Signature(_) => Refusal::Signature,
+            }
+            .into());
         }
         let (keys, _) = self.keys(&keyset)?;
         // A replay issues nothing and commits nothing: the write below
@@ -837,7 +1024,7 @@ impl Hub {
                 Some(Settled::Refund) => return Err(Refusal::Settled.into()),
                 None => {}
             }
-            if !hub_payee && !activated(tx, lock.timed(), anchor)? {
+            if !hub_payee && !activated(tx, id, lock.timed(), anchor)? {
                 let (top, _) = tip(tx)?.ok_or(Refusal::NoChain)?;
                 if top >= lock.timed().expiry() {
                     return Err(Refusal::LockExpired.into());
@@ -848,10 +1035,20 @@ impl Hub {
                 }
             }
             issue(tx, id, outputs, &issuances)?;
-            tx.execute(
-                "UPDATE locks SET preimage = ?2, settled = 'pay', settled_at = ?3 WHERE id = ?1",
-                params![id.as_bytes(), preimage, now()],
-            )?;
+            let updated = match paid {
+                Paid::Preimage(preimage) => tx.execute(
+                    "UPDATE locks SET preimage = ?2, settled = 'pay', settled_at = ?3 WHERE id = ?1",
+                    params![id.as_bytes(), preimage, now()],
+                )?,
+                Paid::Signature(signature) => tx.execute(
+                    "UPDATE signature_locks SET signature = ?2, settled = 'pay', settled_at = ?3
+                     WHERE id = ?1",
+                    params![id.as_bytes(), &signature.0[..], now()],
+                )?,
+            };
+            if updated != 1 {
+                return Err(Error::Halted);
+            }
             let fee = if lock.own {
                 Msat::ZERO
             } else {
@@ -959,16 +1156,23 @@ impl Hub {
                 None => {}
             }
             match why {
-                Why::Expired => expired_at_depth(tx, lock.timed(), anchor)?,
+                Why::Expired => expired_at_depth(tx, id, lock.timed(), anchor)?,
                 Why::Released(releases) => keep_releases(tx, id, releases)?,
             }
             if !lock.own {
                 issue(tx, id, outputs, &issuances)?;
             }
-            tx.execute(
-                "UPDATE locks SET settled = 'refund', settled_at = ?2 WHERE id = ?1",
+            let table = match lock.lock_terms() {
+                LockTerms::Signature(_) => "signature_locks",
+                _ => "locks",
+            };
+            let updated = tx.execute(
+                &format!("UPDATE {table} SET settled = 'refund', settled_at = ?2 WHERE id = ?1"),
                 params![id.as_bytes(), now()],
             )?;
+            if updated != 1 {
+                return Err(Error::Halted);
+            }
             let proposal = hex::encode(id.as_bytes());
             let amount = lock_amount(tx, id)?;
             let fee = if lock.own { Msat::ZERO } else { timed.fee() };
@@ -1006,7 +1210,7 @@ impl Hub {
                 else {
                     continue;
                 };
-                match expired_at_depth(c, lock.timed(), anchor) {
+                match expired_at_depth(c, &lock.proposal.id(), lock.timed(), anchor) {
                     Ok(()) => {}
                     // Not known refundable, as with a gap in the scan: live.
                     Err(
@@ -1164,7 +1368,7 @@ impl Hub {
             read_points(tx)?;
         }
         let preimage = terms.revealed(tx)?;
-        let (hash, point) = terms.keys();
+        let (hash, point) = terms.keys(&id);
         tx.execute(
             "INSERT INTO locks (id, hash, checkpoint, expiry_height, depth, decide_by_height, proposal, signed,
                                 certificate, amount, own, preimage, point)
@@ -1185,6 +1389,16 @@ impl Hub {
                 point,
             ],
         )?;
+        if let Timed::Signature(terms) = terms {
+            tx.execute(
+                "INSERT INTO signature_locks (id, terms) VALUES (?1, ?2)",
+                params![id.as_bytes(), terms.to_bytes()],
+            )?;
+            let anchor = checkpoint_of(tx, terms.checkpoint())?
+                .ok_or(Refusal::Checkpoint("unknown"))?
+                .height();
+            read_signatures(tx, &id, terms, anchor)?;
+        }
         Ok(())
     }
 
@@ -1208,12 +1422,17 @@ impl Hub {
             bool,
             Option<[u8; 32]>,
             Option<String>,
+            Option<[u8; 64]>,
+            Option<Vec<u8>>,
+            Option<String>,
         );
         let raw: Option<Raw> = c
             .query_row(
-                "SELECT p.keyset, l.proposal, l.certificate, c.height, l.own, l.preimage, l.settled
+                "SELECT p.keyset, l.proposal, l.certificate, c.height, l.own, l.preimage,
+                        coalesce(l.settled, s.settled), s.signature, s.terms, l.settled
                  FROM locks l JOIN proposals p ON p.id = l.id
                  JOIN checkpoints c ON c.commitment = l.checkpoint
+                 LEFT JOIN signature_locks s ON s.id = l.id
                  WHERE l.id = ?1",
                 [id.as_bytes()],
                 |r| {
@@ -1225,19 +1444,50 @@ impl Hub {
                         r.get(4)?,
                         r.get(5)?,
                         r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((keyset, proposal, certificate, anchor, own, preimage, settled)) = raw else {
+        let Some((
+            keyset,
+            proposal,
+            certificate,
+            anchor,
+            own,
+            preimage,
+            settled,
+            signature,
+            extension,
+            locked_settled,
+        )) = raw
+        else {
             return Ok(None);
         };
         let decoded = self.keyset_of(&keyset)?;
+        let proposal = Proposal::from_commitment_bytes(&proposal)?;
+        // A signature lock has its extension row, of its terms, and only it
+        // is settled there: any other state is a ledger damaged, which
+        // settles nothing.
+        let kept = match proposal.lock().map(|lock| lock.terms()) {
+            Some(LockTerms::Signature(terms)) => {
+                locked_settled.is_none()
+                    && preimage.is_none()
+                    && extension.as_deref() == Some(&terms.to_bytes()[..])
+            }
+            _ => extension.is_none() && signature.is_none(),
+        };
+        if !kept {
+            return Err(Error::Halted);
+        }
         let lock = Lock {
-            proposal: Proposal::from_commitment_bytes(&proposal)?,
+            proposal,
             certificate: Certificate::from_bytes(decoded, &certificate)?,
             settled: settled.as_deref().map(Settled::parse).transpose()?,
             preimage,
+            signature: signature.map(Signature),
             own,
         };
         Ok(Some(Row {
@@ -1336,6 +1586,13 @@ pub(crate) fn is_voided(c: &Connection, id: &ProposalId) -> Result<bool, Error> 
     )
     .optional()?
     .is_some())
+}
+
+/// What a lock is paid on.
+#[derive(Clone, Copy)]
+enum Paid<'a> {
+    Preimage(&'a [u8; 32]),
+    Signature(&'a Signature),
 }
 
 /// Why a lock is refunded.
@@ -1495,7 +1752,8 @@ pub(crate) fn is_hash_lock(c: &Connection, id: &ProposalId) -> Result<bool, Erro
 
 pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settled>, Error> {
     let settled: Option<String> = c.query_row(
-        "SELECT settled FROM locks WHERE id = ?1",
+        "SELECT coalesce(l.settled, s.settled) FROM locks l
+         LEFT JOIN signature_locks s ON s.id = l.id WHERE l.id = ?1",
         [id.as_bytes()],
         |r| r.get(0),
     )?;
@@ -1506,14 +1764,14 @@ pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settl
 /// would refund now ([`Hub::refund`]): its checkpoint known, of its chain,
 /// and the lock expired at depth unactivated on every block scanned. False whenever that is not known, as with a
 /// gap in the scan.
-pub(crate) fn refundable(c: &Connection, terms: Timed<'_>) -> Result<bool, Error> {
+pub(crate) fn refundable(c: &Connection, id: &ProposalId, terms: Timed<'_>) -> Result<bool, Error> {
     let Some(checkpoint) = checkpoint_of(c, terms.checkpoint())? else {
         return Ok(false);
     };
     if checkpoint.profile() != terms.profile() {
         return Ok(false);
     }
-    match expired_at_depth(c, terms, checkpoint.height()) {
+    match expired_at_depth(c, id, terms, checkpoint.height()) {
         Ok(()) => Ok(true),
         Err(Error::Refused(Refusal::Unexpired | Refusal::Activated) | Error::Halted) => Ok(false),
         Err(e) => Err(e),
@@ -1522,7 +1780,12 @@ pub(crate) fn refundable(c: &Connection, terms: Timed<'_>) -> Result<bool, Error
 
 /// Check that a lock of `terms` from the checkpoint at `anchor` expired at
 /// depth unactivated on every block scanned.
-fn expired_at_depth(c: &Connection, terms: Timed<'_>, anchor: u32) -> Result<(), Error> {
+fn expired_at_depth(
+    c: &Connection,
+    id: &ProposalId,
+    terms: Timed<'_>,
+    anchor: u32,
+) -> Result<(), Error> {
     let decided = terms.expiry().checked_add(terms.depth());
     let (top, _) = tip(c)?.ok_or(Error::Halted)?;
     if decided.is_none_or(|at| top < at) {
@@ -1537,19 +1800,35 @@ fn expired_at_depth(c: &Connection, terms: Timed<'_>, anchor: u32) -> Result<(),
     if scanned != top - anchor {
         return Err(Error::Halted);
     }
-    if activated(c, terms, anchor)? {
+    if activated(c, id, terms, anchor)? {
         return Err(Refusal::Activated.into());
     }
     Ok(())
 }
 
 /// Whether an activation of the lock's secret (of its hash, or of its
-/// point) was ever scanned between its checkpoint and its expiry, on any
-/// branch.
-fn activated(c: &Connection, terms: Timed<'_>, anchor: u32) -> Result<bool, Error> {
+/// point) or of a signature its terms require of lock `id`'s proposal was
+/// ever scanned between its checkpoint and its expiry, on any branch.
+fn activated(
+    c: &Connection,
+    id: &ProposalId,
+    terms: Timed<'_>,
+    anchor: u32,
+) -> Result<bool, Error> {
     let (by, key): (&str, Vec<u8>) = match terms {
         Timed::Hash(terms) => ("hash", terms.hash().to_vec()),
         Timed::Point(terms) => ("point", terms.point().0.to_vec()),
+        Timed::Signature(_) => {
+            return Ok(c
+                .query_row(
+                    "SELECT 1 FROM signature_records
+                     WHERE proposal = ?1 AND height > ?2 AND height < ?3 LIMIT 1",
+                    params![id.as_bytes(), anchor, terms.expiry()],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        }
     };
     Ok(c.query_row(
         &format!(

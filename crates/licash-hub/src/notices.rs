@@ -1,0 +1,127 @@
+//! The public feed of lock notices ([`licash_api::notices`]): one sealed
+//! message from the payer of each point or signature lock the hub admitted,
+//! for its payee to find. The hub reads nothing of a notice but what keeps
+//! it honest and bounded, and keeps nothing of who it is for.
+
+use licash::crypto::schnorr_verify;
+use licash_api::notices::{Entry, Notice, MAX_ENTRIES};
+use rusqlite::{params, OptionalExtension};
+
+use crate::{Error, Hub, Refusal};
+
+impl Hub {
+    /// Keep `notice` in the feed, if it is the one notice of an admitted
+    /// point or signature lock: its sealed message of
+    /// [`licash_api::notices::SEALED`] bytes, its
+    /// ephemeral key a valid point, not the identity, not its lock's own
+    /// and not one any notice used before, and its signature the owner
+    /// key's of its lock's first input over [`Notice::digest`]. The same
+    /// notice again changes nothing; another for the same lock is
+    /// [`Refusal::NoticeTaken`]. Its recipient is not asked: no key or
+    /// address of it is read or kept.
+    pub fn post_notice(&self, notice: &Notice) -> Result<(), Error> {
+        let id = notice
+            .lock()
+            .map_err(|_| Refusal::Notice("the id is not 32 bytes"))?;
+        let sealed = notice
+            .sealed()
+            .map_err(|_| Refusal::Notice("the sealed message is not 1536 bytes"))?;
+        if !matches!(notice.ephemeral.0[0], 0x02 | 0x03)
+            || notice.ephemeral.to_projective().is_err()
+        {
+            return Err(Refusal::Notice("the ephemeral key is not a valid point").into());
+        }
+        let lock = self.locked(&id)?;
+        let terms = lock.lock_terms();
+        if terms.point().is_none() && terms.signature().is_none() {
+            return Err(Refusal::Notice("only a point or signature lock has a notice").into());
+        }
+        if lock.proposal.ephemeral() == notice.ephemeral {
+            return Err(Refusal::Notice("the ephemeral key is the lock's own").into());
+        }
+        let payer = lock
+            .proposal
+            .inputs()
+            .first()
+            .ok_or(Refusal::Notice("the lock has no input"))?;
+        schnorr_verify(payer.owner(), &notice.digest(), &notice.signature)
+            .map_err(|_| Refusal::Notice("not signed by the payer"))?;
+        self.store.write(|tx| {
+            let kept: Option<(Vec<u8>, Vec<u8>)> = tx
+                .query_row(
+                    "SELECT ephemeral, sealed FROM notices WHERE id = ?1",
+                    [id.as_bytes()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((ephemeral, kept)) = kept {
+                return match ephemeral == notice.ephemeral.0 && kept == sealed {
+                    true => Ok(()),
+                    false => Err(Refusal::NoticeTaken.into()),
+                };
+            }
+            let reused = tx
+                .query_row(
+                    "SELECT 1 FROM notices WHERE ephemeral = ?1",
+                    [notice.ephemeral.0.as_slice()],
+                    |_| Ok(()),
+                )
+                .optional()?;
+            if reused.is_some() {
+                return Err(Refusal::Notice("the ephemeral key was used before").into());
+            }
+            tx.execute(
+                "INSERT INTO notices (id, ephemeral, sealed, signature)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    id.as_bytes(),
+                    notice.ephemeral.0.as_slice(),
+                    sealed.as_slice(),
+                    notice.signature.0.as_slice()
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The entries of the feed after `after`, in the order kept: at most
+    /// [`MAX_ENTRIES`].
+    pub fn lock_notices(&self, after: u64) -> Result<Vec<Entry>, Error> {
+        let Ok(after) = i64::try_from(after) else {
+            return Ok(vec![]);
+        };
+        self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT seq, id, ephemeral, sealed, signature FROM notices
+                 WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![after, MAX_ENTRIES as i64], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, Vec<u8>>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                ))
+            })?;
+            rows.map(|row| {
+                let (seq, id, ephemeral, sealed, signature) = row?;
+                let corrupt = || Error::Setup("a kept notice is malformed".into());
+                Ok(Entry {
+                    seq: seq as u64,
+                    notice: Notice {
+                        id: licash_api::Hex(id),
+                        ephemeral: licash::crypto::Point(
+                            ephemeral.try_into().map_err(|_| corrupt())?,
+                        ),
+                        sealed: licash_api::Hex(sealed),
+                        signature: licash::crypto::Signature(
+                            signature.try_into().map_err(|_| corrupt())?,
+                        ),
+                    },
+                })
+            })
+            .collect()
+        })
+    }
+}

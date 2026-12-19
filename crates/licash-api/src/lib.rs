@@ -22,6 +22,8 @@
 //! | `POST /v1/inbox/acks` | [`inbox::AskAcks`] | [`inbox::Acks`] |
 //! | `POST /v1/backups/{id}` | [`backups::Put`] | [`backups::Kept`] |
 //! | `GET /v1/backups/{id}` |  | [`backups::Stored`] |
+//! | `POST /v1/lock/notices` | [`notices::Notice`] | [`notices::Posted`] |
+//! | `GET /v1/lock/notices?after=` | [`notices::Query`] | [`notices::Page`] |
 //! | `GET /v1/chain/tweaks?from=&count=` | [`TweaksQuery`] | list of [`BlockTweaks`] |
 //!
 //! The inbox is served by hubs that keep payments, backups by those that
@@ -51,6 +53,7 @@ pub mod backups;
 pub mod bridge;
 pub mod host;
 pub mod inbox;
+pub mod notices;
 pub mod swaps;
 pub mod text;
 
@@ -87,6 +90,7 @@ pub const LOCK: &str = "/v1/lock";
 /// A lock's state, at [`lock_state`] for a lock's identifier.
 pub const LOCK_STATE: &str = "/v1/lock/{id}";
 pub const SETTLE: &str = "/v1/settle";
+pub const ACCEPT: &str = "/v1/lock/accept";
 pub const REFUND: &str = "/v1/refund";
 /// Issue the branch a transaction lock's chain decided ([`Decided`]).
 pub const LOCK_DECIDE: &str = "/v1/lock/{id}/decide";
@@ -113,6 +117,7 @@ pub const FEATURE_TX_LOCKS: &str = "tx-locks";
 /// paid by a scalar of a point, not a preimage of a hash, which every one of
 /// its contracts reads. A wallet makes such a lock only at a hub naming it.
 pub const FEATURE_POINT_LOCKS: &str = "point-locks";
+pub const FEATURE_SIGNATURE_LOCKS: &str = "signature-locks";
 /// Named by a hub that takes a dust donation: a spend without a lock whose
 /// one output pays the hub's own address 0 msat, all its inputs its fee,
 /// above 0 and below what its fees ask.
@@ -891,6 +896,8 @@ pub struct LockState {
     pub certificate: Hex,
     pub settled: Option<Settled>,
     pub preimage: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<Signature>,
     /// Its payer's owner signatures, which with its certificate prove it on
     /// Bitcoin to its payee, the hub's own for a lock of its own notes:
     /// none from a hub older than them.
@@ -919,6 +926,7 @@ pub enum LockKind {
     Tx,
     /// The scalar of a point, which is the lock's `preimage` once known.
     Point,
+    Signature,
 }
 
 /// The branch of a lock its hub issued.
@@ -936,6 +944,7 @@ pub struct LockView {
     pub certificate: Certificate,
     pub settled: Option<Settled>,
     pub preimage: Option<[u8; 32]>,
+    pub acceptance: Option<Signature>,
     /// Its payer's owner signatures, checked against its certificate, if
     /// its hub gave them ([`LockState::signatures`]).
     pub signatures: Option<Vec<Signature>>,
@@ -951,6 +960,26 @@ pub struct LockView {
 pub struct Settle {
     pub lock: Hex,
     pub preimage: Hex,
+}
+
+/// Issue the Pay branch for the recipient's signature over this proposal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Accept {
+    pub lock: Hex,
+    pub signature: Signature,
+}
+
+impl Accept {
+    pub fn new(lock: &ProposalId, signature: Signature) -> Self {
+        Self {
+            lock: Hex(lock.as_bytes().to_vec()),
+            signature,
+        }
+    }
+
+    pub fn id(&self) -> Result<ProposalId, Problem> {
+        Ok(ProposalId::from_bytes(self.lock.array("lock")?))
+    }
 }
 
 /// Issue the refund branch of `lock`, once it expired unactivated.
@@ -1788,6 +1817,7 @@ impl LockState {
             certificate: Hex(certificate.to_bytes()),
             settled,
             preimage: preimage.map(|p| Hex(p.to_vec())),
+            acceptance: None,
             signatures: vec![],
             checkpoint: None,
             kind: None,
@@ -1836,6 +1866,7 @@ impl LockState {
             licash::spend::LockTerms::Hash(terms) => *terms.checkpoint(),
             licash::spend::LockTerms::Tx(terms) => *terms.checkpoint(),
             licash::spend::LockTerms::Point(terms) => *terms.checkpoint(),
+            licash::spend::LockTerms::Signature(terms) => *terms.checkpoint(),
         };
         let checkpoint = match &self.checkpoint {
             Some(bytes) => {
@@ -1863,6 +1894,18 @@ impl LockState {
                 "not the preimage of the lock's hash, nor the scalar of its point",
             ));
         }
+        if terms.signature().is_some() != (self.kind == Some(LockKind::Signature))
+            || self.acceptance.is_some_and(|sig| {
+                !terms
+                    .signature()
+                    .is_some_and(|t| t.pays(&proposal.id(), &sig))
+            })
+            || (terms.signature().is_some()
+                && self.settled == Some(Settled::Pay)
+                && self.acceptance.is_none())
+        {
+            return Err(Problem::invalid("invalid signature lock acceptance"));
+        }
         let signatures = match self.signatures.is_empty() {
             true => None,
             false => {
@@ -1878,6 +1921,7 @@ impl LockState {
             certificate,
             settled: self.settled,
             preimage,
+            acceptance: self.acceptance,
             signatures,
             checkpoint,
         })

@@ -428,6 +428,72 @@ CREATE TABLE voided (
 ) STRICT;
 ";
 
+/// The notices of point and signature locks ([`crate::Hub::post_notice`]), a
+/// component of its own beside the ledger's: a file of before has none, made
+/// empty when it is opened, and nothing is scanned or filled into it. It
+/// reads no keyset and no row of the ledger: its sequence numbers only grow,
+/// as `AUTOINCREMENT` keeps them.
+pub(crate) const NOTICES: &str = "notices";
+pub(crate) const NOTICES_VERSION: i64 = 1;
+
+const NOTICES_SCHEMA: &str = "
+CREATE TABLE notices (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BLOB NOT NULL UNIQUE CHECK (length(id) = 32),
+    ephemeral BLOB NOT NULL UNIQUE CHECK (length(ephemeral) = 33),
+    sealed BLOB NOT NULL CHECK (length(sealed) = 1536),
+    signature BLOB NOT NULL CHECK (length(signature) = 64)
+) STRICT;
+";
+
+/// The settlement of signature locks and the signatures scanned for them, a
+/// component of its own beside the ledger's: a file of before has none, made
+/// empty when it is opened, for no release before admitted a signature lock.
+/// A signature lock's row of `locks` is never settled itself, which would
+/// need a preimage it has none of: its settlement is kept here.
+pub(crate) const SIGNATURE_LOCKS: &str = "signature_locks";
+pub(crate) const SIGNATURE_LOCKS_VERSION: i64 = 1;
+
+const SIGNATURE_LOCKS_SCHEMA: &str = "
+-- The extension of each signature lock's row of `locks`: its terms, the
+-- signature once known (shown by its payee or by an activation in its
+-- window) and the branch it was settled on, with the time: both or neither,
+-- and a pay with its signature.
+CREATE TABLE signature_locks (
+    id BLOB PRIMARY KEY REFERENCES locks (id),
+    terms BLOB NOT NULL,
+    signature BLOB CHECK (signature IS NULL OR length(signature) = 64),
+    settled TEXT CHECK (settled IN ('pay', 'refund')),
+    settled_at INTEGER,
+    CHECK ((settled IS NULL) = (settled_at IS NULL)),
+    CHECK (settled IS NOT 'pay' OR signature IS NOT NULL)
+) STRICT;
+-- Every signature an activation output was scanned to publish, in the best
+-- chain or not, whichever lock it signs for, if any: never deleted, as
+-- `activations` is.
+CREATE TABLE signature_activations (
+    block BLOB NOT NULL,
+    txid BLOB NOT NULL,
+    output INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    PRIMARY KEY (block, txid, output)
+) STRICT;
+CREATE INDEX signature_activations_height ON signature_activations (height);
+-- Each activation that published the signature a lock's terms require of
+-- its proposal, by the lock and the height it was scanned at. Never deleted.
+CREATE TABLE signature_records (
+    proposal BLOB NOT NULL REFERENCES signature_locks (id),
+    block BLOB NOT NULL,
+    txid BLOB NOT NULL,
+    output INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    PRIMARY KEY (proposal, block, txid, output)
+) STRICT;
+CREATE INDEX signature_records_height ON signature_records (proposal, height);
+";
+
 /// Make the unlocks' tables in `tx` unless the file has them: whether it
 /// made them, for the hub to fill them in `tx` with the unlock of each
 /// grant it released before. Another version of them is refused.
@@ -529,6 +595,15 @@ impl Store {
             licash_store::component_in(tx, TX_LOCKS, TX_LOCKS_VERSION, TX_LOCKS_SCHEMA)
                 .map_err(setup)?;
             licash_store::component_in(tx, VOIDED, VOIDED_VERSION, VOIDED_SCHEMA).map_err(setup)?;
+            licash_store::component_in(
+                tx,
+                SIGNATURE_LOCKS,
+                SIGNATURE_LOCKS_VERSION,
+                SIGNATURE_LOCKS_SCHEMA,
+            )
+            .map_err(setup)?;
+            licash_store::component_in(tx, NOTICES, NOTICES_VERSION, NOTICES_SCHEMA)
+                .map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -574,6 +649,17 @@ impl Store {
             .map_err(setup)?;
         // A file of before voided no lock request: the table, empty.
         licash_store::component(&mut conn, VOIDED, VOIDED_VERSION, VOIDED_SCHEMA).map_err(setup)?;
+        // A file of before admitted no signature lock: the tables, empty.
+        licash_store::component(
+            &mut conn,
+            SIGNATURE_LOCKS,
+            SIGNATURE_LOCKS_VERSION,
+            SIGNATURE_LOCKS_SCHEMA,
+        )
+        .map_err(setup)?;
+        // A file of before kept no notice: the table, empty.
+        licash_store::component(&mut conn, NOTICES, NOTICES_VERSION, NOTICES_SCHEMA)
+            .map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
             inner: Mutex::new(Inner {

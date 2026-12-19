@@ -31,6 +31,7 @@ mod evidence;
 pub mod generation;
 mod locks;
 mod minted;
+mod notices;
 mod records;
 mod store;
 mod txlocks;
@@ -141,6 +142,20 @@ pub enum Refusal {
     /// ([`Reads::point_locks`]).
     #[error("the hub's contracts read no point lock yet: not every one is of graph 21 or later")]
     PointLockClosed,
+    /// The hub's contracts do not all read signature locks yet
+    /// ([`Reads::signature_locks`]).
+    #[error(
+        "the hub's contracts read no signature lock yet: not every one is of graph 22 or later"
+    )]
+    SignatureLockClosed,
+    #[error("not the signature the lock's terms require of this proposal")]
+    Signature,
+    /// A lock notice that does not verify ([`Hub::post_notice`]).
+    #[error("lock notice: {0}")]
+    Notice(&'static str),
+    /// The lock has another notice already ([`Hub::post_notice`]).
+    #[error("the lock has another notice")]
+    NoticeTaken,
     #[error("transaction lock: {0}")]
     TxTransaction(&'static str),
     #[error("checkpoint: {0}")]
@@ -212,12 +227,15 @@ impl Refusal {
             Self::NotALock | Self::TxLock => Code::NotALock,
             Self::Checkpoint(_) => Code::Checkpoint,
             Self::Timing(_) => Code::Timing,
-            Self::Unsynced | Self::NoChain | Self::TxLockClosed | Self::PointLockClosed => {
-                Code::Unavailable
-            }
+            Self::Unsynced
+            | Self::NoChain
+            | Self::TxLockClosed
+            | Self::PointLockClosed
+            | Self::SignatureLockClosed => Code::Unavailable,
             Self::UnknownLock => Code::UnknownLock,
-            Self::Preimage => Code::Preimage,
+            Self::Preimage | Self::Signature => Code::Preimage,
             Self::Settled => Code::Settled,
+            Self::NoticeTaken => Code::Taken,
             Self::Admitted => Code::Admitted,
             Self::LockExpired => Code::LockExpired,
             Self::Unexpired => Code::Unexpired,
@@ -228,6 +246,7 @@ impl Refusal {
             | Self::TooLarge
             | Self::Outputs { .. }
             | Self::TxTransaction(_)
+            | Self::Notice(_)
             | Self::NotReleasable(_)
             | Self::Allowance { .. } => Code::Invalid,
         }
@@ -398,16 +417,37 @@ impl Ledger {
             .query_row(LAST_EVENT, [], |r| r.get::<_, i64>(0))? as u64)
     }
 
+    /// The columns `settled` and `settled_at` of the locks `l`, and what to
+    /// join to read them: a signature lock's settlement is kept apart, in
+    /// a file whose hub has made its table.
+    pub(crate) fn settlement(&self) -> Result<(&'static str, &'static str, &'static str), Error> {
+        let made = licash_store::component_version(&self.conn, store::SIGNATURE_LOCKS)
+            .map_err(store::setup)?
+            .is_some();
+        Ok(if made {
+            (
+                "LEFT JOIN signature_locks s ON s.id = l.id",
+                "coalesce(l.settled, s.settled)",
+                "coalesce(l.settled_at, s.settled_at)",
+            )
+        } else {
+            ("", "l.settled", "l.settled_at")
+        })
+    }
+
     /// Counts over the ledger.
     pub fn stats(&self) -> Result<Stats, Error> {
         let count = |sql: &str| -> Result<u64, Error> {
             Ok(self.conn.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
         };
+        let (join, settled, _) = self.settlement()?;
         Ok(Stats {
             offers: count("SELECT count(*) FROM grants")?,
             released: count("SELECT count(*) FROM grants WHERE released_at IS NOT NULL")?,
             locks: count("SELECT count(*) FROM locks")?,
-            open_locks: count("SELECT count(*) FROM locks WHERE settled IS NULL")?,
+            open_locks: count(&format!(
+                "SELECT count(*) FROM locks l {join} WHERE {settled} IS NULL"
+            ))?,
             spent: count("SELECT count(*) FROM spent")?,
             issued: count("SELECT count(*) FROM issued WHERE issued_at IS NOT NULL")?,
             income: Msat::from_msat(count("SELECT coalesce(sum(fee), 0) FROM fees")?),
@@ -498,6 +538,9 @@ pub struct Reads {
     /// Whether every contract reads point locks, from graph
     /// [`licash::recovery::POINT_LOCKS_FROM`]: none while any does not.
     pub point_locks: bool,
+    /// Whether every contract reads signature locks, from graph
+    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`]: none while any does not.
+    pub signature_locks: bool,
 }
 
 impl Reads {
@@ -508,6 +551,7 @@ impl Reads {
             outputs,
             tx_lock_bytes: None,
             point_locks: false,
+            signature_locks: false,
         }
     }
 
@@ -518,7 +562,14 @@ impl Reads {
             outputs: MAX_OUTPUTS,
             tx_lock_bytes: Some(tx_lock_bytes),
             point_locks: false,
+            signature_locks: false,
         }
+    }
+
+    /// These reads, of contracts that read signature locks too.
+    pub fn with_signature_locks(mut self) -> Self {
+        self.signature_locks = true;
+        self
     }
 
     /// These reads, of contracts that read point locks too.
@@ -892,6 +943,11 @@ impl Hub {
             advertised
                 .features
                 .push(licash_api::FEATURE_POINT_LOCKS.into());
+        }
+        if self.reads().signature_locks {
+            advertised
+                .features
+                .push(licash_api::FEATURE_SIGNATURE_LOCKS.into());
         }
         advertised
             .features
