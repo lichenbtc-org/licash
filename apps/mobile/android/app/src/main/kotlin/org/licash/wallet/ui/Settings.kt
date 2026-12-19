@@ -71,6 +71,7 @@ import org.licash.wallet.storage
 internal enum class Page(val title: String, val parent: Page? = null) {
     Hubs("Hubs"),
     Bridges("Connected apps"),
+    Receipts("Signed receipts"),
     RecoveryDevice("Recovery device"),
     Backup("Backup"),
     Cold("Cold storage"),
@@ -140,6 +141,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, hub
                 when (p) {
                     Page.Hubs -> HubsPage(engine, ui)
                     Page.Bridges -> BridgesPage(engine, bridge) { bridge = it }
+                    Page.Receipts -> ReceiptsPage(engine)
                     Page.RecoveryDevice -> RecoveryDevicePage(engine, ui)
                     Page.Backup -> BackupPage(engine, ui)
                     Page.Cold -> ColdPage(engine, ui)
@@ -173,6 +175,13 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
             Entry("Connected apps", sub = "Use Licash in other apps", icon = Glyphs.code, tag = "bridges") {
                 open(Page.Bridges)
             }
+            Divider()
+            Entry(
+                "Signed receipts",
+                sub = "Pay or be paid for a signed acknowledgment",
+                icon = Glyphs.swap,
+                tag = "receipts",
+            ) { open(Page.Receipts) }
             Divider()
             Entry(
                 "Recovery device",

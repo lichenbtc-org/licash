@@ -2792,6 +2792,17 @@ class Engine(context: Context) {
     /** The note a small code `text` points to, fetched from its relays: as a scanned bearer note. */
     suspend fun openBearerDrop(text: String): Result<Scanned> = io { locked { it.openBearerDrop(text) } }
 
+    /**
+     * Act on the signed-receipt `request`, a JSON text ([ReceiptRequest]),
+     * and answer as the core does, a JSON text ([ReceiptAnswer]). What is
+     * paid, locked or accepted changes the balance, so it is looked at again.
+     */
+    suspend fun receiptAction(request: String): Result<String> = io {
+        val answer = locked { it.receiptAction(request) }
+        refresh()
+        answer
+    }
+
     /** The bearer notes made or taken here, newest first: what the wallet knows, asking no hub. */
     suspend fun bearers(): Result<List<BearerItem>> = io { local { it.bearers() } }
 
