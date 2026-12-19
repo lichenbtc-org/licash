@@ -52,6 +52,8 @@ pub const TIMED_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32;
 pub const TX_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 4 + 32;
 /// A point lock's terms' bytes: [`PointTerms::to_bytes`].
 pub const POINT_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 33;
+/// A signature lock's terms' bytes: [`SignatureTerms::to_bytes`].
+pub const SIGNATURE_TERMS_BYTES: usize = 1 + 32 + 4 + 4 + 32 + 32;
 
 const _: () = assert!(TX_TERMS_BYTES >= TIMED_TERMS_BYTES);
 const _: () = assert!(TX_TERMS_BYTES >= POINT_TERMS_BYTES);
@@ -435,6 +437,113 @@ impl PointTerms {
     }
 }
 
+/// The terms of a signature lock: a timed lock as [`TimedTerms`] names, paid
+/// by the BIP340 signature of the x-only `key` over [`Self::digest`], which
+/// binds the source and the opaque receipt `commitment` the signer accepts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignatureTerms {
+    horizon: Horizon,
+    key: [u8; 32],
+    commitment: [u8; 32],
+}
+
+impl std::fmt::Debug for SignatureTerms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SignatureTerms(..)")
+    }
+}
+
+impl SignatureTerms {
+    /// Terms of the x-only key `key`, which must be a valid BIP340 key.
+    pub fn new(
+        profile: ChainProfile,
+        checkpoint: [u8; 32],
+        expiry: u32,
+        depth: u32,
+        key: [u8; 32],
+        commitment: [u8; 32],
+    ) -> Result<Self, Error> {
+        let mut lifted = [2; 33];
+        lifted[1..].copy_from_slice(&key);
+        Point(lifted).to_affine()?;
+        Ok(Self {
+            horizon: Horizon::new(profile, checkpoint, expiry, depth)?,
+            key,
+            commitment,
+        })
+    }
+
+    pub fn profile(&self) -> ChainProfile {
+        self.horizon.profile
+    }
+    pub fn checkpoint(&self) -> &[u8; 32] {
+        &self.horizon.checkpoint
+    }
+    pub fn expiry(&self) -> u32 {
+        self.horizon.expiry
+    }
+    pub fn depth(&self) -> u32 {
+        self.horizon.depth
+    }
+    /// The x-only key whose signature pays.
+    pub fn key(&self) -> &[u8; 32] {
+        &self.key
+    }
+    /// The opaque receipt commitment the signature accepts.
+    pub fn commitment(&self) -> &[u8; 32] {
+        &self.commitment
+    }
+    pub(crate) fn horizon(&self) -> &Horizon {
+        &self.horizon
+    }
+
+    /// What the key signs to pay `source`: its id and the commitment.
+    pub fn digest(&self, source: &ProposalId) -> [u8; 32] {
+        tagged_hash(
+            "licash/signature-lock-accept/v1",
+            &[source.as_bytes(), self.commitment()],
+        )
+    }
+
+    /// Whether `signature` is the key's over [`Self::digest`] of `source`.
+    pub fn pays(&self, source: &ProposalId, signature: &crypto::Signature) -> bool {
+        crypto::schnorr_verify(&self.key, &self.digest(source), signature).is_ok()
+    }
+
+    /// `profile ‖ checkpoint ‖ expiry ‖ depth ‖ key ‖ commitment`, big-endian.
+    pub fn to_bytes(&self) -> [u8; SIGNATURE_TERMS_BYTES] {
+        let mut bytes = [0; SIGNATURE_TERMS_BYTES];
+        self.horizon.write(&mut bytes);
+        bytes[41..73].copy_from_slice(&self.key);
+        bytes[73..].copy_from_slice(&self.commitment);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != SIGNATURE_TERMS_BYTES {
+            return Err(bad("signature lock terms length"));
+        }
+        Self::decode(&mut Reader(bytes))
+    }
+
+    /// The fixed public metadata root, under a tag of its own.
+    pub fn root(&self) -> [u8; 32] {
+        tagged_hash("licash/signature-lock-terms/v1", &[&self.to_bytes()])
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
+        let horizon = Horizon::decode(reader)?;
+        Self::new(
+            horizon.profile,
+            horizon.checkpoint,
+            horizon.expiry,
+            horizon.depth,
+            reader.array()?,
+            reader.array()?,
+        )
+    }
+}
+
 /// The terms of a transaction lock: its Pay is owed once the Bitcoin
 /// transaction `txid` is included strictly between `start` and `expiry`
 /// and buried `depth` deep, or when neither it nor a conflict of it is by
@@ -540,12 +649,14 @@ impl TxTerms {
 }
 
 /// What a lock's Pay waits for: a preimage ([`TimedTerms`]), a scalar of a
-/// point ([`PointTerms`]) or a Bitcoin transaction ([`TxTerms`]).
+/// point ([`PointTerms`]), a signature ([`SignatureTerms`]) or a Bitcoin
+/// transaction ([`TxTerms`]).
 #[derive(Clone, PartialEq, Eq)]
 pub enum LockTerms {
     Hash(TimedTerms),
     Tx(TxTerms),
     Point(PointTerms),
+    Signature(SignatureTerms),
 }
 
 impl std::fmt::Debug for LockTerms {
@@ -566,6 +677,12 @@ impl From<PointTerms> for LockTerms {
     }
 }
 
+impl From<SignatureTerms> for LockTerms {
+    fn from(terms: SignatureTerms) -> Self {
+        Self::Signature(terms)
+    }
+}
+
 impl From<TxTerms> for LockTerms {
     fn from(terms: TxTerms) -> Self {
         Self::Tx(terms)
@@ -577,7 +694,7 @@ impl LockTerms {
     pub fn hash(&self) -> Option<&TimedTerms> {
         match self {
             Self::Hash(terms) => Some(terms),
-            Self::Tx(_) | Self::Point(_) => None,
+            Self::Tx(_) | Self::Point(_) | Self::Signature(_) => None,
         }
     }
 
@@ -585,7 +702,7 @@ impl LockTerms {
     pub fn tx(&self) -> Option<&TxTerms> {
         match self {
             Self::Tx(terms) => Some(terms),
-            Self::Hash(_) | Self::Point(_) => None,
+            Self::Hash(_) | Self::Point(_) | Self::Signature(_) => None,
         }
     }
 
@@ -593,7 +710,15 @@ impl LockTerms {
     pub fn point(&self) -> Option<&PointTerms> {
         match self {
             Self::Point(terms) => Some(terms),
-            Self::Hash(_) | Self::Tx(_) => None,
+            Self::Hash(_) | Self::Tx(_) | Self::Signature(_) => None,
+        }
+    }
+
+    /// The terms of a signature lock, or none of another kind.
+    pub fn signature(&self) -> Option<&SignatureTerms> {
+        match self {
+            Self::Signature(terms) => Some(terms),
+            Self::Hash(_) | Self::Tx(_) | Self::Point(_) => None,
         }
     }
 
@@ -605,13 +730,13 @@ impl LockTerms {
     }
 
     /// Whether `secret` pays these terms: the preimage of a hash lock, the
-    /// scalar of a point lock. No secret pays a transaction lock, and one
-    /// kind's secret never pays another's.
+    /// scalar of a point lock. No secret pays a transaction or a signature
+    /// lock, and one kind's secret never pays another's.
     pub fn pays(&self, secret: &[u8; 32]) -> bool {
         match self {
             Self::Hash(terms) => terms.pays(secret),
             Self::Point(terms) => terms.pays(secret),
-            Self::Tx(_) => false,
+            Self::Tx(_) | Self::Signature(_) => false,
         }
     }
 
@@ -621,16 +746,18 @@ impl LockTerms {
             Self::Hash(terms) => terms.root(),
             Self::Tx(terms) => terms.root(),
             Self::Point(terms) => terms.root(),
+            Self::Signature(terms) => terms.root(),
         }
     }
 
-    /// Its terms' bytes: [`TIMED_TERMS_BYTES`], [`TX_TERMS_BYTES`] or
-    /// [`POINT_TERMS_BYTES`].
+    /// Its terms' bytes: [`TIMED_TERMS_BYTES`], [`TX_TERMS_BYTES`],
+    /// [`POINT_TERMS_BYTES`] or [`SIGNATURE_TERMS_BYTES`].
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             Self::Hash(terms) => terms.to_bytes().to_vec(),
             Self::Tx(terms) => terms.to_bytes().to_vec(),
             Self::Point(terms) => terms.to_bytes().to_vec(),
+            Self::Signature(terms) => terms.to_bytes().to_vec(),
         }
     }
 }
@@ -861,6 +988,10 @@ impl Proposal {
         if let Some(lock) = &self.lock {
             check_outputs(&lock.refund)?;
             check_fee(lock.fee)?;
+            if lock.terms().signature().is_some() && self.commitment_bytes().len() > MAX_BODY_BYTES
+            {
+                return Err(bad("signature lock exceeds the contract body limit"));
+            }
         }
         Ok(())
     }
@@ -885,6 +1016,7 @@ impl Proposal {
                     LockTerms::Hash(_) => 1,
                     LockTerms::Tx(_) => 2,
                     LockTerms::Point(_) => 3,
+                    LockTerms::Signature(_) => 4,
                 });
                 bytes.extend(lock.terms.to_bytes());
                 encode_outputs(&lock.refund, &mut bytes);
@@ -917,7 +1049,7 @@ impl Proposal {
         let fee = Msat::from_msat(reader.u64()?);
         let lock = match reader.array::<1>()?[0] {
             0 => None,
-            kind @ (1..=3) => {
+            kind @ (1..=4) => {
                 let terms = match kind {
                     1 => {
                         if reader.0.len() < TIMED_TERMS_BYTES {
@@ -931,11 +1063,17 @@ impl Proposal {
                         }
                         LockTerms::Tx(TxTerms::decode(&mut reader)?)
                     }
-                    _ => {
+                    3 => {
                         if reader.0.len() < POINT_TERMS_BYTES {
                             return Err(bad("truncated point lock terms"));
                         }
                         LockTerms::Point(PointTerms::decode(&mut reader)?)
+                    }
+                    _ => {
+                        if reader.0.len() < SIGNATURE_TERMS_BYTES {
+                            return Err(bad("truncated signature lock terms"));
+                        }
+                        LockTerms::Signature(SignatureTerms::decode(&mut reader)?)
                     }
                 };
                 let refund = decode_outputs(&mut reader)?;
@@ -1524,5 +1662,130 @@ mod par_map_tests {
         let panic = caught.expect_err("the panic is resumed");
         assert_eq!(panic.downcast_ref::<&str>(), Some(&"item 2"));
         assert_eq!(budget.used.load(SeqCst), 0);
+    }
+}
+
+#[cfg(test)]
+mod signature_lock_tests {
+    use super::*;
+    use crate::note::IssuerKeys;
+    use k256::Scalar;
+
+    fn terms(key: [u8; 32]) -> SignatureTerms {
+        SignatureTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            [31; 32],
+            1_000,
+            3,
+            key,
+            [43; 32],
+        )
+        .unwrap()
+    }
+
+    fn proposal(terms: SignatureTerms) -> Proposal {
+        let keys = IssuerKeys::random();
+        let key = |k: u64| crypto::x_only_pub(&Scalar::from(k));
+        let point = |k: u64| Point::from_projective(&crypto::generator_mul(&Scalar::from(k)));
+        let output = Output::new(point(5), 7).unwrap();
+        let refund = Output::new(point(6), 7).unwrap();
+        let lock = TimedLock::new(terms, vec![refund], Msat::from_msat(0)).unwrap();
+        Proposal::new(
+            keys.keyset(),
+            vec![Message::new(key(17), key(19)).unwrap()],
+            point(3),
+            vec![output],
+            Msat::from_msat(0),
+            Some(lock),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn signature_lock_terms_round_trip_and_expose_fields() {
+        let key = crypto::x_only_pub(&Scalar::from(9u64));
+        let terms = terms(key);
+        assert_eq!(terms.key(), &key);
+        assert_eq!(terms.commitment(), &[43; 32]);
+        assert_eq!(terms.expiry(), 1_000);
+        assert_eq!(terms.depth(), 3);
+        let bytes = terms.to_bytes();
+        assert_eq!(bytes.len(), SIGNATURE_TERMS_BYTES);
+        assert_eq!(&bytes[41..73], &key);
+        assert_eq!(&bytes[73..], &[43; 32]);
+        assert_eq!(SignatureTerms::from_bytes(&bytes).unwrap(), terms);
+        assert!(SignatureTerms::from_bytes(&bytes[1..]).is_err());
+        assert!(SignatureTerms::from_bytes(&[bytes.as_slice(), &[0]].concat()).is_err());
+        let lock = LockTerms::from(terms.clone());
+        assert_eq!(lock.signature(), Some(&terms));
+        assert!(lock.hash().is_none() && lock.tx().is_none() && lock.point().is_none());
+        assert_eq!(lock.to_bytes(), bytes);
+        assert_eq!(lock.root(), terms.root());
+    }
+
+    #[test]
+    fn signature_lock_refuses_an_invalid_key_and_a_bad_horizon() {
+        assert!(SignatureTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            [31; 32],
+            1_000,
+            3,
+            [0; 32],
+            [0; 32],
+        )
+        .is_err());
+        let key = crypto::x_only_pub(&Scalar::from(9u64));
+        assert!(SignatureTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            [31; 32],
+            0,
+            3,
+            key,
+            [0; 32],
+        )
+        .is_err());
+        let mut bytes = terms(key).to_bytes();
+        bytes[41..73].fill(0);
+        assert!(SignatureTerms::from_bytes(&bytes).is_err());
+    }
+
+    #[test]
+    fn signature_lock_pays_only_the_keys_signature_of_its_source_and_commitment() {
+        let sk = Scalar::from(9u64);
+        let terms = terms(crypto::x_only_pub(&sk));
+        let source = ProposalId::from_bytes([37; 32]);
+        let other = ProposalId::from_bytes([38; 32]);
+        assert_ne!(terms.digest(&source), terms.digest(&other));
+        assert_eq!(
+            terms.digest(&source),
+            tagged_hash(
+                "licash/signature-lock-accept/v1",
+                &[source.as_bytes(), &[43; 32]]
+            )
+        );
+        let signature = crypto::schnorr_sign(&sk, &terms.digest(&source)).unwrap();
+        assert!(terms.pays(&source, &signature));
+        assert!(!terms.pays(&other, &signature));
+        let wrong = crypto::schnorr_sign(&Scalar::from(10u64), &terms.digest(&source)).unwrap();
+        assert!(!terms.pays(&source, &wrong));
+        assert!(!LockTerms::from(terms).pays(&[0; 32]));
+    }
+
+    #[test]
+    fn signature_lock_proposal_bytes_use_kind_four_and_round_trip() {
+        let terms = terms(crypto::x_only_pub(&Scalar::from(9u64)));
+        let proposal = proposal(terms.clone());
+        let bytes = proposal.commitment_bytes();
+        let kind_at = bytes.len() - (1 + SIGNATURE_TERMS_BYTES + 4 + OUTPUT_BYTES + 8);
+        assert_eq!(bytes[kind_at], 4);
+        assert_eq!(
+            &bytes[kind_at + 1..kind_at + 1 + SIGNATURE_TERMS_BYTES],
+            &terms.to_bytes()
+        );
+        let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
+        assert_eq!(decoded, proposal);
+        assert_eq!(decoded.lock().unwrap().terms().signature(), Some(&terms));
+        assert_eq!(decoded.id(), proposal.id());
+        assert!(Proposal::from_commitment_bytes(&bytes[..bytes.len() - 1]).is_err());
     }
 }

@@ -25,6 +25,7 @@ pub mod hold;
 pub mod inquiry;
 pub mod note;
 pub mod offer;
+pub mod receipt;
 pub mod recovery;
 pub mod release;
 pub mod request;

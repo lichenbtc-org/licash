@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{
     codec::{put_blob, put_u32, Reader},
-    crypto::tagged_hash,
+    crypto::{self, tagged_hash},
     spend::{ChainProfile, Horizon, PointTerms, TimedTerms, TxTerms},
     Error,
 };
@@ -26,6 +26,7 @@ use crate::{
 pub type HeaderBytes = [u8; 80];
 const CHECKPOINT_TAG: &[u8] = b"LICASH-CP\x02";
 const ACTIVATION_MAGIC: &[u8] = b"LICASH-ACT\x01";
+const SIGNATURE_ACTIVATION_MAGIC: &[u8] = b"LICASH-ACT\x02";
 const TX_INCLUSION_TAG: &[u8] = b"LICASH-TXI\x01";
 const TX_CONFLICT_TAG: &[u8] = b"LICASH-TXC\x01";
 
@@ -956,6 +957,22 @@ impl Activation {
         Ok(secret)
     }
 
+    /// The signature a [`signature_activation_script`] output reveals, once
+    /// verified on `chain` in the window of this exact proposal.
+    pub fn verify_signature(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &crate::spend::SignatureTerms,
+        source: &crate::spend::ProposalId,
+        max_transaction_bytes: usize,
+    ) -> Result<crypto::Signature, Error> {
+        let script = self.record(chain, anchor, terms.horizon(), max_transaction_bytes)?;
+        activation_signature(&script)
+            .filter(|sig| terms.pays(source, sig))
+            .ok_or_else(|| bad("invalid signature lock activation"))
+    }
+
     /// The 32 bytes the activation reveals, once it is shown on `chain`
     /// within the horizon: what they must pay is the caller's to check.
     fn secret(
@@ -965,6 +982,19 @@ impl Activation {
         terms: &Horizon,
         max_transaction_bytes: usize,
     ) -> Result<[u8; 32], Error> {
+        let script = self.record(chain, anchor, terms, max_transaction_bytes)?;
+        activation_secret(&script).ok_or_else(|| bad("activation record encoding"))
+    }
+
+    /// The script of the output the activation names, once it is shown on
+    /// `chain` within the horizon.
+    fn record(
+        &self,
+        chain: &Chain,
+        anchor: &Checkpoint,
+        terms: &Horizon,
+        max_transaction_bytes: usize,
+    ) -> Result<Vec<u8>, Error> {
         let reference = &self.reference;
         if anchor.profile() != chain.checkpoint().profile()
             || chain.block_hash(anchor.height()) != Some(sha256d(anchor.header()))
@@ -996,7 +1026,7 @@ impl Activation {
             .outputs()
             .get(index)
             .ok_or_else(|| bad("activation output missing"))?;
-        activation_secret(&output.script).ok_or_else(|| bad("activation record encoding"))
+        Ok(output.script.clone())
     }
 }
 
@@ -1213,9 +1243,69 @@ pub fn activation_secret(script: &[u8]) -> Option<[u8; 32]> {
     rest.strip_prefix(ACTIVATION_MAGIC)?.try_into().ok()
 }
 
+/// The output script that publishes `signature`, activating the lock that
+/// the signature opens.
+pub fn signature_activation_script(signature: &crypto::Signature) -> Vec<u8> {
+    let mut bytes = vec![0x6a, (SIGNATURE_ACTIVATION_MAGIC.len() + 64) as u8];
+    bytes.extend(SIGNATURE_ACTIVATION_MAGIC);
+    bytes.extend(signature.0);
+    bytes
+}
+
+/// The signature an output script publishes, if it is a
+/// [`signature_activation_script`]. The bytes are not checked as a
+/// signature of anything.
+pub fn activation_signature(script: &[u8]) -> Option<crypto::Signature> {
+    let payload = SIGNATURE_ACTIVATION_MAGIC.len() + 64;
+    let rest = script.strip_prefix(&[0x6a, payload as u8])?;
+    let bytes = rest.strip_prefix(SIGNATURE_ACTIVATION_MAGIC)?;
+    Some(crypto::Signature(bytes.try_into().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signature_activation_script_is_one_direct_push_of_magic_and_signature() {
+        let signature = crypto::Signature(std::array::from_fn(|i| i as u8));
+        let script = signature_activation_script(&signature);
+        assert_eq!(script.len(), 77);
+        assert_eq!(script[..2], [0x6a, 75]);
+        assert_eq!(&script[2..13], b"LICASH-ACT\x02");
+        assert_eq!(script[13..], signature.0);
+        assert_eq!(activation_signature(&script), Some(signature));
+    }
+
+    #[test]
+    fn signature_activation_reads_nothing_but_its_exact_script() {
+        let script = signature_activation_script(&crypto::Signature([7; 64]));
+        for n in 0..script.len() {
+            assert_eq!(activation_signature(&script[..n]), None, "prefix {n}");
+        }
+        let mut trailing = script.clone();
+        trailing.push(0);
+        assert_eq!(activation_signature(&trailing), None);
+        for at in [0, 1, 2, 12] {
+            let mut changed = script.clone();
+            changed[at] ^= 1;
+            assert_eq!(activation_signature(&changed), None, "byte {at}");
+        }
+        let mut pushdata = vec![0x6a, 0x4c, 75];
+        pushdata.extend(&script[2..]);
+        assert_eq!(activation_signature(&pushdata), None);
+    }
+
+    #[test]
+    fn signature_activation_and_secret_activation_are_not_read_as_each_other() {
+        let secret = activation_script(&[9; 32]);
+        assert_eq!(secret[..2], [0x6a, 43]);
+        assert_eq!(&secret[2..13], b"LICASH-ACT\x01");
+        assert_eq!(activation_secret(&secret), Some([9; 32]));
+        assert_eq!(activation_signature(&secret), None);
+        let signature = signature_activation_script(&crypto::Signature([9; 64]));
+        assert_eq!(activation_secret(&signature), None);
+    }
 
     #[test]
     fn witness_commitment_shape_before_segwit_activation_is_not_authentication() {

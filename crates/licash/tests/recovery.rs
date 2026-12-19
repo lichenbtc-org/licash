@@ -373,6 +373,11 @@ fn activated_chain() -> (Chain, Activation) {
 
 /// Seven regtest-difficulty blocks; block `at` carries the Pay activation.
 fn activated_chain_at(at: u32) -> (Chain, Activation) {
+    activated_chain_of(at, chain::activation_script(&Z))
+}
+
+/// As [`activated_chain_at`], block `at` carrying `script` as the activation.
+fn activated_chain_of(at: u32, script: Vec<u8>) -> (Chain, Activation) {
     let cp = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
     let mut previous: Header = deserialize(cp.header()).unwrap();
     let (mut headers, mut activation) = (vec![], None);
@@ -406,7 +411,7 @@ fn activated_chain_at(at: u32) -> (Chain, Activation) {
                 }],
                 output: vec![TxOut {
                     value: Amount::ZERO,
-                    script_pubkey: ScriptBuf::from_bytes(chain::activation_script(&Z)),
+                    script_pubkey: ScriptBuf::from_bytes(script.clone()),
                 }],
             });
         }
@@ -5505,14 +5510,18 @@ struct PointLock {
 }
 
 fn point_lock(graph: u32, key: [u8; 32]) -> PointLock {
+    let cp = genesis();
+    let terms = PointTerms::new(cp.profile(), cp.commitment(), 4, 3, scalar_key(key)).unwrap();
+    lock_of(graph, terms)
+}
+
+fn lock_of(graph: u32, terms: impl Into<licash::spend::LockTerms>) -> PointLock {
     let o = open_at(graph);
     let keyset = o.base.parts().keyset.clone();
     let bob_hold = HoldRoot::from_seed(&[9; 32]).unwrap();
     let bob_note = mint(&o.issuer, &keyset, &derive(41, &bob_hold, 4, 29, 0));
     let pay = derive(SPEND, &hold(), 4, 61, 0);
     let refund = derive(SPEND, &hold(), 4, 67, 0);
-    let cp = genesis();
-    let terms = PointTerms::new(cp.profile(), cp.commitment(), 4, 3, scalar_key(key)).unwrap();
     let lock = TimedLock::new(terms, vec![outd(&refund)], Msat::ZERO).unwrap();
     let body = proposal(
         &keyset,
@@ -5679,6 +5688,270 @@ fn a_claim_of_a_point_lock_is_ineligible_before_the_graph_that_reads_them() {
             assert!(decide(&l.o, &request, &p, &witness, &cited, Some(&chain)).is_err());
         }
     }
+}
+
+// ----- signature locks -----
+
+const SIGNATURE_GRAPH: u32 = recovery::SIGNATURE_LOCKS_FROM;
+const RECEIPT: [u8; 32] = [43; 32];
+
+fn bob_key() -> Scalar {
+    Scalar::from(9u64)
+}
+
+fn signature_terms_of(sk: &Scalar, commitment: [u8; 32]) -> licash::spend::SignatureTerms {
+    let cp = genesis();
+    licash::spend::SignatureTerms::new(
+        cp.profile(),
+        cp.commitment(),
+        4,
+        3,
+        crypto::x_only_pub(sk),
+        commitment,
+    )
+    .unwrap()
+}
+
+/// A lock of Bob's signature of `RECEIPT`, certified by the hub as a point
+/// lock is, which the payee holds the Pay of and the payer's refund of.
+fn signature_lock(graph: u32) -> PointLock {
+    lock_of(graph, signature_terms_of(&bob_key(), RECEIPT))
+}
+
+/// What `sk` signs to accept `source` with the receipt `commitment`.
+fn acceptance(sk: &Scalar, commitment: [u8; 32], source: &ProposalId) -> crypto::Signature {
+    let digest = signature_terms_of(sk, commitment).digest(source);
+    crypto::schnorr_sign(sk, &digest).unwrap()
+}
+
+fn signature_chain(signature: &crypto::Signature) -> (Chain, Activation) {
+    activated_chain_of(1, chain::signature_activation_script(signature))
+}
+
+fn flipped(signature: &crypto::Signature, at: usize) -> crypto::Signature {
+    let mut bytes = signature.0;
+    bytes[at] ^= 1;
+    crypto::Signature(bytes)
+}
+
+#[test]
+fn a_signature_locks_pay_is_owed_on_an_activation_of_the_signature() {
+    let l = signature_lock(SIGNATURE_GRAPH);
+    let signature = acceptance(&bob_key(), RECEIPT, &l.id());
+    let (chain, activation) = signature_chain(&signature);
+    let (p, request, witness) = l.file(Branch::Pay, None, Some(&activation)).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (4, None));
+    assert_eq!(owed.disclosures, disclosures(&[]).unwrap());
+
+    // Without an activation a Pay is owed nothing, the lock's expiry or not;
+    // the payer's refund is owed once the lock expired at depth.
+    let (p, request, witness) = l.file(Branch::Pay, None, None).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (0, None));
+    let (p, request, witness) = l.file(Branch::Refund, None, None).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (4, None));
+    let early = decide(&l.o, &request, &p, &witness, &[], None).unwrap();
+    assert_eq!((early.owed, early.ineligible), (0, None));
+
+    // A claim names no preimage of a signature lock, of either branch.
+    assert!(l.file(Branch::Pay, Some(Z), None).is_err());
+    assert!(l
+        .file(
+            Branch::Pay,
+            Some(signature.0[..32].try_into().unwrap()),
+            None
+        )
+        .is_err());
+    assert!(l.file(Branch::Refund, Some(Z), None).is_err());
+}
+
+#[test]
+fn only_the_signature_of_a_signature_lock_activates_it() {
+    let l = signature_lock(SIGNATURE_GRAPH);
+    let source = l.id();
+    let signature = acceptance(&bob_key(), RECEIPT, &source);
+    let other_source = ProposalId::from_bytes([77; 32]);
+    let wrong: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "another key",
+            chain::signature_activation_script(&acceptance(&Scalar::from(10u64), RECEIPT, &source)),
+        ),
+        (
+            "another proposal",
+            chain::signature_activation_script(&acceptance(&bob_key(), RECEIPT, &other_source)),
+        ),
+        (
+            "another receipt",
+            chain::signature_activation_script(&acceptance(&bob_key(), [44; 32], &source)),
+        ),
+        (
+            "a changed first byte",
+            chain::signature_activation_script(&flipped(&signature, 0)),
+        ),
+        (
+            "a changed last byte",
+            chain::signature_activation_script(&flipped(&signature, 63)),
+        ),
+        ("a secret activation", chain::activation_script(&Z)),
+        ("a truncated record", {
+            let mut script = chain::signature_activation_script(&signature);
+            script.pop();
+            script
+        }),
+    ];
+    for (name, script) in wrong {
+        let (chain, activation) = activated_chain_of(1, script);
+        let (p, request, witness) = l.file(Branch::Pay, None, Some(&activation)).unwrap();
+        let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+        assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true), "{name}");
+    }
+
+    // And the right one pays.
+    let (chain, activation) = signature_chain(&signature);
+    let (p, request, witness) = l.file(Branch::Pay, None, Some(&activation)).unwrap();
+    let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+    assert_eq!((owed.owed, owed.ineligible), (4, None));
+}
+
+#[test]
+fn the_signature_of_a_signature_lock_voids_its_refund_and_discloses_all_of_it() {
+    let l = signature_lock(SIGNATURE_GRAPH);
+    let (chain, _) = activated_chain();
+    let signature = acceptance(&bob_key(), RECEIPT, &l.id());
+    let (p, request, witness) = l.file(Branch::Refund, None, None).unwrap();
+    let cited = |source, signature| Evidence::PaySignature { source, signature };
+    let evidence = cited(l.id(), signature);
+    let void = decide(&l.o, &request, &p, &witness, &[evidence], Some(&chain)).unwrap();
+    assert_eq!((void.mask, void.owed), (0b1, 0));
+
+    // Both halves of it are posted, in two slots and no others: what the
+    // statement needs to hold the response to, the payee's on Bitcoin.
+    let posted = disclosures(&[cited(l.id(), signature)]).unwrap();
+    assert_eq!(void.disclosures, posted);
+    assert_eq!(posted.used, 2);
+    assert_eq!(posted.values[0], signature.0[..32]);
+    assert_eq!(posted.values[1], signature.0[32..]);
+    assert!(posted.values[2..].iter().all(|v| v == &[0; 32]));
+    let mut half = posted.clone();
+    half.used = 1;
+    half.values[1] = [0; 32];
+    assert_ne!(void.disclosures, half);
+    assert_ne!(void.disclosures, disclosures(&[]).unwrap());
+
+    // No other signature voids it, and none is disclosed.
+    let other_source = ProposalId::from_bytes([77; 32]);
+    let wrong = [
+        cited(l.id(), acceptance(&Scalar::from(10u64), RECEIPT, &l.id())),
+        cited(l.id(), acceptance(&bob_key(), RECEIPT, &other_source)),
+        cited(l.id(), acceptance(&bob_key(), [44; 32], &l.id())),
+        cited(l.id(), flipped(&signature, 0)),
+        cited(l.id(), flipped(&signature, 40)),
+        cited(l.id(), crypto::Signature([0; 64])),
+        cited(other_source, signature),
+        cited(l.id(), acceptance(&bob_key(), RECEIPT, &other_source)),
+    ];
+    for (n, e) in wrong.into_iter().enumerate() {
+        assert!(
+            decide(&l.o, &request, &p, &witness, &[e], Some(&chain)).is_err(),
+            "{n}"
+        );
+    }
+
+    // A preimage is none of a signature lock's secrets.
+    let preimage = Evidence::PayPreimage {
+        source: l.id(),
+        preimage: Z,
+    };
+    assert!(decide(&l.o, &request, &p, &witness, &[preimage], Some(&chain)).is_err());
+
+    // Nor is a signature a secret of a hash or a point lock.
+    for lock in [point_lock(SIGNATURE_GRAPH, Z)] {
+        let (p, request, witness) = lock.file(Branch::Refund, None, None).unwrap();
+        let evidence = cited(lock.id(), acceptance(&bob_key(), RECEIPT, &lock.id()));
+        assert!(decide(&lock.o, &request, &p, &witness, &[evidence], Some(&chain)).is_err());
+    }
+
+    // Two different signatures of one source are two secrets of it: none is
+    // disclosed.
+    let again = acceptance(&bob_key(), RECEIPT, &l.id());
+    assert_ne!(again.0, signature.0);
+    assert!(disclosures(&[cited(l.id(), signature), cited(l.id(), again)]).is_err());
+    assert!(disclosures(&[cited(l.id(), signature), cited(l.id(), signature)]).is_ok());
+}
+
+#[test]
+fn a_claim_of_a_signature_lock_is_ineligible_before_the_graph_that_reads_them() {
+    assert_eq!(SIGNATURE_GRAPH, POINT_GRAPH + 1);
+    assert!(recovery::signature_locks(SIGNATURE_GRAPH));
+    assert!(!recovery::signature_locks(SIGNATURE_GRAPH - 1));
+    for graph in [recovery::SLIM_FROM, recovery::TX_LOCK_FROM, POINT_GRAPH] {
+        let l = signature_lock(graph);
+        let signature = acceptance(&bob_key(), RECEIPT, &l.id());
+        let (chain, activation) = signature_chain(&signature);
+        for (branch, shown) in [
+            (Branch::Pay, Some(&activation)),
+            (Branch::Pay, None),
+            (Branch::Refund, None),
+        ] {
+            let (p, request, witness) = l.file(branch, None, shown).unwrap();
+            let owed = decide(&l.o, &request, &p, &witness, &[], Some(&chain)).unwrap();
+            assert_eq!((owed.owed, owed.ineligible.is_some()), (0, true), "{graph}");
+            let cited = [Evidence::PaySignature {
+                source: l.id(),
+                signature,
+            }];
+            assert!(decide(&l.o, &request, &p, &witness, &cited, Some(&chain)).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_signature_lock_evidence_is_read_from_its_graph_and_encoded_canonically() {
+    let o = open_at(SIGNATURE_GRAPH);
+    let keyset = o.base.parts().keyset.clone();
+    let source = ProposalId::from_bytes([61; 32]);
+    let signature = crypto::Signature([5; 64]);
+    let evidence = vec![
+        Evidence::PayPreimage {
+            source,
+            preimage: [4; 32],
+        },
+        Evidence::PaySignature { source, signature },
+    ];
+    let bytes = evidence_to_bytes(&evidence);
+    let mut named = vec![6];
+    named.extend(source.as_bytes());
+    named.extend(signature.0);
+    assert!(bytes.windows(named.len()).any(|w| w == named));
+    assert_eq!(bytes.len(), 4 + (1 + 32 + 32) + named.len());
+
+    let decoded = evidence_from_bytes(&keyset, SIGNATURE_GRAPH, &bytes).unwrap();
+    assert_eq!(evidence_to_bytes(&decoded), bytes);
+    assert!(matches!(
+        &decoded[1],
+        Evidence::PaySignature { source: s, signature: g } if *s == source && *g == signature
+    ));
+    for n in 0..bytes.len() {
+        assert!(
+            evidence_from_bytes(&keyset, SIGNATURE_GRAPH, &bytes[..n]).is_err(),
+            "{n}"
+        );
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(evidence_from_bytes(&keyset, SIGNATURE_GRAPH, &trailing).is_err());
+
+    // Before its graph the tag is no evidence at all.
+    for graph in [POINT_GRAPH, recovery::WIDE_FROM] {
+        assert!(
+            evidence_from_bytes(&keyset, graph, &bytes).is_err(),
+            "{graph}"
+        );
+    }
+    let before = evidence_to_bytes(&evidence[..1]);
+    assert!(evidence_from_bytes(&keyset, POINT_GRAPH, &before).is_ok());
 }
 
 /// A payer's lock of her own 4 sat note, to Carol, its refund of 4 back to

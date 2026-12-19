@@ -12,7 +12,7 @@ use crate::{
     hold,
     note::{Keyset, Message},
     source::{self, Certificate},
-    spend::{LockTerms, PointTerms, ProposalId, TimedTerms, TxTerms},
+    spend::{LockTerms, PointTerms, ProposalId, SignatureTerms, TimedTerms, TxTerms},
     value::{Opening, RANGE_BITS},
     Error, Msat,
 };
@@ -57,13 +57,14 @@ impl Branch {
     }
 }
 
-/// The terms of a lock of the holder's own notes: a hash lock's or a point
+/// The terms of a lock of the holder's own notes: a hash, point or signature
 /// lock's. Never a transaction lock's: such a lock is certified by its hub
 /// or not claimed.
 #[derive(Clone, PartialEq, Eq)]
 pub enum OwnTerms {
     Hash(TimedTerms),
     Point(PointTerms),
+    Signature(SignatureTerms),
 }
 impl std::fmt::Debug for OwnTerms {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,6 +88,7 @@ impl TryFrom<&LockTerms> for OwnTerms {
         match terms {
             LockTerms::Hash(terms) => Ok(Self::Hash(terms.clone())),
             LockTerms::Point(terms) => Ok(Self::Point(terms.clone())),
+            LockTerms::Signature(terms) => Ok(Self::Signature(terms.clone())),
             LockTerms::Tx(_) => Err(bad("the lock is neither a hash nor a point lock")),
         }
     }
@@ -98,6 +100,7 @@ impl OwnTerms {
         match self {
             Self::Hash(terms) => terms.to_bytes().to_vec(),
             Self::Point(terms) => terms.to_bytes().to_vec(),
+            Self::Signature(terms) => terms.to_bytes().to_vec(),
         }
     }
 }
@@ -144,7 +147,7 @@ impl Source {
             Self::Plain { .. } => None,
             Self::OwnInputs { terms, .. } => match terms {
                 OwnTerms::Hash(terms) => Some(terms),
-                OwnTerms::Point(_) => None,
+                OwnTerms::Point(_) | OwnTerms::Signature(_) => None,
             },
             Self::Admitted(cert) => cert.metadata().terms().hash(),
         }
@@ -156,13 +159,13 @@ impl Source {
             Self::Plain { .. } | Self::Admitted(_) => None,
         }
     }
-    /// The expiry and depth of a hash or a point lock: none of a plain
+    /// The expiry and depth of a hash, point or signature lock: none of a plain
     /// source, nor of a transaction lock.
     pub fn timed_horizon(&self) -> Option<(u32, u32)> {
         match (self.terms(), self.point_terms()) {
             (Some(t), _) => Some((t.expiry(), t.depth())),
             (None, Some(t)) => Some((t.expiry(), t.depth())),
-            (None, None) => None,
+            (None, None) => self.signature_terms().map(|t| (t.expiry(), t.depth())),
         }
     }
     /// The terms of a point lock: a certified source or a lock of her own
@@ -175,6 +178,17 @@ impl Source {
                 ..
             } => Some(terms),
             Self::Plain { .. } | Self::OwnInputs { .. } => None,
+        }
+    }
+    /// The terms binding a recipient signature to this proposal.
+    pub fn signature_terms(&self) -> Option<&SignatureTerms> {
+        match self {
+            Self::Admitted(cert) => cert.metadata().terms().signature(),
+            Self::OwnInputs {
+                terms: OwnTerms::Signature(terms),
+                ..
+            } => Some(terms),
+            _ => None,
         }
     }
     /// The terms of a transaction lock: only a certified source is one.
@@ -197,6 +211,10 @@ impl Source {
                 terms: OwnTerms::Point(_),
                 ..
             } => 3,
+            Self::OwnInputs {
+                terms: OwnTerms::Signature(_),
+                ..
+            } => 4,
         }];
         bytes.extend(self.id().as_bytes());
         // Admitted metadata lives in the separately counted certificate root.
@@ -497,6 +515,11 @@ impl UnsignedClaim {
                         return Err(bad("duplicate claimed source output"));
                     }
                     match (metadata.terms(), branch, preimage) {
+                        _ if metadata.signature_terms().is_some() => {
+                            if preimage.is_some() {
+                                return Err(bad("a preimage of a signature lock"));
+                            }
+                        }
                         _ if metadata.tx_terms().is_some() => {
                             if preimage.is_some() {
                                 return Err(bad("a preimage of a transaction lock"));
@@ -556,7 +579,7 @@ impl UnsignedClaim {
         let mut previous = None;
         for activation in &parts.activations {
             if previous.is_some_and(|id| id >= activation.source)
-                || !matches!(sources.get(&activation.source), Some(source @ Source::Admitted(_)) if source.terms().is_some() || source.point_terms().is_some())
+                || !matches!(sources.get(&activation.source), Some(source @ Source::Admitted(_)) if source.timed_horizon().is_some())
                 || branches.get(&activation.source) != Some(&Branch::Pay)
             {
                 return Err(bad("noncanonical or ineligible activation reference"));

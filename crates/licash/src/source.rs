@@ -13,8 +13,8 @@ use crate::{
     crypto::{self, Signature},
     note::{IssuerKeys, Keyset, Message, MESSAGE_BYTES},
     spend::{
-        LockTerms, PointTerms, Proposal, ProposalId, TimedTerms, TxTerms, POINT_TERMS_BYTES,
-        TIMED_TERMS_BYTES, TX_TERMS_BYTES,
+        LockTerms, PointTerms, Proposal, ProposalId, SignatureTerms, TimedTerms, TxTerms,
+        POINT_TERMS_BYTES, SIGNATURE_TERMS_BYTES, TIMED_TERMS_BYTES, TX_TERMS_BYTES,
     },
     Error,
 };
@@ -25,6 +25,8 @@ const TAG: &[u8] = b"LICASH-SRC\x03";
 const TX_TAG: &[u8] = b"LICASH-SRC\x04";
 /// The wire tag of a certificate of a point lock.
 const POINT_TAG: &[u8] = b"LICASH-SRC\x05";
+/// The wire tag of a certificate of a signature lock.
+const SIGNATURE_TAG: &[u8] = b"LICASH-SRC\x06";
 const HEAD_BYTES: usize = TAG.len() + 32 + 32 + 4;
 
 fn bad(reason: &str) -> Error {
@@ -88,7 +90,7 @@ impl Metadata {
     pub fn inputs(&self) -> &[Message] {
         &self.inputs
     }
-    /// Its lock's terms: a hash lock's, a point lock's or a transaction lock's.
+    /// Its lock's terms: a hash, point, signature or transaction lock's.
     pub fn terms(&self) -> &LockTerms {
         &self.terms
     }
@@ -115,6 +117,7 @@ impl Metadata {
             LockTerms::Hash(_) => "licash/timed-lock-admission/v1",
             LockTerms::Tx(_) => "licash/tx-lock-admission/v1",
             LockTerms::Point(_) => "licash/point-lock-admission/v1",
+            LockTerms::Signature(_) => "licash/signature-lock-admission/v1",
         };
         Ok(crypto::tagged_hash(
             domain,
@@ -233,6 +236,7 @@ impl Certificate {
             LockTerms::Hash(_) => TAG,
             LockTerms::Tx(_) => TX_TAG,
             LockTerms::Point(_) => POINT_TAG,
+            LockTerms::Signature(_) => SIGNATURE_TAG,
         }
         .to_vec();
         bytes.extend(self.metadata.unsigned_bytes());
@@ -246,6 +250,7 @@ impl Certificate {
             Some(tag) if tag == TAG => (TAG, TIMED_TERMS_BYTES),
             Some(tag) if tag == TX_TAG => (TX_TAG, TX_TERMS_BYTES),
             Some(tag) if tag == POINT_TAG => (POINT_TAG, POINT_TERMS_BYTES),
+            Some(tag) if tag == SIGNATURE_TAG => (SIGNATURE_TAG, SIGNATURE_TERMS_BYTES),
             _ => return Err(bad("source certificate framing")),
         };
         let fixed_bytes = HEAD_BYTES + terms_bytes + 64;
@@ -281,6 +286,7 @@ impl Certificate {
             match tag {
                 TX_TAG => LockTerms::Tx(TxTerms::from_bytes(terms)?),
                 POINT_TAG => LockTerms::Point(PointTerms::from_bytes(terms)?),
+                SIGNATURE_TAG => LockTerms::Signature(SignatureTerms::from_bytes(terms)?),
                 _ => LockTerms::Hash(TimedTerms::from_bytes(terms)?),
             },
         )?;
@@ -446,5 +452,67 @@ mod tests {
         assert!(Certificate::from_parts(keyset, hash.clone(), wrong).is_err());
         let right = under("licash/tx-lock-admission/v1", &tx);
         Certificate::from_parts(keyset, tx, right).unwrap();
+    }
+
+    fn signature_metadata(keys: &IssuerKeys) -> Metadata {
+        Metadata::new(
+            *keys.keyset().id(),
+            ProposalId::from_bytes([37; 32]),
+            vec![identity()],
+            SignatureTerms::new(
+                ChainProfile::Core30DefaultRegtest,
+                [31; 32],
+                1_000,
+                3,
+                crypto::x_only_pub(&Scalar::from(9u64)),
+                [43; 32],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn signature_lock_certificate_round_trips_under_tag_six_and_its_own_domain() {
+        let keys = IssuerKeys::random();
+        let keyset = keys.keyset();
+        let metadata = signature_metadata(&keys);
+        let certificate = certify(&keys, metadata.clone());
+        let bytes = certificate.to_bytes();
+        assert_eq!(&bytes[..SIGNATURE_TAG.len()], b"LICASH-SRC\x06");
+        assert_eq!(
+            bytes.len(),
+            SIGNATURE_TAG.len() + 32 + 32 + 4 + MESSAGE_BYTES + SIGNATURE_TERMS_BYTES + 64
+        );
+        assert_eq!(
+            Certificate::from_bytes(keyset, &bytes).unwrap(),
+            certificate
+        );
+        let mut retagged = bytes.clone();
+        retagged[SIGNATURE_TAG.len() - 1] = 5;
+        assert!(Certificate::from_bytes(keyset, &retagged).is_err());
+        let message = |domain: &str| {
+            crypto::tagged_hash(
+                domain,
+                &[
+                    keyset.id(),
+                    metadata.source_id().as_bytes(),
+                    &input_root(metadata.inputs()).unwrap(),
+                    &metadata.terms().root(),
+                ],
+            )
+        };
+        let wrong = crypto::schnorr_sign(
+            keys.issuer_secret(),
+            &message("licash/point-lock-admission/v1"),
+        )
+        .unwrap();
+        assert!(Certificate::from_parts(keyset, metadata.clone(), wrong).is_err());
+        let right = crypto::schnorr_sign(
+            keys.issuer_secret(),
+            &message("licash/signature-lock-admission/v1"),
+        )
+        .unwrap();
+        Certificate::from_parts(keyset, metadata, right).unwrap();
     }
 }

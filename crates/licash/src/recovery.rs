@@ -32,9 +32,9 @@ use crate::{
     request::Request,
     source::Certificate,
     spend::{
-        body_id, body_input, PointTerms, Proposal, ProposalId, TimedTerms, TxTerms,
+        body_id, body_input, PointTerms, Proposal, ProposalId, SignatureTerms, TimedTerms, TxTerms,
         LEGACY_MAX_BODY_BYTES, LEGACY_MAX_OUTPUTS, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS,
-        POINT_TERMS_BYTES, TIMED_TERMS_BYTES,
+        POINT_TERMS_BYTES, SIGNATURE_TERMS_BYTES, TIMED_TERMS_BYTES,
     },
     Error,
 };
@@ -149,6 +149,13 @@ pub const TX_LOCK_FROM: u32 = 20;
 /// bytes that do not decode are. Its filing is that of [`TX_LOCK_FROM`]'s
 /// ([`Format::Tx`]). Otherwise judged as [`TX_LOCK_FROM`]'s.
 pub const POINT_LOCKS_FROM: u32 = 21;
+
+/// First graph whose response can disclose a recipient signature.
+pub const SIGNATURE_LOCKS_FROM: u32 = 22;
+
+pub fn signature_locks(id: u32) -> bool {
+    id >= SIGNATURE_LOCKS_FROM
+}
 
 /// Whether a contract of graph `id` reads point locks ([`POINT_LOCKS_FROM`]).
 pub fn point_locks(id: u32) -> bool {
@@ -463,6 +470,7 @@ impl Publication {
                         None => 0,
                         Some(OwnTerms::Hash(_)) => 1,
                         Some(OwnTerms::Point(_)) => 3,
+                        Some(OwnTerms::Signature(_)) => 4,
                     });
                     bytes.extend(id.as_bytes());
                     put_count(&mut bytes, inputs.len());
@@ -609,8 +617,8 @@ impl Publication {
         for _ in 0..r.count(MAX_ITEMS)? {
             let tag = r.byte()?;
             sources.push(match tag {
-                0 | 1 | 3 => {
-                    if tag == 3 && !format.tx() {
+                0 | 1 | 3 | 4 => {
+                    if tag >= 3 && !format.tx() {
                         return Err(bad("a point lock before the formats that read them"));
                     }
                     let id = ProposalId::from_bytes(r.array()?);
@@ -628,6 +636,13 @@ impl Publication {
                                 terms: terms.into(),
                             }
                         }
+                        4 => Source::OwnInputs {
+                            id,
+                            inputs,
+                            terms: OwnTerms::Signature(SignatureTerms::from_bytes(
+                                r.take(SIGNATURE_TERMS_BYTES)?,
+                            )?),
+                        },
                         _ => {
                             let terms = PointTerms::from_bytes(r.take(POINT_TERMS_BYTES)?)?;
                             Source::OwnInputs {
@@ -913,6 +928,11 @@ pub enum Evidence {
         source: ProposalId,
         preimage: [u8; 32],
     },
+    /// The recipient accepted this proposal. Both halves must be disclosed.
+    PaySignature {
+        source: ProposalId,
+        signature: Signature,
+    },
     /// The source expired at depth with no activation referenced by the claim.
     /// It voids nothing: a lock's Pay is owed only with an activation, so a
     /// claim with evidence of it is refused.
@@ -1085,6 +1105,11 @@ pub fn evidence_to_bytes(evidence: &[Evidence]) -> Vec<u8> {
                 bytes.extend(source.as_bytes());
                 bytes.extend(preimage);
             }
+            Evidence::PaySignature { source, signature } => {
+                bytes.push(6);
+                bytes.extend(source.as_bytes());
+                bytes.extend(signature.0);
+            }
             Evidence::Expired { source } => {
                 bytes.push(3);
                 bytes.extend(source.as_bytes());
@@ -1196,6 +1221,10 @@ pub fn evidence_from_bytes(
                 source: ProposalId::from_bytes(r.array()?),
                 preimage: r.array()?,
             },
+            6 if signature_locks(graph) => Evidence::PaySignature {
+                source: ProposalId::from_bytes(r.array()?),
+                signature: Signature(r.array()?),
+            },
             3 => Evidence::Expired {
                 source: ProposalId::from_bytes(r.array()?),
             },
@@ -1246,23 +1275,24 @@ pub fn evidence_from_bytes(
 /// The secrets the Hub publishes with its response: the unlock of every
 /// granted spend it cites and every Pay preimage, one slot per source in
 /// source-id order, zero padded. Its statement holds only if its response
-/// disclosed these exact bytes (when any slot is set). A source has one
-/// slot: two secrets cited of one are an error, so that none is cited and
+/// disclosed these exact bytes (when any slot is set). A signature takes
+/// two adjacent slots. Two secrets cited of one source are an error, so none is cited and
 /// kept unpublished.
 pub fn disclosures(evidence: &[Evidence]) -> Result<Disclosures, Error> {
     let mut by_source = BTreeMap::new();
     for e in evidence {
-        let (source, secret) = match e {
+        let (source, secret): (_, &[u8]) = match e {
             Evidence::Spend {
                 signed,
                 unlock: Some(unlock),
-            } => (signed.proposal().id(), *unlock),
+            } => (signed.proposal().id(), unlock),
             Evidence::Signed {
                 body,
                 grant: Some((_, unlock)),
                 ..
-            } => (body_id(body), *unlock),
-            Evidence::PayPreimage { source, preimage } => (*source, *preimage),
+            } => (body_id(body), unlock),
+            Evidence::PayPreimage { source, preimage } => (*source, preimage),
+            Evidence::PaySignature { source, signature } => (*source, &signature.0),
             _ => continue,
         };
         if by_source
@@ -1272,14 +1302,18 @@ pub fn disclosures(evidence: &[Evidence]) -> Result<Disclosures, Error> {
             return Err(bad("two secrets disclosed of one source"));
         }
     }
-    if by_source.len() > SLOTS {
+    let used = by_source.values().map(|value| value.len() / 32).sum();
+    if used > SLOTS {
         return Err(bad("disclosures exceed their slots"));
     }
     let mut disclosures = Disclosures::empty();
-    for (slot, value) in disclosures.values.iter_mut().zip(by_source.values()) {
+    let slots = by_source
+        .values()
+        .flat_map(|value| value.as_chunks::<32>().0);
+    for (slot, value) in disclosures.values.iter_mut().zip(slots) {
         *slot = *value;
     }
-    disclosures.used = by_source.len();
+    disclosures.used = used;
     Ok(disclosures)
 }
 
@@ -1343,9 +1377,10 @@ pub fn voids_note(keyset: &Keyset, note: &Message, evidence: &Evidence) -> Resul
             verify_second_claim(context, record)?;
             Ok(&record.message == note)
         }
-        Evidence::PayPreimage { .. } | Evidence::Expired { .. } | Evidence::Conflict { .. } => {
-            Ok(false)
-        }
+        Evidence::PayPreimage { .. }
+        | Evidence::PaySignature { .. }
+        | Evidence::Expired { .. }
+        | Evidence::Conflict { .. } => Ok(false),
     }
 }
 
@@ -1433,6 +1468,22 @@ fn void(
                         Item::Settled { .. } | Item::Funded { .. } => false,
                     };
                     if locked || item.message() == &record.message {
+                        mask |= 1u64 << i;
+                    }
+                }
+            }
+            Evidence::PaySignature { source, signature } => {
+                if !signature_locks(graph)
+                    || !sources
+                        .get(source)
+                        .and_then(|s| s.signature_terms())
+                        .is_some_and(|terms| terms.pays(source, signature))
+                {
+                    return Err(bad("invalid signature lock acceptance"));
+                }
+                for (i, item) in items.iter().enumerate() {
+                    if matches!(item, Item::Pending {source:s,branch:Branch::Refund,..} if s==source)
+                    {
                         mask |= 1u64 << i;
                     }
                 }
@@ -2177,6 +2228,9 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
     let parts = base.parts();
     let claim = publication.claim();
     let sources = &claim.parts().sources;
+    if !signature_locks(parts.graph.id) && sources.iter().any(|s| s.signature_terms().is_some()) {
+        return Err(bad("a signature lock before the graphs that read them"));
+    }
     if !point_locks(parts.graph.id) && sources.iter().any(|s| s.point_terms().is_some()) {
         return Err(bad("a point lock before the graphs that read them"));
     }
@@ -2255,6 +2309,10 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
             reference: record.reference,
             inclusion: w.inclusion.clone(),
         };
+        if let Some(terms) = source.signature_terms() {
+            activation.verify_signature(chain, anchor, terms, &record.source, max)?;
+            continue;
+        }
         match source.point_terms() {
             Some(terms) => activation.verify_point(chain, anchor, terms, max)?,
             None => activation.verify(

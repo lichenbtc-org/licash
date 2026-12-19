@@ -202,6 +202,19 @@ pub fn schnorr_sign(sk: &Scalar, digest: &[u8; 32]) -> Result<Signature, Error> 
     Ok(Signature(sig.to_bytes()))
 }
 
+/// The BIP340 challenge `e` of a signature with nonce x-coordinate `r_x`
+/// by `x_only` over `digest`.
+pub(crate) fn schnorr_challenge(r_x: &[u8; 32], x_only: &[u8; 32], digest: &[u8; 32]) -> Scalar {
+    let tag: [u8; 32] = Sha256::digest(b"BIP0340/challenge").into();
+    let mut h = Sha256::new();
+    h.update(tag);
+    h.update(tag);
+    h.update(r_x);
+    h.update(x_only);
+    h.update(digest);
+    scalar_from_hash(&h.finalize().into())
+}
+
 /// Verify a BIP340 signature by an x-only key over a 32-byte digest.
 /// BIP340 verification, written out so that `R = s G - e P` is one MSM:
 /// `k256`'s verifier multiplies the two terms separately.
@@ -212,14 +225,7 @@ pub fn schnorr_verify(x_only: &[u8; 32], digest: &[u8; 32], sig: &Signature) -> 
     let p = Pt::from_point(&Point(enc))?;
     let r_x: [u8; 32] = sig.0[..32].try_into().unwrap();
     let s = ScalarBytes(sig.0[32..].try_into().unwrap()).to_scalar()?;
-    let tag: [u8; 32] = Sha256::digest(b"BIP0340/challenge").into();
-    let mut h = Sha256::new();
-    h.update(tag);
-    h.update(tag);
-    h.update(r_x);
-    h.update(x_only);
-    h.update(digest);
-    let e = scalar_from_hash(&h.finalize().into());
+    let e = schnorr_challenge(&r_x, x_only, digest);
     let r = msm(&[(Pt::generator(), s), (p, -e)]).to_point();
     if r.0[0] == 0x02 && r.0[1..] == r_x {
         Ok(())
