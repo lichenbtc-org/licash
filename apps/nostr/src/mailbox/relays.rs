@@ -13,7 +13,7 @@ use nostr_sdk::prelude::{
 
 use super::{
     drop_filter, drop_keys, keep_newest, open, open_drop, size, too_large, upcoming, wrap,
-    wrap_drop, Mail, Paging, COMMON_MAX_EVENT, MAX_HELD, MAX_MAIL,
+    wrap_drop, Mail, Paging, COMMON_MAX_EVENT, MAX_DROPS, MAX_HELD, MAX_MAIL,
 };
 use crate::{
     keys,
@@ -29,6 +29,11 @@ const MAX_PUSHED: usize = MAX_MAIL;
 /// older half forgotten as the newer fills. One forgotten is opened again
 /// if a relay still holds it, then dealt with as before.
 const MAX_DONE: usize = 8 * 1024;
+
+/// The most bytes of gift wraps (of their JSON) a look for a drop takes of
+/// each relay, as the web wallet's: a relay may send more than it was asked
+/// for, for as long as the look lasts.
+const MAX_DROP_BYTES: usize = MAX_DROPS * COMMON_MAX_EVENT;
 
 /// How long a mailbox kept takes what its relays push alone, before
 /// asking them for all the mail again: a relay that dropped and
@@ -107,7 +112,8 @@ pub async fn send_drop(
 
 /// The bearer notes dropped for the one-off key of `secret` on `relays`,
 /// asked through `route`, newest first: each once, whatever relays hold
-/// it. Relays that do not answer in time are skipped; fails only if none
+/// it. Each relay is read `MAX_DROPS` gift wraps at most, of `MAX_DROP_BYTES`
+/// bytes. Relays that do not answer in time are skipped; fails only if none
 /// answered.
 pub async fn fetch_drop(
     secret: &[u8; 32],
@@ -123,11 +129,13 @@ pub async fn fetch_drop(
         let ask = ask.clone();
         async move {
             let mut answer = relay.stream_events(ask).timeout(timeout).await?;
-            let mut events = Vec::new();
+            let mut drops = Drops::default();
             while let Some(event) = answer.next().await {
-                events.push(event?);
+                if !drops.take(event?) {
+                    break;
+                }
             }
-            Ok(events)
+            Ok(drops.events)
         }
     })
     .await;
@@ -240,6 +248,28 @@ impl Budget {
             }
             None => false,
         }
+    }
+}
+
+/// The gift wraps one relay answered a look for a drop with.
+#[derive(Default)]
+struct Drops {
+    events: Vec<Event>,
+    /// Their bytes, [`MAX_DROP_BYTES`] at most.
+    bytes: usize,
+}
+
+impl Drops {
+    /// Whether `event` fits, [`MAX_DROPS`] at most, of [`MAX_DROP_BYTES`]
+    /// bytes, then kept.
+    fn take(&mut self, event: Event) -> bool {
+        let bytes = self.bytes + size(&event);
+        if self.events.len() >= MAX_DROPS || bytes > MAX_DROP_BYTES {
+            return false;
+        }
+        self.bytes = bytes;
+        self.events.push(event);
+        true
     }
 }
 
@@ -529,6 +559,30 @@ mod tests {
         pushed.take(wrap(MAX_PUSHED));
         assert_eq!(pushed.events.len(), MAX_PUSHED);
         assert!(pushed.asked.is_none(), "the relays asked for all next");
+    }
+
+    #[test]
+    fn a_relay_asked_for_a_drop_is_read_so_many_gift_wraps_at_most() {
+        let keys = Keys::generate();
+        let wrap = |content: &str| {
+            EventBuilder::new(Kind::GiftWrap, content)
+                .finalize(&keys)
+                .unwrap()
+        };
+        let mut few = Drops::default();
+        for n in 0..MAX_DROPS {
+            assert!(few.take(wrap(&n.to_string())));
+        }
+        assert!(!few.take(wrap("one more")));
+        assert_eq!(few.events.len(), MAX_DROPS);
+
+        let large = "a".repeat(400 * 1024);
+        let mut large_wraps = Drops::default();
+        assert!(large_wraps.take(wrap(&large)));
+        assert!(large_wraps.take(wrap(&format!("b{large}"))));
+        assert!(!large_wraps.take(wrap(&format!("c{large}"))));
+        assert_eq!(large_wraps.events.len(), 2);
+        assert!(large_wraps.bytes <= MAX_DROP_BYTES);
     }
 
     #[test]
