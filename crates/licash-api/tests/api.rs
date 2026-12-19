@@ -1,13 +1,14 @@
 use licash::{
     address::{index, Ephemeral, OwnerKeys},
     amount::Msat,
-    authorization::{Authorization, PreparedGrant, SignedProposal},
+    authorization::{Authorization, PreparedGrant, SignedProposal, MAX_SIGNED_BYTES},
     claim::Branch,
     crypto::{schnorr_sign, tagged_hash, Signature},
     note::{Derivation, IssuerKeys, Keyset, Note},
     source::Certificate,
     spend::{
         lock_hash, ChainProfile, Output, Proposal, ProposalId, SpendWitness, TimedLock, TimedTerms,
+        MAX_BODY_BYTES,
     },
 };
 use licash_api::{
@@ -218,6 +219,55 @@ fn an_inquiry_asks_of_whole_notes_and_a_bounded_number() {
     for refused in [ask(most + 1, 64), ask(1, 63)] {
         assert_eq!(refused.decode().err().map(|p| p.code), Some(Code::Invalid));
     }
+}
+
+#[test]
+fn bytes_longer_than_any_valid_proposal_are_refused_before_decoding() {
+    let f = fixture();
+    let lookup = |id: &[u8; 32]| (id == f.keyset.id()).then_some(&f.keyset);
+    let refusal = |p: Problem| {
+        assert_eq!(p.code, Code::Invalid);
+        p.message
+    };
+    let state = |proposal: Vec<u8>| LockState {
+        proposal: Hex(proposal),
+        certificate: Hex(vec![]),
+        settled: None,
+        preimage: None,
+        signatures: vec![],
+        checkpoint: None,
+        kind: None,
+        decision: None,
+    };
+    for (len, refused) in [(MAX_BODY_BYTES, false), (MAX_BODY_BYTES + 1, true)] {
+        let mut offer = Offer::new(&f.proposal, &f.witness);
+        offer.proposal = Hex(vec![0; len]);
+        let message = refusal(offer.decode(lookup).unwrap_err());
+        assert_eq!(message.contains("longer than any valid"), refused);
+        let message = refusal(state(vec![0; len]).decode(lookup).unwrap_err());
+        assert_eq!(message.contains("longer than any valid"), refused);
+    }
+    for (len, refused) in [(MAX_SIGNED_BYTES, false), (MAX_SIGNED_BYTES + 1, true)] {
+        let release = Release {
+            keyset: Hex(f.keyset.id().to_vec()),
+            signed: Hex(vec![0; len]),
+            witness: Hex(vec![]),
+        };
+        let message = refusal(release.decode(lookup).unwrap_err());
+        assert_eq!(message.contains("longer than any valid"), refused);
+        let lock = Lock {
+            keyset: release.keyset.clone(),
+            signed: release.signed.clone(),
+            witness: Hex(vec![]),
+            transaction: None,
+        };
+        let message = refusal(lock.decode(lookup).unwrap_err());
+        assert_eq!(message.contains("longer than any valid"), refused);
+    }
+    // An honest proposal is not refused for its size.
+    let mut offer = Offer::new(&f.proposal, &f.witness);
+    offer.proposal = Hex(f.proposal.commitment_bytes());
+    assert!(offer.decode(lookup).is_ok());
 }
 
 #[test]

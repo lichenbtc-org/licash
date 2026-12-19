@@ -25,7 +25,7 @@ use crate::{
     codec::{put_blob, put_u32, Reader},
     crypto::{self, Point, ScalarBytes, Signature},
     note::{non_identity, Derivation, IssuerKeys, Keyset, Note},
-    spend::{Proposal, ProposalId},
+    spend::{Proposal, ProposalId, MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS},
     value::{Sealed, SEALED_BYTES},
     Error,
 };
@@ -42,6 +42,16 @@ const GRANT_TAG: &[u8] = b"LICASH-GR\x04";
 const SIGNED_TAG: &[u8] = b"LICASH-SS\x03";
 /// A packet's bytes: a [`Sealed`].
 const PACKET_BYTES: usize = SEALED_BYTES;
+
+/// The most bytes of a grant: a packet for each of [`MAX_OUTPUTS`].
+const MAX_GRANT_BYTES: usize = GRANT_TAG.len() + 32 + 32 + 33 + 4 + MAX_OUTPUTS * PACKET_BYTES;
+
+/// An upper bound of the bytes of any valid [`SignedProposal::to_bytes`]: a
+/// longer one is refused before it is decoded. It over-approximates, never
+/// under: a proposal at its largest, a grant at its largest and a
+/// signature for each of [`MAX_INPUTS`].
+pub const MAX_SIGNED_BYTES: usize =
+    SIGNED_TAG.len() + 4 + MAX_BODY_BYTES + 1 + 4 + MAX_GRANT_BYTES + 4 + 64 * MAX_INPUTS;
 
 /// The key of an unlock, `tG`, if it is a nonzero scalar.
 fn unlock_key(unlock: &Unlock) -> Result<Point, Error> {

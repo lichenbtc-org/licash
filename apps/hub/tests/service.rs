@@ -713,6 +713,23 @@ async fn malformed_bodies_are_invalid() {
     assert_eq!(problem.code, Code::Invalid);
 }
 
+/// An offer that fits the body limit but names a proposal longer than any
+/// valid one is refused for its size, before the proposal is decoded.
+#[tokio::test]
+async fn an_offer_near_the_body_limit_is_refused_for_its_size() {
+    let service = service(0);
+    let body = format!(
+        r#"{{"proposal":"{}","witness":"00"}}"#,
+        "00".repeat(licash_hub_service::BODY_LIMIT / 2 - 64)
+    );
+    assert!(body.len() < licash_hub_service::BODY_LIMIT);
+    let problem = service.problem(licash_api::OFFER, body).await;
+    assert_eq!(
+        problem,
+        Problem::invalid("a proposal longer than any valid one")
+    );
+}
+
 /// A wallet in a web page of another origin is told it may post its JSON,
 /// and may read the answers, a refusal's too.
 #[tokio::test]

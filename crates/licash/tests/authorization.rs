@@ -3,10 +3,13 @@ mod common;
 use common::{credential, point};
 use k256::Scalar;
 use licash::{
-    authorization::{Authorization, Grant, PreparedGrant, SignedProposal},
+    authorization::{Authorization, Grant, PreparedGrant, SignedProposal, MAX_SIGNED_BYTES},
     crypto::{self, Point, Signature},
     note::{Derivation, HoldRoot, IssuerKeys, Note},
-    spend::{ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms},
+    spend::{
+        ChainProfile, Output, Proposal, SpendWitness, TimedLock, TimedTerms, TxTerms,
+        MAX_BODY_BYTES, MAX_INPUTS, MAX_OUTPUTS,
+    },
     value::Issued,
     Msat,
 };
@@ -463,6 +466,65 @@ fn timed_intents_allow_plain_owner_authorization_but_not_untimed_grants() {
         &owners()
     )
     .is_err());
+}
+
+#[test]
+fn the_largest_valid_signed_proposals_fit_the_bound() {
+    let keys = IssuerKeys::random();
+    let keyset = keys.keyset();
+    let inputs: Vec<_> = (0..MAX_INPUTS as u32)
+        .map(|i| derive(i).message().clone())
+        .collect();
+    let owners: Vec<_> = (0..MAX_INPUTS as u32).map(owner).collect();
+    let outputs: Vec<_> = (0..MAX_OUTPUTS as u32)
+        .map(|i| out(&keys, &derive(100 + i)))
+        .collect();
+
+    let open = Proposal::new(
+        keyset,
+        inputs.clone(),
+        point(19),
+        outputs.clone(),
+        Msat::ZERO,
+        None,
+    )
+    .unwrap();
+    let grant = PreparedGrant::new(&keys, &open).unwrap().offer();
+    let granted = SignedProposal::sign(
+        keyset,
+        open,
+        Authorization::Granted(Box::new(grant)),
+        &owners,
+    )
+    .unwrap();
+    assert!(granted.to_bytes().len() <= MAX_SIGNED_BYTES);
+
+    let lock = TimedLock::new(
+        TxTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            [31; 32],
+            900,
+            1_000,
+            3,
+            [43; 32],
+        )
+        .unwrap(),
+        (0..MAX_OUTPUTS as u32)
+            .map(|i| out(&keys, &derive(200 + i)))
+            .collect(),
+        Msat::ZERO,
+    )
+    .unwrap();
+    let locked = Proposal::new(keyset, inputs, point(19), outputs, Msat::ZERO, Some(lock)).unwrap();
+    assert_eq!(locked.commitment_bytes().len(), MAX_BODY_BYTES);
+    let plain = SignedProposal::sign(keyset, locked, Authorization::Plain, &owners).unwrap();
+    assert!(plain.to_bytes().len() <= MAX_SIGNED_BYTES);
+
+    for signed in [granted, plain] {
+        let bytes = signed.to_bytes();
+        let back = SignedProposal::from_bytes(keyset, &bytes).unwrap();
+        assert_eq!(back.to_bytes(), bytes);
+    }
 }
 
 #[test]

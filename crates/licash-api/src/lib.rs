@@ -57,7 +57,7 @@ pub mod text;
 use licash::{
     address::Address,
     amount::Msat,
-    authorization::{Authorization, Grant, SignedProposal, Unlock},
+    authorization::{Authorization, Grant, SignedProposal, Unlock, MAX_SIGNED_BYTES},
     chain::Checkpoint,
     crypto::{schnorr_verify, tagged_hash, Signature},
     note::{Keyset, Message},
@@ -1531,7 +1531,7 @@ impl Offer {
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
     ) -> Result<(Proposal, SpendWitness), Problem> {
-        let proposal = Proposal::from_commitment_bytes(&self.proposal.0)?;
+        let proposal = proposal_of(&self.proposal.0)?;
         keysets(proposal.keyset_id())
             .ok_or_else(|| Problem::new(Code::UnknownKeyset, "unknown keyset"))?;
         if self
@@ -1597,8 +1597,22 @@ fn signed_only<'k>(
 ) -> Result<(SignedProposal, &'k Keyset), Problem> {
     let keyset = keysets(&keyset.array("keyset")?)
         .ok_or_else(|| Problem::new(Code::UnknownKeyset, "unknown keyset"))?;
+    if signed.0.len() > MAX_SIGNED_BYTES {
+        return Err(Problem::invalid(
+            "a signed proposal longer than any valid one",
+        ));
+    }
     let signed = SignedProposal::from_bytes(keyset, &signed.0)?;
     Ok((signed, keyset))
+}
+
+/// The proposal of its commitment `bytes`, refused before it is decoded if
+/// longer than any valid one.
+fn proposal_of(bytes: &[u8]) -> Result<Proposal, Problem> {
+    if bytes.len() > licash::spend::MAX_BODY_BYTES {
+        return Err(Problem::invalid("a proposal longer than any valid one"));
+    }
+    Ok(Proposal::from_commitment_bytes(bytes)?)
 }
 
 impl Payment {
@@ -1813,7 +1827,7 @@ impl LockState {
         &self,
         keysets: impl Fn(&[u8; 32]) -> Option<&'k Keyset>,
     ) -> Result<LockView, Problem> {
-        let proposal = Proposal::from_commitment_bytes(&self.proposal.0)?;
+        let proposal = proposal_of(&self.proposal.0)?;
         let terms = proposal
             .lock()
             .ok_or_else(|| Problem::invalid("not a lock"))?
