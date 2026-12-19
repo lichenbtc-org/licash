@@ -1735,12 +1735,16 @@ impl<T: Transport> Provider<T> {
             Ok(lock) => lock.state,
             Err(licash_wallet::Error::Abandoned { reason, .. }) => LockState::Abandoned(reason),
             Err(e) => {
-                // Refused for good only once the wallet gave the lock up,
-                // its hub having refused to take it. Refused at any later
+                // Refused for good once the wallet recorded the refusal of
+                // the lock (refused, voided or given up), its hub having
+                // refused to take it. Refused at any later
                 // step, by a hub holding it, the lock stands: followed on.
                 if let licash_wallet::Error::Refused { .. } = e {
                     let record = self.wallet.lock_record(&ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason) = record.state {
+                    if let LockState::Abandoned(reason)
+                    | LockState::Refused(reason)
+                    | LockState::Voided(reason) = record.state
+                    {
                         return self.fail(id, row, &format!("its hub refused the lock: {reason}"));
                     }
                 }
@@ -1771,7 +1775,9 @@ impl<T: Transport> Provider<T> {
                 };
                 self.advance(id, row.stage, Stage::Refunded, None, Some((&notice, "")))?;
             }
-            LockState::Abandoned(reason) => {
+            LockState::Abandoned(reason)
+            | LockState::Refused(reason)
+            | LockState::Voided(reason) => {
                 return self.fail(id, row, &format!("its hub refused the lock: {reason}"));
             }
             _ => {}

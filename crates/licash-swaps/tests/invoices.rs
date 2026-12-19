@@ -1832,7 +1832,7 @@ async fn an_invoice_whose_second_lock_its_hub_refuses_releases_the_first_and_is_
         .collect();
     assert!(matches!(
         states.as_slice(),
-        [LockState::Refunded, LockState::Abandoned(_)]
+        [LockState::Refunded, LockState::Voided(_)]
     ));
     let first = client.follow_lock(&first.id).await.unwrap();
     assert!(first.failure.is_some_and(|f| f.contains("a part's")));

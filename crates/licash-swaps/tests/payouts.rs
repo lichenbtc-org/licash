@@ -2465,7 +2465,7 @@ async fn a_split_payout_whose_second_lock_its_hub_refuses_has_the_first_released
             states.as_slice(),
             [
                 (_, licash_wallet::LockState::Refunded),
-                (_, licash_wallet::LockState::Abandoned(_))
+                (_, licash_wallet::LockState::Voided(_))
             ]
         ),
         "{states:?}"

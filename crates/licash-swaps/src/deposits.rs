@@ -884,7 +884,10 @@ impl<T: Transport> Provider<T> {
                     let record = self
                         .wallet
                         .lock_record(&licash::spend::ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason) = record.state {
+                    if let LockState::Abandoned(reason)
+                    | LockState::Refused(reason)
+                    | LockState::Voided(reason) = record.state
+                    {
                         let why = format!("its hub refused the lock: {reason}");
                         return self.finish_deposit(hash, DepositState::Canceled, &why);
                     }
@@ -918,7 +921,9 @@ impl<T: Transport> Provider<T> {
                 DepositState::Canceled,
                 "its lock was refunded: never claimed",
             ),
-            LockState::Abandoned(reason) => {
+            LockState::Abandoned(reason)
+            | LockState::Refused(reason)
+            | LockState::Voided(reason) => {
                 let why = format!("its hub refused the lock: {reason}");
                 self.finish_deposit(hash, DepositState::Canceled, &why)
             }

@@ -147,7 +147,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 4), ("wallet".to_owned(), 12)]
+        [("provider".to_owned(), 4), ("wallet".to_owned(), 13)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
@@ -1144,7 +1144,12 @@ async fn a_swap_its_provider_could_not_lock_fails_and_the_client_is_refunded() {
     let provider = eco.provider();
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
     assert_eq!(eco.kinds(), ["accepted", "failed"]);
-    assert_eq!(held(provider.wallet(), B), Msat::sats(200) - FEE.base);
+    // The refused lock is voided at once, its refund kept less the hub's
+    // refund fee, on top of the fee already paid.
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - FEE.base - FEE.base
+    );
     assert!(provider.step().await.unwrap().is_empty());
     eco.mine(EXPIRY_A - 2);
     eco.client.resume().await.unwrap();
@@ -3320,12 +3325,14 @@ async fn a_split_swap_whose_second_lock_its_hub_refuses_has_the_first_released()
             states.as_slice(),
             [
                 (A, licash_wallet::LockState::Refunded),
-                (C, licash_wallet::LockState::Abandoned(_))
+                (C, licash_wallet::LockState::Voided(_))
             ]
         ),
         "{states:?}"
     );
     assert!(before_a - held(&eco.client, A) <= FEE.base + FEE.base);
-    assert_eq!(held(&eco.client, C), before_c);
+    // The refused lock is voided: its notes come back as a refund, less
+    // the hub's refund fee.
+    assert_eq!(held(&eco.client, C), before_c - FEE.base);
     assert!(eco.provider().records(10).unwrap().is_empty());
 }

@@ -652,9 +652,13 @@ impl<T: Transport> Provider<T> {
                     return self.finish_receipt(hash, ReceiptState::Canceled, "canceled");
                 }
                 match self.lock_state(&receipt).await? {
-                    Some(LockState::Refunded | LockState::Abandoned(_)) | None => {
-                        self.finish_receipt(hash, ReceiptState::Canceled, "canceled")
-                    }
+                    Some(
+                        LockState::Refunded
+                        | LockState::Abandoned(_)
+                        | LockState::Refused(_)
+                        | LockState::Voided(_),
+                    )
+                    | None => self.finish_receipt(hash, ReceiptState::Canceled, "canceled"),
                     Some(LockState::Paid(_)) => {
                         self.lost_receipt(taker, hash, "its invoice was canceled after paying it")
                     }
@@ -774,7 +778,10 @@ impl<T: Transport> Provider<T> {
                     let record = self
                         .wallet
                         .lock_record(&licash::spend::ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason) = record.state {
+                    if let LockState::Abandoned(reason)
+                    | LockState::Refused(reason)
+                    | LockState::Voided(reason) = record.state
+                    {
                         let why = format!("its hub refused the lock: {reason}");
                         return self.give_up_receipt(taker, hash, &why, in_notes).await;
                     }
@@ -812,7 +819,9 @@ impl<T: Transport> Provider<T> {
                 let why = "its lock was refunded: never claimed";
                 self.give_up_receipt(taker, hash, why, in_notes).await
             }
-            LockState::Abandoned(reason) => {
+            LockState::Abandoned(reason)
+            | LockState::Refused(reason)
+            | LockState::Voided(reason) => {
                 let why = format!("its hub refused the lock: {reason}");
                 self.give_up_receipt(taker, hash, &why, in_notes).await
             }

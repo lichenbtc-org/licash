@@ -605,7 +605,10 @@ impl<T: Transport> Provider<T> {
     fn chain_lock(&self, hash: &[u8; 32]) -> Result<Option<Lock>, Error> {
         let rank = |l: &Lock| match l.state {
             LockState::Paid(_) => 2,
-            LockState::Refunded | LockState::Abandoned(_) => 0,
+            LockState::Refunded
+            | LockState::Abandoned(_)
+            | LockState::Refused(_)
+            | LockState::Voided(_) => 0,
             _ => 1,
         };
         let locks = self.wallet.locks()?;
@@ -622,7 +625,11 @@ impl<T: Transport> Provider<T> {
             return self.fail(&chained.id, row, "not paid: nothing was locked to the peer");
         };
         let lock = match lock.state {
-            LockState::Paid(_) | LockState::Refunded | LockState::Abandoned(_) => lock,
+            LockState::Paid(_)
+            | LockState::Refunded
+            | LockState::Abandoned(_)
+            | LockState::Refused(_)
+            | LockState::Voided(_) => lock,
             _ => self.wallet.follow_lock(&lock.id).await?,
         };
         match lock.state {
@@ -641,7 +648,10 @@ impl<T: Transport> Provider<T> {
                 let row = self.row(&chained.id)?.expect("recorded");
                 self.claim(&chained.id, &row).await
             }
-            LockState::Refunded | LockState::Abandoned(_) => {
+            LockState::Refunded
+            | LockState::Abandoned(_)
+            | LockState::Refused(_)
+            | LockState::Voided(_) => {
                 let why = lock.failure.as_deref().unwrap_or("its lock was refunded");
                 let reason = format!("not paid by peer {}: {why}", chained.peer);
                 self.fail(&chained.id, row, &reason)
