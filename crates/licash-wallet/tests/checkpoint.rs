@@ -7,12 +7,12 @@ mod net;
 use std::{collections::HashSet, sync::Arc};
 
 use licash::{address::OwnerKeys, crypto::tagged_hash, spend::ChainProfile};
-use licash_api::backups::{Terms, OBJECT};
+use licash_api::backups::{self, Terms, OBJECT};
 use licash_wallet::{
     open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, BackupTurn, ClaimSlot,
     HubId, Msat, Restored, RestoredRecord, State, Wallet, MOST_RECORD_PARTS, MOST_STATUS,
 };
-use net::{Link, Lost, Net, HUB};
+use net::{Fault, Link, Lost, Net, HUB};
 
 const DAY: u64 = 86_400;
 const SEED: [u8; 32] = [1; 32];
@@ -515,6 +515,120 @@ async fn forgotten_multi_part_and_given_up_writes_stay_no_change_after_reopening
         writes(&net, HUB),
         "each object paid once"
     );
+}
+
+/// The next post of the object `id` never reaches its hub.
+fn lose_post_of(net: &Net, id: &[u8; 32]) {
+    net.fail(Box::leak(backups::path(id).into_boxed_str()), Fault::Lost);
+}
+
+/// A write of two parts whose second is posted three days after the first
+/// is kept whole until the second is forgotten, but once the first is
+/// forgotten it is not a backup the wallet holds: it is neither the last
+/// write nor a place a checkpoint lists.
+#[tokio::test]
+async fn a_write_with_a_part_forgotten_before_another_is_not_kept_whole() {
+    let kept_for = Terms::default().kept_for as u64 / DAY;
+    let (net, _dir, wallet) = one_hub(2, 90).await;
+    at(&net, HUB, late(D));
+    lose_post_of(&net, &object_id(&wallet, D, 0, 1));
+    let round = wallet.backup_round(late(D)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Failed(_)));
+    assert_eq!(writes(&net, HUB), 1);
+
+    at(&net, HUB, late(D + 3));
+    let round = wallet.backup_round(late(D + 3)).await.unwrap();
+    assert!(matches!(
+        outcome(&round, HUB),
+        BackupOutcome::Wrote { parts: 2, .. }
+    ));
+    let status = wallet.backup_status().unwrap().remove(0);
+    assert_eq!(
+        (status.parts, status.kept_until),
+        (2, Some(late(D) as i64 + (kept_for * DAY) as i64))
+    );
+
+    let later = D + kept_for + 1;
+    at(&net, HUB, late(later));
+    lose_post_of(&net, &object_id(&wallet, later, 0, 0));
+    let round = wallet.backup_round(late(later)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Failed(_)));
+    let status = wallet.backup_status().unwrap().remove(0);
+    assert_eq!(
+        (status.last_write, status.kept_until, status.parts),
+        (None, None, 0),
+        "one part of two is kept: no backup is"
+    );
+}
+
+/// The same for the body of a record: a place with a part forgotten is not
+/// listed by the checkpoint as one the body is kept whole at.
+#[tokio::test]
+async fn a_body_with_a_part_forgotten_before_another_is_not_listed_as_kept() {
+    let kept_for = Terms::default().kept_for as u64 / DAY;
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    wallet
+        .set_backup_records(vec![record(body(40_000, 1), b"open", false)])
+        .unwrap();
+    at(&net, HUB, late(D));
+    lose_post_of(&net, &record_id(&wallet, HUB, D, 0, 1));
+    wallet.backup_round(late(D)).await.unwrap();
+    assert!(wallet.backup_status().unwrap()[0].body_reason.is_some());
+    at(&net, HUB, late(D + 3));
+    wallet.backup_round(late(D + 3)).await.unwrap();
+    assert!(wallet.backup_status().unwrap()[0].body_reason.is_none());
+    let listed = checkpoint_at(&net, &wallet, HUB, D + 3, 0);
+    assert_eq!(listed.records[0].2, 1);
+
+    let later = D + kept_for + 1;
+    at(&net, HUB, late(later));
+    wallet.backup_round(late(later)).await.unwrap();
+    let listed = checkpoint_at(&net, &wallet, HUB, later, 0);
+    assert_eq!(listed.records[0].2, 1, "the new place only");
+}
+
+/// A carried body is written where no copy seen whole is kept: also where
+/// a part of the only copy is forgotten.
+#[tokio::test]
+async fn a_carried_body_is_written_again_where_a_part_of_it_is_forgotten() {
+    let kept_for = Terms::default().kept_for as u64 / DAY;
+    let (net, _dir, a) = two_hubs().await;
+    let content = body(40_000, 4);
+    a.set_backup_records(vec![record(content.clone(), b"open", false)])
+        .unwrap();
+    a.backup_round(late(D)).await.unwrap();
+    for part in 0..2 {
+        net.backups(HUB2)
+            .lock()
+            .unwrap()
+            .objects
+            .remove(&record_id(&a, HUB2, D, 0, part));
+    }
+    let (_dir_b, b) = from_seed(&net).await;
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!(restored.records[0].body.as_ref(), Some(&content));
+
+    for url in [HUB, HUB2] {
+        at(&net, url, late(D + 1));
+    }
+    lose_post_of(&net, &record_id(&b, HUB2, D + 1, 0, 1));
+    b.backup_round(late(D + 1)).await.unwrap();
+    for url in [HUB, HUB2] {
+        at(&net, url, late(D + 4));
+    }
+    b.backup_round(late(D + 4)).await.unwrap();
+    for part in 0..2 {
+        assert!(has(&net, HUB2, &record_id(&b, HUB2, D + 1, 0, part)));
+    }
+
+    let later = D + kept_for + 2;
+    for url in [HUB, HUB2] {
+        at(&net, url, late(later));
+    }
+    b.backup_round(late(later)).await.unwrap();
+    for part in 0..2 {
+        assert!(has(&net, HUB2, &record_id(&b, HUB2, later, 0, part)));
+    }
 }
 
 /// A change made on the day older writes are forgotten is written all the

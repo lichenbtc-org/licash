@@ -1206,7 +1206,8 @@ fn listed_records(c: &Connection, now: u64) -> Result<Vec<RecordState>, Error> {
          FROM record_writes w JOIN record_hubs h ON h.hub = w.hub
          WHERE w.content = ?1 AND w.retired = 0
          GROUP BY w.hub, w.day, w.slot
-         HAVING COUNT(*) = COUNT(w.done_at) AND MIN(w.kept_until) > ?2
+         HAVING COUNT(*) = COUNT(w.done_at) AND COUNT(*) = MAX(w.parts)
+                AND MIN(w.kept_until) > ?2
          ORDER BY h.address, w.day, w.slot",
     )?;
     let mut records = Vec::new();
@@ -1750,7 +1751,8 @@ impl<T: Transport> Wallet<T> {
                 let kept: Option<i64> = c.query_row(
                     "SELECT MAX(k) FROM (SELECT MIN(kept_until) AS k FROM record_writes
                      WHERE hub = ?1 AND content = ?2 AND retired = 0 AND unverified = 0
-                     GROUP BY day, slot HAVING COUNT(*) = COUNT(done_at))",
+                     GROUP BY day, slot
+                     HAVING COUNT(*) = COUNT(done_at) AND COUNT(*) = MAX(parts))",
                     params![hub.0, digest],
                     |r| r.get(0),
                 )?;
@@ -1959,7 +1961,7 @@ impl<T: Transport> Wallet<T> {
                     "SELECT content, MAX(made_at), MIN(kept_until), COUNT(*) FROM writes
                      WHERE hub = ?1 AND retired = 0
                      GROUP BY day, slot
-                     HAVING COUNT(*) = COUNT(done_at)
+                     HAVING COUNT(*) = COUNT(done_at) AND COUNT(*) = MAX(parts)
                      ORDER BY day DESC, slot DESC LIMIT 1",
                     [hub.0],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
