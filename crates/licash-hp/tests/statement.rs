@@ -458,6 +458,108 @@ const PAID: [u8; 32] = [83; 32];
 /// The scalar of the point lock of her own notes, which no block publishes.
 const UNPAID: [u8; 32] = [84; 32];
 
+/// The proposal of `inputs` to `to` under a lock of `terms` that refunds to
+/// `refund`, signed by `owner`.
+fn lock_signed(
+    keyset: &Keyset,
+    terms: impl Into<licash::spend::LockTerms>,
+    inputs: &[Note],
+    eph: u64,
+    to: &Derivation,
+    refund: &Derivation,
+    owner: Scalar,
+) -> SignedProposal {
+    let lock = licash::spend::TimedLock::new(
+        terms,
+        vec![Output::from_derivation(keyset, refund).unwrap()],
+        licash::amount::Msat::ZERO,
+    )
+    .unwrap();
+    let body = Proposal::new(
+        keyset,
+        inputs.iter().map(|n| n.message().clone()).collect(),
+        point(eph),
+        vec![Output::from_derivation(keyset, to).unwrap()],
+        licash::amount::Msat::ZERO,
+        Some(lock),
+    )
+    .unwrap();
+    SignedProposal::sign(keyset, body, Authorization::Plain, &[owner]).unwrap()
+}
+
+/// What Bob's signature of a signature lock commits it to.
+const RECEIPT: [u8; 32] = [43; 32];
+
+/// A claim on a contract of graph `id` of 8, of which 4 is owed: a note of 4
+/// she kept, and the Refund of 4 of a signature lock of Bob's signature of
+/// [`RECEIPT`] that the hub certified, which Bob's signature on Bitcoin
+/// voids. Also the hub's evidence: that signature.
+fn signature_refund(id: u32) -> (Filed, Evidence) {
+    let issuer = IssuerKeys::random();
+    let genesis = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+    let base = base_with(issuer.keyset().clone(), 53, id, genesis.clone());
+    let keyset = base.parts().keyset.clone();
+    let bob = Scalar::from(9u64);
+    let terms = licash::spend::SignatureTerms::new(
+        genesis.profile(),
+        genesis.commitment(),
+        4,
+        3,
+        crypto::x_only_pub(&bob),
+        RECEIPT,
+    )
+    .unwrap();
+    let payee = HoldRoot::from_seed(&[9; 32]).unwrap();
+    let (kept, refund, own) = (
+        derive(SPEND, &hold(), 4, 23, 0),
+        derive(SPEND, &hold(), 4, 67, 0),
+        derive(SPEND, &hold(), 4, 23, 40),
+    );
+    let own_note = mint(&issuer, &keyset, &own);
+    let locked = lock_signed(
+        &keyset,
+        terms.clone(),
+        std::slice::from_ref(&own_note),
+        47,
+        &derive(41, &payee, 4, 29, 0),
+        &refund,
+        owner(SPEND, 23, 40),
+    );
+    let source = locked.proposal().id();
+    let signature = crypto::schnorr_sign(&bob, &terms.digest(&source)).unwrap();
+    let signers = [refund.clone(), kept.clone()];
+    let parts = claim::Parts {
+        items: vec![
+            settled(&kept),
+            Item::Pending {
+                message: refund.message().clone(),
+                amount: refund.amount(),
+                blinding: refund.blinding(),
+                source,
+                branch: Branch::Refund,
+                index: 0,
+                preimage: None,
+            },
+        ],
+        sources: vec![Source::Admitted(
+            licash::source::Certificate::attest(&issuer, &locked).unwrap(),
+        )],
+        activations: vec![],
+        authorizations: sorted(&signers),
+    };
+    let witness = Witness {
+        notes: vec![mint(&issuer, &keyset, &kept)],
+        sources: vec![SourceWitness::Certified {
+            proposal: locked.proposal().clone(),
+            signatures: locked.signatures().to_vec(),
+        }],
+        activations: vec![],
+        funded: vec![],
+    };
+    let evidence = Evidence::PaySignature { source, signature };
+    (file(issuer, base, parts, &signers, 8, witness), evidence)
+}
+
 /// A claim on a contract of graph `id` of 12, of which 8 is owed: the Pay
 /// of a point lock the hub certified, activated on Bitcoin and paid by its
 /// scalar ([`PAID`]), and the Refund of one of her own notes that the hub
@@ -480,22 +582,7 @@ fn point_locks(id: u32) -> (Filed, [u8; 80], Evidence) {
         .unwrap()
     };
     let locked = |inputs: &[Note], eph, to: &Derivation, refund: &Derivation, scalar, owner| {
-        let lock = licash::spend::TimedLock::new(
-            terms(scalar),
-            vec![Output::from_derivation(&keyset, refund).unwrap()],
-            licash::amount::Msat::ZERO,
-        )
-        .unwrap();
-        let body = Proposal::new(
-            &keyset,
-            inputs.iter().map(|n| n.message().clone()).collect(),
-            point(eph),
-            vec![Output::from_derivation(&keyset, to).unwrap()],
-            licash::amount::Msat::ZERO,
-            Some(lock),
-        )
-        .unwrap();
-        SignedProposal::sign(&keyset, body, Authorization::Plain, &[owner]).unwrap()
+        lock_signed(&keyset, terms(scalar), inputs, eph, to, refund, owner)
     };
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
     let carol = HoldRoot::from_seed(&[11; 32]).unwrap();
@@ -2438,6 +2525,76 @@ mod chained {
         let (f, x, _) = point_locks_exit(id - 1, 0);
         let (before, _) = dense(&f.base, &x, &[]);
         assert_eq!((before.owed, before.ineligible.is_some()), (0, true));
+    }
+
+    /// The refund of a signature lock Bob's signature voids, in a contract of
+    /// graph [`SIGNATURE_LOCKS_FROM`] (22): the Hub's response owes it
+    /// nothing only if the signature, which it cites, is disclosed whole on
+    /// Bitcoin, within the window; none of it, or a half, is no proof.
+    ///
+    /// [`SIGNATURE_LOCKS_FROM`]: licash::recovery::SIGNATURE_LOCKS_FROM
+    #[test]
+    fn a_refund_of_a_signature_lock_is_voided_by_its_signature_disclosed_whole() {
+        use licash_statement::testing::leaf_published;
+        let (f, cite) = signature_refund(licash::recovery::SIGNATURE_LOCKS_FROM);
+        let lean = Format::of(&f.base).lean();
+        let posted = disclosures(std::slice::from_ref(&cite)).unwrap();
+        assert_eq!(posted.used, 2);
+        let mut half = posted.clone();
+        half.used = 1;
+        half.values[1] = [0; 32];
+        let window = f.base.parts().graph.publication_window as usize;
+        let witness = signed_request(3, &f.e, f.b).1;
+        let before = headers_on(&contract(&f.base).checkpoint.hash, 6);
+        let exit = |b2, disclosed: Option<&[u8]>| {
+            let mut x = carried_exit_after(
+                &f.base,
+                before.clone(),
+                &witness,
+                &f.bytes,
+                b2,
+                leaf_published,
+            );
+            if let Some(bytes) = disclosed {
+                disclose_after(&mut x, bytes, window, leaf_published);
+            }
+            x
+        };
+        let checked = |x: &Exit, evidence: &[Evidence]| {
+            let last = x
+                .disclosure
+                .as_ref()
+                .map_or(&x.respond.header, |d| &d.header);
+            let through = lineage(&f.base, x).height_of(last).unwrap();
+            let (input, _) = on_chain(CHAIN, &f.base, x, evidence, through);
+            licash_hp::check_on(&input, &program())
+        };
+        let evidence = std::slice::from_ref(&cite);
+        let journal = contract(&f.base).journal();
+
+        let (owed, _) = dense(&f.base, &exit(4, None), evidence);
+        assert_eq!((owed.owed, owed.ineligible.as_deref()), (4, None));
+        assert_eq!(owed.disclosures, posted);
+        let (owed, _) = dense(&f.base, &exit(4, None), &[]);
+        assert_eq!(owed.owed, 8);
+
+        assert_eq!(checked(&exit(4, None), evidence), Err(Refusal::Undisclosed));
+        assert_eq!(
+            checked(&exit(4, Some(&half.encode(lean))), evidence),
+            Err(Refusal::Undisclosed)
+        );
+        assert_eq!(
+            checked(&exit(4, Some(&[0; 1024])), evidence),
+            Err(Refusal::Undisclosed)
+        );
+        assert_eq!(
+            checked(&exit(4, Some(&posted.encode(lean))), evidence),
+            Ok(journal)
+        );
+        assert_eq!(
+            checked(&exit(4, Some(&posted.encode(lean))), &[]),
+            Err(Refusal::Owed)
+        );
     }
 
     /// With `LICASH_HP_INPUTS` set, the claim of [`point_locks`] on graph
