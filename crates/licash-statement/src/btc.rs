@@ -249,7 +249,10 @@ pub fn bare_tx(tx: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Parse a transaction serialized with its witnesses (the marker and flag
-/// `00 01`); none if it isn't one.
+/// `00 01`); none if it isn't one, or if every input's witness is empty
+/// (no stack items at all), which Bitcoin refuses as a superfluous
+/// witness record (BIP144). An input with a stack of one empty item is not
+/// empty.
 pub fn parse_witness_tx(b: &[u8]) -> Option<WitnessTx<'_>> {
     let mut r = Rd(b);
     r.take(4)?;
@@ -268,7 +271,8 @@ pub fn parse_witness_tx(b: &[u8]) -> Option<WitnessTx<'_>> {
         witness.push(items);
     }
     r.take(4)?;
-    r.0.is_empty().then_some(WitnessTx { tx, witness })
+    (r.0.is_empty() && witness.iter().any(|items| !items.is_empty()))
+        .then_some(WitnessTx { tx, witness })
 }
 
 /// The witness commitment a coinbase (non-witness) carries: its last
@@ -339,4 +343,47 @@ fn body<'a>(r: &mut Rd<'a>) -> Option<Tx<'a>> {
         outputs.push((v, r.take(s)?));
     }
     Some(Tx { inputs, outputs })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// A witness serialization of `witnesses.len()` inputs, each spending
+    /// output 0 of a distinct txid, with one output; `witnesses` are the raw
+    /// witness bytes of each input.
+    fn wire(witnesses: &[&[u8]]) -> Vec<u8> {
+        let mut b = vec![2, 0, 0, 0, 0, 1, witnesses.len() as u8];
+        for i in 0..witnesses.len() {
+            b.extend_from_slice(&[i as u8 + 1; 32]);
+            b.extend_from_slice(&[0; 4]);
+            b.push(0);
+            b.extend_from_slice(&[0xff; 4]);
+        }
+        b.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0x6a]);
+        for w in witnesses {
+            b.extend_from_slice(w);
+        }
+        b.extend_from_slice(&[0; 4]);
+        b
+    }
+
+    #[test]
+    fn a_witness_serialization_whose_every_witness_is_empty_is_refused() {
+        assert!(parse_witness_tx(&wire(&[&[0]])).is_none());
+        assert!(parse_witness_tx(&wire(&[&[0], &[0], &[0]])).is_none());
+        assert!(bare_tx(&wire(&[&[0]])).is_some());
+    }
+
+    #[test]
+    fn one_empty_stack_item_or_a_normal_witness_is_read() {
+        let bytes = wire(&[&[0], &[1, 0], &[0]]);
+        let one_empty_item = parse_witness_tx(&bytes).unwrap();
+        assert_eq!(one_empty_item.witness, vec![vec![], vec![&[][..]], vec![]]);
+        let bytes = wire(&[&[2, 2, 7, 8, 1, 9]]);
+        let normal = parse_witness_tx(&bytes).unwrap();
+        assert_eq!(normal.witness, vec![vec![&[7, 8][..], &[9][..]]]);
+        assert_eq!(normal.tx.inputs.len(), 1);
+    }
 }
