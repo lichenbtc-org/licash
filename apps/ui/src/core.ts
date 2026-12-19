@@ -39,6 +39,8 @@ export interface Capabilities {
   holdings: boolean;
   /** Receive's more ways (`silent_address`, `donation_address` and its calls). */
   receiveWays: boolean;
+  /** Signed receipts, an optional section of Receive and Send (`receipt_action`). */
+  receipts: boolean;
   /**
    * Whether vaults are watched while the app is closed (Android's background job).
    * False where they are seen to only while it is open: the view then says so,

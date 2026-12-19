@@ -38,6 +38,7 @@ const caps: Capabilities = {
   contacts: true,
   holdings: true,
   receiveWays: true,
+  receipts: true,
   watchesClosed: false,
   backupFolder: true,
   restartPreparing: false,

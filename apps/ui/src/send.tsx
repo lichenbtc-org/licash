@@ -24,6 +24,7 @@ import { NOT_LICASH } from "./receive-logic";
 import { ScanSheet, useImageTarget } from "./scanner";
 import { useAdvanced } from "./prefs";
 import { Trail, useTrail } from "./trail";
+import { ReceiptsLink } from "./receipts";
 import { useRouter } from "./router";
 import {
   ADDING,
@@ -479,6 +480,11 @@ export function Send() {
             )}
           </Actions>
           {cashOut || bearerOnly ? null : <ContactPicker pick={(c) => setText(c.code)} />}
+          {cashOut || bearerOnly || intent.own || !core.caps.receipts ? null : (
+            <Group>
+              <ReceiptsLink />
+            </Group>
+          )}
           {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} continuous={!cashOut} /> : null}
         </main>
       );

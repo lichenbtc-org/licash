@@ -37,6 +37,7 @@ import {
   type Tab,
 } from "./receive-logic";
 import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
+import { ReceiptsLink } from "./receipts";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan, onchainSenders } from "./vault-logic";
 import { sendSub } from "./send-logic";
@@ -142,6 +143,7 @@ export function Receive() {
   const rows = (
     <>
       <Entry title={TAKE_BEARER.label} onClick={() => router.push(TAKE_BEARER.route)} testid="take-bearer" />
+      <ReceiptsLink />
       <OpenFile
         chosen={async (chosen) => {
           setFile(null);

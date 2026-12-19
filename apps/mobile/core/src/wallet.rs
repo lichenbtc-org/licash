@@ -1408,6 +1408,14 @@ impl Wallet {
         Ok(taken)
     }
 
+    /// Act on the signed-receipt `request`, a JSON text, as
+    /// [`licash_wallet::Wallet::receipt_action`] does: its answer, a JSON
+    /// text, as it gives it.
+    pub fn receipt_action(&self, request: String) -> Result<String, LicashError> {
+        let _timed = crate::log::timed("receipt_action");
+        Ok(self.operation(self.wallet.receipt_action(&request))?)
+    }
+
     /// Leave the bearer note `id` this wallet made, still waiting, on the
     /// relays its hub names, encrypted: the code that finds it again, a
     /// small static QR code, never reveals it to them. Left again at each

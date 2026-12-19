@@ -4079,3 +4079,16 @@ body {
   font-size: 0.75rem;
   margin-left: 8px;
 }
+
+/* ---- Signed receipts: a line of the list, its facts and buttons under its entry ---- */
+.receipt-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  min-width: 0;
+}
+
+.receipts .quiet.wrap {
+  padding: 0 4px;
+}

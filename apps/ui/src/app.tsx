@@ -16,6 +16,7 @@ import { MOVE_MS, stillWanted, wayOf } from "./motion";
 import { withOutcomes } from "./outcomes";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
+import { Receipts } from "./receipts";
 import { DetailsPage } from "./details";
 import { Money } from "./money";
 import { Stats } from "./stats";
@@ -175,6 +176,8 @@ function Shell({ state }: { state: HostState }) {
         return core.caps.vaults ? <Vaults /> : <Home state={state} />;
       case "contacts":
         return core.caps.contacts ? <Contacts /> : <Home state={state} />;
+      case "receipts":
+        return core.caps.receipts ? <Receipts /> : <Home state={state} />;
       case "settings":
         return <Settings state={state} />;
       default:

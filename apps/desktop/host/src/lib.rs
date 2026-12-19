@@ -1037,6 +1037,7 @@ impl Host {
                 let _bearing = self.hold_bearers();
                 w.recover_bearer(id)
             };
+            "receipt_action" true (request: String) => w.receipt_action(request);
             "bearer_drop" true (id: String) => w.bearer_drop(id);
             "open_bearer_drop" true (text: String) => w.open_bearer_drop(text);
             "bearers" false () => w.bearers();
