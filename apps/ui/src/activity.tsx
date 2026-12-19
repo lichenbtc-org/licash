@@ -34,6 +34,7 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     contract: "Contract",
     swap: "Moved",
     refreshed: "Refreshing your balance",
+    hub_backup: "Hub backup",
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
@@ -59,6 +60,7 @@ function glyph(a: Item, coming: boolean): IconName {
       return "bolt";
     case "swap":
     case "refreshed":
+    case "hub_backup":
     case "sent_to_self":
       return "swap";
     case "contract":

@@ -16,6 +16,7 @@ export type Kind =
   | "contract"
   | "swap"
   | "refreshed"
+  | "hub_backup"
   | "funded"
   | "closed"
   | "sent_onchain"
@@ -438,6 +439,7 @@ export type Flow =
   | "sent"
   | "moved"
   | "refreshed"
+  | "hub_backup"
   | "protection";
 
 export type Way = "licash" | "lightning" | "bitcoin";

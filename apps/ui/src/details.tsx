@@ -476,10 +476,14 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
               {/* A received line says what came, its fee beside it; the balance rose by the one less the other (everyday.ts `netOf`). */}
               {a.kind === "received" && !failed && a.fee_msat > 0 ? <Fee label="Fee" fee={a.fee_msat} of={a.amount_msat} testid="fee" /> : null}
               {d?.type === "notes" ? hub("At", d.hub) : null}
-              {a.kind === "refreshed" ? (
+              {a.kind === "refreshed" || a.kind === "hub_backup" ? (
                 <>
                   {advanced && !failed && props.notes ? <Line label="Notes" value={`${props.notes.spent.length} in, ${props.notes.made.length} out`} testid="refreshed-notes" /> : null}
-                  <p class="say">Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it.</p>
+                  <p class="say">
+                    {a.kind === "refreshed"
+                      ? "Notes their hub knew the amount of, paid to this wallet again so that the hub no longer knows it."
+                      : "The price this hub asks to keep part of this wallet's encrypted backup, which only the recovery words open, and its fee for the payment."}
+                  </p>
                 </>
               ) : null}
             </>

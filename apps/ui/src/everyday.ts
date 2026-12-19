@@ -10,9 +10,9 @@ import type { Activity, Balance, BalancePoint, BalanceSample, Kind, StatEvent, W
 
 const INCOMING: Kind[] = ["received", "onchain", "invoice", "moved", "funded"];
 /** Whether a line paid out, rather than in (Details.kt `paid`). */
-export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "refreshed", "bearer", "sent_to_self", "dust_donation"].includes(kind);
+export const paidOut = (kind: Kind): boolean => ["sent", "lightning", "payout", "sent_onchain", "contract", "refreshed", "hub_backup", "bearer", "sent_to_self", "dust_donation"].includes(kind);
 /** Whether a line costs its fee and pays nothing away: it shows that cost, not an amount (Details.kt `costOnly`). */
-export const costOnly = (kind: Kind): boolean => kind === "refreshed" || kind === "sent_to_self";
+export const costOnly = (kind: Kind): boolean => kind === "refreshed" || kind === "hub_backup" || kind === "sent_to_self";
 export const isIncoming = (kind: Kind): boolean => INCOMING.includes(kind);
 
 /** The sign before an amount: none for a swap, `−` for what went out. */
@@ -190,6 +190,7 @@ export interface FeeFigures {
   sending: Partial<Record<Way, number>>;
   moving: number;
   upkeep: number;
+  backups: number;
   protection: number;
   hub: number;
   provider: number;
@@ -252,7 +253,7 @@ export const paymentFees = (f: FeeFigures): number => sum(Object.values(f.sendin
 
 /** The settled fees of `events`: the core counts none for what failed or is under way. */
 export function feesOf(events: StatEvent[]): FeeFigures {
-  const f: FeeFigures = { total: 0, sending: {}, moving: 0, upkeep: 0, protection: 0, hub: 0, provider: 0, network: 0, unsplit: 0 };
+  const f: FeeFigures = { total: 0, sending: {}, moving: 0, upkeep: 0, backups: 0, protection: 0, hub: 0, provider: 0, network: 0, unsplit: 0 };
   for (const e of events) {
     if (e.fee_msat === 0) continue;
     const told = (e.hub_fee_msat ?? 0) + (e.provider_fee_msat ?? 0) + (e.network_fee_msat ?? 0);
@@ -264,6 +265,7 @@ export function feesOf(events: StatEvent[]): FeeFigures {
     if (e.flow === "sent") f.sending[e.way] = (f.sending[e.way] ?? 0) + e.fee_msat;
     else if (e.flow === "moved") f.moving += e.fee_msat;
     else if (UPKEEP.includes(e.flow)) f.upkeep += e.fee_msat;
+    else if (e.flow === "hub_backup") f.backups += e.fee_msat;
     else if (e.flow === "protection") f.protection += e.fee_msat;
   }
   return f;

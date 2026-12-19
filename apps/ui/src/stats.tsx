@@ -313,7 +313,7 @@ function Spending(props: { s: Summary; advanced: boolean }) {
   if (f.total === 0) return null;
   // The purposes are read against each other, and so are who was paid: each list to the same decimals (a row not shown holds none; Stats.kt `Spending`).
   const ways = WAYS.filter((w) => f.sending[w]);
-  const said = msatGroup([...ways.map((w) => f.sending[w]!), f.moving, f.upkeep, f.protection]);
+  const said = msatGroup([...ways.map((w) => f.sending[w]!), f.moving, f.upkeep, f.backups, f.protection]);
   const [hubs, providers, miners, unsplit] = msatGroup([f.hub, f.provider, f.network, f.unsplit]) as [string, string, string, string];
   return (
     <Group title="Fees by purpose">
@@ -322,7 +322,8 @@ function Spending(props: { s: Summary; advanced: boolean }) {
       ))}
       {f.moving > 0 ? <Line label="Moving" value={said[ways.length]!} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
       {f.upkeep > 0 ? <Line label="Refreshing your balance" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.refreshed.amount) ?? undefined} /> : null}
-      {f.protection > 0 ? <Line label="Contracts" value={said[ways.length + 2]!} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
+      {f.backups > 0 ? <Line label="Hub backups" value={said[ways.length + 2]!} /> : null}
+      {f.protection > 0 ? <Line label="Contracts" value={said[ways.length + 3]!} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
         <Line label="Hubs" value={hubs} testid="paid-hubs" />
         {f.provider > 0 ? <Line label="Swap providers" value={providers} /> : null}

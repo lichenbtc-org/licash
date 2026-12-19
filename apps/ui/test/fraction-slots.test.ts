@@ -16,6 +16,7 @@ describe("amounts listed together say their decimals alike (History.kt amountsSa
 
   test("a line that says its cost only is no amount of the list", () => {
     expect(amountsSaid([line("refreshed", 500), line("sent", 2_000)])).toEqual(msatGroup([0, 2_000]));
+    expect(amountsSaid([line("hub_backup", 500), line("sent", 2_000)])).toEqual(msatGroup([0, 2_000]));
     expect(amountsSaid([line("sent_to_self", 500), line("sent", 2_500)])).toEqual(msatGroup([0, 2_500]));
   });
 });

@@ -148,6 +148,8 @@ describe("what is going on", () => {
     expect(glance(input({ history: [line({ id: "s", kind: "sent_to_self" })], advanced: false }))).toMatchObject({ text: "Paying yourself" });
     // Notes refreshed are told in advanced mode only.
     expect(glance(input({ history: [line({ id: "d", kind: "refreshed" })], advanced: false }))).toBeNull();
+    expect(glance(input({ history: [line({ id: "h", kind: "hub_backup" })] }))).toMatchObject({ text: "Hub backup" });
+    expect(glance(input({ history: [line({ id: "h", kind: "hub_backup" })], advanced: false }))).toBeNull();
   });
 
   test("a bearer note waiting is in limbo, not a payment under way", () => {

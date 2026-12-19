@@ -137,6 +137,8 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<A
       return "Opening a contract";
     case "refreshed":
       return "Refreshing your balance";
+    case "hub_backup":
+      return "Hub backup";
     case "bearer":
       return "Making a bearer note";
     case "sent_to_self":
@@ -229,6 +231,8 @@ export function glance(input: GlanceInput): Glance | null {
   const opened = new Set(input.contracts.filter((c) => c.state.type === "opening").map((c) => c.id));
   const coming = input.incoming.map((a): Glance & { type: "one" } => ({ type: "one", text: doing(a, true), activity: a, coming: true }));
   const under = shownHistory(input.history, input.advanced)
+    // A hub backup, like a refresh, is told in advanced mode only, though its line is always in the history.
+    .filter((a) => input.advanced || a.kind !== "hub_backup")
     // A bearer note waiting is money in limbo for as long as its owner leaves it: not under way.
     .filter((a) => a.state === "pending" && a.kind !== "bearer" && (a.at ?? input.now) > input.now - STALE_SECS && !input.unpaid.has(keyOf(a)))
     // While a vault is being opened, its line shows as Protecting, its steps on a tap.

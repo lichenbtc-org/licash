@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costOnly, costs, day,  instants, median, nextStep, paymentFees, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { averaged, barOf, change, chartPaths, costOnly, costs, day,  instants, median, nextStep, paidOut, paymentFees, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
 import { titleOf } from "../src/activity";
 import { balance, history, stats } from "./fixtures";
 import type { Activity, StatEvent } from "../src/types";
@@ -95,6 +95,15 @@ describe("stats figures", () => {
     expect(summarize(events, spanOf("all", NOW, 0)).events).toBe(6);
   });
 
+  test("a hub backup's cost is a line of upkeep of its own, apart from a refresh", () => {
+    const events = [event({ id: "1", flow: "refreshed", fee_msat: 300 }), event({ id: "2", flow: "hub_backup", amount_msat: 0, fee_msat: 3100 })];
+    const f = summarize(events, spanOf("month", NOW, 0)).fees;
+    expect(f.total).toBe(3400);
+    expect(f.upkeep).toBe(300);
+    expect(f.backups).toBe(3100);
+    expect(paymentFees(f)).toBe(0);
+  });
+
   test("what sending cost leaves out moving, upkeep and contracts", () => {
     const events = [
       event({ id: "1", fee_msat: 1000 }),
@@ -104,6 +113,7 @@ describe("stats figures", () => {
     ];
     const f = summarize(events, spanOf("month", NOW, 0)).fees;
     expect(f.total).toBe(20_001_800);
+    expect(f.backups).toBe(0);
     expect(f.protection).toBe(20_000_000);
     expect(paymentFees(f)).toBe(1000);
   });
@@ -173,6 +183,19 @@ describe("home's next step", () => {
     expect(nextStep({ ...balance, onchain: 50_000 })).toEqual({ type: "onchain", coin: 50_000 });
     expect(nextStep({ ...balance, onchain: 0 })).toBeNull();
     expect(nextStep(null)).toBeNull();
+  });
+});
+
+describe("the lines of a hub backup", () => {
+  const lines: Activity[] = [{ ...history[0]!, kind: "sent" }, { ...history[0]!, kind: "hub_backup", id: "b" }];
+
+  test("are shown in every mode, named, and cost only", () => {
+    expect(shownHistory(lines, false)).toEqual(lines);
+    expect(shownHistory(lines, true)).toEqual(lines);
+    expect(titleOf({ kind: "hub_backup" })).toBe("Hub backup");
+    expect(costOnly("hub_backup")).toBe(true);
+    expect(paidOut("hub_backup")).toBe(true);
+    expect(signOf("hub_backup")).toBe(signOf("refreshed"));
   });
 });
 
