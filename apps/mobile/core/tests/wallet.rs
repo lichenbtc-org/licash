@@ -3440,6 +3440,60 @@ fn a_phone_shows_the_notes_each_line_of_its_history_spent_and_made() {
 }
 
 #[test]
+fn a_hub_backup_payment_is_a_line_of_its_own_and_not_a_refresh() {
+    use licash_mobile::{Flow, Way};
+
+    let net = Net::backing();
+    let light = Light::new(&net);
+    let phone = funded(&net, &light, "phone");
+    let refreshes = |phone: &Wallet| {
+        let history = phone.history().unwrap();
+        history
+            .iter()
+            .filter(|a| a.kind == Kind::Refreshed)
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = refreshes(&phone);
+
+    let round = phone.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!(round.written, 1, "{round:?}");
+
+    assert_eq!(refreshes(&phone), before, "the backup is no refresh");
+    let history = phone.history().unwrap();
+    let lines: Vec<_> = history
+        .iter()
+        .filter(|a| a.kind == Kind::HubBackup)
+        .collect();
+    assert_eq!(lines.len(), 1, "{history:?}");
+    let line = lines[0];
+    assert_eq!((line.state, line.amount_msat), (State::Done, 0));
+    let price_msat = phone.hub_backup_status().unwrap()[0].price_sat * 1_000;
+    assert!(line.fee_msat > price_msat, "{line:?}");
+    assert_eq!(line.detail, net.url);
+
+    assert!(matches!(
+        phone.details(Kind::HubBackup, line.id.clone()).unwrap(),
+        Details::Notes { hub } if hub == net.url
+    ));
+    let notes = phone.notes_of(Kind::HubBackup, line.id.clone()).unwrap();
+    assert!(!notes.spent.is_empty(), "{notes:?}");
+    assert_eq!(serde_json::to_value(Kind::HubBackup).unwrap(), "hub_backup");
+
+    let stats = phone.stats(light.clone()).unwrap();
+    let costs: Vec<_> = stats
+        .events
+        .iter()
+        .filter(|e| e.flow == Flow::HubBackup)
+        .collect();
+    assert_eq!(costs.len(), 1, "{:?}", stats.events);
+    assert_eq!(
+        (costs[0].id.as_str(), costs[0].way, costs[0].fee_msat),
+        (line.id.as_str(), Way::Licash, line.fee_msat)
+    );
+}
+
+#[test]
 fn a_phone_counts_what_it_did_and_what_it_cost_and_replays_its_balance() {
     use licash_mobile::{Flow, Way};
 

@@ -81,7 +81,8 @@ pub fn history<T: Transport>(
     // the notes its hub knew the amounts of, a reshaping) is a line of notes
     // kept private, told apart from the rest by its payee: the apps show them
     // in advanced mode only. One that pays an amount to itself was asked for:
-    // it is shown as paid to oneself.
+    // it is shown as paid to oneself. A price paid to a hub for an object of
+    // the backup is its own line, shown in every mode.
     // A bearer note is the line of the payment that made it; the payment
     // that swept one into the wallet is a receipt, marked as one.
     let bearers = wallet.bearers()?;
@@ -99,6 +100,7 @@ pub fn history<T: Transport>(
         let kind = match bearer {
             _ if sent.dust_donation => Kind::DustDonation,
             Some(_) => Kind::Bearer,
+            None if sent.paid_hub => Kind::HubBackup,
             None if to_self && sent.maintenance => Kind::Refreshed,
             None if to_self => Kind::SentToSelf,
             None => Kind::Sent,
@@ -317,6 +319,7 @@ pub fn notes_of<T: Transport>(
         | Kind::Funded
         | Kind::Lightning
         | Kind::Refreshed
+        | Kind::HubBackup
         | Kind::SentToSelf
         | Kind::Bearer => vec![id.clone()],
         Kind::DustDonation => match wallet.sends()?.iter().any(|s| s.id == id) {
@@ -403,7 +406,7 @@ pub fn details<T: Transport>(
 ) -> Result<Details, LicashError> {
     let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
     match kind {
-        Kind::Sent | Kind::Refreshed | Kind::SentToSelf | Kind::Bearer => {
+        Kind::Sent | Kind::Refreshed | Kind::HubBackup | Kind::SentToSelf | Kind::Bearer => {
             let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
             let hub = sent.ok_or_else(unknown)?.hub;
             Ok(Details::Notes { hub })

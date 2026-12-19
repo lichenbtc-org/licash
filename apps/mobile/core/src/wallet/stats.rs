@@ -73,6 +73,8 @@ pub enum Flow {
     Refreshed,
     /// A recovery contract bought.
     Protection,
+    /// A price paid to a hub to keep an object of the wallet's backup.
+    HubBackup,
 }
 
 /// One thing that happened.
@@ -482,6 +484,11 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
+        Kind::HubBackup => {
+            event.flow = Flow::HubBackup;
+            event.hub_fee_msat = Some(settled);
+            driven(&mut event);
+        }
         // Her own coin's, back as notes: no payment.
         Kind::Funded => return None,
         Kind::Received if records.own.contains(&line.id) => return None,
@@ -711,6 +718,18 @@ mod tests {
         assert_eq!(event.flow, Flow::Sent);
         assert_eq!(event.amount_msat, 800);
         assert_eq!((event.fee_msat, event.hub_fee_msat), (0, Some(0)));
+    }
+
+    #[test]
+    fn a_hub_backup_is_a_cost_of_its_own_that_the_hub_took() {
+        let records = records();
+        let at =
+            |state| line_event(&line("b", Kind::HubBackup, state, 0, 3_100, 10), &records).unwrap();
+        let done = at(State::Done);
+        assert_eq!(done.flow, Flow::HubBackup);
+        assert_eq!((done.fee_msat, done.hub_fee_msat), (3_100, Some(3_100)));
+        assert_eq!(at(State::Pending).fee_msat, 0);
+        assert_eq!(at(State::Failed).fee_msat, 0);
     }
 
     #[test]

@@ -1577,7 +1577,8 @@ pub enum Kind {
     Swap,
     /// Notes paid to the wallet itself, as their hub knew their amounts
     /// (refreshed), or reshaped: no amount paid away, only a fee. (An amount
-    /// paid to the wallet itself when asked is [`Kind::SentToSelf`].)
+    /// paid to the wallet itself when asked is [`Kind::SentToSelf`], and a
+    /// price paid to a hub for its backup is [`Kind::HubBackup`].)
     Refreshed,
     /// Her part of the coin a recovery contract took, issued to her as
     /// notes at its hub once its funding confirmed: a receipt, by its id.
@@ -1609,7 +1610,7 @@ pub enum Kind {
     /// A payment of an amount to the wallet's own address: nothing left the
     /// wallet but its `fee`, which is what it cost. Told apart from
     /// [`Kind::Refreshed`], which the wallet did for itself (a refresh or a
-    /// reshaping).
+    /// reshaping), and from [`Kind::HubBackup`].
     SentToSelf,
     /// A balance too small to pay out, given whole to the hub or bridge
     /// that held it ([`Wallet::donate_dust`]): its `amount` what was
@@ -1618,6 +1619,10 @@ pub enum Kind {
     /// is a line per spend, by the payment's id, and has notes; one to a
     /// bridge has none, and its `id` is the donation's.
     DustDonation,
+    /// A price paid to a hub to keep an object of the wallet's backup: no
+    /// amount paid away, its `fee` the price and the hub's due on the spend,
+    /// its `detail` the hub. It has notes, as a refresh does.
+    HubBackup,
 }
 
 /// The `detail` of the line of a bearer note made here and taken back.
