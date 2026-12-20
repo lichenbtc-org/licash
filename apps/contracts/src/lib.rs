@@ -485,7 +485,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             before: Some(SIGNET_GRAPH_19),
             before_points: Some(SIGNET_GRAPH_20),
             before_signatures: Some(SIGNET_GRAPH_21),
-            before_partial: None,
+            before_partial: Some(SIGNET_GRAPH_22),
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -501,7 +501,11 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// when this one changes ([`SIGNET_GRAPH_19`] for those of graph ids before
 /// [`licash::recovery::TX_LOCK_FROM`], [`SIGNET_GRAPH_20`] for those before
 /// [`licash::recovery::POINT_LOCKS_FROM`], [`SIGNET_GRAPH_21`] for those
-/// before [`licash::recovery::SIGNATURE_LOCKS_FROM`]). It reads signature
+/// before [`licash::recovery::SIGNATURE_LOCKS_FROM`], [`SIGNET_GRAPH_22`]
+/// for those before [`licash::recovery::PARTIAL_OWN_FROM`]). It values a
+/// lock of her own notes that one other spend shared inputs with by the
+/// inputs it kept, and reads an exit's transactions with minimal
+/// CompactSizes alone ([`SIGNET_PARTIAL_OWN`]). It reads signature
 /// locks, where the hub's response discloses the recipient's signature
 /// ([`SIGNET_SIGNATURE_LOCKS`]), point locks, paid by the
 /// scalar of a point ([`SIGNET_POINT_LOCKS`]), spends of 64 outputs a
@@ -519,6 +523,15 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// the payout's outputs is no response it proves. It reads the slim graph's
 /// Base too ([`SIGNET_SLIM`]).
 pub const SIGNET: [u8; 32] =
+    hex!("00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30");
+
+/// The program of the contracts of graph ids from
+/// [`licash::recovery::SIGNATURE_LOCKS_FROM`] (22) before
+/// [`licash::recovery::PARTIAL_OWN_FROM`], which hubs quoted before
+/// [`SIGNET`]: the contracts that opened under it are proven with it alone,
+/// and a holder opening a quote of such a graph names it
+/// ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
+pub const SIGNET_GRAPH_22: [u8; 32] =
     hex!("00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8");
 
 /// The program of the contracts of graph ids from
@@ -555,7 +568,7 @@ pub const SIGNET_GRAPH_19: [u8; 32] =
 /// program built with that rule, the one before it moved to
 /// [`SIGNET_BEFORE`]. Hubs quote a graph of that id only when it is, and
 /// holders refuse one that is quoted otherwise.
-pub const SIGNET_PARTIAL_OWN: bool = false;
+pub const SIGNET_PARTIAL_OWN: bool = true;
 
 /// Whether [`SIGNET`] reads signature locks, where the hub's response
 /// discloses the recipient's signature, of a contract of graph id
@@ -649,15 +662,20 @@ pub const CHAIN: [u8; 32] =
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
-/// did are played still if of a Base this build reads: the graph 21 ones
-/// ([`SIGNET_GRAPH_21`]), the graph 20 ones ([`SIGNET_GRAPH_20`]) and the
+/// did are played still if of a Base this build reads: the graph 22 ones
+/// ([`SIGNET_GRAPH_22`]), the graph 21 ones ([`SIGNET_GRAPH_21`]), the graph 20 ones ([`SIGNET_GRAPH_20`]) and the
 /// graph 19 ones, of the first value notes ([`SIGNET_GRAPH_19`]). Value notes (Base `\x08`,
 /// notes of a hidden amount) were a reset, and this build reads no Base of a
 /// contract proven with a program before them. Those contracts (of
 /// `002cc80cabd3…` and `006df8db48316…`, kept in `sp1/programs/` up to the
 /// commit that moved, and of the RISC Zero programs before in `r0/programs/`)
 /// are played by the release before alone.
-pub const SIGNET_BEFORE: [[u8; 32]; 3] = [SIGNET_GRAPH_21, SIGNET_GRAPH_20, SIGNET_GRAPH_19];
+pub const SIGNET_BEFORE: [[u8; 32]; 4] = [
+    SIGNET_GRAPH_22,
+    SIGNET_GRAPH_21,
+    SIGNET_GRAPH_20,
+    SIGNET_GRAPH_19,
+];
 
 /// The programs contracts on `profile` opened under before the one they
 /// open under now ([`trust`]): played still, of a Base this build reads.
@@ -844,18 +862,20 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8"),
+            hex!("00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
         // Emptied at the note format v3, v4 and v5, at the move to SP1
         // (Base v7) and at value notes (Base v8), whose builds read no
         // earlier Base: otherwise a program contracts opened under is never
-        // to go. The programs hubs quoted before, graph 21's (point locks),
+        // to go. The programs hubs quoted before, graph 22's (signature
+        // locks), graph 21's (point locks),
         // graph 20's (transaction locks) and graph 19's, are the ones
         // since, newest first.
         assert_eq!(
             SIGNET_BEFORE,
             [
+                hex!("00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8"),
                 hex!("00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324"),
                 hex!("008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854"),
                 hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a"),
@@ -865,24 +885,29 @@ mod tests {
 
     /// A contract opens under the program of its graph: graph 19's before
     /// transaction locks, graph 20's from them to point locks, graph 21's
-    /// from them to signature locks, the one that reads those from them on,
-    /// where a hub quotes any.
+    /// from them to signature locks, graph 22's from them to the partial
+    /// recovery of a lock of her own notes, the one that reads that from
+    /// them on, where a hub quotes any.
     #[test]
     fn a_contract_is_proven_with_the_program_of_its_graph() {
         let tx = licash::recovery::TX_LOCK_FROM;
         let points = licash::recovery::POINT_LOCKS_FROM;
         let signatures = licash::recovery::SIGNATURE_LOCKS_FROM;
+        let partial = licash::recovery::PARTIAL_OWN_FROM;
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             let trusted = trust(profile).unwrap();
             assert!(trusted.tx_locks && trusted.point_locks && trusted.signature_locks);
+            assert!(trusted.partial_own);
             assert_eq!(trusted.program_for(tx - 1), SIGNET_GRAPH_19);
             assert_eq!(trusted.program_for(tx), SIGNET_GRAPH_20);
             assert_eq!(trusted.program_for(points - 1), SIGNET_GRAPH_20);
             assert_eq!(trusted.program_for(points), SIGNET_GRAPH_21);
             assert_eq!(trusted.program_for(signatures - 1), SIGNET_GRAPH_21);
-            assert_eq!(trusted.program_for(signatures), SIGNET);
-            assert_eq!(trusted.program_for(signatures + 1), SIGNET);
-            for graph in [tx - 1, tx, points, signatures] {
+            assert_eq!(trusted.program_for(signatures), SIGNET_GRAPH_22);
+            assert_eq!(trusted.program_for(partial - 1), SIGNET_GRAPH_22);
+            assert_eq!(trusted.program_for(partial), SIGNET);
+            assert_eq!(trusted.program_for(partial + 1), SIGNET);
+            for graph in [tx - 1, tx, points, signatures, partial] {
                 assert!(plays(profile, &trusted.program_for(graph)));
             }
         }

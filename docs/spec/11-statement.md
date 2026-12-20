@@ -420,7 +420,8 @@ A contract's Base names the statement program (`recipe.program`) and the setup (
 | Statement | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` | Graph ids below 20 |
 | Statement | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` | Graph id 20 |
 | Statement | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` | Graph id 21 |
-| Statement | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` | Graph ids 22 and above (the program hubs open new contracts under) |
+| Statement | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` | Graph id 22 |
+| Statement | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` | Graph ids 23 and above (the program hubs open new contracts under) |
 
 These are the ids on signet and Mutinynet (one set serves both: the program reads the profile of the checkpoint, and the Base's digest binds it). A contract is proven with the program its Base names for as long as it lives, so older programs stay. Mainnet has none: a build opens no contract there. On regtest the mock authority is used ([Mock](#mock)).
 

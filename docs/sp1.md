@@ -67,7 +67,8 @@ hub's prover lacking one responds to no contested claim of its contracts
 | signet | `hp` (the Hub's statement), value notes (graph id 19, Base `\x08`), in `SIGNET_BEFORE` (`SIGNET_GRAPH_19`) | `00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a` |
 | signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20), in `SIGNET_BEFORE` (`SIGNET_GRAPH_20`) | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
 | signet | `hp`, point locks (graph id 21), in `SIGNET_BEFORE` (`SIGNET_GRAPH_21`) | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
-| signet | `hp`, signature locks (graph id 22 and on), `SIGNET` | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
+| signet | `hp`, signature locks (graph id 22), in `SIGNET_BEFORE` (`SIGNET_GRAPH_22`) | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
+| signet | `hp`, partial recovery of a lock of her own notes and minimal CompactSizes (graph id 23 and on), `SIGNET` | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
 
 Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
 was: no contract opened before is read or proven by this release, so
@@ -120,6 +121,19 @@ one that does. The chain program is that of `sp1/hp-guest/chain.id` still,
 helpers the statement reads a recipient's signature through. The contracts of
 graphs 19 to 21 keep their programs and fixtures: persisted contexts bound to
 a Base keep the program it names.
+
+Graph 23 (the partial recovery of a lock of her own notes,
+[`licash::recovery::PARTIAL_OWN_FROM`], and minimal CompactSizes,
+[`licash::recovery::MINIMAL_SIZES_FROM`]) is the next: `00959fd8…` moved to
+`SIGNET_BEFORE` (`SIGNET_GRAPH_22`), and `SIGNET` is `00a51b69…`.
+`Trust::program_for` names `00959fd8…` for 22 and `00a51b69…` from 23 on
+(`Trust::before_partial` holds the one of 22). A holder refuses a quote of
+graph 23 under a program that does not value such a lock
+(`Trust::partial_own`). The chain program is that of `sp1/hp-guest/chain.id`
+still, `51c88711…` (a build of it from this commit gives `3f80c35e…`, as
+`crates/licash` changed, and is not used). `00a51b69…` was built by
+`sp1/build-guest.sh hp` from commit `abf5befa`, twice, to the same ELF
+(`5dbd58da…`).
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a
@@ -441,6 +455,28 @@ decided by the pinned program as the library decides it, in
 `the_pinned_program_decides_what_the_current_code_exports`; its cycles were
 not measured. The chained answered input was not run again (it needs a proof
 of the chain program).
+
+Program `00a51b69…` (graph 23) decides the same inputs of `export_` as
+`00959fd8…` does, journal for journal, at most 0.2% more cycles (executed
+from this checkout's exports, December 2026, both programs on the same
+inputs): `answered-64` 76.04 M against 76.04 M, `worst-64` 92.42 M against
+92.43 M, `worst-alone-64` 83.93 M against 83.94 M, `worst-128` 111.42 M
+against 111.43 M, `worst-tx-64` 51.92 M against 51.93 M, `tx-evidence-64`
+108.56 M against 108.56 M, `signature-lock` 9.78 M and `point-locks` 13.52 M
+on both. Its own inputs (`export_partial_own_inputs`, graph 23, chained, 6
+headers shown, no disclosure slot used):
+
+| Input | Bytes | Gas | Planned |
+|---|---|---|---|
+| `partial-own`: a lock of her own notes of 4 notes of 4 sat, refund 14, fee 2, one other spend of 3 inputs sharing 2, cited by both (owed 6) | 15 515 | 14.06 M | 68.9 M |
+| `partial-own-worst`: two locks of 49 notes (the most a publication of 64 000 bytes holds), each shared by two spends of 64 inputs and 64 outputs, each cited by its 49 shared inputs (owed 0) | 116 589 | 175.13 M | 381.4 M |
+
+`partial-own-worst` is the dearest statement measured, 58% above `worst-128`:
+from graph 23 a spend is cited by every input it shares with a lock of her
+own notes, 196 signatures here. It is bound by the publication's size (one
+lock of 64 notes, 116.9 M; three of 32, 173.6 M; 48 of one, 147.2 M), and the
+hub's plan holds it at 2.2 times. `00959fd8…` refuses it, and takes
+`partial-own` as owed at least what it owes (0).
 
 The times below were measured before value notes, on the gas of the "before" column; they
 are not measured again, and a CPU proof of
