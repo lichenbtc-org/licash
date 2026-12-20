@@ -82,6 +82,8 @@ fun Home(
     // A swipe up opens the history, wherever it starts: what the middle,
     // which scrolls, leaves of one, and one over the rest.
     val up by rememberUpdatedState(history)
+    // Payments waiting for this wallet to accept, if any: read from what it keeps, the hubs asked once in a while.
+    val receipts = rememberReceiptFeed(engine, poll = true)
     val far = with(LocalDensity.current) { 64.dp.toPx() }
     val pull = remember(far) {
         object : NestedScrollConnection {
@@ -126,6 +128,7 @@ fun Home(
             ) {
                 Total(ui, open = { money(null) }, onchain = { money(ON_BITCOIN) })
                 Going(ui, money, history, open)
+                IncomingReview(engine, receipts)
                 // One thing to do next, if any: a first vault guided.
                 Suggested(engine, ui, money, protect, open) { setup(null) }
                 FirstCatchUp(engine, ui)

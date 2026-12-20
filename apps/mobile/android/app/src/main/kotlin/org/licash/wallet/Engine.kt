@@ -2795,11 +2795,12 @@ class Engine(context: Context) {
     /**
      * Act on the signed-receipt `request`, a JSON text ([ReceiptRequest]),
      * and answer as the core does, a JSON text ([ReceiptAnswer]). What is
-     * paid, locked or accepted changes the balance, so it is looked at again.
+     * paid, locked or accepted changes the balance, so it is looked at again,
+     * unless `changes` is false: a read (hubs, inspect, preview, local) leaves it be.
      */
-    suspend fun receiptAction(request: String): Result<String> = io {
+    suspend fun receiptAction(request: String, changes: Boolean = true): Result<String> = io {
         val answer = locked { it.receiptAction(request) }
-        refresh()
+        if (changes) refresh()
         answer
     }
 

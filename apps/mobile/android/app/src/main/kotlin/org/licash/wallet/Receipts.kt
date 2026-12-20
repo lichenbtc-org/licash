@@ -1,5 +1,8 @@
 package org.licash.wallet
 
+import org.licash.core.Activity
+import org.licash.core.PayQuote
+
 /**
  * Signed receipts: a payment that comes back with the recipient's signed
  * acknowledgment, of an invoice the recipient issued (the signature
@@ -35,6 +38,18 @@ internal data class ReceiptTerms(
     val url: String,
     val id: String?,
     val attribution: Attribution,
+    /** Where a payment to accept stands at its hub, and what accepting it risks, in the core's words: none for an invoice. */
+    val state: String? = null,
+    val protection: String? = null,
+)
+
+/** What paying or sending would cost and lock now, and until when: the limits the payment is then held to. */
+internal data class ReceiptPreview(
+    val feeMsat: ULong,
+    val lockedMsat: ULong,
+    val expiry: ULong,
+    val amountMsat: ULong,
+    val url: String,
 )
 
 /** A receipt verified on this device: nothing to pay or accept, and the recipient's identifier to compare. */
@@ -64,6 +79,14 @@ internal data class ReceiptLine(
     val state: String,
     val attribution: Attribution,
     val receipt: String?,
+    val url: String = "",
+    val feeMsat: ULong = 0uL,
+    /** When it happened, in seconds since 1970, if known. */
+    val at: Long? = null,
+    /** Read from what the wallet kept, not asked of the hub just now. */
+    val stale: Boolean = false,
+    /** A payment sent, whose recipient was told by an encrypted notice. */
+    val delivered: Boolean = false,
 )
 
 /** What `inspect` found: terms to pay or accept, or a receipt already signed. */
@@ -75,15 +98,40 @@ internal sealed interface ReceiptRead {
 /** The requests of `receiptAction`, each as the JSON text the core reads. */
 internal object ReceiptRequest {
     fun hubs(): String = json("action" to "hubs")
+    /** The legacy listing, kept as the core has it: the live screens ask [sync]. */
     fun list(): String = json("action" to "list")
+
+    /** The lines as [list] has them, with whether each was delivered, the hubs asked: what the screens look for. */
+    fun sync(): String = json("action" to "sync")
+
+    /** The same lines as [sync], from what the wallet keeps: nothing asked of a hub. */
+    fun local(): String = json("action" to "local")
     fun inspect(text: String): String = json("action" to "inspect", "text" to text)
-    fun pay(text: String): String = json("action" to "pay", "text" to text)
+
+    /** What paying the invoice `text` would cost and lock. */
+    fun preview(text: String): String = json("action" to "preview", "text" to text)
+
+    /** What sending `amountMsat` to the static `code` under a signature lock would cost and lock. */
+    fun preview(url: String, code: String, amountMsat: ULong, description: String): String =
+        json("action" to "preview", "url" to url, "code" to code, "amount_msat" to amountMsat, "description" to description)
+
+    /** Pay the invoice `text`, held to `limits` (what was previewed and shown) if given. */
+    fun pay(text: String, limits: ReceiptPreview? = null): String = json("action" to "pay", "text" to text, *held(limits))
     fun accept(text: String): String = json("action" to "accept", "text" to text)
     fun invoice(url: String, amountMsat: ULong, description: String): String =
         json("action" to "invoice", "url" to url, "amount_msat" to amountMsat, "description" to description)
 
-    fun send(url: String, code: String, amountMsat: ULong, description: String): String =
-        json("action" to "send", "url" to url, "code" to code, "amount_msat" to amountMsat, "description" to description)
+    fun send(url: String, code: String, amountMsat: ULong, description: String, limits: ReceiptPreview? = null): String =
+        json(
+            "action" to "send", "url" to url, "code" to code, "amount_msat" to amountMsat, "description" to description,
+            *held(limits),
+        )
+
+    private fun held(limits: ReceiptPreview?): Array<Pair<String, Any>> = if (limits == null) {
+        emptyArray()
+    } else {
+        arrayOf("max_fee_msat" to limits.feeMsat, "max_locked_msat" to limits.lockedMsat, "expiry" to limits.expiry)
+    }
 }
 
 /** The answers of `receiptAction`, each checked: a wrong shape throws [UNEXPECTED_RECEIPT], never a half-read receipt. */
@@ -110,7 +158,13 @@ internal object ReceiptAnswer {
         }
         val id = x["id"]
         if (id != null && id !is String) unexpected()
-        return ReceiptRead.Terms(ReceiptTerms(invoice, amount, description, expiry, url, id as String?, attribution))
+        return ReceiptRead.Terms(
+            ReceiptTerms(invoice, amount, description, expiry, url, id as String?, attribution, x.optionalText("state"), x.optionalText("protection")?.takeIf { it.isNotEmpty() }),
+        )
+    }
+
+    fun preview(answer: String): ReceiptPreview = obj(answer).let {
+        ReceiptPreview(it.count("fee_msat"), it.count("locked_msat"), it.count("expiry"), it.count("amount_msat"), it.text("url"))
     }
 
     fun invoice(answer: String): ReceiptIssued = obj(answer).let { ReceiptIssued(it.nonEmpty("text"), it.count("expiry")) }
@@ -134,6 +188,11 @@ internal object ReceiptAnswer {
             it.text("state"),
             it.attribution(),
             (receipt as String?)?.takeIf { r -> r.isNotEmpty() },
+            it.optionalText("url").orEmpty(),
+            if (it["fee_msat"] == null) 0uL else it.count("fee_msat"),
+            it["at"]?.let { at -> (at as? Long)?.takeIf { n -> n >= 0 } ?: unexpected() },
+            it.optionalFlag("stale"),
+            it.optionalFlag("delivered"),
         )
     }
 
@@ -155,6 +214,10 @@ internal object ReceiptAnswer {
     private fun Map<String, Any?>.nonEmpty(key: String): String = text(key).also { if (it.isEmpty()) unexpected() }
 
     private fun Map<String, Any?>.flag(key: String): Boolean = this[key] as? Boolean ?: unexpected()
+
+    private fun Map<String, Any?>.optionalText(key: String): String? = this[key]?.let { it as? String ?: unexpected() }
+
+    private fun Map<String, Any?>.optionalFlag(key: String): Boolean = this[key]?.let { it as? Boolean ?: unexpected() } ?: false
 
     private fun Map<String, Any?>.count(key: String): ULong {
         val n = this[key] as? Long ?: unexpected()
@@ -282,8 +345,33 @@ internal fun canShareOffer(line: ReceiptLine): Boolean = !line.incoming && line.
 internal fun proofIdLabel(attribution: Attribution): String =
     if (attribution == Attribution.INVOICE) "Order reference" else "Lock"
 
-/** Whether a line can still be accepted: pending, and coming to this wallet. */
-internal fun canAccept(line: ReceiptLine): Boolean = line.incoming && line.state == "pending"
+/** Whether a line can still be accepted: pending as the hub said it just now, and coming to this wallet. */
+internal fun canAccept(line: ReceiptLine): Boolean = line.incoming && line.state == "pending" && !line.stale
+
+/**
+ * Whether a line coming to this wallet must be asked of its hub again before
+ * any action: what is kept of it is old, or does not say where it stands.
+ */
+internal fun needsInspect(line: ReceiptLine): Boolean = line.incoming && (line.stale || line.state == "unknown")
+
+/** The line as the hub just said it stands: its state, and no longer old. */
+internal fun inspected(line: ReceiptLine, terms: ReceiptTerms): ReceiptLine =
+    line.copy(state = terms.state ?: line.state, stale = terms.state == null && line.stale)
+
+/** Whether a line is a payment to this wallet worth showing for review: waiting for it, or not known well enough to say. */
+internal fun reviewable(line: ReceiptLine): Boolean = line.incoming && (line.state == "pending" || needsInspect(line))
+
+/** A line's state in words, with those of a payment that is returning, failed, a repeat or not known. */
+internal fun lineStateWords(line: ReceiptLine): String = when (line.state) {
+    "refunding" -> "Returning"
+    "failed" -> "Failed"
+    "duplicate" -> "Already paid once"
+    "unknown" -> if (line.stale) "Checking…" else "Not known yet"
+    else -> stateWords(line.state, line.incoming)
+}
+
+/** Whether a line is still waiting on something: a payment to accept or one the hub has not settled. */
+internal fun unsettled(line: ReceiptLine): Boolean = line.state == "pending" || line.state == "refunding"
 
 /** Those waiting for this wallet to accept first, then the other pending ones, then the rest, each in the order given. */
 internal fun ordered(lines: List<ReceiptLine>): List<ReceiptLine> =
@@ -292,6 +380,151 @@ internal fun ordered(lines: List<ReceiptLine>): List<ReceiptLine> =
 /** The lines as one text to keep: each receipt a signed receipt can be checked from, one per line. */
 internal fun receiptsExport(lines: List<ReceiptLine>): String? =
     lines.mapNotNull { it.receipt }.takeIf { it.isNotEmpty() }?.joinToString("\n")
+
+/** What is pasted or scanned that is a signed receipt's text, not a code to pay: an order or a proof. */
+internal fun isReceiptText(text: String): Boolean {
+    val t = text.trim()
+    return t.startsWith("licash-receipt:") || t.startsWith("licash-proof:")
+}
+
+/**
+ * Whether a code being paid is one a receipt can be asked of at all: an ordinary
+ * payment of a code with no reference of its own, not one only visited, nor
+ * a cash-out, nor a bearer note taken.
+ */
+internal fun receiptAllowed(visit: Boolean, reference: String?, cashOut: Boolean, bearerOnly: Boolean): Boolean =
+    !visit && reference == null && !cashOut && !bearerOnly
+
+/**
+ * The hub a receipt would be asked of: the one that would actually pay, as the
+ * quote says, if it is one of the wallet's paying with its own notes (no swap, no
+ * reference) and holds payments for a signature. None otherwise: the option is
+ * then not offered, and never put in place of what was asked.
+ */
+internal fun receiptHub(quote: PayQuote, hubs: List<ReceiptHub>): ReceiptHub? {
+    if (!quote.trusted || quote.swapFrom != null || quote.reference != null) return null
+    return hubs.firstOrNull { it.signatures && it.url.trimEnd('/') == quote.hub.trimEnd('/') }
+}
+
+/** Why a signed description is not enough to ask for a receipt, or null if it is. */
+internal fun signedWhy(description: String): String? {
+    val words = description.trim()
+    return when {
+        words.isEmpty() -> NEEDS_DESCRIPTION
+        words.toByteArray(Charsets.UTF_8).size > MAX_DESCRIPTION || words.codePoints().anyMatch(::isControl) ->
+            "Use plain text up to $MAX_DESCRIPTION UTF-8 bytes."
+        else -> null
+    }
+}
+
+/** What a payment costs in all: what is paid and the hub's fee. */
+internal fun totalMsat(preview: ReceiptPreview): ULong = preview.amountMsat + preview.feeMsat
+
+/** Said where a payment asks for a receipt: what it is, and that the ordinary payment is not the fallback. */
+internal const val NO_RECEIPT_HERE =
+    "This payment can't carry a signed receipt: it needs one hub of yours that pays with its own notes and holds payments " +
+        "for a signature. Nothing is sent without one. Turn the receipt off to pay as usual."
+
+internal const val CHECKING_RECEIPT = "Checking whether this payment can carry a signed receipt…"
+
+internal const val REQUIRE_RECEIPT_SAYS =
+    "The recipient signs for this payment once they accept it. If it can't be sent this way, nothing is sent: it is never " +
+        "paid as an ordinary payment instead."
+
+internal const val SIGNED_DESCRIPTION_SAYS = "The recipient signs this description. Replaces the note and your address."
+
+/** Said of an invoice, where it is made: its identity is the main one only. */
+internal const val INVOICE_IDENTITY_SAYS =
+    "Invoices with a signed receipt are issued by your main identity only, not by a separate one."
+
+/** Said when what the hub's payment would cost and lock changed since it was shown: the payment is refused, never made at a new price. */
+internal const val PREVIEW_CHANGED = "The price changed since it was shown. Check it again before you confirm."
+
+/** Said before an invoice is paid: one payment is accepted, but its secret opens every payment to it, as the web wallet says. */
+internal const val INVOICE_ONCE_SAYS =
+    "Pay this invoice only once. The recipient\u2019s wallet accepts one payment, but the same secret can unlock every " +
+        "payment to this invoice. A refund is not guaranteed."
+
+/** How often receipts are asked of the hubs when a screen opens, and while it stays open in the foreground, in ms. */
+internal const val RECEIPT_ENTRY_GAP_MS = 15_000L
+internal const val RECEIPT_POLL_MS = 30_000L
+
+/**
+ * The lines read from what the wallet keeps (`local`) with what was last
+ * checked at a hub kept over them: a line that `local` can only call old
+ * keeps the state a check gave it, never one asked about again, so that a
+ * pending payment does not turn unknown by moving to another screen.
+ */
+internal fun keepChecked(previous: List<ReceiptLine>?, local: List<ReceiptLine>): List<ReceiptLine> {
+    if (previous.isNullOrEmpty()) return local
+    val known = previous.filter { !it.stale }.associateBy { it.id.lowercase() }
+    return local.map { line ->
+        val checked = known[line.id.lowercase()]
+        if (line.stale && checked != null && checked.text == line.text) checked else line
+    }
+}
+
+/** Said where a payment to accept is not known to be pending, when the core gives no protection words of its own. */
+internal const val UNKNOWN_SAYS = "Where this payment stands isn't known, so it can't be accepted now. Check it again later."
+
+/** Whether an offer to accept can be, as its hub says it stands: pending only. */
+internal fun acceptable(terms: ReceiptTerms): Boolean = !terms.invoice && terms.state == "pending"
+
+/** What Accept's refusal says, for an offer that is not pending: where it stands, in words. */
+internal fun notAcceptable(terms: ReceiptTerms): String = when (terms.state) {
+    "paid" -> "Already accepted and paid."
+    "refunded" -> "Returned to the payer."
+    "expired" -> "Expired: it can't be accepted any more."
+    "duplicate" -> "A payment for this order was already accepted."
+    "refunding", "failed" -> "It is being returned or failed: it can't be accepted."
+    else -> "Where it stands isn't known. Check again before accepting."
+}
+
+/** Not asked of the hubs more than once in `gapMs`, unless asked by hand: marks its time before the ask, so a failure is not retried at once. */
+internal class SyncGate(private val gapMs: Long) {
+    private var last: Long? = null
+
+    fun take(now: Long, force: Boolean = false): Boolean {
+        val before = last
+        if (!force && before != null && now - before < gapMs) return false
+        last = now
+        return true
+    }
+}
+
+/** A line of Activity: one of the wallet's own, with the receipt line that is the same payment if any, or a receipt line alone. */
+internal sealed interface Merged {
+    val line: ReceiptLine?
+
+    data class Plain(val activity: Activity, override val line: ReceiptLine?) : Merged
+    data class Only(override val line: ReceiptLine) : Merged
+}
+
+private fun same(a: String, b: String): Boolean = a.equals(b, ignoreCase = true)
+
+/**
+ * Activity with its receipts: each receipt line sharing the stable id of a line of
+ * `all` (the whole history) joins that line, never a second one beside it; the
+ * others stand alone, those waiting first, the rest where their time puts them
+ * among `visible` (the history as filtered), no time at the end. With `pending`,
+ * only the waiting ones stand alone.
+ */
+internal fun mergedActivity(all: List<Activity>, visible: List<Activity>, lines: List<ReceiptLine>, pending: Boolean): List<Merged> {
+    val owned = lines.filter { line -> all.any { same(it.id, line.id) } }
+    val plain = visible.map { a -> Merged.Plain(a, owned.firstOrNull { same(it.id, a.id) }) }
+    val alone = ordered(lines.filter { it !in owned }.distinctBy { it.id.lowercase() })
+        .filter { !pending || unsettled(it) }
+        .map { Merged.Only(it) }
+    val (first, rest) = alone.partition { unsettled(it.line) }
+    val out = ArrayList<Merged>(first)
+    out.addAll(plain)
+    for (r in rest.sortedByDescending { it.line.at ?: Long.MIN_VALUE }) {
+        val at = r.line.at
+        val before = if (at == null) -1 else out.indexOfFirst { it is Merged.Plain && (it.activity.at ?: Long.MAX_VALUE) < at }
+        if (before < 0) out.add(r) else out.add(before, r)
+    }
+    return out
+}
 
 private fun json(vararg fields: Pair<String, Any>): String = fields.joinToString(",", "{", "}") { (k, v) ->
     "${quoted(k)}:" + if (v is String) quoted(v) else v.toString()

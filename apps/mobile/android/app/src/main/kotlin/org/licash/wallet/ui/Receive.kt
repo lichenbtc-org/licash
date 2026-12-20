@@ -125,6 +125,10 @@ internal fun invoiceOnlineWords(way: Way, request: String?): String? =
 /** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
+/** The Licash tab's two pages: the payment code, and an invoice with a signed receipt. */
+internal const val CODE_MODE = "Payment code"
+internal const val INVOICE_MODE = "Invoice"
+
 /** The last tab: the other ways to be paid, a bearer note to take, a payment file to open. */
 internal const val OTHER_TAB = "Other"
 
@@ -349,6 +353,9 @@ internal fun Receive(
     var copied by remember { mutableStateOf(false) }
     // The Other tab's list, in place of a way.
     var listing by rememberSaveable { mutableStateOf(false) }
+    // The Licash tab's second page: an invoice with a signed receipt, in place of the payment code.
+    var invoiceMode by rememberSaveable { mutableStateOf(false) }
+    val receipts = rememberReceiptFeed(engine, poll = true)
     val ui by engine.ui.collectAsState()
     // A provider's node makes the invoice, hubs making none: looked for
     // out of sight, unknown (null) until it answers, the last answer kept
@@ -611,6 +618,7 @@ internal fun Receive(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(16.dp))
+            IncomingReview(engine, receipts)
             received?.let {
                 // Opening its line of the history, once known.
                 val line = receivedLine
@@ -675,6 +683,19 @@ internal fun Receive(
                     textAlign = TextAlign.Center,
                 )
                 return@Column
+            }
+            // The payment code, or an invoice with a signed receipt, which the main identity makes.
+            if (way == Way.CODE && !editing) {
+                Segmented(
+                    listOf(CODE_MODE, INVOICE_MODE),
+                    if (invoiceMode) 1 else 0,
+                    Modifier.fillMaxWidth().testTag("code-mode"),
+                ) { invoiceMode = it == 1 }
+                Spacer(Modifier.height(16.dp))
+                if (invoiceMode) {
+                    InvoiceMaker(engine)
+                    return@Column
+                }
             }
             // Which identity the Licash address is: said where it shows, and picked from there.
             if (way == Way.CODE && !editing) {
@@ -836,8 +857,8 @@ internal fun Receive(
             }
         }
         Row(Modifier.padding(vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (listing) {
-                // The list has no amount to ask or code to copy.
+            if (listing || (way == Way.CODE && invoiceMode && !noHub)) {
+                // The list has no amount to ask or code to copy, nor has an invoice, which has its own buttons.
             } else if (noHub) {
                 // No code to copy or amount to ask: a hub to add, once the hubs are known.
                 if (ui.loaded && addHub != null) {

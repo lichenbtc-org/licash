@@ -159,6 +159,8 @@ fun ActivityDetails(
         Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], contract?.reserve, contract?.funded?.takeIf { it > 0uL }, notes, sentIn)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
+        // Its signed receipt, if it has one: accept what waits, hand over the offer, show the receipt.
+        ReceiptDetail(engine, rememberReceiptFeed(engine, sync = false), activity.id, leave = back)
         // A bearer note waiting: where its code is, and where to take it back.
         if (activity.kind == Kind.BEARER && activity.state == State.PENDING && bearers != null) {
             Group("") {

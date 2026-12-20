@@ -89,6 +89,15 @@ import org.licash.wallet.compared
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
+import org.licash.wallet.isReceiptText
+import org.licash.wallet.CHECKING_RECEIPT
+import org.licash.wallet.NO_RECEIPT_HERE
+import org.licash.wallet.ReceiptAnswer
+import org.licash.wallet.ReceiptHub
+import org.licash.wallet.ReceiptRequest
+import org.licash.wallet.receiptAllowed
+import org.licash.wallet.receiptHub
+import org.licash.wallet.signedWhy
 import org.licash.wallet.noHub
 import org.licash.wallet.noPayout
 import org.licash.wallet.contractEndsSoonSaid
@@ -114,6 +123,8 @@ private sealed interface Step {
         val memo: String? = null,
     ) : Step
     data object Planning : Step
+    /** A signed receipt's text, read and reviewed: an invoice to pay, a payment to accept, or a receipt to verify. */
+    data class Receipt(val text: String) : Step
     /** Swapping through `provider`, named `through`, if chosen. */
     data class Review(
         val code: String,
@@ -229,6 +240,8 @@ fun Send(
     val stages = rememberActionProgress()
     var empty by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    // A static Licash code paid only with a receipt the recipient signs: asked for, off unless turned on.
+    var signed by remember { mutableStateOf<SignedPayment?>(null) }
     var cameraDenied by remember { mutableStateOf(false) }
     // The first step's other mode: bearer notes, in place of paying someone.
     var bearerMode by rememberSaveable { mutableStateOf(false) }
@@ -263,6 +276,9 @@ fun Send(
             coinTarget = null
             back()
         }
+    }
+    signed?.let { payment ->
+        SignedSend(engine, payment, close = { signed = null }, leave = { signed = null; back() })
     }
     // What providers pay out to the address being paid, once known: said on the amount step.
     var addressRange by remember { mutableStateOf<PayoutRange?>(null) }
@@ -385,6 +401,11 @@ fun Send(
     }
 
     fun read(text: String) {
+        signed = null
+        if (cashOut == null && !bearerOnly && isReceiptText(text)) {
+            step = Step.Receipt(text.trim())
+            return
+        }
         step = Step.Busy(READING)
         scope.launch(stages.begin()) {
             step = engine.scanned(text).fold(
@@ -655,9 +676,18 @@ fun Send(
                                     if (cashOut == null && !bearerOnly) Contacts(engine, ui) { read(it.code) }
                                 }
                             }
-                            is Step.Paying -> Paying(engine, ui, s, {
-                                NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it }, s.reference)
-                            }, { planAll(s) }) { amount, shown -> plan(s, amount, shown) }
+                            is Step.Paying -> Paying(
+                                engine,
+                                ui,
+                                s,
+                                {
+                                    NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it }, s.reference)
+                                },
+                                { planAll(s) },
+                                receiptAllowed(s.visit, s.reference, cashOut != null, bearerOnly),
+                                { signed = it },
+                            ) { amount, shown -> plan(s, amount, shown) }
+                            is Step.Receipt -> ReceiptReview(engine, s.text, back)
                             is Step.Busy -> Middle("${s.doing}…")
                             Step.Planning -> Middle("Getting the price…")
                             is Step.Review -> Review(
@@ -1021,6 +1051,8 @@ private fun Paying(
     s: Step.Paying,
     noting: @Composable () -> Unit,
     all: () -> Unit,
+    receiptAllowed: Boolean,
+    signedPay: (SignedPayment) -> Unit,
     pay: (amount: ULong?, shown: ULong?) -> Unit,
 ) {
     var amount by remember { mutableStateOf(s.asked?.toLong()) }
@@ -1033,6 +1065,27 @@ private fun Paying(
         delay(250)
         exact = engine.payFee(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
     }
+    // A receipt, asked for by the payer: only where the hub that would actually pay (as quoted: its own notes, no
+    // swap) holds payments for a signature. Asked again as the amount changes, and forgotten with the code.
+    var requireReceipt by remember(s.code) { mutableStateOf(false) }
+    var signedWords by remember(s.code) { mutableStateOf("") }
+    var receiptAt by remember(s.code) { mutableStateOf<ReceiptHub?>(null) }
+    var checkingReceipt by remember(s.code) { mutableStateOf(receiptAllowed) }
+    LaunchedEffect(s.code, amount, ui.balance, receiptAllowed) {
+        receiptAt = null
+        checkingReceipt = false
+        if (!receiptAllowed) return@LaunchedEffect
+        val a = amount?.takeIf { it > 0 } ?: return@LaunchedEffect
+        checkingReceipt = true
+        delay(250)
+        val quote = engine.payQuote(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
+        val hubs = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs).getOrNull()
+        receiptAt = if (quote != null && hubs != null) receiptHub(quote, hubs) else null
+        checkingReceipt = false
+    }
+    // Asked for, it is never put aside for an ordinary payment: not offered, it waits and says why.
+    val receipt = requireReceipt
+    val receiptStands = receiptAt
     // Else the most a hub would charge: the code may name several.
     val estimatedHub = amount?.takeIf { !s.visit }
         ?.let { ui.hubs.maxByOrNull { hub -> payingUpTo(hub) } }
@@ -1046,6 +1099,9 @@ private fun Paying(
         }
         if (s.visit) {
             s.memo?.let { Facts(listOf(Fact("For", it, "memo"))) }
+        } else if (receipt) {
+            // Fee and total come with the preview, in the review that follows.
+            Facts(listOf(Fact("To", payee(engine, s.code), "to")))
         } else {
             Facts(
                 listOfNotNull(
@@ -1073,13 +1129,33 @@ private fun Paying(
             )
         }
         Spacer(Modifier.height(16.dp))
-        noting()
+        if (receiptStands != null || receipt) {
+            RequireReceipt(receipt, { requireReceipt = it }, signedWords, { signedWords = it })
+            if (receipt && receiptStands == null) {
+                Text(
+                    if (checkingReceipt) CHECKING_RECEIPT else NO_RECEIPT_HERE,
+                    modifier = Modifier.fillMaxWidth().testTag("receipt-unavailable-here"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!receipt) noting()
         Spacer(Modifier.height(24.dp))
-        BigButton(if (s.visit) "Continue" else "Pay", Modifier.fillMaxWidth().testTag("confirm"), enabled = amount != null) {
-            pay(if (s.asked == null) amount?.toULong() else null, exact)
+        BigButton(
+            if (s.visit) "Continue" else if (receipt) "Review" else "Pay",
+            Modifier.fillMaxWidth().testTag("confirm"),
+            enabled = amount != null && (!receipt || (receiptStands != null && signedWhy(signedWords) == null)),
+        ) {
+            val asked = amount?.toULong()
+            if (!receipt) {
+                pay(if (s.asked == null) asked else null, exact)
+            } else if (receiptStands != null && asked != null && signedWhy(signedWords) == null) {
+                signedPay(SignedPayment(receiptStands.url, s.code, asked, signedWords.trim()))
+            }
         }
         // A code that names no amount, at a hub of yours: all the notes there.
-        if (offersAll(s.asked, s.visit)) {
+        if (offersAll(s.asked, s.visit) && !receipt) {
             Spacer(Modifier.height(12.dp))
             BigButton("Send all", Modifier.fillMaxWidth().testTag("all"), quiet = true) { all() }
         }

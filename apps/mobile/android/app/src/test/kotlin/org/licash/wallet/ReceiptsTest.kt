@@ -2,10 +2,15 @@ package org.licash.wallet
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.Activity
+import org.licash.core.Kind
+import org.licash.core.PayQuote
+import org.licash.core.State
 
 class ReceiptsTest {
     private val both = ReceiptHub("https://hub.example", invoices = true, signatures = true)
@@ -180,5 +185,294 @@ class ReceiptsTest {
         assertNull(pastedReceipt("x".repeat(20_001)))
         assertTrue(fitsQr("x".repeat(QR_LIMIT)))
         assertFalse(fitsQr("x".repeat(QR_LIMIT + 1)))
+    }
+
+    private fun waiting(id: String, incoming: Boolean = true, state: String = "pending", at: Long? = null, stale: Boolean = false) =
+        ReceiptLine("t$id", id, incoming, 1uL, "d", 2uL, state, Attribution.OFFER, null, at = at, stale = stale)
+
+    private fun activity(id: String, at: Long?, state: State = State.DONE) =
+        Activity(id = id, kind = Kind.RECEIVED, state = state, amountMsat = 1uL, feeMsat = 0uL, detail = "hub", at = at)
+
+    @Test
+    fun preview_and_sync_requests_are_the_json_the_core_reads() {
+        assertEquals("""{"action":"preview","text":"licash-receipt:x"}""", ReceiptRequest.preview("licash-receipt:x"))
+        assertEquals(
+            """{"action":"preview","url":"https://hub.example","code":"licash1abc","amount_msat":2500,"description":"tea"}""",
+            ReceiptRequest.preview("https://hub.example", "licash1abc", 2500uL, "tea"),
+        )
+        assertEquals("""{"action":"local"}""", ReceiptRequest.local())
+        assertEquals("""{"action":"sync"}""", ReceiptRequest.sync())
+        assertEquals("""{"action":"list"}""", ReceiptRequest.list())
+    }
+
+    @Test
+    fun pay_and_send_are_held_to_what_was_previewed() {
+        val p = ReceiptPreview(feeMsat = 10uL, lockedMsat = 2_010uL, expiry = 900uL, amountMsat = 2_000uL, url = "https://hub.example")
+        assertEquals(
+            """{"action":"pay","text":"t","max_fee_msat":10,"max_locked_msat":2010,"expiry":900}""",
+            ReceiptRequest.pay("t", p),
+        )
+        val sent = parseJson(ReceiptRequest.send("https://hub.example", "licash1abc", 2_000uL, "tea", p)) as Map<*, *>
+        assertEquals(10L, sent["max_fee_msat"])
+        assertEquals(2_010L, sent["max_locked_msat"])
+        assertEquals(900L, sent["expiry"])
+        assertEquals("""{"action":"pay","text":"t"}""", ReceiptRequest.pay("t"))
+        assertEquals(2_010uL, totalMsat(p))
+    }
+
+    @Test
+    fun a_preview_is_read_whole_or_not_at_all() {
+        val p = ReceiptAnswer.preview("""{"fee_msat":5,"locked_msat":105,"expiry":77,"amount_msat":100,"url":"https://hub.example"}""")
+        assertEquals(ReceiptPreview(5uL, 105uL, 77uL, 100uL, "https://hub.example"), p)
+        val e = assertThrows(IllegalStateException::class.java) { ReceiptAnswer.preview("""{"fee_msat":5,"expiry":77,"amount_msat":100,"url":"u"}""") }
+        assertEquals(UNEXPECTED_RECEIPT, e.message)
+    }
+
+    @Test
+    fun an_offer_carries_its_state_and_protection_and_an_old_answer_has_neither() {
+        val offer = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":2000,"description":"","expiry":900,"url":"https://hub.example","id":"ab","attribution":"offer","state":"unknown","protection":"Not covered"}""",
+        ) as ReceiptRead.Terms
+        assertEquals("unknown", offer.terms.state)
+        assertEquals("Not covered", offer.terms.protection)
+        assertFalse(acceptable(offer.terms))
+        assertTrue(notAcceptable(offer.terms).contains("isn't known"))
+        val pending = offer.terms.copy(state = "pending")
+        assertTrue(acceptable(pending))
+        assertFalse(acceptable(pending.copy(invoice = true)))
+        assertFalse(acceptable(pending.copy(state = null)))
+        val old = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":1,"description":"","expiry":9,"url":"u","id":"ab","attribution":"offer"}""",
+        ) as ReceiptRead.Terms
+        assertNull(old.terms.state)
+        assertNull(old.terms.protection)
+        assertThrows(IllegalStateException::class.java) {
+            ReceiptAnswer.inspect("""{"kind":"offer","amount_msat":1,"description":"","expiry":9,"url":"u","id":"ab","attribution":"offer","state":3}""")
+        }
+    }
+
+    @Test
+    fun lines_carry_their_url_fee_time_staleness_and_delivery() {
+        val line = ReceiptAnswer.lines(
+            """[{"text":"t","id":"a","incoming":false,"amount_msat":1,"description":"d","expiry":2,"state":"duplicate","attribution":"offer",
+               "url":"https://hub.example","fee_msat":7,"at":1700000000,"stale":true,"delivered":true}]""",
+        ).single()
+        assertEquals("https://hub.example", line.url)
+        assertEquals(7uL, line.feeMsat)
+        assertEquals(1_700_000_000L, line.at)
+        assertTrue(line.stale)
+        assertTrue(line.delivered)
+        val bare = ReceiptAnswer.lines(
+            """[{"text":"t","id":"a","incoming":true,"amount_msat":1,"description":"d","expiry":2,"state":"pending","attribution":"offer","at":null}]""",
+        ).single()
+        assertNull(bare.at)
+        assertFalse(bare.stale)
+        assertFalse(bare.delivered)
+        assertEquals(0uL, bare.feeMsat)
+        assertThrows(IllegalStateException::class.java) {
+            ReceiptAnswer.lines("""[{"text":"t","id":"a","incoming":true,"amount_msat":1,"description":"d","expiry":2,"state":"pending","attribution":"offer","stale":"yes"}]""")
+        }
+    }
+
+    @Test
+    fun the_states_the_core_may_say_each_have_words() {
+        assertEquals("Returning", lineStateWords(waiting("a", state = "refunding")))
+        assertEquals("Failed", lineStateWords(waiting("a", state = "failed")))
+        assertEquals("Already paid once", lineStateWords(waiting("a", state = "duplicate")))
+        assertEquals("Checking…", lineStateWords(waiting("a", state = "unknown", stale = true)))
+        assertEquals("Not known yet", lineStateWords(waiting("a", state = "unknown")))
+        assertEquals("Paid to you", lineStateWords(waiting("a", state = "paid")))
+    }
+
+    @Test
+    fun a_stale_or_unknown_incoming_line_is_asked_again_before_any_action() {
+        val stale = waiting("a", stale = true)
+        val unknown = waiting("b", state = "unknown")
+        assertTrue(needsInspect(stale))
+        assertTrue(needsInspect(unknown))
+        assertFalse(needsInspect(waiting("c")))
+        assertFalse(needsInspect(waiting("d", incoming = false, state = "unknown", stale = true)))
+        assertFalse(canAccept(stale))
+        assertFalse(canAccept(unknown))
+        val terms = ReceiptTerms(false, 1uL, "d", 2uL, "u", "a", Attribution.OFFER, state = "pending")
+        assertTrue(canAccept(inspected(stale, terms)))
+        assertFalse(canAccept(inspected(stale, terms.copy(state = "paid"))))
+        assertTrue(needsInspect(inspected(unknown, terms.copy(state = "unknown"))))
+        assertTrue(reviewable(stale))
+        assertTrue(reviewable(unknown))
+        assertFalse(reviewable(waiting("e", state = "paid")))
+        assertFalse(reviewable(waiting("f", incoming = false)))
+    }
+
+    @Test
+    fun a_receipt_text_is_told_from_a_code_to_pay() {
+        assertTrue(isReceiptText("  licash-receipt:{}\n"))
+        assertTrue(isReceiptText("licash-proof:ab:licash-receipt:{}"))
+        assertFalse(isReceiptText("licash1abc"))
+        assertFalse(isReceiptText("lnbc1abc"))
+        assertFalse(isReceiptText("not licash-receipt:"))
+    }
+
+    private fun quote(hub: String = "https://hub.example/", swapFrom: String? = null, trusted: Boolean = true, reference: String? = null) =
+        PayQuote(hub, 1uL, 0uL, swapFrom, 0uL, 0uL, trusted, reference, null)
+
+    @Test
+    fun a_receipt_is_asked_of_the_hub_that_would_pay_and_holds_signatures_only() {
+        val signs = ReceiptHub("https://hub.example", invoices = false, signatures = true)
+        val plain = ReceiptHub("https://hub.example", invoices = true, signatures = false)
+        val other = ReceiptHub("https://other.example", invoices = true, signatures = true)
+        assertEquals(signs, receiptHub(quote(), listOf(other, signs)))
+        assertNull(receiptHub(quote(), listOf(plain, other)))
+        assertNull(receiptHub(quote(hub = "https://third.example"), listOf(signs, other.copy(url = "https://x.example"))))
+        assertNull(receiptHub(quote(swapFrom = "https://provider.example"), listOf(signs)))
+        assertNull(receiptHub(quote(trusted = false), listOf(signs)))
+        assertNull(receiptHub(quote(reference = "order 7"), listOf(signs)))
+        assertNull(receiptHub(quote(), emptyList()))
+    }
+
+    @Test
+    fun a_receipt_is_never_offered_on_a_visit_a_reference_a_cash_out_or_a_bearer_note() {
+        assertTrue(receiptAllowed(visit = false, reference = null, cashOut = false, bearerOnly = false))
+        assertFalse(receiptAllowed(visit = true, reference = null, cashOut = false, bearerOnly = false))
+        assertFalse(receiptAllowed(visit = false, reference = "ref", cashOut = false, bearerOnly = false))
+        assertFalse(receiptAllowed(visit = false, reference = null, cashOut = true, bearerOnly = false))
+        assertFalse(receiptAllowed(visit = false, reference = null, cashOut = false, bearerOnly = true))
+    }
+
+    @Test
+    fun a_signed_description_is_plain_text_that_fits() {
+        assertEquals(NEEDS_DESCRIPTION, signedWhy("   "))
+        assertNull(signedWhy(" two coffees "))
+        assertNotNull(signedWhy("x".repeat(MAX_DESCRIPTION + 1)))
+        assertNotNull(signedWhy("a\u0001b"))
+        assertNull(signedWhy("é".repeat(MAX_DESCRIPTION / 2)))
+        assertNotNull(signedWhy("é".repeat(MAX_DESCRIPTION / 2 + 1)))
+    }
+
+    @Test
+    fun the_sync_gate_asks_once_in_a_while_unless_asked_by_hand() {
+        val gate = SyncGate(1_000)
+        assertTrue(gate.take(10_000))
+        assertFalse(gate.take(10_500))
+        assertTrue(gate.take(10_500, force = true))
+        assertFalse(gate.take(11_000))
+        assertTrue(gate.take(11_500))
+    }
+
+    @Test
+    fun a_receipt_of_a_line_already_in_activity_joins_it_and_is_not_a_second_line() {
+        val history = listOf(activity("AB12", 300), activity("other", 100))
+        val lines = listOf(waiting("ab12", state = "paid", at = 300), waiting("new", at = 200, state = "paid"))
+        val merged = mergedActivity(history, history, lines, pending = false)
+        assertEquals(3, merged.size)
+        val joined = merged[0] as Merged.Plain
+        assertEquals("ab12", joined.line?.id)
+        assertEquals(listOf("AB12", "new", "other"), merged.map { (it as? Merged.Plain)?.activity?.id ?: it.line!!.id })
+        assertNull((merged[2] as Merged.Plain).line)
+    }
+
+    @Test
+    fun a_line_joins_its_activity_even_while_a_filter_hides_it() {
+        val all = listOf(activity("a", 300), activity("b", 100, State.PENDING))
+        val visible = all.filter { it.state == State.PENDING }
+        val merged = mergedActivity(all, visible, listOf(waiting("a", state = "paid", at = 300)), pending = true)
+        assertEquals(listOf("b"), merged.map { (it as Merged.Plain).activity.id })
+    }
+
+    @Test
+    fun lines_waiting_come_first_then_the_rest_by_time_and_the_untimed_last() {
+        val history = listOf(activity("h1", 500), activity("h2", 100))
+        val lines = listOf(
+            waiting("old", state = "paid", at = 50),
+            waiting("mid", state = "paid", at = 300),
+            waiting("untimed", state = "paid"),
+            waiting("mine", incoming = false),
+            waiting("open"),
+        )
+        val order = mergedActivity(history, history, lines, pending = false).map { (it as? Merged.Plain)?.activity?.id ?: it.line!!.id }
+        assertEquals(listOf("open", "mine", "h1", "mid", "h2", "old", "untimed"), order)
+    }
+
+    @Test
+    fun pending_shows_only_what_waits() {
+        val lines = listOf(waiting("a", state = "paid", at = 5), waiting("b"), waiting("c", state = "refunding"), waiting("d", state = "expired"))
+        val shown = mergedActivity(emptyList(), emptyList(), lines, pending = true).map { it.line!!.id }
+        assertEquals(listOf("b", "c"), shown)
+    }
+
+    @Test
+    fun the_same_receipt_twice_is_one_line() {
+        val lines = listOf(waiting("a"), waiting("A"))
+        assertEquals(1, mergedActivity(emptyList(), emptyList(), lines, pending = false).size)
+    }
+
+    @Test
+    fun a_paid_incoming_offer_with_no_protection_is_read_with_none_and_cannot_be_accepted() {
+        val paid = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":2000,"description":"d","expiry":900,"url":"https://hub.example","id":"ab","attribution":"offer","state":"paid","protection":""}""",
+        ) as ReceiptRead.Terms
+        assertEquals("paid", paid.terms.state)
+        assertNull(paid.terms.protection)
+        assertFalse(acceptable(paid.terms))
+        assertEquals("Already accepted and paid.", notAcceptable(paid.terms))
+        val duplicate = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":1,"description":"","expiry":9,"url":"u","id":"ab","attribution":"invoice","state":"duplicate","protection":"Another payment was already accepted for this invoice."}""",
+        ) as ReceiptRead.Terms
+        assertEquals("Another payment was already accepted for this invoice.", duplicate.terms.protection)
+        assertFalse(acceptable(duplicate.terms))
+    }
+
+    @Test
+    fun an_incoming_line_the_core_cannot_check_offline_reads_as_unknown_and_old() {
+        val line = ReceiptAnswer.lines(
+            """[{"kind":"offer","amount_msat":2000,"description":"d","expiry":900,"state":"unknown","id":"ab","stale":true,"fee_msat":0,"at":null,
+               "url":"https://hub.example","delivered":false,"text":"t","incoming":true,"attribution":"offer"},
+              {"kind":"offer","amount_msat":2000,"description":"d","expiry":900,"state":"paid","id":"cd","stale":false,"fee_msat":0,"at":1700000000,
+               "url":"https://hub.example","delivered":false,"text":"u","incoming":true,"attribution":"invoice"}]""",
+        )
+        assertEquals("unknown", line[0].state)
+        assertTrue(line[0].stale)
+        assertNull(line[0].at)
+        assertNull(line[0].receipt)
+        assertTrue(needsInspect(line[0]))
+        assertFalse(canAccept(line[0]))
+        assertEquals("paid", line[1].state)
+        assertEquals(1_700_000_000L, line[1].at)
+        assertFalse(needsInspect(line[1]))
+        assertFalse(reviewable(line[1]))
+    }
+
+    @Test
+    fun what_a_check_found_is_not_lost_when_only_old_state_is_read_again() {
+        val checked = waiting("a")
+        val before = listOf(checked, waiting("b", state = "paid"))
+        val old = waiting("a", state = "unknown", stale = true)
+        assertEquals(listOf(checked), keepChecked(before, listOf(old)))
+        val settled = waiting("a", state = "paid")
+        assertEquals(listOf(settled), keepChecked(before, listOf(settled)))
+        assertEquals(listOf(old), keepChecked(null, listOf(old)))
+        assertEquals(listOf(old), keepChecked(listOf(waiting("a", state = "unknown", stale = true)), listOf(old)))
+        assertEquals(listOf(old), keepChecked(before, listOf(old.copy(text = "other"))).map { it.copy(text = old.text) })
+        val fresh = waiting("new", state = "unknown", stale = true)
+        assertEquals(listOf(fresh), keepChecked(before, listOf(fresh)))
+    }
+
+    @Test
+    fun an_invoice_is_paid_once_as_the_web_wallet_says() {
+        assertEquals(
+            "Pay this invoice only once. The recipient\u2019s wallet accepts one payment, but the same secret can unlock every " +
+                "payment to this invoice. A refund is not guaranteed.",
+            INVOICE_ONCE_SAYS,
+        )
+    }
+
+    @Test
+    fun receipts_are_asked_again_often_enough_to_show_but_not_in_a_loop() {
+        assertTrue(RECEIPT_ENTRY_GAP_MS in 5_000L..60_000L)
+        assertTrue(RECEIPT_POLL_MS >= RECEIPT_ENTRY_GAP_MS)
+        val gate = SyncGate(RECEIPT_ENTRY_GAP_MS)
+        assertTrue(gate.take(0))
+        assertFalse(gate.take(RECEIPT_ENTRY_GAP_MS - 1))
+        assertTrue(gate.take(RECEIPT_POLL_MS))
     }
 }
