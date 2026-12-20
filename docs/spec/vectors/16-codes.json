@@ -3155,6 +3155,65 @@
       }
     },
     {
+      "name": "lnurl/read/lnurlp-scheme-with-an-upper-case-host",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurlp://Pay.Example.COM:8443/p"
+      },
+      "output": {
+        "named": "pay.example.com:8443",
+        "url": "https://Pay.Example.COM:8443/p",
+        "valid": true
+      }
+    },
+    {
+      "name": "lnurl/read/lnurlp-scheme-with-a-backslash-names-the-host-asked",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurlp://evil.example\\@trusted.example/x"
+      },
+      "output": {
+        "named": "evil.example",
+        "url": "https://evil.example\\@trusted.example/x",
+        "valid": true
+      }
+    },
+    {
+      "name": "lnurl/read/refuse-lnurlp-scheme-with-extra-slashes",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurlp:////pay.example.com/p"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lnurl/read/refuse-lnurlp-scheme-with-credentials",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurlp://trusted.example@evil.example/x"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lnurl/read/refuse-lnurlp-scheme-without-a-host",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurlp://"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
       "name": "lnurl/read/address",
       "section": "Reading an LNURL or a Lightning Address",
       "input": {
@@ -3360,6 +3419,30 @@
       },
       "output": {
         "valid": false
+      }
+    },
+    {
+      "name": "lnurl/read/refuse-lnurl-of-a-url-with-credentials",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurl1dp68gurn8ghj7arjw4ehgety9ejhsctdwpkx2sr9we5kctn90psk6urvv5hhshpnuaw"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "lnurl/read/lnurl-of-a-url-with-a-backslash-names-the-host-asked",
+      "section": "Reading an LNURL or a Lightning Address",
+      "input": {
+        "network": "bitcoin",
+        "text": "lnurl1dp68gurn8ghj7etkd9kzuetcv9khqmr9t3q8gun4wd6x2epwv4uxzmtsd3jj77qsf635p"
+      },
+      "output": {
+        "named": "evil.example",
+        "url": "https://evil.example\\@trusted.example/x",
+        "valid": true
       }
     },
     {

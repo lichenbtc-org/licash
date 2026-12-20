@@ -65,12 +65,17 @@ pub fn pay_target(text: &str, network: ChainProfile) -> Option<(String, String)>
             return None;
         }
         let url = String::from_utf8(data).ok()?;
-        let host = host_of(&url)?.to_owned();
+        let host = asked(&url)?.host_str()?.to_owned();
         return Some((url, host));
     }
     if let Some(rest) = strip_prefix_ci(text, "lnurlp://") {
-        let host = rest.split(['/', '?']).next()?;
-        return Some((format!("{}://{rest}", scheme(host)), host.to_owned()));
+        let parsed = asked(&format!("https://{rest}"))?;
+        let host = parsed.host_str()?;
+        let payee = match parsed.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        return Some((format!("{}://{rest}", scheme(host)), payee));
     }
     let (name, domain) = text.split_once('@')?;
     let name = name.to_ascii_lowercase();
@@ -96,12 +101,17 @@ fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &text[prefix.len()..])
 }
 
-/// The host of `url`, without its port: none if it names none.
-fn host_of(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    (!host.is_empty()).then_some(host)
+/// `url` as the request reads it, if it names a host and no credentials:
+/// the host a payer is shown is the one asked, never one found in the text.
+/// A text whose authority is empty, left for the parser to skip to the
+/// next word, names none.
+fn asked(url: &str) -> Option<url::Url> {
+    if url.split_once("://")?.1.starts_with(['/', '\\']) {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let plain = parsed.username().is_empty() && parsed.password().is_none();
+    (plain && !parsed.host_str()?.is_empty()).then_some(parsed)
 }
 
 fn onion(host: &str) -> bool {
@@ -268,7 +278,8 @@ impl<T: Transport> Wallet<T> {
     /// The LNURL answer at `url`: refused if the service refuses.
     async fn lnurl_get<A: serde::de::DeserializeOwned>(&self, url: &str) -> Result<A, Error> {
         reachable(url, self.network())?;
-        let host = host_of(url).unwrap_or(url).to_owned();
+        let host = (asked(url).and_then(|u| u.host_str().map(str::to_owned)))
+            .unwrap_or_else(|| url.to_owned());
         let response = (self.transport.request(url, None).await)
             .map_err(|reason| crate::unavailable(&host, reason))?;
         let answer = serde_json::from_slice::<Answer<A>>(&response.body);
@@ -361,6 +372,49 @@ mod tests {
             pay_target("alice@swaps:8080", ChainProfile::Core30DefaultRegtest).map(|(u, _)| u),
             Some("http://swaps:8080/.well-known/lnurlp/alice".into())
         );
+    }
+
+    #[test]
+    fn the_payee_is_the_host_asked_never_one_found_in_the_text() {
+        let main = ChainProfile::Core30Mainnet;
+        let named = |t: &str| pay_target(t, main).map(|(_, payee)| payee);
+        assert_eq!(
+            named("lnurlp://evil.example\\@trusted.example/x"),
+            Some("evil.example".into())
+        );
+        assert_eq!(
+            named("lnurlp://Pay.Example:8443/x"),
+            Some("pay.example:8443".into())
+        );
+        assert_eq!(
+            named(&lnurl("https://evil.example\\@trusted.example/x")),
+            Some("evil.example".into())
+        );
+        assert_eq!(
+            named(&lnurl(
+                "https://pay.example\\@trusted.example@evil.example/x"
+            )),
+            Some("pay.example".into())
+        );
+        assert_eq!(
+            named(&lnurl("https://Pay.Example:8443/x")),
+            Some("pay.example".into())
+        );
+        for text in [
+            "lnurlp://".to_owned(),
+            "lnurlp:////pay.example/c=1".to_owned(),
+            lnurl("https:////pay.example/c=1"),
+            "lnurlp:///x".to_owned(),
+            "lnurlp://trusted.example@evil.example/x".to_owned(),
+            "lnurlp://user:pw@pay.example/x".to_owned(),
+            "lnurlp://:pw@pay.example/x".to_owned(),
+            lnurl("https:///x"),
+            lnurl("https://trusted.example@evil.example/x"),
+            lnurl("https://user:pw@pay.example/x"),
+            lnurl("https://:pw@pay.example/x"),
+        ] {
+            assert_eq!(pay_target(&text, main), None, "{text}");
+        }
     }
 
     #[test]

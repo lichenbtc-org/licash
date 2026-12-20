@@ -1606,6 +1606,31 @@ fn donations(f: &mut File) {
             "lnurlp://localhost:3000/p".to_string(),
             "regtest",
         ),
+        (
+            "lnurlp-scheme-with-an-upper-case-host",
+            "lnurlp://Pay.Example.COM:8443/p".to_string(),
+            "bitcoin",
+        ),
+        (
+            "lnurlp-scheme-with-a-backslash-names-the-host-asked",
+            "lnurlp://evil.example\\@trusted.example/x".to_string(),
+            "bitcoin",
+        ),
+        (
+            "refuse-lnurlp-scheme-with-extra-slashes",
+            "lnurlp:////pay.example.com/p".to_string(),
+            "bitcoin",
+        ),
+        (
+            "refuse-lnurlp-scheme-with-credentials",
+            "lnurlp://trusted.example@evil.example/x".to_string(),
+            "bitcoin",
+        ),
+        (
+            "refuse-lnurlp-scheme-without-a-host",
+            "lnurlp://".to_string(),
+            "bitcoin",
+        ),
         ("address", "Alice@Example.COM".to_string(), "bitcoin"),
         (
             "address-with-allowed-name-characters",
@@ -1694,6 +1719,16 @@ fn donations(f: &mut File) {
             "bitcoin",
         ),
         (
+            "refuse-lnurl-of-a-url-with-credentials",
+            enc("lnurl", b"https://trusted.example@evil.example/x"),
+            "bitcoin",
+        ),
+        (
+            "lnurl-of-a-url-with-a-backslash-names-the-host-asked",
+            enc("lnurl", b"https://evil.example\\@trusted.example/x"),
+            "bitcoin",
+        ),
+        (
             "refuse-lnurl-of-a-text-without-a-scheme",
             enc("lnurl", b"example.com/x"),
             "bitcoin",
@@ -1710,6 +1745,15 @@ fn donations(f: &mut File) {
             !name.starts_with("refuse"),
             "{name}: {text}"
         );
+        if let Some((url, who)) = &target {
+            let parsed = url::Url::parse(url).unwrap();
+            let host = parsed.host_str().unwrap();
+            let shown = who.rsplit('@').next().unwrap();
+            assert!(
+                shown.eq_ignore_ascii_case(host) || shown.starts_with(&format!("{host}:")),
+                "{name}: {who} is not {host}"
+            );
+        }
         f.vector(
             &format!("lnurl/read/{name}"),
             section,
