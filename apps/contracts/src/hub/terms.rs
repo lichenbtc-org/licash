@@ -5,8 +5,8 @@ use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
 use licash::recovery::{
-    DISCLOSE_BY_FROM, PI1_ALONE_FROM, POINT_LOCKS_FROM, SIGNATURE_LOCKS_FROM, SLIM_FROM,
-    TX_LOCK_FROM,
+    DISCLOSE_BY_FROM, PARTIAL_OWN_FROM, PI1_ALONE_FROM, POINT_LOCKS_FROM, SIGNATURE_LOCKS_FROM,
+    SLIM_FROM, TX_LOCK_FROM,
 };
 use licash::spend::ChainProfile;
 use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
@@ -323,6 +323,9 @@ pub struct Timing {
     /// reads that too ([`Timing::with_before_slim`]).
     before_slim: bool,
     signature_quotes: bool,
+    /// Whether it quotes graph 23 where the program reads it
+    /// ([`Timing::with_partial_quotes`]).
+    partial_quotes: bool,
     /// What it lends ([`Timing::with_lending`]).
     lending: Lending,
     /// What it charges besides its fee for a contract under its holder's
@@ -404,6 +407,7 @@ impl Timing {
             opening_fee: OPENING_FEE,
             before_slim: false,
             signature_quotes: true,
+            partial_quotes: true,
             lending: Lending::default(),
             own_setup_fee: None,
             own: false,
@@ -418,6 +422,15 @@ impl Timing {
     pub(super) fn with_signature_quotes(self, signature_quotes: bool) -> Self {
         Self {
             signature_quotes,
+            ..self
+        }
+    }
+
+    /// These terms, quoting graph 22 instead of 23 if not `partial_quotes`
+    /// (an opening quoted before graph 23 finishes on its own graph).
+    pub(super) fn with_partial_quotes(self, partial_quotes: bool) -> Self {
+        Self {
+            partial_quotes,
             ..self
         }
     }
@@ -771,8 +784,10 @@ impl Timing {
         proof_blocks(self.assert_window(), self.work_depth)
     }
 
-    /// The id of the graphs it quotes: the one of signature locks if the
-    /// program contracts open under reads it ([`Trust::signature_locks`]),
+    /// The id of the graphs it quotes: the one of the partial recovery of a
+    /// lock of her own notes if the program contracts open under reads it
+    /// ([`Trust::partial_own`]), else the one of signature locks if it reads
+    /// that ([`Trust::signature_locks`]),
     /// else the one of point locks if it reads that
     /// ([`Trust::point_locks`]), else the one
     /// of transaction locks and spends of 64 outputs if it reads that
@@ -799,7 +814,10 @@ impl Timing {
                     && !(t.mock && self.before_slim) =>
             {
                 if self.signature_quotes && t.signature_locks {
-                    SIGNATURE_LOCKS_FROM
+                    match self.partial_quotes && t.partial_own {
+                        true => PARTIAL_OWN_FROM,
+                        false => SIGNATURE_LOCKS_FROM,
+                    }
                 } else {
                     POINT_LOCKS_FROM
                 }
@@ -1005,8 +1023,8 @@ mod tests {
     /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Graph 21
     /// (the slim graph, her reserve none and a Winternitz key for π1, with
     /// transaction locks, spends of 64 outputs and point locks) is pinned as
-    /// every hub quoted it before graph 22, which differs only in its id and
-    /// is quoted by default where the program reads it. The
+    /// every hub quoted it before graph 22, which differs only in its id, as
+    /// graph 23 does, quoted by default where the program reads it. The
     /// graph before it (17, her reserve 34 700) stays pinned as regtest's
     /// mock quotes it when told to ([`Timing::with_before_slim`]): none of
     /// the genuine program's does, as it has no fixture of that graph.
@@ -1061,18 +1079,19 @@ mod tests {
         let newest = |profile| Timing::of(profile, RANGE).unwrap();
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
             assert_eq!(graph(on(profile)), licash::recovery::POINT_LOCKS_FROM);
-            assert_eq!(graph(newest(profile)), SIGNATURE_LOCKS_FROM);
-            // No option quotes an earlier id under a genuine program.
+            assert_eq!(graph(newest(profile)), PARTIAL_OWN_FROM);
             assert_eq!(
-                graph(newest(profile).with_before_slim()),
+                graph(newest(profile).with_partial_quotes(false)),
                 SIGNATURE_LOCKS_FROM
             );
+            // No option quotes an earlier id under a genuine program.
+            assert_eq!(graph(newest(profile).with_before_slim()), PARTIAL_OWN_FROM);
         }
         // Regtest's mock reads every graph: the newest, and the one
         // before the slim one told to.
         assert_eq!(
             graph(newest(ChainProfile::Core30DefaultRegtest)),
-            SIGNATURE_LOCKS_FROM
+            PARTIAL_OWN_FROM
         );
         assert_eq!(graph(regtest), licash::recovery::POINT_LOCKS_FROM);
         assert_eq!(
@@ -1095,6 +1114,24 @@ mod tests {
             let mut expected = quote(&before);
             assert_eq!(expected.graph.id, POINT_LOCKS_FROM);
             expected.graph.id = SIGNATURE_LOCKS_FROM;
+            let signatures = timing.with_partial_quotes(false);
+            assert_eq!(digest(&quote(&signatures)), digest(&expected));
+        }
+    }
+
+    #[test]
+    fn quoting_the_partial_recovery_of_own_locks_changes_only_the_graph_id_of_the_quote() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        for profile in [
+            ChainProfile::Core30DefaultRegtest,
+            ChainProfile::Core30Signet,
+            ChainProfile::Mutinynet,
+        ] {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let quote = |t: &Timing| least(t, &parts.keyset, &parts.chain.checkpoint);
+            let mut expected = quote(&timing.with_partial_quotes(false));
+            assert_eq!(expected.graph.id, SIGNATURE_LOCKS_FROM);
+            expected.graph.id = PARTIAL_OWN_FROM;
             assert_eq!(digest(&quote(&timing)), digest(&expected));
         }
     }
