@@ -4103,7 +4103,8 @@ fn child_fee(child: &Transaction, outputs: &[TxOut], coins: &[(OutPoint, TxOut)]
 
 /// Of `candidates` against a filing owed `none` with no evidence, those
 /// the hub cites, in order: each as `owed` decides on it with the ones
-/// before, and voiding something they did not.
+/// before, and voiding something they did not, or reducing a lock of her
+/// own notes they did not void ([`recovery::Owed::shared`]).
 ///
 /// A candidate is judged as `pinned` reads it back, which is how the hub
 /// reads its evidence every round from its response on: one its pins do
@@ -4125,6 +4126,7 @@ fn cited(
     let mut selected = Cited::default();
     let kept = &mut selected.kept;
     let mut voided = none.mask;
+    let mut shared = none.shared.clone();
     for candidate in candidates {
         kept.push(candidate);
         let read = match pinned(kept) {
@@ -4136,7 +4138,10 @@ fn cited(
             }
         };
         match owed(&read) {
-            Ok(with) if !idle(voided, &with) => voided = with.mask,
+            Ok(with) if !idle(voided, &shared, &with) => {
+                voided = with.mask;
+                shared = with.shared;
+            }
             _ => {
                 kept.pop();
             }
@@ -4154,10 +4159,16 @@ struct Cited {
 }
 
 /// Whether the evidence `with` was decided on voids, beyond the items
-/// `voided` before it, only items invalid anyway.
-fn idle(voided: u64, with: &recovery::Owed) -> bool {
+/// `voided` before it, only items invalid anyway, and reduces no lock of
+/// her own notes beyond what was `shared` of it before, of one no two
+/// spends voided.
+fn idle(voided: u64, shared: &recovery::Shared, with: &recovery::Owed) -> bool {
     let fresh = with.mask & !voided;
-    fresh != 0 && fresh & !with.invalid == 0
+    let reduces = with.shared.iter().any(|(source, spends)| {
+        let before = shared.get(source);
+        before.is_none_or(|before| before.len() < 2) && before != Some(spends)
+    });
+    fresh != 0 && fresh & !with.invalid == 0 && !reduces
 }
 
 /// Whether the hub answers a claim of `b` on the `alone` it proves her
@@ -4922,15 +4933,43 @@ mod tests {
     /// fallback), is not.
     #[test]
     fn evidence_is_idle_that_voids_only_items_not_valid() {
-        assert!(idle(0, &decided(0, 0b10, 0b10)));
-        assert!(idle(0b01, &decided(0, 0b11, 0b10)));
-        assert!(!idle(0, &decided(0, 0b11, 0b10)));
-        assert!(!idle(0, &decided(0, 0b01, 0)));
-        assert!(!idle(0b01, &decided(0, 0b01, 0b10)));
+        let none = recovery::Shared::new();
+        assert!(idle(0, &none, &decided(0, 0b10, 0b10)));
+        assert!(idle(0b01, &none, &decided(0, 0b11, 0b10)));
+        assert!(!idle(0, &none, &decided(0, 0b11, 0b10)));
+        assert!(!idle(0, &none, &decided(0, 0b01, 0)));
+        assert!(!idle(0b01, &none, &decided(0, 0b01, 0b10)));
         // Where no item is invalid, nothing is.
         for mask in 0..16 {
-            assert!(!idle(0, &decided(0, mask, 0)));
+            assert!(!idle(0, &none, &decided(0, mask, 0)));
         }
+    }
+
+    /// Evidence that reduces a lock of her own notes is not idle, whatever
+    /// it voids, unless two other spends voided that lock already.
+    #[test]
+    fn evidence_that_reduces_a_lock_of_her_own_notes_is_not_idle() {
+        let id = |n: u8| licash::spend::ProposalId::from_bytes([n; 32]);
+        let of = |spends: &[u8]| -> recovery::Shared {
+            [(
+                id(1),
+                spends
+                    .iter()
+                    .map(|n| (id(*n), Default::default()))
+                    .collect(),
+            )]
+            .into()
+        };
+        let with = |mask, invalid, spends: &[u8]| recovery::Owed {
+            shared: of(spends),
+            ..decided(0, mask, invalid)
+        };
+        let none = recovery::Shared::new();
+        assert!(!idle(0, &none, &with(0b10, 0b10, &[2])));
+        assert!(!idle(0, &of(&[2]), &with(0b10, 0b10, &[2, 3])));
+        assert!(idle(0, &of(&[2]), &with(0b10, 0b10, &[2])));
+        assert!(idle(0, &of(&[2, 3]), &with(0b10, 0b10, &[2, 3, 4])));
+        assert!(!idle(0, &of(&[2, 3]), &with(0b11, 0b10, &[2, 3, 4])));
     }
 
     /// A hub that cannot read its ledger answers on what it proves alone

@@ -6368,3 +6368,41 @@ fn a_spend_sharing_inputs_with_a_lock_of_her_own_notes_is_cited_by_each_from_gra
         assert_eq!(by_sig.shared, by_whole.shared, "{graph}");
     }
 }
+
+/// The most a response discloses from graph 23: of a claim's 64 items, 32
+/// Refund items of signature locks, each voided by its payee's signature (2
+/// slots), and 32 of locks of her own notes, each reduced by one granted
+/// spend and voided by a second (an unlock each): every slot, and no more
+/// (a claim names no source without an item, so its evidence never needs
+/// more than its items and sources, 128 pieces).
+#[test]
+fn the_most_a_partial_recovery_discloses_fits_the_slots() {
+    let o = open_at(PARTIAL_GRAPH);
+    let keyset = o.base.parts().keyset.clone();
+    let granted: Vec<_> = (0..64u32)
+        .map(|i| {
+            let d = derive(SPEND, &hold(), 4, 23, 200 + i);
+            let note = mint(&o.issuer, &keyset, &d);
+            let signed = spend(&o, &[note], &[owner(SPEND, 23, 200 + i)], vec![bob(4, i)]);
+            Evidence::Spend {
+                signed,
+                unlock: Some([i as u8 + 1; 32]),
+            }
+        })
+        .collect();
+    let signatures: Vec<_> = (0..32u8)
+        .map(|i| Evidence::PaySignature {
+            source: ProposalId::from_bytes([i + 100; 32]),
+            signature: crypto::Signature([i; 64]),
+        })
+        .collect();
+    let most: Vec<_> = signatures.iter().chain(&granted).cloned().collect();
+    assert_eq!(most.len(), 96);
+    assert_eq!(disclosures(&most).unwrap().used, licash::disclosure::SLOTS);
+    let one_more = Evidence::PaySignature {
+        source: ProposalId::from_bytes([250; 32]),
+        signature: crypto::Signature([250; 64]),
+    };
+    let over: Vec<_> = most.iter().cloned().chain([one_more]).collect();
+    assert!(disclosures(&over).is_err());
+}
