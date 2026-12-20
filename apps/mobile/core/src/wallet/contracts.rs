@@ -66,6 +66,15 @@ impl Wallet {
         Ok(())
     }
 
+    /// Tell the wallet of `chain`, to check the checkpoints of the locks
+    /// paying her against before it reveals their preimages: nothing is
+    /// asked of it here. Without it, a payment its contracts protect is
+    /// not accepted. Cheap, and as often as is wanted.
+    pub fn see_chain(&self, chain: Arc<dyn ChainSource>) {
+        let chain = Chain(chain, self.wallet.network());
+        holder::activation::see_chain(&self.wallet, chain);
+    }
+
     pub fn contract_inspection(
         &self,
         id: String,

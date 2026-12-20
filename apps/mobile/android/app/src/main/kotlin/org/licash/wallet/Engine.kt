@@ -1134,6 +1134,8 @@ class Engine(context: Context) {
                 failed("payments on their way", e)
             }
         }
+        // What payments protected by contracts are checked against: no network.
+        if (status.synced) local { it.seeChain(chain) }
         try {
             locked { it.resume() }
         } catch (e: LicashException) {

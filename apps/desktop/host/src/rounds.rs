@@ -362,6 +362,7 @@ impl Host {
     /// user consented, else only told (`state.exits`).
     fn carry_on_contracts(self: &Arc<Self>, open: &Arc<Open>, chain: Arc<dyn ChainSource>) {
         let w = &open.wallet;
+        w.see_chain(chain.clone());
         let contracts = w.contracts().unwrap_or_default();
         let waiting = contracts.iter().any(|c| match c.state {
             ContractState::Opening | ContractState::Confirming => true,
