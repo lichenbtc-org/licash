@@ -468,6 +468,15 @@ class ReceiptsTest {
     fun a_receipt_text_is_told_from_a_code_to_pay() {
         assertTrue(isReceiptText("  licash-receipt:{}\n"))
         assertTrue(isReceiptText("licash-proof:ab:licash-receipt:{}"))
+        for (prefix in listOf("licashreceipt1", "tlicashreceipt1", "licashproof1", "tlicashproof1")) {
+            val uri = "licash:${prefix}xyz"
+            assertTrue(isReceiptText(" $uri "))
+            assertTrue(isReceiptText(prefix.uppercase() + "XYZ"))
+            assertTrue(isReceiptText(receiptQr(uri)))
+            assertEquals(uri.uppercase(), receiptQr(uri))
+        }
+        assertEquals("licash-receipt:Mixed", receiptQr("licash-receipt:Mixed"))
+        assertFalse(isReceiptText("licash:tlicashbearer1xyz"))
         assertFalse(isReceiptText("licash1abc"))
         assertFalse(isReceiptText("lnbc1abc"))
         assertFalse(isReceiptText("not licash-receipt:"))

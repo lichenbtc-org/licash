@@ -291,9 +291,8 @@ internal const val NOT_A_LICASH_CODE = "This is not a Licash code. Scan or paste
 internal const val NEEDS_AMOUNT = "Enter an amount above 0."
 internal const val NEEDS_DESCRIPTION = "Say what it is for."
 
-internal const val DELIVERED_SAYS = "Sent to the recipient as an encrypted notice. There is nothing to share."
-internal const val HANDOVER_SAYS =
-    "Not delivered. Share this text with the recipient yourself: they can't accept without it."
+internal const val DELIVERED_SAYS = "Delivered. Waiting for acceptance."
+internal const val HANDOVER_SAYS = "Share this code so the recipient can accept."
 
 /** What the one-time identity of an invoice does, behind its (i). */
 internal const val ONE_TIME_SAYS = "Hides your usual address from the payer."
@@ -448,10 +447,14 @@ internal fun receiptsExport(lines: List<ReceiptLine>): String? =
     lines.mapNotNull { it.receipt }.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
 /** What is pasted or scanned that is a signed receipt's text, not a code to pay: an order or a proof. */
+private val receiptPrefix = Regex("^(?:licash:)?t?licash(?:receipt|proof)1", RegexOption.IGNORE_CASE)
+
 internal fun isReceiptText(text: String): Boolean {
     val t = text.trim()
-    return t.startsWith("licash-receipt:") || t.startsWith("licash-proof:")
+    return t.startsWith("licash-receipt:") || t.startsWith("licash-proof:") || receiptPrefix.containsMatchIn(t)
 }
+
+internal fun receiptQr(text: String): String = if (receiptPrefix.containsMatchIn(text)) text.uppercase() else text
 
 /**
  * Whether a code being paid is one a receipt can be asked of at all: an ordinary

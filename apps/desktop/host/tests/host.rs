@@ -1772,7 +1772,7 @@ fn an_invoice_is_previewed_paid_synced_accepted_and_proven_through_calls() {
         .unwrap();
     assert_eq!(line["state"], "paid", "{paid}");
     let proof = line["receipt"].as_str().expect("a receipt").to_owned();
-    assert!(proof.starts_with("licash-proof:"), "{proof}");
+    assert!(proof.starts_with("licash:tlicashproof1"), "{proof}");
 
     let verified = receipt(&carol, json!({"action": "inspect", "text": proof}));
     assert_eq!(verified["attribution"], "invoice", "{verified}");

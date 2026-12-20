@@ -93,6 +93,7 @@ import org.licash.wallet.canShareOffer
 import org.licash.wallet.explain
 import org.licash.wallet.expiresWords
 import org.licash.wallet.fitsQr
+import org.licash.wallet.receiptQr
 import org.licash.wallet.host
 import org.licash.wallet.inspected
 import org.licash.wallet.invoiceRequest
@@ -236,7 +237,7 @@ internal fun rememberExpiry(engine: Engine): Expiry {
 }
 
 @Composable
-private fun hubsOf(engine: Engine) = produceState<Result<List<ReceiptHub>>?>(null, engine) {
+internal fun hubsOf(engine: Engine) = produceState<Result<List<ReceiptHub>>?>(null, engine) {
     value = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
         .onSuccess { hubs -> engine.sees(hubs.mapNotNull { it.height }.maxOrNull()) }
 }
@@ -314,7 +315,7 @@ private fun Handing(text: String, tag: String) {
     var copied by remember(text) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (fitsQr(text)) {
-            QrCode(text, description = "Receipt code")
+            QrCode(receiptQr(text), description = "Receipt code")
         } else {
             Quiet("Too long for a QR code: copy or share it.", center = true)
         }
@@ -441,12 +442,14 @@ private fun Finished(done: Done, expiry: Expiry, leave: () -> Unit) {
                 Quiet(expiresWords(expiry.until(done.handover.expiry)), center = true)
                 if (done.handover.delivered) {
                     Quiet(DELIVERED_SAYS, "handover-delivered", center = true)
-                    More("Show the text anyway") { Handing(done.handover.text, "handover-text") }
                 } else {
                     Handing(done.handover.text, "handover-text")
                     Quiet(HANDOVER_SAYS, "handover-share", center = true)
                 }
-                Line("Lock", done.handover.id, tag = "handover-id")
+                More("Details") {
+                    ProofRow("Lock ID", done.handover.id, "handover-id")
+                    if (done.handover.delivered) Handing(done.handover.text, "handover-text")
+                }
             }
             Done.Accepted -> {
                 Text("Accepted", style = MaterialTheme.typography.titleLarge)
@@ -490,6 +493,10 @@ private fun LockReview(
     }
     done?.let { return Finished(it, expiry, finish) }
     Column(Modifier.fillMaxWidth().testTag("receipt-review")) {
+        if (act == ReceiptAct.PAY) {
+            Text("Review invoice", style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("receipt-invoice-review"))
+            Spacer(Modifier.height(8.dp))
+        }
         val shown = previewed
         val ready = shown?.getOrNull()
         ReceiptHead(amountMsat, description, "confirm-amount", "confirm-description")
@@ -525,8 +532,8 @@ private fun LockReview(
             scope.launch {
                 engine.receiptAction(pay(limits)).mapCatching { ReceiptAnswer.handover(it) }.fold(
                     {
-                        refreshReceipts(engine)
                         done = Done.Handed(it)
+                        refreshReceipts(engine)
                     },
                     {
                         failure = explain(it) + " " + PREVIEW_CHANGED
@@ -556,7 +563,7 @@ internal fun RequireReceipt(
 ) {
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.testTag("require-receipt")) {
-            Toggle("Require signed receipt", on, sub = reason, means = REQUIRE_RECEIPT_SAYS, enabled = reason == null, set = set)
+            Toggle("Require signed receipt", on, sub = reason, means = REQUIRE_RECEIPT_SAYS, enabled = on || reason == null, set = set)
         }
         if (on) {
             Spacer(Modifier.height(8.dp))
@@ -566,19 +573,15 @@ internal fun RequireReceipt(
 }
 
 /** What a payment to a static Licash code under a receipt is, to review in a sheet over its form. */
-internal data class SignedPayment(val url: String, val code: String, val amountMsat: ULong, val description: String)
+internal data class SignedPayment(val hub: ReceiptHub, val code: String, val amountMsat: ULong, val description: String)
 
 /** Review and confirm a payment to a static code with a signed receipt: previewed, never sent as an ordinary payment. */
 @Composable
 internal fun SignedSend(engine: Engine, payment: SignedPayment, close: () -> Unit, leave: () -> Unit) {
-    val hubs by hubsOf(engine)
     Sheet("Send with a receipt?", dismiss = close) {
-        val loaded = hubs
-        val hub = loaded?.getOrNull()?.firstOrNull { it.url == payment.url }
+        val hub = payment.hub
         val checked = sendRequest(hub, payment.code, payment.amountMsat.toLong(), payment.description)
         when {
-            loaded == null -> Quiet("Asking…")
-            loaded.isFailure -> Trouble("Couldn't ask your hubs", explain(loaded.exceptionOrNull()!!), "receipts-hubs-failed")
             checked is Checked.No -> {
                 Trouble("Can't send with a receipt", checked.why, "receipt-blocked")
                 BigButton("Close", Modifier.fillMaxWidth().testTag("confirm-cancel"), quiet = true, onClick = close)
@@ -586,8 +589,8 @@ internal fun SignedSend(engine: Engine, payment: SignedPayment, close: () -> Uni
             else -> LockReview(
                 engine,
                 ReceiptAct.SEND,
-                ReceiptRequest.preview(payment.url, payment.code, payment.amountMsat, payment.description),
-                { ReceiptRequest.send(payment.url, payment.code, payment.amountMsat, payment.description, it) },
+                ReceiptRequest.preview(hub.url, payment.code, payment.amountMsat, payment.description),
+                { ReceiptRequest.send(hub.url, payment.code, payment.amountMsat, payment.description, it) },
                 payment.amountMsat,
                 payment.description,
                 payment.code,
@@ -634,8 +637,8 @@ private fun OfferReview(engine: Engine, text: String, first: ReceiptTerms, notNo
                 scope.launch {
                     engine.receiptAction(ReceiptRequest.accept(text)).mapCatching { ReceiptAnswer.accepted(it) }.fold(
                         {
-                            refreshReceipts(engine)
                             done = true
+                            refreshReceipts(engine)
                         },
                         { failure = explain(it) },
                     )
@@ -706,12 +709,13 @@ private fun ProofView(p: ReceiptProof, close: () -> Unit) {
             Text("Valid receipt", style = MaterialTheme.typography.titleLarge)
         }
         Spacer(Modifier.height(8.dp))
-        ProofRow("Amount", msat(p.amountMsat), "proof-amount")
-        ProofRow("For", p.description.ifEmpty { "No description" }, "proof-description")
+        ReceiptHead(p.amountMsat, p.description, "proof-amount", "proof-description")
         SignedBy(p.recipient)
-        ProofRow("Hub", host(p.url), "proof-hub")
         Quiet(p.attribution.says, "attribution-${p.attribution.name.lowercase()}")
-        More("Details") { ProofRow(proofIdLabel(p.attribution), p.id, "proof-id") }
+        More("Details") {
+            ProofRow(proofIdLabel(p.attribution), p.id, "proof-id")
+            ProofRow("Hub keyset", p.url, "proof-hub")
+        }
         Spacer(Modifier.height(8.dp))
         BigButton("Close", Modifier.fillMaxWidth().testTag("proof-close"), quiet = true, onClick = close)
     }
@@ -739,8 +743,6 @@ internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
             else -> when (val what = found.getOrThrow()) {
                 is ReceiptRead.Proof -> ProofView(what.proof, leave)
                 is ReceiptRead.Terms -> if (what.terms.invoice) {
-                    Text("Review invoice", style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("receipt-invoice-review"))
-                    Spacer(Modifier.height(8.dp))
                     LockReview(
                         engine,
                         ReceiptAct.PAY,

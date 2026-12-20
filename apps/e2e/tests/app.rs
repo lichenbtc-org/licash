@@ -2918,7 +2918,7 @@ async fn logs(phone: &Phone) -> anyhow::Result<()> {
 /// What a wallet's receipt action answered, as the app's own engine asks
 /// for it.
 async fn receipt(wallet: &licash_e2e::Wallet, request: Value) -> anyhow::Result<Value> {
-    let answer = wallet.receipt_action(&request.to_string()).await?;
+    let answer = wallet.receipt_app_action(&request.to_string()).await?;
     Ok(serde_json::from_str(&answer)?)
 }
 
@@ -2992,17 +2992,59 @@ async fn signed_receipts(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     mark(since, "an invoice paid");
     issues_invoice(eco, phone, &carol, &bob, &recipient).await?;
     mark(since, "an invoice made and paid");
+    requests_signature(eco, phone, &bob).await?;
+    mark(since, "a payment made to a code with a signature required");
     Ok(())
 }
 
+async fn receipt_screen(phone: &Phone, name: &str, start: Instant) -> anyhow::Result<()> {
+    mark(start, name);
+    if let Some(dir) = std::env::var_os("LICASH_RECEIPT_SHOTS") {
+        phone
+            .screenshot(&PathBuf::from(dir).join(format!("{name}.png")))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn requests_signature(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+) -> anyhow::Result<()> {
+    let code = bob.payment_code(&[eco.hub(1).to_owned()])?;
+    let start = Instant::now();
+    phone.link(&code.to_string()).await?;
+    phone.by_id("amount", 30).await?;
+    receipt_screen(phone, "send", start).await?;
+    phone.fill_id("amount", "10").await?;
+    phone.tap_id("toggle Require signed receipt").await?;
+    phone.fill_id("signed-description", "Lunch").await?;
+    let start = Instant::now();
+    phone.tap_id("confirm").await?;
+    phone.by_id("confirm-fee", 60).await?;
+    receipt_screen(phone, "signature-review", start).await?;
+    let lock = confirm_receipt(eco, phone, bob).await?;
+    let line = receipt(bob, json!({"action":"sync","accept":true})).await?;
+    ensure!(
+        line.as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == lock
+                && row["description"] == "Lunch"
+                && row["state"] == "paid")),
+        "signed payment missing"
+    );
+    activity_says(phone, &["Paid", "Receipt"], 180).await
+}
+
 /// `text` handed to the app from another one, and read by Send: what Send
-/// then reviews. A receipt text is JSON, which adb's `input text` drops.
+/// then reviews. This also covers legacy JSON that adb's `input text` drops.
 async fn pasted(phone: &Phone, text: &str) -> anyhow::Result<()> {
     phone.share(text).await
 }
 
 /// A payment offer pasted into Send: its review, as the app reads it.
 async fn offer_reviewed(phone: &Phone, offer: &str, words: &str) -> anyhow::Result<()> {
+    let start = Instant::now();
     pasted(phone, offer).await?;
     phone.by_id("receipt-offer-review", 60).await?;
     let amount = phone.by_id("offer-amount", 30).await?;
@@ -3012,14 +3054,17 @@ async fn offer_reviewed(phone: &Phone, offer: &str, words: &str) -> anyhow::Resu
         amount.text
     );
     phone.tagged("offer-description", words, 10).await?;
+    receipt_screen(phone, "incoming", start).await?;
     Ok(())
 }
 
 /// A receipt text of a wallet handed to the phone and checked there: the
 /// recipient it names, and what for.
 async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> anyhow::Result<()> {
+    let start = Instant::now();
     pasted(phone, proof).await?;
     phone.by_id("receipt-proof", 30).await?;
+    receipt_screen(phone, "proof", start).await?;
     let signer = phone.by_id("proof-recipient", 10).await?;
     let whole = hex::encode(recipient);
     let short = format!("{}…{}", &whole[..10], &whole[whole.len() - 8..]);
@@ -3116,9 +3161,11 @@ async fn pays_invoice(
     .await?;
     let invoice = issued["text"].as_str().context("an invoice's text")?;
 
+    let start = Instant::now();
     pasted(phone, invoice).await?;
     phone.by_id("receipt-invoice-review", 60).await?;
     let amount = phone.by_id("confirm-amount", 60).await?;
+    receipt_screen(phone, "invoice-review", start).await?;
     ensure!(
         msat_amount(&amount.text) == 10_000,
         "{:?} to pay of an invoice of 10 sat",
@@ -3133,9 +3180,23 @@ async fn pays_invoice(
     ] {
         phone.by_id(shown, 10).await?;
     }
+    let lock = confirm_receipt(eco, phone, bob).await?;
+    activity_says(phone, &["Paid", "Receipt"], 180).await?;
+    duplicate_invoice(eco, phone, bob, carol, invoice, &lock).await
+}
+
+async fn confirm_receipt(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+) -> anyhow::Result<String> {
+    let start = Instant::now();
     phone.tap_id("receipt-confirm").await?;
     phone.wait("Locked", 120).await?;
+    receipt_screen(phone, "locked", start).await?;
+    phone.tap("Details").await?;
     let lock = phone.by_id("handover-id", 10).await?.text;
+    phone.tap("Details").await?;
     phone.tap_id("receipt-done").await?;
     phone.home(30).await?;
     eco.mine(1).await?;
@@ -3157,8 +3218,17 @@ async fn pays_invoice(
         ))
     })
     .await?;
-    activity_says(phone, &["Paid", "Receipt"], 180).await?;
+    Ok(lock)
+}
 
+async fn duplicate_invoice(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+    carol: &licash_e2e::Wallet,
+    invoice: &str,
+    lock: &str,
+) -> anyhow::Result<()> {
     // The same invoice, again: no price, nothing to lock.
     pasted(phone, invoice).await?;
     phone.by_id("receipt-invoice-review", 60).await?;
@@ -3173,7 +3243,7 @@ async fn pays_invoice(
     // Another wallet's payment of it locks, and its payee sees it was not
     // the one selected.
     let second = receipt(carol, json!({"action": "pay", "text": invoice})).await?;
-    ensure!(second["id"] != lock.as_str(), "one lock for two payers");
+    ensure!(second["id"] != lock, "one lock for two payers");
     eco.mine(1).await?;
     let offer = second["text"].as_str().context("an offer's text")?;
     let seen = receipt(bob, json!({"action": "inspect", "text": offer})).await?;
@@ -3204,14 +3274,21 @@ async fn issues_invoice(
     let words = "ride-order";
     phone.tap_id("receive").await?;
     phone.tap_id("segment Other").await?;
+    let start = Instant::now();
     phone.tap_id("way-invoice").await?;
+    phone.by_id("invoice-description", 30).await?;
+    receipt_screen(phone, "invoice-form", start).await?;
     phone.fill_id("amount", "10").await?;
     phone.fill_id("invoice-description", words).await?;
+    let start = Instant::now();
     phone.tap_id("invoice-make").await?;
     phone.by_id("invoice-made", 60).await?;
+    receipt_screen(phone, "invoice-made", start).await?;
     let invoice = phone.qr(30).await?;
     ensure!(
-        invoice.starts_with("licash-receipt:"),
+        invoice
+            .to_ascii_lowercase()
+            .starts_with("licash:tlicashreceipt1"),
         "{invoice} shown as an invoice"
     );
     phone.tap_id("invoice-done").await?;

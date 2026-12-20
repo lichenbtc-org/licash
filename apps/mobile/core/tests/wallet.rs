@@ -1677,6 +1677,13 @@ fn a_phone_knows_what_paying_a_code_costs_without_the_network_and_pays_no_more()
             .unwrap()
             .unwrap();
         let quote = alice.pay_quote(open.qr.clone(), Some(amount)).unwrap();
+        let local = alice
+            .direct_quote(open.qr.clone(), Some(amount))
+            .unwrap()
+            .unwrap();
+        assert_eq!(local.hub, quote.hub);
+        assert_eq!(local.fee_msat, fee);
+        assert!(local.trusted && local.swap_from.is_none());
         assert_eq!(quote.fee_msat, fee, "paying {amount}");
         let before = notes(&alice);
         alice
@@ -1686,6 +1693,10 @@ fn a_phone_knows_what_paying_a_code_costs_without_the_network_and_pays_no_more()
     }
     // More than held there: told over the network, by a quote.
     assert_eq!(alice.pay_fee(open.qr.clone(), Some(held)).unwrap(), None);
+    assert!(alice
+        .direct_quote(open.qr.clone(), Some(held))
+        .unwrap()
+        .is_none());
     assert!(alice.pay_fee("garbage".into(), Some(10_000)).is_err());
 }
 

@@ -94,9 +94,6 @@ import org.licash.wallet.isReceiptText
 import org.licash.wallet.notOfferedWords
 import org.licash.wallet.CHECKING_RECEIPT
 import org.licash.wallet.ENTER_AMOUNT
-import org.licash.wallet.ReceiptAnswer
-import org.licash.wallet.ReceiptHub
-import org.licash.wallet.ReceiptRequest
 import org.licash.wallet.receiptAllowed
 import org.licash.wallet.receiptHub
 import org.licash.wallet.signedWhy
@@ -1060,42 +1057,29 @@ private fun Paying(
     var amount by remember { mutableStateOf(s.asked?.toLong()) }
     // What the wallet pays as things stand, at a hub trusted holding
     // enough: none known, a swap or a visit in the way, told next.
-    var exact by remember { mutableStateOf<ULong?>(null) }
-    LaunchedEffect(amount, ui.balance) {
-        exact = null
+    val hubs by hubsOf(engine)
+    var quote by remember(s.code, amount, ui.balance) { mutableStateOf<PayQuote?>(null) }
+    var checking by remember(s.code, amount, ui.balance) { mutableStateOf(true) }
+    LaunchedEffect(s.code, amount, ui.balance) {
         val a = amount?.takeIf { !s.visit && it > 0 } ?: return@LaunchedEffect
-        delay(250)
-        exact = engine.payFee(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
+        quote = engine.directQuote(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
+        checking = false
     }
+    val exact = quote?.feeMsat
     // A receipt, asked for by the payer: only where the hub that would actually pay (as quoted: its own notes, no
     // swap) holds payments for a signature. Asked again as the amount changes, and forgotten with the code.
     var requireReceipt by remember(s.code) { mutableStateOf(false) }
     var signedWords by remember(s.code) { mutableStateOf("") }
-    var receiptAt by remember(s.code) { mutableStateOf<ReceiptHub?>(null) }
-    var receiptWhy by remember(s.code) { mutableStateOf(CHECKING_RECEIPT) }
-    LaunchedEffect(s.code, amount, ui.balance, receiptAllowed) {
-        receiptAt = null
-        if (!receiptAllowed) {
-            receiptWhy = notOfferedWords(s.reference, null)
-            return@LaunchedEffect
-        }
-        val a = amount?.takeIf { it > 0 }
-        if (a == null) {
-            receiptWhy = ENTER_AMOUNT
-            return@LaunchedEffect
-        }
-        receiptWhy = CHECKING_RECEIPT
-        delay(250)
-        val quote = engine.payQuote(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
-        val hubs = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
-            .onSuccess { found -> engine.sees(found.mapNotNull { it.height }.maxOrNull()) }.getOrNull()
-        receiptAt = if (quote != null && hubs != null) receiptHub(quote, hubs) else null
-        receiptWhy = notOfferedWords(s.reference, quote)
+    val signing = quote?.takeIf { receiptAllowed }?.let { receiptHub(it, hubs?.getOrNull().orEmpty()) }
+    val receiptWhy = when {
+        !receiptAllowed -> notOfferedWords(s.reference, null)
+        (amount ?: 0) <= 0 -> ENTER_AMOUNT
+        checking || hubs == null -> CHECKING_RECEIPT
+        quote == null -> "Requires a direct payment"
+        signing == null -> notOfferedWords(s.reference, quote)
+        else -> null
     }
-    // Asked for, it is never put aside for an ordinary payment: not offered, it is off and says why.
-    val receiptStands = receiptAt
-    val signing = receiptStands.takeIf { requireReceipt }
-    val receipt = signing != null
+    val receipt = requireReceipt
     // Else the most a hub would charge: the code may name several.
     val estimatedHub = amount?.takeIf { !s.visit }
         ?.let { ui.hubs.maxByOrNull { hub -> payingUpTo(hub) } }
@@ -1143,7 +1127,7 @@ private fun Paying(
             RequireReceipt(
                 receipt,
                 { requireReceipt = it },
-                receiptWhy.takeIf { receiptStands == null },
+                receiptWhy,
                 signedWords,
                 { signedWords = it },
             )
@@ -1154,13 +1138,13 @@ private fun Paying(
         BigButton(
             if (s.visit) "Continue" else if (receipt) "Review" else "Pay",
             Modifier.fillMaxWidth().testTag("confirm"),
-            enabled = amount != null && (!receipt || signedWhy(signedWords) == null),
+            enabled = amount != null && (!receipt || (signing != null && signedWhy(signedWords) == null)),
         ) {
             val asked = amount?.toULong()
-            if (signing == null) {
+            if (!receipt) {
                 pay(if (s.asked == null) asked else null, exact)
-            } else if (asked != null && signedWhy(signedWords) == null) {
-                signedPay(SignedPayment(signing.url, s.code, asked, signedWords.trim()))
+            } else if (signing != null && asked != null && signedWhy(signedWords) == null) {
+                signedPay(SignedPayment(signing, s.code, asked, signedWords.trim()))
             }
         }
         // A code that names no amount, at a hub of yours: all the notes there.

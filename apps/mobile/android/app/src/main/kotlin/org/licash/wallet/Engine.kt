@@ -2243,8 +2243,8 @@ class Engine(context: Context) {
      * visited and proving it is the one named, if no hub trusted is.
      */
     /** What paying `code` costs now at a hub trusted holding enough, asking nothing of the network: none if no such hub. */
-    suspend fun payFee(code: String, amountMsat: ULong?): Result<ULong?> =
-        io { local { it.payFee(code, amountMsat) } }
+    suspend fun directQuote(code: String, amountMsat: ULong?): Result<PayQuote?> =
+        io { local { it.directQuote(code, amountMsat) } }
 
     suspend fun payQuote(code: String, amountMsat: ULong?): Result<PayQuote> =
         io { local { it.payQuote(code, amountMsat) } }
@@ -2801,7 +2801,7 @@ class Engine(context: Context) {
      * unless `changes` is false: a read (hubs, inspect, preview, local) leaves it be.
      */
     suspend fun receiptAction(request: String, changes: Boolean = true): Result<String> = io {
-        val answer = locked { it.receiptAction(request) }
+        val answer = if (changes) locked { it.receiptAction(request) } else local { it.receiptAction(request) }
         if (changes) refresh()
         answer
     }

@@ -923,16 +923,33 @@ impl Wallet {
         code: String,
         amount_msat: Option<u64>,
     ) -> Result<Option<u64>, LicashError> {
+        Ok(self.direct_quote(code, amount_msat)?.map(|q| q.fee_msat))
+    }
+
+    /// The local fee and paying hub, without searching for swap routes or
+    /// replacing the wallet's payment plan while the amount is being typed.
+    pub fn direct_quote(
+        &self,
+        code: String,
+        amount_msat: Option<u64>,
+    ) -> Result<Option<PayQuote>, LicashError> {
         let code: PaymentCode = code.trim().parse().map_err(LicashError::invalid)?;
         code.check(self.wallet.network())?;
         let amount = amount_msat.map(msat);
         let (Some(licash), Some(amount)) = (&code.licash, amount.or(code.amount)) else {
             return Ok(None);
         };
-        match self.wallet.hub_to_pay(licash, amount)? {
-            Some(hub) => Ok(Some(self.wallet.send_fee(&hub, amount)?.msat())),
-            None => Ok(None),
-        }
+        let Some(hub) = self.wallet.hub_to_pay(licash, amount)? else {
+            return Ok(None);
+        };
+        let plan = licash_nostr::wallet::Plan {
+            fee: self.wallet.send_fee(&hub, amount)?,
+            hub,
+            amount,
+            swap: None,
+            trusted: true,
+        };
+        Ok(Some(quoted(&plan, &code)))
     }
 
     /// How paying `amount`, or what it asks, to the payment code `code` in
@@ -1410,12 +1427,18 @@ impl Wallet {
     }
 
     /// Act on the signed-receipt `request`, a JSON text, as
-    /// [`licash_wallet::Wallet::receipt_action`] does: its answer, a JSON
+    /// [`licash_wallet::Wallet::receipt_app_action`] does: its answer, a JSON
     /// text, as it gives it.
     pub fn receipt_action(&self, request: String) -> Result<String, LicashError> {
         let _timed = crate::log::timed("receipt_action");
-        let _delivering = self.delivering();
-        Ok(self.operation(self.wallet.receipt_action(&request))?)
+        let action: serde_json::Value =
+            serde_json::from_str(&request).map_err(LicashError::invalid)?;
+        let read = matches!(
+            action["action"].as_str(),
+            Some("hubs" | "local" | "invoices" | "inspect" | "preview")
+        );
+        let _delivering = (!read).then(|| self.delivering());
+        Ok(self.operation(self.wallet.receipt_app_action(&request))?)
     }
 
     /// Leave the bearer note `id` this wallet made, still waiting, on the
