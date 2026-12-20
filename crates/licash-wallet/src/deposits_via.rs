@@ -19,7 +19,7 @@
 
 use std::sync::PoisonError;
 
-use bitcoin::{bip158::BlockFilter, hashes::Hash, secp256k1::XOnlyPublicKey, OutPoint, Txid};
+use bitcoin::{hashes::Hash, secp256k1::XOnlyPublicKey, OutPoint, Txid};
 use licash::{amount::Msat, spend::lock_hash};
 use licash_api::{
     swaps::{self, DepositRequest},
@@ -308,9 +308,12 @@ impl<T: Transport> Wallet<T> {
             }
             let matched = match chain.filter(&block_hash).await.map_err(Error::Chain)? {
                 None => true,
-                Some(filter) => BlockFilter::new(&filter)
-                    .match_any(&block_hash, std::iter::once(script.as_bytes()))
-                    .map_err(|e| Error::Chain(format!("the filter of block {block_hash}: {e}")))?,
+                Some(filter) => licash_blockdn::matches_any(
+                    &filter,
+                    &block_hash,
+                    std::iter::once(script.as_bytes()),
+                )
+                .map_err(|e| Error::Chain(format!("the filter of block {block_hash}: {e}")))?,
             };
             if !matched {
                 self.looked_in_none(hash, block_hash);

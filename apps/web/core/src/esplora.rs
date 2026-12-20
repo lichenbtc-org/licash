@@ -720,6 +720,8 @@ pub mod tests {
         /// filter that matches what the wallet looks for, and is not its
         /// block's.
         Only(ScriptBuf),
+        /// Its filters claim more elements than their size holds.
+        Malformed,
     }
 
     /// How the fake block-dn server's headers are not the chain's.
@@ -779,6 +781,9 @@ pub mod tests {
             let block = &chain.blocks[height as usize];
             let none =
                 |out: &OutPoint| Err::<ScriptBuf, _>(bitcoin::bip158::Error::UtxoMissing(*out));
+            if matches!(self.cdn.lock().unwrap().mode, CdnMode::Malformed) {
+                return vec![0xff; 9];
+            }
             let only = match &self.cdn.lock().unwrap().mode {
                 CdnMode::Only(script) => Some(script.clone()),
                 _ => None,

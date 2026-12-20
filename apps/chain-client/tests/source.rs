@@ -352,6 +352,18 @@ async fn unindexed(
     }
 }
 
+/// A node whose filters claim more elements than their size holds.
+async fn malformed(
+    state: State<Arc<Chain>>,
+    headers: HeaderMap,
+    Json(call): Json<Value>,
+) -> Response {
+    match call["method"].as_str() {
+        Some("getblockfilter") => rpc_reply(json!({"filter": "ff".repeat(9), "header": "00"})),
+        _ => rpc(state, headers, Json(call)).await,
+    }
+}
+
 /// The outputs paying `script` that no block spends, with their heights.
 fn unspent<'a>(chain: &'a Chain, script: &'a ScriptBuf) -> Vec<(OutPoint, &'a TxOut, u32)> {
     let spent: std::collections::HashSet<OutPoint> = chain
@@ -696,6 +708,7 @@ async fn serve(
     let app = Router::new()
         .route("/", post(rpc))
         .route("/unindexed", post(unindexed))
+        .route("/malformed", post(malformed))
         .route("/api/blocks/tip/height", get(esplora_tip))
         .route("/api/block-height/{height}", get(esplora_hash))
         .route("/api/block/{hash}/{part}", get(esplora_block))
@@ -779,6 +792,9 @@ async fn a_node_indexing_them_serves_compact_filters_esplora_none() {
     let unindexed: Source = format!("http://user:p%40ss%20w@{address}/unindexed")
         .parse()
         .unwrap();
+    let malformed: Source = format!("http://user:p%40ss%20w@{address}/malformed")
+        .parse()
+        .unwrap();
     let elsewhere = ScriptBuf::from_bytes(vec![0x51; 34]);
     for block in &blocks {
         let hash = block.block_hash();
@@ -790,6 +806,11 @@ async fn a_node_indexing_them_serves_compact_filters_esplora_none() {
         assert!(!filter.match_any(&hash, other).unwrap());
         assert_eq!(esplora.filter(&hash).await.unwrap(), None);
         assert_eq!(unindexed.filter(&hash).await.unwrap(), None);
+        let refused = malformed.filter(&hash).await.unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("more elements"),
+            "{refused:#}"
+        );
     }
     let unknown = node.filter(&BlockHash::all_zeros()).await.unwrap_err();
     assert!(

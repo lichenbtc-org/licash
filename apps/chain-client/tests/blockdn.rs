@@ -35,6 +35,8 @@ enum Fault {
     Another,
     /// A filter that holds only the transactions paying the wallet's script.
     Partial,
+    /// Every filter claims more elements than its size holds.
+    Malformed,
     /// The header at height 40 does not follow the one before.
     Unlinked,
     /// The last header of every range is another block than the chain's.
@@ -114,6 +116,9 @@ fn chain(n: u32, mine: &ScriptBuf) -> Vec<Block> {
 }
 
 fn filter_of(net: &Net, block: &Block) -> Vec<u8> {
+    if *net.fault.lock().unwrap() == Fault::Malformed {
+        return vec![0xff; 9];
+    }
     let none = |_: &OutPoint| Ok::<ScriptBuf, bitcoin::bip158::Error>(ScriptBuf::new());
     let block = match *net.fault.lock().unwrap() {
         Fault::Partial => Block {
@@ -368,6 +373,24 @@ async fn a_filter_that_does_not_hold_its_blocks_outputs_is_not_trusted_again() {
         .await
         .is_none());
     assert!(source.hashes(1, 20).await.is_none());
+}
+
+#[tokio::test]
+async fn a_filter_claiming_more_elements_than_it_holds_is_not_used_and_its_server_not_again() {
+    for height in [30, 196] {
+        let (net, source) = beside(Fault::Malformed).await;
+        let tip = tip(&net);
+        let hash = net.blocks[height as usize].block_hash();
+        assert!(source.filter_at(height, &hash, tip).await.is_none());
+        assert!(source.blockdn().unwrap().distrusted());
+        let asked_before = asked(&net, "");
+        assert!(source
+            .filter_at(31, &net.blocks[31].block_hash(), tip)
+            .await
+            .is_none());
+        assert_eq!(asked(&net, ""), asked_before);
+        assert!(source.hashes(1, 20).await.is_none());
+    }
 }
 
 #[tokio::test]

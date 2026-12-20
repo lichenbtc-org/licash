@@ -376,7 +376,15 @@ impl Source {
         }
         let params = json!([hash.to_string(), "basic"]);
         match self.call::<Filter>("getblockfilter", params).await {
-            Ok(found) => Ok(Some(hex::decode(found.filter.trim())?)),
+            Ok(found) => {
+                let filter = hex::decode(found.filter.trim())?;
+                ensure!(
+                    filter.len() <= licash_blockdn::MAX_FILTER
+                        && licash_blockdn::sound(&filter),
+                    "the filter of block {hash} is oversized or claims more elements than it can hold"
+                );
+                Ok(Some(filter))
+            }
             Err(e) if format!("{e:#}").contains("Index is not enabled") => Ok(None),
             Err(e) => Err(e),
         }

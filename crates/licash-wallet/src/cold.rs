@@ -735,9 +735,12 @@ impl<T: Transport> Wallet<T> {
             let hash = chain.hash(height).await.map_err(Error::Chain)?;
             let matched = match chain.filter(&hash).await.map_err(Error::Chain)? {
                 None => true,
-                Some(filter) => bitcoin::bip158::BlockFilter::new(&filter)
-                    .match_any(&hash, scripts.keys().map(|s| s.as_bytes()))
-                    .map_err(|e| Error::Chain(format!("the filter of block {hash}: {e}")))?,
+                Some(filter) => licash_blockdn::matches_any(
+                    &filter,
+                    &hash,
+                    scripts.keys().map(|s| s.as_bytes()),
+                )
+                .map_err(|e| Error::Chain(format!("the filter of block {hash}: {e}")))?,
             };
             if !matched {
                 continue;

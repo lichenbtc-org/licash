@@ -42,7 +42,6 @@ use std::{
 
 use bitcoin::{
     absolute::LockTime,
-    bip158::BlockFilter,
     hashes::Hash,
     key::{Keypair, Secp256k1, TweakedPublicKey},
     secp256k1::{Message, PublicKey, SecretKey, XOnlyPublicKey},
@@ -946,9 +945,10 @@ impl<T: Transport> Wallet<T> {
         }
         let matched = match chain.filter(&hash).await.map_err(chain_error)? {
             None => true,
-            Some(filter) => BlockFilter::new(&filter)
-                .match_any(&hash, scripts.iter().map(|s| s.as_bytes()))
-                .map_err(|e| chain_error(format!("the filter of block {hash}: {e}")))?,
+            Some(filter) => {
+                licash_blockdn::matches_any(&filter, &hash, scripts.iter().map(|s| s.as_bytes()))
+                    .map_err(|e| chain_error(format!("the filter of block {hash}: {e}")))?
+            }
         };
         if !matched {
             return Ok(false);

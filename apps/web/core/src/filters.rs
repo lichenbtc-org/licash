@@ -38,7 +38,7 @@ use bitcoin::{Block, BlockHash};
 use licash::spend::ChainProfile;
 use licash_blockdn::{
     headers::{self, HEADER, PER_FILE},
-    holds_outputs, parse_file, Status, Unfit, FILE_FROM, MAX_FILE, MAX_FILTER, MAX_SHORT,
+    holds_outputs, parse_file, sound, Status, Unfit, FILE_FROM, MAX_FILE, MAX_FILTER, MAX_SHORT,
     REORG_SAFE,
 };
 use licash_wallet::{timer::Instant, Response};
@@ -341,6 +341,17 @@ impl Filters {
             }
             None => self.single(wire, height).await?,
         };
+        if !sound(&filter) {
+            tracing::warn!(
+                source = %self.base, %hash,
+                "block server: a filter claiming more elements than it can hold: not used again"
+            );
+            self.distrusted.store(true, Ordering::Relaxed);
+            let mut state = self.state();
+            state.window.clear();
+            state.served.clear();
+            return None;
+        }
         let mut state = self.state();
         if state.served.len() >= MAX_SERVED {
             state.served.clear();
@@ -549,6 +560,19 @@ mod tests {
         filters.advance(Duration::from_secs(31));
         assert!(slice(&fake, &filters, 1).await.is_none());
         assert_eq!(asks(&fake), 2);
+    }
+
+    #[tokio::test]
+    async fn a_filter_claiming_more_elements_than_it_holds_is_not_used_and_its_server_not_again() {
+        for height in [3, 35] {
+            let (fake, filters) = server();
+            fake.cdn.lock().unwrap().mode = CdnMode::Malformed;
+            assert!(slice(&fake, &filters, height).await.is_none());
+            assert!(filters.distrusted());
+            let before = asks(&fake);
+            assert!(slice(&fake, &filters, 4).await.is_none());
+            assert_eq!(asks(&fake), before);
+        }
     }
 
     #[tokio::test]

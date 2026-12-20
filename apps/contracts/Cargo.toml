@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 licash.workspace = true
 licash-api.workspace = true
+licash-blockdn.workspace = true
 licash-chain-client = { workspace = true, optional = true }
 licash-rent = { path = "../rent", optional = true }
 licash-chain = { path = "../../crates/licash-chain" }

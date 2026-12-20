@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 licash = { path = "../licash" }
 licash-api = { path = "../licash-api" }
+licash-blockdn = { path = "../licash-blockdn" }
 licash-onchain = { path = "../licash-onchain" }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 licash-store = { path = "../licash-store" }

@@ -26,7 +26,7 @@ use bitcoin::{Block, BlockHash};
 use licash::spend::ChainProfile;
 use licash_blockdn::{
     headers::{self, HEADER, PER_FILE, RUN},
-    holds_outputs, parse_file, Status, Unfit, FILE_FROM, MAX_FILE, MAX_FILTER, MAX_SHORT,
+    holds_outputs, parse_file, sound, Status, Unfit, FILE_FROM, MAX_FILE, MAX_FILTER, MAX_SHORT,
     REORG_SAFE,
 };
 
@@ -206,6 +206,17 @@ impl BlockDn {
             }
             None => self.single(client, height).await?,
         };
+        if !sound(&filter) {
+            tracing::warn!(
+                source = %self.base, %hash,
+                "block server: a filter claiming more elements than it can hold: not used again"
+            );
+            self.distrusted.store(true, Ordering::Relaxed);
+            let mut state = self.state();
+            state.window.clear();
+            state.served.clear();
+            return None;
+        }
         let mut state = self.state();
         if state.served.len() >= MAX_SERVED {
             state.served.clear();

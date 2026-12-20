@@ -4611,9 +4611,7 @@ async fn confirmed_at(
     for height in heights {
         let hash = chain.hash(height).await.map_err(|e| anyhow!(e))?;
         if let Some(filter) = chain.filter(&hash).await.map_err(|e| anyhow!(e))? {
-            if !bitcoin::bip158::BlockFilter::new(&filter)
-                .match_any(&hash, std::iter::once(script.as_bytes()))?
-            {
+            if !licash_blockdn::matches_any(&filter, &hash, std::iter::once(script.as_bytes()))? {
                 continue;
             }
         }

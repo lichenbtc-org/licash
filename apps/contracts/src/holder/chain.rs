@@ -136,9 +136,7 @@ pub async fn fate(
         // A filter that matches none of the coins F spends: no block of
         // them, F's or another's.
         if let Some(filter) = chain.filter(&hash).await.map_err(|e| anyhow!(e))? {
-            if !bitcoin::bip158::BlockFilter::new(&filter)
-                .match_any(&hash, scripts.iter().copied())?
-            {
+            if !licash_blockdn::matches_any(&filter, &hash, scripts.iter().copied())? {
                 continue;
             }
         }

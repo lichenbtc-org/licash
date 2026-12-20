@@ -1152,6 +1152,7 @@ dependencies = [
  "k256",
  "licash",
  "licash-api",
+ "licash-blockdn",
  "licash-hub",
  "licash-onchain",
  "licash-store",

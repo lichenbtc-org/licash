@@ -4,6 +4,8 @@
 //! filters (BIP158) and of headers it serves, and the checks that make what
 //! is read of it no more trusted than the chain source it is read beside:
 //!
+//! - a filter is matched only if it is [`sound`] ([`matches_any`]): its count
+//!   of elements is no more than a filter of its size can hold;
 //! - each block fetched on a match of its filter must be consistent with it
 //!   ([`holds_outputs`]): one that is not is not trusted again;
 //! - the hashes of a run of headers ([`headers::link`]) are the chain
@@ -13,7 +15,11 @@
 //! Nothing here does I/O, so each reader (the web's `fetch`, the desktop's
 //! HTTP client) does it its own way.
 
-use bitcoin::{bip158::BlockFilter, Block, BlockHash};
+use bitcoin::{
+    bip158::{self, BlockFilterReader},
+    consensus::{encode::VarInt, Decodable},
+    Block, BlockHash,
+};
 use licash::spend::ChainProfile;
 use serde::Deserialize;
 
@@ -181,10 +187,69 @@ impl Status {
     }
 }
 
+/// The fewest bits one element of a BIP158 filter takes: 19 of remainder and
+/// the unary part's end.
+const ELEMENT_BITS: u64 = 20;
+
+/// Why a filter was not matched.
+#[derive(Debug)]
+pub enum FilterError {
+    /// It claims more elements than a filter of its size can hold.
+    Unsound,
+    /// It could not be read.
+    Unreadable(bip158::Error),
+}
+
+impl std::fmt::Display for FilterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsound => f.write_str("a filter claiming more elements than it can hold"),
+            Self::Unreadable(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for FilterError {}
+
+/// Whether the BIP158 `filter` can be matched safely: its count of elements
+/// is read as the matcher reads it, and a filter of its size holds that many
+/// (each takes at least 20 bits). The matcher multiplies the count by
+/// 784931 unchecked, so a server's count of its own choosing must not
+/// reach it. Every filter built honestly is sound.
+pub fn sound(filter: &[u8]) -> bool {
+    let mut rest = filter;
+    let Ok(VarInt(count)) = VarInt::consensus_decode(&mut rest) else {
+        return false;
+    };
+    let bits = (rest.len() as u64).saturating_mul(8);
+    count
+        .checked_mul(ELEMENT_BITS)
+        .is_some_and(|needed| needed <= bits)
+}
+
+/// Whether the BIP158 `filter` of the block `hash` matches any of `scripts`:
+/// an error if the filter is not [`sound`] or cannot be read. Every match
+/// of a filter a server gave goes through here.
+pub fn matches_any<'a>(
+    filter: &[u8],
+    hash: &BlockHash,
+    scripts: impl Iterator<Item = &'a [u8]>,
+) -> Result<bool, FilterError> {
+    if !sound(filter) {
+        return Err(FilterError::Unsound);
+    }
+    BlockFilterReader::new(hash)
+        .match_any(&mut &*filter, scripts)
+        .map_err(FilterError::Unreadable)
+}
+
 /// Whether the BIP158 `filter` of the block `hash` holds every script the
 /// outputs of `block` pay (but those of no bytes and `OP_RETURN`, which it
 /// leaves out).
 pub fn holds_outputs(filter: &[u8], hash: &BlockHash, block: &Block) -> bool {
+    if !sound(filter) {
+        return false;
+    }
     let scripts: Vec<&[u8]> = block
         .txdata
         .iter()
@@ -196,8 +261,8 @@ pub fn holds_outputs(filter: &[u8], hash: &BlockHash, block: &Block) -> bool {
     if scripts.is_empty() {
         return true;
     }
-    BlockFilter::new(filter)
-        .match_all(hash, scripts.into_iter())
+    BlockFilterReader::new(hash)
+        .match_all(&mut &*filter, scripts.into_iter())
         .unwrap_or(false)
 }
 
@@ -246,6 +311,7 @@ fn compact_size(bytes: &[u8]) -> Option<(u64, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bitcoin::{hashes::Hash, ScriptBuf};
 
     #[test]
     fn a_name_is_default_none_or_a_url_as_android_takes_it() {
@@ -367,5 +433,112 @@ mod tests {
         // CompactSize of two bytes.
         let long = [&[0xfd, 0x2c, 0x01][..], &[7u8; 300]].concat();
         assert_eq!(parse_file(&long, 1).unwrap(), [vec![7u8; 300]]);
+    }
+
+    fn block_paying(scripts: &[ScriptBuf]) -> Block {
+        use bitcoin::{
+            absolute::LockTime, block::Header, transaction::Version, Amount, CompactTarget,
+            Sequence, Transaction, TxIn, TxMerkleNode, TxOut,
+        };
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                sequence: Sequence::MAX,
+                ..TxIn::default()
+            }],
+            output: scripts
+                .iter()
+                .map(|s| TxOut {
+                    value: Amount::from_sat(1),
+                    script_pubkey: s.clone(),
+                })
+                .collect(),
+        };
+        Block {
+            header: Header {
+                version: bitcoin::block::Version::ONE,
+                prev_blockhash: BlockHash::all_zeros(),
+                merkle_root: TxMerkleNode::all_zeros(),
+                time: 0,
+                bits: CompactTarget::from_consensus(0x207fffff),
+                nonce: 0,
+            },
+            txdata: vec![tx],
+        }
+    }
+
+    fn scripts(count: u8) -> Vec<ScriptBuf> {
+        (0..count)
+            .map(|i| {
+                let mut script = vec![0x00, 0x14];
+                script.extend([i; 20]);
+                ScriptBuf::from_bytes(script)
+            })
+            .collect()
+    }
+
+    fn built(block: &Block) -> Vec<u8> {
+        bip158::BlockFilter::new_script_filter(block, |coin| {
+            Err::<ScriptBuf, _>(bip158::Error::UtxoMissing(*coin))
+        })
+        .unwrap()
+        .content
+    }
+
+    #[test]
+    fn a_filter_claiming_more_elements_than_its_size_holds_is_refused_not_matched() {
+        let hash = BlockHash::all_zeros();
+        let bad = [0xffu8; 9];
+        assert!(!sound(&bad));
+        let paid = scripts(1);
+        assert!(matches!(
+            matches_any(&bad, &hash, paid.iter().map(|s| s.as_bytes())),
+            Err(FilterError::Unsound)
+        ));
+        assert!(!holds_outputs(&bad, &hash, &block_paying(&paid)));
+        assert!(!holds_outputs(&bad, &hash, &block_paying(&[])));
+    }
+
+    #[test]
+    fn the_count_of_elements_is_sound_up_to_what_the_size_holds() {
+        let with = |count: &[u8], bytes: usize| [count, &vec![0u8; bytes]].concat();
+        assert!(sound(&with(&[8], 20)));
+        assert!(!sound(&with(&[8], 19)));
+        assert!(!sound(&with(&[9], 20)));
+        assert!(sound(&with(&[9], 23)));
+        assert!(sound(&with(&[0xfd, 0x2c, 0x01], 750)));
+        assert!(!sound(&with(&[0xfd, 0x2c, 0x01], 749)));
+        assert!(sound(&[0]));
+        // Not as the matcher reads a count: empty, cut, or not minimal.
+        assert!(!sound(&[]));
+        assert!(!sound(&[0xfd, 0x2c]));
+        assert!(!sound(&with(&[0xfd, 0x08, 0x00], 100)));
+        assert!(!sound(&with(&[0xff, 8, 0, 0, 0, 0, 0, 0, 0], 100)));
+        // Large counts of a filter of any size.
+        let mut huge = vec![0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        huge.extend(vec![0u8; 1000]);
+        assert!(!sound(&huge));
+    }
+
+    #[test]
+    fn filters_built_by_the_writer_are_sound_and_match_as_before() {
+        let hash_of = |block: &Block| block.block_hash();
+        for count in [0u8, 1, 2, 10, 200] {
+            let paid = scripts(count);
+            let block = block_paying(&paid);
+            let hash = hash_of(&block);
+            let filter = built(&block);
+            assert!(sound(&filter), "{count}");
+            assert!(holds_outputs(&filter, &hash, &block), "{count}");
+            for script in &paid {
+                assert!(
+                    matches_any(&filter, &hash, std::iter::once(script.as_bytes())).unwrap(),
+                    "{count}"
+                );
+            }
+            let other = [0x51u8, 0x20, 0x01, 0x02];
+            assert!(!matches_any(&filter, &hash, std::iter::once(&other[..])).unwrap());
+        }
     }
 }

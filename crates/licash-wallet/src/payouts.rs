@@ -30,7 +30,6 @@ use std::{
 
 use bitcoin::{
     absolute::LOCK_TIME_THRESHOLD,
-    bip158::BlockFilter,
     consensus::{deserialize, serialize},
     hashes::Hash,
     key::TweakedPublicKey,
@@ -2056,9 +2055,12 @@ pub async fn first_spend(
         let block_hash = chain.hash(height).await.map_err(Error::Chain)?;
         let matched = match chain.filter(&block_hash).await.map_err(Error::Chain)? {
             None => true,
-            Some(filter) => BlockFilter::new(&filter)
-                .match_any(&block_hash, std::iter::once(script.as_bytes()))
-                .map_err(|e| Error::Chain(format!("the filter of block {block_hash}: {e}")))?,
+            Some(filter) => licash_blockdn::matches_any(
+                &filter,
+                &block_hash,
+                std::iter::once(script.as_bytes()),
+            )
+            .map_err(|e| Error::Chain(format!("the filter of block {block_hash}: {e}")))?,
         };
         if matched {
             let block = checked_block(chain, &block_hash).await?;

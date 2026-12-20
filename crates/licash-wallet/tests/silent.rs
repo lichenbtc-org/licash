@@ -40,6 +40,8 @@ struct Chain {
     outputs: HashMap<OutPoint, TxOut>,
     /// Serve compact filters.
     filters: bool,
+    /// Serve filters claiming more elements than their size holds.
+    malformed: bool,
     /// The blocks the wallet fetched whole.
     fetched: Vec<BlockHash>,
     /// The filters it read.
@@ -58,6 +60,7 @@ impl Chain {
             blocks: vec![bitcoin::constants::genesis_block(Network::Regtest)],
             outputs: HashMap::new(),
             filters: true,
+            malformed: false,
             fetched: Vec::new(),
             filtered: 0,
             tampered: false,
@@ -250,6 +253,7 @@ impl Blocks for Light {
         let filter = match (chain.filters, block) {
             (false, _) => Ok(None),
             (true, None) => Err(format!("no block {hash}")),
+            (true, Some(_)) if chain.malformed => Ok(Some(vec![0xff; 9])),
             (true, Some(block)) => BlockFilter::new_script_filter(block, |coin| {
                 let output = chain.outputs.get(coin);
                 let script = output.map(|o| o.script_pubkey.clone());
@@ -1546,6 +1550,22 @@ async fn a_block_unlike_its_header_is_refused() {
     }
     assert_eq!(s.wallet.silent_next().unwrap(), Some(1));
     s.chain.lock().unwrap().tampered = false;
+    assert_eq!(s.scan().await.unwrap().found.len(), 1);
+}
+
+#[tokio::test]
+async fn a_filter_claiming_more_elements_than_it_holds_is_an_error_not_a_panic() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    let paying = s.pay(&[s.address()], &[40_000]);
+    s.mine(vec![paying]);
+    s.chain.lock().unwrap().malformed = true;
+    match s.scan().await {
+        Err(Error::Chain(why)) => assert!(why.contains("more elements"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.wallet.silent_next().unwrap(), Some(1));
+    s.chain.lock().unwrap().malformed = false;
     assert_eq!(s.scan().await.unwrap().found.len(), 1);
 }
 
