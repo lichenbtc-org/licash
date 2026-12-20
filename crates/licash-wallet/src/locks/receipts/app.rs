@@ -151,6 +151,13 @@ impl Offer {
 }
 
 impl<T: Transport> Wallet<T> {
+    /// The highest chain height known: the one `info` reports of its hub,
+    /// or the wallet's own tip. None if neither is known.
+    fn known_height(&self, info: Option<&Info>) -> Result<Option<u32>, Error> {
+        let reported = info.and_then(|i| i.locks.as_ref()).map(|l| l.height);
+        Ok(reported.max(self.tip()?))
+    }
+
     fn receipt_hub(&self, url: &str) -> Result<Info, Error> {
         self.hubs()?
             .into_iter()
@@ -189,7 +196,8 @@ impl<T: Transport> Wallet<T> {
         };
         Ok(
             json!({"amount_msat":order.amount.msat(),"expiry":order.expiry,"description":offer.description,
-            "id":offer.id,"attribution":offer.attribution(),"kind":if offer.id.is_some(){"offer"}else{"invoice"},"url":offer.url,"state":state,"protection":protection}),
+            "id":offer.id,"attribution":offer.attribution(),"kind":if offer.id.is_some(){"offer"}else{"invoice"},"url":offer.url,"state":state,"protection":protection,
+            "height":self.known_height(Some(&info))?}),
         )
     }
 
@@ -385,7 +393,8 @@ impl<T: Transport> Wallet<T> {
         }
         Ok(
             json!({"url":offer.url, "amount_msat":amount.msat(), "fee_msat":fee.msat(),
-            "locked_msat":locked.msat(), "expiry":order.expiry}),
+            "locked_msat":locked.msat(), "expiry":order.expiry,
+            "height":self.known_height(Some(&info))?}),
         )
     }
 
@@ -436,17 +445,19 @@ impl<T: Transport> Wallet<T> {
         let action: Action = serde_json::from_str(request).map_err(invalid)?;
         let result = match action {
             Action::Hubs => {
-                let hubs = self.hubs()?.into_iter().map(|(url, info)| {
+                let mut list = Vec::new();
+                for (url, info) in self.hubs()? {
                     let supports = |feature| {
                         info.locks.is_some() && info.features.iter().any(|f| f == feature)
                     };
-                    json!({
+                    list.push(json!({
                         "url": url,
                         "invoices": supports(FEATURE_POINT_LOCKS),
                         "signatures": supports(licash_api::FEATURE_SIGNATURE_LOCKS),
-                    })
-                });
-                Value::Array(hubs.collect())
+                        "height": self.known_height(Some(&info))?,
+                    }));
+                }
+                Value::Array(list)
             }
             Action::Invoice {
                 url,
@@ -454,7 +465,7 @@ impl<T: Transport> Wallet<T> {
                 description,
                 one_time,
             } => {
-                self.receipt_hub(&url)?;
+                let hub = self.receipt_hub(&url)?;
                 let amount = Msat::from_msat(amount_msat);
                 let digest = description_hash(&description)?;
                 let inv = self
@@ -467,11 +478,20 @@ impl<T: Transport> Wallet<T> {
                     description,
                 }
                 .text()?;
-                json!({"text":text,"expiry":inv.order().expiry})
+                json!({"text":text,"expiry":inv.order().expiry,
+                    "height":self.known_height(Some(&hub))?})
             }
             Action::Invoices => self.invoice_list()?,
             Action::Inspect { text } => match text.trim().strip_prefix("licash-proof:") {
-                Some(proof) => Offer::verify_proof(proof)?,
+                Some(proof) => {
+                    let mut proved = Offer::verify_proof(proof)?;
+                    let hub = proof
+                        .split_once(':')
+                        .and_then(|(_, text)| Offer::parse(text).ok())
+                        .and_then(|offer| self.receipt_hub(&offer.url).ok());
+                    proved["height"] = json!(self.known_height(hub.as_ref())?);
+                    proved
+                }
                 None => self.inspect_offer(&Offer::parse(&text)?).await?,
             },
             Action::Preview {

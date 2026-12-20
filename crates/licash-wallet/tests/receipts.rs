@@ -1076,3 +1076,36 @@ async fn at_most_eight_one_time_invoices_are_open_at_a_hub() {
     let again = invoice_text(&bob, "n8", true).await;
     assert_ne!(invoice_of(text(&again)).order().recipient, bob.address());
 }
+
+#[tokio::test]
+async fn every_answer_that_shows_an_expiry_says_the_height_it_is_read_at() {
+    let (net, alice, bob) = parties().await;
+    let known = net.view(HUB).height();
+    net.mine(HUB, 3, None);
+    let tip = net.view(HUB).height();
+    let height = |answer: &Value| answer["height"].as_u64().expect("a height") as u32;
+
+    let hubs = act(&alice, json!({"action":"hubs"})).await;
+    assert!(height(&hubs[0]) >= known);
+
+    let made = invoice_text(&bob, "tea", false).await;
+    assert!(height(&made) >= known && made["expiry"].as_u64().unwrap() > u64::from(height(&made)));
+
+    let shown = act(&alice, json!({"action":"inspect","text":text(&made)})).await;
+    assert!(height(&shown) >= known);
+    let quote = act(&alice, json!({"action":"preview","text":text(&made)})).await;
+    assert!(height(&quote) >= tip);
+
+    let sent = act(&alice, json!({"action":"pay","text":text(&made)})).await;
+    let offer = act(&bob, json!({"action":"inspect","text":text(&sent)})).await;
+    assert_eq!(offer["kind"], "offer");
+    assert!(height(&offer) >= known);
+
+    act(&bob, json!({"action":"sync"})).await;
+    act(&bob, json!({"action":"accept","text":text(&sent)})).await;
+    let paid = act(&alice, json!({"action":"sync"})).await;
+    let proof = paid[0]["receipt"].as_str().expect("a receipt");
+    let proved = act(&alice, json!({"action":"inspect","text":proof})).await;
+    assert_eq!(proved["kind"], "proof");
+    assert!(height(&proved) >= known);
+}
