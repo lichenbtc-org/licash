@@ -735,3 +735,51 @@ fn a_one_time_invoice_is_listed_open_then_paid_and_accepted_when_discovered() {
     assert!(ok(wallet(&bob, &["receipt", "invoices"], None)).starts_with("paid  10 sat  tea"));
     assert_eq!(settled[1]["state"], "open");
 }
+
+#[test]
+fn compact_receipt_and_proof_texts_are_routed_like_the_legacy_ones() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", &hub);
+
+    for offer in [
+        "licashreceipt1qq",
+        "TLICASHRECEIPT1QQ",
+        "licash:licashreceipt1qq",
+        "LICASH:tlicashreceipt1qq",
+    ] {
+        failed(
+            wallet(&alice, &["pay", offer, "5"], None),
+            1,
+            "the invoice names its amount",
+        );
+        failed(
+            wallet(&alice, &["pay", offer, "--from", &hub.url()], None),
+            1,
+            "a shareable invoice names the hub",
+        );
+        failed(
+            wallet(
+                &alice,
+                &["receipt", "pay", offer, "--hub", &hub.url()],
+                None,
+            ),
+            1,
+            "a shareable invoice names the hub",
+        );
+    }
+
+    for proof in [
+        "licashproof1qq",
+        "LICASHPROOF1QQ",
+        "tlicashproof1qq",
+        "licash:licashproof1qq",
+        "LICASH:TLICASHPROOF1QQ",
+    ] {
+        failed(
+            wallet(dir.path(), &["receipt", "verify", proof], None),
+            1,
+            "not a valid proof",
+        );
+    }
+}

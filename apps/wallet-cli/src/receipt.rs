@@ -20,8 +20,41 @@ use crate::{
 };
 
 /// What a shareable invoice or offer starts with.
-pub const OFFER: &str = "licash-receipt:";
+const OFFER: &str = "licash-receipt:";
 const PROOF: &str = "licash-proof:";
+const COMPACT_OFFER: &str = "licashreceipt1";
+const COMPACT_PROOF: &str = "licashproof1";
+
+/// Whether `text` starts with `prefix`, ignoring ASCII case.
+fn starts_with_ignoring_case(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+/// Whether `text` is a compact `kind` text: an optional `licash:` scheme,
+/// then `kind` or `t` and `kind`, in any one case. The wallet reads the
+/// text itself, untouched.
+fn is_compact(text: &str, kind: &str) -> bool {
+    let text = text.trim();
+    let body = match starts_with_ignoring_case(text, "licash:") {
+        true => &text["licash:".len()..],
+        false => text,
+    };
+    starts_with_ignoring_case(body, kind)
+        || body
+            .strip_prefix(['t', 'T'])
+            .is_some_and(|rest| starts_with_ignoring_case(rest, kind))
+}
+
+/// Whether `text` is a shareable invoice, in the legacy or the compact form.
+pub fn is_offer(text: &str) -> bool {
+    text.trim().starts_with(OFFER) || is_compact(text, COMPACT_OFFER)
+}
+
+/// Whether `text` is a proof, in the legacy or the compact form.
+fn is_proof(text: &str) -> bool {
+    text.trim().starts_with(PROOF) || is_compact(text, COMPACT_PROOF)
+}
 
 #[derive(clap::Subcommand)]
 pub enum ReceiptCommand {
@@ -287,7 +320,7 @@ pub async fn run(wallet: &Wallet<Http>, command: ReceiptCommand, json: bool) -> 
         }
         ReceiptCommand::Pay { invoice, hub, fees } => {
             let shared = text_arg(&invoice, "invoice")?;
-            if shared.starts_with(OFFER) {
+            if is_offer(&shared) {
                 if hub.is_some() {
                     bail!("--hub: a shareable invoice names the hub it is paid at");
                 }
@@ -652,9 +685,9 @@ pub fn verify(args: &Verify, json: bool) -> anyhow::Result<()> {
 /// Check a `licash-proof:` text, or @FILE holding it, offline.
 fn verify_proof(arg: &str, json: bool) -> anyhow::Result<()> {
     let text = text_arg(arg, "proof")?;
-    if !text.starts_with(PROOF) {
+    if !is_proof(&text) {
         bail!(
-            "name a licash-proof: text, or a signature with an invoice, or an order with its lock"
+            "name a licash-proof: or licashproof1 text, or a signature with an invoice, or an order with its lock"
         );
     }
     let mut proved = verify_receipt_proof(&text).context("not a valid proof")?;
@@ -775,5 +808,59 @@ mod tests {
         assert!(format!("{refused:#}").contains("32 bytes in hex"));
         let refused = verify(&args(&"11".repeat(32)), true).unwrap_err();
         assert!(format!("{refused:#}").contains("not the order's signature for this lock"));
+    }
+
+    #[test]
+    fn offers_are_told_by_their_legacy_or_compact_prefix() {
+        for yes in [
+            "licash-receipt:{}",
+            " licashreceipt1qq\n",
+            "LICASHRECEIPT1QQ",
+            "tlicashreceipt1qq",
+            "TLICASHRECEIPT1QQ",
+            "licash:licashreceipt1qq",
+            "LICASH:TLICASHRECEIPT1QQ",
+        ] {
+            assert!(is_offer(yes), "{yes}");
+            assert!(!is_proof(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "licash:",
+            "licash:abc",
+            "LICASH-RECEIPT:{}",
+            "licashproof1qq",
+            "licashreceipt",
+            "xlicashreceipt1qq",
+            "ttlicashreceipt1qq",
+            "é",
+            "licash:é",
+        ] {
+            assert!(!is_offer(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn proofs_are_told_by_their_legacy_or_compact_prefix() {
+        for yes in [
+            "licash-proof:ab:licash-receipt:{}",
+            "licashproof1qq",
+            "LICASHPROOF1QQ",
+            "tlicashproof1qq",
+            "licash:LICASHPROOF1QQ",
+            "licash:tlicashproof1qq",
+        ] {
+            assert!(is_proof(yes), "{yes}");
+            assert!(!is_offer(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "ab",
+            "licash:ab",
+            "licashreceipt1qq",
+            "licash-receipt:{}",
+        ] {
+            assert!(!is_proof(no), "{no}");
+        }
     }
 }

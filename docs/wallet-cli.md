@@ -404,6 +404,8 @@ For a signature tied to one payment, use `pay <code> [amount] --require-receipt 
 
 The payee runs `receipt list` to collect encrypted offers, checks the amount and description, then runs `receipt accept <lock-id> --discovered`. If delivery fails, the payer can share the printed offer directly and the payee can use `receipt accept --offer @file`. `receipt list --offline` reads only local records. An offer marked `stale` needs a fresh check. Delivery alone does not establish settlement.
 
+Wherever the CLI reads a `licash-receipt:` invoice or offer (`pay`, `receipt pay`, `receipt accept --offer`) or a `licash-proof:` proof (`receipt verify`), it also reads the compact forms: `licashreceipt1...` or `licashproof1...`, or the testnet `tlicashreceipt1...` or `tlicashproof1...`, in lower or upper case, with or without a leading `licash:`. The text is passed on unchanged, and outputs stay as they are.
+
 The payer runs `receipt export <lock-id> --proof` to print a `licash-proof:` receipt. Anyone can run `receipt verify @file` offline without opening a wallet. Compare the recipient identifier with the expected one. The proof identifies the order for an invoice or the lock for a static code. Neither identifies who funded it.
 
 Hubs pay and make no Lightning invoices: swap providers do, from their own

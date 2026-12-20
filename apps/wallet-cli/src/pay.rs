@@ -117,7 +117,7 @@ pub async fn run(
     json: bool,
 ) -> anyhow::Result<()> {
     let text = args.target.trim();
-    if text.starts_with(receipt::OFFER) {
+    if receipt::is_offer(text) {
         return pay_receipt_offer(wallet, text, &args, note, json).await;
     }
     if args.require_receipt {
