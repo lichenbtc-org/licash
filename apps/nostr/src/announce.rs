@@ -219,8 +219,9 @@ pub fn newest(found: impl IntoIterator<Item = Found>) -> Vec<Found> {
 /// `event`, if a valid announcement of `role` for `network`, unexpired at
 /// `now`, signed no later than [`MAX_AHEAD`] from then: one dated later
 /// would outlast and stand in for those its key makes in time. Its URLs
-/// are those usable, private and reachable by anyone, its name cut to
-/// [`MAX_NAME`] characters; none left, it is not read.
+/// are those usable, private and reachable by anyone, its name stripped of
+/// control and text direction characters and cut to [`MAX_NAME`]
+/// characters; none left, it is not read.
 pub fn read(event: &Event, role: Role, network: &str, now: Timestamp) -> Option<Found> {
     let valid = event.kind == Kind::Custom(KIND)
         && event.tags.identifier().as_deref() == Some(role.id())
@@ -243,15 +244,27 @@ pub fn read(event: &Event, role: Role, network: &str, now: Timestamp) -> Option<
         return None;
     }
     if let Some(name) = &mut announcement.name {
-        if let Some((cut, _)) = name.char_indices().nth(MAX_NAME) {
-            name.truncate(cut);
-        }
+        *name = name
+            .chars()
+            .filter(|c| !hidden(*c))
+            .take(MAX_NAME)
+            .collect();
     }
     Some(Found {
         key: event.pubkey.to_hex(),
         announcement,
         at: event.created_at.as_secs(),
     })
+}
+
+/// Whether `c` shows nothing or reorders what is around it: a control
+/// character, or one of the Unicode marks and overrides of text direction.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 /// Whether `url` is an `http[s]://` URL of reasonable length.
@@ -340,6 +353,21 @@ mod tests {
         };
         assert_eq!(named("é".repeat(MAX_NAME)), Some("é".repeat(MAX_NAME)));
         assert_eq!(named("é".repeat(4_000)), Some("é".repeat(MAX_NAME)));
+        // Control characters and those of text direction are dropped first.
+        assert_eq!(
+            named("Official\u{202E}bu\u{200B}H\u{0007}ub".into()),
+            Some("Officialbu\u{200B}Hub".into())
+        );
+        for c in [
+            '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+            '\u{0000}', '\u{009B}', '\n',
+        ] {
+            assert_eq!(named(format!("a{c}b")), Some("ab".into()), "{c:?}");
+        }
+        assert_eq!(
+            named(format!("a\u{202E}\u{0007}{}", "x".repeat(200))),
+            Some(format!("a{}", "x".repeat(MAX_NAME - 1)))
+        );
         assert!(at(MAX_AHEAD.as_secs() + 60).is_none());
         assert!(at(365 * 24 * 3600).is_none());
     }

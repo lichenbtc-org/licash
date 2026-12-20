@@ -44,7 +44,7 @@ The content is a JSON object, serialized compactly (no whitespace between tokens
 | --- | --- | --- | --- |
 | `urls` | array of strings | yes | Where the service answers. 1 to 4 URLs, each at most 256 bytes: see [URLs](#urls). |
 | `network` | string | yes | The Bitcoin network of the service's locks: `bitcoin`, `signet`, `mutinynet` or `regtest`. A client compares it to its own network by exact string equality. |
-| `name` | string | no | A name to show. Readers cut it to its first 64 characters (Unicode scalar values). |
+| `name` | string | no | A name to show. Readers drop its control characters and the Unicode text direction marks and overrides (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), then cut it to its first 64 characters (Unicode scalar values). |
 
 A reader ignores fields it does not know. A writer emits the fields in the order above and leaves `name` out when it has none. The network names are those of the networks in [01-primitives.md](01-primitives.md).
 
@@ -124,7 +124,7 @@ A client reads an event as an announcement of a role for its network, at the tim
 8. `network` equals the client's network.
 9. After the URL rules below, at least one URL is left.
 
-Then `name`, if present, is cut to its first 64 characters. The result is a candidate: the key (`pubkey`, as 64 lowercase hex digits), the announcement and `created_at`.
+Then `name`, if present, has its control characters (Unicode category Cc) and U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069 dropped, and is cut to its first 64 characters. The result is a candidate: the key (`pubkey`, as 64 lowercase hex digits), the announcement and `created_at`.
 
 The reader does not require an `expiration` tag (an event without one never expires by check 3) and does not check the `t` tag.
 
