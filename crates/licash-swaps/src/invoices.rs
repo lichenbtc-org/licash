@@ -16,7 +16,8 @@
 //! it, as a routing node's CLTV delta ([`MIN_SLACK`] at least).
 //!
 //! Only the node's own word that a payment succeeded or failed resolves it
-//! ([`judge`]): a payment recorded, then stopped before the node was asked,
+//! ([`judge`]), a success of the hash from before the payment was recorded
+//! failing it: a payment recorded, then stopped before the node was asked,
 //! is asked for again while it can still be paid in time, and given up
 //! once the node showed twice, [`GRACE`] seconds after it was recorded,
 //! that it never started it.
@@ -721,6 +722,10 @@ impl<T: Transport> Provider<T> {
             Judged::Paid(preimage) => {
                 payer.forget(id);
                 return self.invoice_paid(payer, id, &row, preimage).await;
+            }
+            Judged::PaidBefore => {
+                payer.forget(id);
+                return self.fail(id, &row, "not paid: the node paid its hash before");
             }
             Judged::InFlight => return Ok(()),
             Judged::Failed(reason) => {

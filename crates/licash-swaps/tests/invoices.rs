@@ -314,6 +314,31 @@ async fn a_failed_payment_leaves_the_lock_to_be_refunded_once_expired() {
 }
 
 #[tokio::test]
+async fn a_preimage_the_node_bought_before_the_payment_claims_no_lock() {
+    let eco = Eco::new().await;
+    let preimage = [8; 32];
+    // An hour ago the node paid another invoice under the hash, by hand:
+    // it pays this one no more, and shows that payment as made.
+    eco.node.paid_before(lock_hash(&preimage), preimage, 3_600);
+    let expiry = eco.height() + 100;
+    let (request, lock) = eco.lock(1_000, preimage, Outcome::Hang, expiry).await;
+    eco.provider()
+        .take_invoice(&eco.request(&lock, &request))
+        .await
+        .unwrap();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Failed);
+    let answer = eco.provider().invoice(&lock_id(&lock)).unwrap().unwrap();
+    assert_eq!((answer.state, answer.preimage), (State::Failed, None));
+    let reason = answer.reason.unwrap();
+    assert!(reason.contains("paid its hash before"), "{reason}");
+    // The client's lock is left to be refunded.
+    let lock = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(eco.provider_held(), Msat::ZERO);
+}
+
+#[tokio::test]
 async fn a_failed_payment_is_released_and_its_client_refunded_at_once_but_one_under_way_is_not() {
     let eco = Eco::new().await;
     let expiry = eco.height() + 60;

@@ -115,6 +115,11 @@ pub const CLTV_MARGIN: u32 = 3;
 /// Seconds an invoice must stay payable past the routing timeout.
 const EXPIRY_MARGIN: u64 = 60;
 
+/// Seconds the node's clock may run behind the payer's: an attempt it
+/// started up to this long before a payment was recorded may be that
+/// payment's own.
+const CLOCK_SKEW: u64 = 60;
+
 /// Whether `invoice` needs features a payer for a lock does not pay:
 /// unknown required ones, or AMP (bits 30 and 31), which splits a payment
 /// under other hashes than the lock's.
@@ -145,6 +150,10 @@ pub fn cltv_limit(expiry: u32, tip: u32, slack: u32, invoice: &Bolt11Invoice) ->
 pub enum Judged {
     /// Made: this preimage was bought.
     Paid([u8; 32]),
+    /// Made by an attempt started over a minute before the payment was
+    /// recorded: another payment of the hash, which bought this one
+    /// nothing.
+    PaidBefore,
     /// Under way.
     InFlight,
     /// Failed, by an attempt started once it was recorded.
@@ -157,14 +166,22 @@ pub enum Judged {
 
 /// What `attempt` says of the payment recorded at Unix second `recorded`.
 /// The node keeps one attempt per hash: a failed one started before the
-/// payment was recorded is not its own.
+/// payment was recorded is not its own, nor a successful one started
+/// before by more than the node's clock may be behind.
 pub fn judge(attempt: Option<Attempt>, recorded: u64) -> Judged {
     let recorded_ns = recorded.saturating_mul(1_000_000_000);
+    let earliest_ns = recorded
+        .saturating_sub(CLOCK_SKEW)
+        .saturating_mul(1_000_000_000);
     match attempt {
         Some(Attempt {
             status: Status::Succeeded(preimage),
+            created_ns,
+        }) if created_ns >= earliest_ns => Judged::Paid(preimage),
+        Some(Attempt {
+            status: Status::Succeeded(_),
             ..
-        }) => Judged::Paid(preimage),
+        }) => Judged::PaidBefore,
         Some(Attempt {
             status: Status::InFlight,
             ..
@@ -203,9 +220,20 @@ mod tests {
         assert_eq!(judge(stale, at), Judged::Unstarted { known: true });
         let own = attempt(Status::Failed("no route".into()), ns);
         assert_eq!(judge(own, at), Judged::Failed("no route".into()));
-        // Paid or under way, whenever it started: one hash, one payment.
-        let paid = attempt(Status::Succeeded([7; 32]), 0);
-        assert_eq!(judge(paid, at), Judged::Paid([7; 32]));
+        // Under way, whenever it started: one hash, one payment.
         assert_eq!(judge(attempt(Status::InFlight, 0), at), Judged::InFlight);
+    }
+
+    #[test]
+    fn a_payment_made_over_a_minute_before_it_was_recorded_is_not_its_own() {
+        let at = 1_000;
+        let ns = at * 1_000_000_000;
+        let skew = CLOCK_SKEW * 1_000_000_000;
+        let paid = |created_ns| judge(attempt(Status::Succeeded([7; 32]), created_ns), at);
+        assert_eq!(paid(ns), Judged::Paid([7; 32]));
+        // The node's clock behind the payer's by a minute at most.
+        assert_eq!(paid(ns - skew), Judged::Paid([7; 32]));
+        assert_eq!(paid(ns - skew - 1), Judged::PaidBefore);
+        assert_eq!(paid(0), Judged::PaidBefore);
     }
 }

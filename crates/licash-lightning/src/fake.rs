@@ -161,6 +161,17 @@ impl Fake {
         self.state().attempts.remove(&hash);
     }
 
+    /// The node paid `hash` `seconds` ago, buying `preimage`, as for an
+    /// invoice its owner paid by hand.
+    pub fn paid_before(&self, hash: [u8; 32], preimage: [u8; 32], seconds: u64) {
+        let at = since_epoch().saturating_sub(Duration::from_secs(seconds));
+        let created_ns = u64::try_from(at.as_nanos()).unwrap_or(u64::MAX);
+        let status = Status::Succeeded(preimage);
+        self.state()
+            .attempts
+            .insert(hash, Attempt { status, created_ns });
+    }
+
     /// The payments the node was asked to start.
     pub fn sent(&self) -> Vec<Sent> {
         self.state().sent.clone()
