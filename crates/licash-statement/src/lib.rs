@@ -659,6 +659,11 @@ pub struct Contract {
     /// place outputs, and reading a word ([`Payout::count`],
     /// [`Payout::amount`]) does not use them.
     pub payout: Payout,
+    /// Whether its exit's transactions must write each CompactSize as
+    /// Bitcoin does, in as few bytes as it needs ([`btc::minimal_sizes`]).
+    /// Not in the journal nor its bytes, which [`Contract::read`] reads as
+    /// not: the L2 derives it from the terms `d` binds.
+    pub minimal_sizes: bool,
 }
 
 /// The journal's length: `c ‖ D ‖ H(O_D ‖ checkpoint ‖ W)`.
@@ -713,6 +718,7 @@ impl Contract {
                 low_bits: 0,
                 rest: u32::from_be_bytes(r.take()?),
             },
+            minimal_sizes: false,
         })
     }
 }
@@ -731,6 +737,26 @@ pub struct Exit {
 }
 
 impl Exit {
+    /// That each transaction it holds, coinbases too, writes each
+    /// CompactSize in as few bytes as it needs ([`btc::minimal_sizes`]):
+    /// else the part it is in is refused, as unread.
+    fn minimal_sizes(&self) -> Result<(), Reject> {
+        let all = |txs: &[&[u8]]| txs.iter().all(|tx| btc::minimal_sizes(tx));
+        let r = &self.request;
+        if !all(&[&r.funding, &r.tx, &r.coinbase])
+            || !all(&[&self.publish.tx, &self.publish.coinbase])
+        {
+            return Err(Reject::Posted);
+        }
+        if !all(&[&self.respond.tx, &self.respond.coinbase]) {
+            return Err(Reject::Responded);
+        }
+        match &self.disclosure {
+            Some(d) if !all(&[&d.tx, &d.coinbase]) => Err(Reject::Disclosed),
+            _ => Ok(()),
+        }
+    }
+
     pub fn write(&self, w: &mut W) {
         w.list(&self.headers);
         self.request.write(w);
@@ -853,6 +879,9 @@ pub fn read(contract: &Contract, exit: &Exit) -> Result<Read, Reject> {
 pub fn read_on(contract: &Contract, exit: &Exit, blocks: &impl Blocks) -> Result<Read, Reject> {
     if !blocks.linked(contract) {
         return Err(Reject::Depth);
+    }
+    if contract.minimal_sizes {
+        exit.minimal_sizes()?;
     }
     let position = |h: &[u8; 80]| blocks.height_of(contract, h).ok_or(Reject::Depth);
     let witness = exit
@@ -1030,6 +1059,45 @@ mod tests {
         assert_eq!(carried(&tx), None);
     }
 
+    /// A contract of minimal sizes refuses an exit with a CompactSize
+    /// written long, in whichever part it is, before reading it; one
+    /// without reads it as ever.
+    #[test]
+    fn an_exit_with_a_compact_size_written_long_is_refused_where_sizes_are_minimal() {
+        let mut x = exit(5, [7; 32], b"her claim", 3);
+        x.disclose(b"an unlock");
+        assert!(x.contract.minimal_sizes);
+        assert!(read(&x.contract, &x.exit).is_ok());
+        // Its input count, `01`, written `fd 01 00`.
+        let long = |tx: &mut Vec<u8>, at: usize| {
+            assert_eq!(tx[at], 1);
+            tx.splice(at..=at, [0xfd, 1, 0]);
+        };
+        let lenient = Contract {
+            minimal_sizes: false,
+            ..x.contract
+        };
+        for (part, reject) in [
+            (0, Reject::Posted),
+            (1, Reject::Posted),
+            (2, Reject::Responded),
+            (3, Reject::Disclosed),
+        ] {
+            let mut bad = x.exit.clone();
+            match part {
+                0 => long(&mut bad.request.funding, 4),
+                1 => long(&mut bad.publish.tx, 4),
+                2 => long(&mut bad.respond.tx, 6),
+                _ => long(&mut bad.disclosure.as_mut().unwrap().tx, 4),
+            }
+            assert_eq!(bad.minimal_sizes(), Err(reject), "{part}");
+            assert_eq!(read(&x.contract, &bad), Err(reject), "{part}");
+            assert!(btc::parse_tx(&bad.request.funding).is_some());
+            assert!(read(&lenient, &bad).is_err());
+        }
+        assert_eq!(x.exit.minimal_sizes(), Ok(()));
+    }
+
     #[test]
     fn the_exit_reads_back_with_its_heights() {
         let x = exit(5, [7; 32], b"her claim", 3);
@@ -1061,17 +1129,21 @@ mod tests {
             (read.disclosed.as_deref(), read.heights.disclosure),
             (Some(&b"an unlock"[..]), Some(124))
         );
-        // the input round-trips
+        // the input round-trips, but for the minimal sizes the L2 derives
         let mut w = W::default();
         x.contract.write(&mut w);
         x.exit.write(&mut w);
         let mut r = R(&w.0);
+        let lenient = Contract {
+            minimal_sizes: false,
+            ..x.contract
+        };
         assert_eq!(
             (
                 Contract::read(&mut r).unwrap(),
                 Exit::read(&mut r, Carrier::Nulldata).unwrap()
             ),
-            (x.contract, x.exit.clone())
+            (lenient, x.exit.clone())
         );
         r.end().unwrap();
         let mut r = R(&w.0[..w.0.len() - 1]);

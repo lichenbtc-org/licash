@@ -185,7 +185,9 @@ pub struct Tx<'a> {
     pub outputs: Vec<(u64, &'a [u8])>,
 }
 
-struct Rd<'a>(&'a [u8]);
+/// A reader of a transaction's bytes; `minimal`, it refuses a CompactSize
+/// longer than its value needs, as Bitcoin does.
+struct Rd<'a>(&'a [u8], bool);
 
 impl<'a> Rd<'a> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -197,12 +199,24 @@ impl<'a> Rd<'a> {
         Some(a)
     }
     fn varint(&mut self) -> Option<usize> {
-        let n = match self.take(1)?[0] {
-            0xfd => u16::from_le_bytes(self.take(2)?.try_into().ok()?) as u64,
-            0xfe => u32::from_le_bytes(self.take(4)?.try_into().ok()?) as u64,
-            0xff => u64::from_le_bytes(self.take(8)?.try_into().ok()?),
-            n => n as u64,
+        let (n, least) = match self.take(1)?[0] {
+            0xfd => (
+                u16::from_le_bytes(self.take(2)?.try_into().ok()?) as u64,
+                0xfd,
+            ),
+            0xfe => (
+                u32::from_le_bytes(self.take(4)?.try_into().ok()?) as u64,
+                0x1_0000,
+            ),
+            0xff => (
+                u64::from_le_bytes(self.take(8)?.try_into().ok()?),
+                0x1_0000_0000,
+            ),
+            n => (n as u64, 0),
         };
+        if self.1 && n < least {
+            return None;
+        }
         let n = usize::try_from(n).ok()?;
         (n <= self.0.len()).then_some(n)
     }
@@ -211,7 +225,11 @@ impl<'a> Rd<'a> {
 /// Parse a transaction serialized without witnesses; none if it isn't
 /// one (or carries a witness marker).
 pub fn parse_tx(b: &[u8]) -> Option<Tx<'_>> {
-    let mut r = Rd(b);
+    tx_of(b, false)
+}
+
+fn tx_of(b: &[u8], minimal: bool) -> Option<Tx<'_>> {
+    let mut r = Rd(b, minimal);
     r.take(4)?;
     let tx = body(&mut r)?;
     r.take(4)?;
@@ -228,7 +246,7 @@ pub struct WitnessTx<'a> {
 /// A transaction's non-witness serialization (its txid's), from its
 /// witness serialization: none if `tx` isn't one.
 pub fn bare_tx(tx: &[u8]) -> Option<Vec<u8>> {
-    let mut r = Rd(tx);
+    let mut r = Rd(tx, false);
     let version = r.take(4)?.to_vec();
     if r.take(2)? != [0, 1] {
         return None;
@@ -254,7 +272,11 @@ pub fn bare_tx(tx: &[u8]) -> Option<Vec<u8>> {
 /// witness record (BIP144). An input with a stack of one empty item is not
 /// empty.
 pub fn parse_witness_tx(b: &[u8]) -> Option<WitnessTx<'_>> {
-    let mut r = Rd(b);
+    witness_tx_of(b, false)
+}
+
+fn witness_tx_of(b: &[u8], minimal: bool) -> Option<WitnessTx<'_>> {
+    let mut r = Rd(b, minimal);
     r.take(4)?;
     if r.take(2)? != [0, 1] {
         return None;
@@ -273,6 +295,15 @@ pub fn parse_witness_tx(b: &[u8]) -> Option<WitnessTx<'_>> {
     r.take(4)?;
     (r.0.is_empty() && witness.iter().any(|items| !items.is_empty()))
         .then_some(WitnessTx { tx, witness })
+}
+
+/// Whether `tx`, a transaction's serialization with witnesses or
+/// without, writes each CompactSize in as few bytes as its value needs:
+/// Bitcoin refuses a block of one that doesn't, whose txid no valid chain
+/// has. [`parse_tx`] and [`parse_witness_tx`] read either; bytes neither
+/// reads are not.
+pub fn minimal_sizes(tx: &[u8]) -> bool {
+    tx_of(tx, true).is_some() || witness_tx_of(tx, true).is_some()
 }
 
 /// The witness commitment a coinbase (non-witness) carries: its last
@@ -385,5 +416,74 @@ mod tests {
         let normal = parse_witness_tx(&bytes).unwrap();
         assert_eq!(normal.witness, vec![vec![&[7, 8][..], &[9][..]]]);
         assert_eq!(normal.tx.inputs.len(), 1);
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// The fuzzer's finding (P4F-2): a transaction whose output count is
+    /// written `fd 01 00`, which Bitcoin refuses. The parsers read it, as
+    /// the programs of earlier graphs do; it has no minimal sizes.
+    #[test]
+    fn a_compact_size_longer_than_its_value_needs_is_not_minimal() {
+        let long = hex(concat!(
+            "0200000001",
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "0000000000ffffffff",
+            "fd0100",
+            "881300000000000002515100000000",
+        ));
+        assert!(parse_tx(&long).is_some());
+        assert!(!minimal_sizes(&long));
+        let short = hex(concat!(
+            "0200000001",
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "0000000000ffffffff",
+            "01",
+            "881300000000000002515100000000",
+        ));
+        assert!(minimal_sizes(&short));
+
+        // In a witness: its count, or an item's length.
+        let normal = wire(&[&[2, 2, 7, 8, 1, 9]]);
+        assert!(minimal_sizes(&normal));
+        for witness in [
+            &[0xfd, 2, 0, 2, 7, 8, 1, 9][..],
+            &[2, 0xfd, 2, 0, 7, 8, 1, 9],
+        ] {
+            let long = wire(&[witness]);
+            assert!(parse_witness_tx(&long).is_some());
+            assert!(bare_tx(&long).is_some());
+            assert!(!minimal_sizes(&long));
+        }
+
+        // Each length is the least of its own width: fd for 253 on, fe for
+        // 2^16 on.
+        let mut r = Rd(&[0xfd, 0xfd, 0, 0xfe, 0, 0, 1, 0], true);
+        assert_eq!(r.varint(), None);
+        let script = [0xfdu8, 0xfd, 0]
+            .into_iter()
+            .chain([0; 253])
+            .collect::<Vec<_>>();
+        assert_eq!(Rd(&script, true).varint(), Some(253));
+        let script = [0xfdu8, 0xfc, 0]
+            .into_iter()
+            .chain([0; 252])
+            .collect::<Vec<_>>();
+        assert_eq!(Rd(&script, true).varint(), None);
+        assert_eq!(Rd(&script, false).varint(), Some(252));
+        let wide = [0xfeu8, 0xff, 0xff, 0, 0];
+        assert_eq!(Rd(&wide, true).varint(), None);
+        let wider = [0xffu8, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(Rd(&wider, true).varint(), None);
+        assert_eq!(Rd(&wider, false).varint(), Some(1));
+
+        // Bytes neither reads are not minimal.
+        assert!(!minimal_sizes(&[0; 10]));
+        assert!(!minimal_sizes(&wire(&[&[0]])));
     }
 }

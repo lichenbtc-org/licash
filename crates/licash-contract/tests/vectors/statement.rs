@@ -1024,6 +1024,7 @@ fn values(f: &mut File) {
             low_bits: 9,
             rest: 0,
         },
+        minimal_sizes: false,
     };
     let mut deposit = [0xaa; 36];
     deposit[32..].copy_from_slice(&0x0102_0304u32.to_le_bytes());

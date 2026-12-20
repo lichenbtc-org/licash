@@ -129,6 +129,7 @@ pub fn contract(base: &Base) -> Contract {
         },
         work: u128::from(p.chain.work_depth).saturating_mul(btc::work(header.bits())),
         payout: payout(base),
+        minimal_sizes: recovery::minimal_sizes(p.graph.id),
     }
 }
 

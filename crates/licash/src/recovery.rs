@@ -173,6 +173,18 @@ pub fn partial_own(id: u32) -> bool {
     id >= PARTIAL_OWN_FROM
 }
 
+/// The first graph id whose statement reads an exit's transactions only
+/// if each CompactSize in them is as short as its value allows, as Bitcoin
+/// reads them (`licash_statement::btc::minimal_sizes`); before it, any
+/// length. Otherwise judged as [`PARTIAL_OWN_FROM`]'s.
+pub const MINIMAL_SIZES_FROM: u32 = 23;
+
+/// Whether the statement of a contract of graph `id` reads an exit's
+/// transactions only with minimal CompactSizes ([`MINIMAL_SIZES_FROM`]).
+pub fn minimal_sizes(id: u32) -> bool {
+    id >= MINIMAL_SIZES_FROM
+}
+
 /// Of each lock of her own notes another spend shared inputs with: each
 /// such spend's id and the lock's inputs its accepted evidence showed it
 /// took ([`PARTIAL_OWN_FROM`]).

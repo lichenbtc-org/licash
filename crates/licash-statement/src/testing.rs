@@ -377,6 +377,7 @@ pub fn exit_publishing(
         checkpoint,
         work: 10 * work(0x207fffff),
         payout: PAYOUT,
+        minimal_sizes: true,
     };
     X {
         contract,
