@@ -18,7 +18,7 @@ use licash_api::{
     Code, Fee, Hex, ReceiveState, SpendFee,
 };
 use licash_hub::Timing;
-use licash_lightning::{fake::Fake, HeldState};
+use licash_lightning::{fake::Fake, HeldState, Node};
 use licash_swaps::{Config, Provider, ReceiptState, ReceiveTerms, Stage};
 use licash_wallet::{Lock, LockState, Response, Transport, Wallet};
 use net::{Link, Net, TIMING};
@@ -783,4 +783,86 @@ async fn a_payee_learns_whether_its_provider_pays_its_invoices_in_notes_at_its_h
     let eco = Eco::with(node.clone(), node, &[]).await;
     let offer = eco.via().receive_offer(PROVIDER, A).await.unwrap();
     assert!(!offer.notes);
+}
+
+impl Eco {
+    /// The receipt `hash` recorded `secs` ago.
+    fn age(&self, hash: &[u8; 32], secs: i64) {
+        let file = rusqlite::Connection::open(self.dir.path().join("wallet.sqlite")).unwrap();
+        file.execute(
+            "UPDATE provider_receives SET created_at = ?2 WHERE hash = ?1",
+            rusqlite::params![hash, licash_store::now() - secs],
+        )
+        .unwrap();
+    }
+
+    /// The receipt `hash` as if made when invoices were payable for 600
+    /// seconds: its invoice, the text of it.
+    async fn shorten(&self, hash: [u8; 32]) -> String {
+        let cltv = u32::try_from(self.receiver.held_cltv(hash).unwrap()).unwrap();
+        let (_, msat) = self.receiver.held(hash).unwrap();
+        let old = Fake::with_key(9)
+            .hold(hash, msat, cltv, 600, None)
+            .await
+            .unwrap();
+        let file = rusqlite::Connection::open(self.dir.path().join("wallet.sqlite")).unwrap();
+        file.execute(
+            "UPDATE provider_receives SET request = ?2 WHERE hash = ?1",
+            rusqlite::params![hash, old],
+        )
+        .unwrap();
+        old
+    }
+
+    /// Whether the provider takes a client's lock paying `invoice` now.
+    async fn takes(&self, invoice: &str) -> Result<(), String> {
+        let (_, request) = self.lock(invoice, 102, self.height() + 100).await;
+        match self.provider().take_invoice(&request).await {
+            Ok(_) => Ok(()),
+            Err(problem) => Err(problem.message),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_receipt_is_payable_in_notes_past_ten_minutes_and_canceled_after_its_day() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 20).await;
+    eco.age(&hash, 661);
+    eco.follow().await;
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Open);
+    assert_eq!(eco.receipt(&hash), ReceiptState::Open);
+
+    let day = i64::try_from(licash_swaps::RECEIVE_EXPIRY).unwrap();
+    let (other, other_hash) = eco.receive(100, 21).await;
+    eco.age(&other_hash, day + 1);
+    let refused = eco.takes(&other).await.unwrap_err();
+    assert!(refused.contains("expired"), "{refused}");
+    eco.follow().await;
+    assert_eq!(eco.receipt(&other_hash), ReceiptState::Open);
+    eco.age(&other_hash, day + 61);
+    eco.follow().await;
+    assert_eq!(eco.receipt(&other_hash), ReceiptState::Canceled);
+    assert_eq!(
+        eco.receiver.held(other_hash).unwrap().0,
+        HeldState::Canceled
+    );
+
+    eco.takes(&invoice).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_receipt_made_with_a_ten_minute_invoice_is_refused_after_ten_and_canceled_after_eleven() {
+    let eco = Eco::new().await;
+    let (_, hash) = eco.receive(100, 22).await;
+    let old = eco.shorten(hash).await;
+    eco.age(&hash, 601);
+    let refused = eco.takes(&old).await.unwrap_err();
+    assert!(refused.contains("expired"), "{refused}");
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Open);
+
+    eco.age(&hash, 661);
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Canceled);
 }

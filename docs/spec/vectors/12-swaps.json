@@ -4110,7 +4110,7 @@
       "input": {},
       "output": {
         "receive_blocks": 12,
-        "receive_expiry": 600
+        "receive_expiry": 86400
       }
     },
     {

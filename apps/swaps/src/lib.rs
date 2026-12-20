@@ -101,7 +101,7 @@ pub struct Serving {
     pub chain: Option<Arc<ChainView>>,
     /// The proxies in front of it whose clients it admits by: the receipts
     /// and donations asked and not paid are bounded by source
-    /// ([`licash_swaps::PER_SOURCE`]).
+    /// ([`licash_swaps::RECEIVES_PER_SOURCE`], [`licash_swaps::PER_SOURCE`]).
     pub ingress: Arc<licash_serve::Ingress>,
 }
 

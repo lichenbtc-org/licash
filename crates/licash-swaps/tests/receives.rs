@@ -555,7 +555,10 @@ async fn receipts_asked_and_not_paid_from_one_source_are_bounded() {
         let request = eco.request(10, seed);
         async move { eco.provider().receive(&request, source).await }
     };
-    for seed in 0..licash_swaps::PER_SOURCE as u8 {
+    // A receipt's invoice is payable for a day: 24 a source, donations' 8.
+    assert_eq!(licash_swaps::RECEIVES_PER_SOURCE, 24);
+    assert_eq!(licash_swaps::PER_SOURCE, 8);
+    for seed in 0..licash_swaps::RECEIVES_PER_SOURCE as u8 {
         ask(10 + seed, Some(one)).await.unwrap();
     }
     let refused = ask(50, Some(one)).await.unwrap_err();

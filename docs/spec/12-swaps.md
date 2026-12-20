@@ -551,7 +551,7 @@ After check 18 the provider records the payment, then asks its node to pay the i
 When the invoice is the one the provider made for a receipt ([Receiving over Lightning](#receiving-over-lightning)), it takes the client's lock in the place of the HTLCs instead of routing a payment out of its node and back to it. A receipt that does not qualify is `declined`, not paid over Lightning.
 
 - The request has no `parts`, else `declined` ("no invoices paid in notes from several hubs").
-- The receipt is open, was not locked yet, is of the same invoice text, and is younger than 600 seconds, else `declined`. The receipt's hub is one the operator trusts, which an operator advertises by naming the node in `lightning.notes` with that hub in `hubs`. A request that arrives while another for the same lock or the same receipt is in progress is `unavailable`.
+- The receipt is open, was not locked yet, is of the same invoice text, and is younger than the expiry of its invoice (86,400 seconds for an invoice of the reference default; 600 if the invoice cannot be read), else `declined`. The receipt's hub is one the operator trusts, which an operator advertises by naming the node in `lightning.notes` with that hub in `hubs`. A request that arrives while another for the same lock or the same receipt is in progress is `unavailable`.
 - Checks 10, 11, 13, 14, 15 and 17 apply, with check 13 at the entry's fee, which for this node is `lightning.fee`. Check 6 applies before, including the operator's maximum. Checks 8 and 16 do not apply.
 - The provider's lock to the receipt's wallet expires at the lesser of the client's lock's expiry less the receipt's hub's lead and the latest expiry that hub admits. It must expire at least 15 blocks (**Reference default**: 12 for the wallet to claim and 3 for the heights to differ) above the highest of the node's height, the lock's hub's and the receipt's hub's, else `declined`. **Reference default:** the lead is the reference provider's own timing at a trusted hub, and `Notes.blocks` of the entry is that lead plus 15.
 - The provider holds the receipt's amount free at the receipt's hub, else `declined`.
@@ -634,7 +634,7 @@ The answer, `LightningQuoted`:
 
 A request from a source the service tells apart (see "Transport and problems") is first refused (`unavailable`) if that source has 8 quotes under way (**Reference default:** `PER_SOURCE`). Then the provider makes, in this order, the invoice's parse (`invalid`), checks 3 to 6 of the payment with `from` as the hub (`declined`, or `unavailable` when its node does not answer), and then:
 
-- For an invoice that is one of its receipts: the receipt checks of "An invoice of the provider's own node" that need no lock (the receipt is open, of this invoice, younger than 600 seconds and at a trusted hub; check 17 for the amount it would lock; the receipt's amount held at its hub), and the answer has `notes` true.
+- For an invoice that is one of its receipts: the receipt checks of "An invoice of the provider's own node" that need no lock (the receipt is open, of this invoice, younger than its invoice's expiry and at a trusted hub; check 17 for the amount it would lock; the receipt's amount held at its hub), and the answer has `notes` true.
 - For an invoice of a node it pays through a peer provider: it asks that peer, for at most 10 seconds and with at most 4 peers asked at once, and answers `declined` if the peer would not pay or did not answer (**Reference default** for the two limits). With 4 peers already being asked it quotes as an ordinary Lightning payment, so that `notes` is false. The answer has `notes` true otherwise, with the fee of the entry.
 - Otherwise: the hash check of 18, check 8 and check 17 for the amount it would lock, no check of any lock, and `notes` false.
 
@@ -642,7 +642,7 @@ A quote promises nothing: it does not hold the amount, the channels' liquidity, 
 
 ## Receiving over Lightning
 
-**Reference:** `crates/licash-api/src/swaps.rs` (`ReceiveRequest`, `Receives`, `RECEIVES`, `RECEIVE_STATE`, `FEATURE_RECEIVE_EXACT`, `FORGOTTEN_AFTER`), `crates/licash-api/src/lib.rs` (`Receiving`, `ReceiveStatus`, `ReceiveState`, `memo`, `MAX_MEMO`), `crates/licash-swaps/src/receives.rs` (`Provider::receive`, `receipt_again`, `follow_receipt`, `accepted_receipt`, `receipt_expiry`, `lock_receipt`, `RECEIVE_BLOCKS`, `RECEIVE_EXPIRY`, `forget`), `crates/licash-swaps/src/lib.rs` (`PER_SOURCE`, `Provider::lead`), `crates/licash-wallet/src/lightning.rs` (`invoice_via`, `advance_invoice_via`), `crates/licash-wallet/src/receive_owners.rs` (`address_for_request`), `crates/licash-wallet/src/locks.rs` (`claim_with`, `claim_paying`, `CLAIM_MARGIN`), `apps/swaps/src/lib.rs` (`take_receive`, `receive_state`)
+**Reference:** `crates/licash-api/src/swaps.rs` (`ReceiveRequest`, `Receives`, `RECEIVES`, `RECEIVE_STATE`, `FEATURE_RECEIVE_EXACT`, `FORGOTTEN_AFTER`), `crates/licash-api/src/lib.rs` (`Receiving`, `ReceiveStatus`, `ReceiveState`, `memo`, `MAX_MEMO`), `crates/licash-swaps/src/receives.rs` (`Provider::receive`, `receipt_again`, `follow_receipt`, `accepted_receipt`, `receipt_expiry`, `lock_receipt`, `RECEIVE_BLOCKS`, `RECEIVE_EXPIRY`, `RECEIVES_PER_SOURCE`, `forget`), `crates/licash-swaps/src/lib.rs` (`Provider::lead`), `crates/licash-wallet/src/lightning.rs` (`invoice_via`, `advance_invoice_via`), `crates/licash-wallet/src/receive_owners.rs` (`address_for_request`), `crates/licash-wallet/src/locks.rs` (`claim_with`, `claim_paying`, `CLAIM_MARGIN`), `apps/swaps/src/lib.rs` (`take_receive`, `receive_state`)
 
 A provider whose info document has `receive` makes Lightning invoices that pay a wallet in notes at one of its hubs. The wallet draws a preimage; the provider makes a held invoice under the preimage's hash; when it is paid the provider locks notes to the wallet at the hub under that hash; the wallet claims the lock with its preimage; the claim shows the preimage to the provider, which settles the invoice. The invoice's payer is paid back by Lightning if the wallet never claims.
 
@@ -692,7 +692,7 @@ In this order:
 | 6 | `hub` is a hub of the provider, its info document shows `locks`, and the provider may lock there with a lead it judges safe. | `declined` |
 | 7 | The provider holds at least `amount_msat` there beside what it owes. | `declined` |
 | 8 | No swap, donation or deposit holds `hash`. | `declined` |
-| 9 | Fewer than the most receipts are under way (open, locked or paid; **Reference default:** 100), and fewer than 8 receipts asked from the same source are still open (**Reference default:** `PER_SOURCE`). | `unavailable` |
+| 9 | Fewer than the most receipts are under way (open, locked or paid; **Reference default:** 1,000), and fewer than 24 receipts asked from the same source are still open (**Reference default:** `RECEIVES_PER_SOURCE`). | `unavailable` |
 | 10 | The node makes the invoice. | `unavailable`; the receipt is canceled |
 
 The route answers a problem as the other routes of the provider do (`invalid` 400, `declined` 409, `unavailable` 503, [12-swaps.md](12-swaps.md)). A provider that takes no receipts answers `declined` here (check 1) and `unknown_lock` (404) on the state route.
@@ -700,7 +700,7 @@ The route answers a problem as the other routes of the provider do (`invalid` 40
 The answer, `Receiving`, is `{"request": "<BOLT11 invoice>"}`. The invoice:
 
 - has the payment hash `hash` and asks exactly `asks_msat` (or $`\mathit{amount} + \mathtt{fee.due}(\mathit{amount})`$) in msat;
-- is payable for 600 seconds (`RECEIVE_EXPIRY`, **Reference default**);
+- is payable for 86,400 seconds, a day for a payer who needs a user's action to pay it (`RECEIVE_EXPIRY`, **Reference default**);
 - says `memo` as its description, or commits to `description_hash` (as its description hash), or has no description;
 - has a minimum final CLTV expiry delta of $`18 + \mathit{lead} + 12 + 3`$ blocks, $`\mathit{lead}`$ being the blocks by which a lock of a payer outlives the provider's lock at that hub (**Reference default** for the 18, the 12 and the 3).
 
@@ -767,7 +767,7 @@ A request for a `hash` with a receipt is the same request if its hub is the reco
 
 - The fee is `Receives.fee` on the amount, $`\mathtt{fee.due}(\mathit{amount})`$ ([12-swaps.md](12-swaps.md#fees), "Fees"), asked in the invoice on top of the amount.
 - The provider checks `amount_msat` against `Receives` `min_msat` and `max_msat` (bounds included) only. It does not compare it with the `max_msat` of its hub entry for `hub`: it declines when it holds less than the amount there (check 7). A wallet asks only within the lower of the two maxima: the reference wallet refuses to ask for an amount outside `Receives`, or above the hub entry's `max_msat`, and refuses a provider whose hub entry is absent or whose lower maximum is below `min_msat`.
-- An unpaid receipt is canceled. **Reference default:** once it is more than 660 seconds old (600 of the invoice and a grace of 60), and one that never got an invoice once it is more than 60 seconds old. A receipt whose invoice could not be made is canceled at once. A paid receipt whose HTLCs expire too soon to lock, or for which the provider holds too little, is canceled and the payer is refunded by Lightning.
+- An unpaid receipt is canceled. **Reference default:** once it is more than 86,460 seconds old (86,400 of the invoice and a grace of 60; the expiry its own invoice carries, plus 60, for a receipt made with another), and one that never got an invoice once it is more than 60 seconds old. A receipt whose invoice could not be made is canceled at once. A paid receipt whose HTLCs expire too soon to lock, or for which the provider holds too little, is canceled and the payer is refunded by Lightning.
 - A lock the wallet never claims is refunded by the hub when it expires, and the provider cancels the invoice then, so that the payer's HTLCs fail back. The receipt shows `canceled`.
 - A provider that could not settle its invoice after the wallet claimed (its node canceled it) is not seen by the wallet: the receipt shows `settled`.
 - A payer that holds notes may pay the invoice with a lock at the provider instead of Lightning HTLCs ([Paying a Lightning invoice](#paying-a-lightning-invoice)). The wallet's side is the same: the states above, the provider's lock to its `address`, and the claim with its preimage.

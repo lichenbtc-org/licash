@@ -48,8 +48,18 @@ pub const RECEIVE_BLOCKS: u32 = 12;
 /// Blocks the node's and the hub's heights may differ by.
 const TIP_SLACK: u32 = 3;
 
-/// Seconds a receipt's invoice is payable for.
-pub const RECEIVE_EXPIRY: u64 = 600;
+/// The receipts one source may have asked and not paid at once: more than
+/// donations' ([`crate::PER_SOURCE`]), as a receipt's invoice is payable for
+/// a day and holds its place meanwhile.
+pub const RECEIVES_PER_SOURCE: u32 = 24;
+
+/// Seconds a receipt's invoice is payable for: a day, for a payer who needs
+/// a user's action to pay it.
+pub const RECEIVE_EXPIRY: u64 = 24 * 3600;
+
+/// Seconds an invoice of a receipt is taken to be payable for if it cannot
+/// be read: what receipts were made for before [`RECEIVE_EXPIRY`] was a day.
+const UNREAD_EXPIRY: u64 = 600;
 
 /// Seconds after which a receipt recorded but never made an invoice of is
 /// given up: the wallet never had it.
@@ -117,7 +127,7 @@ impl Default for ReceiveTerms {
             },
             min: Msat::sats(100),
             max: Msat::sats(1_000_000),
-            max_open: 100,
+            max_open: 1000,
         }
     }
 }
@@ -180,6 +190,16 @@ pub struct Receipt {
 }
 
 impl Receipt {
+    /// Seconds from its recording its invoice is payable for: the expiry
+    /// its invoice carries, so a receipt made when it was shorter stays so;
+    /// the shortest ever if it has none or it cannot be read.
+    pub(crate) fn payable_for(&self) -> u64 {
+        self.request
+            .as_deref()
+            .and_then(|r| r.parse::<lightning_invoice::Bolt11Invoice>().ok())
+            .map_or(UNREAD_EXPIRY, |i| i.expiry_time().as_secs())
+    }
+
     /// The preimage its wallet showed, once it did.
     pub(crate) fn preimage(&self) -> Option<[u8; 32]> {
         self.preimage
@@ -349,7 +369,7 @@ impl<T: Transport> Provider<T> {
     /// node makes it; the same invoice if asked before. Declined unless the
     /// provider swaps at the hub, holds enough there beside what it is to
     /// lock, and the hash is the receipt's alone. Unavailable past
-    /// `max_open` under way, or past [`crate::PER_SOURCE`] asked and not
+    /// `max_open` under way, or past [`RECEIVES_PER_SOURCE`] asked and not
     /// paid from `source`, if known.
     pub async fn receive(
         &self,
@@ -437,7 +457,7 @@ impl<T: Transport> Provider<T> {
                             [source],
                             |r| r.get(0),
                         )?;
-                        if unpaid >= crate::PER_SOURCE {
+                        if unpaid >= RECEIVES_PER_SOURCE {
                             return Ok(Some(unavailable(
                                 "too many receipts asked from this source and not paid: \
                                  try again later",
@@ -634,7 +654,7 @@ impl<T: Transport> Provider<T> {
             HeldState::Open => {
                 let unmade = receipt.request.is_none() && age > UNMADE_AFTER;
                 let expired =
-                    age > i64::try_from(RECEIVE_EXPIRY).unwrap_or(i64::MAX) + UNMADE_AFTER;
+                    age > i64::try_from(receipt.payable_for()).unwrap_or(i64::MAX) + UNMADE_AFTER;
                 if !tried && (unmade || expired) {
                     self.cancel_receipt(taker, hash, "not paid in time").await?;
                 }

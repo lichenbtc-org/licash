@@ -42,7 +42,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
     declined, emit, now, store, unavailable, Error, Hold, Notice, Provider, Stage, MIN_ROOM,
-    RECEIVE_BLOCKS, RECEIVE_EXPIRY,
+    RECEIVE_BLOCKS,
 };
 
 /// Blocks the node's and the hubs' heights may differ by
@@ -253,7 +253,7 @@ impl<T: Transport> Provider<T> {
             return Err(declined("the invoice is paid"));
         }
         let age = u64::try_from(now() - receipt.created_at).unwrap_or(0);
-        if age >= RECEIVE_EXPIRY {
+        if age >= receipt.payable_for() {
             return Err(declined("the invoice expired"));
         }
         if self.trust(&receipt.hub).map_err(unavailable)?.is_none() {

@@ -86,8 +86,8 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-/// The receipts over Lightning, and apart the donations, one source may
-/// have asked and not paid: the rest of `max_open` is left to others. A
+/// The donations (and the quotes, names and deposits), one source may have
+/// asked and not paid: the rest of `max_open` is left to others. A
 /// source is opaque here, as the service resolves it per request (an onion
 /// circuit, a client's address): one with many addresses is bounded by
 /// `max_open` alone.
@@ -111,7 +111,9 @@ pub use donations::{
 pub use invoices::MIN_SLACK;
 pub use names::{named_metadata, names_domain, MAX_NAMES};
 pub use payouts::{Chain, PayoutLimits, NO_SHOW_VSIZE, PAYOUT_ROOM};
-pub use receives::{Receipt, ReceiptState, ReceiveTerms, RECEIVE_BLOCKS, RECEIVE_EXPIRY};
+pub use receives::{
+    Receipt, ReceiptState, ReceiveTerms, RECEIVES_PER_SOURCE, RECEIVE_BLOCKS, RECEIVE_EXPIRY,
+};
 use store::{now, Store};
 
 /// The outputs a lock of the provider's makes at most, whose hub fee it

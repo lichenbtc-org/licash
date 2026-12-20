@@ -430,8 +430,8 @@ to read the preimage, the provider's margin, one and the alert's grace of 2
 blocks), 18 blocks, 15 for the wallet to claim and 3 of slack, about 238 blocks on a hub with a day's
 window, depth 3 and reaction 6. A lock that expired, neither paid nor
 refunded, alerts the operator and never cancels the invoice. At most
-`--receive-max-open` receipts are under way at once (100 by default), and
-one source holds at most 8 of them unpaid at once, as donations. An unpaid
+`--receive-max-open` receipts are under way at once (1,000 by default), and
+one source holds at most 24 of them unpaid at once (8 for donations). An unpaid
 receipt holds none of the provider's notes, only its place: a receipt is
 asked only if the provider holds its amount at the hub then, and once
 paid, its amount is set aside from what the provider swaps there, if it
