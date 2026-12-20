@@ -2995,11 +2995,10 @@ async fn signed_receipts(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Home's Send, `text` typed as pasted, and read: what Send then reviews.
+/// `text` handed to the app from another one, and read by Send: what Send
+/// then reviews. A receipt text is JSON, which adb's `input text` drops.
 async fn pasted(phone: &Phone, text: &str) -> anyhow::Result<()> {
-    phone.tap_id("send").await?;
-    phone.retype_id("pay-to", text).await?;
-    phone.tap_id("continue").await
+    phone.share(text).await
 }
 
 /// A payment offer pasted into Send: its review, as the app reads it.
@@ -3016,15 +3015,10 @@ async fn offer_reviewed(phone: &Phone, offer: &str, words: &str) -> anyhow::Resu
     Ok(())
 }
 
-/// A receipt text of a wallet checked in Activity, on the phone: the
+/// A receipt text of a wallet handed to the phone and checked there: the
 /// recipient it names, and what for.
 async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> anyhow::Result<()> {
-    phone.tap_id("activity").await?;
-    phone.by_id("history", 30).await?;
-    let verify = phone.scroll_to_id("receipt-verify").await?;
-    phone.tap_view(&verify).await?;
-    phone.retype_id("receipt-text", proof).await?;
-    phone.tap_id("receipt-verify-go").await?;
+    pasted(phone, proof).await?;
     phone.by_id("receipt-proof", 30).await?;
     let signer = phone.by_id("proof-recipient", 10).await?;
     ensure!(
@@ -3039,7 +3033,6 @@ async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> 
     );
     phone.tagged("proof-description", words, 10).await?;
     phone.tap_id("proof-close").await?;
-    phone.back_to("activity").await?;
     phone.home(30).await
 }
 

@@ -642,6 +642,18 @@ impl Phone {
         Ok(())
     }
 
+    /// Share `text` with the app, as another app's Share sheet does: the
+    /// way to hand it a text `input text` can't type, such as JSON.
+    pub async fn share(&self, text: &str) -> anyhow::Result<()> {
+        ensure!(!text.contains('\''), "no quotes in a shared text: {text}");
+        let start = format!(
+            "am start -W -n {PACKAGE}/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{text}'"
+        );
+        let out = self.shell(&start).await?;
+        ensure!(!out.contains("Error"), "{out}");
+        Ok(())
+    }
+
     /// Stop the app and start it again: how long it took to show.
     pub async fn launch(&self) -> anyhow::Result<Duration> {
         self.shell(&format!("am force-stop {PACKAGE}")).await?;
