@@ -133,6 +133,15 @@ pub struct Trust {
     /// nothing it all. A program that does decides what
     /// [`Self::point_locks`] says too.
     pub signature_locks: bool,
+    /// Whether its program values a lock of her own notes that one other
+    /// spend shared inputs with by the inputs it kept, and reads an exit's
+    /// transactions with minimal CompactSizes alone
+    /// ([`licash::recovery::partial_own`],
+    /// [`licash::recovery::minimal_sizes`]), of a contract of graph id
+    /// [`licash::recovery::PARTIAL_OWN_FROM`] on: one that doesn't would
+    /// void such a lock whole. A program that does decides what
+    /// [`Self::signature_locks`] says too.
+    pub partial_own: bool,
     /// The program of the graphs before [`licash::recovery::TX_LOCK_FROM`],
     /// where it is not [`Self::program`]: contracts open under the program
     /// they opened under, so a party that opens contracts of both holds
@@ -146,6 +155,11 @@ pub struct Trust {
     /// before [`licash::recovery::SIGNATURE_LOCKS_FROM`], where it is not
     /// [`Self::program`], as [`Self::before`] says of the graphs before.
     pub before_signatures: Option<[u8; 32]>,
+    /// The program of the graphs from
+    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`] before
+    /// [`licash::recovery::PARTIAL_OWN_FROM`], where it is not
+    /// [`Self::program`], as [`Self::before`] says of the graphs before.
+    pub before_partial: Option<[u8; 32]>,
 }
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
@@ -173,17 +187,20 @@ impl Trust {
             tx_locks: true,
             point_locks: true,
             signature_locks: true,
+            partial_own: true,
             before: None,
             before_points: None,
             before_signatures: None,
+            before_partial: None,
         }
     }
 
     /// The program a contract of graph id `graph` opens under and is
     /// proven with: [`Self::before`] below [`licash::recovery::TX_LOCK_FROM`],
     /// [`Self::before_points`] below [`licash::recovery::POINT_LOCKS_FROM`]
-    /// and [`Self::before_signatures`] below
-    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`] where there is one, else
+    /// [`Self::before_signatures`] below
+    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`] and [`Self::before_partial`]
+    /// below [`licash::recovery::PARTIAL_OWN_FROM`] where there is one, else
     /// [`Self::program`].
     pub fn program_for(&self, graph: u32) -> [u8; 32] {
         let earlier = if !licash::recovery::tx_locks(graph) {
@@ -192,6 +209,8 @@ impl Trust {
             self.before_points
         } else if !licash::recovery::signature_locks(graph) {
             self.before_signatures
+        } else if !licash::recovery::partial_own(graph) {
+            self.before_partial
         } else {
             None
         };
@@ -1005,6 +1024,12 @@ impl Holder {
         ensure!(
             !licash::recovery::signature_locks(s.quote.graph.id) || ctx.trust.signature_locks,
             "a graph of id {} reads locks of a signature, which the program trusted doesn't",
+            s.quote.graph.id
+        );
+        ensure!(
+            !licash::recovery::partial_own(s.quote.graph.id) || ctx.trust.partial_own,
+            "a graph of id {} values a lock of her own notes spent once elsewhere, which the \
+             program trusted doesn't",
             s.quote.graph.id
         );
         let g = &s.quote.graph;
@@ -2420,9 +2445,11 @@ mod tests {
                 tx_locks: false,
                 point_locks: false,
                 signature_locks: false,
+                partial_own: false,
                 before: None,
                 before_points: None,
                 before_signatures: None,
+                before_partial: None,
             },
         };
         // A graph before the first Licash builds, whose `assert` carries π2
@@ -2459,9 +2486,11 @@ mod tests {
                     tx_locks: false,
                     point_locks: false,
                     signature_locks: false,
+                    partial_own: false,
                     before: None,
                     before_points: None,
                     before_signatures: None,
+                    before_partial: None,
                     ..own(Some([7; 32]), true).trust
                 },
                 ..own(Some([7; 32]), true)
@@ -2569,14 +2598,38 @@ mod tests {
         assert!(signature_locks(signatures, false).is_some());
         assert_eq!(signature_locks(signatures, true), None);
         assert_eq!(signature_locks(signatures - 1, false), None);
+        // A graph that values a lock of her own notes spent once elsewhere
+        // is opened only under a program that does.
+        let partial = licash::recovery::PARTIAL_OWN_FROM;
+        let mut partial_own = |graph, partial_own| {
+            q.graph.id = graph;
+            let ctx = Context {
+                trust: Trust {
+                    point_locks: true,
+                    signature_locks: true,
+                    partial_own,
+                    ..reads_all
+                },
+                ..own(Some([7; 32]), true)
+            };
+            Holder::start(start(&q), &ctx)
+                .err()
+                .map(|e| e.to_string())
+                .filter(|e| e.contains("spent once elsewhere"))
+        };
+        assert!(partial_own(partial, false).is_some());
+        assert_eq!(partial_own(partial, true), None);
+        assert_eq!(partial_own(partial - 1, false), None);
         // Each graph is read by the program of its own.
         let all = Trust {
-            program: [22; 32],
+            program: [23; 32],
             before: Some([19; 32]),
             before_points: Some([20; 32]),
             before_signatures: Some([21; 32]),
+            before_partial: Some([22; 32]),
             point_locks: true,
             signature_locks: true,
+            partial_own: true,
             ..reads_all
         };
         assert_eq!(all.program_for(from - 1), [19; 32]);
@@ -2585,7 +2638,9 @@ mod tests {
         assert_eq!(all.program_for(points), [21; 32]);
         assert_eq!(all.program_for(signatures - 1), [21; 32]);
         assert_eq!(all.program_for(signatures), [22; 32]);
-        assert_eq!(all.program_for(signatures + 1), [22; 32]);
+        assert_eq!(all.program_for(partial - 1), [22; 32]);
+        assert_eq!(all.program_for(partial), [23; 32]);
+        assert_eq!(all.program_for(partial + 1), [23; 32]);
         assert_eq!(Trust::mock().program_for(0), Trust::mock().program);
     }
 
@@ -4136,9 +4191,11 @@ mod tests {
                 tx_locks: false,
                 point_locks: false,
                 signature_locks: false,
+                partial_own: false,
                 before: None,
                 before_points: None,
                 before_signatures: None,
+                before_partial: None,
             },
         };
         assert!(Holder::load(&a.to_bytes(), &[1; 32], &rotated).is_ok());
@@ -4168,9 +4225,11 @@ mod tests {
                     tx_locks: false,
                     point_locks: false,
                     signature_locks: false,
+                    partial_own: false,
                     before: None,
                     before_points: None,
                     before_signatures: None,
+                    before_partial: None,
                 }
             }
         )

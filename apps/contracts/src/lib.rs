@@ -481,9 +481,11 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             tx_locks: SIGNET_TX_LOCKS,
             point_locks: SIGNET_POINT_LOCKS,
             signature_locks: SIGNET_SIGNATURE_LOCKS,
+            partial_own: SIGNET_PARTIAL_OWN,
             before: Some(SIGNET_GRAPH_19),
             before_points: Some(SIGNET_GRAPH_20),
             before_signatures: Some(SIGNET_GRAPH_21),
+            before_partial: None,
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -544,6 +546,16 @@ pub const SIGNET_GRAPH_20: [u8; 32] =
 /// names it ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
 pub const SIGNET_GRAPH_19: [u8; 32] =
     hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a");
+
+/// Whether [`SIGNET`] values a lock of her own notes that one other spend
+/// shared inputs with by the inputs it kept, and reads an exit's
+/// transactions with minimal CompactSizes alone, of a contract of graph id
+/// [`licash::recovery::PARTIAL_OWN_FROM`]
+/// ([`licash::recovery::partial_own`]): set in the same change as the
+/// program built with that rule, the one before it moved to
+/// [`SIGNET_BEFORE`]. Hubs quote a graph of that id only when it is, and
+/// holders refuse one that is quoted otherwise.
+pub const SIGNET_PARTIAL_OWN: bool = false;
 
 /// Whether [`SIGNET`] reads signature locks, where the hub's response
 /// discloses the recipient's signature, of a contract of graph id
