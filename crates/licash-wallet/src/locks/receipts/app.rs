@@ -11,7 +11,10 @@ enum Action {
         url: String,
         amount_msat: u64,
         description: String,
+        #[serde(default)]
+        one_time: bool,
     },
+    Invoices,
     Inspect {
         text: String,
     },
@@ -169,11 +172,18 @@ impl<T: Transport> Wallet<T> {
             return Err(bad());
         }
         let (state, protection) = if let Some(id) = &offer.id {
-            if order.recipient != self.address() {
+            if !self.owns_order(&order)? {
                 return Err(bad());
             }
-            self.review_incoming(&offer.url, &payment_id(id)?, &order, invoice.as_ref())
-                .await?
+            let owner = self.order_owner(&order)?;
+            self.review_incoming(
+                &offer.url,
+                &payment_id(id)?,
+                &order,
+                invoice.as_ref(),
+                owner,
+            )
+            .await?
         } else {
             ("pending", String::new())
         };
@@ -189,12 +199,13 @@ impl<T: Transport> Wallet<T> {
         id: &ProposalId,
         order: &Order,
         invoice: Option<&Invoice>,
+        owner: Option<u32>,
     ) -> Result<(&'static str, String), Error> {
         let (_, info, keyset, view) = self.lock_view(url, id).await?;
         let terms = secret_terms(&view.proposal)?;
         let (expiry, depth) = horizon(terms);
         let amount = Msat::checked_sum(
-            self.received(&keyset, &view.proposal, None)?
+            self.received(&keyset, &view.proposal, owner)?
                 .iter()
                 .filter(|r| r.branch == Branch::Pay)
                 .map(|r| r.derivation.amount()),
@@ -332,7 +343,7 @@ impl<T: Transport> Wallet<T> {
         }
         self.receipt_hub(&offer.url)?;
         let (order, invoice) = offer.details()?;
-        if order.profile != self.network() || order.recipient == self.address() {
+        if order.profile != self.network() || self.owns_order(&order)? {
             return Err(bad());
         }
         if let Some(inv) = &invoice {
@@ -441,11 +452,14 @@ impl<T: Transport> Wallet<T> {
                 url,
                 amount_msat,
                 description,
+                one_time,
             } => {
                 self.receipt_hub(&url)?;
                 let amount = Msat::from_msat(amount_msat);
                 let digest = description_hash(&description)?;
-                let inv = self.receipt_invoice(&url, amount, digest, None).await?;
+                let inv = self
+                    .issue_invoice(&url, amount, digest, None, one_time, Some(&description))
+                    .await?;
                 let text = Offer {
                     url,
                     id: None,
@@ -455,6 +469,7 @@ impl<T: Transport> Wallet<T> {
                 .text()?;
                 json!({"text":text,"expiry":inv.order().expiry})
             }
+            Action::Invoices => self.invoice_list()?,
             Action::Inspect { text } => match text.trim().strip_prefix("licash-proof:") {
                 Some(proof) => Offer::verify_proof(proof)?,
                 None => self.inspect_offer(&Offer::parse(&text)?).await?,

@@ -120,20 +120,24 @@ impl<T: Transport> Wallet<T> {
             if page.entries.len() > notices::MAX_ENTRIES {
                 return Err(unavailable(url, "oversized receipt page"));
             }
+            let keys = self.notice_keys(url)?;
             let mut items = Vec::new();
             for entry in &page.entries {
                 if entry.seq <= after as u64 || entry.seq > i64::MAX as u64 {
                     return Err(unavailable(url, "out of order notices"));
                 }
                 after = entry.seq as i64;
-                let Some(text) = open(&entry.notice, self.owner.scan_key()) else {
+                let Some((text, owner)) = keys
+                    .iter()
+                    .find_map(|k| open(&entry.notice, k.scan_key()).map(|text| (text, k)))
+                else {
                     continue;
                 };
                 let offer = Offer::parse(&text)?;
                 if offer.url == url
                     && offer
                         .details()
-                        .is_ok_and(|(o, _)| o.recipient == self.address())
+                        .is_ok_and(|(o, _)| o.recipient == owner.address())
                 {
                     items.push((entry.notice.lock().map_err(|p| unavailable(url, p))?, text));
                 }

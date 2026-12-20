@@ -1,6 +1,7 @@
 use super::*;
 mod app;
 mod delivery;
+mod invoices;
 pub use app::verify_receipt_proof;
 use licash::receipt::{INVOICE_BYTES, ORDER_BYTES};
 
@@ -110,25 +111,8 @@ impl<T: Transport> Wallet<T> {
         description: [u8; 32],
         expiry: Option<u32>,
     ) -> Result<Invoice, Error> {
-        let order = self
-            .receipt_order(
-                url,
-                self.address(),
-                amount,
-                description,
-                expiry,
-                FEATURE_POINT_LOCKS,
-            )
-            .await?;
-        let (invoice, sig) = Invoice::issue(order, &self.owner)?;
-        self.store.write(|tx| {
-            tx.execute(
-                "INSERT INTO receipt_invoices(invoice,signature) VALUES(?1,?2)",
-                params![invoice.to_bytes().as_slice(), sig.0.as_slice()],
-            )?;
-            Ok(())
-        })?;
-        Ok(invoice)
+        self.issue_invoice(url, amount, description, expiry, false, None)
+            .await
     }
 
     async fn receipt_order(
@@ -293,7 +277,7 @@ impl<T: Transport> Wallet<T> {
             Reveal::Margin,
             Some(invoice.order().amount),
             0,
-            None,
+            self.order_owner(invoice.order())?,
         )
         .await
     }

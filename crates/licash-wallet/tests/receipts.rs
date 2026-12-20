@@ -877,3 +877,202 @@ async fn a_receipt_offer_is_private_to_its_payee() {
         json!([])
     );
 }
+
+fn invoice_of(offer: &str) -> Invoice {
+    let body: Value =
+        serde_json::from_str(offer.strip_prefix("licash-receipt:").expect("a receipt")).unwrap();
+    Invoice::from_bytes(&hex::decode(body["data"].as_str().unwrap()).unwrap()).unwrap()
+}
+
+async fn invoice_text(wallet: &Wallet<Link>, description: &str, one_time: bool) -> Value {
+    act(
+        wallet,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,
+            "description":description,"one_time":one_time}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn issued_invoices_are_listed_newest_first_with_their_state_and_show_again() {
+    let (net, alice, bob) = parties().await;
+    assert_eq!(act(&bob, json!({"action":"invoices"})).await, json!([]));
+    let old = bob
+        .receipt_invoice(HUB, Msat::sats(7), GOODS, Some(8))
+        .await
+        .unwrap();
+    let paid = invoice_text(&bob, "tea", false).await;
+    let open = invoice_text(&bob, "cake", true).await;
+    let sent = act(&alice, json!({"action":"pay","text":text(&paid)})).await;
+    act(&bob, json!({"action":"sync"})).await;
+    act(&bob, json!({"action":"accept","text":text(&sent)})).await;
+
+    net.mine(HUB, 10, None);
+    bob.saw_tip(net.view(HUB).height());
+    let bob = reload(&net, bob);
+    let listed = act(&bob, json!({"action":"invoices"})).await;
+    let [cake, tea, legacy] = listed.as_array().unwrap().as_slice() else {
+        panic!("{listed}");
+    };
+    assert_eq!(
+        (&cake["state"], &cake["paid"], &cake["one_time"]),
+        (&json!("open"), &Value::Null, &json!(true))
+    );
+    assert_eq!(
+        (&tea["state"], &tea["paid"], &tea["one_time"]),
+        (&json!("paid"), &sent["id"], &json!(false))
+    );
+    assert_eq!(
+        (&legacy["state"], &legacy["text"], &legacy["amount_msat"]),
+        (&json!("expired"), &Value::Null, &json!(7_000))
+    );
+    assert_eq!(legacy["id"], hex::encode(old.order().reference));
+    for (item, offer, description) in [(cake, &open, "cake"), (tea, &paid, "tea")] {
+        assert_eq!(text(item), text(offer));
+        assert_eq!(
+            (&item["description"], &item["url"], &item["amount_msat"]),
+            (&json!(description), &json!(HUB), &json!(10_000))
+        );
+        let shown = act(&alice, json!({"action":"inspect","text":text(item)})).await;
+        assert_eq!(
+            (&shown["kind"], &shown["description"], &shown["expiry"]),
+            (&json!("invoice"), &json!(description), &item["expiry"])
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_one_time_invoice_is_paid_to_its_own_owner_and_found_by_a_sync_after_the_cursor_moved() {
+    let (net, alice, bob) = parties().await;
+    let main = invoice_text(&bob, "main", false).await;
+    let by_main = act(&alice, json!({"action":"pay","text":text(&main)})).await;
+    assert_eq!(
+        act(&bob, json!({"action":"sync"}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let once = invoice_text(&bob, "once", true).await;
+    let order = invoice_of(text(&once)).order().clone();
+    assert_eq!(invoice_of(text(&main)).order().recipient, bob.address());
+    assert_ne!(order.recipient, bob.address());
+    let by_once = act(&alice, json!({"action":"pay","text":text(&once)})).await;
+
+    let bob = reload(&net, bob);
+    let found = act(&bob, json!({"action":"sync"})).await;
+    assert_eq!(found.as_array().unwrap().len(), 2);
+    assert!(found
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|l| l["state"] == "pending"));
+    act(&bob, json!({"action":"accept","text":text(&by_once)})).await;
+    act(&bob, json!({"action":"accept","text":text(&by_main)})).await;
+    assert_eq!(available(&bob), (Msat::sats(20), Msat::ZERO));
+
+    let bob = reload(&net, bob);
+    let local = act(&bob, json!({"action":"local"})).await;
+    assert!(local
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|l| l["state"] == "paid"));
+    assert_eq!(available(&bob), (Msat::sats(20), Msat::ZERO));
+    assert!(matches!(
+        bob.accept_receipt_invoice(
+            HUB,
+            by_once["id"].as_str().unwrap(),
+            &invoice_of(text(&once))
+        )
+        .await,
+        Err(Error::AlreadyReceived)
+    ));
+
+    let mine = act(&alice, json!({"action":"sync"})).await;
+    let item = mine
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == by_once["id"])
+        .unwrap();
+    let proof = item["receipt"].as_str().expect("a receipt");
+    let verified = licash_wallet::verify_receipt_proof(proof).unwrap();
+    assert_eq!(
+        verified["recipient"],
+        hex::encode(order.recipient.to_bytes())
+    );
+    assert_ne!(verified["recipient"], hex::encode(bob.address().to_bytes()));
+
+    let listed = act(&bob, json!({"action":"invoices"})).await;
+    assert_eq!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["state"].clone(), i["one_time"].clone()))
+            .collect::<Vec<_>>(),
+        vec![(json!("paid"), json!(true)), (json!("paid"), json!(false))]
+    );
+}
+
+#[tokio::test]
+async fn a_second_payer_of_a_paid_one_time_invoice_is_still_found_and_marked_duplicate() {
+    let (net, alice, bob) = parties().await;
+    let carol = funded_payers(&net, &alice).await;
+    let once = invoice_text(&bob, "once", true).await;
+    let first = act(&alice, json!({"action":"pay","text":text(&once)})).await;
+    act(&bob, json!({"action":"sync"})).await;
+    act(&bob, json!({"action":"accept","text":text(&first)})).await;
+    let other = act(&carol, json!({"action":"pay","text":text(&once)})).await;
+
+    let bob = reload(&net, bob);
+    let history = act(&bob, json!({"action":"sync"})).await;
+    let state = |payment: &Value| {
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == payment["id"])
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(state(&first), "paid");
+    assert_eq!(state(&other), "duplicate");
+    assert!(refused(&bob, json!({"action":"accept","text":text(&other)})).await);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::ZERO));
+}
+
+#[tokio::test]
+async fn at_most_eight_one_time_invoices_are_open_at_a_hub() {
+    let (net, alice, bob) = parties().await;
+    for n in 0..8 {
+        invoice_text(&bob, &format!("n{n}"), true).await;
+    }
+    let ninth = bob
+        .receipt_action(
+            &json!({"action":"invoice","url":HUB,"amount_msat":10_000,
+                "description":"n8","one_time":true})
+            .to_string(),
+        )
+        .await;
+    assert!(ninth
+        .unwrap_err()
+        .to_string()
+        .contains("too many open one-time invoices at this hub"),);
+    let listed = act(&bob, json!({"action":"invoices"})).await;
+    assert_eq!(listed.as_array().unwrap().len(), 8);
+
+    let main = invoice_text(&bob, "main", false).await;
+    assert_eq!(invoice_of(text(&main)).order().recipient, bob.address());
+
+    let first = listed[7].clone();
+    let sent = act(&alice, json!({"action":"pay","text":text(&first)})).await;
+    let bob = reload(&net, bob);
+    act(&bob, json!({"action":"sync"})).await;
+    act(&bob, json!({"action":"accept","text":text(&sent)})).await;
+    let again = invoice_text(&bob, "n8", true).await;
+    assert_ne!(invoice_of(text(&again)).order().recipient, bob.address());
+}
