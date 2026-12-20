@@ -99,6 +99,7 @@ import org.licash.wallet.inspected
 import org.licash.wallet.invoiceRequest
 import org.licash.wallet.invoicing
 import org.licash.wallet.keepChecked
+import org.licash.wallet.knownHeight
 import org.licash.wallet.leftWords
 import org.licash.wallet.lineStateWords
 import org.licash.wallet.msat
@@ -134,6 +135,11 @@ internal class ReceiptFeed {
         private set
     var syncing by mutableStateOf(false)
         private set
+
+    /** The highest chain height a receipt answer said this session: where the wallet's own is not known yet. */
+    var seen by mutableStateOf<ULong?>(null)
+        private set
+    private var askedHeight = false
     private val gate = SyncGate(RECEIPT_ENTRY_GAP_MS)
     private val turn = Mutex()
 
@@ -142,6 +148,12 @@ internal class ReceiptFeed {
         lines = null
         invoices = emptyList()
         failure = null
+        seen = null
+        askedHeight = false
+    }
+
+    fun see(height: ULong?) {
+        if (height != null && height > (seen ?: 0uL)) seen = height
     }
 
     suspend fun load(engine: Engine, sync: Boolean, force: Boolean = false) = turn.withLock {
@@ -155,7 +167,16 @@ internal class ReceiptFeed {
             .onSuccess { lines = ordered(it); failure = null }
             .onFailure { failure = explain(it) }
         readInvoices(engine)
+        learnHeight(engine)
         syncing = false
+    }
+
+    /** Where the chain stands, asked of the hubs once if neither the wallet nor an answer has said: no time can be said without it. */
+    private suspend fun learnHeight(engine: Engine) {
+        if (askedHeight || seen != null || engine.ui.value.chain.height > 0) return
+        askedHeight = true
+        engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
+            .onSuccess { hubs -> see(hubs.mapNotNull { it.height }.maxOrNull()) }
     }
 
     /** The invoices as the core holds them: one it cannot list leaves those shown as they are. */
@@ -193,6 +214,9 @@ internal fun rememberReceiptFeed(engine: Engine, sync: Boolean = true, poll: Boo
     return feed
 }
 
+/** What a receipt answer said of the chain's height, kept for the times receipts are said by. */
+internal fun Engine.sees(height: ULong?) = feedOf(this).see(height)
+
 /** Look again at once, after an action that changed a line: the hubs asked whatever the gate says. */
 internal suspend fun refreshReceipts(engine: Engine) = feedOf(engine).load(engine, sync = true, force = true)
 
@@ -207,12 +231,13 @@ internal class Expiry(private val height: Int, private val blockSecs: UInt) {
 @Composable
 internal fun rememberExpiry(engine: Engine): Expiry {
     val ui by engine.ui.collectAsState()
-    return Expiry(ui.chain.height, LocalBlockSeconds.current)
+    return Expiry(knownHeight(ui.chain.height, feedOf(engine).seen), LocalBlockSeconds.current)
 }
 
 @Composable
 private fun hubsOf(engine: Engine) = produceState<Result<List<ReceiptHub>>?>(null, engine) {
     value = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
+        .onSuccess { hubs -> engine.sees(hubs.mapNotNull { it.height }.maxOrNull()) }
 }
 
 @Composable
@@ -388,6 +413,7 @@ internal fun InvoiceMaker(engine: Engine, done: () -> Unit) {
             scope.launch {
                 engine.receiptAction(checked.request).mapCatching(ReceiptAnswer::invoice).fold(
                     {
+                        engine.sees(it.height)
                         made = MadeInvoice(it, checked.amountMsat, checked.description)
                         refreshReceipts(engine)
                     },
@@ -459,6 +485,7 @@ private fun LockReview(
     val previewed by produceState<Result<ReceiptPreview>?>(null, preview, again) {
         value = null
         value = engine.receiptAction(preview, changes = false).mapCatching(ReceiptAnswer::preview)
+            .onSuccess { engine.sees(it.height) }
     }
     done?.let { return Finished(it, expiry, finish) }
     Column(Modifier.fillMaxWidth().testTag("receipt-review")) {
@@ -680,6 +707,7 @@ private fun ProofView(p: ReceiptProof, close: () -> Unit) {
 internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
     val read by produceState<Result<ReceiptRead>?>(null, text) {
         value = engine.receiptAction(ReceiptRequest.inspect(text), changes = false).mapCatching(ReceiptAnswer::inspect)
+            .onSuccess { engine.sees(it.height) }
     }
     val found = read
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
@@ -731,6 +759,7 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
         failure = null
         engine.receiptAction(ReceiptRequest.inspect(line.text), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
             { read ->
+                engine.sees(read.height)
                 (read as? ReceiptRead.Terms)?.let {
                     current = inspected(line, it.terms)
                     protection = it.terms.protection
@@ -755,6 +784,7 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
 private fun AcceptSheet(engine: Engine, line: ReceiptLine, close: () -> Unit) {
     val read by produceState<Result<ReceiptTerms>?>(null, line.text) {
         value = engine.receiptAction(ReceiptRequest.inspect(line.text), changes = false).mapCatching(ReceiptAnswer::inspect)
+            .onSuccess { engine.sees(it.height) }
             .mapCatching { (it as? ReceiptRead.Terms)?.terms ?: throw IllegalStateException("This is a receipt, not a payment to accept.") }
     }
     Sheet("Payment offer", dismiss = close) {
@@ -962,6 +992,7 @@ internal fun VerifyReceipt(engine: Engine, close: () -> Unit) {
             scope.launch {
                 engine.receiptAction(ReceiptRequest.inspect(typed), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
                     {
+                        engine.sees(it.height)
                         when (it) {
                             is ReceiptRead.Proof -> proof = it.proof
                             is ReceiptRead.Terms -> failure = "This is a payment, not a receipt. Pay or accept it from Send."

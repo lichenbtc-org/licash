@@ -2,7 +2,6 @@ package org.licash.wallet
 
 import org.licash.core.Activity
 import org.licash.core.PayQuote
-import org.licash.wallet.ui.span
 
 /**
  * Signed receipts: a payment that comes back with the recipient's signed
@@ -21,7 +20,7 @@ internal enum class Attribution(val says: String) {
 }
 
 /** A hub, and what it serves of receipts. */
-internal data class ReceiptHub(val url: String, val invoices: Boolean, val signatures: Boolean)
+internal data class ReceiptHub(val url: String, val invoices: Boolean, val signatures: Boolean, val height: ULong? = null)
 
 /** What is to be paid or accepted: an invoice to pay, or a payment coming in to accept. `id` is null for an invoice no payment has filled. */
 internal data class ReceiptTerms(
@@ -35,6 +34,8 @@ internal data class ReceiptTerms(
     /** Where a payment to accept stands at its hub, and what accepting it risks, in the core's words: none for an invoice. */
     val state: String? = null,
     val protection: String? = null,
+    /** The chain's height as the core knows it, if it said. */
+    val height: ULong? = null,
 )
 
 /** What paying or sending would cost and lock now, and until when: the limits the payment is then held to. */
@@ -44,6 +45,7 @@ internal data class ReceiptPreview(
     val expiry: ULong,
     val amountMsat: ULong,
     val url: String,
+    val height: ULong? = null,
 )
 
 /** A receipt verified on this device: nothing to pay or accept, and the recipient's identifier to compare. */
@@ -55,13 +57,14 @@ internal data class ReceiptProof(
     val id: String,
     val attribution: Attribution,
     val recipient: String,
+    val height: ULong? = null,
 )
 
 /** What a payment or an order sent leaves: the text to hand to the recipient, its lock's id and when it expires. */
 internal data class ReceiptHandover(val text: String, val id: String, val expiry: ULong, val delivered: Boolean)
 
 /** An invoice issued: the text to show a payer, and when it expires. */
-internal data class ReceiptIssued(val text: String, val expiry: ULong)
+internal data class ReceiptIssued(val text: String, val expiry: ULong, val height: ULong? = null)
 
 /** An invoice this wallet issued, as the core holds it: `paid` is the id of the payment that filled it, `oneTime` whether it has an identity of its own. */
 internal data class IssuedInvoice(
@@ -97,8 +100,15 @@ internal data class ReceiptLine(
 
 /** What `inspect` found: terms to pay or accept, or a receipt already signed. */
 internal sealed interface ReceiptRead {
-    data class Terms(val terms: ReceiptTerms) : ReceiptRead
-    data class Proof(val proof: ReceiptProof) : ReceiptRead
+    val height: ULong?
+
+    data class Terms(val terms: ReceiptTerms) : ReceiptRead {
+        override val height: ULong? get() = terms.height
+    }
+
+    data class Proof(val proof: ReceiptProof) : ReceiptRead {
+        override val height: ULong? get() = proof.height
+    }
 }
 
 /** The requests of `receiptAction`, each as the JSON text the core reads. */
@@ -152,7 +162,7 @@ internal object ReceiptRequest {
 /** The answers of `receiptAction`, each checked: a wrong shape throws [UNEXPECTED_RECEIPT], never a half-read receipt. */
 internal object ReceiptAnswer {
     fun hubs(answer: String): List<ReceiptHub> = list(answer) {
-        ReceiptHub(it.text("url"), it.flag("invoices"), it.flag("signatures"))
+        ReceiptHub(it.text("url"), it.flag("invoices"), it.flag("signatures"), it.height())
     }
 
     fun inspect(answer: String): ReceiptRead {
@@ -164,7 +174,7 @@ internal object ReceiptAnswer {
         val attribution = x.attribution()
         if (x["kind"] == "proof") {
             val recipient = x.text("recipient").also { if (it.isEmpty()) unexpected() }
-            return ReceiptRead.Proof(ReceiptProof(amount, description, expiry, url, x.text("id"), attribution, recipient))
+            return ReceiptRead.Proof(ReceiptProof(amount, description, expiry, url, x.text("id"), attribution, recipient, x.height()))
         }
         val invoice = when (x["kind"]) {
             "invoice" -> true
@@ -174,15 +184,15 @@ internal object ReceiptAnswer {
         val id = x["id"]
         if (id != null && id !is String) unexpected()
         return ReceiptRead.Terms(
-            ReceiptTerms(invoice, amount, description, expiry, url, id as String?, attribution, x.optionalText("state"), x.optionalText("protection")?.takeIf { it.isNotEmpty() }),
+            ReceiptTerms(invoice, amount, description, expiry, url, id as String?, attribution, x.optionalText("state"), x.optionalText("protection")?.takeIf { it.isNotEmpty() }, x.height()),
         )
     }
 
     fun preview(answer: String): ReceiptPreview = obj(answer).let {
-        ReceiptPreview(it.count("fee_msat"), it.count("locked_msat"), it.count("expiry"), it.count("amount_msat"), it.text("url"))
+        ReceiptPreview(it.count("fee_msat"), it.count("locked_msat"), it.count("expiry"), it.count("amount_msat"), it.text("url"), it.height())
     }
 
-    fun invoice(answer: String): ReceiptIssued = obj(answer).let { ReceiptIssued(it.nonEmpty("text"), it.count("expiry")) }
+    fun invoice(answer: String): ReceiptIssued = obj(answer).let { ReceiptIssued(it.nonEmpty("text"), it.count("expiry"), it.height()) }
 
     fun invoices(answer: String): List<IssuedInvoice> = list(answer) {
         val state = it.text("state")
@@ -255,6 +265,9 @@ internal object ReceiptAnswer {
         if (n < 0) unexpected()
         return n.toULong()
     }
+
+    /** The chain's height the core says, if it does: anything else is left out, being nothing a receipt hangs on. */
+    private fun Map<String, Any?>.height(): ULong? = (this["height"] as? Long)?.takeIf { it >= 0 }?.toULong()
 
     private fun Map<String, Any?>.attribution(): Attribution = when (this["attribution"]) {
         "invoice" -> Attribution.INVOICE
@@ -343,24 +356,39 @@ internal const val QR_LIMIT = 1_800
 internal fun fitsQr(text: String): Boolean = text.length <= QR_LIMIT
 
 /**
+ * How long `blocks` take, `blockSecs` each, in the fewest characters that read
+ * as time: `45 min`, `23 h`, `3 days`. Null once none are left.
+ */
+internal fun compactSpan(blocks: Long, blockSecs: UInt): String? {
+    val seconds = blocks * blockSecs.toLong()
+    return when {
+        seconds <= 0 -> null
+        seconds < 7_200 -> "${maxOf(1L, (seconds + 30) / 60)} min"
+        seconds < 172_800 -> "${(seconds + 1_800) / 3_600} h"
+        else -> "${(seconds + 43_200) / 86_400} days"
+    }
+}
+
+/** The chain's height to say receipts' times by: the wallet's own, else the highest a receipt answer said (0 if neither is known). */
+internal fun knownHeight(chain: Int, seen: ULong?): Int = maxOf(chain, seen?.coerceAtMost(Int.MAX_VALUE.toULong())?.toInt() ?: 0)
+
+/**
  * When block `expiry` comes, as a clock says it, from the chain's `height` (0
- * while unknown: the block itself then) at `blockSecs` a block: `in 23 hours`,
+ * while unknown: the block itself then) at `blockSecs` a block: `in 23 h`,
  * or `Expired` once passed.
  */
 internal fun untilWords(expiry: ULong, height: Int, blockSecs: UInt): String {
     if (height <= 0) return "at block ${digits(expiry)}"
-    val left = expiry.toLong() - height
-    return if (left <= 0) "Expired" else "in ${span(left, blockSecs)}"
+    return compactSpan(expiry.toLong() - height, blockSecs)?.let { "in $it" } ?: "Expired"
 }
 
-/** The time left, `23 hours left`; null once passed. */
+/** The time left, `23 h left`; null once passed. */
 internal fun leftWords(expiry: ULong, height: Int, blockSecs: UInt): String? {
     if (height <= 0) return "until block ${digits(expiry)}"
-    val left = expiry.toLong() - height
-    return if (left <= 0) null else "${span(left, blockSecs)} left"
+    return compactSpan(expiry.toLong() - height, blockSecs)?.let { "$it left" }
 }
 
-/** `until`'s words as a line of what expires: `Expires in 23 hours`. */
+/** `until`'s words as a line of what expires: `Expires in 23 h`. */
 internal fun expiresWords(until: String): String = if (until == "Expired") until else "Expires $until"
 
 /** What an action that locks funds is: paying an invoice, or sending to a static code. */
@@ -536,7 +564,7 @@ internal class SyncGate(private val gapMs: Long) {
     }
 }
 
-/** The line a receipt adds under a row, short: what is to be done, or where the payment stands. `refund` is when a payment not accepted comes back, as words (`in 23 hours`). */
+/** The line a receipt adds under a row, short: what is to be done, or where the payment stands. `refund` is when a payment not accepted comes back, as words (`in 23 h`). */
 internal fun receiptNote(line: ReceiptLine, refund: String): String = when (line.state) {
     "pending" -> if (line.incoming) "Accept" else "Awaiting acceptance"
     "paid" -> if (line.receipt != null) "Receipt" else "Paid"

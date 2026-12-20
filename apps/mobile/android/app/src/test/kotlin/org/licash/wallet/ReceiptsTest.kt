@@ -141,19 +141,78 @@ class ReceiptsTest {
 
     @Test
     fun an_expiry_is_said_as_time_and_never_as_a_block_unless_the_height_is_unknown() {
-        assertEquals("in 24 hours", untilWords(1_144uL, 1_000, 600u))
-        assertEquals("in 1 hour", untilWords(1_006uL, 1_000, 600u))
+        assertEquals("in 24 h", untilWords(1_144uL, 1_000, 600u))
+        assertEquals("in 60 min", untilWords(1_006uL, 1_000, 600u))
+        assertEquals("in 2 h", untilWords(1_012uL, 1_000, 600u))
         assertEquals("in 45 min", untilWords(1_004uL, 1_000, 675u))
+        assertEquals("in 1 min", untilWords(1_001uL, 1_000, 20u))
+        assertEquals("in 48 h", untilWords(1_287uL, 1_000, 600u))
+        assertEquals("in 2 days", untilWords(1_288uL, 1_000, 600u))
         assertEquals("in 3 days", untilWords(1_432uL, 1_000, 600u))
         assertEquals("Expired", untilWords(1_000uL, 1_000, 600u))
         assertEquals("Expired", untilWords(900uL, 1_000, 600u))
         assertEquals("at block 1,144", untilWords(1_144uL, 0, 600u))
-        assertEquals("23 hours left", leftWords(1_138uL, 1_000, 600u))
+        assertEquals("23 h left", leftWords(1_138uL, 1_000, 600u))
+        assertEquals("45 min left", leftWords(1_004uL, 1_000, 675u))
         assertNull(leftWords(1_000uL, 1_000, 600u))
         assertEquals("until block 1,144", leftWords(1_144uL, 0, 600u))
-        assertEquals("Expires in 24 hours", expiresWords("in 24 hours"))
+        assertEquals("Expires in 24 h", expiresWords("in 24 h"))
         assertEquals("Expires at block 9", expiresWords("at block 9"))
         assertEquals("Expired", expiresWords("Expired"))
+    }
+
+    @Test
+    fun the_chain_height_is_the_wallets_own_else_the_highest_a_receipt_answer_said() {
+        assertEquals(0, knownHeight(0, null))
+        assertEquals(500, knownHeight(500, null))
+        assertEquals(700, knownHeight(0, 700uL))
+        assertEquals(700, knownHeight(500, 700uL))
+        assertEquals(500, knownHeight(500, 400uL))
+        assertEquals(Int.MAX_VALUE, knownHeight(0, ULong.MAX_VALUE))
+    }
+
+    @Test
+    fun a_height_in_a_receipt_answer_is_optional_and_a_malformed_one_is_left_out() {
+        val hubs = ReceiptAnswer.hubs(
+            """[{"url":"a","invoices":true,"signatures":false,"height":812},{"url":"b","invoices":false,"signatures":true,"height":null},
+               {"url":"c","invoices":false,"signatures":true},{"url":"d","invoices":false,"signatures":true,"height":"high"},
+               {"url":"e","invoices":false,"signatures":true,"height":-3}]""",
+        )
+        assertEquals(listOf<ULong?>(812uL, null, null, null, null), hubs.map { it.height })
+        assertEquals(
+            ReceiptPreview(5uL, 105uL, 77uL, 100uL, "u", 900uL),
+            ReceiptAnswer.preview("""{"fee_msat":5,"locked_msat":105,"expiry":77,"amount_msat":100,"url":"u","height":900}"""),
+        )
+        assertEquals(ReceiptIssued("lcinv1", 40uL, 31uL), ReceiptAnswer.invoice("""{"text":"lcinv1","expiry":40,"height":31}"""))
+        assertNull(ReceiptAnswer.invoice("""{"text":"lcinv1","expiry":40,"height":null}""").height)
+        val offer = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":1,"description":"","expiry":9,"url":"u","id":"ab","attribution":"offer","height":8}""",
+        )
+        assertEquals(8uL, offer.height)
+        val proof = ReceiptAnswer.inspect(
+            """{"kind":"proof","amount_msat":5,"description":"d","expiry":10,"url":"u","id":"ab","attribution":"offer","recipient":"02ff","height":6}""",
+        )
+        assertEquals(6uL, proof.height)
+        val old = ReceiptAnswer.inspect(
+            """{"kind":"offer","amount_msat":1,"description":"","expiry":9,"url":"u","id":"ab","attribution":"offer"}""",
+        )
+        assertNull(old.height)
+    }
+
+    @Test
+    fun the_feed_keeps_the_highest_height_seen_and_forgets_it_with_the_wallet() {
+        val feed = org.licash.wallet.ui.ReceiptFeed()
+        assertNull(feed.seen)
+        feed.see(null)
+        assertNull(feed.seen)
+        feed.see(700uL)
+        feed.see(650uL)
+        feed.see(null)
+        assertEquals(700uL, feed.seen)
+        feed.see(701uL)
+        assertEquals(701uL, feed.seen)
+        feed.clear()
+        assertNull(feed.seen)
     }
 
     @Test

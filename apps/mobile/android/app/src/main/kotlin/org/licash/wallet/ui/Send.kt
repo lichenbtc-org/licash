@@ -1087,7 +1087,8 @@ private fun Paying(
         receiptWhy = CHECKING_RECEIPT
         delay(250)
         val quote = engine.payQuote(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
-        val hubs = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs).getOrNull()
+        val hubs = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
+            .onSuccess { found -> engine.sees(found.mapNotNull { it.height }.maxOrNull()) }.getOrNull()
         receiptAt = if (quote != null && hubs != null) receiptHub(quote, hubs) else null
         receiptWhy = notOfferedWords(s.reference, quote)
     }
