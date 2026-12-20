@@ -125,9 +125,9 @@ internal fun invoiceOnlineWords(way: Way, request: String?): String? =
 /** The ways Receive shows a tab of, in its order: the rest are listed under the tab after them. */
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
-/** The Licash tab's two pages: the payment code, and an invoice with a signed receipt. */
-internal const val CODE_MODE = "Payment code"
-internal const val INVOICE_MODE = "Invoice"
+/** The first of the Other list: an invoice with a signed receipt, for an amount, in a page of its own. */
+internal const val INVOICE_WAY = "Invoice"
+internal const val INVOICE_WAY_SAYS = "Ask for an amount, get a signed receipt"
 
 /** The last tab: the other ways to be paid, a bearer note to take, a payment file to open. */
 internal const val OTHER_TAB = "Other"
@@ -353,8 +353,8 @@ internal fun Receive(
     var copied by remember { mutableStateOf(false) }
     // The Other tab's list, in place of a way.
     var listing by rememberSaveable { mutableStateOf(false) }
-    // The Licash tab's second page: an invoice with a signed receipt, in place of the payment code.
-    var invoiceMode by rememberSaveable { mutableStateOf(false) }
+    // The Other list's Invoice: an invoice with a signed receipt, in place of the way chosen.
+    var invoicing by rememberSaveable { mutableStateOf(false) }
     val receipts = rememberReceiptFeed(engine, poll = true)
     val ui by engine.ui.collectAsState()
     // A provider's node makes the invoice, hubs making none: looked for
@@ -588,7 +588,8 @@ internal fun Receive(
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar("Receive", back)
-        Segmented(TAB_NAMES, tabIndex(way, listing), Modifier.fillMaxWidth()) { i ->
+        Segmented(TAB_NAMES, tabIndex(way, listing || invoicing), Modifier.fillMaxWidth()) { i ->
+            invoicing = false
             if (i == TABS.size) {
                 listing = true
                 editing = false
@@ -640,8 +641,17 @@ internal fun Receive(
                 }
                 Spacer(Modifier.height(16.dp))
             }
+            if (invoicing) {
+                InvoiceMaker(engine, done = { invoicing = false; chosen = null })
+                return@Column
+            }
             if (listing) {
                 Column(Modifier.fillMaxWidth()) {
+                    Entry(INVOICE_WAY, sub = INVOICE_WAY_SAYS, tag = "way-invoice") {
+                        listing = false
+                        invoicing = true
+                        error = null
+                    }
                     otherWays(ways).forEach { other ->
                         Entry(other.label, sub = other.says, tag = other.tag) {
                             listing = false
@@ -683,19 +693,6 @@ internal fun Receive(
                     textAlign = TextAlign.Center,
                 )
                 return@Column
-            }
-            // The payment code, or an invoice with a signed receipt, which the main identity makes.
-            if (way == Way.CODE && !editing) {
-                Segmented(
-                    listOf(CODE_MODE, INVOICE_MODE),
-                    if (invoiceMode) 1 else 0,
-                    Modifier.fillMaxWidth().testTag("code-mode"),
-                ) { invoiceMode = it == 1 }
-                Spacer(Modifier.height(16.dp))
-                if (invoiceMode) {
-                    InvoiceMaker(engine)
-                    return@Column
-                }
             }
             // Which identity the Licash address is: said where it shows, and picked from there.
             if (way == Way.CODE && !editing) {
@@ -857,7 +854,7 @@ internal fun Receive(
             }
         }
         Row(Modifier.padding(vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (listing || (way == Way.CODE && invoiceMode && !noHub)) {
+            if (listing || invoicing) {
                 // The list has no amount to ask or code to copy, nor has an invoice, which has its own buttons.
             } else if (noHub) {
                 // No code to copy or amount to ask: a hub to add, once the hubs are known.

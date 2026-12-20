@@ -2,6 +2,7 @@ package org.licash.wallet
 
 import org.licash.core.Activity
 import org.licash.core.PayQuote
+import org.licash.wallet.ui.span
 
 /**
  * Signed receipts: a payment that comes back with the recipient's signed
@@ -13,17 +14,10 @@ import org.licash.core.PayQuote
  * view's receipts-logic.ts does.
  */
 
-/** What a receipt acknowledges: an order alone (an invoice's), or the proposal of a payment (a signature lock's). */
-internal enum class Attribution(val title: String, val says: String) {
-    INVOICE(
-        "Order only",
-        "The recipient's signature acknowledges this order. It does not identify a particular payment.",
-    ),
-    OFFER(
-        "A proposal",
-        "This payment is a proposal: the recipient may accept or ignore it until it expires. " +
-            "The signature, if they accept, names this payment and no other.",
-    ),
+/** What a receipt acknowledges: an order alone (an invoice's), or the proposal of a payment (a signature lock's), said as one line. */
+internal enum class Attribution(val says: String) {
+    INVOICE("Accepted this order"),
+    OFFER("Accepted this payment"),
 }
 
 /** A hub, and what it serves of receipts. */
@@ -69,6 +63,18 @@ internal data class ReceiptHandover(val text: String, val id: String, val expiry
 /** An invoice issued: the text to show a payer, and when it expires. */
 internal data class ReceiptIssued(val text: String, val expiry: ULong)
 
+/** An invoice this wallet issued, as the core holds it: `paid` is the id of the payment that filled it, `oneTime` whether it has an identity of its own. */
+internal data class IssuedInvoice(
+    val id: String,
+    val text: String?,
+    val amountMsat: ULong,
+    val description: String?,
+    val expiry: ULong,
+    val url: String?,
+    val state: String,
+    val paid: String?,
+    val oneTime: Boolean,
+)
 internal data class ReceiptLine(
     val text: String,
     val id: String,
@@ -118,14 +124,23 @@ internal object ReceiptRequest {
     /** Pay the invoice `text`, held to `limits` (what was previewed and shown) if given. */
     fun pay(text: String, limits: ReceiptPreview? = null): String = json("action" to "pay", "text" to text, *held(limits))
     fun accept(text: String): String = json("action" to "accept", "text" to text)
-    fun invoice(url: String, amountMsat: ULong, description: String): String =
-        json("action" to "invoice", "url" to url, "amount_msat" to amountMsat, "description" to description)
+    fun invoice(url: String, amountMsat: ULong, description: String, oneTime: Boolean = false): String =
+        json(
+            "action" to "invoice", "url" to url, "amount_msat" to amountMsat, "description" to description,
+            *oneTimeField(oneTime),
+        )
+
+    /** The invoices this wallet issued, newest first, as the core holds them: no hub asked. */
+    fun invoices(): String = json("action" to "invoices")
 
     fun send(url: String, code: String, amountMsat: ULong, description: String, limits: ReceiptPreview? = null): String =
         json(
             "action" to "send", "url" to url, "code" to code, "amount_msat" to amountMsat, "description" to description,
             *held(limits),
         )
+
+    private fun oneTimeField(oneTime: Boolean): Array<Pair<String, Any>> =
+        if (oneTime) arrayOf("one_time" to true) else emptyArray()
 
     private fun held(limits: ReceiptPreview?): Array<Pair<String, Any>> = if (limits == null) {
         emptyArray()
@@ -168,6 +183,22 @@ internal object ReceiptAnswer {
     }
 
     fun invoice(answer: String): ReceiptIssued = obj(answer).let { ReceiptIssued(it.nonEmpty("text"), it.count("expiry")) }
+
+    fun invoices(answer: String): List<IssuedInvoice> = list(answer) {
+        val state = it.text("state")
+        if (state != "open" && state != "paid" && state != "expired") unexpected()
+        IssuedInvoice(
+            it.text("id"),
+            it.optionalText("text"),
+            it.count("amount_msat"),
+            it.optionalText("description"),
+            it.count("expiry"),
+            it.optionalText("url"),
+            state,
+            it.optionalText("paid"),
+            it.flag("one_time"),
+        )
+    }
 
     fun handover(answer: String): ReceiptHandover = obj(answer).let {
         ReceiptHandover(it.nonEmpty("text"), it.text("id"), it.count("expiry"), it.flag("delivered"))
@@ -249,8 +280,9 @@ internal const val NEEDS_DESCRIPTION = "Say what it is for."
 internal const val DELIVERED_SAYS = "Sent to the recipient as an encrypted notice. There is nothing to share."
 internal const val HANDOVER_SAYS =
     "Not delivered. Share this text with the recipient yourself: they can't accept without it."
-internal const val INVOICE_SAYS =
-    "Show this to the payer. Once they pay, accept the payment here to give them your signed receipt."
+
+/** What the one-time identity of an invoice does, behind its (i). */
+internal const val ONE_TIME_SAYS = "Hides your usual address from the payer."
 
 /** The hubs that issue invoices, and those that hold payments for a signature. */
 internal fun invoicing(hubs: List<ReceiptHub>): List<ReceiptHub> = hubs.filter { it.invoices }
@@ -275,12 +307,15 @@ private fun amountAndWords(amountMsat: Long?, description: String): String? {
     return null
 }
 
-/** An invoice asked of a hub that issues them, `amountMsat` as typed, and what it is for. */
-internal fun invoiceRequest(hub: ReceiptHub?, amountMsat: Long?, description: String): Checked {
+/** Whether `why` only says what is not typed yet: said by the button waiting, not as an error. */
+internal fun unsaid(why: String): Boolean = why == NEEDS_AMOUNT || why == NEEDS_DESCRIPTION
+
+/** An invoice asked of a hub that issues them, `amountMsat` as typed, and what it is for, to an identity of its own if `oneTime`. */
+internal fun invoiceRequest(hub: ReceiptHub?, amountMsat: Long?, description: String, oneTime: Boolean = false): Checked {
     if (hub?.invoices != true) return Checked.No(NO_INVOICE_HUB)
     amountAndWords(amountMsat, description)?.let { return Checked.No(it) }
     val words = description.trim()
-    return Checked.Ok(ReceiptRequest.invoice(hub.url, amountMsat!!.toULong(), words), amountMsat.toULong(), words, hub.url)
+    return Checked.Ok(ReceiptRequest.invoice(hub.url, amountMsat!!.toULong(), words, oneTime), amountMsat.toULong(), words, hub.url)
 }
 
 /** A payment to a static code under a signature lock, at a hub that holds them: never a plain payment in its place. */
@@ -307,27 +342,29 @@ internal const val QR_LIMIT = 1_800
 
 internal fun fitsQr(text: String): Boolean = text.length <= QR_LIMIT
 
-internal fun expiryWords(expiry: ULong): String = "Block ${digits(expiry)}"
-
-/** What the confirmation of an action is called, and the tap that does it. */
-internal enum class ReceiptAct(val title: String, val label: String) {
-    PAY("Pay this invoice?", "Lock and pay"),
-    SEND("Send with a receipt?", "Lock and send"),
-    ACCEPT("Accept this payment?", "Accept"),
+/**
+ * When block `expiry` comes, as a clock says it, from the chain's `height` (0
+ * while unknown: the block itself then) at `blockSecs` a block: `in 23 hours`,
+ * or `Expired` once passed.
+ */
+internal fun untilWords(expiry: ULong, height: Int, blockSecs: UInt): String {
+    if (height <= 0) return "at block ${digits(expiry)}"
+    val left = expiry.toLong() - height
+    return if (left <= 0) "Expired" else "in ${span(left, blockSecs)}"
 }
 
-/** The risk of locking funds or accepting a payment through a hub, said before the tap that takes it. */
-internal fun capacityRisk(act: ReceiptAct, amountMsat: ULong, hub: String, expiry: ULong?): String {
-    val where = host(hub)
-    if (act == ReceiptAct.ACCEPT) {
-        return "Accepting reveals your signature to $where and the payer. Without a contract you trust $where for the " +
-            "entire payment. If your balance at $where is more than your contracts protect, the excess depends on " +
-            "$where, and nothing guarantees it is returned automatically."
-    }
-    val by = if (expiry == null) "it expires" else "${expiryWords(expiry)} passes"
-    return "This locks ${msat(amountMsat)} at $where until the recipient accepts or $by. It can't be spent " +
-        "meanwhile and is paid only if the recipient accepts. If they never accept, it returns to you only after it expires."
+/** The time left, `23 hours left`; null once passed. */
+internal fun leftWords(expiry: ULong, height: Int, blockSecs: UInt): String? {
+    if (height <= 0) return "until block ${digits(expiry)}"
+    val left = expiry.toLong() - height
+    return if (left <= 0) null else "${span(left, blockSecs)} left"
 }
+
+/** `until`'s words as a line of what expires: `Expires in 23 hours`. */
+internal fun expiresWords(until: String): String = if (until == "Expired") until else "Expires $until"
+
+/** What an action that locks funds is: paying an invoice, or sending to a static code. */
+internal enum class ReceiptAct { PAY, SEND }
 
 /** A line's state in words, from where it stands: unknown states are shown as the core says them. */
 internal fun stateWords(state: String, incoming: Boolean): String = when (state) {
@@ -420,22 +457,29 @@ internal fun signedWhy(description: String): String? {
 /** What a payment costs in all: what is paid and the hub's fee. */
 internal fun totalMsat(preview: ReceiptPreview): ULong = preview.amountMsat + preview.feeMsat
 
-/** Said where a payment asks for a receipt: what it is, and that the ordinary payment is not the fallback. */
-internal const val NO_RECEIPT_HERE =
-    "This payment can't carry a signed receipt: it needs one hub of yours that pays with its own notes and holds payments " +
-        "for a signature. Nothing is sent without one. Turn the receipt off to pay as usual."
-
-internal const val CHECKING_RECEIPT = "Checking whether this payment can carry a signed receipt…"
-
+/** Said behind the (i) of Require signed receipt: nothing falls back to an ordinary payment. */
 internal const val REQUIRE_RECEIPT_SAYS =
-    "The recipient signs for this payment once they accept it. If it can't be sent this way, nothing is sent: it is never " +
-        "paid as an ordinary payment instead."
+    "The payment is held until its recipient signs for it, and is not made at all if they can't. " +
+        "Nothing falls back to an ordinary payment."
 
-internal const val SIGNED_DESCRIPTION_SAYS = "The recipient signs this description. Replaces the note and your address."
+internal const val CHECKING_RECEIPT = "Checking…"
+internal const val ENTER_AMOUNT = "Enter an amount first"
 
-/** Said of an invoice, where it is made: its identity is the main one only. */
-internal const val INVOICE_IDENTITY_SAYS =
-    "Invoices with a signed receipt are issued by your main identity only, not by a separate one."
+/**
+ * Why Require signed receipt is off for a payment, in a few words for the
+ * switch's own line: the code names a reference, funds move between hubs
+ * first, or the hub that pays does not hold payments for a signature (or
+ * none could be asked).
+ */
+internal fun notOfferedWords(reference: String?, quote: PayQuote?): String = when {
+    reference != null || quote?.reference != null -> "Not for a code with a reference"
+    quote?.swapFrom != null -> "Not when funds move between hubs"
+    else -> "Not offered by this hub"
+}
+
+/** Said under a payment locked for a signature, and with the one rule of paying an invoice. */
+internal const val HELD_SAYS = "Held until they accept."
+internal const val HELD_ONCE_SAYS = "$HELD_SAYS Pay this invoice once."
 
 /** Said when what the hub's payment would cost and lock changed since it was shown: the payment is refused, never made at a new price. */
 internal const val PREVIEW_CHANGED = "The price changed since it was shown. Check it again before you confirm."
@@ -492,12 +536,31 @@ internal class SyncGate(private val gapMs: Long) {
     }
 }
 
-/** A line of Activity: one of the wallet's own, with the receipt line that is the same payment if any, or a receipt line alone. */
+/** The line a receipt adds under a row, short: what is to be done, or where the payment stands. `refund` is when a payment not accepted comes back, as words (`in 23 hours`). */
+internal fun receiptNote(line: ReceiptLine, refund: String): String = when (line.state) {
+    "pending" -> if (line.incoming) "Accept" else "Awaiting acceptance"
+    "paid" -> if (line.receipt != null) "Receipt" else "Paid"
+    "duplicate" -> if (line.incoming || refund == "Expired") "Not accepted" else "Not accepted · refund $refund"
+    else -> lineStateWords(line)
+}
+
+/** What a row of a receipt is called: what it is for, else what it is. */
+internal fun receiptTitle(line: ReceiptLine): String =
+    line.description.ifEmpty { if (line.incoming) "Payment offer" else "Signed payment" }
+
+/** The invoices to list in Activity: the open ones, and the expired too unless `pendingOnly`. A paid one is its payment's row, not one of its own. */
+internal fun invoicesShown(invoices: List<IssuedInvoice>, pendingOnly: Boolean): List<IssuedInvoice> =
+    invoices.filter { it.state == "open" || (it.state == "expired" && !pendingOnly) }
+
+/** A line of Activity: one of the wallet's own, with the receipt line that is the same payment if any, a receipt line alone, or an invoice of this wallet's own. */
 internal sealed interface Merged {
     val line: ReceiptLine?
 
     data class Plain(val activity: Activity, override val line: ReceiptLine?) : Merged
     data class Only(override val line: ReceiptLine) : Merged
+    data class Invoice(val invoice: IssuedInvoice) : Merged {
+        override val line: ReceiptLine? = null
+    }
 }
 
 private fun same(a: String, b: String): Boolean = a.equals(b, ignoreCase = true)
@@ -507,22 +570,32 @@ private fun same(a: String, b: String): Boolean = a.equals(b, ignoreCase = true)
  * `all` (the whole history) joins that line, never a second one beside it; the
  * others stand alone, those waiting first, the rest where their time puts them
  * among `visible` (the history as filtered), no time at the end. With `pending`,
- * only the waiting ones stand alone.
+ * only the waiting ones stand alone. The `invoices` of the wallet still open
+ * come after what waits on a receipt; the expired ones, in All, after the rest.
  */
-internal fun mergedActivity(all: List<Activity>, visible: List<Activity>, lines: List<ReceiptLine>, pending: Boolean): List<Merged> {
+internal fun mergedActivity(
+    all: List<Activity>,
+    visible: List<Activity>,
+    lines: List<ReceiptLine>,
+    pending: Boolean,
+    invoices: List<IssuedInvoice> = emptyList(),
+): List<Merged> {
     val owned = lines.filter { line -> all.any { same(it.id, line.id) } }
     val plain = visible.map { a -> Merged.Plain(a, owned.firstOrNull { same(it.id, a.id) }) }
     val alone = ordered(lines.filter { it !in owned }.distinctBy { it.id.lowercase() })
         .filter { !pending || unsettled(it) }
         .map { Merged.Only(it) }
     val (first, rest) = alone.partition { unsettled(it.line) }
+    val mine = invoicesShown(invoices, pending)
     val out = ArrayList<Merged>(first)
+    out.addAll(mine.filter { it.state == "open" }.map { Merged.Invoice(it) })
     out.addAll(plain)
     for (r in rest.sortedByDescending { it.line.at ?: Long.MIN_VALUE }) {
         val at = r.line.at
         val before = if (at == null) -1 else out.indexOfFirst { it is Merged.Plain && (it.activity.at ?: Long.MAX_VALUE) < at }
         if (before < 0) out.add(r) else out.add(before, r)
     }
+    out.addAll(mine.filter { it.state != "open" }.map { Merged.Invoice(it) })
     return out
 }
 

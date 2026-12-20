@@ -3021,11 +3021,12 @@ async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> 
     pasted(phone, proof).await?;
     phone.by_id("receipt-proof", 30).await?;
     let signer = phone.by_id("proof-recipient", 10).await?;
+    let whole = hex::encode(recipient);
+    let short = format!("{}…{}", &whole[..10], &whole[whole.len() - 8..]);
     ensure!(
-        signer.text == hex::encode(recipient),
-        "{:?} shown as the recipient of a receipt signed by {}",
-        signer.text,
-        hex::encode(recipient)
+        signer.text == short,
+        "{:?} shown as the recipient of a receipt signed by {whole}, {short:?} expected",
+        signer.text
     );
     ensure!(
         msat_amount(&phone.by_id("proof-amount", 10).await?.text) == 10_000,
@@ -3037,10 +3038,10 @@ async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> 
 }
 
 /// What the receipts of Activity say of their states, as it opens: asked
-/// again, an opening after another 15 s, until one says `state`.
-async fn activity_says(phone: &Phone, state: &str, secs: u64) -> anyhow::Result<()> {
+/// again, an opening after another 15 s, until one says one of `states`.
+async fn activity_says(phone: &Phone, states: &[&str], secs: u64) -> anyhow::Result<()> {
     until(
-        &format!("Activity saying a receipt {state:?}"),
+        &format!("Activity saying a receipt {states:?}"),
         secs,
         || async {
             phone.tap_id("activity").await?;
@@ -3050,7 +3051,7 @@ async fn activity_says(phone: &Phone, state: &str, secs: u64) -> anyhow::Result<
             let said = views
                 .iter()
                 .filter(|v| v.id == "row-receipt" || v.id == "receipt-row-state")
-                .any(|v| v.text.trim_start_matches("Receipt: ") == state);
+                .any(|v| states.contains(&v.text.as_str()));
             phone.back_to("activity").await?;
             phone.home(30).await?;
             if !said {
@@ -3085,15 +3086,12 @@ async fn accepts_offer(
     );
     eco.mine(1).await?;
     offer_reviewed(phone, offer, words).await?;
-    phone
-        .tagged("offer-state", "Waiting for you to accept", 60)
-        .await?;
-    phone.by_id("accept-protection", 10).await?;
+    phone.by_id("receipt-accept", 60).await?;
     phone.tap_id("receipt-accept").await?;
     phone.by_id("accepted", 120).await?;
     phone.tap_id("receipt-done").await?;
     phone.home(30).await?;
-    activity_says(phone, "Paid to you", 120).await?;
+    activity_says(phone, &["Paid", "Receipt"], 120).await?;
 
     let proof = receipt_of(carol, lock).await?;
     proven(carol, &proof, "offer", recipient, words).await?;
@@ -3130,7 +3128,7 @@ async fn pays_invoice(
     for shown in [
         "confirm-fee",
         "confirm-total",
-        "confirm-locked",
+        "confirm-expiry",
         "invoice-once",
     ] {
         phone.by_id(shown, 10).await?;
@@ -3159,7 +3157,7 @@ async fn pays_invoice(
         ))
     })
     .await?;
-    activity_says(phone, "Paid", 180).await?;
+    activity_says(phone, &["Paid", "Receipt"], 180).await?;
 
     // The same invoice, again: no price, nothing to lock.
     pasted(phone, invoice).await?;
@@ -3204,7 +3202,8 @@ async fn issues_invoice(
 ) -> anyhow::Result<()> {
     let words = "ride-order";
     phone.tap_id("receive").await?;
-    phone.tap_id("segment Invoice").await?;
+    phone.tap_id("segment Other").await?;
+    phone.tap_id("way-invoice").await?;
     phone.fill_id("amount", "10").await?;
     phone.fill_id("invoice-description", words).await?;
     phone.tap_id("invoice-make").await?;
@@ -3233,9 +3232,7 @@ async fn issues_invoice(
     eco.mine(1).await?;
 
     offer_reviewed(phone, offer, words).await?;
-    phone
-        .tagged("offer-state", "Waiting for you to accept", 60)
-        .await?;
+    phone.by_id("receipt-accept", 60).await?;
     phone.tap_id("receipt-accept").await?;
     phone.by_id("accepted", 120).await?;
     phone.tap_id("receipt-done").await?;
@@ -3245,8 +3242,13 @@ async fn issues_invoice(
 
     let other = second["text"].as_str().context("an offer's text")?;
     offer_reviewed(phone, other, words).await?;
-    phone.tagged("offer-state", "Already paid once", 60).await?;
-    phone.by_id("accept-blocked", 10).await?;
+    phone
+        .tagged(
+            "accept-blocked",
+            "A payment for this order was already accepted.",
+            60,
+        )
+        .await?;
     ensure!(
         !phone.has("receipt-accept").await?,
         "a payment to accept, the invoice paid already"

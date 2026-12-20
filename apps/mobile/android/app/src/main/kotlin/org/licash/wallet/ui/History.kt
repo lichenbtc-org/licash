@@ -36,10 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.licash.core.Activity
 import org.licash.wallet.Engine
+import org.licash.wallet.IssuedInvoice
 import org.licash.wallet.Merged
 import org.licash.wallet.ReceiptLine
-import org.licash.wallet.lineStateWords
 import org.licash.wallet.mergedActivity
+import org.licash.wallet.receiptNote
 import org.licash.core.Kind
 import org.licash.core.State
 import org.licash.wallet.Ui
@@ -57,16 +58,20 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
     var pending by rememberSaveable { mutableStateOf(false) }
     val lines = lines(ui, pending)
     val said = amountsSaid(ui.incoming + lines)
-    // Receipts, each joined to its own line by its stable id, or alone: pending first.
-    val receipts = rememberReceiptFeed(engine)
-    val rows = mergedActivity(shown(ui), lines, receipts.lines.orEmpty(), pending)
+    // Receipts, each joined to its own line by its stable id, or alone, with the invoices asked: pending first.
+    val receipts = rememberReceiptFeed(engine, poll = true)
+    val expiry = rememberExpiry(engine)
+    val rows = mergedActivity(shown(ui), lines, receipts.lines.orEmpty(), pending, receipts.invoices)
     var receipt by remember { mutableStateOf<ReceiptLine?>(null) }
+    var invoice by remember { mutableStateOf<IssuedInvoice?>(null) }
     receipt?.let { line -> ReceiptSheet(engine, line) { receipt = null } }
+    invoice?.let { open -> InvoiceSheet(open, expiry) { invoice = null } }
     LaunchedEffect(Unit) { engine.lookIntoBearersOnOpen() }
     PullToLook(engine, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("history")) {
             item(key = "top") {
                 TopBar("Activity", back) {
+                    ReceiptBarActions(engine, receipts)
                     IconButton(onClick = stats, modifier = Modifier.testTag("stats-open")) {
                         Icon(StatsGlyph, contentDescription = "Stats")
                     }
@@ -88,19 +93,36 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
             itemsIndexed(ui.incoming, key = { _, it -> "coming " + it.id }) { i, activity ->
                 ActivityRow(activity, said[i], now, coming = true) { open(activity) }
             }
-            itemsIndexed(rows, key = { _, it -> if (it is Merged.Plain) it.activity.key else "receipt " + it.line?.id }) { _, row ->
+            itemsIndexed(
+                rows,
+                key = { _, it ->
+                    when (it) {
+                        is Merged.Plain -> it.activity.key
+                        is Merged.Only -> "receipt " + it.line.id
+                        is Merged.Invoice -> "invoice " + it.invoice.id
+                    }
+                },
+            ) { _, row ->
                 when (row) {
-                    is Merged.Only -> ReceiptRow(row.line, now) { receipt = row.line }
+                    is Merged.Only -> ReceiptRow(row.line, expiry) { receipt = row.line }
+                    is Merged.Invoice -> InvoiceRow(row.invoice, expiry) { invoice = row.invoice }
                     is Merged.Plain -> {
                         val activity = row.activity
-                        ActivityRow(activity, said[ui.incoming.size + lines.indexOf(activity)], now, contact = ui.contacts[activity.key], line = row.line) {
+                        ActivityRow(
+                            activity,
+                            said[ui.incoming.size + lines.indexOf(activity)],
+                            now,
+                            contact = ui.contacts[activity.key],
+                            line = row.line,
+                            refund = row.line?.let { expiry.until(it.expiry) }.orEmpty(),
+                        ) {
                             // A bearer note waiting shows its code, to hand over or take back.
                             if (activity.kind == Kind.BEARER && activity.state == State.PENDING) bearer(activity.detail) else open(activity)
                         }
                     }
                 }
             }
-            item(key = "receipt-tools") { ReceiptTools(engine, receipts) }
+            item(key = "receipts-failed") { ReceiptsFailed(receipts) }
         }
     }
 }
@@ -150,13 +172,16 @@ private fun ActivityRow(
     coming: Boolean = false,
     contact: String? = null,
     line: ReceiptLine? = null,
+    refund: String = "",
     open: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val ended = !coming && activity.state == State.FAILED
     val failedState = failedLineState(activity)
     val lost = failedState == "Failed"
-    val failed = ended && lost
+    // A payment with a receipt says where it stands in the receipt's own line, quietly: only one that truly failed is an alarm.
+    val quietEnd = ended && line != null && line.state != "failed"
+    val failed = ended && lost && !quietEnd
     val under = coming || activity.state == State.PENDING
     val sign = when {
         unsigned(activity) -> ""
@@ -199,7 +224,7 @@ private fun ActivityRow(
                 )
             }
             // What it says it was for, as its payer or payee read it.
-            activity.memo?.let {
+            activity.memo?.takeIf { it != line?.description }?.let {
                 Text(
                     it,
                     modifier = Modifier.testTag("row-memo"),
@@ -209,10 +234,10 @@ private fun ActivityRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Its signed receipt, where it stands: the same line, not a second one.
+            // Its signed receipt, short: what is to be done or where it stands, the same line, not a second one.
             line?.let {
                 Text(
-                    "Receipt: ${lineStateWords(it)}",
+                    receiptNote(it, refund),
                     modifier = Modifier.testTag("row-receipt"),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
@@ -232,11 +257,12 @@ private fun ActivityRow(
                 )
             }
             when {
-                ended -> Text(
+                ended && !quietEnd -> Text(
                     failedState,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (lost) colors.error else colors.onSurfaceVariant,
                 )
+                quietEnd -> {}
                 // A bearer note says where it stands: Waiting, Taken, Taken back.
                 activity.kind == Kind.BEARER && !coming -> Text(
                     bearerLineState(activity.state, activity.detail),
@@ -244,6 +270,7 @@ private fun ActivityRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (under) colors.tertiary else colors.onSurfaceVariant,
                 )
+                under && line != null -> {}
                 under -> Text(
                     "Pending",
                     modifier = Modifier.testTag("pending"),

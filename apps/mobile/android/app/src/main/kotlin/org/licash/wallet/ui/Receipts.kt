@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,11 +18,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -37,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -52,17 +60,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.licash.wallet.Attribution
 import org.licash.wallet.Checked
 import org.licash.wallet.DELIVERED_SAYS
 import org.licash.wallet.Engine
 import org.licash.wallet.HANDOVER_SAYS
-import org.licash.wallet.INVOICE_IDENTITY_SAYS
-import org.licash.wallet.INVOICE_SAYS
+import org.licash.wallet.HELD_ONCE_SAYS
+import org.licash.wallet.HELD_SAYS
+import org.licash.wallet.INVOICE_ONCE_SAYS
+import org.licash.wallet.IssuedInvoice
 import org.licash.wallet.MAX_DESCRIPTION
 import org.licash.wallet.NO_INVOICE_HUB
-import org.licash.wallet.NO_SIGNATURE_HUB
+import org.licash.wallet.ONE_TIME_SAYS
 import org.licash.wallet.PREVIEW_CHANGED
+import org.licash.wallet.RECEIPT_ENTRY_GAP_MS
+import org.licash.wallet.RECEIPT_POLL_MS
 import org.licash.wallet.REQUIRE_RECEIPT_SAYS
 import org.licash.wallet.ReceiptAct
 import org.licash.wallet.ReceiptAnswer
@@ -75,24 +86,20 @@ import org.licash.wallet.ReceiptProof
 import org.licash.wallet.ReceiptRead
 import org.licash.wallet.ReceiptRequest
 import org.licash.wallet.ReceiptTerms
-import org.licash.wallet.SIGNED_DESCRIPTION_SAYS
-import org.licash.wallet.INVOICE_ONCE_SAYS
-import org.licash.wallet.RECEIPT_ENTRY_GAP_MS
-import org.licash.wallet.RECEIPT_POLL_MS
 import org.licash.wallet.SyncGate
-import org.licash.wallet.keepChecked
 import org.licash.wallet.UNKNOWN_SAYS
 import org.licash.wallet.acceptable
 import org.licash.wallet.canAccept
 import org.licash.wallet.canShareOffer
-import org.licash.wallet.capacityRisk
 import org.licash.wallet.explain
-import org.licash.wallet.expiryWords
+import org.licash.wallet.expiresWords
 import org.licash.wallet.fitsQr
 import org.licash.wallet.host
 import org.licash.wallet.inspected
 import org.licash.wallet.invoiceRequest
 import org.licash.wallet.invoicing
+import org.licash.wallet.keepChecked
+import org.licash.wallet.leftWords
 import org.licash.wallet.lineStateWords
 import org.licash.wallet.msat
 import org.licash.wallet.needsInspect
@@ -100,22 +107,28 @@ import org.licash.wallet.notAcceptable
 import org.licash.wallet.ordered
 import org.licash.wallet.pastedReceipt
 import org.licash.wallet.proofIdLabel
+import org.licash.wallet.receiptNote
+import org.licash.wallet.receiptTitle
 import org.licash.wallet.receiptsExport
 import org.licash.wallet.reviewable
 import org.licash.wallet.sendRequest
 import org.licash.wallet.sharePaymentText
 import org.licash.wallet.totalMsat
+import org.licash.wallet.unsaid
+import org.licash.wallet.untilWords
 
 /**
- * The receipt lines the wallet keeps, one feed for the whole wallet so that what a
- * check found is not lost by moving between screens: read from what it holds at
- * once (`local`, nothing asked of a hub), laid over what the last check found, then
- * asked of the hubs (`sync`) once the gate allows or `force` says so. Nothing here
- * loops: what is shown changing does not ask again.
+ * The receipt lines the wallet keeps, and the invoices it issued, one feed for the
+ * whole wallet so that what a check found is not lost by moving between screens:
+ * read from what it holds at once (`local`, nothing asked of a hub), laid over what
+ * the last check found, then asked of the hubs (`sync`) once the gate allows or
+ * `force` says so. Nothing here loops: what is shown changing does not ask again.
  */
 @Stable
 internal class ReceiptFeed {
     var lines by mutableStateOf<List<ReceiptLine>?>(null)
+        private set
+    var invoices by mutableStateOf<List<IssuedInvoice>>(emptyList())
         private set
     var failure by mutableStateOf<String?>(null)
         private set
@@ -127,6 +140,7 @@ internal class ReceiptFeed {
     /** Forgotten with the wallet: nothing of it stays for the next to see. */
     fun clear() {
         lines = null
+        invoices = emptyList()
         failure = null
     }
 
@@ -134,12 +148,20 @@ internal class ReceiptFeed {
         engine.receiptAction(ReceiptRequest.local(), changes = false).mapCatching { ReceiptAnswer.lines(it) }
             .onSuccess { lines = ordered(keepChecked(lines, it)); failure = null }
             .onFailure { failure = explain(it) }
+        readInvoices(engine)
         if (!sync || !gate.take(System.currentTimeMillis(), force)) return@withLock
         syncing = true
         engine.receiptAction(ReceiptRequest.sync()).mapCatching { ReceiptAnswer.lines(it) }
             .onSuccess { lines = ordered(it); failure = null }
             .onFailure { failure = explain(it) }
+        readInvoices(engine)
         syncing = false
+    }
+
+    /** The invoices as the core holds them: one it cannot list leaves those shown as they are. */
+    private suspend fun readInvoices(engine: Engine) {
+        engine.receiptAction(ReceiptRequest.invoices(), changes = false).mapCatching(ReceiptAnswer::invoices)
+            .onSuccess { invoices = it }
     }
 }
 
@@ -171,8 +193,22 @@ internal fun rememberReceiptFeed(engine: Engine, sync: Boolean = true, poll: Boo
     return feed
 }
 
-/** Look again at once, by hand or after an action that changed a line: the hubs asked whatever the gate says. */
+/** Look again at once, after an action that changed a line: the hubs asked whatever the gate says. */
 internal suspend fun refreshReceipts(engine: Engine) = feedOf(engine).load(engine, sync = true, force = true)
+
+/** When a block `expiry` comes, said as time from the chain's height now, never as a block unless that is not known. */
+@Stable
+internal class Expiry(private val height: Int, private val blockSecs: UInt) {
+    fun until(expiry: ULong): String = untilWords(expiry, height, blockSecs)
+
+    fun left(expiry: ULong): String? = leftWords(expiry, height, blockSecs)
+}
+
+@Composable
+internal fun rememberExpiry(engine: Engine): Expiry {
+    val ui by engine.ui.collectAsState()
+    return Expiry(ui.chain.height, LocalBlockSeconds.current)
+}
 
 @Composable
 private fun hubsOf(engine: Engine) = produceState<Result<List<ReceiptHub>>?>(null, engine) {
@@ -200,19 +236,32 @@ private fun Quiet(text: String, tag: String? = null, center: Boolean = false) {
     Spacer(Modifier.height(8.dp))
 }
 
+/** A muted line with an (i) after it, for what is worth saying once. */
 @Composable
-private fun AttributionSays(kind: Attribution) {
-    Quiet("${kind.title}. ${kind.says}", "attribution-${kind.name.lowercase()}")
+private fun QuietInfo(text: String, title: String, says: String, tag: String) {
+    Row(Modifier.fillMaxWidth().testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Info(title, says)
+    }
 }
 
+/** What a receipt is of, as the head of a review: the amount big, what it is for under it. */
 @Composable
-private fun HubChoice(hubs: List<ReceiptHub>, chosen: ReceiptHub?, choose: (ReceiptHub) -> Unit) {
-    if (hubs.size < 2) {
-        hubs.firstOrNull()?.let { Line("Hub", host(it.url), tag = "receipt-hub") }
-        return
+private fun ReceiptHead(amountMsat: ULong, description: String, amountTag: String, forTag: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(figureFraction(msat(amountMsat)), modifier = Modifier.testTag(amountTag), style = Heading)
+        Text(
+            description.ifEmpty { "No description" },
+            modifier = Modifier.padding(top = 4.dp).testTag(forTag),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
     }
-    Segmented(hubs.map { host(it.url) }, hubs.indexOf(chosen).coerceAtLeast(0), Modifier.fillMaxWidth()) { choose(hubs[it]) }
-    Spacer(Modifier.height(12.dp))
 }
 
 @Composable
@@ -259,37 +308,47 @@ private fun Handing(text: String, tag: String) {
     }
 }
 
+/** An invoice made: what it asks, its QR code to copy or share, and when it expires. */
+@Composable
+private fun IssuedInvoiceView(text: String, amountMsat: ULong, description: String, expires: String, textTag: String) {
+    ReceiptHead(amountMsat, description, "invoice-amount-made", "invoice-for-made")
+    Handing(text, textTag)
+    Quiet(expiresWords(expires), "invoice-expiry", center = true)
+}
+
+private class MadeInvoice(val issued: ReceiptIssued, val amountMsat: ULong, val description: String)
+
 /**
- * Receive > Licash > Invoice: an invoice with a signed receipt, for an amount and
+ * Receive > Other > Invoice: an invoice with a signed receipt, for an amount and
  * what it is for, at a hub that issues them, shown as a QR code to copy or share.
- * Made by the main identity only: said under the form, whichever identity the
- * payment code shows.
+ * The form can be filled at once: the hubs are asked behind it, and Create waits
+ * on them. Paid at the usual address, or at an identity of its own with One-time identity.
  */
 @Composable
-internal fun InvoiceMaker(engine: Engine) {
+internal fun InvoiceMaker(engine: Engine, done: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val expiry = rememberExpiry(engine)
     val hubs by hubsOf(engine)
     var chosen by remember { mutableStateOf<ReceiptHub?>(null) }
     var amount by rememberSaveable { mutableStateOf<Long?>(null) }
     var words by rememberSaveable { mutableStateOf("") }
-    var made by remember { mutableStateOf<ReceiptIssued?>(null) }
+    var oneTime by rememberSaveable { mutableStateOf(false) }
+    var made by remember { mutableStateOf<MadeInvoice?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("receipt-invoice")) {
-        val loaded = hubs
-        val issuing = loaded?.getOrNull()?.let(::invoicing)
-        loaded?.exceptionOrNull()?.let { Trouble("Couldn't ask your hubs", explain(it), "receipts-hubs-failed") }
-        if (issuing == null) {
-            if (loaded == null) Quiet("Asking…")
-            return@Column
-        }
-        made?.let { issued ->
-            Column(Modifier.testTag("invoice-made")) {
-                Handing(issued.text, "invoice-text")
-                Quiet(INVOICE_SAYS, center = true)
-                Quiet("Expires at ${expiryWords(issued.expiry)}.", center = true)
-                AttributionSays(Attribution.INVOICE)
-                BigButton("Done", Modifier.fillMaxWidth().testTag("invoice-done"), quiet = true) {
+        made?.let { invoice ->
+            Column(Modifier.fillMaxWidth().testTag("invoice-made"), horizontalAlignment = Alignment.CenterHorizontally) {
+                IssuedInvoiceView(
+                    invoice.issued.text,
+                    invoice.amountMsat,
+                    invoice.description,
+                    expiry.until(invoice.issued.expiry),
+                    "invoice-text",
+                )
+                BigButton("Done", Modifier.fillMaxWidth().testTag("invoice-done"), onClick = done)
+                Spacer(Modifier.height(8.dp))
+                BigButton("New invoice", Modifier.fillMaxWidth().testTag("invoice-new"), quiet = true) {
                     made = null
                     amount = null
                     words = ""
@@ -297,42 +356,62 @@ internal fun InvoiceMaker(engine: Engine) {
             }
             return@Column
         }
-        val hub = chosen?.takeIf { it in issuing } ?: issuing.firstOrNull()
-        if (issuing.isEmpty()) Quiet(NO_INVOICE_HUB, "receipts-blocked") else HubChoice(issuing, hub) { chosen = it }
+        val loaded = hubs
+        val issuing = loaded?.getOrNull()?.let(::invoicing)
+        val hub = issuing?.let { chosen?.takeIf { it in issuing } ?: issuing.firstOrNull() }
         AmountField(amount, { amount = it }, Modifier.padding(vertical = 8.dp))
-        Field(words, "What it is for (up to $MAX_DESCRIPTION UTF-8 bytes)", "invoice-description") { words = it }
-        val checked = invoiceRequest(hub, amount, words)
-        if ((amount != null || words.isNotEmpty()) && checked is Checked.No && issuing.isNotEmpty()) Quiet(checked.why, "invoice-why")
+        Field(words, "For", "invoice-description") { words = it.take(MAX_DESCRIPTION) }
+        Toggle("One-time identity", oneTime, means = ONE_TIME_SAYS) { oneTime = it }
+        if (issuing != null && issuing.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            Segmented(issuing.map { host(it.url) }, issuing.indexOf(hub).coerceAtLeast(0), Modifier.fillMaxWidth().testTag("receipt-hub")) {
+                chosen = issuing[it]
+            }
+        }
+        val checked = invoiceRequest(hub, amount, words, oneTime)
+        loaded?.exceptionOrNull()?.let { Trouble("Couldn't ask your hubs", explain(it), "receipts-hubs-failed") }
+        if (issuing != null && issuing.isEmpty()) Problem(NO_INVOICE_HUB, modifier = Modifier.testTag("receipts-blocked"))
+        if (checked is Checked.No && checked.why != NO_INVOICE_HUB && !unsaid(checked.why)) {
+            Problem(checked.why, modifier = Modifier.testTag("invoice-why"))
+        }
         failure?.let { Trouble("Couldn't make the invoice", it, "invoice-failed") }
-        BigButton("Create invoice", Modifier.fillMaxWidth().testTag("invoice-make"), enabled = checked is Checked.Ok, busy = busy) {
+        Spacer(Modifier.height(8.dp))
+        BigButton(
+            "Create invoice",
+            Modifier.fillMaxWidth().testTag("invoice-make"),
+            enabled = checked is Checked.Ok,
+            busy = busy || loaded == null,
+        ) {
             if (checked !is Checked.Ok) return@BigButton
             busy = true
             failure = null
             scope.launch {
                 engine.receiptAction(checked.request).mapCatching(ReceiptAnswer::invoice).fold(
-                    { made = it },
+                    {
+                        made = MadeInvoice(it, checked.amountMsat, checked.description)
+                        refreshReceipts(engine)
+                    },
                     { failure = explain(it) },
                 )
                 busy = false
             }
         }
-        Quiet(INVOICE_IDENTITY_SAYS, "invoice-identity")
     }
 }
 
 /** What an action done leaves to show. */
 private sealed interface Done {
-    data class Handed(val handover: ReceiptHandover, val attribution: Attribution) : Done
+    data class Handed(val handover: ReceiptHandover) : Done
     data object Accepted : Done
 }
 
 @Composable
-private fun Finished(done: Done, leave: () -> Unit) {
+private fun Finished(done: Done, expiry: Expiry, leave: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("receipt-result"), horizontalAlignment = Alignment.CenterHorizontally) {
         when (done) {
             is Done.Handed -> {
                 Text("Locked", style = MaterialTheme.typography.titleLarge)
-                Quiet("Expires at ${expiryWords(done.handover.expiry)}", center = true)
+                Quiet(expiresWords(expiry.until(done.handover.expiry)), center = true)
                 if (done.handover.delivered) {
                     Quiet(DELIVERED_SAYS, "handover-delivered", center = true)
                     More("Show the text anyway") { Handing(done.handover.text, "handover-text") }
@@ -341,11 +420,10 @@ private fun Finished(done: Done, leave: () -> Unit) {
                     Quiet(HANDOVER_SAYS, "handover-share", center = true)
                 }
                 Line("Lock", done.handover.id, tag = "handover-id")
-                AttributionSays(done.attribution)
             }
             Done.Accepted -> {
                 Text("Accepted", style = MaterialTheme.typography.titleLarge)
-                Quiet("Accepted. Your signature is now revealed to the payer.", "accepted", center = true)
+                Quiet("Your signature is now revealed to the payer.", "accepted", center = true)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -354,10 +432,10 @@ private fun Finished(done: Done, leave: () -> Unit) {
 }
 
 /**
- * A payment that locks funds, previewed first: what it costs, what it locks and
- * until when, then one tap, "Confirm payment", that holds the payment to exactly
- * that. Refused at a new price, it asks the preview again; it is never paid at
- * another price, nor as an ordinary payment.
+ * A payment that locks funds, previewed first: what it costs and until when it is
+ * held, then one tap, "Confirm payment", that holds the payment to exactly that.
+ * Refused at a new price, it asks the preview again; it is never paid at another
+ * price, nor as an ordinary payment.
  */
 @Composable
 private fun LockReview(
@@ -365,13 +443,15 @@ private fun LockReview(
     act: ReceiptAct,
     preview: String,
     pay: (ReceiptPreview) -> String,
+    amountMsat: ULong,
     description: String,
     to: String?,
-    attribution: Attribution,
     cancel: () -> Unit,
     finish: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val expiry = rememberExpiry(engine)
+    val ui by engine.ui.collectAsState()
     var again by remember { mutableIntStateOf(0) }
     var failure by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -380,28 +460,31 @@ private fun LockReview(
         value = null
         value = engine.receiptAction(preview, changes = false).mapCatching(ReceiptAnswer::preview)
     }
-    done?.let { return Finished(it, finish) }
+    done?.let { return Finished(it, expiry, finish) }
     Column(Modifier.fillMaxWidth().testTag("receipt-review")) {
         val shown = previewed
         val ready = shown?.getOrNull()
+        ReceiptHead(amountMsat, description, "confirm-amount", "confirm-description")
+        Group("") {
+            to?.let { Line("To", shortCode(it), tag = "confirm-to") }
+            if (ready != null && ui.hubs.size > 1) Line("Hub", host(ready.url), tag = "confirm-hub")
+            if (ready != null) {
+                Line("Fee", msat(ready.feeMsat), tag = "confirm-fee")
+                Line("Total", msat(totalMsat(ready)), tag = "confirm-total")
+                if (ready.lockedMsat != totalMsat(ready)) Line("Held", msat(ready.lockedMsat), tag = "confirm-locked")
+                Line("Refund if not accepted", expiry.until(ready.expiry), tag = "confirm-expiry")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         if (shown == null) Quiet("Getting the price…", "receipt-previewing")
         shown?.exceptionOrNull()?.let { Trouble("Couldn't get the price", explain(it), "receipt-preview-failed") }
-        if (ready != null) {
-            Line("Amount", msat(ready.amountMsat), tag = "confirm-amount")
-            Line("Fee", msat(ready.feeMsat), tag = "confirm-fee")
-            Line("Total", msat(totalMsat(ready)), tag = "confirm-total")
-            Line("Locked", msat(ready.lockedMsat), tag = "confirm-locked")
-            Line("Expires", expiryWords(ready.expiry), tag = "confirm-expiry")
-        }
-        Line("For", description.ifEmpty { "No description" }, tag = "confirm-description")
-        to?.let { Line("To", shortCode(it), tag = "confirm-to") }
-        ready?.let { Line("Hub", host(it.url), tag = "confirm-hub") }
-        AttributionSays(attribution)
-        if (act == ReceiptAct.PAY) Trouble("Pay once", INVOICE_ONCE_SAYS, "invoice-once")
-        if (ready != null) {
-            Trouble("Funds locked", capacityRisk(act, ready.lockedMsat, ready.url, ready.expiry), "confirm-risk")
+        if (act == ReceiptAct.PAY) {
+            QuietInfo(HELD_ONCE_SAYS, "Pay once", INVOICE_ONCE_SAYS, "invoice-once")
+        } else {
+            Quiet(HELD_SAYS, "held-says")
         }
         failure?.let { Trouble("Couldn't go through", it, "confirm-failed") }
+        Spacer(Modifier.height(8.dp))
         BigButton(
             "Confirm payment",
             Modifier.fillMaxWidth().testTag("receipt-confirm"),
@@ -415,7 +498,7 @@ private fun LockReview(
                 engine.receiptAction(pay(limits)).mapCatching { ReceiptAnswer.handover(it) }.fold(
                     {
                         refreshReceipts(engine)
-                        done = Done.Handed(it, attribution)
+                        done = Done.Handed(it)
                     },
                     {
                         failure = explain(it) + " " + PREVIEW_CHANGED
@@ -430,17 +513,26 @@ private fun LockReview(
     }
 }
 
-/** Require signed receipt, asked on a payment to a static Licash code, with the description the recipient signs. */
+/**
+ * Require signed receipt, asked on a payment to a static Licash code: always
+ * there, off and saying why in a few words where the payment can't carry one.
+ * Once on, the text the recipient signs takes the place of the note.
+ */
 @Composable
-internal fun RequireReceipt(on: Boolean, set: (Boolean) -> Unit, description: String, setDescription: (String) -> Unit) {
+internal fun RequireReceipt(
+    on: Boolean,
+    set: (Boolean) -> Unit,
+    reason: String?,
+    description: String,
+    setDescription: (String) -> Unit,
+) {
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.testTag("require-receipt")) {
-            Toggle("Require signed receipt", on, sub = "Off by default", means = REQUIRE_RECEIPT_SAYS, set = set)
+            Toggle("Require signed receipt", on, sub = reason, means = REQUIRE_RECEIPT_SAYS, enabled = reason == null, set = set)
         }
         if (on) {
             Spacer(Modifier.height(8.dp))
-            Field(description, "What it is for (up to $MAX_DESCRIPTION UTF-8 bytes)", "signed-description") { setDescription(it) }
-            Quiet(SIGNED_DESCRIPTION_SAYS, "signed-says")
+            Field(description, "For", "signed-description") { setDescription(it.take(MAX_DESCRIPTION)) }
         }
     }
 }
@@ -468,9 +560,9 @@ internal fun SignedSend(engine: Engine, payment: SignedPayment, close: () -> Uni
                 ReceiptAct.SEND,
                 ReceiptRequest.preview(payment.url, payment.code, payment.amountMsat, payment.description),
                 { ReceiptRequest.send(payment.url, payment.code, payment.amountMsat, payment.description, it) },
+                payment.amountMsat,
                 payment.description,
                 payment.code,
-                Attribution.OFFER,
                 cancel = close,
                 finish = leave,
             )
@@ -478,27 +570,35 @@ internal fun SignedSend(engine: Engine, payment: SignedPayment, close: () -> Uni
     }
 }
 
-/** What an offer to accept says, and the tap that accepts it, once the hub says it is pending. */
+/**
+ * What an offer to accept says, and the tap that accepts it, once the hub says it
+ * is pending: the core's note of what accepting leaves unprotected only where it
+ * gives one.
+ */
 @Composable
 private fun OfferReview(engine: Engine, text: String, terms: ReceiptTerms, notNow: () -> Unit, accepted: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val expiry = rememberExpiry(engine)
     var failure by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
-    if (done) return Finished(Done.Accepted, accepted)
+    if (done) return Finished(Done.Accepted, expiry, accepted)
+    val can = acceptable(terms)
     Column(Modifier.fillMaxWidth().testTag("receipt-offer")) {
-        Line("Amount", msat(terms.amountMsat), tag = "offer-amount")
-        Line("For", terms.description.ifEmpty { "No description" }, tag = "offer-description")
-        Line("Hub", host(terms.url), tag = "offer-hub")
-        Line("Expires", expiryWords(terms.expiry), tag = "offer-expiry")
-        terms.state?.let { Line("State", lineStateWords(stateLine(terms)), tag = "offer-state") }
-        AttributionSays(terms.attribution)
-        (terms.protection ?: if (terms.state == "unknown") UNKNOWN_SAYS else capacityRisk(ReceiptAct.ACCEPT, terms.amountMsat, terms.url, terms.expiry).takeIf { acceptable(terms) })?.let {
-            Trouble(if (acceptable(terms)) "Capacity risk" else "Can't accept it now", it, "accept-protection")
+        ReceiptHead(terms.amountMsat, terms.description, "offer-amount", "offer-description")
+        Group("") {
+            Line("From hub", host(terms.url), tag = "offer-hub")
+            Line("Expires", expiry.until(terms.expiry), tag = "offer-expiry")
+        }
+        Spacer(Modifier.height(8.dp))
+        if (can) {
+            terms.protection?.let { Quiet(it, "accept-protection") }
+        } else {
+            Quiet(if (terms.state == null || terms.state == "unknown") UNKNOWN_SAYS else notAcceptable(terms), "accept-blocked")
         }
         failure?.let { Trouble("Couldn't accept", it, "accept-failed") }
-        if (acceptable(terms)) {
-            BigButton("Accept payment", Modifier.fillMaxWidth().testTag("receipt-accept"), enabled = !busy, busy = busy) {
+        if (can) {
+            BigButton("Accept", Modifier.fillMaxWidth().testTag("receipt-accept"), enabled = !busy, busy = busy) {
                 failure = null
                 busy = true
                 scope.launch {
@@ -513,30 +613,60 @@ private fun OfferReview(engine: Engine, text: String, terms: ReceiptTerms, notNo
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Quiet("Leave it alone to ignore it: it expires.", "receipt-ignore")
-        } else {
-            Quiet(notAcceptable(terms), "accept-blocked")
         }
         BigButton("Not now", Modifier.fillMaxWidth().testTag("receipt-not-now"), enabled = !busy, quiet = true, onClick = notNow)
     }
 }
 
-private fun stateLine(terms: ReceiptTerms): ReceiptLine =
-    ReceiptLine("", "", true, terms.amountMsat, terms.description, terms.expiry, terms.state.orEmpty(), terms.attribution, null)
+/** A fact of a receipt, left-aligned: its name small over what it is. */
+@Composable
+private fun ProofRow(label: String, value: String, tag: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(withFraction(value), modifier = Modifier.testTag(tag), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** Who signed a receipt, short, with its whole to copy and compare with who was meant. */
+@Composable
+private fun SignedBy(recipient: String) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(recipient) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Signed by", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(shortAddress(recipient), modifier = Modifier.testTag("proof-recipient"), style = MaterialTheme.typography.bodyLarge)
+        }
+        TextButton(
+            onClick = {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Signed by", recipient)))
+                    copied = true
+                }
+            },
+            modifier = Modifier.testTag("proof-recipient-copy"),
+        ) { Text(if (copied) "Copied" else "Copy") }
+    }
+}
 
 /** A receipt checked on this device: what it says and whose, to compare. Nothing here pays or accepts. */
 @Composable
 private fun ProofView(p: ReceiptProof, close: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("receipt-proof")) {
-        Quiet("The recipient's signature checks out on this device.")
-        Line("Amount", msat(p.amountMsat), tag = "proof-amount")
-        Line("For", p.description.ifEmpty { "No description" }, tag = "proof-description")
-        Line("Keyset", p.url, tag = "proof-hub")
-        Line(proofIdLabel(p.attribution), p.id, tag = "proof-id")
-        Line("Expires", expiryWords(p.expiry), tag = "proof-expiry")
-        Quiet("Signed by this recipient. Compare it with who you meant to pay: a valid signature from someone else is not your recipient's.")
-        Line("Recipient", p.recipient, tag = "proof-recipient")
-        AttributionSays(p.attribution)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Text("Valid receipt", style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(Modifier.height(8.dp))
+        ProofRow("Amount", msat(p.amountMsat), "proof-amount")
+        ProofRow("For", p.description.ifEmpty { "No description" }, "proof-description")
+        SignedBy(p.recipient)
+        ProofRow("Hub", host(p.url), "proof-hub")
+        Quiet(p.attribution.says, "attribution-${p.attribution.name.lowercase()}")
+        More("Details") { ProofRow(proofIdLabel(p.attribution), p.id, "proof-id") }
+        Spacer(Modifier.height(8.dp))
         BigButton("Close", Modifier.fillMaxWidth().testTag("proof-close"), quiet = true, onClick = close)
     }
 }
@@ -560,11 +690,7 @@ internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
                 BigButton("Back", Modifier.fillMaxWidth().testTag("receipt-back"), quiet = true, onClick = leave)
             }
             else -> when (val what = found.getOrThrow()) {
-                is ReceiptRead.Proof -> {
-                    Text("Receipt verified", style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("receipt-verify"))
-                    Spacer(Modifier.height(8.dp))
-                    ProofView(what.proof, leave)
-                }
+                is ReceiptRead.Proof -> ProofView(what.proof, leave)
                 is ReceiptRead.Terms -> if (what.terms.invoice) {
                     Text("Review invoice", style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("receipt-invoice-review"))
                     Spacer(Modifier.height(8.dp))
@@ -573,9 +699,9 @@ internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
                         ReceiptAct.PAY,
                         ReceiptRequest.preview(text),
                         { ReceiptRequest.pay(text, it) },
+                        what.terms.amountMsat,
                         what.terms.description,
                         null,
-                        what.terms.attribution,
                         cancel = leave,
                         finish = leave,
                     )
@@ -619,7 +745,7 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
             Trouble("Couldn't check where it stands", failure!!, "receipt-check-failed")
             BigButton("Check again", Modifier.fillMaxWidth().testTag("receipt-recheck"), quiet = true) { again += 1 }
         }
-        !checked -> Quiet("Checking where it stands…", "receipt-checking")
+        !checked -> Quiet("Checking…", "receipt-checking")
         else -> content(current, protection)
     }
 }
@@ -631,7 +757,7 @@ private fun AcceptSheet(engine: Engine, line: ReceiptLine, close: () -> Unit) {
         value = engine.receiptAction(ReceiptRequest.inspect(line.text), changes = false).mapCatching(ReceiptAnswer::inspect)
             .mapCatching { (it as? ReceiptRead.Terms)?.terms ?: throw IllegalStateException("This is a receipt, not a payment to accept.") }
     }
-    Sheet("Accept this payment?", dismiss = close) {
+    Sheet("Payment offer", dismiss = close) {
         val result = read
         val terms = result?.getOrNull()
         when {
@@ -654,15 +780,13 @@ internal fun ReceiptActions(engine: Engine, line: ReceiptLine, leave: () -> Unit
     var accepting by remember { mutableStateOf(false) }
     if (accepting) AcceptSheet(engine, line, close = { accepting = false })
     Column(Modifier.fillMaxWidth().testTag("receipt-actions")) {
-        Line("Receipt", lineStateWords(line), tag = "receipt-state")
         Inspected(engine, line) { now, protection ->
-            Line("Receipt state", lineStateWords(now), tag = "receipt-state-now")
+            Line("Receipt", lineStateWords(now), tag = "receipt-state")
             if (now.incoming && now.state == "unknown") {
                 Trouble("Can't accept it now", protection ?: UNKNOWN_SAYS, "receipt-unavailable")
             }
-            AttributionSays(now.attribution)
             if (canAccept(now)) {
-                BigButton("Accept payment", Modifier.fillMaxWidth().testTag("receipt-accept"), onClick = { accepting = true })
+                BigButton("Accept", Modifier.fillMaxWidth().testTag("receipt-accept"), onClick = { accepting = true })
                 Spacer(Modifier.height(8.dp))
                 BigButton("Not now", Modifier.fillMaxWidth().testTag("receipt-not-now"), quiet = true, onClick = leave)
             }
@@ -687,41 +811,37 @@ internal fun ReceiptDetail(engine: Engine, feed: ReceiptFeed, id: String, leave:
     ReceiptActions(engine, line, leave)
 }
 
-/** A line of receipts standing alone in Activity, as its payment has no line of the wallet's own: its icon, what it is, its state and amount. */
+/** The icon of a row of Activity: a tile of `tint`, the glyph of its direction in it. */
 @Composable
-internal fun ReceiptRow(line: ReceiptLine, now: Long, open: () -> Unit) {
+private fun RowIcon(incoming: Boolean, tint: Color) {
+    Surface(Modifier.size(40.dp), shape = CircleShape, color = tint.copy(alpha = 0.14f)) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(if (incoming) Glyphs.down else Glyphs.up, contentDescription = null, Modifier.size(20.dp), tint = tint)
+        }
+    }
+}
+
+/** A line of receipts standing alone in Activity, as its payment has no line of the wallet's own: what it is for, where it stands, its amount. */
+@Composable
+internal fun ReceiptRow(line: ReceiptLine, expiry: Expiry, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val under = line.state == "pending" || line.state == "refunding"
-    val tint = if (line.state == "failed") colors.error else if (under) colors.onSurfaceVariant else colors.primary
+    val under = line.state == "pending" || line.state == "refunding" || line.state == "unknown"
+    val tint = when {
+        line.state == "failed" -> colors.error
+        under -> colors.onSurfaceVariant
+        line.state == "paid" && line.incoming -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp).testTag("receipt-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(Modifier.size(40.dp), shape = CircleShape, color = tint.copy(alpha = 0.14f)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(if (line.incoming) Glyphs.down else Glyphs.up, contentDescription = null, Modifier.size(20.dp), tint = tint)
-            }
-        }
+        RowIcon(line.incoming, tint)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
+            Text(receiptTitle(line), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (line.incoming) "Payment to accept" else "Sent with a receipt",
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (line.description.isNotEmpty()) {
-                Text(
-                    line.description,
-                    modifier = Modifier.testTag("row-memo"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                lineStateWords(line),
+                receiptNote(line, expiry.until(line.expiry)),
                 modifier = Modifier.testTag(if (under) "pending" else "receipt-row-state"),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (under) colors.tertiary else colors.onSurfaceVariant,
@@ -731,35 +851,87 @@ internal fun ReceiptRow(line: ReceiptLine, now: Long, open: () -> Unit) {
         Text(
             withFraction("${if (line.incoming) "+" else "−"}${msat(line.amountMsat)}"),
             style = Amounts,
-            color = if (under) colors.onSurfaceVariant else colors.onSurface,
+            color = when {
+                line.state == "failed" -> colors.error
+                line.state == "paid" && line.incoming -> colors.primary
+                line.state == "paid" -> colors.onSurface
+                else -> colors.onSurfaceVariant
+            },
         )
+    }
+}
+
+/** An invoice this wallet issued: waiting for its payment, or expired. Open, it shows its QR code. */
+@Composable
+internal fun InvoiceRow(invoice: IssuedInvoice, expiry: Expiry, open: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val waiting = invoice.state == "open"
+    val left = expiry.left(invoice.expiry)
+    Row(
+        Modifier.fillMaxWidth().then(if (waiting && open != null) Modifier.clickable(onClick = open) else Modifier)
+            .heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp).testTag("activity-invoice"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(true, colors.onSurfaceVariant)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                invoice.description?.takeIf { it.isNotEmpty() } ?: "Invoice",
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (waiting) "Waiting for payment" + (left?.let { " · $it" } ?: "") else "Expired",
+                modifier = Modifier.testTag("row-invoice"),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(withFraction(msat(invoice.amountMsat)), style = Amounts, color = colors.onSurfaceVariant)
+    }
+}
+
+/** An open invoice of this wallet, from its row in Activity: what it asks and how long, with its QR code to show again. */
+@Composable
+internal fun InvoiceSheet(invoice: IssuedInvoice, expiry: Expiry, close: () -> Unit) {
+    Sheet("Invoice", dismiss = close) {
+        Column(Modifier.fillMaxWidth().testTag("invoice-sheet"), horizontalAlignment = Alignment.CenterHorizontally) {
+            ReceiptHead(invoice.amountMsat, invoice.description.orEmpty(), "invoice-sheet-amount", "invoice-sheet-for")
+            invoice.text?.let { Handing(it, "invoice-sheet-text") }
+            Quiet(expiresWords(expiry.until(invoice.expiry)), "invoice-sheet-expiry", center = true)
+            BigButton("Close", Modifier.fillMaxWidth().testTag("invoice-sheet-close"), quiet = true, onClick = close)
+        }
     }
 }
 
 /** A line of receipts alone, opened: what can be done with it. */
 @Composable
 internal fun ReceiptSheet(engine: Engine, line: ReceiptLine, close: () -> Unit) {
-    Sheet(if (line.incoming) "Payment to accept" else "Sent with a receipt", dismiss = close) {
+    val expiry = rememberExpiry(engine)
+    Sheet(if (line.incoming) "Payment offer" else "Signed payment", dismiss = close) {
         Line("Amount", msat(line.amountMsat), tag = "receipt-amount")
         Line("For", line.description.ifEmpty { "No description" }, tag = "receipt-description")
-        Line("Expires", expiryWords(line.expiry), tag = "receipt-expiry")
+        Line("Expires", expiry.until(line.expiry), tag = "receipt-expiry")
         ReceiptActions(engine, line, close)
         Spacer(Modifier.height(16.dp))
     }
 }
 
 /**
- * Payments waiting to be accepted, to review: a card on Home and Receive, only while one
- * is, opening them one by one. Nothing is accepted from the card itself.
+ * Payments waiting to be accepted, to review: a titled list on Home and Receive,
+ * only while there are any, each opening its own review. Nothing is accepted
+ * from the list itself.
  */
 @Composable
 internal fun IncomingReview(engine: Engine, feed: ReceiptFeed) {
     val waiting = feed.lines.orEmpty().filter(::reviewable)
-    var listing by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<ReceiptLine?>(null) }
-    picked?.let { line -> AcceptSheet(engine, line) { picked = null; listing = false } }
-    if (listing && picked == null) {
-        Sheet("Payments to review", dismiss = { listing = false }) {
+    picked?.let { line -> AcceptSheet(engine, line) { picked = null } }
+    if (waiting.isEmpty()) return
+    Column(Modifier.fillMaxWidth().testTag("receipt-incoming")) {
+        Group("To accept") {
             waiting.forEach { line ->
                 Entry(
                     msat(line.amountMsat),
@@ -767,24 +939,13 @@ internal fun IncomingReview(engine: Engine, feed: ReceiptFeed) {
                     tag = "receipt-incoming-line",
                 ) { picked = line }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
-    if (waiting.isEmpty()) return
-    StepCard(
-        StepWords(
-            if (waiting.size == 1) "A payment to review" else "${waiting.size} payments to review",
-            "Accept to give the payer your signed receipt",
-            "Review",
-        ),
-        Glyphs.down,
-        "receipt-incoming",
-    ) { if (waiting.size == 1) picked = waiting.first() else listing = true }
 }
 
 /**
- * Verify a receipt, in Activity: its text pasted or scanned, read by the core and
- * shown with its recipient. A text that is not a receipt is not paid or accepted from here.
+ * Verify a receipt: its text pasted or scanned, read by the core and shown
+ * with its recipient. A text that is not a receipt is not paid or accepted from here.
  */
 @Composable
 internal fun VerifyReceipt(engine: Engine, close: () -> Unit) {
@@ -811,14 +972,13 @@ internal fun VerifyReceipt(engine: Engine, close: () -> Unit) {
             }
         }
     }
-    Sheet("Verify a receipt", dismiss = close) {
+    Sheet("Verify receipt", dismiss = close) {
         val verified = proof
         if (verified != null) {
             ProofView(verified, close)
             return@Sheet
         }
         Column(Modifier.fillMaxWidth().testTag("receipt-verify")) {
-            Quiet("Paste or scan a signed receipt (licash-proof:) to check it on this device.")
             Field(text, "Signed receipt", "receipt-text", lines = 4) { text = it }
             failure?.let { Trouble("Couldn't verify it", it, "receipt-read-failed") }
             BigButton("Verify", Modifier.fillMaxWidth().testTag("receipt-verify-go"), enabled = pastedReceipt(text) != null) {
@@ -854,28 +1014,29 @@ internal fun VerifyReceipt(engine: Engine, close: () -> Unit) {
 }
 
 /**
- * Under Activity: verify a receipt, export the signed receipts kept, and look
- * for receipts again by hand. Quiet rows, not a page of their own.
+ * Activity's own receipt actions, as buttons of its top bar: check a receipt text
+ * on its own, and save the signed receipts held as one text to share.
  */
 @Composable
-internal fun ReceiptTools(engine: Engine, feed: ReceiptFeed) {
+internal fun RowScope.ReceiptBarActions(engine: Engine, feed: ReceiptFeed) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var verifying by remember { mutableStateOf(false) }
     if (verifying) VerifyReceipt(engine) { verifying = false }
     val export = feed.lines?.let(::receiptsExport)
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Entry("Verify a receipt", sub = "Check a signed receipt on this device", tag = "receipt-verify") { verifying = true }
-        export?.let {
-            Entry("Export receipts", sub = "Keep every signed receipt as text", tag = "receipts-export") {
-                context.startActivity(sharePaymentText(it))
-            }
-        }
-        feed.failure?.let { Trouble("Couldn't list your receipts", it, "receipts-list-failed") }
-        Entry(
-            if (feed.syncing) "Checking receipts…" else "Check receipts again",
-            tag = "receipts-refresh",
-            onClick = if (feed.syncing) null else ({ scope.launch { refreshReceipts(engine) } }),
-        )
+    IconButton(onClick = { verifying = true }, modifier = Modifier.testTag("receipt-verify-open")) {
+        Icon(Icons.Default.Check, contentDescription = "Verify receipt")
     }
+    IconButton(
+        onClick = { export?.let { context.startActivity(sharePaymentText(it)) } },
+        enabled = export != null,
+        modifier = Modifier.testTag("receipts-export"),
+    ) {
+        Icon(Icons.Default.Share, contentDescription = "Export receipts")
+    }
+}
+
+/** Why the hubs could not be asked for receipts, if they could not: a line under the list. */
+@Composable
+internal fun ReceiptsFailed(feed: ReceiptFeed) {
+    feed.failure?.let { Trouble("Couldn't ask your hubs for receipts", it, "receipts-list-failed") }
 }

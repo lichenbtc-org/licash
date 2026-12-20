@@ -89,9 +89,11 @@ import org.licash.wallet.compared
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
+import org.licash.wallet.isLicashCode
 import org.licash.wallet.isReceiptText
+import org.licash.wallet.notOfferedWords
 import org.licash.wallet.CHECKING_RECEIPT
-import org.licash.wallet.NO_RECEIPT_HERE
+import org.licash.wallet.ENTER_AMOUNT
 import org.licash.wallet.ReceiptAnswer
 import org.licash.wallet.ReceiptHub
 import org.licash.wallet.ReceiptRequest
@@ -1070,22 +1072,29 @@ private fun Paying(
     var requireReceipt by remember(s.code) { mutableStateOf(false) }
     var signedWords by remember(s.code) { mutableStateOf("") }
     var receiptAt by remember(s.code) { mutableStateOf<ReceiptHub?>(null) }
-    var checkingReceipt by remember(s.code) { mutableStateOf(receiptAllowed) }
+    var receiptWhy by remember(s.code) { mutableStateOf(CHECKING_RECEIPT) }
     LaunchedEffect(s.code, amount, ui.balance, receiptAllowed) {
         receiptAt = null
-        checkingReceipt = false
-        if (!receiptAllowed) return@LaunchedEffect
-        val a = amount?.takeIf { it > 0 } ?: return@LaunchedEffect
-        checkingReceipt = true
+        if (!receiptAllowed) {
+            receiptWhy = notOfferedWords(s.reference, null)
+            return@LaunchedEffect
+        }
+        val a = amount?.takeIf { it > 0 }
+        if (a == null) {
+            receiptWhy = ENTER_AMOUNT
+            return@LaunchedEffect
+        }
+        receiptWhy = CHECKING_RECEIPT
         delay(250)
         val quote = engine.payQuote(s.code, if (s.asked == null) a.toULong() else null).getOrNull()
         val hubs = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs).getOrNull()
         receiptAt = if (quote != null && hubs != null) receiptHub(quote, hubs) else null
-        checkingReceipt = false
+        receiptWhy = notOfferedWords(s.reference, quote)
     }
-    // Asked for, it is never put aside for an ordinary payment: not offered, it waits and says why.
-    val receipt = requireReceipt
+    // Asked for, it is never put aside for an ordinary payment: not offered, it is off and says why.
     val receiptStands = receiptAt
+    val signing = receiptStands.takeIf { requireReceipt }
+    val receipt = signing != null
     // Else the most a hub would charge: the code may name several.
     val estimatedHub = amount?.takeIf { !s.visit }
         ?.let { ui.hubs.maxByOrNull { hub -> payingUpTo(hub) } }
@@ -1129,29 +1138,28 @@ private fun Paying(
             )
         }
         Spacer(Modifier.height(16.dp))
-        if (receiptStands != null || receipt) {
-            RequireReceipt(receipt, { requireReceipt = it }, signedWords, { signedWords = it })
-            if (receipt && receiptStands == null) {
-                Text(
-                    if (checkingReceipt) CHECKING_RECEIPT else NO_RECEIPT_HERE,
-                    modifier = Modifier.fillMaxWidth().testTag("receipt-unavailable-here"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        if (isLicashCode(s.code) && !s.visit) {
+            RequireReceipt(
+                receipt,
+                { requireReceipt = it },
+                receiptWhy.takeIf { receiptStands == null },
+                signedWords,
+                { signedWords = it },
+            )
+            if (receipt) signedWhy(signedWords)?.takeIf { signedWords.isNotEmpty() }?.let { Problem(it, error = false, modifier = Modifier.testTag("receipt-why")) }
         }
         if (!receipt) noting()
         Spacer(Modifier.height(24.dp))
         BigButton(
             if (s.visit) "Continue" else if (receipt) "Review" else "Pay",
             Modifier.fillMaxWidth().testTag("confirm"),
-            enabled = amount != null && (!receipt || (receiptStands != null && signedWhy(signedWords) == null)),
+            enabled = amount != null && (!receipt || signedWhy(signedWords) == null),
         ) {
             val asked = amount?.toULong()
-            if (!receipt) {
+            if (signing == null) {
                 pay(if (s.asked == null) asked else null, exact)
-            } else if (receiptStands != null && asked != null && signedWhy(signedWords) == null) {
-                signedPay(SignedPayment(receiptStands.url, s.code, asked, signedWords.trim()))
+            } else if (asked != null && signedWhy(signedWords) == null) {
+                signedPay(SignedPayment(signing.url, s.code, asked, signedWords.trim()))
             }
         }
         // A code that names no amount, at a hub of yours: all the notes there.

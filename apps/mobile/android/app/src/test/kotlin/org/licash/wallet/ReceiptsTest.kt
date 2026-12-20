@@ -140,15 +140,98 @@ class ReceiptsTest {
     }
 
     @Test
-    fun the_risk_is_said_before_the_tap_that_takes_it() {
-        val send = capacityRisk(ReceiptAct.SEND, 2_000uL, "https://hub.example:8443", 123uL)
-        assertTrue(send.contains("locks 2 sat at hub.example:8443"))
-        assertTrue(send.contains("Block 123 passes"))
-        assertTrue(capacityRisk(ReceiptAct.PAY, 2_000uL, "https://hub.example", null).contains("it expires"))
-        val accept = capacityRisk(ReceiptAct.ACCEPT, 2_000uL, "https://hub.example", 5uL)
-        assertTrue(accept.contains("reveals your signature to hub.example"))
-        assertTrue(accept.contains("Without a contract you trust hub.example for the entire payment"))
-        assertTrue(accept.contains("more than your contracts protect"))
+    fun an_expiry_is_said_as_time_and_never_as_a_block_unless_the_height_is_unknown() {
+        assertEquals("in 24 hours", untilWords(1_144uL, 1_000, 600u))
+        assertEquals("in 1 hour", untilWords(1_006uL, 1_000, 600u))
+        assertEquals("in 45 min", untilWords(1_004uL, 1_000, 675u))
+        assertEquals("in 3 days", untilWords(1_432uL, 1_000, 600u))
+        assertEquals("Expired", untilWords(1_000uL, 1_000, 600u))
+        assertEquals("Expired", untilWords(900uL, 1_000, 600u))
+        assertEquals("at block 1,144", untilWords(1_144uL, 0, 600u))
+        assertEquals("23 hours left", leftWords(1_138uL, 1_000, 600u))
+        assertNull(leftWords(1_000uL, 1_000, 600u))
+        assertEquals("until block 1,144", leftWords(1_144uL, 0, 600u))
+        assertEquals("Expires in 24 hours", expiresWords("in 24 hours"))
+        assertEquals("Expires at block 9", expiresWords("at block 9"))
+        assertEquals("Expired", expiresWords("Expired"))
+    }
+
+    @Test
+    fun a_one_time_identity_is_asked_only_when_chosen() {
+        assertEquals(
+            """{"action":"invoice","url":"https://hub.example","amount_msat":1500,"description":"tea","one_time":true}""",
+            ReceiptRequest.invoice("https://hub.example", 1500uL, "tea", oneTime = true),
+        )
+        val plain = invoiceRequest(both, 1000, "tea") as Checked.Ok
+        assertFalse(plain.request.contains("one_time"))
+        val once = invoiceRequest(both, 1000, "tea", oneTime = true) as Checked.Ok
+        assertEquals(ReceiptRequest.invoice(both.url, 1000uL, "tea", oneTime = true), once.request)
+        assertEquals("""{"action":"invoices"}""", ReceiptRequest.invoices())
+    }
+
+    @Test
+    fun the_invoices_issued_are_read_whole_or_not_at_all() {
+        val read = ReceiptAnswer.invoices(
+            """[{"id":"a","text":"licash-receipt:x","amount_msat":2000,"description":"tea","expiry":900,"url":"https://hub.example","state":"open","paid":null,"one_time":true},
+               {"id":"b","text":null,"amount_msat":5,"description":null,"expiry":10,"url":null,"state":"paid","paid":"lock","one_time":false}]""",
+        )
+        assertEquals(IssuedInvoice("a", "licash-receipt:x", 2_000uL, "tea", 900uL, "https://hub.example", "open", null, true), read[0])
+        assertEquals(IssuedInvoice("b", null, 5uL, null, 10uL, null, "paid", "lock", false), read[1])
+        assertEquals(emptyList<IssuedInvoice>(), ReceiptAnswer.invoices("[]"))
+        for (bad in listOf(
+            """[{"id":"a","text":null,"amount_msat":1,"description":null,"expiry":1,"url":null,"state":"gone","paid":null,"one_time":false}]""",
+            """[{"id":"a","text":null,"amount_msat":-1,"description":null,"expiry":1,"url":null,"state":"open","paid":null,"one_time":false}]""",
+            """[{"id":"a","text":null,"amount_msat":1,"description":null,"expiry":1,"url":null,"state":"open","paid":null}]""",
+            """{"id":"a"}""",
+        )) {
+            assertThrows(IllegalStateException::class.java) { ReceiptAnswer.invoices(bad) }
+        }
+    }
+
+    @Test
+    fun a_receipt_row_says_what_is_to_be_done_or_where_it_stands_in_a_few_words() {
+        fun line(state: String, incoming: Boolean, receipt: String? = null) =
+            ReceiptLine("t", "a", incoming, 1uL, "d", 2uL, state, Attribution.OFFER, receipt)
+        assertEquals("Accept", receiptNote(line("pending", true), "in 5 hours"))
+        assertEquals("Awaiting acceptance", receiptNote(line("pending", false), "in 5 hours"))
+        assertEquals("Receipt", receiptNote(line("paid", false, "licash-proof:x"), ""))
+        assertEquals("Paid", receiptNote(line("paid", false), ""))
+        assertEquals("Not accepted", receiptNote(line("duplicate", true), "in 5 hours"))
+        assertEquals("Not accepted · refund in 5 hours", receiptNote(line("duplicate", false), "in 5 hours"))
+        assertEquals("Not accepted", receiptNote(line("duplicate", false), "Expired"))
+        assertEquals("Expired", receiptNote(line("expired", false), "Expired"))
+        assertEquals("Offer to accept", receiptTitle(line("pending", true).copy(description = "Offer to accept")))
+        assertEquals("Payment offer", receiptTitle(line("pending", true).copy(description = "")))
+        assertEquals("Signed payment", receiptTitle(line("pending", false).copy(description = "")))
+    }
+
+    @Test
+    fun why_a_receipt_cannot_be_required_is_a_few_words() {
+        assertEquals("Not for a code with a reference", notOfferedWords("order 7", null))
+        assertEquals("Not for a code with a reference", notOfferedWords(null, quote(reference = "order 7")))
+        assertEquals("Not when funds move between hubs", notOfferedWords(null, quote(swapFrom = "https://provider.example")))
+        assertEquals("Not offered by this hub", notOfferedWords(null, quote()))
+        assertEquals("Not offered by this hub", notOfferedWords(null, null))
+    }
+
+    @Test
+    fun invoices_open_come_after_what_waits_and_expired_ones_last_and_never_a_paid_one() {
+        fun invoice(id: String, state: String) =
+            IssuedInvoice(id, "t", 1uL, null, 9uL, null, state, null, false)
+        val invoices = listOf(invoice("old", "expired"), invoice("new", "open"), invoice("done", "paid"))
+        val history = listOf(activity("h1", 500))
+        val lines = listOf(waiting("open"), waiting("late", state = "paid", at = 100))
+        fun order() = mergedActivity(history, history, lines, pending = false, invoices = invoices).map {
+            when (it) {
+                is Merged.Plain -> it.activity.id
+                is Merged.Only -> it.line.id
+                is Merged.Invoice -> "invoice ${it.invoice.id}"
+            }
+        }
+        assertEquals(listOf("open", "invoice new", "h1", "late", "invoice old"), order())
+        assertEquals(listOf("open", "invoice new"), mergedActivity(history, emptyList(), lines, true, invoices).map { it.line?.id ?: "invoice new" })
+        assertEquals(listOf("invoice new"), invoicesShown(invoices, pendingOnly = true).map { "invoice ${it.id}" })
+        assertEquals(listOf("old", "new"), invoicesShown(invoices, pendingOnly = false).map { it.id })
     }
 
     @Test
