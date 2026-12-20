@@ -348,10 +348,14 @@ class WatchTest {
     }
 
     @Test
-    fun an_invoice_keeps_the_app_at_work_an_hour_at_most_and_never_unknown_when_asked() {
+    fun an_invoice_keeps_the_app_at_work_a_day_at_most_and_never_unknown_when_asked() {
+        val day = Ui(asked = now - 3_600, payableUntil = now + ASKED_SECS - 3_600)
+        assertTrue(payable(day, now))
+        assertEquals(Watch.NOW, watchOf(day, now))
         val long = Ui(asked = now - PAYABLE_MOST_SECS, payableUntil = now + 3_600)
         assertFalse(payable(long, now))
-        assertEquals(Watch.LATER, watchOf(long, now))
+        // Asked a day ago: no longer looked for either.
+        assertEquals(Watch.NONE, watchOf(long, now))
         assertFalse(payable(Ui(payableUntil = now + 600), now))
         assertEquals(Watch.NONE, watchOf(Ui(payableUntil = now + 600), now))
         assertFalse(payable(Ui(asked = now), now))

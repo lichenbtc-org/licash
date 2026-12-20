@@ -414,7 +414,7 @@ second in sight, apart from the sync rounds, since Android lets the
 service start only then. While catching up, the service holds a partial
 wake lock (an hour at most) so the download does not halt with the screen
 off. A Lightning invoice the payer may still pay (until it expires and a
-minute after, within an hour of the last asked) also keeps the service and
+minute after, within a day of the last asked) also keeps the service and
 its wake lock, its notification "Waiting for a Lightning payment", with a
 round every 20 seconds: once paid, the wallet has about 15 blocks to claim
 the provider's lock before the payment goes back to the payer, minutes on

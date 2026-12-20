@@ -49,12 +49,12 @@ internal const val ASKED_SECS = 24 * 3600L
  */
 internal const val PAYABLE_GRACE_SECS = 60L
 
-/** The most an invoice keeps the app at work, from when one was last asked. */
-internal const val PAYABLE_MOST_SECS = 3600L
+/** The most an invoice keeps the app at work, from when one was last asked: a day, as long as a provider's invoice is payable. */
+internal const val PAYABLE_MOST_SECS = ASKED_SECS
 
 /**
  * Whether a payment of an invoice asked may still come at `now`: before
- * the last one expires and a minute after, within an hour of the last
+ * the last one expires and a minute after, within a day of the last
  * asked. Its provider gives the wallet minutes to claim it once paid, or the
  * payment goes back to the payer, so the app stays at work meanwhile. Not
  * known when one was asked (another install's, restored): not payable.
