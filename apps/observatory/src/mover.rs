@@ -828,13 +828,13 @@ impl<T: Transport + 'static> Mover<T> {
         let measured = before
             .zip(self.total())
             .map(|((available, pending), after)| (available + pending).saturating_sub(after));
-        let cost = match (settled, &made) {
-            // Its value may be on its way on Bitcoin still, out of the
-            // wallet's sight: the quote, for want of better.
-            (_, Err(_)) if progress.paid() => Some(plan.quoted),
-            (true, _) => measured,
-            (false, _) => Some(measured.unwrap_or_default().max(plan.quoted)),
-        };
+        let cost = recorded_cost(
+            settled,
+            made.is_ok(),
+            progress.paid(),
+            measured,
+            plan.quoted,
+        );
         let (outcome, detail) = match &made {
             Ok(()) => (Outcome::Done, None),
             Err(why) => (Outcome::Failed, Some(why.as_str())),
@@ -1303,6 +1303,28 @@ fn payout_allowance(quoted: Msat, amount: u64, pays: u64) -> Option<Msat> {
     quoted.checked_sub(Msat::from_sat(pays.checked_sub(amount)?)?)
 }
 
+/// What a move is recorded as having cost, `measured` being what the wallet
+/// holds less after it (none if it could not be seen), trusted once the
+/// move is `settled`. One not settled is recorded at the quote at least, so
+/// that the budget is not overspent. A move made never costs nothing: a
+/// measure of nothing, which a payment arriving meanwhile may have hidden
+/// the cost in, is the quote. A failed one that `paid` is the quote too: its
+/// value may be on its way on Bitcoin still, out of the wallet's sight.
+fn recorded_cost(
+    settled: bool,
+    made: bool,
+    paid: bool,
+    measured: Option<Msat>,
+    quoted: Msat,
+) -> Option<Msat> {
+    match (settled, made) {
+        (_, false) if paid => Some(quoted),
+        (true, true) => measured.map(|m| if m == Msat::ZERO { quoted } else { m }),
+        (true, false) => measured,
+        (false, _) => Some(measured.unwrap_or_default().max(quoted)),
+    }
+}
+
 /// What a payout may cost beyond what it was planned at: a tenth and 100 sat.
 /// A move is planned from a provider's terms as last probed, minutes old, and
 /// paid at what it asks now: its miners' share follows the chain's fee
@@ -1368,6 +1390,42 @@ mod tests {
         assert_eq!(chain_claim(9_000, 3_000, 6_469), (9_000, 3_106));
         // No rate known, the least relayed: 1 sat/vB.
         assert_eq!(chain_claim(1_000, 0, 0), (1_000, 480));
+    }
+
+    #[test]
+    fn a_move_made_is_never_recorded_as_costing_nothing() {
+        let quoted = Msat::from_msat(5_000);
+        let some = |n| Some(Msat::from_msat(n));
+        assert_eq!(
+            recorded_cost(true, true, true, some(0), quoted),
+            some(5_000)
+        );
+        assert_eq!(
+            recorded_cost(true, true, false, some(0), quoted),
+            some(5_000)
+        );
+        assert_eq!(
+            recorded_cost(true, true, true, some(3_000), quoted),
+            some(3_000)
+        );
+        assert_eq!(recorded_cost(true, true, true, None, quoted), None);
+        assert_eq!(recorded_cost(true, false, false, some(0), quoted), some(0));
+        assert_eq!(
+            recorded_cost(true, false, true, some(0), quoted),
+            some(5_000)
+        );
+        assert_eq!(
+            recorded_cost(false, true, true, some(3_000), quoted),
+            some(5_000)
+        );
+        assert_eq!(
+            recorded_cost(false, true, true, some(9_000), quoted),
+            some(9_000)
+        );
+        assert_eq!(
+            recorded_cost(false, false, false, None, quoted),
+            some(5_000)
+        );
     }
 
     #[test]
