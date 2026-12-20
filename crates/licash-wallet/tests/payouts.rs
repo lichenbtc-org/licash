@@ -2292,7 +2292,7 @@ async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_stor
     let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
         count("SELECT version FROM schema_versions WHERE component = 'wallet'"),
-        13
+        14
     );
     assert_eq!(count("SELECT COUNT(*) FROM cold_privacy"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM cold_plan"), 0);
