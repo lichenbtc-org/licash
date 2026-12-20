@@ -211,6 +211,11 @@ mod tests {
             "point-locks",
             "signature-lock",
             "signature-truncated",
+            // The rule `PARTIAL_OWN_FROM` turns on: a lock of her own notes
+            // that one other spend shares inputs with keeps what its other
+            // inputs held, and the most of it a statement reads.
+            "partial-own",
+            "partial-own-worst",
         ] {
             let bytes = read(dir.path().join(format!("{name}.bin"))).unwrap();
             let expected = crate::hp::expected(&bytes);

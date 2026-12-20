@@ -2641,6 +2641,232 @@ mod chained {
         std::fs::write(format!("{dir}/point-locks.bin"), bytes).unwrap();
     }
 
+    /// What a claim of locks of her own notes ([`partial_own`]) is made of:
+    /// `locks` locks of `inputs` notes of 4 each, and `spends` other spends
+    /// of each, of its first `shared` notes and `foreign` notes of another's,
+    /// to `outputs` outputs.
+    struct Shape {
+        locks: usize,
+        inputs: usize,
+        shared: usize,
+        foreign: usize,
+        outputs: usize,
+        spends: usize,
+    }
+
+    /// A claim on a contract of graph `id` of the Refund of each of
+    /// `shape.locks` locks of her own notes the hub never certified, each
+    /// refunding all its inputs less 2, expired at depth: and the hub's
+    /// evidence, the other spends of its notes, each cited by every input it
+    /// shares ([`licash::recovery::cite`]).
+    fn partial_own(id: u32, shape: &Shape) -> (Filed, Vec<Evidence>) {
+        let issuer = IssuerKeys::random();
+        let genesis = Checkpoint::genesis(ChainProfile::Core30DefaultRegtest).unwrap();
+        let sats = |notes: usize| 4 * notes as u64;
+        let b = (shape.locks as u64 * (sats(shape.inputs) - 2)) as u32;
+        let base = {
+            let mut parts = base_with(issuer.keyset().clone(), 53, id, genesis.clone())
+                .parts()
+                .clone();
+            parts.cap = parts.cap.max(b);
+            Base::new(parts).unwrap()
+        };
+        let keyset = base.parts().keyset.clone();
+        let terms = licash::spend::PointTerms::new(
+            genesis.profile(),
+            genesis.commitment(),
+            4,
+            3,
+            scalar_key(UNPAID),
+        )
+        .unwrap();
+        let carol = HoldRoot::from_seed(&[11; 32]).unwrap();
+        let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
+        let output = |d: &Derivation| Output::from_derivation(&keyset, d).unwrap();
+        let sign = |notes: &[Note], owners: &[Scalar], eph, to, lock| {
+            let inputs = notes.iter().map(|n| n.message().clone()).collect();
+            let body = Proposal::new(&keyset, inputs, point(eph), to, Msat::ZERO, lock).unwrap();
+            SignedProposal::sign(&keyset, body, Authorization::Plain, owners).unwrap()
+        };
+        let (mut locked, mut signers, mut others) = (vec![], vec![], vec![]);
+        for l in 0..shape.locks {
+            let at = |j: usize| (100 * l + j) as u32;
+            let ds: Vec<_> = (0..shape.inputs)
+                .map(|j| derive(SPEND, &hold(), 4, 23, at(j)))
+                .collect();
+            let notes: Vec<_> = ds.iter().map(|d| mint(&issuer, &keyset, d)).collect();
+            let owners: Vec<_> = (0..shape.inputs).map(|j| owner(SPEND, 23, at(j))).collect();
+            let refund = derive(SPEND, &hold(), sats(shape.inputs) - 2, 67, l as u32);
+            let to = derive(53, &carol, sats(shape.inputs), 31, l as u32);
+            let lock = TimedLock::new(terms.clone(), vec![output(&refund)], Msat::sats(2)).unwrap();
+            let signed = sign(
+                &notes,
+                &owners,
+                47 + l as u64,
+                vec![output(&to)],
+                Some(lock),
+            );
+            for k in 0..shape.spends {
+                let tag = (100 + shape.spends * l + k) as u8;
+                let mut taken = notes[..shape.shared].to_vec();
+                let mut by = owners[..shape.shared].to_vec();
+                for j in 0..shape.foreign {
+                    taken.push(mint(
+                        &issuer,
+                        &keyset,
+                        &derive(SPEND, &hold(), 4, tag, j as u32),
+                    ));
+                    by.push(owner(SPEND, tag, j as u32));
+                }
+                let denom = sats(taken.len()) / shape.outputs as u64;
+                let to = (0..shape.outputs)
+                    .map(|j| output(&derive(41, &bob, denom, tag, j as u32)))
+                    .collect();
+                let signed = sign(&taken, &by, 43, to, None);
+                others.push(Evidence::Spend {
+                    signed,
+                    unlock: None,
+                });
+            }
+            signers.push(refund.clone());
+            signers.extend(ds);
+            locked.push((refund, notes, signed));
+        }
+        let mut sources: Vec<_> = locked
+            .into_iter()
+            .map(|(refund, notes, signed)| {
+                let id = signed.proposal().id();
+                let mut inputs: Vec<_> = notes.iter().map(|n| n.message().clone()).collect();
+                inputs.sort_unstable();
+                let item = Item::Pending {
+                    message: refund.message().clone(),
+                    amount: refund.amount(),
+                    blinding: refund.blinding(),
+                    source: id,
+                    branch: Branch::Refund,
+                    index: 0,
+                    preimage: None,
+                };
+                let own = Source::OwnInputs {
+                    id,
+                    inputs,
+                    terms: terms.clone().into(),
+                };
+                (id, item, own, SourceWitness::Signed { signed, notes })
+            })
+            .collect();
+        sources.sort_by_key(|(id, ..)| *id);
+        let parts = claim::Parts {
+            items: sources.iter().map(|(_, item, ..)| item.clone()).collect(),
+            sources: sources.iter().map(|(_, _, s, _)| s.clone()).collect(),
+            activations: vec![],
+            authorizations: sorted(&signers),
+        };
+        let p = base.parts();
+        let context = claim::Context {
+            base: base.digest(),
+            deposit: p.deposit,
+            cap: p.cap,
+        };
+        let unsigned = UnsignedClaim::new(context, &p.keyset, b, parts.clone(), LIMIT).unwrap();
+        let evidence = (others.into_iter())
+            .map(|e| licash::recovery::cite(id, &unsigned, e).unwrap())
+            .collect();
+        let witness = Witness {
+            notes: vec![],
+            sources: sources.into_iter().map(|(.., w)| w).collect(),
+            activations: vec![],
+            funded: vec![],
+        };
+        (file(issuer, base, parts, &signers, b, witness), evidence)
+    }
+
+    /// [`partial_own`] of `shape` as a hub shows it on a chain of the chain
+    /// program `chain` proven through its response, which owes what the
+    /// library says: that owed, and the input.
+    fn partial_own_input(chain: [u8; 32], shape: &Shape) -> (Owed, HubInput) {
+        let (f, evidence) = partial_own(licash::recovery::PARTIAL_OWN_FROM, shape);
+        let witness = signed_request(3, &f.e, f.b).1;
+        let before = headers_on(&contract(&f.base).checkpoint.hash, 6);
+        let leaf = licash_statement::testing::leaf_published;
+        let exit = |b2| carried_exit_after(&f.base, before.clone(), &witness, &f.bytes, b2, leaf);
+        let (owed, _) = dense(&f.base, &exit(0), &evidence);
+        assert_eq!(owed.ineligible, None);
+        let x = exit(owed.owed);
+        let through = lineage(&f.base, &x).height_of(&x.respond.header).unwrap();
+        let (input, _) = on_chain(chain, &f.base, &x, &evidence, through);
+        assert_eq!(
+            licash_hp::check_on(&input, &program_of(chain)),
+            Ok(contract(&f.base).journal())
+        );
+        (owed, input)
+    }
+
+    /// With `LICASH_HP_INPUTS` set, the claims of graph [`PARTIAL_OWN_FROM`]
+    /// sp1/host runs the pinned program on, to show it decides a lock of her
+    /// own notes that another spend shares inputs with as the library does:
+    /// `partial-own.bin`, a lock of 4 notes of 4 of which one spend took 2,
+    /// owed the other 8 less its fee of 2; and `partial-own-worst.bin`, the
+    /// most a statement reads of it, docs/sp1.md. Two locks of 49 notes each:
+    /// the filing's notes, each with its issuance, its lock's signature and
+    /// its authorization, bind its 64 000 bytes
+    /// ([`licash::recovery::MAX_PUBLICATION_BYTES`]) at 98 (a note more is
+    /// refused), and one lock holds 64 at most: two locks hold the most, and
+    /// cost within 2% of three to five of the same notes. Each lock
+    /// is spent by two other spends of 64 inputs and 64 outputs (the most),
+    /// which share its 49: four pieces of evidence of 49 signatures each,
+    /// which no hub need cite more than (a third spend of a lock adds
+    /// nothing once two voided it) and a claim cannot make it cite fewer
+    /// of. It is owed nothing.
+    ///
+    /// [`PARTIAL_OWN_FROM`]: licash::recovery::PARTIAL_OWN_FROM
+    #[test]
+    fn export_partial_own_inputs() {
+        let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
+            return;
+        };
+        let chain = chain_id();
+        let one = Shape {
+            locks: 1,
+            inputs: 4,
+            shared: 2,
+            foreign: 1,
+            outputs: 1,
+            spends: 1,
+        };
+        let worst = Shape {
+            locks: 2,
+            inputs: 49,
+            shared: 49,
+            foreign: licash::spend::MAX_INPUTS - 49,
+            outputs: licash::spend::MAX_OUTPUTS,
+            spends: 2,
+        };
+        for (name, shape, owes) in [("partial-own", one, 6), ("partial-own-worst", worst, 0)] {
+            let (owed, input) = partial_own_input(chain, &shape);
+            assert_eq!(
+                (owed.owed, owed.ineligible.as_deref()),
+                (owes, None),
+                "{name}"
+            );
+            let bytes = input.to_bytes();
+            let bodies: usize = (input.evidence.iter())
+                .map(|e| match e {
+                    Evidence::Signed { body, .. } => body.len(),
+                    _ => 0,
+                })
+                .sum();
+            println!(
+                "{name}: {} input bytes, {} of evidence, {bodies} of spends' bodies, {} disclosure slots used, owed {}",
+                bytes.len(),
+                licash::recovery::evidence_to_bytes(&input.evidence).len(),
+                owed.disclosures.used,
+                owed.owed,
+            );
+            std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
+        }
+    }
+
     /// Writes the statement input and journal of the claim of
     /// [`point_locks`] of contract generation `LICASH_FIXTURE_GRAPH`, of
     /// graph [`POINT_LOCKS_FROM`] or later, beside the answered claim of
