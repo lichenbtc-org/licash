@@ -20,7 +20,7 @@ This chapter specifies what is common to the HTTP interface of a hub: transport,
 - Outside `/v1/contracts/`, every route is a GET without a body (`GET /v1/inbox` and `GET /v1/chain/tweaks` take a query) or a POST of a JSON body, with `Content-Type: application/json`. A POST route that reads a body needs it: `POST /v1/lock/{id}/decide` reads none.
 - The routes under `/v1/contracts/` differ: `quote` is a GET with a query, `open`, the openings' routes and the setup's `paid` are POSTs, and the upload of a part of a contract setup is a PUT whose body is the part's bytes. Their bodies and answers are bytes, laid out in [08-opening.md](08-opening.md) and [10-recovery.md](10-recovery.md), but for the setup's `paid` (a JSON body) and the setup's status (a JSON answer).
 - A hub reads the JSON body of a route outside `/v1/contracts/` as UTF-8, ignores the fields it does not know, and answers `invalid` (400) to a body that is not JSON, lacks a field, holds a field of another type, or comes without a JSON content type, and to a query that does not decode.
-- An answer that succeeds has status 200 and a JSON body with `Content-Type: application/json`, except `GET /health` (the text `ok`) and the routes under `/v1/contracts/`, which [the table](#routes) marks. Every refusal outside `/v1/contracts/` is a problem ([Problems](#problems)). The `{id}` of a lock or of a backup object in a path is 32 bytes in hexadecimal, written lowercase and read in either case, and refused as `invalid` (400) when it is not 32 bytes of hexadecimal. The `{id}` of an opening and the `{digest}` of a setup under `/v1/contracts/` have the same form (64 digits) and are refused with status 400 and a plain-text reason ([Problems](#problems)).
+- An answer that succeeds has status 200 and a JSON body with `Content-Type: application/json`, except `GET /health` (the text `ok`), [shared inbox batches](15-delivery.md#shared-inbox-batches) (binary) and the routes under `/v1/contracts/`, which [the table](#routes) marks. Every refusal outside `/v1/contracts/` is a problem ([Problems](#problems)). The `{id}` of a lock or of a backup object in a path is 32 bytes in hexadecimal, written lowercase and read in either case, and refused as `invalid` (400) when it is not 32 bytes of hexadecimal. The `{id}` of an opening and the `{digest}` of a setup under `/v1/contracts/` have the same form (64 digits) and are refused with status 400 and a plain-text reason ([Problems](#problems)).
 - A hub sets no fallback: a path it does not serve answers 404, and a path it serves asked with another method answers 405, both with an empty body and no problem. The bounds on the body run before them: a body past the length limit, or still arriving after 60 seconds, gets that bound's problem instead (`invalid` (400), or `unavailable` (503) when the hub is busy). A client reads any answer that is neither 2xx nor a problem as `unavailable`, with the status as its reason.
 - The server speaks HTTP/1.1. A client SHOULD NOT depend on any other version.
 
@@ -327,6 +327,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 | `signature-locks` | It admits signature locks: timed locks paid by the signature of a key over the lock's own proposal id, which the graph it quotes reads (22 or later), and serves `POST /v1/lock/accept` ([06-locks.md](06-locks.md)). | Make a signature lock there, which returns the payee's signed receipt. |
 | `dust-donations` | It takes a dust donation ([Dust donations](#dust-donations)). | Give it a balance too small to pay out. |
 | `note` | It keeps the sealed note of a payment with it ([15-delivery.md](15-delivery.md)). Hubs before it drop one. | Send a note with a payment to be kept there. |
+| `inbox-batches` | It serves [shared inbox batches](15-delivery.md#shared-inbox-batches). | Read the binary head and numbered batches. |
 | `forced-disputes` | It disputes a contract's claim on its holder's request though the claim is owed whole, and serves `POST /v1/contracts/openings/{id}/dispute` ([10-recovery.md](10-recovery.md)). It is named only by a hub built for tests of disputes, on a test network. | Ask it, to try its wallet's contest of a false response. |
 
 `cosign` is a feature of swap providers, not of hubs ([13-swaps-onchain.md](13-swaps-onchain.md)).
@@ -334,7 +335,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 When the reference hub names them:
 
 - `dust-donations`, `refund-released` and `lock-void` always.
-- `note` while it runs its inbox.
+- `note` and `inbox-batches` while it runs its inbox.
 - `forced-disputes` while it is built and told to dispute on request.
 - `tx-locks` while every contract it has not ended reads transaction locks (is of a graph that does) and the hub quotes such a graph. A hub with no contracts never names it.
 - `point-locks` while every contract it has not ended reads point locks and the hub quotes a graph that does. A hub with no contracts never names it.
@@ -449,6 +450,8 @@ Every route a hub serves, in its API version 1. A route under a condition that t
 | `POST /v1/refund/released` | `lock`, `releases` | `issuances` | The feature `refund-released`. | [06-locks.md](06-locks.md) |
 | `POST /v1/lock/void` | `keyset`, `signed`, `witness`, optional `transaction` (ignored) | `issuances` | The feature `lock-void`. | [06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid) |
 | `GET /v1/inbox?after={seq}` | query | The feed after `seq` | The hub keeps payments (`keeping`). | [15-delivery.md](15-delivery.md) |
+| `GET /v1/inbox/head` | none | Binary recent entries | `inbox-batches` | [15-delivery.md](15-delivery.md#shared-inbox-batches) |
+| `GET /v1/inbox/batches/{number}` | none | Binary entries in the numbered range | `inbox-batches` | [15-delivery.md](15-delivery.md#shared-inbox-batches) |
 | `POST /v1/inbox/take` | `payments` of `{seq, key}` | `payments` | The hub keeps payments. | [15-delivery.md](15-delivery.md) |
 | `POST /v1/inbox/ack` | `acks` of `{key, ack}` | `acked` | The hub keeps payments. | [15-delivery.md](15-delivery.md) |
 | `POST /v1/inbox/acks` | `keys` | `acks` | The hub keeps payments. | [15-delivery.md](15-delivery.md) |

@@ -21,7 +21,7 @@ use std::{
 use anyhow::Context;
 use licash::{amount::Msat, spend::ProposalId};
 use licash_api::{
-    inbox::{self, Entry, Feed, Receipt},
+    inbox::{self, batches, Entry, Feed, Receipt},
     Hex,
 };
 use licash_store::{Kind, Run, Step};
@@ -160,17 +160,52 @@ impl Inbox {
             "SELECT seq, ephemeral, tag FROM inbox_kept WHERE seq > ?1 ORDER BY seq LIMIT ?2",
         )?;
         let limit = inbox::MAX_ENTRIES as i64 + 1;
-        let rows = query.query_map(params![after, limit], |r| {
-            Ok(Entry {
-                seq: r.get::<_, i64>(0)? as u64,
-                ephemeral: Hex(r.get(1)?),
-                tag: Hex(r.get(2)?),
-            })
-        })?;
+        let rows = query.query_map(params![after, limit], entry)?;
         let mut entries = rows.collect::<Result<Vec<_>, _>>()?;
         let more = entries.len() > inbox::MAX_ENTRIES;
         entries.truncate(inbox::MAX_ENTRIES);
         Ok(Feed { entries, more })
+    }
+
+    pub(crate) fn head(&self) -> anyhow::Result<batches::Head> {
+        let conn = self.conn();
+        let mut query = conn.prepare_cached(
+            "SELECT seq, ephemeral, tag FROM inbox_kept ORDER BY seq DESC LIMIT ?1",
+        )?;
+        let mut entries = query
+            .query_map([batches::RECENT as i64 + 1], entry)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let previous = if entries.len() > batches::RECENT {
+            entries.pop().unwrap().seq
+        } else {
+            0
+        };
+        entries.reverse();
+        Ok(batches::Head { previous, entries })
+    }
+
+    pub(crate) fn batch(&self, number: u64) -> anyhow::Result<batches::Batch> {
+        let conn = self.conn();
+        let mut query = conn.prepare_cached(
+            "SELECT seq, ephemeral, tag FROM inbox_kept WHERE seq >= ?1 ORDER BY seq LIMIT ?2",
+        )?;
+        let mut batch = batches::Batch::default();
+        for row in query.query_map(
+            params![
+                i64::try_from(number * batches::WIDTH)?,
+                inbox::MAX_ENTRIES as i64 + 1
+            ],
+            entry,
+        )? {
+            let item = row?;
+            let found = item.seq / batches::WIDTH;
+            if found != number {
+                batch.next = found;
+                break;
+            }
+            batch.entries.push(item);
+        }
+        Ok(batch)
     }
 
     /// The payments of the entries `asked`, by sequence number, each if
@@ -230,6 +265,14 @@ impl Inbox {
             })
             .collect()
     }
+}
+
+fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        seq: row.get::<_, i64>(0)? as u64,
+        ephemeral: Hex(row.get(1)?),
+        tag: Hex(row.get(2)?),
+    })
 }
 
 /// How `receipt` of proposal `id` is kept: its JSON, and no note, unless
@@ -418,6 +461,30 @@ mod tests {
         let kept = kept_after_another(&inbox);
         assert_eq!(kept.len(), 2, "kept for one day: only the older forgotten");
         assert_eq!(kept[0], [1; 32]);
+    }
+
+    #[test]
+    fn batches_skip_gaps_and_the_head_names_its_predecessor() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
+        assert!(inbox.head().unwrap().entries.is_empty());
+        inbox.next.store(2999, Ordering::Relaxed);
+        for n in 1..=10 {
+            if n == 3 {
+                inbox.next.store(999_000, Ordering::Relaxed);
+            }
+            let id = ProposalId::from_bytes([n; 32]);
+            inbox.keep(&id, &[2; 33], &keep(n).0, &receipt(n)).unwrap();
+        }
+        let feed = inbox.feed(0).unwrap();
+        let head = inbox.head().unwrap();
+        assert_eq!(head.previous, 3000);
+        assert_eq!(head.entries, feed.entries[2..]);
+        assert_eq!(inbox.batch(0).unwrap().next, 2);
+        assert_eq!(inbox.batch(2).unwrap().next, 3);
+        assert_eq!(inbox.batch(3).unwrap().next, 999);
+        assert_eq!(inbox.batch(999).unwrap().entries, head.entries);
+        assert_eq!(inbox.batch(999).unwrap().next, 0);
     }
 
     #[test]

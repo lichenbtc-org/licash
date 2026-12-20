@@ -50,17 +50,19 @@ Every other value of this chapter derives from $`\mathit{shared}`$. Parts are 32
 
 **Reference:** `crates/licash-api/src/inbox.rs` (`Terms`, `Keep`, `Release`, `Released`, `Query`, `Feed`, `Entry`, `Take`, `Kept`, `Taken`, `Receipt`, `Acknowledge`, `Acknowledgment`, `Acknowledged`, `AskAcks`, `Acks`, `MAX_ENTRIES`, `MAX_ASKED`, `NOTE_SEALED`, `FEATURE_NOTE`, `DEFAULT_KEPT_FOR`), `apps/hub/src/inbox.rs` (`Inbox`), `apps/hub/src/lib.rs` (`release`, `inbox_feed`, `inbox_take`, `inbox_ack`, `inbox_acks`, `info`)
 
-A hub that keeps payments serves four routes besides the release. A hub that does not keep payments serves none of them: it answers 404 (the reference wallet takes a 404 whose body is not a problem as "this hub keeps no payments") and ignores `keep` in a release.
+A hub that keeps payments serves four routes besides the release, plus two more if it advertises `inbox-batches`. A hub that does not keep payments serves none of them. It answers 404 (the reference wallet takes a 404 without a problem on the original feed as "this hub keeps no payments") and ignores `keep` in a release.
 
 | Route | Body or query | Answer |
 | --- | --- | --- |
 | `POST /v1/release` | The release of [05-payments.md](05-payments.md) with `keep` | `unlock`, and `kept` |
 | `GET /v1/inbox?after={seq}` | Query | `entries`, `more` |
+| `GET /v1/inbox/head` | None | Recent entries in binary (`inbox-batches`) |
+| `GET /v1/inbox/batches/{number}` | None | A numbered batch in binary (`inbox-batches`) |
 | `POST /v1/inbox/take` | `payments` | `payments` |
 | `POST /v1/inbox/ack` | `acks` | `acked` |
 | `POST /v1/inbox/acks` | `keys` | `acks` |
 
-The four inbox routes are public and need no authentication: what they take is proved by the keys of [The receipt secret](#the-receipt-secret).
+The inbox routes are public and need no authentication. The keys of [The receipt secret](#the-receipt-secret) authorize taking and acknowledging.
 
 ### Terms
 
@@ -128,6 +130,27 @@ A payee reads the feed from its cursor (0 at first) and, per page:
 5. It asks for the next page while `more` is true. **Reference default:** at most 16 pages in one look.
 
 The tag is 32 bits, so an entry that is not the payee's matches with probability $`2^{-32}`$: the payment's own checks decide ([What a payee does](#what-a-payee-does)).
+
+### Shared inbox batches
+
+**Reference:** `crates/licash-api/src/inbox/batches.rs`, `apps/hub/src/inbox.rs`, `crates/licash-wallet/src/delivery.rs`
+
+A hub naming `inbox-batches` serves two views of the same entries as the feed above. Successful responses have type `application/octet-stream`. Integers are unsigned and big-endian. A reader MUST check the stated length exactly, the count limit, and strictly increasing sequence numbers in `1` through `2^63 - 1`. Invalid responses fail the read. The wallet keeps its place and never retries a failed batch by disclosing its cursor.
+
+| Route | Header in order | Records in increasing sequence order |
+| --- | --- | --- |
+| `head` | `previous` (8 bytes), `count` (2) | The newest 8 entries or all if fewer. Each is `seq` (8), `ephemeral` (33), `tag` (4). |
+| `batches/{number}` | `number` (8), `next` (8), `count` (2) | Up to 1000 entries. Each is `offset` (2), `ephemeral` (33), `tag` (4). |
+
+`previous` is the sequence of the entry immediately preceding the head, or zero when the head contains every retained entry. A nonzero `previous` requires eight entries, all above it. The hub reads the predecessor and the entries in one snapshot.
+
+`number` is decimal in the URL, from 0 through `floor((2^63 - 1) / 1000)`. An invalid number answers `invalid` (400). The returned number MUST equal the requested one. The batch holds every retained entry with `floor(seq / 1000) = number`. Each `offset` is in 0 through 999 and `seq = 1000 * number + offset`. Even for an empty batch, `next` gives the next greater nonempty batch number, or zero if none follows. A reader MUST check the range and strict increase of a nonzero `next`. Gaps can be very large after restarts.
+
+The reference wallet reads the head on each look. If its local cursor is at least `previous`, it can use the head alone. Otherwise it starts with the batch containing the cursor and follows `next` until it reaches the head or the end. It skips records at or below its cursor locally. Matching, taking, acknowledging and saving progress follow the same rules as the original feed. Each look processes at most 16 pages after fetching the head, counting empty batches too. The hub marks the head and the last batch `no-store`. It permits public caching of batches with a successor for an hour. A cached entry that has expired may already be unavailable to take. Extra codes can share closed batches during one collection. Each reads a fresh head so the main wallet sees payments forwarded by extra codes.
+
+An application with exclusive access to a newly generated seed may start the first supporting hub at the head read before the address or seed is exposed. It saves that sequence in the ordinary inbox cursor, which backups already carry. If the read fails, history remains available. A missing cursor, an imported seed, or opening an existing file never establishes that the address is new.
+
+Routine head requests disclose no cursor. Historical reads reveal a range, which may contain very few entries on a quiet hub. Anyone can still measure volume, and the hub sees request timing, network addresses and which payments are taken. Every new entry still costs one ECDH per scan key. A filter of the existing tags alone would require this same work because each tag depends on its entry's ephemeral key.
 
 ### Taking a payment
 

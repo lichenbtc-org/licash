@@ -250,6 +250,7 @@ A feature is a string in the `features` array of an info document. A name is mea
 | `point-locks` | Swap provider | It takes swaps of notes under point locks, between hubs that name `point-locks` themselves | [12-swaps.md](12-swaps.md#features), [Swapping notes between hubs](12-swaps.md#swapping-notes-between-hubs) |
 | `dust-donations` | Hub | It takes a dust donation: a spend of one output whose inputs are all its fee | [04-hub-api.md](04-hub-api.md#features), [05-payments.md](05-payments.md#dust-donations) |
 | `note` | Hub | It keeps the sealed payment note of `keep.note` with the payment | [04-hub-api.md](04-hub-api.md#features), [15-delivery.md](15-delivery.md#terms) |
+| `inbox-batches` | Hub | It serves the recent inbox head and numbered binary batches | [15-delivery.md](15-delivery.md#shared-inbox-batches) |
 | `forced-disputes` | Hub, on a test network only | It disputes a contract's claim on its holder's request though the claim is owed whole, and serves the dispute route | [04-hub-api.md](04-hub-api.md#features), [10-recovery.md](10-recovery.md#the-dispute-route-test-feature) |
 | `parts` | Swap provider | It takes a swap paid by several locks at as many hubs | [12-swaps.md](12-swaps.md#features), [Swaps paid by several locks](12-swaps.md#swaps-paid-by-several-locks) |
 | `release` | Swap provider | It answers `POST /v1/swaps/release`, giving up a lock | [12-swaps.md](12-swaps.md#features), [Giving up a lock](12-swaps.md#giving-up-a-lock) |

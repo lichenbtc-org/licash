@@ -43,8 +43,8 @@ use backups::Backups;
 use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
-    Code, Decided, Evidenced, Info, Inquire, Issued, Lock, LockState, Locked, Offer, Offered,
-    Problem, Refund, RefundReleased, Released, Settle, TweaksQuery,
+    inbox::batches, Code, Decided, Evidenced, Info, Inquire, Issued, Lock, LockState, Locked,
+    Offer, Offered, Problem, Refund, RefundReleased, Released, Settle, TweaksQuery,
 };
 use licash_hub::{Error, Hub, Settled};
 pub use licash_serve::{AdmissionSource, Ingress};
@@ -401,6 +401,8 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         api = api.merge(
             Router::new()
                 .route(licash_api::inbox::INBOX, get(inbox_feed))
+                .route(batches::HEAD, get(inbox_head))
+                .route("/v1/inbox/batches/{number}", get(inbox_batch))
                 .route(licash_api::inbox::TAKE, post(inbox_take))
                 .route(licash_api::inbox::ACK, post(inbox_ack))
                 .route(licash_api::inbox::ACKS, post(inbox_acks))
@@ -535,6 +537,7 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     .await?;
     if let Some(inbox) = &services.inbox {
         info.features.push(licash_api::inbox::FEATURE_NOTE.into());
+        info.features.push(batches::FEATURE.into());
         info.keeping = Some(inbox.terms());
     }
     info.backups = services.backups.as_ref().map(|backups| backups.terms());
@@ -920,6 +923,32 @@ async fn inbox_feed(
         inbox.feed(query.after).map_err(inbox_failed)
     })
     .await
+}
+
+async fn inbox_head(State(inbox): State<Arc<Inbox>>) -> Result<Response, Failure> {
+    let Json(head) = inboxed(inbox, |inbox| inbox.head().map_err(inbox_failed)).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], head.encode()?).into_response())
+}
+
+async fn inbox_batch(
+    State(inbox): State<Arc<Inbox>>,
+    Path(number): Path<String>,
+) -> Result<Response, Failure> {
+    let number = number
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n <= batches::LAST)
+        .ok_or_else(|| Problem::invalid("invalid inbox batch number"))?;
+    let Json(batch) = inboxed(inbox, move |inbox| {
+        inbox.batch(number).map_err(inbox_failed)
+    })
+    .await?;
+    let cache = if batch.next != 0 {
+        "public, max-age=3600"
+    } else {
+        "no-store"
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], batch.encode(number)?).into_response())
 }
 
 async fn inbox_take(

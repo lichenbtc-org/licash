@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Hex, Payment, Problem};
 
+pub mod batches;
+
 pub const INBOX: &str = "/v1/inbox";
 pub const TAKE: &str = "/v1/inbox/take";
 pub const ACK: &str = "/v1/inbox/ack";

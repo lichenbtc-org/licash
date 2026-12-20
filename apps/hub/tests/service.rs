@@ -1552,6 +1552,53 @@ async fn its_info_names_the_urls_it_is_reached_at_once_known() {
 }
 
 #[tokio::test]
+async fn only_closed_inbox_batches_are_cacheable() {
+    use licash_api::inbox::batches;
+    let service = service(1);
+    let path = service.dir.path().join("hub.sqlite");
+    let inbox = licash_hub_service::inbox::Inbox::open(&path, Default::default()).unwrap();
+    let app = licash_hub_service::router(
+        service.hub.clone(),
+        licash_hub_service::Services {
+            inbox: Some(Arc::new(inbox)),
+            ..Default::default()
+        },
+    );
+    rusqlite::Connection::open(path).unwrap().execute(
+        "INSERT INTO inbox_kept (seq, proposal, ephemeral, tag, key, commitment, payment, kept_at)
+         VALUES (1000, x'01', zeroblob(33), zeroblob(4), x'00', x'00', '{}', 0)",
+        [],
+    ).unwrap();
+    for (path, cache) in [
+        (batches::HEAD.to_owned(), "no-store"),
+        (batches::path(0), "public, max-age=3600"),
+        (batches::path(1), "no-store"),
+        (batches::path(2), "no-store"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], cache);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/octet-stream"
+        );
+    }
+    let response = app
+        .oneshot(
+            Request::get(batches::path(batches::LAST + 1))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api() {
     use licash_api::inbox::{self, Acknowledge, Acknowledgment, AskAcks, Keep, Kept, Take};
 
@@ -1565,6 +1612,7 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     service.app = licash_hub_service::router(service.hub.clone(), services);
     let info = service.info().await;
     assert!(info.features.iter().any(|f| f == inbox::FEATURE_NOTE));
+    assert!(info.features.iter().any(|f| f == inbox::batches::FEATURE));
     let keyset = &service.keyset;
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
@@ -1606,6 +1654,19 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     let feed: inbox::Feed = serde_json::from_slice(&body).unwrap();
     assert_eq!(feed.entries.len(), 1, "{feed:?}");
     let entry = &feed.entries[0];
+    let (status, body) = service.call(Method::GET, inbox::batches::HEAD, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let head = inbox::batches::Head::decode(&body).unwrap();
+    assert_eq!(head.previous, 0);
+    assert_eq!(head.entries, feed.entries);
+    let number = entry.seq / inbox::batches::WIDTH;
+    let (status, body) = service
+        .call(Method::GET, &inbox::batches::path(number), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let batch = inbox::batches::Batch::decode(number, &body).unwrap();
+    assert_eq!(batch.next, 0);
+    assert_eq!(batch.entries, feed.entries);
     let (ephemeral, tag) = entry.decode().unwrap();
     let found = bob
         .scan_key()
