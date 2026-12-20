@@ -153,23 +153,32 @@ impl<T: Transport> Wallet<T> {
         if amounts.is_empty() || amounts.iter().any(|a| a.is_zero()) {
             return Err(Error::Invalid("notes of no amount to make".into()));
         }
-        let once = || self.reshape_once(&url, amounts);
-        match once().await {
+        let once = || self.reshape_once(&url, amounts, None);
+        let (paid, _) = match once().await {
             Err(Error::Refused { problem, .. }) if problem.code == Code::Fee => {
                 tracing::info!(%url, %problem, "fees changed, paying the new ones");
                 self.refresh_info(&url).await?;
                 once().await
             }
             reshaped => reshaped,
-        }
+        }?;
+        Ok(paid)
     }
 
-    async fn reshape_once(&self, url: &str, amounts: &[Msat]) -> Result<Paid, Error> {
+    pub(crate) async fn reshape_once(
+        &self,
+        url: &str,
+        amounts: &[Msat],
+        max_fee: Option<Msat>,
+    ) -> Result<(Paid, Msat), Error> {
         let total = Msat::checked_sum(amounts.iter().copied())
             .ok_or_else(|| Error::Invalid("notes of more than any amount".into()))?;
         let (hub, info) = self.hub(url)?;
         let fees = self.agreed_fees(hub, url, &info)?;
         let (keyset, selection) = self.select(hub, total, amounts.len(), &fees.spending())?;
+        if max_fee.is_some_and(|max| selection.fee > max) {
+            return Err(crate::locks::review_again());
+        }
         let me = self.address();
         let mut parts: Vec<_> = amounts.iter().map(|amount| (me, *amount)).collect();
         if !selection.change().is_zero() {
@@ -190,8 +199,11 @@ impl<T: Transport> Wallet<T> {
             note: None,
             maintenance: true,
         };
-        self.start(url, hub, &info, keyset, selection, parts, sending)
-            .await
+        let fee = selection.fee;
+        let paid = self
+            .start(url, hub, &info, keyset, selection, parts, sending)
+            .await?;
+        Ok((paid, fee))
     }
 
     /// Pay `price` to the hub at `url` for a service it sells, as the

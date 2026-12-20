@@ -141,7 +141,9 @@ pub use lightning::{
     refund_blocks, Invoice, InvoiceState, Payable, ReceiveOffer, ViaQuote, ROUTE_BLOCKS,
 };
 pub use lnurl::{pay_target as lnurl_pay_target, PayRequest as LnurlPayRequest};
-pub use locks::{Incoming, Lock, LockState, Via, CLAIM_MARGIN, PROTECTED_MARGIN};
+pub use locks::{
+    verify_receipt_proof, Incoming, Lock, LockState, Via, CLAIM_MARGIN, PROTECTED_MARGIN,
+};
 pub use market::{ProviderKind, ProviderOffer, FAILURE_COST_PPM, STRANGER_MOST};
 pub use payment_note::{note_text, PaymentNote, MAX_NOTE};
 pub use payouts::{

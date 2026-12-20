@@ -1,7 +1,19 @@
 use super::*;
 mod app;
 mod delivery;
+pub use app::verify_receipt_proof;
 use licash::receipt::{INVOICE_BYTES, ORDER_BYTES};
+
+fn check_unused(c: &rusqlite::Connection, data: &[u8]) -> Result<(), Error> {
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM receipt_orders WHERE data=?1)",
+        [data],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Invalid("already attempted this invoice".into()));
+    }
+    Ok(())
+}
 
 pub(super) enum Proof<'a> {
     Secret([u8; 32]),
@@ -157,6 +169,7 @@ impl<T: Transport> Wallet<T> {
             Condition::Point(invoice.point()?),
             &invoice.to_bytes(),
             None,
+            Pays::Nothing,
         )
         .await
     }
@@ -187,6 +200,7 @@ impl<T: Transport> Wallet<T> {
                 Condition::Signature(order.signature_key()?, order.commitment()),
                 &order.to_bytes(),
                 None,
+                Pays::Nothing,
             )
             .await?;
         Ok((lock, order))
@@ -199,19 +213,10 @@ impl<T: Transport> Wallet<T> {
         condition: Condition,
         data: &[u8],
         description: Option<&str>,
+        pays: Pays<'_>,
     ) -> Result<Lock, Error> {
         let url = hub_url(url)?;
-        let fresh = |c: &rusqlite::Connection| {
-            if c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM receipt_orders WHERE data=?1)",
-                [data],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Err(Error::Invalid("already attempted this invoice".into()));
-            }
-            Ok(())
-        };
-        self.store.read(fresh)?;
+        self.store.read(|c| check_unused(c, data))?;
         let (hub, info) = self.refresh_info(&url).await?;
         if order.profile != self.network()
             || !self.keysets(hub)?.iter().any(|k| k.id() == &order.keyset)
@@ -225,7 +230,7 @@ impl<T: Transport> Wallet<T> {
                 order.amount,
                 condition,
                 Some(order.expiry),
-                Pays::Nothing,
+                pays,
                 None,
             )
             .await?;
@@ -249,7 +254,7 @@ impl<T: Transport> Wallet<T> {
             None
         };
         self.store.write(|tx| {
-            fresh(tx)?;
+            check_unused(tx, data)?;
             prepared.record(tx)?;
             tx.execute(
                 "INSERT INTO receipt_orders(id,data) VALUES(?1,?2)",

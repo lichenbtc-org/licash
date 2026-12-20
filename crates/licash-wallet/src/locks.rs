@@ -35,6 +35,7 @@ use licash_api::{
 use rusqlite::{params, OptionalExtension, Row};
 
 mod receipts;
+pub use receipts::verify_receipt_proof;
 
 use crate::{
     hub_url, inquiry::Shown, insert_note, invalid, market, now, outputs, payment_id, prove, sql,
@@ -314,6 +315,10 @@ impl Lock {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Pays<'a> {
     Nothing,
+    Receipt {
+        max_fee: Msat,
+        max_locked: Msat,
+    },
     /// The swap provider at `provider`, to which it pays.
     Via {
         provider: &'a str,
@@ -645,42 +650,46 @@ impl<T: Transport> Wallet<T> {
         // recovered as one: if the lock fails after it, the note is
         // there for the retry.
         let want = amount.saturating_add(fees.locking().due(1));
-        let (keyset, selection, split) = match self.exact(hub, want)? {
-            Some((keyset, id)) => (
-                keyset,
-                exact_selection(id, amount, want, fees.locking().due(1)),
-                Msat::ZERO,
-            ),
+        let direct = self.direct_lock(hub, amount, *payee == info.address, &fees, most)?;
+        let limits = match pays {
+            Pays::Receipt {
+                max_fee,
+                max_locked,
+            } => Some((max_fee, max_locked)),
+            _ => None,
+        };
+        let (keyset, selection, split) = match direct {
+            Some((keyset, selected)) => (keyset, selected, Msat::ZERO),
             None => {
-                let selected = match *payee == info.address {
-                    true => None,
-                    false => Some(self.select(hub, amount, 1, &fees.locking())?),
+                crate::progress::stage("Separating the payment from your change");
+                tracing::info!(%url, %amount, "making an exact note to lock");
+                let split_fee = if let Some((max_fee, max_locked)) = limits {
+                    if want > max_locked || fees.locking().due(1) > max_fee {
+                        return Err(review_again());
+                    }
+                    Box::pin(self.reshape_once(url, &[want], Some(max_fee - fees.locking().due(1))))
+                        .await?
+                        .1
+                } else {
+                    Box::pin(self.reshape(url, &[want])).await?;
+                    fees.spending().due(2)
                 };
-                let split_fee = fees.spending().due(2);
-                let unaffordable =
-                    most.is_some_and(|most| fees.locking().due(1).saturating_add(split_fee) > most);
-                match selected {
-                    Some((keyset, selected)) if selected.change() <= split_fee || unaffordable => {
-                        (keyset, selected, Msat::ZERO)
-                    }
-                    _ => {
-                        crate::progress::stage("Separating the payment from your change");
-                        tracing::info!(%url, %amount, "making an exact note to lock");
-                        // Boxed: this future would else grow every lock's.
-                        Box::pin(self.reshape(url, &[want])).await?;
-                        let (keyset, id) = self.exact(hub, want)?.ok_or(Error::Insufficient {
-                            needed: want,
-                            available: Msat::ZERO,
-                        })?;
-                        (
-                            keyset,
-                            exact_selection(id, amount, want, fees.locking().due(1)),
-                            split_fee,
-                        )
-                    }
-                }
+                let (keyset, id) = self.exact(hub, want)?.ok_or(Error::Insufficient {
+                    needed: want,
+                    available: Msat::ZERO,
+                })?;
+                (
+                    keyset,
+                    exact_selection(id, amount, want, fees.locking().due(1)),
+                    split_fee,
+                )
             }
         };
+        if limits.is_some_and(|(fee, locked)| {
+            selection.total > locked || selection.fee.saturating_add(split) > fee
+        }) {
+            return Err(review_again());
+        }
         let (inputs, total, fee) = (selection.inputs.clone(), selection.total, selection.fee);
         // The refund branch returns all but its flat fee, in one note.
         let refund_fee = fees.refunding().due(1);
@@ -769,6 +778,29 @@ impl<T: Transport> Wallet<T> {
             inputs,
             height: locks.height,
         })
+    }
+
+    fn direct_lock(
+        &self,
+        hub: i64,
+        amount: Msat,
+        to_hub: bool,
+        fees: &licash_api::Fees,
+        most: Option<Msat>,
+    ) -> Result<Option<LockInputs>, Error> {
+        let fee = fees.locking().due(1);
+        let want = amount.saturating_add(fee);
+        if let Some((keyset, id)) = self.exact(hub, want)? {
+            return Ok(Some((keyset, exact_selection(id, amount, want, fee))));
+        }
+        if to_hub {
+            return Ok(None);
+        }
+        let selected = self.select(hub, amount, 1, &fees.locking())?;
+        let split = fees.spending().due(2);
+        let keep_change =
+            selected.1.change() <= split || most.is_some_and(|m| fee.saturating_add(split) > m);
+        Ok(keep_change.then_some(selected))
     }
 
     /// What a lock of `amount` costs in the hub's fees at `hub`: its own,
@@ -2059,6 +2091,12 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     FROM locks l JOIN reach r ON r.hub = l.hub
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
+
+type LockInputs = (Keyset, crate::selection::Selection<[u8; 64]>);
+
+pub(crate) fn review_again() -> Error {
+    Error::Invalid("The cost or amount locked changed. Review the payment again.".into())
+}
 
 /// A selection of the one note `id`, worth `want`: the `amount` and the
 /// `fee`, no change.

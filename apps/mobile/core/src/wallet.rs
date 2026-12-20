@@ -1413,6 +1413,7 @@ impl Wallet {
     /// text, as it gives it.
     pub fn receipt_action(&self, request: String) -> Result<String, LicashError> {
         let _timed = crate::log::timed("receipt_action");
+        let _delivering = self.delivering();
         Ok(self.operation(self.wallet.receipt_action(&request))?)
     }
 

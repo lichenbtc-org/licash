@@ -244,6 +244,133 @@ async fn an_invoice_is_paid_once_and_its_second_payment_is_refused() {
     assert_eq!(alice.locks().unwrap().len(), 1);
 }
 
+async fn funded_payers(net: &Arc<Net>, alice: &Party) -> Party {
+    let carol = party(net, 3).await;
+    carol.receive(&net.pay(HUB, &carol.address(), 64)).unwrap();
+    assert_eq!(available(alice), (Msat::sats(64), Msat::sats(0)));
+    assert_eq!(available(&carol), (Msat::sats(64), Msat::sats(0)));
+    carol
+}
+
+#[tokio::test]
+async fn two_payers_of_one_invoice_lock_twice_and_only_the_selected_lock_is_accepted() {
+    let (net, alice, bob) = parties().await;
+    let carol = funded_payers(&net, &alice).await;
+    let invoice = invoice(&bob, 10, Some(20)).await;
+
+    let first = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    let second = carol.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(
+        (&first.state, &second.state),
+        (&LockState::Locked, &LockState::Locked)
+    );
+    for (payer, lock) in [(&alice, &first), (&carol, &second)] {
+        let again = payer.pay_receipt_invoice(HUB, &invoice).await;
+        assert!(
+            matches!(&again, Err(Error::Invalid(why)) if why.contains("already attempted")),
+            "{again:?}"
+        );
+        assert_eq!(payer.locks().unwrap().len(), 1);
+        assert_eq!(available(payer), (Msat::sats(50), Msat::sats(12)));
+        assert!(!settled(&net, &lock.id));
+    }
+
+    let received = bob
+        .accept_receipt_invoice(HUB, &first.id, &invoice)
+        .await
+        .unwrap();
+    assert_eq!(
+        (received.id.as_str(), received.amount),
+        (first.id.as_str(), Msat::sats(10))
+    );
+    assert!(settled(&net, &first.id));
+    assert!(!settled(&net, &second.id));
+
+    let late = bob.accept_receipt_invoice(HUB, &second.id, &invoice).await;
+    assert!(
+        matches!(&late, Err(Error::Invalid(why)) if why.contains("different lock")),
+        "{late:?}"
+    );
+    assert!(!settled(&net, &second.id));
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+
+    let paid = alice.follow_lock(&first.id).await.unwrap();
+    assert!(matches!(paid.state, LockState::Paid(_)), "{:?}", paid.state);
+    invoice
+        .verify_receipt(&alice.signed_receipt(&first.id).unwrap().expect("a receipt"))
+        .unwrap();
+    assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
+    assert_eq!(
+        carol.follow_lock(&second.id).await.unwrap().state,
+        LockState::Locked
+    );
+    assert_eq!(available(&carol), (Msat::sats(50), Msat::sats(12)));
+
+    net.mine(HUB, 18, None);
+    let carol = reload(&net, carol);
+    let resumed = carol.resume().await.unwrap();
+    assert!(resumed
+        .locks
+        .iter()
+        .all(|lock| lock.state == LockState::Refunded));
+    assert_eq!(
+        carol.follow_lock(&second.id).await.unwrap().state,
+        LockState::Refunded
+    );
+    assert_eq!(carol.signed_receipt(&second.id).unwrap(), None);
+    assert_eq!(available(&carol), (Msat::sats(60), Msat::sats(0)));
+    assert_eq!(
+        hub_state(&net, &second.id).settled,
+        Some(licash_api::Settled::Refund)
+    );
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+}
+
+#[tokio::test]
+async fn a_second_payer_locks_after_acceptance_but_the_payee_refuses_and_the_lock_is_refunded() {
+    let (net, alice, bob) = parties().await;
+    let carol = funded_payers(&net, &alice).await;
+    let invoice = invoice(&bob, 10, Some(20)).await;
+
+    let first = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    bob.accept_receipt_invoice(HUB, &first.id, &invoice)
+        .await
+        .unwrap();
+    assert!(settled(&net, &first.id));
+
+    let second = carol.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    assert_eq!(second.state, LockState::Locked);
+    let state = hub_state(&net, &second.id);
+    assert_eq!((state.settled, state.kind), (None, Some(LockKind::Point)));
+    assert_eq!(available(&carol), (Msat::sats(50), Msat::sats(12)));
+
+    let late = bob.accept_receipt_invoice(HUB, &second.id, &invoice).await;
+    assert!(
+        matches!(&late, Err(Error::Invalid(why)) if why.contains("different lock")),
+        "{late:?}"
+    );
+    assert!(!settled(&net, &second.id));
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+
+    net.mine(HUB, 18, None);
+    let carol = reload(&net, carol);
+    let resumed = carol.resume().await.unwrap();
+    assert!(resumed
+        .locks
+        .iter()
+        .all(|lock| lock.state == LockState::Refunded));
+    assert_eq!(
+        hub_state(&net, &second.id).settled,
+        Some(licash_api::Settled::Refund)
+    );
+    assert_eq!(carol.signed_receipt(&second.id).unwrap(), None);
+    assert_eq!(available(&carol), (Msat::sats(60), Msat::sats(0)));
+    let paid = alice.follow_lock(&first.id).await.unwrap();
+    assert!(matches!(paid.state, LockState::Paid(_)), "{:?}", paid.state);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+}
+
 #[tokio::test]
 async fn an_invoice_of_another_order_or_amount_or_payee_is_not_accepted() {
     let (net, alice, bob) = parties().await;
@@ -429,6 +556,105 @@ fn code(party: &Party) -> String {
         locations: Vec::new(),
     };
     format!("licash:{code}")
+}
+
+#[tokio::test]
+async fn reviewing_a_receipt_does_not_spend_and_confirming_respects_both_limits() {
+    let (_, alice, bob) = parties().await;
+    let mut request = json!({"action":"preview","url":HUB,"code":code(&bob),
+        "amount_msat":10_001,"description":"café"});
+    let quote = act(&alice, request.clone()).await;
+    assert_eq!(quote["fee_msat"], 4000);
+    assert_eq!(quote["locked_msat"], 12001);
+    assert_eq!(quote["amount_msat"], 10001);
+    request["action"] = json!("send");
+    request["expiry"] = quote["expiry"].clone();
+    request["max_fee_msat"] = json!(3999);
+    request["max_locked_msat"] = json!(12001);
+    assert!(refused(&alice, request.clone()).await);
+    request["max_fee_msat"] = quote["fee_msat"].clone();
+    request["max_locked_msat"] = json!(12000);
+    assert!(refused(&alice, request.clone()).await);
+    assert!(alice.locks().unwrap().is_empty());
+    assert!(alice.sends().unwrap().is_empty());
+    assert_eq!(available(&alice), (Msat::sats(64), Msat::ZERO));
+    request["max_locked_msat"] = quote["locked_msat"].clone();
+    let sent = act(&alice, request).await;
+    assert_eq!(sent["expiry"], quote["expiry"]);
+    assert_eq!(
+        available(&alice),
+        (Msat::from_msat(49999), Msat::from_msat(12001))
+    );
+}
+
+#[tokio::test]
+async fn competing_offers_are_distinguished_from_the_accepted_invoice_after_restart() {
+    let (net, alice, bob) = parties().await;
+    let carol = funded_payers(&net, &alice).await;
+    let invoice = act(
+        &bob,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"tea"}),
+    )
+    .await;
+    let preview = json!({"action":"preview","text":text(&invoice)});
+    let price = act(&alice, preview.clone()).await;
+    let request = json!({"action":"pay","text":text(&invoice),"max_fee_msat":price["fee_msat"],
+        "max_locked_msat":price["locked_msat"],"expiry":price["expiry"]});
+    let first = act(&alice, request.clone()).await;
+    assert!(refused(&alice, preview).await);
+    let other = act(&carol, request).await;
+    assert_eq!(act(&bob, json!({"action":"local"})).await, json!([]));
+    let offers = act(&bob, json!({"action":"sync"})).await;
+    assert_eq!(offers.as_array().unwrap().len(), 2);
+    assert!(offers
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|l| l["state"] == "pending"));
+    act(&bob, json!({"action":"accept","text":text(&first)})).await;
+    let bob = reload(&net, bob);
+    let history = act(&bob, json!({"action":"sync"})).await;
+    let state = |payment: &Value| {
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == payment["id"])
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(state(&first), "paid");
+    assert_eq!(state(&other), "duplicate");
+    assert!(refused(&bob, json!({"action":"accept","text":text(&other)})).await);
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::ZERO));
+}
+
+#[tokio::test]
+async fn activity_keeps_offline_offers_and_rechecks_before_acceptance() {
+    let (net, alice, bob) = parties().await;
+    let sent=act(&alice,json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10000,"description":"tea"})).await;
+    let synced = act(&bob, json!({"action":"sync"})).await;
+    assert_eq!(synced[0]["state"], "pending");
+    assert_eq!(synced[0]["stale"], false);
+    let bob = reload(&net, bob);
+    net.fail(licash_api::INFO, net::Fault::Lost);
+    for action in ["local", "sync"] {
+        let cached = act(&bob, json!({"action":action})).await;
+        assert_eq!(cached[0]["state"], "unknown");
+        assert_eq!(cached[0]["stale"], true);
+        assert_eq!(cached[0]["id"], sent["id"]);
+    }
+    assert_eq!(available(&bob), (Msat::ZERO, Msat::ZERO));
+    act(&bob, json!({"action":"accept","text":text(&sent)})).await;
+    let received = act(&bob, json!({"action":"local"})).await;
+    assert_eq!(received[0]["state"], "paid");
+    assert_eq!(received[0]["at"], bob.receipts().unwrap()[0].received_at);
+    let paid = act(&alice, json!({"action":"sync"})).await;
+    let proof = paid[0]["receipt"].as_str().unwrap();
+    assert_eq!(
+        licash_wallet::verify_receipt_proof(proof).unwrap()["id"],
+        sent["id"]
+    );
 }
 
 #[tokio::test]

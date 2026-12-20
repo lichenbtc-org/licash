@@ -15,19 +15,39 @@ enum Action {
     Inspect {
         text: String,
     },
+    Preview {
+        text: Option<String>,
+        url: Option<String>,
+        code: Option<String>,
+        amount_msat: Option<u64>,
+        description: Option<String>,
+    },
     Pay {
         text: String,
+        max_fee_msat: Option<u64>,
+        max_locked_msat: Option<u64>,
+        expiry: Option<u32>,
     },
     Send {
         url: String,
         code: String,
         amount_msat: u64,
         description: String,
+        max_fee_msat: Option<u64>,
+        max_locked_msat: Option<u64>,
+        expiry: Option<u32>,
     },
     Accept {
         text: String,
     },
     List,
+    Sync,
+    Local,
+}
+
+/// Verify an exported receipt without opening a wallet or contacting a hub.
+pub fn verify_receipt_proof(text: &str) -> Result<Value, Error> {
+    Offer::verify_proof(text.trim().strip_prefix("licash-proof:").ok_or_else(bad)?)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,35 +168,232 @@ impl<T: Transport> Wallet<T> {
         {
             return Err(bad());
         }
-        let mut state = "pending";
-        if let Some(id) = &offer.id {
+        let (state, protection) = if let Some(id) = &offer.id {
             if order.recipient != self.address() {
                 return Err(bad());
             }
-            let incoming = self.incoming(&offer.url, id).await?;
-            if incoming.amount != order.amount || incoming.expiry != order.expiry {
-                return Err(bad());
-            }
-            match invoice {
-                Some(i) if incoming.point != Some(i.point()?.0) => return Err(bad()),
-                None if incoming.hash != order.commitment() => return Err(bad()),
-                _ => {}
-            }
-            state = match incoming.settled {
-                Some(Settled::Pay) => "paid",
-                Some(Settled::Refund) => "refunded",
-                None if incoming.height >= incoming.expiry => "expired",
-                None => "pending",
-            };
-        }
+            self.review_incoming(&offer.url, &payment_id(id)?, &order, invoice.as_ref())
+                .await?
+        } else {
+            ("pending", String::new())
+        };
         Ok(
             json!({"amount_msat":order.amount.msat(),"expiry":order.expiry,"description":offer.description,
-            "id":offer.id,"attribution":offer.attribution(),"kind":if offer.id.is_some(){"offer"}else{"invoice"},"url":offer.url,"state":state}),
+            "id":offer.id,"attribution":offer.attribution(),"kind":if offer.id.is_some(){"offer"}else{"invoice"},"url":offer.url,"state":state,"protection":protection}),
         )
     }
 
-    async fn hand_over(&self, offer: Offer) -> Result<Value, Error> {
+    async fn review_incoming(
+        &self,
+        url: &str,
+        id: &ProposalId,
+        order: &Order,
+        invoice: Option<&Invoice>,
+    ) -> Result<(&'static str, String), Error> {
+        let (_, info, keyset, view) = self.lock_view(url, id).await?;
+        let terms = secret_terms(&view.proposal)?;
+        let (expiry, depth) = horizon(terms);
+        let amount = Msat::checked_sum(
+            self.received(&keyset, &view.proposal, None)?
+                .iter()
+                .filter(|r| r.branch == Branch::Pay)
+                .map(|r| r.derivation.amount()),
+        );
+        if *keyset.id() != order.keyset || amount != Some(order.amount) || expiry != order.expiry {
+            return Err(bad());
+        }
+        let guard = if let Some(inv) = invoice {
+            if point_of(terms) != Some(inv.point()?.0) {
+                return Err(bad());
+            }
+            let selected: Option<[u8; 32]> = self.store.read(|c| {
+                c.query_row(
+                    "SELECT selected FROM receipt_invoices WHERE invoice=?1",
+                    [inv.to_bytes().as_slice()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(bad)
+            })?;
+            if selected.is_some_and(|other| other != *id.as_bytes()) {
+                return Ok((
+                    "duplicate",
+                    "Another payment was already accepted for this invoice.".into(),
+                ));
+            }
+            self.point_lock_guard()
+        } else {
+            let signature = terms.signature().ok_or_else(bad)?;
+            if *signature != order.signature_terms(*signature.checkpoint(), depth)? {
+                return Err(bad());
+            }
+            self.signature_guard
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        };
+        if view.settled == Some(Settled::Refund) || self.released(id)?.is_some() {
+            return Ok(("expired", String::new()));
+        }
+        if self.received_at(id)?.is_some() {
+            return Ok(("paid", String::new()));
+        }
+        if self.owes(id)? {
+            return Ok((
+                "pending",
+                "You have already signed. Retry to collect the payment.".into(),
+            ));
+        }
+        let anchor = view.checkpoint.as_ref().ok_or_else(bad)?;
+        let own = self.tip()?;
+        let tip = info
+            .locks
+            .ok_or_else(bad)?
+            .height
+            .max(own.unwrap_or_default());
+        if tip.saturating_add(CLAIM_MARGIN) >= expiry {
+            return Ok(("expired", String::new()));
+        }
+        if view.signatures.is_none() {
+            return Err(bad());
+        }
+        match self
+            .protects(url, &keyset, anchor, (expiry, depth), tip, guard)
+            .await
+        {
+            Err(error) => Ok(("unknown", error.to_string())),
+            Ok(true) if own.is_none() => {
+                Ok(("unknown", "Wait for your wallet to check the chain.".into()))
+            }
+            Ok(true) if expiry - tip < PROTECTED_MARGIN => Ok(("expired", String::new())),
+            Ok(true) => Ok((
+                "pending",
+                "Any amount beyond your contract capacity depends on the hub.".into(),
+            )),
+            Ok(false) => Ok((
+                "pending",
+                "You trust the hub for this entire payment until settlement.".into(),
+            )),
+        }
+    }
+
+    fn received_at(&self, id: &ProposalId) -> Result<Option<i64>, Error> {
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT received_at FROM receipts WHERE id=?1",
+                [id.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    async fn static_offer(
+        &self,
+        url: String,
+        code: String,
+        amount_msat: u64,
+        description: String,
+        expiry: Option<u32>,
+    ) -> Result<Offer, Error> {
+        let hub = self.receipt_hub(&url)?;
+        let payment = code.trim().parse::<PaymentCode>()?;
+        let code = payment.licash.ok_or_else(bad)?;
+        if code.network != self.network()
+            || (!code.hubs.is_empty() && !code.hubs.contains(&HubId::of(&hub.address)))
+            || payment.amount.is_some_and(|a| a.msat() != amount_msat)
+            || payment.reference.is_some()
+            || code.address == self.address()
+            || self.code_owner(&code.address)?.is_some()
+        {
+            return Err(bad());
+        }
+        let order = self
+            .receipt_order(
+                &url,
+                code.address,
+                Msat::from_msat(amount_msat),
+                description_hash(&description)?,
+                expiry,
+                licash_api::FEATURE_SIGNATURE_LOCKS,
+            )
+            .await?;
+        Ok(Offer {
+            url,
+            id: None,
+            data: hex::encode(order.to_bytes()),
+            description,
+        })
+    }
+
+    async fn preview(&self, offer: Offer) -> Result<Value, Error> {
+        if offer.id.is_some() {
+            return Err(bad());
+        }
+        self.receipt_hub(&offer.url)?;
         let (order, invoice) = offer.details()?;
+        if order.profile != self.network() || order.recipient == self.address() {
+            return Err(bad());
+        }
+        if let Some(inv) = &invoice {
+            self.store.read(|c| check_unused(c, &inv.to_bytes()))?;
+        }
+        let info = self.hub_info(&offer.url).await?;
+        let (hub, known) = self.hub(&offer.url)?;
+        let feature = if invoice.is_some() {
+            FEATURE_POINT_LOCKS
+        } else {
+            licash_api::FEATURE_SIGNATURE_LOCKS
+        };
+        if info.address != known.address || !info.features.iter().any(|f| f == feature) {
+            return Err(Error::Invalid(
+                "This hub cannot take this receipt payment.".into(),
+            ));
+        }
+        let locks = info.locks.as_ref().ok_or_else(bad)?;
+        self.lock_expiry(
+            &offer.url,
+            locks,
+            locks.min_depth.max(1),
+            Some(order.expiry),
+        )?;
+        let fees = self.agreed_fees(hub, &offer.url, &info)?;
+        let amount = order.amount;
+        let (keyset, fee, locked) =
+            match self.direct_lock(hub, amount, order.recipient == info.address, &fees, None)? {
+                Some((keyset, selected)) => (keyset, selected.fee, selected.total),
+                None => {
+                    let lock_fee = fees.locking().due(1);
+                    let want = amount.saturating_add(lock_fee);
+                    let (keyset, split) = self.select(hub, want, 1, &fees.spending())?;
+                    (keyset, lock_fee.saturating_add(split.fee), want)
+                }
+            };
+        if *keyset.id() != order.keyset || locked <= fees.refunding().due(1) {
+            return Err(bad());
+        }
+        Ok(
+            json!({"url":offer.url, "amount_msat":amount.msat(), "fee_msat":fee.msat(),
+            "locked_msat":locked.msat(), "expiry":order.expiry}),
+        )
+    }
+
+    async fn hand_over(
+        &self,
+        offer: Offer,
+        fee: Option<u64>,
+        locked: Option<u64>,
+        expiry: Option<u32>,
+    ) -> Result<Value, Error> {
+        let (order, invoice) = offer.details()?;
+        let pays = match (fee, locked, expiry) {
+            (None, None, None) => Pays::Nothing,
+            (Some(f), Some(l), Some(e)) if e == order.expiry => Pays::Receipt {
+                max_fee: Msat::from_msat(f),
+                max_locked: Msat::from_msat(l),
+            },
+            _ => return Err(review_again()),
+        };
         let condition = match invoice {
             Some(invoice) => Condition::Point(invoice.point()?),
             None => Condition::Signature(order.signature_key()?, order.commitment()),
@@ -188,6 +405,7 @@ impl<T: Transport> Wallet<T> {
                 condition,
                 &hex::decode(offer.data).map_err(invalid)?,
                 Some(&offer.description),
+                pays,
             )
             .await?;
         let id = payment_id(&lock.id)?;
@@ -241,101 +459,161 @@ impl<T: Transport> Wallet<T> {
                 Some(proof) => Offer::verify_proof(proof)?,
                 None => self.inspect_offer(&Offer::parse(&text)?).await?,
             },
-            Action::Pay { text } => {
+            Action::Preview {
+                text,
+                url,
+                code,
+                amount_msat,
+                description,
+            } => {
+                let offer = match (text, url, code, amount_msat, description) {
+                    (Some(text), None, None, None, None) => Offer::parse(&text)?,
+                    (None, Some(url), Some(code), Some(amount), Some(description)) => {
+                        self.static_offer(url, code, amount, description, None)
+                            .await?
+                    }
+                    _ => return Err(bad()),
+                };
+                self.preview(offer).await?
+            }
+            Action::Pay {
+                text,
+                max_fee_msat,
+                max_locked_msat,
+                expiry,
+            } => {
                 let offer = Offer::parse(&text)?;
                 if offer.id.is_some() {
                     return Err(bad());
                 }
                 self.inspect_offer(&offer).await?;
-                self.hand_over(offer).await?
+                self.hand_over(offer, max_fee_msat, max_locked_msat, expiry)
+                    .await?
             }
             Action::Send {
                 url,
                 code,
                 amount_msat,
                 description,
+                max_fee_msat,
+                max_locked_msat,
+                expiry,
             } => {
-                let hub = self.receipt_hub(&url)?;
-                let payment = code.trim().parse::<PaymentCode>()?;
-                let code = payment.licash.ok_or_else(bad)?;
-                if code.network != self.network()
-                    || (!code.hubs.is_empty() && !code.hubs.contains(&HubId::of(&hub.address)))
-                    || payment.amount.is_some_and(|a| a.msat() != amount_msat)
-                {
-                    return Err(bad());
-                }
-                let order = self
-                    .receipt_order(
-                        &url,
-                        code.address,
-                        Msat::from_msat(amount_msat),
-                        description_hash(&description)?,
-                        None,
-                        licash_api::FEATURE_SIGNATURE_LOCKS,
-                    )
+                let offer = self
+                    .static_offer(url, code, amount_msat, description, expiry)
                     .await?;
-                let offer = Offer {
-                    url,
-                    id: None,
-                    data: hex::encode(order.to_bytes()),
-                    description,
-                };
-                self.hand_over(offer).await?
+                self.hand_over(offer, max_fee_msat, max_locked_msat, expiry)
+                    .await?
             }
             Action::Accept { text } => {
                 let offer = Offer::parse(&text)?;
-                self.inspect_offer(&offer).await?;
+                let review = self.inspect_offer(&offer).await?;
+                if review["state"] != "pending" {
+                    return Err(Error::Invalid(format!(
+                        "Cannot accept this payment. {}",
+                        review["protection"].as_str().unwrap_or_default()
+                    )));
+                }
                 let id = offer.id.as_deref().ok_or_else(bad)?;
                 let (order, invoice) = offer.details()?;
+                self.store.write(|tx| {
+                    tx.execute("INSERT INTO receipt_offers(id,text,incoming) VALUES(?1,?2,1) ON CONFLICT DO NOTHING",params![payment_id(id)?.as_bytes(),text])?;
+                    Ok(())
+                })?;
                 match invoice {
                     Some(inv) => self.accept_receipt_invoice(&offer.url, id, &inv).await?,
                     None => self.accept_receipt_order(&offer.url, id, &order).await?,
                 };
                 json!({"id":id})
             }
-            Action::List => self.receipt_list().await?,
+            Action::List => self.receipt_list(true, false).await?,
+            Action::Sync => self.receipt_list(true, true).await?,
+            Action::Local => self.receipt_list(false, true).await?,
         };
         Ok(result.to_string())
     }
 
-    async fn receipt_list(&self) -> Result<Value, Error> {
-        for (url, _) in self.hubs()? {
-            let _ = self.collect_receipts(&url).await;
+    async fn receipt_list(&self, sync: bool, delivery_status: bool) -> Result<Value, Error> {
+        if sync {
+            for (url, _) in self.hubs()? {
+                let _ = self.collect_receipts(&url).await;
+            }
         }
         let offers = self.store.read(|c| {
-            let mut query =
-                c.prepare("SELECT text,incoming FROM receipt_offers ORDER BY rowid DESC")?;
-            let rows =
-                query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+            let mut query = c.prepare(
+                "SELECT text,incoming,pending IS NULL FROM receipt_offers ORDER BY rowid DESC",
+            )?;
+            let rows = query.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })?;
         let mut list = Vec::new();
-        for (text, incoming) in offers {
+        for (text, incoming, mut delivered) in offers {
             let offer = Offer::parse(&text)?;
             let id = offer.id.as_deref().ok_or_else(bad)?;
+            let pid = payment_id(id)?;
             let mut item = if incoming {
-                let Ok(details) = self.inspect_offer(&offer).await else {
-                    continue;
+                let at = self.received_at(&pid)?;
+                let checked = if sync && at.is_none() {
+                    self.inspect_offer(&offer).await.ok()
+                } else {
+                    None
                 };
+                let mut details = if let Some(mut item) = checked {
+                    item["stale"] = json!(false);
+                    item
+                } else {
+                    let (order, _) = offer.details()?;
+                    json!({"kind":"offer","amount_msat":order.amount.msat(),"description":offer.description,
+                        "expiry":order.expiry,"state":if at.is_some(){"paid"}else{"unknown"},"id":id,"stale":at.is_none()})
+                };
+                details["fee_msat"] = json!(0);
+                details["at"] = json!(at);
                 details
             } else {
-                let lock = match self.follow_lock(id).await {
-                    Ok(lock) => lock,
-                    Err(_) => self.lock_record(&payment_id(id)?)?,
-                };
-                if matches!(lock.state, LockState::Locked) {
-                    let _ = self.mail_receipt(&offer.url, &payment_id(id)?).await;
+                let mut lock = self.lock_record(&pid)?;
+                let mut stale = matches!(lock.state, LockState::Locked | LockState::Requested);
+                if sync && stale {
+                    if let Ok(updated) = self.follow_lock(id).await {
+                        lock = updated;
+                        stale = false;
+                    }
+                    if !delivered && matches!(lock.state, LockState::Locked) {
+                        delivered = self.mail_receipt(&offer.url, &pid).await.is_ok();
+                    }
                 }
                 let state = match lock.state {
                     LockState::Paid(_) => "paid",
                     LockState::Refunded | LockState::Voided(_) => "refunded",
-                    _ => "pending",
+                    LockState::Abandoned(_) => "failed",
+                    LockState::Refused(_) | LockState::Requested => "unknown",
+                    LockState::Locked
+                        if self.tip()?.is_some_and(|height| height >= lock.expiry) =>
+                    {
+                        "refunding"
+                    }
+                    LockState::Locked => "pending",
                 };
                 let receipt = self
                     .signed_receipt(id)?
                     .map(|s| format!("licash-proof:{}:{}", hex::encode(s.0), text));
-                json!({"amount_msat":lock.amount.msat(),"description":offer.description,"expiry":lock.expiry,"state":state,"id":id,"receipt":receipt})
+                let fee = if state == "refunded" {
+                    lock.cost.unwrap_or(Msat::ZERO)
+                } else {
+                    lock.fee
+                };
+                json!({"amount_msat":lock.amount.msat(),"description":offer.description,"expiry":lock.expiry,"state":state,"id":id,"receipt":receipt,
+                    "fee_msat":fee.msat(),"at":lock.created_at,"stale":stale})
             };
+            item["url"] = json!(offer.url);
+            if delivery_status {
+                item["delivered"] = json!(delivered);
+            }
             item["text"] = json!(text);
             item["incoming"] = json!(incoming);
             item["attribution"] = json!(offer.attribution());
