@@ -586,6 +586,7 @@ pub fn decide_with(
             owed: 0,
             mask: 0,
             invalid: 0,
+            shared: Default::default(),
             disclosures: Disclosures::empty(),
             ineligible: Some("her one-time key on E signed two claims".into()),
         };

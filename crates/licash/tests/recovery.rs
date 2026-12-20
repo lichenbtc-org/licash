@@ -6134,3 +6134,195 @@ fn a_payers_refund_of_a_hash_lock_keeps_its_bytes_at_every_graph() {
         assert!(bytes.windows(named.len()).any(|w| w == named), "{graph}");
     }
 }
+
+const PARTIAL_GRAPH: u32 = recovery::PARTIAL_OWN_FROM;
+
+/// A payer's lock of her own notes of 6, 6 and 4 sats, to Carol, its refund
+/// of 14 back to her for a fee of 2, which the hub never certified: she
+/// files its refund once the lock expired at depth.
+struct PartialLock {
+    o: Opened,
+    inputs: Vec<Derivation>,
+    notes: Vec<Note>,
+    refund: Derivation,
+    signed: SignedProposal,
+}
+
+fn partial_lock(graph: u32) -> PartialLock {
+    let o = open_at(graph);
+    let keyset = o.base.parts().keyset.clone();
+    let inputs: Vec<_> = [6, 6, 4]
+        .iter()
+        .enumerate()
+        .map(|(i, sats)| derive(SPEND, &hold(), *sats, 23, 50 + i as u32))
+        .collect();
+    let notes: Vec<_> = inputs.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
+    let refund = derive(SPEND, &hold(), 14, 67, 5);
+    let carol = derive(53, &HoldRoot::from_seed(&[11; 32]).unwrap(), 16, 31, 0);
+    let lock = TimedLock::new(terms(), vec![outd(&refund)], Msat::sats(2)).unwrap();
+    let body = proposal(&keyset, &notes, point(47), vec![outd(&carol)], Some(lock)).unwrap();
+    let owners: Vec<_> = (0..3).map(|i| owner(SPEND, 23, 50 + i)).collect();
+    let signed = sign_with(&keyset, body, &notes, Authorization::Plain, &owners).unwrap();
+    PartialLock {
+        o,
+        inputs,
+        notes,
+        refund,
+        signed,
+    }
+}
+
+impl PartialLock {
+    fn id(&self) -> ProposalId {
+        self.signed.proposal().id()
+    }
+
+    fn file(&self) -> (Publication, Request, Witness) {
+        let items = vec![Item::Pending {
+            message: self.refund.message().clone(),
+            amount: self.refund.amount(),
+            blinding: self.refund.blinding(),
+            source: self.id(),
+            branch: Branch::Refund,
+            index: 0,
+            preimage: None,
+        }];
+        let mut inputs: Vec<_> = self.notes.iter().map(|n| n.message().clone()).collect();
+        inputs.sort_unstable();
+        let sources = vec![Source::OwnInputs {
+            id: self.id(),
+            inputs,
+            terms: terms().into(),
+        }];
+        let signers: Vec<_> = [self.refund.clone()]
+            .into_iter()
+            .chain(self.inputs.iter().cloned())
+            .collect();
+        let unsigned = claim(&self.o, items, sources, vec![], &signers, 14);
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let request = Request {
+            amount: 14,
+            claim_digest: *p.claim().digest(),
+        };
+        let witness = Witness {
+            notes: vec![],
+            sources: vec![SourceWitness::Signed {
+                signed: self.signed.clone(),
+                notes: self.notes.clone(),
+            }],
+            activations: vec![],
+            funded: vec![],
+        };
+        (p, request, witness)
+    }
+
+    /// A spend of her inputs `which` by another proposal, to Bob.
+    fn taken(&self, which: &[usize], tag: u32) -> SignedProposal {
+        let notes: Vec<_> = which.iter().map(|i| self.notes[*i].clone()).collect();
+        let owners: Vec<_> = which
+            .iter()
+            .map(|i| owner(SPEND, 23, 50 + *i as u32))
+            .collect();
+        let sats = notes.iter().map(|n| n.amount().msat() / 1000).sum();
+        spend(&self.o, &notes, &owners, vec![bob(sats, tag)])
+    }
+}
+
+fn whole_spend(signed: &SignedProposal) -> Evidence {
+    Evidence::Spend {
+        signed: signed.clone(),
+        unlock: None,
+    }
+}
+
+#[test]
+fn a_lock_of_her_own_notes_spent_once_elsewhere_is_owed_what_its_other_inputs_held() {
+    let (chain, _) = activated_chain();
+    let l = partial_lock(PARTIAL_GRAPH);
+    let (p, request, witness) = l.file();
+    let owed = |e: &[Evidence]| decide(&l.o, &request, &p, &witness, e, Some(&chain));
+    let (a, b, ab, abc) = (
+        l.taken(&[0], 0),
+        l.taken(&[1], 1),
+        l.taken(&[0, 1], 2),
+        l.taken(&[0, 1, 2], 3),
+    );
+    let input = |i: usize| l.notes[i].message().clone();
+    let shared = |id: ProposalId, of: &[usize]| {
+        recovery::Shared::from([(
+            l.id(),
+            [(id, of.iter().map(|i| input(*i)).collect())].into(),
+        )])
+    };
+
+    let clean = owed(&[]).unwrap();
+    assert_eq!((clean.mask, clean.owed), (0, 14));
+    assert!(clean.shared.is_empty());
+
+    // One other spend of a 6 sat input: the other 10, less the fee of 2.
+    let one = owed(&[whole_spend(&a)]).unwrap();
+    assert_eq!((one.mask, one.owed), (0, 8));
+    assert_eq!(one.shared, shared(a.proposal().id(), &[0]));
+    // Of two inputs, the last 4 less the fee; of all three, nothing.
+    let two = owed(&[whole_spend(&ab)]).unwrap();
+    assert_eq!((two.mask, two.owed), (0, 2));
+    let all = owed(&[whole_spend(&abc)]).unwrap();
+    assert_eq!((all.mask, all.owed), (0, 0));
+
+    // Two other spends void every item of the lock, in either order.
+    for e in [
+        [whole_spend(&a), whole_spend(&b)],
+        [whole_spend(&b), whole_spend(&a)],
+    ] {
+        let both = owed(&e).unwrap();
+        assert_eq!((both.mask, both.owed), (0b1, 0));
+        assert_eq!(both.shared[&l.id()].len(), 2);
+    }
+
+    // A spend cited by part of its signatures, then whole, unions what it
+    // took: the second piece enlarges it, and is accepted.
+    let part = recovery::by_signature(&ab, None, &[0].into()).unwrap();
+    let grown = owed(&[part.clone(), whole_spend(&ab)]).unwrap();
+    assert_eq!((grown.mask, grown.owed, &grown.shared), (0, 2, &two.shared));
+    assert_eq!(owed(std::slice::from_ref(&part)).unwrap().owed, 8);
+    // Evidence that adds nothing is refused: the same piece again, the
+    // part after the whole, or a third spend once two voided the lock.
+    assert!(owed(&[whole_spend(&a), whole_spend(&a)]).is_err());
+    assert!(owed(&[whole_spend(&ab), part]).is_err());
+    let c = l.taken(&[2], 4);
+    assert!(owed(&[whole_spend(&a), whole_spend(&b), whole_spend(&c)]).is_err());
+
+    // Her own lock's body, cited, is no other spend.
+    assert!(owed(&[whole_spend(&l.signed)]).is_err());
+
+    // A second claim of one input still voids the whole lock.
+    let elsewhere = hold::Context {
+        base: [1; 32],
+        deposit: [2; 36],
+        amount: 4,
+        claim_digest: [3; 32],
+    };
+    let second = Evidence::SecondClaim {
+        context: elsewhere,
+        record: hold::Envelope::sign(elsewhere, &hold_keys(&l.inputs[2..]), LIMIT)
+            .unwrap()
+            .records()[0]
+            .clone(),
+    };
+    let voided = owed(&[whole_spend(&a), second]).unwrap();
+    assert_eq!((voided.mask, voided.owed), (0b1, 0));
+}
+
+#[test]
+fn before_graph_23_one_spend_sharing_an_input_voids_a_lock_of_her_own_notes() {
+    let (chain, _) = activated_chain();
+    for graph in [recovery::TX_LOCK_FROM, POINT_GRAPH, SIGNATURE_GRAPH] {
+        let l = partial_lock(graph);
+        let (p, request, witness) = l.file();
+        let owed = |e: &[Evidence]| decide(&l.o, &request, &p, &witness, e, Some(&chain));
+        assert_eq!(owed(&[]).unwrap().owed, 14, "{graph}");
+        let one = owed(&[whole_spend(&l.taken(&[0], 0))]).unwrap();
+        assert_eq!((one.mask, one.owed), (0b1, 0), "{graph}");
+        assert!(one.shared.is_empty(), "{graph}");
+    }
+}

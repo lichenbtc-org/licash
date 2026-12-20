@@ -157,6 +157,27 @@ pub fn signature_locks(id: u32) -> bool {
     id >= SIGNATURE_LOCKS_FROM
 }
 
+/// The first graph id whose contracts value a lock of her own notes
+/// ([`Source::OwnInputs`]) that one other spend shared inputs with by the
+/// inputs it did not take: its items are not voided by that spend, and
+/// each branch gives back at most the witness notes outside the inputs
+/// cited as shared, less the branch's fee ([`Owed::shared`]). Two other
+/// spends still void the whole lock. Before it, any spend sharing an input
+/// voids every pending item of the lock. Otherwise judged as
+/// [`SIGNATURE_LOCKS_FROM`]'s.
+pub const PARTIAL_OWN_FROM: u32 = 23;
+
+/// Whether a contract of graph `id` values what a lock of her own notes
+/// kept from one other spend ([`PARTIAL_OWN_FROM`]).
+pub fn partial_own(id: u32) -> bool {
+    id >= PARTIAL_OWN_FROM
+}
+
+/// Of each lock of her own notes another spend shared inputs with: each
+/// such spend's id and the lock's inputs its accepted evidence showed it
+/// took ([`PARTIAL_OWN_FROM`]).
+pub type Shared = BTreeMap<ProposalId, BTreeMap<ProposalId, BTreeSet<Message>>>;
+
 /// Whether a contract of graph `id` reads point locks ([`POINT_LOCKS_FROM`]).
 pub fn point_locks(id: u32) -> bool {
     id >= POINT_LOCKS_FROM
@@ -1384,12 +1405,15 @@ pub fn voids_note(keyset: &Keyset, note: &Message, evidence: &Evidence) -> Resul
     }
 }
 
-/// The items `evidence` voids (bit i for item i) and the sources it shows
-/// executed, in a contract of graph `graph` whose statement reads `chain`.
-/// Each evidence must void an item, or show a Plain source executed, which
-/// values its fallbacks; a claim of the same contract voids none from
-/// [`OWN_CLAIMS_FROM`] on. A Pay of a transaction lock is no item another
-/// spend's shared input voids ([`Evidence::Conflict`] does).
+/// The items `evidence` voids (bit i for item i), the sources it shows
+/// executed and what other spends shared of each lock of her own notes, in
+/// a contract of graph `graph` whose statement reads `chain`. Each evidence
+/// must void an item, or show a Plain source executed, which values its
+/// fallbacks, or, from [`PARTIAL_OWN_FROM`], add to what other spends shared
+/// of a lock of her own notes no two of them voided yet; a claim of the same
+/// contract voids none from [`OWN_CLAIMS_FROM`] on. A Pay of a transaction
+/// lock is no item another spend's shared input voids
+/// ([`Evidence::Conflict`] does).
 fn void(
     keyset: &Keyset,
     graph: u32,
@@ -1397,7 +1421,7 @@ fn void(
     evidence: &[Evidence],
     chain: &Chain,
     max_transaction_bytes: usize,
-) -> Result<(u64, BTreeSet<ProposalId>), Error> {
+) -> Result<(u64, BTreeSet<ProposalId>, Shared), Error> {
     let items = &claim.parts().items;
     let sources: BTreeMap<_, _> = claim.parts().sources.iter().map(|s| (s.id(), s)).collect();
     let activated: BTreeSet<_> = claim.parts().activations.iter().map(|a| a.source).collect();
@@ -1407,11 +1431,14 @@ fn void(
                 && matches!(sources.get(source), Some(Source::Admitted(_)))
                 || sources[source].tx_terms().is_some())
     };
+    let partial = partial_own(graph);
     let mut mask = 0u64;
     let mut executed = BTreeSet::new();
+    let mut shared = Shared::new();
     for e in evidence {
         let before = mask;
         let mut values_fallback = false;
+        let mut adds_shared = false;
         match e {
             Evidence::Spend { .. } | Evidence::Signed { .. } => {
                 let (id, spent) = match e {
@@ -1434,9 +1461,36 @@ fn void(
                     values_fallback = true;
                 }
                 executed.insert(id);
+                if partial {
+                    for (source_id, source) in &sources {
+                        if *source_id == id || !matches!(source, Source::OwnInputs { .. }) {
+                            continue;
+                        }
+                        let took: BTreeSet<Message> = source
+                            .inputs()
+                            .iter()
+                            .filter(|y| spent.contains(y))
+                            .cloned()
+                            .collect();
+                        if took.is_empty() {
+                            continue;
+                        }
+                        let spends = shared.entry(*source_id).or_default();
+                        let whole = spends.len() >= 2;
+                        let known = spends.entry(id).or_default();
+                        let size = known.len();
+                        known.extend(took);
+                        adds_shared |= !whole && known.len() > size;
+                    }
+                }
                 for (i, item) in items.iter().enumerate() {
                     let own = spent.contains(item.message());
-                    let shared = match item {
+                    let voided = match item {
+                        Item::Pending { source, .. }
+                            if partial && matches!(sources[source], Source::OwnInputs { .. }) =>
+                        {
+                            shared.get(source).is_some_and(|spends| spends.len() >= 2)
+                        }
                         Item::Pending { source, branch, .. } => {
                             *source != id
                                 && !immune(source, branch)
@@ -1444,7 +1498,7 @@ fn void(
                         }
                         Item::Settled { .. } | Item::Funded { .. } => false,
                     };
-                    if own || shared {
+                    if own || voided {
                         mask |= 1u64 << i;
                     }
                 }
@@ -1537,11 +1591,11 @@ fn void(
                 }
             }
         }
-        if mask == before && !values_fallback {
+        if mask == before && !values_fallback && !adds_shared {
             return Err(bad("evidence voids nothing"));
         }
     }
-    Ok((mask, executed))
+    Ok((mask, executed, shared))
 }
 
 /// What an uncertified source's outputs may give back, per branch: the
@@ -1553,8 +1607,15 @@ fn void(
 /// that takes them is what values the fallbacks); a lock of her own notes
 /// has its inputs' issued notes in its witness ([`SourceWitness`]), verified
 /// as the filing is. A certified source rests on the issuer's signature
-/// instead, and has no cap.
-fn caps(filing: &Filing, invalid: u64) -> BTreeMap<(ProposalId, Branch), u128> {
+/// instead, and has no cap. From [`PARTIAL_OWN_FROM`], of a lock of her own
+/// notes one other spend shared inputs with, only the notes of the inputs
+/// it did not take count, each once.
+fn caps(
+    filing: &Filing,
+    invalid: u64,
+    graph: u32,
+    shared: &Shared,
+) -> BTreeMap<(ProposalId, Branch), u128> {
     let claim = filing.publication.claim();
     let items = &claim.parts().items;
     let mut caps = BTreeMap::new();
@@ -1570,6 +1631,21 @@ fn caps(filing: &Filing, invalid: u64) -> BTreeMap<(ProposalId, Branch), u128> {
                 })
                 .map(|(_, item)| u128::from(item.amount().msat()))
                 .sum(),
+            (Source::OwnInputs { .. }, SourceWitness::Signed { notes, .. })
+                if partial_own(graph) =>
+            {
+                let took = match shared.get(&source.id()) {
+                    Some(spends) if spends.len() == 1 => spends.values().next(),
+                    _ => None,
+                };
+                notes
+                    .iter()
+                    .filter(|note| took.is_none_or(|took| !took.contains(note.message())))
+                    .map(|note| (note.message(), u128::from(note.amount().msat())))
+                    .collect::<BTreeMap<_, _>>()
+                    .into_values()
+                    .sum()
+            }
             (Source::OwnInputs { .. }, SourceWitness::Signed { notes, .. }) => notes
                 .iter()
                 .map(|note| u128::from(note.amount().msat()))
@@ -2383,6 +2459,11 @@ pub struct Owed {
     /// the others as ever. The Hub's statement takes it as an input and
     /// verifies the items it flags, and only those ([`owed_flagged`]).
     pub invalid: u64,
+    /// What other spends the Hub's evidence shows shared of each lock of
+    /// her own notes, from [`PARTIAL_OWN_FROM`] (none before): the progress
+    /// of its evidence beside [`Self::mask`], of a lock it valued less
+    /// without voiding its items.
+    pub shared: Shared,
     /// What the Hub's response must disclose ([`disclosures`]): nothing if
     /// every slot is empty.
     pub disclosures: Disclosures,
@@ -2469,6 +2550,7 @@ fn judged(
                 owed: 0,
                 mask: 0,
                 invalid: 0,
+                shared: Shared::new(),
                 disclosures: Disclosures::empty(),
                 ineligible: Some(e.to_string()),
             })
@@ -2480,17 +2562,19 @@ fn judged(
         false => 0,
     };
     let max = parts.limits.max_transaction_bytes as usize;
-    let (mask, executed) = void(&parts.keyset, parts.graph.id, claim, evidence, chain, max)?;
+    let graph = parts.graph.id;
+    let (mask, executed, shared) = void(&parts.keyset, graph, claim, evidence, chain, max)?;
     Ok(Owed {
         owed: live(
             claim,
             mask | invalid,
             &executed,
             chain.tip_height(),
-            &caps(&filing, invalid),
+            &caps(&filing, invalid, graph, &shared),
         ),
         mask,
         invalid,
+        shared,
         disclosures: disclosures(evidence)?,
         ineligible: None,
     })

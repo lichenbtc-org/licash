@@ -4835,6 +4835,7 @@ mod tests {
             owed,
             mask,
             invalid,
+            shared: Default::default(),
             disclosures: Disclosures::empty(),
             ineligible: None,
         }

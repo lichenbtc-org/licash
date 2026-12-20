@@ -1526,6 +1526,7 @@ fn a_response_is_borne_out_when_owed_at_most_what_it_says_and_what_it_uses_is_di
         owed,
         mask: 0,
         invalid: 0,
+        shared: Default::default(),
         disclosures,
         ineligible: None,
     };
@@ -1640,6 +1641,7 @@ fn a_lean_disclosure_is_the_secrets_it_uses_and_no_padding() {
         owed: 5,
         mask: 0,
         invalid: 0,
+        shared: Default::default(),
         disclosures: used.clone(),
         ineligible: None,
     };
