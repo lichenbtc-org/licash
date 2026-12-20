@@ -8,6 +8,7 @@ impl<T: Transport> Wallet<T> {
     /// The original seed, only for an explicitly requested private backup.
     /// A wallet created without a stored seed cannot export one.
     pub fn backup_seed(&self) -> Result<[u8; 32], Error> {
+        self.finish_setup();
         self.store.read(|c| {
             c.query_row("SELECT seed FROM meta", [], |row| {
                 row.get::<_, Option<[u8; 32]>>(0)
@@ -20,6 +21,7 @@ impl<T: Transport> Wallet<T> {
     /// would copy it, in memory: where there is no file to copy it to, as in
     /// a browser.
     pub fn database_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.finish_setup();
         self.store.serialized()
     }
 
@@ -30,6 +32,7 @@ impl<T: Transport> Wallet<T> {
     /// whole of it. The destination must not exist. This never checkpoints
     /// or copies a live main file without its WAL.
     pub fn backup_to(&self, to: &Path) -> Result<(), Error> {
+        self.finish_setup();
         self.store.read(|c| {
             licash_store::backup(c, to).map_err(|e| match e {
                 licash_store::Error::Sqlite(e) => Error::Storage(e),

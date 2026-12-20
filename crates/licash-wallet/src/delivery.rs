@@ -11,14 +11,18 @@
 //! that keeps nothing, or keeps it from the payee, only delays it by
 //! [`ACK_WITHIN`].
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use crate::PaymentNote;
 use licash::{amount::Msat, crypto::Point, spend::ProposalId};
 use licash_api::{
     inbox::{
-        self, Acknowledge, Acknowledged, Acknowledgment, Acks, AskAcks, Feed, Keep, Kept, Take,
-        Taken,
+        self,
+        batches::{self, Batch, Head},
+        Acknowledge, Acknowledged, Acknowledgment, Acks, AskAcks, Feed, Keep, Kept, Take, Taken,
     },
     Hex, Info, Payment,
 };
@@ -43,6 +47,11 @@ const HUBS_AT_ONCE: usize = 4;
 /// The most pages of a hub's inbox one collection looks through: a hub
 /// answering more without end holds the wallet no longer.
 pub const PAGES_AT_ONCE: usize = 16;
+
+/// Only closed batches can be reused after an extra code has paid on to
+/// the main wallet. Bound the total across all hubs and divergent cursors.
+#[derive(Default)]
+pub(crate) struct Collection(Mutex<BTreeMap<(String, u64), Arc<Batch>>>);
 
 /// How many payments a wallet takes at a hub at once, each by a request of
 /// its own in a lane of its own: so that a flood of them at its inbox is
@@ -541,36 +550,54 @@ impl<T: Transport> Wallet<T> {
     /// pay on to the wallet taken with the rest.
     pub async fn collect_inbox(&self) -> Result<Inboxed, Error> {
         crate::progress::stage("Checking the inbox");
-        let codes = match self.collect_codes().await {
+        let collection = Collection::default();
+        let codes = match self.collect_codes_with(&collection).await {
             Ok(codes) => codes,
             Err(e) => {
                 tracing::warn!("extra codes not collected: {e}");
                 crate::CodesCollected::default()
             }
         };
-        let mut inboxed = self.collect_own_inbox().await?;
+        let mut inboxed = self.collect_own_inbox(&collection).await?;
         inboxed.codes = codes;
         Ok(inboxed)
     }
 
     /// [`Wallet::collect_inbox`] of the wallet's own code alone.
-    pub(crate) async fn collect_own_inbox(&self) -> Result<Inboxed, Error> {
-        let hubs: Vec<(i64, String, i64)> = self.store.read(|c| {
+    pub(crate) async fn collect_own_inbox(
+        &self,
+        collection: &Collection,
+    ) -> Result<Inboxed, Error> {
+        let hubs: Vec<(i64, String, i64, bool)> = self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT h.id, r.url, COALESCE(h.inbox_after, 0)
+                "SELECT h.id, r.url, COALESCE(h.inbox_after, 0),
+                        EXISTS (SELECT 1 FROM json_each(h.info, '$.features') WHERE value = ?1)
                  FROM hubs h JOIN reach r ON r.hub = h.id WHERE h.trusted = 1",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map([batches::FEATURE], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
-        let looked = each_at_most(HUBS_AT_ONCE, hubs, |(hub, url, after)| async move {
-            let (mut received, mut served) = (Vec::new(), false);
-            let failed = self
-                .collect_at(hub, &url, after, &mut received, &mut served)
-                .await;
-            let failed = failed.err().map(|e| (url, e.to_string()));
-            Ok::<_, Error>((received, failed, served))
-        });
+        let looked = each_at_most(
+            HUBS_AT_ONCE,
+            hubs,
+            |(hub, url, after, compact)| async move {
+                let (mut received, mut served) = (Vec::new(), false);
+                let failed = self
+                    .collect_at(
+                        hub,
+                        &url,
+                        after,
+                        compact.then_some(collection),
+                        &mut received,
+                        &mut served,
+                    )
+                    .await;
+                let failed = failed.err().map(|e| (url, e.to_string()));
+                Ok::<_, Error>((received, failed, served))
+            },
+        );
         let mut inboxed = Inboxed::default();
         for (received, failed, served) in looked.await? {
             inboxed.received.extend(received);
@@ -596,21 +623,49 @@ impl<T: Transport> Wallet<T> {
         hub: i64,
         url: &str,
         mut after: i64,
+        collection: Option<&Collection>,
         received: &mut Vec<Received>,
         served: &mut bool,
     ) -> Result<(), Error> {
         let scan = self.owner.scan_key().clone();
         let refreshed = tokio::sync::Mutex::new(false);
-        for _ in 0..PAGES_AT_ONCE {
-            let Some(feed) = self.feed(url, after).await? else {
-                return Ok(());
-            };
+        let head = if collection.is_some() {
+            let head = self.inbox_head(url).await?;
             *served = true;
-            if !advances(&feed, after) {
-                return Err(unavailable(url, "its inbox answered entries out of order"));
-            }
-            let mine: Vec<(u64, [u8; 32])> = feed
-                .entries
+            Some(head)
+        } else {
+            None
+        };
+        let mut number = u64::try_from(after).map_err(invalid)? / batches::WIDTH;
+        for _ in 0..PAGES_AT_ONCE {
+            let legacy;
+            let batch;
+            let (entries, more) = if let (Some(head), Some(collection)) = (&head, collection) {
+                let cursor = after as u64;
+                let (entries, more) = if cursor >= head.previous {
+                    (&head.entries, false)
+                } else {
+                    batch = self.inbox_batch(url, number, collection).await?;
+                    number = batch.next;
+                    (&batch.entries, number != 0)
+                };
+                let unread = &entries[entries.partition_point(|entry| entry.seq <= cursor)..];
+                if unread.is_empty() && more {
+                    continue;
+                }
+                (unread, more)
+            } else {
+                let Some(feed) = self.feed(url, after).await? else {
+                    return Ok(());
+                };
+                *served = true;
+                if !advances(&feed, after) {
+                    return Err(unavailable(url, "its inbox answered entries out of order"));
+                }
+                legacy = feed;
+                (legacy.entries.as_slice(), legacy.more)
+            };
+            let mine: Vec<(u64, [u8; 32])> = entries
                 .iter()
                 .filter_map(|entry| {
                     let (ephemeral, tag) = entry.decode().ok()?;
@@ -635,7 +690,7 @@ impl<T: Transport> Wallet<T> {
                     return Err(e);
                 }
             }
-            let Some(last) = feed.entries.last() else {
+            let Some(last) = entries.last() else {
                 return Ok(());
             };
             after = i64::try_from(last.seq).map_err(invalid)?;
@@ -646,7 +701,7 @@ impl<T: Transport> Wallet<T> {
                 )?;
                 Ok(())
             })?;
-            if !feed.more {
+            if !more {
                 return Ok(());
             }
         }
@@ -760,6 +815,66 @@ impl<T: Transport> Wallet<T> {
             }
         }
         Ok(())
+    }
+
+    async fn compact_read(&self, url: &str, path: &str) -> Result<Vec<u8>, Error> {
+        let endpoint = format!("{url}{path}");
+        let response = in_lane(Lane::Shared, async {
+            self.transport.request(&endpoint, None).await
+        })
+        .await
+        .map_err(|why| unavailable(url, why))?;
+        if response.status != 200 {
+            return Err(unavailable(
+                url,
+                format!("{path}: status {}", response.status),
+            ));
+        }
+        Ok(response.body)
+    }
+
+    async fn inbox_head(&self, url: &str) -> Result<Head, Error> {
+        Head::decode(&self.compact_read(url, batches::HEAD).await?).map_err(|e| unavailable(url, e))
+    }
+
+    pub(crate) async fn start_new_inbox(&self, url: &str, info: &Info) -> Result<(), Error> {
+        if !info.features.iter().any(|f| f == batches::FEATURE) {
+            return Ok(());
+        }
+        let url = self.reached(self.hub(url)?.0)?;
+        let head = self.inbox_head(&url).await;
+        if self
+            .unpublished
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            if let Ok(head) = head {
+                let after = head.entries.last().map_or(0, |item| item.seq as i64);
+                self.start_inbox_at(&url, after)?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn inbox_batch(
+        &self,
+        url: &str,
+        number: u64,
+        collection: &Collection,
+    ) -> Result<Arc<Batch>, Error> {
+        let key = (url.to_owned(), number);
+        let cache = || collection.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(batch) = cache().get(&key) {
+            return Ok(batch.clone());
+        }
+        let bytes = self.compact_read(url, &batches::path(number)).await?;
+        let batch = Arc::new(Batch::decode(number, &bytes).map_err(|e| unavailable(url, e))?);
+        if batch.next != 0 {
+            let mut closed = cache();
+            if closed.len() < PAGES_AT_ONCE * HUBS_AT_ONCE {
+                closed.insert(key, batch.clone());
+            }
+        }
+        Ok(batch)
     }
 
     /// The entries of the inbox of the hub at `url` after `after`: none if

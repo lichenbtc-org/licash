@@ -236,6 +236,7 @@ impl Wallet {
         OsRng.fill_bytes(&mut seed);
         Self::start(dir, tor, |path, http| {
             licash_wallet::Wallet::create(path, &seed, network.profile(), http)
+                .map(licash_wallet::Wallet::with_new_seed)
         })
     }
 

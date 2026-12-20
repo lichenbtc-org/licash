@@ -83,7 +83,7 @@ use std::{
     path::Path,
     pin::Pin,
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Mutex,
     },
     task::Poll,
@@ -707,6 +707,7 @@ pub struct Wallet<T> {
     backup_keys: checkpoint::Keys,
     network: ChainProfile,
     transport: T,
+    unpublished: AtomicBool,
     /// The hubs reached over plain HTTP asked over HTTPS since opened.
     asked_secure: Mutex<HashSet<i64>>,
     /// The coins of payouts as their providers told of them since opened,
@@ -890,6 +891,7 @@ impl<T: Transport> Wallet<T> {
             owner,
             keys,
             backup_keys: checkpoint::Keys::new(seed, network.name()),
+            unpublished: AtomicBool::new(false),
             network,
             transport,
             asked_secure: Mutex::default(),
@@ -942,6 +944,7 @@ impl<T: Transport> Wallet<T> {
             .parse()
             .map_err(|_| Error::Setup(format!("the wallet's network {}", kept.network)))?;
         Ok(Self {
+            unpublished: AtomicBool::new(false),
             store,
             keys: code::CodeKeys::from_seed(seed, network)?,
             backup_keys: checkpoint::Keys::new(seed, network.name()),
@@ -1188,7 +1191,22 @@ impl<T: Transport> Wallet<T> {
 
     /// Where others pay this wallet.
     pub fn address(&self) -> Address {
+        self.finish_setup();
         self.owner.address()
+    }
+
+    /// Only for a newly generated, unpublished seed. The first hub added
+    /// during setup can start at its inbox head. Never use on import.
+    #[must_use]
+    pub fn with_new_seed(mut self) -> Self {
+        *self.unpublished.get_mut() = true;
+        self
+    }
+
+    /// End the opportunity to skip old deliveries before showing keys
+    /// kept by the application. Reading the wallet's address also ends it.
+    pub fn finish_setup(&self) {
+        self.unpublished.store(false, Ordering::SeqCst);
     }
 
     /// Trust the hub at `url`, and learn its keysets and fees. Again, to
@@ -1198,7 +1216,12 @@ impl<T: Transport> Wallet<T> {
     /// same hub there is reached there from then on, and still known at
     /// the other URL.
     pub async fn add_hub(&self, url: &str) -> Result<Info, Error> {
-        self.add_hub_at(self.new_hub_url(url)?, Keep::Add).await
+        let url = self.new_hub_url(url)?;
+        let info = self.add_hub_at(url.clone(), Keep::Add).await?;
+        if self.unpublished.load(Ordering::SeqCst) {
+            self.start_new_inbox(&url, &info).await?;
+        }
+        Ok(info)
     }
 
     /// Learn again what the hub at `url` says of itself, as

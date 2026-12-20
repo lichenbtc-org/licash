@@ -134,7 +134,11 @@ fn wallet(dir: &tempfile::TempDir, name: &str) -> anyhow::Result<Wallet> {
 
 /// `wallet`'s code, naming `hub`, which it trusts.
 async fn code(wallet: &Wallet, hub: &str) -> anyhow::Result<LicashCode> {
-    wallet.add_hub(hub).await?;
+    let info = wallet.add_hub(hub).await?;
+    ensure!(
+        info.features.iter().any(|f| f == inbox::batches::FEATURE),
+        "hub lacks inbox batches"
+    );
     wallet
         .payment_code(&[hub.to_owned()])?
         .licash

@@ -196,13 +196,21 @@ impl<T: Transport> Wallet<T> {
     /// collects there: [`Wallet::collect_inbox`] does, then takes it. Its hub's fee is taken from it: what holds no more than the
     /// fee waits for more. Once at a time: none while another collects.
     pub async fn collect_codes(&self) -> Result<CodesCollected, Error> {
+        self.collect_codes_with(&crate::delivery::Collection::default())
+            .await
+    }
+
+    pub(crate) async fn collect_codes_with(
+        &self,
+        collection: &crate::delivery::Collection,
+    ) -> Result<CodesCollected, Error> {
         let mut collected = CodesCollected::default();
         let Some(_once) = Once::take(&self.collecting_codes) else {
             return Ok(collected);
         };
         for code in self.codes()? {
             let index = code.index;
-            if let Err(e) = self.collect_code(index, &mut collected).await {
+            if let Err(e) = self.collect_code(index, &mut collected, collection).await {
                 tracing::warn!(index, "extra code not collected: {e}");
                 collected.failed.push((index, e.to_string()));
             }
@@ -240,7 +248,12 @@ impl<T: Transport> Wallet<T> {
         Err(Error::PaysNothing)
     }
 
-    async fn collect_code(&self, index: u32, collected: &mut CodesCollected) -> Result<(), Error> {
+    async fn collect_code(
+        &self,
+        index: u32,
+        collected: &mut CodesCollected,
+        collection: &crate::delivery::Collection,
+    ) -> Result<(), Error> {
         let _alone = self.code_wallets.lock().await;
         let wallet = self.code_wallet(index)?;
         // Its payments to this wallet under way, first: their notes held
@@ -254,7 +267,7 @@ impl<T: Transport> Wallet<T> {
                 }
             }
         }
-        let inboxed = wallet.collect_own_inbox().await?;
+        let inboxed = wallet.collect_own_inbox(collection).await?;
         for (url, reason) in inboxed.failed {
             collected.failed.push((index, format!("{url}: {reason}")));
         }
@@ -488,7 +501,7 @@ impl<T: Transport> Wallet<T> {
 
     /// Look through the inbox of the hub at `url` after entry `after`, if
     /// the wallet never looked through it.
-    fn start_inbox_at(&self, url: &str, after: i64) -> Result<(), Error> {
+    pub(crate) fn start_inbox_at(&self, url: &str, after: i64) -> Result<(), Error> {
         let url = hub_url(url)?;
         self.store.write(|tx| {
             tx.execute(

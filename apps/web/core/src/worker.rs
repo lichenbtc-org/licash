@@ -844,6 +844,11 @@ fn make_wallet(
             }
         }
     };
+    let wallet = if words.is_none() {
+        wallet.with_new_seed()
+    } else {
+        wallet
+    };
     WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
     if words.is_none() {
         words_to_save();
@@ -1703,6 +1708,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         });
         // Changing: once shown they are no longer due, and the view asks again.
         "words" true () => {
+            w()?.finish_setup();
             let words = WORKER.with_borrow(|worker| {
                 let seed = worker.seed.as_ref().ok_or_else(|| Failure::invalid(NO_WALLET))?;
                 metadata::words(seed)
