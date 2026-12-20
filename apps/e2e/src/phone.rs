@@ -299,6 +299,16 @@ impl Phone {
         Ok(at.map(|at| views[at].clone()))
     }
 
+    /// The first view on screen whose text holds `text`, in any case: a
+    /// line of a list says more than the words looked for.
+    pub async fn containing(&self, text: &str) -> anyhow::Result<Option<View>> {
+        let wanted = text.to_lowercase();
+        let views = self.views().await?;
+        Ok(views
+            .into_iter()
+            .find(|v| v.text.to_lowercase().contains(&wanted)))
+    }
+
     /// Wait up to `secs` for a view whose text is or starts with `text`.
     pub async fn wait(&self, text: &str, secs: u64) -> anyhow::Result<View> {
         let what = format!("{text:?} on screen");

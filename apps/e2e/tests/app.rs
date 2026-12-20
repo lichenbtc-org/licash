@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{ensure, Context};
+use anyhow::{bail, ensure, Context};
 use licash::Msat;
 use licash_e2e::{
     phone::{amount, msat_amount, Phone, View},
@@ -17,7 +17,7 @@ use licash_e2e::{
 };
 use licash_nostr::{wallet, Route};
 use licash_wallet::{BearerNote, BearerRead, BearerReader, PaymentCode, PaymentNote};
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// The most keeping its notes few costs at a time, in sat: the wallet
 /// remints notes by itself once they have rested a while of its choosing,
@@ -31,7 +31,7 @@ async fn flow(phone: &Phone, id: &str) -> anyhow::Result<u64> {
     Ok(amount(&phone.by_id(id, 10).await?.text))
 }
 
-// Five tests, each from a fresh app, so that CI runs them side by side,
+// Six tests, each from a fresh app, so that CI runs them side by side,
 // each on a runner of its own: one after another they take over half an
 // hour.
 
@@ -83,6 +83,16 @@ async fn the_app_takes_makes_and_takes_back_bearer_notes() -> anyhow::Result<()>
         return Ok(());
     };
     let used = bearer_notes(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
+async fn the_app_accepts_and_pays_signed_receipts() -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = signed_receipts(&eco, &phone).await;
     kept(&phone, used).await
 }
 
@@ -2903,4 +2913,351 @@ async fn logs(phone: &Phone) -> anyhow::Result<()> {
     phone.wait("licash-logs.txt", 30).await?;
     phone.back().await?;
     Ok(())
+}
+
+/// What a wallet's receipt action answered, as the app's own engine asks
+/// for it.
+async fn receipt(wallet: &licash_e2e::Wallet, request: Value) -> anyhow::Result<Value> {
+    let answer = wallet.receipt_action(&request.to_string()).await?;
+    Ok(serde_json::from_str(&answer)?)
+}
+
+/// Why a wallet's receipt action was refused, in lower case.
+async fn receipt_refused(wallet: &licash_e2e::Wallet, request: Value) -> anyhow::Result<String> {
+    match wallet.receipt_action(&request.to_string()).await {
+        Ok(answer) => bail!("{request} answered {answer}, a refusal expected"),
+        Err(refused) => Ok(refused.to_string().to_lowercase()),
+    }
+}
+
+/// The receipt a wallet holds of the payment of lock `id`, once its payee
+/// signed.
+async fn receipt_of(wallet: &licash_e2e::Wallet, id: &str) -> anyhow::Result<String> {
+    until("the payer holding a receipt", 120, || async {
+        let lines = receipt(wallet, json!({"action": "list"})).await?;
+        let line = lines
+            .as_array()
+            .and_then(|lines| lines.iter().find(|line| line["id"] == id));
+        Ok(line.and_then(|line| line["receipt"].as_str().map(str::to_owned)))
+    })
+    .await
+}
+
+/// A receipt checked as any wallet does, offline: whose signature it is, of
+/// what, and what it was issued as.
+async fn proven(
+    wallet: &licash_e2e::Wallet,
+    proof: &str,
+    attribution: &str,
+    recipient: &[u8],
+    words: &str,
+) -> anyhow::Result<()> {
+    let checked = receipt(wallet, json!({"action": "inspect", "text": proof})).await?;
+    ensure!(
+        checked["kind"] == "proof"
+            && checked["attribution"] == attribution
+            && checked["amount_msat"] == 10_000
+            && checked["description"] == words
+            && checked["recipient"] == hex::encode(recipient),
+        "{checked} proved, a {attribution} receipt of 10 sat for {words:?} signed by {} expected",
+        hex::encode(recipient)
+    );
+    Ok(())
+}
+
+/// Signed receipts, with wallets of the stack as the other side: a payment
+/// offer pasted into Send is reviewed and accepted, and its receipt checked
+/// from Activity; an invoice of a wallet is paid from Send, once; and an
+/// invoice made in Receive is paid by one wallet and accepted, a second
+/// wallet's payment of it told as already paid once.
+async fn signed_receipts(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
+    funded(eco, phone).await?;
+    let code = phone.code().await?;
+    let recipient = code
+        .parse::<PaymentCode>()?
+        .licash
+        .context("a Licash code")?
+        .address
+        .to_bytes();
+    let carol = eco.wallet("payer")?;
+    eco.pay_in(&carol, eco.hub(1), 30_000).await?;
+    let bob = eco.wallet("payee")?;
+    eco.pay_in(&bob, eco.hub(1), 30_000).await?;
+    mark(since, "app and wallets ready");
+
+    accepts_offer(eco, phone, &carol, &code, &recipient).await?;
+    mark(since, "a payment offer accepted");
+    pays_invoice(eco, phone, &bob, &carol).await?;
+    mark(since, "an invoice paid");
+    issues_invoice(eco, phone, &carol, &bob, &recipient).await?;
+    mark(since, "an invoice made and paid");
+    Ok(())
+}
+
+/// Home's Send, `text` typed as pasted, and read: what Send then reviews.
+async fn pasted(phone: &Phone, text: &str) -> anyhow::Result<()> {
+    phone.tap_id("send").await?;
+    phone.retype_id("pay-to", text).await?;
+    phone.tap_id("continue").await
+}
+
+/// A payment offer pasted into Send: its review, as the app reads it.
+async fn offer_reviewed(phone: &Phone, offer: &str, words: &str) -> anyhow::Result<()> {
+    pasted(phone, offer).await?;
+    phone.by_id("receipt-offer-review", 60).await?;
+    let amount = phone.by_id("offer-amount", 30).await?;
+    ensure!(
+        msat_amount(&amount.text) == 10_000,
+        "{:?} to accept of an offer of 10 sat",
+        amount.text
+    );
+    phone.tagged("offer-description", words, 10).await?;
+    Ok(())
+}
+
+/// A receipt text of a wallet checked in Activity, on the phone: the
+/// recipient it names, and what for.
+async fn verified(phone: &Phone, proof: &str, recipient: &[u8], words: &str) -> anyhow::Result<()> {
+    phone.tap_id("activity").await?;
+    phone.by_id("history", 30).await?;
+    let verify = phone.scroll_to_id("receipt-verify").await?;
+    phone.tap_view(&verify).await?;
+    phone.retype_id("receipt-text", proof).await?;
+    phone.tap_id("receipt-verify-go").await?;
+    phone.by_id("receipt-proof", 30).await?;
+    let signer = phone.by_id("proof-recipient", 10).await?;
+    ensure!(
+        signer.text == hex::encode(recipient),
+        "{:?} shown as the recipient of a receipt signed by {}",
+        signer.text,
+        hex::encode(recipient)
+    );
+    ensure!(
+        msat_amount(&phone.by_id("proof-amount", 10).await?.text) == 10_000,
+        "another amount than 10 sat verified"
+    );
+    phone.tagged("proof-description", words, 10).await?;
+    phone.tap_id("proof-close").await?;
+    phone.back_to("activity").await?;
+    phone.home(30).await
+}
+
+/// What the receipts of Activity say of their states, as it opens: asked
+/// again, an opening after another 15 s, until one says `state`.
+async fn activity_says(phone: &Phone, state: &str, secs: u64) -> anyhow::Result<()> {
+    until(
+        &format!("Activity saying a receipt {state:?}"),
+        secs,
+        || async {
+            phone.tap_id("activity").await?;
+            phone.by_id("history", 30).await?;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let views = phone.views().await?;
+            let said = views
+                .iter()
+                .filter(|v| v.id == "row-receipt" || v.id == "receipt-row-state")
+                .any(|v| v.text.trim_start_matches("Receipt: ") == state);
+            phone.back_to("activity").await?;
+            phone.home(30).await?;
+            if !said {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+            Ok(said.then_some(()))
+        },
+    )
+    .await
+}
+
+/// A wallet sends a payment to the app's code under a signature the app
+/// gives: the offer pasted into Send is reviewed, accepted, and the wallet
+/// holds the app's receipt, which the app verifies too.
+async fn accepts_offer(
+    eco: &Eco,
+    phone: &Phone,
+    carol: &licash_e2e::Wallet,
+    code: &str,
+    recipient: &[u8],
+) -> anyhow::Result<()> {
+    let words = "bike-order";
+    let sent = receipt(
+        carol,
+        json!({"action": "send", "url": eco.hub(1), "code": code, "amount_msat": 10_000,
+               "description": words}),
+    )
+    .await?;
+    let (lock, offer) = (
+        sent["id"].as_str().context("a lock's id")?,
+        sent["text"].as_str().context("an offer's text")?,
+    );
+    eco.mine(1).await?;
+    offer_reviewed(phone, offer, words).await?;
+    phone
+        .tagged("offer-state", "Waiting for you to accept", 60)
+        .await?;
+    phone.by_id("accept-protection", 10).await?;
+    phone.tap_id("receipt-accept").await?;
+    phone.by_id("accepted", 120).await?;
+    phone.tap_id("receipt-done").await?;
+    phone.home(30).await?;
+    activity_says(phone, "Paid to you", 120).await?;
+
+    let proof = receipt_of(carol, lock).await?;
+    proven(carol, &proof, "offer", recipient, words).await?;
+    verified(phone, &proof, recipient, words).await
+}
+
+/// The app pays an invoice of `bob`, pasted into Send: priced, locked, and
+/// `bob` accepts it. Pasted again, it is refused at the preview, which
+/// locks nothing; `carol`'s payment of it is locked, and `bob`, who
+/// accepted the first, is told another was selected and refuses it.
+async fn pays_invoice(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+    carol: &licash_e2e::Wallet,
+) -> anyhow::Result<()> {
+    let words = "pizza-order";
+    let issued = receipt(
+        bob,
+        json!({"action": "invoice", "url": eco.hub(1), "amount_msat": 10_000, "description": words}),
+    )
+    .await?;
+    let invoice = issued["text"].as_str().context("an invoice's text")?;
+
+    pasted(phone, invoice).await?;
+    phone.by_id("receipt-invoice-review", 60).await?;
+    let amount = phone.by_id("confirm-amount", 60).await?;
+    ensure!(
+        msat_amount(&amount.text) == 10_000,
+        "{:?} to pay of an invoice of 10 sat",
+        amount.text
+    );
+    phone.tagged("confirm-description", words, 10).await?;
+    for shown in [
+        "confirm-fee",
+        "confirm-total",
+        "confirm-locked",
+        "invoice-once",
+    ] {
+        phone.by_id(shown, 10).await?;
+    }
+    phone.tap_id("receipt-confirm").await?;
+    phone.wait("Locked", 120).await?;
+    let lock = phone.by_id("handover-id", 10).await?.text;
+    phone.tap_id("receipt-done").await?;
+    phone.home(30).await?;
+    eco.mine(1).await?;
+
+    // Its payee is handed the payment, accepts it, and the app says paid.
+    let handed = until("the payee handed the payment", 60, || async {
+        let lines = receipt(bob, json!({"action": "list"})).await?;
+        let line = lines.as_array().and_then(|lines| {
+            lines
+                .iter()
+                .find(|line| line["id"] == lock.as_str() && line["incoming"] == true)
+        });
+        Ok(line.and_then(|line| line["text"].as_str().map(str::to_owned)))
+    })
+    .await?;
+    until("the payee accepting the payment", 120, || async {
+        Ok(Some(
+            receipt(bob, json!({"action": "accept", "text": handed})).await?,
+        ))
+    })
+    .await?;
+    activity_says(phone, "Paid", 180).await?;
+
+    // The same invoice, again: no price, nothing to lock.
+    pasted(phone, invoice).await?;
+    phone.by_id("receipt-invoice-review", 60).await?;
+    phone.by_id("receipt-preview-failed", 60).await?;
+    until("the refusal said", 10, || async {
+        phone.containing("already attempted").await
+    })
+    .await?;
+    phone.tap_id("confirm-cancel").await?;
+    phone.home(30).await?;
+
+    // Another wallet's payment of it locks, and its payee sees it was not
+    // the one selected.
+    let second = receipt(carol, json!({"action": "pay", "text": invoice})).await?;
+    ensure!(second["id"] != lock.as_str(), "one lock for two payers");
+    eco.mine(1).await?;
+    let offer = second["text"].as_str().context("an offer's text")?;
+    let seen = receipt(bob, json!({"action": "inspect", "text": offer})).await?;
+    ensure!(
+        seen["state"] == "duplicate",
+        "{seen} said of a second payment of an invoice paid"
+    );
+    let refused = receipt_refused(bob, json!({"action": "accept", "text": offer})).await?;
+    ensure!(
+        refused.contains("another payment was already accepted"),
+        "{refused:?} said of accepting a second payment"
+    );
+    Ok(())
+}
+
+/// The app makes an invoice of 10 sat in Receive: `carol` pays it, paying
+/// again is refused her, and `bob`'s payment of it is locked too. Pasted into
+/// Send, `carol`'s is accepted and her receipt is the app's signature,
+/// `bob`'s is already paid once, with nothing to accept.
+async fn issues_invoice(
+    eco: &Eco,
+    phone: &Phone,
+    carol: &licash_e2e::Wallet,
+    bob: &licash_e2e::Wallet,
+    recipient: &[u8],
+) -> anyhow::Result<()> {
+    let words = "ride-order";
+    phone.tap_id("receive").await?;
+    phone.tap_id("segment Invoice").await?;
+    phone.fill_id("amount", "10").await?;
+    phone.fill_id("invoice-description", words).await?;
+    phone.tap_id("invoice-make").await?;
+    phone.by_id("invoice-made", 60).await?;
+    let invoice = phone.qr(30).await?;
+    ensure!(
+        invoice.starts_with("licash-receipt:"),
+        "{invoice} shown as an invoice"
+    );
+    phone.tap_id("invoice-done").await?;
+    phone.tap("Back").await?;
+    phone.home(30).await?;
+
+    let first = receipt(carol, json!({"action": "pay", "text": invoice})).await?;
+    let (lock, offer) = (
+        first["id"].as_str().context("a lock's id")?,
+        first["text"].as_str().context("an offer's text")?,
+    );
+    let refused = receipt_refused(carol, json!({"action": "pay", "text": invoice})).await?;
+    ensure!(
+        refused.contains("already attempted"),
+        "{refused:?} said of paying an invoice twice"
+    );
+    let second = receipt(bob, json!({"action": "pay", "text": invoice})).await?;
+    ensure!(second["id"] != lock, "one lock for two payers");
+    eco.mine(1).await?;
+
+    offer_reviewed(phone, offer, words).await?;
+    phone
+        .tagged("offer-state", "Waiting for you to accept", 60)
+        .await?;
+    phone.tap_id("receipt-accept").await?;
+    phone.by_id("accepted", 120).await?;
+    phone.tap_id("receipt-done").await?;
+    phone.home(30).await?;
+    let proof = receipt_of(carol, lock).await?;
+    proven(carol, &proof, "invoice", recipient, words).await?;
+
+    let other = second["text"].as_str().context("an offer's text")?;
+    offer_reviewed(phone, other, words).await?;
+    phone.tagged("offer-state", "Already paid once", 60).await?;
+    phone.by_id("accept-blocked", 10).await?;
+    ensure!(
+        !phone.has("receipt-accept").await?,
+        "a payment to accept, the invoice paid already"
+    );
+    phone.tap_id("receipt-not-now").await?;
+    phone.home(30).await
 }

@@ -1688,3 +1688,101 @@ fn a_wallet_made_of_its_words_restores_its_notes_from_the_hubs() {
     let balance = call(&again, "balance", Value::Null);
     assert!(balance["notes_msat"].as_u64().unwrap() > 0, "{balance}");
 }
+
+/// What a wallet's `receipt_action` answered to `request`, as its web view
+/// reads it.
+fn receipt(host: &Host, request: Value) -> Value {
+    let answer = call(
+        host,
+        "receipt_action",
+        json!({"request": request.to_string()}),
+    );
+    serde_json::from_str(answer.as_str().expect("a JSON text")).unwrap()
+}
+
+/// A payee's invoice paid by two wallets: both offers are found by the
+/// payee only on a sync, the one it accepts is paid and proven to its payer,
+/// the other is a duplicate, and the proof is verified by a third wallet.
+#[test]
+fn an_invoice_is_previewed_paid_synced_accepted_and_proven_through_calls() {
+    let net = Net::new();
+    net.hub.read_with(Arc::new(|| {
+        licash_hub::Reads::wide(100_000)
+            .with_point_locks()
+            .with_signature_locks()
+    }));
+    let (alice, carol) = (funded(&net, "alice"), funded(&net, "carol"));
+    let bob = wallet_at(&net, "bob");
+    let hubs = receipt(&bob, json!({"action": "hubs"}));
+    assert_eq!(hubs[0]["url"], net.url.as_str(), "{hubs}");
+    assert_eq!(hubs[0]["invoices"], true, "{hubs}");
+
+    let invoice = receipt(
+        &bob,
+        json!({"action": "invoice", "url": net.url, "amount_msat": 10_000, "description": "tea"}),
+    );
+    let text = invoice["text"].as_str().unwrap().to_owned();
+    let preview = json!({"action": "preview", "text": text});
+    let price = receipt(&alice, preview.clone());
+    assert_eq!(price["amount_msat"], 10_000, "{price}");
+    let pay = json!({"action": "pay", "text": text, "max_fee_msat": price["fee_msat"],
+        "max_locked_msat": price["locked_msat"], "expiry": price["expiry"]});
+
+    let first = receipt(&alice, pay.clone());
+    assert_eq!(first["delivered"], true, "{first}");
+    let other = receipt(&carol, pay);
+    let sent = receipt(&alice, json!({"action": "list"}));
+    assert_eq!(sent[0]["state"], "pending", "{sent}");
+
+    assert_eq!(receipt(&bob, json!({"action": "local"})), json!([]));
+    let offers = receipt(&bob, json!({"action": "sync"}));
+    let offers = offers.as_array().unwrap();
+    assert_eq!(offers.len(), 2, "{offers:?}");
+    assert!(offers.iter().all(|o| o["state"] == "pending"), "{offers:?}");
+    let local = receipt(&bob, json!({"action": "local"}));
+    assert_eq!(local.as_array().unwrap().len(), 2, "{local}");
+
+    let accepted = receipt(&bob, json!({"action": "accept", "text": first["text"]}));
+    assert_eq!(accepted["id"], first["id"], "{accepted}");
+    assert_eq!(call(&bob, "balance", Value::Null)["notes_msat"], 10_000);
+    let history = receipt(&bob, json!({"action": "sync"}));
+    let state = |id: &Value| {
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == *id)
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(state(&first["id"]), "paid");
+    assert_eq!(state(&other["id"]), "duplicate");
+    let again = bob.call(
+        "receipt_action",
+        json!({"request": json!({"action": "accept", "text": other["text"]}).to_string()}),
+    );
+    assert!(again.is_err());
+
+    let paid = receipt(&alice, json!({"action": "sync"}));
+    let line = paid
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == first["id"])
+        .unwrap();
+    assert_eq!(line["state"], "paid", "{paid}");
+    let proof = line["receipt"].as_str().expect("a receipt").to_owned();
+    assert!(proof.starts_with("licash-proof:"), "{proof}");
+
+    let verified = receipt(&carol, json!({"action": "inspect", "text": proof}));
+    assert_eq!(verified["attribution"], "invoice", "{verified}");
+    let own = receipt(&carol, json!({"action": "sync"}));
+    let own = own
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == other["id"])
+        .unwrap();
+    assert_ne!(own["state"], "paid", "{own}");
+    assert_eq!(own["receipt"], Value::Null, "{own}");
+}
