@@ -6,7 +6,7 @@ use chacha20poly1305::{
 use licash::crypto::{schnorr_sign, tagged_hash};
 use licash_api::{
     notices::{self, Notice, Page, Posted, SEALED},
-    Hex,
+    Code, Hex,
 };
 
 fn cipher(shared: [u8; 32], id: &ProposalId, ephemeral: &Point) -> ChaCha20Poly1305 {
@@ -92,7 +92,12 @@ impl<T: Transport> Wallet<T> {
         };
         self.hub(url)?;
         let notice: Notice = serde_json::from_str(&pending).map_err(invalid)?;
-        self.post::<Posted>(url, notices::PATH, &notice).await?;
+        match self.post::<Posted>(url, notices::PATH, &notice).await {
+            Ok(_) => {}
+            Err(Error::Refused { problem, .. })
+                if matches!(problem.code, Code::Settled | Code::LockExpired) => {}
+            Err(e) => return Err(e),
+        }
         self.store.write(|tx| {
             tx.execute(
                 "UPDATE receipt_offers SET pending=NULL WHERE id=?1",

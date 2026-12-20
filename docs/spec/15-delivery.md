@@ -344,7 +344,7 @@ A point lock or a signature lock of a signed receipt ([06-locks.md](06-locks.md#
 | `POST /v1/lock/notices` | A notice | `{}` |
 | `GET /v1/lock/notices?after={seq}` | Query | `entries` |
 
-Both routes are public and need no authentication, like the inbox's. A hub keeps a notice only of a point lock or a signature lock it admitted, so that a hub that admits neither has an empty feed.
+Both routes are public and need no authentication, like the inbox's. A hub keeps a notice only of a point lock or a signature lock it admitted, so that a hub that admits neither has an empty feed. A payee that was offline while a lock was settled or expired may find no notice of it: it needs none, for the lock is no more payable.
 
 ### The notice
 
@@ -372,13 +372,15 @@ The hub makes these checks, in this order, and answers a problem ([04-hub-api.md
 | 5 | `ephemeral` is not the lock's proposal's own ephemeral key. | `invalid` |
 | 6 | `signature` verifies under the owner key $`P`$ of the first input of the lock's proposal over the digest. | `invalid` |
 | 7 | If the lock has a notice already: the same `ephemeral` and `sealed` is answered `{}` and keeps nothing; any other is refused. | none, `taken` |
-| 8 | No other notice of the feed has this `ephemeral`. | `invalid` |
+| 8 | The lock is not settled. | `settled` |
+| 9 | The hub's tip is below the lock's expiry height. | `lock_expired` |
+| 10 | No other notice of the feed has this `ephemeral`. | `invalid` |
 
-The hub keeps the notice under the next sequence number. A kept notice is never changed or removed, and a lock has at most one. The hub reads nothing of `sealed` and keeps no recipient, key or address of one.
+The hub keeps the notice under the next sequence number. A kept notice is never changed, and a lock has at most one while its notice is kept. Each time the hub keeps a notice it deletes the notices of at most 64 locks that are settled, on either branch, or expired at depth (the tip is at or above the lock's expiry height plus its depth), the oldest first. The notice of such a lock is deleted whatever the sequence number it was kept under, and a later notice of the same lock is refused by checks 8 and 9. The hub reads nothing of `sealed` and keeps no recipient, key or address of one.
 
 ### The feed
 
-`GET /v1/lock/notices?after={seq}`: `after` is a `u64` and is required, and a query that lacks it or does not read answers `invalid`. The answer is `{"entries": [...]}`, the notices kept after `seq` in the order kept, at most 32 (`MAX_ENTRIES`), each `{"seq": u64, "notice": notice}`. The sequence numbers only grow and are never reused. A page of fewer than 32 holds the last notice kept; the next page is read from the last `seq`. An `after` that is not a number the hub keeps (above $`2^{63} - 1`$) answers no entries. The path does not collide with a lock's state, `GET /v1/lock/{id}`: an id is 64 hexadecimal digits.
+`GET /v1/lock/notices?after={seq}`: `after` is a `u64` and is required, and a query that lacks it or does not read answers `invalid`. The answer is `{"entries": [...]}`, the notices kept after `seq` in the order kept, at most 32 (`MAX_ENTRIES`), each `{"seq": u64, "notice": notice}`. The sequence numbers only grow and are never reused, so a deleted notice leaves a gap and a cursor on it reads on. A page of fewer than 32 holds the last notice kept; the next page is read from the last `seq`. An `after` that is not a number the hub keeps (above $`2^{63} - 1`$) answers no entries. The path does not collide with a lock's state, `GET /v1/lock/{id}`: an id is 64 hexadecimal digits.
 
 ### Sealing a notice
 
@@ -424,7 +426,7 @@ An entry that fails a step is not for the payee and is passed: it is no error an
 
 What the feed does not hide:
 
-- Notices are kept and never removed, so a scan key that leaks later opens every notice sealed to it before: there is no forward secrecy.
+- A notice is kept until its lock is settled or expired at depth and a later notice is kept, so a scan key that leaks later opens every notice sealed to it that is still kept: there is no forward secrecy, and the exposure ends only when the hub deletes the notice.
 - A hub that withholds, delays or refuses to keep a notice cannot read it or stop an offer handed over by hand, but it can make a payee miss a notice before the lock expires. Every reader of the feed learns which locks have a notice, and so which payments carry an offer: not whom for.
 - A reader of the feed pays one trial decryption of every notice, an ECDH and an AEAD. It cannot ask the hub for only its own notices without telling the hub which they are: the feed is read whole, and the cursor a payee asks from tells when it last read.
 - The time a notice is posted tells the hub when the payer sent the payment, and a reader that reads right after tells it when the payee looked. The sizes tell nothing, and the signature of the notice shows only the payer's one-time owner key.

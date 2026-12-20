@@ -214,14 +214,31 @@ fn point_lock(files: &Files, hub: &Hub, chain: &Chain) -> Locking {
 }
 
 fn signature_lock(files: &Files, hub: &Hub, chain: &Chain) -> Locking {
+    signature_lock_for(files, hub, chain, 5)
+}
+
+fn signature_lock_for(files: &Files, hub: &Hub, chain: &Chain, blocks: u32) -> Locking {
     let payee = ScalarBytes([13; 32]).to_nonzero().unwrap();
     let terms = SignatureTerms::new(
         ChainProfile::Core30DefaultRegtest,
         hub.checkpoint().unwrap().commitment(),
-        chain.height() + 5,
+        chain.height() + blocks,
         1,
         crypto::x_only_pub(&payee),
         [43; 32],
+    )
+    .unwrap();
+    locking(files, terms)
+}
+
+fn point_lock_of(files: &Files, hub: &Hub, chain: &Chain, secret: u8) -> Locking {
+    let scalar = ScalarBytes([secret; 32]).to_nonzero().unwrap();
+    let terms = licash::spend::PointTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        hub.checkpoint().unwrap().commitment(),
+        chain.height() + 5,
+        1,
+        Point::from_projective(&crypto::generator_mul(&scalar)),
     )
     .unwrap();
     locking(files, terms)
@@ -523,4 +540,133 @@ fn a_file_of_before_gets_the_table_empty_and_keeps_its_notices_across_restarts()
         )
         .unwrap();
     assert_eq!(version, 1);
+}
+
+fn mined(hub: &Hub, chain: &mut Chain, blocks: u32) {
+    for _ in 0..blocks {
+        chain.mine(hub);
+    }
+}
+
+#[test]
+fn a_new_notice_of_a_settled_lock_is_refused_and_a_kept_one_answers_again() {
+    let (files, hub, mut chain) = setup();
+    let (refunded, paid, kept) = (
+        signature_lock(&files, &hub, &chain),
+        point_lock(&files, &hub, &chain),
+        point_lock_of(&files, &hub, &chain, 4),
+    );
+    for l in [&refunded, &paid, &kept] {
+        admitted(&hub, l);
+    }
+    let stored = notice(&kept, fresh(), sealed(1));
+    hub.post_notice(&stored).unwrap();
+    hub.settle(&kept.id(), &[4; 32]).unwrap();
+    hub.post_notice(&stored).unwrap();
+    assert_eq!(hub.lock_notices(0).unwrap().len(), 1);
+
+    hub.settle(&paid.id(), &[9; 32]).unwrap();
+    assert_eq!(
+        refused(hub.post_notice(&notice(&paid, fresh(), sealed(2)))),
+        Refusal::Settled
+    );
+    mined(&hub, &mut chain, 6);
+    hub.refund(&refunded.id()).unwrap();
+    assert_eq!(
+        refused(hub.post_notice(&notice(&refunded, fresh(), sealed(3)))),
+        Refusal::Settled
+    );
+    assert_eq!(hub.lock_notices(0).unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_notice_of_a_lock_whose_expiry_the_tip_reached_is_refused() {
+    let (files, hub, mut chain) = setup();
+    let (early, late, stored) = (
+        signature_lock(&files, &hub, &chain),
+        signature_lock(&files, &hub, &chain),
+        signature_lock(&files, &hub, &chain),
+    );
+    for l in [&early, &late, &stored] {
+        admitted(&hub, l);
+    }
+    let kept = notice(&stored, fresh(), sealed(1));
+    hub.post_notice(&kept).unwrap();
+    mined(&hub, &mut chain, 4);
+    hub.post_notice(&notice(&early, fresh(), sealed(2)))
+        .unwrap();
+    chain.mine(&hub);
+    assert_eq!(
+        refused(hub.post_notice(&notice(&late, fresh(), sealed(3)))),
+        Refusal::LockExpired
+    );
+    hub.post_notice(&kept).unwrap();
+    assert_eq!(hub.lock_notices(0).unwrap().len(), 2);
+}
+
+#[test]
+fn notices_of_dead_locks_are_deleted_sixty_four_to_a_post_and_numbers_stay() {
+    let (files, hub, mut chain) = setup();
+    let dead: Vec<Locking> = (0..66)
+        .map(|_| signature_lock(&files, &hub, &chain))
+        .collect();
+    let live = signature_lock_for(&files, &hub, &chain, 30);
+    for l in dead.iter().chain([&live]) {
+        admitted(&hub, l);
+    }
+    for l in &dead {
+        hub.post_notice(&notice(l, fresh(), sealed(1))).unwrap();
+    }
+    let kept_live = notice(&live, fresh(), sealed(2));
+    hub.post_notice(&kept_live).unwrap();
+    assert_eq!(hub.lock_notices(0).unwrap().len(), 32);
+    assert_eq!(rows(&files.db, "notices"), 67, "nothing is dead yet");
+
+    mined(&hub, &mut chain, 6);
+    for l in &dead[..33] {
+        hub.refund(&l.id()).unwrap();
+    }
+    assert_eq!(rows(&files.db, "notices"), 67, "deleted by a post only");
+
+    let next = signature_lock_for(&files, &hub, &chain, 30);
+    admitted(&hub, &next);
+    hub.post_notice(&notice(&next, fresh(), sealed(3))).unwrap();
+    let seqs = |after| {
+        hub.lock_notices(after)
+            .unwrap()
+            .iter()
+            .map(|e| e.seq)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&files.db, "notices"), 67 - 64 + 1);
+    assert_eq!(seqs(0), [65, 66, 67, 68], "the oldest dead went first");
+
+    let last = signature_lock_for(&files, &hub, &chain, 30);
+    admitted(&hub, &last);
+    hub.post_notice(&notice(&last, fresh(), sealed(4))).unwrap();
+    assert_eq!(seqs(0), [67, 68, 69], "only the live ones are left");
+    assert_eq!(
+        seqs(10),
+        [67, 68, 69],
+        "a cursor on a deleted number reads on"
+    );
+    assert_eq!(seqs(67), [68, 69]);
+    assert_eq!(hub.lock_notices(0).unwrap()[0].notice, kept_live);
+}
+
+#[test]
+fn a_deleted_notice_is_not_posted_again() {
+    let (files, hub, mut chain) = setup();
+    let (a, b) = (
+        signature_lock(&files, &hub, &chain),
+        signature_lock_for(&files, &hub, &chain, 30),
+    );
+    admitted(&hub, &a);
+    admitted(&hub, &b);
+    let first = notice(&a, fresh(), sealed(1));
+    hub.post_notice(&first).unwrap();
+    mined(&hub, &mut chain, 6);
+    hub.post_notice(&notice(&b, fresh(), sealed(2))).unwrap();
+    assert_eq!(hub.lock_notices(0).unwrap().len(), 1);
+    assert_eq!(refused(hub.post_notice(&first)), Refusal::LockExpired);
 }

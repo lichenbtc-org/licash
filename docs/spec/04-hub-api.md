@@ -102,9 +102,9 @@ The status follows from the code, as the table gives it. A client MUST decide by
 | `checkpoint` | 409 | The lock names a checkpoint the hub does not follow. |
 | `timing` | 409 | The lock's expiry or depth is outside what `locks` of the info allows. |
 | `preimage` | 409 | Not the preimage of the lock's hash, nor the scalar of its point, nor the signature its terms require of this proposal ([06-locks.md](06-locks.md#signature-terms)): a preimage of a signature lock and a signature of a lock of another kind are this too. |
-| `settled` | 409 | The lock was settled the other way, or the request was voided ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)) and is no more admitted. |
+| `settled` | 409 | The lock was settled the other way (or, for a lock notice, at all), or the request was voided ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)) and is no more admitted. |
 | `admitted` | 409 | The hub admitted this lock, so it is no more voidable: its certificate is at `POST /v1/lock`, its state at `GET /v1/lock/{id}`. |
-| `lock_expired` | 409 | The lock expired before it was paid: it is refunded. |
+| `lock_expired` | 409 | The lock expired before it was paid: it is refunded. Also a lock notice of a lock whose expiry height the hub's tip has reached. |
 | `unexpired` | 409 | The lock has not expired at depth: retry later. |
 | `activated` | 409 | The lock was activated on Bitcoin in time: it pays. |
 | `declined` | 409 | A swap provider or a bridge takes no such request ([12-swaps.md](12-swaps.md), [19-bridge.md](19-bridge.md)). A hub never answers it. |

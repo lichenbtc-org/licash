@@ -681,6 +681,27 @@ async fn a_lost_lock_reply_keeps_the_offer_and_retries_the_same_encrypted_notice
 }
 
 #[tokio::test]
+async fn a_notice_refused_for_a_dead_lock_is_not_retried() {
+    for code in [licash_api::Code::LockExpired, licash_api::Code::Settled] {
+        let (net, alice, bob) = parties().await;
+        let made = act(
+            &bob,
+            json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"coffee"}),
+        )
+        .await;
+        net.fail(licash_api::notices::PATH, net::Fault::Refused(code));
+        let sent = act(&alice, json!({"action":"pay","text":text(&made)})).await;
+        assert_eq!(sent["delivered"], json!(true), "{code:?}");
+        let listed = act(&alice, json!({"action":"local"})).await;
+        assert_eq!(listed[0]["delivered"], json!(true), "{code:?}");
+        assert!(net.hub(HUB).lock_notices(0).unwrap().is_empty());
+        net.fail(licash_api::notices::PATH, net::Fault::Lost);
+        let synced = act(&alice, json!({"action":"sync"})).await;
+        assert_eq!(synced[0]["delivered"], json!(true), "{code:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_invoice_paid_through_the_ui_contract_shows_to_an_offline_payee_and_its_payer() {
     let (net, alice, bob) = parties().await;
     let made = act(

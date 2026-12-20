@@ -431,8 +431,10 @@ CREATE TABLE voided (
 /// The notices of point and signature locks ([`crate::Hub::post_notice`]), a
 /// component of its own beside the ledger's: a file of before has none, made
 /// empty when it is opened, and nothing is scanned or filled into it. It
-/// reads no keyset and no row of the ledger: its sequence numbers only grow,
-/// as `AUTOINCREMENT` keeps them.
+/// reads no keyset, and of the ledger only the settlement, expiry and depth
+/// of a notice's lock, to refuse a notice of a dead lock and delete those
+/// of locks settled or expired at depth: its sequence numbers only grow, as
+/// `AUTOINCREMENT` keeps them, deletions included.
 pub(crate) const NOTICES: &str = "notices";
 pub(crate) const NOTICES_VERSION: i64 = 1;
 

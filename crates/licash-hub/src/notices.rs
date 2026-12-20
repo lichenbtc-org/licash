@@ -1,13 +1,18 @@
 //! The public feed of lock notices ([`licash_api::notices`]): one sealed
 //! message from the payer of each point or signature lock the hub admitted,
 //! for its payee to find. The hub reads nothing of a notice but what keeps
-//! it honest and bounded, and keeps nothing of who it is for.
+//! it honest and bounded, and keeps nothing of who it is for. A notice of a
+//! lock settled or expired is refused, and one kept is deleted once its lock
+//! is settled or expired at depth.
 
 use licash::crypto::schnorr_verify;
 use licash_api::notices::{Entry, Notice, MAX_ENTRIES};
 use rusqlite::{params, OptionalExtension};
 
-use crate::{Error, Hub, Refusal};
+use crate::{locks, Error, Hub, Refusal};
+
+/// The most notices of dead locks one posted notice deletes.
+const PRUNED_PER_POST: i64 = 64;
 
 impl Hub {
     /// Keep `notice` in the feed, if it is the one notice of an admitted
@@ -17,7 +22,10 @@ impl Hub {
     /// and not one any notice used before, and its signature the owner
     /// key's of its lock's first input over [`Notice::digest`]. The same
     /// notice again changes nothing; another for the same lock is
-    /// [`Refusal::NoticeTaken`]. Its recipient is not asked: no key or
+    /// [`Refusal::NoticeTaken`]. A new one for a lock settled or whose expiry
+    /// the tip reached is [`Refusal::Settled`] or [`Refusal::LockExpired`].
+    /// Each notice kept deletes the oldest `PRUNED_PER_POST` of locks
+    /// settled or expired at depth. Its recipient is not asked: no key or
     /// address of it is read or kept.
     pub fn post_notice(&self, notice: &Notice) -> Result<(), Error> {
         let id = notice
@@ -60,6 +68,13 @@ impl Hub {
                     false => Err(Refusal::NoticeTaken.into()),
                 };
             }
+            if locks::settled_of(tx, &id)?.is_some() {
+                return Err(Refusal::Settled.into());
+            }
+            let (top, _) = locks::tip(tx)?.ok_or(Refusal::NoChain)?;
+            if lock.timed().expiry() <= top {
+                return Err(Refusal::LockExpired.into());
+            }
             let reused = tx
                 .query_row(
                     "SELECT 1 FROM notices WHERE ephemeral = ?1",
@@ -79,6 +94,16 @@ impl Hub {
                     sealed.as_slice(),
                     notice.signature.0.as_slice()
                 ],
+            )?;
+            tx.execute(
+                "DELETE FROM notices WHERE seq IN (
+                     SELECT n.seq FROM notices n
+                     JOIN locks l ON l.id = n.id
+                     LEFT JOIN signature_locks s ON s.id = l.id
+                     WHERE coalesce(l.settled, s.settled) IS NOT NULL
+                        OR l.expiry_height + l.depth <= ?1
+                     ORDER BY n.seq LIMIT ?2)",
+                params![top, PRUNED_PER_POST],
             )?;
             Ok(())
         })

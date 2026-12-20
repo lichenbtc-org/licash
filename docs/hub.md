@@ -79,7 +79,7 @@ A signature lock (`LockTerms::Signature`, certificate `LICASH-SRC` tag 6) pays o
 
 `POST /v1/lock/accept` takes the signature. `GET /v1/lock/{id}` reports `kind` as `signature` and returns the signature as `acceptance` once known. An activation on Bitcoin (`LICASH-ACT\x02`) reveals all 64 bytes. A hub citing the signature against a refund claim must disclose it in two consecutive slots.
 
-On upgrade the hub creates empty `signature_locks` and `notices` components. The first keeps signature settlements and scanned activations. The second serves encrypted notices for point and signature locks through `POST` and `GET /v1/lock/notices`. The public feed exposes the lock ID and timing. It contains no recipient field.
+On upgrade the hub creates empty `signature_locks` and `notices` components. The first keeps signature settlements and scanned activations. The second serves encrypted notices for point and signature locks through `POST` and `GET /v1/lock/notices`. The public feed exposes the lock ID and timing. It contains no recipient field. A notice of a settled or expired lock is refused, and each notice kept deletes up to 64 notices of locks settled or expired at depth, oldest first. Sequence numbers are never reused.
 
 A note is of any amount from a millisatoshi, as one note; its amount is
 known to its owner and hidden from the hub, except where it is issued in
