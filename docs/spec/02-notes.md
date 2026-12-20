@@ -41,7 +41,7 @@ Its bytes are 132, with no tag:
 | `Xv` | 33 | point |
 | `Xm` | 33 | point |
 
-A reader MUST refuse bytes of any other length, and a point that does not decode or is the identity (the 33 zero bytes). In JSON a value keyset is `hex(132)`.
+A reader MUST refuse a value keyset of any other length. Each of the four fields MUST [decode](01-primitives.md#points) to a point other than the identity (the 33 zero bytes). In JSON a value keyset is `hex(132)`.
 
 The value keyset id is 32 bytes: $`\mathrm{TH}(\texttt{"licash/value/keyset"}, \texttt{0x01} \mathbin{\Vert} \texttt{0x30}, X_0, X_r, X_v, X_m)`$. The first part is two bytes, the version `0x01` and the range width in bits `0x30` (48), and each point is its 33 bytes. The id is the one that value proofs hash in their transcripts ([03-note-proofs.md](03-note-proofs.md)), that the issuance nonce $`u`$ hashes and that the note keyset id hashes.
 
@@ -70,16 +70,20 @@ The note keyset id is the identifier everywhere a keyset is named outside the va
 
 ### How a hub derives its secrets
 
-**Reference default:** a hub derives the keys of keyset number $`\mathit{index}`$ (a `u32`) from a 32-byte seed. Nothing outside the hub observes this, so another hub may derive its keys any way it likes.
+**Reference default:** the hub uses one keyset, at index 0. Other indexes allow the hub to derive distinct keysets from the same seed, but the reference hub does not yet support [key rotation](../hub.md#keysets). The reference wallet accepts a new hub only if it advertises one keyset and pins that keyset so the hub cannot switch the wallet to a keyset that singles it out. Each contract stays bound to the keyset it opened under.
 
-- $`\mathit{path} = \mathrm{BE32}(\mathit{index})`$.
+The reference hub derives the keys for keyset index $`i`$ (a `u32`) from a 32-byte seed as follows. The derivation is private to the hub, so another hub may derive its keys any way it likes.
+
+- $`\mathit{path} = \mathrm{BE32}(i)`$.
 - $`\mathit{value\_seed} = \mathrm{TH}(\texttt{"licash/issuer/value/v4"}, \mathit{seed}, \mathit{path})`$.
 - The admission secret is $`\mathrm{THs}(\texttt{"licash/issuer/admission/v4"}, \mathit{seed}, \mathit{path})`$, replaced by 1 if it is zero. The issuer key is the x-only key of its public point.
-- For each label in $`x_0`$, $`x_r`$, $`x_v`$, $`x_m`$ (their ASCII bytes), the secret is $`\mathrm{THs}(\texttt{"licash/value/key"}, \mathit{value\_seed}, \mathit{label}, \mathit{counter})`$ with $`\mathit{counter}`$ one byte, the first of `0x00` to `0xff` for which the scalar is not zero.
+- For the secrets $`x_0`$, $`x_r`$, $`x_v`$ and $`x_m`$, the labels are the two ASCII bytes of `x0`, `xr`, `xv` and `xm`, respectively. Each secret is $`\mathrm{THs}(\texttt{"licash/value/key"}, \mathit{value\_seed}, \mathit{label}, \mathit{counter})`$ with $`\mathit{counter}`$ one byte, the first of `0x00` to `0xff` for which the scalar is not zero.
 - $`X_0 = x_0 \cdot H`$; $`X_r`$, $`X_v`$ and $`X_m`$ are the secrets times $`G`$.
 - $`\mathit{u\_key} = \mathrm{TH}(\texttt{"licash/value/u-key"}, \mathit{value\_seed})`$.
 
-The issuance nonce $`u`$ of a commitment $`C`$ is a scalar a hub MUST derive deterministically from its secrets and the issuance, never at random, so that one $`C`$ is never issued under two different $`u`$. **Reference default:** $`u = \mathrm{THs}(\texttt{"licash/value/u"}, \mathit{u\_key}, \text{value keyset id}, \mathit{ctx}, \mathrm{LE32}(\mathit{index}), C)`$, with $`C`$ as 33 bytes. The index is little-endian here, unlike the big-endian indexes elsewhere in this chapter. A hub MUST refuse $`u = 0`$. $`U = u \cdot G`$ is what a note carries, so a reader of a note never needs $`u`$.
+A hub MUST derive the [issuance nonce](03-note-proofs.md#issuance) $`u`$ deterministically, never at random. Under a given value keyset, the same triple $`(\mathit{ctx}, j, C)`$ MUST always give the same $`u`$, where $`\mathit{ctx}`$ is the context, $`j`$ is the output's [issuance index](#paying-an-address) and $`C`$ is the commitment. A hub MUST refuse $`u = 0`$. A note carries $`U = u \cdot G`$, so a reader never needs $`u`$.
+
+**Reference default:** $`u = \mathrm{THs}(\texttt{"licash/value/u"}, \mathit{u\_key}, \text{value keyset id}, \mathit{ctx}, \mathrm{LE32}(j), C)`$, with $`C`$ as 33 bytes. The nonce derivation uses the output's issuance index $`j`$ in little-endian order. The keyset derivation above uses the keyset index $`i`$ in big-endian order.
 
 ## Owner keys and the address
 
@@ -115,7 +119,7 @@ A payer pays the address $`(B_s, B_v, B_h)`$ with the outputs of one proposal ([
 2. The shared secret is $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(a \cdot B_v))`$, with $`x`$ the 32-byte x coordinate of the point $`a \cdot B_v`$. The payee gets the same value as $`x(b_v \cdot A)`$. A reader MUST refuse an $`A`$ that is not a valid non-identity point, and a product that is the identity.
 3. Each output has an index $`j`$, a `u32`: for the output at position $`k`$ of the payment branch, $`j = k`$; for the output at position $`k`$ of the refund branch of a timed lock ([06-locks.md](06-locks.md)), $`j = 2^{31} + k`$. A position of $`2^{31}`$ or more is refused. The index is also the output's issuance index.
 
-For the output with index $`j`$ and amount $`v`$ ($`v < 2^{48}`$), with $`j`$ always as $`\mathrm{BE32}(j)`$:
+For the output with index $`j`$ and amount $`v`$ ($`v < 2^{48}`$), the payer uses $`\mathrm{BE32}(j)`$ in the following formulas.
 
 | Value | Formula |
 | --- | --- |

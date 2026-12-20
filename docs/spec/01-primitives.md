@@ -17,7 +17,7 @@ $`kG`$ is the scalar $`k`$ times $`G`$, and $`P + Q`$ is the sum of two points, 
 
 ### Points
 
-A point is 33 bytes. A writer MUST write one of two forms.
+A point is 33 bytes. A compressed point decodes only if its prefix and $`x`$ coordinate identify a valid point on secp256k1. Licash gives the identity a separate encoding. A writer MUST write one of the following two forms.
 
 | Point | Bytes |
 | --- | --- |
