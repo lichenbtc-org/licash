@@ -1310,10 +1310,14 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
         "{invoice:?}"
     );
     assert_eq!(invoice.state, State::Pending);
-    // Payable for the minutes its invoice lasts: the app kept at work meanwhile.
+    // Payable for the day its invoice lasts: the app kept at work meanwhile.
     let until = phone.payable_until().unwrap().unwrap();
     let now = licash_store::now();
-    assert!(until > now && until <= now + 600, "{until} at {now}");
+    let day = licash_swaps::RECEIVE_EXPIRY as i64;
+    assert!(
+        until > now + day - 600 && until <= now + day,
+        "{until} at {now}"
+    );
     let hash: [u8; 32] = hex::decode(&invoice.hash).unwrap().try_into().unwrap();
     let cltv = node.held_cltv(hash).unwrap() as u32;
     node.pay_held(hash, 3 + cltv);
