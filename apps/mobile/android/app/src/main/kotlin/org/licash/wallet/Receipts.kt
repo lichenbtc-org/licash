@@ -118,7 +118,8 @@ internal object ReceiptRequest {
     fun list(): String = json("action" to "list")
 
     /** The lines as [list] has them, with whether each was delivered, the hubs asked: what the screens look for. */
-    fun sync(): String = json("action" to "sync")
+    fun sync(accept: Boolean = false): String =
+        if (accept) json("action" to "sync", "accept" to true) else json("action" to "sync")
 
     /** The same lines as [sync], from what the wallet keeps: nothing asked of a hub. */
     fun local(): String = json("action" to "local")
@@ -431,7 +432,7 @@ internal fun lineStateWords(line: ReceiptLine): String = when (line.state) {
     "refunding" -> "Returning"
     "failed" -> "Failed"
     "duplicate" -> "Already paid once"
-    "unknown" -> if (line.stale) "Checking…" else "Not known yet"
+    "unknown" -> if (line.stale) "Checking…" else "Waiting"
     else -> stateWords(line.state, line.incoming)
 }
 
@@ -536,8 +537,14 @@ internal fun keepChecked(previous: List<ReceiptLine>?, local: List<ReceiptLine>)
     }
 }
 
-/** Said where a payment to accept is not known to be pending, when the core gives no protection words of its own. */
-internal const val UNKNOWN_SAYS = "Where this payment stands isn't known, so it can't be accepted now. Check it again later."
+/** Said where a payment to accept is not ready to be, when the core gives no reason of its own. */
+internal const val NOT_READY_SAYS = "Not ready to accept yet."
+
+/** Why a payment cannot be accepted yet: the core's own sentence if it gave one, else a short line. */
+internal fun notReadyWords(protection: String?): String = protection?.trim()?.takeIf { it.isNotEmpty() } ?: NOT_READY_SAYS
+
+/** Whether where an offer stands is not said yet: its state absent or `unknown`, to be asked again. */
+internal fun notSaid(state: String?): Boolean = state == null || state == "unknown"
 
 /** Whether an offer to accept can be, as its hub says it stands: pending only. */
 internal fun acceptable(terms: ReceiptTerms): Boolean = !terms.invoice && terms.state == "pending"
@@ -549,7 +556,7 @@ internal fun notAcceptable(terms: ReceiptTerms): String = when (terms.state) {
     "expired" -> "Expired: it can't be accepted any more."
     "duplicate" -> "A payment for this order was already accepted."
     "refunding", "failed" -> "It is being returned or failed: it can't be accepted."
-    else -> "Where it stands isn't known. Check again before accepting."
+    else -> NOT_READY_SAYS
 }
 
 /** Not asked of the hubs more than once in `gapMs`, unless asked by hand: marks its time before the ask, so a failure is not retried at once. */

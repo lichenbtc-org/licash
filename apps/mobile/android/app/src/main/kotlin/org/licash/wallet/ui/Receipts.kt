@@ -87,7 +87,6 @@ import org.licash.wallet.ReceiptRead
 import org.licash.wallet.ReceiptRequest
 import org.licash.wallet.ReceiptTerms
 import org.licash.wallet.SyncGate
-import org.licash.wallet.UNKNOWN_SAYS
 import org.licash.wallet.acceptable
 import org.licash.wallet.canAccept
 import org.licash.wallet.canShareOffer
@@ -104,6 +103,8 @@ import org.licash.wallet.leftWords
 import org.licash.wallet.lineStateWords
 import org.licash.wallet.msat
 import org.licash.wallet.needsInspect
+import org.licash.wallet.notReadyWords
+import org.licash.wallet.notSaid
 import org.licash.wallet.notAcceptable
 import org.licash.wallet.ordered
 import org.licash.wallet.pastedReceipt
@@ -163,7 +164,7 @@ internal class ReceiptFeed {
         readInvoices(engine)
         if (!sync || !gate.take(System.currentTimeMillis(), force)) return@withLock
         syncing = true
-        engine.receiptAction(ReceiptRequest.sync()).mapCatching { ReceiptAnswer.lines(it) }
+        engine.receiptAction(ReceiptRequest.sync(accept = true)).mapCatching { ReceiptAnswer.lines(it) }
             .onSuccess { lines = ordered(it); failure = null }
             .onFailure { failure = explain(it) }
         readInvoices(engine)
@@ -603,8 +604,10 @@ internal fun SignedSend(engine: Engine, payment: SignedPayment, close: () -> Uni
  * gives one.
  */
 @Composable
-private fun OfferReview(engine: Engine, text: String, terms: ReceiptTerms, notNow: () -> Unit, accepted: () -> Unit) {
+private fun OfferReview(engine: Engine, text: String, first: ReceiptTerms, notNow: () -> Unit, accepted: () -> Unit) {
     val scope = rememberCoroutineScope()
+    var terms by remember(first) { mutableStateOf(first) }
+    var checking by remember { mutableStateOf(false) }
     val expiry = rememberExpiry(engine)
     var failure by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -621,7 +624,7 @@ private fun OfferReview(engine: Engine, text: String, terms: ReceiptTerms, notNo
         if (can) {
             terms.protection?.let { Quiet(it, "accept-protection") }
         } else {
-            Quiet(if (terms.state == null || terms.state == "unknown") UNKNOWN_SAYS else notAcceptable(terms), "accept-blocked")
+            Quiet(if (notSaid(terms.state)) notReadyWords(terms.protection) else notAcceptable(terms), "accept-blocked")
         }
         failure?.let { Trouble("Couldn't accept", it, "accept-failed") }
         if (can) {
@@ -640,8 +643,24 @@ private fun OfferReview(engine: Engine, text: String, terms: ReceiptTerms, notNo
                 }
             }
             Spacer(Modifier.height(8.dp))
+        } else if (notSaid(terms.state)) {
+            BigButton("Check again", Modifier.fillMaxWidth().testTag("receipt-recheck"), enabled = !checking, busy = checking) {
+                checking = true
+                failure = null
+                scope.launch {
+                    engine.receiptAction(ReceiptRequest.inspect(text), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
+                        { read ->
+                            engine.sees(read.height)
+                            (read as? ReceiptRead.Terms)?.let { terms = it.terms }
+                        },
+                        { failure = explain(it) },
+                    )
+                    checking = false
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        BigButton("Not now", Modifier.fillMaxWidth().testTag("receipt-not-now"), enabled = !busy, quiet = true, onClick = notNow)
+        BigButton("Not now", Modifier.fillMaxWidth().testTag("receipt-not-now"), enabled = !busy && !checking, quiet = true, onClick = notNow)
     }
 }
 
@@ -748,7 +767,7 @@ internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
  * or says nothing, before any action: its state as the hub says now, or why not.
  */
 @Composable
-private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (ReceiptLine, String?) -> Unit) {
+private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (ReceiptLine, String?, () -> Unit) -> Unit) {
     var current by remember(line) { mutableStateOf(line) }
     var protection by remember(line) { mutableStateOf<String?>(null) }
     var checked by remember(line) { mutableStateOf(!needsInspect(line)) }
@@ -775,7 +794,10 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
             BigButton("Check again", Modifier.fillMaxWidth().testTag("receipt-recheck"), quiet = true) { again += 1 }
         }
         !checked -> Quiet("Checking…", "receipt-checking")
-        else -> content(current, protection)
+        else -> content(current, protection) {
+            checked = false
+            again += 1
+        }
     }
 }
 
@@ -810,10 +832,12 @@ internal fun ReceiptActions(engine: Engine, line: ReceiptLine, leave: () -> Unit
     var accepting by remember { mutableStateOf(false) }
     if (accepting) AcceptSheet(engine, line, close = { accepting = false })
     Column(Modifier.fillMaxWidth().testTag("receipt-actions")) {
-        Inspected(engine, line) { now, protection ->
+        Inspected(engine, line) { now, protection, recheck ->
             Line("Receipt", lineStateWords(now), tag = "receipt-state")
             if (now.incoming && now.state == "unknown") {
-                Trouble("Can't accept it now", protection ?: UNKNOWN_SAYS, "receipt-unavailable")
+                Quiet(notReadyWords(protection), "receipt-unavailable")
+                BigButton("Check again", Modifier.fillMaxWidth().testTag("receipt-recheck"), quiet = true, onClick = recheck)
+                Spacer(Modifier.height(8.dp))
             }
             if (canAccept(now)) {
                 BigButton("Accept", Modifier.fillMaxWidth().testTag("receipt-accept"), onClick = { accepting = true })

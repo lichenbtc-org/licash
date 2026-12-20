@@ -162,6 +162,23 @@ class ReceiptsTest {
     }
 
     @Test
+    fun a_payment_not_ready_to_accept_says_the_cores_reason_or_a_short_line() {
+        assertEquals("Waiting for your wallet to check the chain.", notReadyWords("Waiting for your wallet to check the chain."))
+        assertEquals("Waiting.", notReadyWords("  Waiting.  "))
+        assertEquals(NOT_READY_SAYS, notReadyWords(null))
+        assertEquals(NOT_READY_SAYS, notReadyWords(""))
+        assertEquals(NOT_READY_SAYS, notReadyWords("   "))
+        assertTrue(notSaid(null))
+        assertTrue(notSaid("unknown"))
+        assertFalse(notSaid("pending"))
+        assertFalse(notSaid("paid"))
+        for (words in listOf(NOT_READY_SAYS, lineStateWords(waiting("a", state = "unknown")))) {
+            assertFalse(words.lowercase().contains("unknown"))
+            assertFalse(words.lowercase().contains("known"))
+        }
+    }
+
+    @Test
     fun the_chain_height_is_the_wallets_own_else_the_highest_a_receipt_answer_said() {
         assertEquals(0, knownHeight(0, null))
         assertEquals(500, knownHeight(500, null))
@@ -344,6 +361,7 @@ class ReceiptsTest {
         )
         assertEquals("""{"action":"local"}""", ReceiptRequest.local())
         assertEquals("""{"action":"sync"}""", ReceiptRequest.sync())
+        assertEquals("""{"action":"sync","accept":true}""", ReceiptRequest.sync(accept = true))
         assertEquals("""{"action":"list"}""", ReceiptRequest.list())
     }
 
@@ -378,7 +396,7 @@ class ReceiptsTest {
         assertEquals("unknown", offer.terms.state)
         assertEquals("Not covered", offer.terms.protection)
         assertFalse(acceptable(offer.terms))
-        assertTrue(notAcceptable(offer.terms).contains("isn't known"))
+        assertEquals(NOT_READY_SAYS, notAcceptable(offer.terms))
         val pending = offer.terms.copy(state = "pending")
         assertTrue(acceptable(pending))
         assertFalse(acceptable(pending.copy(invoice = true)))
@@ -422,7 +440,7 @@ class ReceiptsTest {
         assertEquals("Failed", lineStateWords(waiting("a", state = "failed")))
         assertEquals("Already paid once", lineStateWords(waiting("a", state = "duplicate")))
         assertEquals("Checking…", lineStateWords(waiting("a", state = "unknown", stale = true)))
-        assertEquals("Not known yet", lineStateWords(waiting("a", state = "unknown")))
+        assertEquals("Waiting", lineStateWords(waiting("a", state = "unknown")))
         assertEquals("Paid to you", lineStateWords(waiting("a", state = "paid")))
     }
 

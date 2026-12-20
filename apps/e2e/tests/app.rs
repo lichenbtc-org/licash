@@ -3190,9 +3190,10 @@ async fn pays_invoice(
 }
 
 /// The app makes an invoice of 10 sat in Receive: `carol` pays it, paying
-/// again is refused her, and `bob`'s payment of it is locked too. Pasted into
-/// Send, `carol`'s is accepted and her receipt is the app's signature,
-/// `bob`'s is already paid once, with nothing to accept.
+/// again is refused her, and `bob`'s payment of it is locked too. The app
+/// accepts one of the two by itself, its payer's receipt is the app's
+/// signature, and the other, pasted into Send, is already paid once, with
+/// nothing to accept.
 async fn issues_invoice(
     eco: &Eco,
     phone: &Phone,
@@ -3218,30 +3219,52 @@ async fn issues_invoice(
     phone.home(30).await?;
 
     let first = receipt(carol, json!({"action": "pay", "text": invoice})).await?;
-    let (lock, offer) = (
-        first["id"].as_str().context("a lock's id")?,
-        first["text"].as_str().context("an offer's text")?,
-    );
+    let lock = first["id"].as_str().context("a lock's id")?;
     let refused = receipt_refused(carol, json!({"action": "pay", "text": invoice})).await?;
     ensure!(
         refused.contains("already attempted"),
         "{refused:?} said of paying an invoice twice"
     );
     let second = receipt(bob, json!({"action": "pay", "text": invoice})).await?;
-    ensure!(second["id"] != lock, "one lock for two payers");
+    let other_lock = second["id"].as_str().context("a lock's id")?;
+    ensure!(other_lock != lock, "one lock for two payers");
     eco.mine(1).await?;
 
-    offer_reviewed(phone, offer, words).await?;
-    phone.by_id("receipt-accept", 60).await?;
-    phone.tap_id("receipt-accept").await?;
-    phone.by_id("accepted", 120).await?;
-    phone.tap_id("receipt-done").await?;
-    phone.home(30).await?;
-    let proof = receipt_of(carol, lock).await?;
-    proven(carol, &proof, "invoice", recipient, words).await?;
+    // The app's own sync accepts one of the two payments, whichever it reads
+    // first: nothing is tapped. Its payer holds the app's signature.
+    let payers = [(carol, lock), (bob, other_lock)];
+    let offers = [
+        first["text"].as_str().context("an offer's text")?,
+        second["text"].as_str().context("an offer's text")?,
+    ];
+    let (winner, proof) = until("a payer holding the app's receipt", 300, || async {
+        for (at, (wallet, id)) in payers.iter().enumerate() {
+            let lines = receipt(wallet, json!({"action": "list"})).await?;
+            let held = lines
+                .as_array()
+                .and_then(|lines| lines.iter().find(|line| line["id"] == *id))
+                .and_then(|line| line["receipt"].as_str().map(str::to_owned));
+            if let Some(proof) = held {
+                return Ok(Some((at, proof)));
+            }
+        }
+        Ok(None)
+    })
+    .await?;
+    let (loser, loser_id) = (1 - winner, payers[1 - winner].1);
+    let lines = receipt(payers[loser].0, json!({"action": "list"})).await?;
+    ensure!(
+        lines
+            .as_array()
+            .and_then(|lines| lines.iter().find(|line| line["id"] == loser_id))
+            .is_some_and(|line| line["receipt"].as_str().is_none_or(str::is_empty)),
+        "a receipt for both payments of one invoice"
+    );
+    proven(payers[winner].0, &proof, "invoice", recipient, words).await?;
+    activity_says(phone, &["Paid", "Receipt"], 300).await?;
 
-    let other = second["text"].as_str().context("an offer's text")?;
-    offer_reviewed(phone, other, words).await?;
+    // The other payment is told as paid once already, with nothing to accept.
+    offer_reviewed(phone, offers[loser], words).await?;
     phone
         .tagged(
             "accept-blocked",
