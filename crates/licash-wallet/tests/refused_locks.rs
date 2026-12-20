@@ -1017,3 +1017,244 @@ async fn a_lock_shown_made_and_refused_again_stays_reserved() {
     ));
     assert_eq!(available(&alice.wallet), Msat::ZERO);
 }
+
+/// Alice holding notes of `amounts`, and a copy of her wallet taken before
+/// they were spent that sends 3 and is granted: one of her notes is spent
+/// by a proposal she no longer remembers.
+async fn stale_pair(amounts: &[u64]) -> (Arc<Net>, Party_, Party_) {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    for amount in amounts {
+        alice
+            .wallet
+            .receive(&net.pay(HUB, &alice.wallet.address(), *amount))
+            .unwrap();
+    }
+    let copies = tempfile::tempdir().unwrap();
+    let path = copies.path().join("w.sqlite");
+    rusqlite::Connection::open(alice.dir.path().join("w.sqlite"))
+        .unwrap()
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    let copy: Wallet<Link> = Wallet::open_with_seed(&path, &[1; 32], Link(net.clone())).unwrap();
+    copy.send(HUB, &bob.wallet.address(), Msat::sats(3))
+        .await
+        .unwrap();
+    (net, alice, bob)
+}
+
+async fn lock_ten(alice: &Party_, bob: &Party_) -> Result<licash_wallet::Lock, Error> {
+    alice
+        .wallet
+        .lock(
+            HUB,
+            &bob.wallet.address(),
+            Msat::sats(10),
+            lock_hash(&PREIMAGE),
+            None,
+        )
+        .await
+}
+
+fn gone_notes(alice: &Party_) -> i64 {
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    db.query_row(
+        "SELECT COUNT(*) FROM notes WHERE gone_at IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// A lock over several notes is asked about once at the hub before it is
+/// signed, and proceeds when none is shown spent.
+#[tokio::test]
+async fn a_lock_of_several_notes_asks_the_hub_once_before_it_is_signed() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    for _ in 0..2 {
+        alice
+            .wallet
+            .receive(&net.pay(HUB, &alice.wallet.address(), 6))
+            .unwrap();
+    }
+    let lock = lock_ten(&alice, &bob).await.unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(asked(&net, licash_api::INQUIRE), 1);
+    assert_eq!(asked(&net, licash_api::LOCK), 1);
+}
+
+/// A lock of one note is not asked about.
+#[tokio::test]
+async fn a_lock_of_one_note_is_not_asked_about() {
+    let (net, alice, bob) = setup().await;
+    let lock = lock_ten(&alice, &bob).await.unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(asked(&net, licash_api::INQUIRE), 0);
+}
+
+/// A note the hub shows spent by another proposal is dropped before the
+/// lock is signed: with nothing else to lock, nothing reaches the hub.
+#[tokio::test]
+async fn a_lock_over_a_note_spent_elsewhere_is_not_signed() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    let lock = lock_ten(&alice, &bob).await;
+    assert!(matches!(&lock, Err(Error::Insufficient { .. })), "{lock:?}");
+    assert_eq!(asked(&net, licash_api::LOCK), 0);
+    assert!(alice.wallet.locks().unwrap().is_empty());
+    assert_eq!(gone_notes(&alice), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(7));
+}
+
+/// The note dropped, the lock is made over notes that remain, and the hub
+/// is never asked to lock the one spent elsewhere.
+#[tokio::test]
+async fn a_lock_over_a_note_spent_elsewhere_is_made_over_the_others() {
+    let (net, alice, bob) = stale_pair(&[7, 6, 6]).await;
+    let lock = lock_ten(&alice, &bob).await.unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(gone_notes(&alice), 1);
+    assert_eq!(asked(&net, licash_api::LOCK), 1);
+    let spent = alice.wallet.operation_notes(&lock.id).unwrap().spent;
+    assert!(spent.iter().all(|n| !n.gone), "{spent:?}");
+}
+
+/// An inquiry that fails leaves the lock unmade, its notes free: nothing
+/// was signed.
+#[tokio::test]
+async fn a_failing_inquiry_before_a_lock_of_several_notes_signs_nothing() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    for fault in [Fault::Lost, Fault::Refused(Code::Invalid)] {
+        net.fail(licash_api::INQUIRE, fault);
+        let lock = lock_ten(&alice, &bob).await;
+        assert!(
+            matches!(&lock, Err(Error::Unavailable { .. })),
+            "{fault:?}: {lock:?}"
+        );
+        assert_eq!(asked(&net, licash_api::LOCK), 0);
+        assert!(alice.wallet.locks().unwrap().is_empty());
+        assert_eq!(available(&alice.wallet), Msat::sats(12));
+    }
+}
+
+/// Alice's lock of 10 over a note spent elsewhere, a hub silent at the
+/// inquiry before it and failing at the refusal (the inquiries it answers
+/// are those of `then`, in order), which then refuses to void the request
+/// as spent: the lock is stuck, both notes reserved, until a hub proves the
+/// spent one.
+async fn stuck_lock(net: &Arc<Net>, alice: &Party_, bob: &Party_, then: &[Fault]) {
+    net.fail(licash_api::INQUIRE, Fault::Hushed);
+    net.fail(licash_api::INQUIRE, Fault::Lost);
+    for fault in then {
+        net.fail(licash_api::INQUIRE, *fault);
+    }
+    let refused = lock_ten(alice, bob).await;
+    assert!(
+        matches!(&refused, Err(Error::Refused { problem, .. }) if problem.code == Code::Spent),
+        "{refused:?}"
+    );
+}
+
+/// The void refused as spent, the hub proves the other input spent by
+/// another proposal: the lock is given up, its other input free, the one
+/// spent dropped.
+#[tokio::test]
+async fn a_refused_lock_whose_void_is_refused_as_spent_is_given_up_on_the_hubs_proof() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    stuck_lock(&net, &alice, &bob, &[]).await;
+    let (abandoned, refused, void_refused, ..) = marks(&alice);
+    assert!(abandoned.is_some_and(|why| why.contains("its void: Spent")));
+    assert!(refused.is_some() && void_refused.is_some_and(|v| v.starts_with("Spent: ")));
+    assert_eq!(asked(&net, licash_api::LOCK_VOID), 1);
+    assert_eq!(asked(&net, licash_api::INQUIRE), 3);
+    assert_eq!(gone_notes(&alice), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(6));
+    assert!(matches!(
+        lock_of(&alice, lock_hash(&PREIMAGE)).state,
+        LockState::Abandoned(_)
+    ));
+}
+
+/// The hub silent or failing at the recheck leaves the lock as it was:
+/// nothing is given up on missing data.
+#[tokio::test]
+async fn a_refused_lock_whose_void_is_refused_as_spent_stays_without_the_hubs_proof() {
+    for fault in [Fault::Hushed, Fault::Lost] {
+        let (net, alice, bob) = stale_pair(&[6, 6]).await;
+        stuck_lock(&net, &alice, &bob, &[fault]).await;
+        assert_eq!(asked(&net, licash_api::INQUIRE), 3);
+        assert!(marks(&alice).0.is_none());
+        assert_eq!(gone_notes(&alice), 0);
+        assert_eq!(available(&alice.wallet), Msat::ZERO);
+        assert!(matches!(
+            lock_of(&alice, lock_hash(&PREIMAGE)).state,
+            LockState::Refused(_)
+        ));
+    }
+}
+
+/// A lock stuck so, found on resume, is asked about once per resume: still
+/// stuck while the hub shows nothing, given up when it proves the spent
+/// note, and not asked about again after.
+#[tokio::test]
+async fn a_stuck_lock_is_given_up_on_resume_once_the_hub_proves_it() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    stuck_lock(&net, &alice, &bob, &[Fault::Hushed, Fault::Hushed]).await;
+    assert!(marks(&alice).2.is_some_and(|v| v.starts_with("Spent: ")));
+    assert_eq!(asked(&net, licash_api::INQUIRE), 3);
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, licash_api::INQUIRE), 4);
+    assert!(marks(&alice).0.is_none());
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+    let resumed = alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, licash_api::INQUIRE), 5);
+    assert_eq!(resumed.abandoned.len(), 1, "{resumed:?}");
+    assert!(marks(&alice).0.is_some());
+    assert_eq!(gone_notes(&alice), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(6));
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, licash_api::INQUIRE), 5);
+    assert_eq!(asked(&net, licash_api::LOCK_VOID), 1);
+}
+
+/// A void refused for another reason is asked about nothing on resume.
+#[tokio::test]
+async fn a_lock_whose_void_is_refused_for_another_reason_is_not_asked_about_on_resume() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    net.fail(licash_api::INQUIRE, Fault::Hushed);
+    net.fail(licash_api::INQUIRE, Fault::Lost);
+    net.fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let refused = lock_ten(&alice, &bob).await;
+    assert!(
+        matches!(&refused, Err(Error::Refused { .. })),
+        "{refused:?}"
+    );
+    assert!(marks(&alice).2.is_some_and(|v| v.starts_with("Fee: ")));
+    assert_eq!(asked(&net, licash_api::INQUIRE), 2);
+    alice.wallet.resume().await.unwrap();
+    assert_eq!(asked(&net, licash_api::INQUIRE), 2);
+    assert!(marks(&alice).0.is_none());
+    assert_eq!(gone_notes(&alice), 0);
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+}
+
+/// A row an earlier version left, its void refused as spent in the
+/// recorded text, is read the same.
+#[tokio::test]
+async fn a_row_recorded_with_a_void_refused_as_spent_is_given_up_on_resume() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    net.fail(licash_api::INQUIRE, Fault::Hushed);
+    net.fail(licash_api::INQUIRE, Fault::Lost);
+    net.fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    lock_ten(&alice, &bob).await.unwrap_err();
+    sql(
+        &alice,
+        "UPDATE locks SET void_refused = 'Spent: refused: an input is already spent'",
+    );
+    alice.wallet.resume().await.unwrap();
+    assert!(marks(&alice).0.is_some());
+    assert_eq!(gone_notes(&alice), 1);
+    assert_eq!(available(&alice.wallet), Msat::sats(6));
+}

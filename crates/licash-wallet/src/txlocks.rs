@@ -245,7 +245,13 @@ impl<T: Transport> Wallet<T> {
                 "expiry {expiry} outside what hub {url} admits above block {start}"
             )));
         }
-        let (keyset, selection) = self.select(hub, total, payees.len(), &fees.locking())?;
+        let (keyset, selection) = self
+            .unspent_selection(&url, || {
+                self.select(hub, total, payees.len(), &fees.locking())
+                    .map(Some)
+            })
+            .await?
+            .expect("a selection picked");
         let refund_fee = fees.refunding().due(1);
         let returned = selection
             .total

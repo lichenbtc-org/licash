@@ -9,7 +9,11 @@
 //! yet be recorded there, for the request carries its owners' signatures:
 //! its notes stay reserved, and the hub is asked to void the request,
 //! which issues its refund branch at once. Only an input shown spent by
-//! another proposal gives a lock up and frees its notes.
+//! another proposal gives a lock up and frees its notes: also when its
+//! void is refused as spent, which the hub's proof ends.
+//!
+//! A lock of several notes is asked about at its hub before it is signed,
+//! and one over a note shown spent is not made (`Wallet::unspent_selection`).
 //!
 //! The wallet reveals the preimage of a lock that pays it only well before
 //! the lock expires, while its hub must still pay it.
@@ -379,15 +383,23 @@ pub enum LockState {
 /// The branch a hub issued, its issuances and the preimage it paid on.
 type Settlement = (Branch, Issued, Option<[u8; 32]>);
 
+/// Whether `void`, the recorded text of a refused void, is a refusal as
+/// spent ([`Code::Spent`], as `Problem` displays it).
+fn void_refused_as_spent(void: &str) -> bool {
+    void.starts_with(&format!("{:?}: ", Code::Spent))
+}
+
 /// What asking a hub to void the lock request it refused came to.
 pub(crate) enum Voiding {
     /// Its refund kept: the lock is refused for good.
     Voided,
     /// The hub admitted the lock after all, and its certificate is kept.
     Certified,
-    /// The hub refused to void the request of a lock an earlier version
-    /// gave up, which was taken on again for it: given up as before, its
-    /// notes freed, for the reason it was given up.
+    /// The hub refused to void the request, and the lock is given up, its
+    /// notes freed, for the reason given: a lock an earlier version gave up,
+    /// which was taken on again for it, as before; or a lock whose void was
+    /// refused as spent, while the hub proves an input of it spent by
+    /// another proposal, which is dropped.
     Released(String),
     /// Nothing changed that ends the refusal: not asked, refused, not
     /// answered, or taken on elsewhere.
@@ -650,7 +662,11 @@ impl<T: Transport> Wallet<T> {
         // recovered as one: if the lock fails after it, the note is
         // there for the retry.
         let want = amount.saturating_add(fees.locking().due(1));
-        let direct = self.direct_lock(hub, amount, *payee == info.address, &fees, most)?;
+        let direct = self
+            .unspent_selection(url, || {
+                self.direct_lock(hub, amount, *payee == info.address, &fees, most)
+            })
+            .await?;
         let limits = match pays {
             Pays::Receipt {
                 max_fee,
@@ -778,6 +794,34 @@ impl<T: Transport> Wallet<T> {
             inputs,
             height: locks.height,
         })
+    }
+
+    /// What `pick` selects to lock, asked about at the hub at `url` before
+    /// it is signed if it spends more than one note: a request carries the
+    /// signature of every input, which its hub may keep, so a note spent
+    /// already by another proposal must not be signed along with others.
+    /// A note the hub shows so is dropped and `pick` made again, once; a
+    /// second selection that shows one too, or an inquiry that fails, ends
+    /// it with nothing signed.
+    pub(crate) async fn unspent_selection(
+        &self,
+        url: &str,
+        mut pick: impl FnMut() -> Result<Option<LockInputs>, Error>,
+    ) -> Result<Option<LockInputs>, Error> {
+        for attempt in 0..2 {
+            let picked = pick()?;
+            let Some((_, selection)) = &picked else {
+                return Ok(picked);
+            };
+            if selection.inputs.len() < 2 || self.all_unspent(url, &selection.inputs).await? {
+                return Ok(picked);
+            }
+            tracing::warn!(%url, attempt, "a note about to be locked is spent by another proposal");
+        }
+        Err(unavailable(
+            url,
+            "notes to lock are shown spent by another proposal: try again",
+        ))
     }
 
     fn direct_lock(
@@ -1116,7 +1160,11 @@ impl<T: Transport> Wallet<T> {
     /// - [`Code::Admitted`]: its certificate, asked as for any lock;
     /// - any other refusal: recorded, and the void never asked again; of a
     ///   lock an earlier version gave up, which [`crate::legacy`] took on
-    ///   again, that gives it up as before ([`Voiding::Released`]).
+    ///   again, that gives it up as before ([`Voiding::Released`]). A
+    ///   refusal as spent is then asked about the lock's inputs, once, and
+    ///   once more on each later call: the lock is given up, only on the
+    ///   hub's proof of an input spent by another proposal, which frees its
+    ///   other inputs (`give_up_refused`).
     ///
     /// Nothing else answered leaves the lock as it was, for the next step.
     pub(crate) async fn void_request(
@@ -1127,18 +1175,24 @@ impl<T: Transport> Wallet<T> {
         keyset: &Keyset,
         signed: &SignedProposal,
     ) -> Result<Voiding, Error> {
-        let open: bool = self.store.read(|c| {
+        let (refused, void_refused): (Option<String>, Option<String>) = self.store.read(|c| {
             Ok(c.query_row(
-                "SELECT refused IS NOT NULL AND void_refused IS NULL AND certificate IS NULL
-                    AND claimed_by IS NULL AND abandoned IS NULL
-                    AND id NOT IN (SELECT id FROM lock_settlements)
+                "SELECT CASE WHEN certificate IS NULL AND claimed_by IS NULL
+                        AND abandoned IS NULL AND id NOT IN (SELECT id FROM lock_settlements)
+                    THEN refused END, void_refused
                  FROM locks WHERE id = ?1",
                 [id.as_bytes()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
         })?;
-        if !open {
+        let Some(refused) = refused else {
             return Ok(Voiding::Waiting);
+        };
+        if let Some(void) = void_refused {
+            return match void_refused_as_spent(&void) {
+                true => self.give_up_refused(url, id, &refused, &void).await,
+                false => Ok(Voiding::Waiting),
+            };
         }
         let (_, info) = self.refresh_info(url).await?;
         if !info.features.iter().any(|f| f == FEATURE_LOCK_VOID) {
@@ -1178,9 +1232,39 @@ impl<T: Transport> Wallet<T> {
                     crate::legacy::release(tx, id)
                 })?;
                 tracing::warn!(id = %hex::encode(id.as_bytes()), %url, %reason, "refused lock not voided");
-                Ok(released.map_or(Voiding::Waiting, Voiding::Released))
+                match released {
+                    Some(reason) => Ok(Voiding::Released(reason)),
+                    None if problem.code == Code::Spent => {
+                        self.give_up_refused(url, id, &refused, &reason).await
+                    }
+                    None => Ok(Voiding::Waiting),
+                }
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Lock `id`, refused as `refused`, whose void its hub at `url` refused
+    /// as spent (`void`): given up, its other inputs freed, if the hub
+    /// proves an input of it spent by another proposal. Nothing short of
+    /// that proof frees them: a hub that shows none, or cannot be asked,
+    /// or shows the lock itself spending its inputs, leaves it as it is.
+    async fn give_up_refused(
+        &self,
+        url: &str,
+        id: &ProposalId,
+        refused: &str,
+        void: &str,
+    ) -> Result<Voiding, Error> {
+        let shown = self.spent_inputs(url, id).await;
+        let gone = shown.elsewhere(id);
+        if gone.is_empty() || shown.locks.iter().any(|(lock, _)| lock == id) {
+            return Ok(Voiding::Waiting);
+        }
+        let reason = format!("{refused}; its void: {void}");
+        match self.give_up(Step::Lock, id, &reason, &gone, &shown.locks)? {
+            true => Ok(Voiding::Released(reason)),
+            false => Ok(Voiding::Waiting),
         }
     }
 
@@ -2177,6 +2261,14 @@ mod tests {
     use super::*;
     use crate::Response;
     use licash::spend::ChainProfile;
+
+    #[test]
+    fn a_void_refusal_is_read_as_spent_by_the_text_a_problem_displays() {
+        let void = |code| Problem::new(code, "refused: an input is already spent").to_string();
+        assert!(void_refused_as_spent(&void(Code::Spent)));
+        assert!(!void_refused_as_spent(&void(Code::Fee)));
+        assert!(!void_refused_as_spent("an input is Spent: "));
+    }
 
     struct Idle;
 

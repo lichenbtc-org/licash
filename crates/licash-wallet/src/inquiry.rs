@@ -256,6 +256,18 @@ impl<T: Transport> Wallet<T> {
         self.check_held(held).await
     }
 
+    /// Whether the hub at `url` shows none of the notes `ys` spent, the
+    /// ones it does dropped, before they are signed into one request. Any
+    /// failure to ask is [`Error::Unavailable`], with nothing signed: a hub
+    /// that cannot say is not taken to have said nothing.
+    pub(crate) async fn all_unspent(&self, url: &str, ys: &[[u8; 64]]) -> Result<bool, Error> {
+        match self.check_notes(ys).await {
+            Ok(checked) => Ok(checked.dropped.is_zero()),
+            Err(Error::Refused { problem, .. }) => Err(unavailable(url, problem)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// [`Wallet::check`] of `held`, each note with its hub's URL, in URL order.
     async fn check_held(&self, held: Vec<(String, [u8; 64])>) -> Result<Checked, Error> {
         let mut checked = Checked::default();
