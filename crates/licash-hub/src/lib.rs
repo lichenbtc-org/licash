@@ -66,6 +66,7 @@ pub use licash::value::{own_lock_context, OWN_LOCK_PURPOSE};
 pub use locks::{Lock, Settled, Timing};
 pub use minted::Minted;
 pub use records::{LockRecord, Movement, MovementKind, Totals};
+pub use store::{released_payment, ReleasedPayment};
 pub use txlocks::Decision;
 
 /// The most grants a hub process makes for one note: a payer abandoning a

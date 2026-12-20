@@ -2,7 +2,10 @@
 //! their payers asked it to keep for their payees, for
 //! [`inbox::Terms::kept_for`], in the hub's database, the component `inbox`.
 //! Nothing in it is secret, and losing it loses only the payments kept:
-//! their payers mail them once no ack comes. Its sequence numbers start, at
+//! their payers mail them once no ack comes. A payment the hub's ledger
+//! holds as released, in every byte, is kept as a reference to it, the
+//! ledger never deleting it, with its note alone: the rest is read from the
+//! ledger when taken. Its sequence numbers start, at
 //! each opening, above the time of day in microseconds, so that they only
 //! grow even when the rows are lost or an older copy restored.
 
@@ -21,17 +24,26 @@ use licash_api::{
     inbox::{self, Entry, Feed, Receipt},
     Hex,
 };
-use licash_store::Kind;
+use licash_store::{Kind, Run, Step};
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// The component the inbox's table is, and its version.
 const COMPONENT: &str = "inbox";
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
+
+/// 2 adds `note`, which a payment kept as a reference to the ledger's
+/// release holds; the payments of rows of 1 are all in their JSON.
+const STEPS: &[Step] = &[Step {
+    from: 1,
+    run: Run::Sql("ALTER TABLE inbox_kept ADD COLUMN note BLOB;"),
+}];
 
 const SCHEMA: &str = "
 -- Each payment kept, by its proposal, as its payer asked: the tag its
 -- payee finds it by, the key it takes it with, the commitment to its ack,
--- and the ack once told. The payment is a Receipt, in JSON.
+-- and the ack once told. The payment is a Receipt, in JSON, or empty for
+-- one the ledger holds as released: then of the Receipt only its note, if
+-- any, is here.
 CREATE TABLE inbox_kept (
     seq INTEGER PRIMARY KEY,
     proposal BLOB NOT NULL UNIQUE,
@@ -41,7 +53,8 @@ CREATE TABLE inbox_kept (
     commitment BLOB NOT NULL,
     ack BLOB,
     payment TEXT NOT NULL,
-    kept_at INTEGER NOT NULL
+    kept_at INTEGER NOT NULL,
+    note BLOB
 ) STRICT;
 CREATE INDEX inbox_kept_by_key ON inbox_kept (key);
 CREATE INDEX inbox_kept_by_time ON inbox_kept (kept_at);
@@ -63,6 +76,7 @@ impl Inbox {
     /// kept one there, keeping payments on `terms`.
     pub fn open(path: &Path, terms: inbox::Terms) -> anyhow::Result<Self> {
         let mut conn = licash_store::open(path, Kind::Hub)?;
+        licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS)?;
         licash_store::component(&mut conn, COMPONENT, VERSION, SCHEMA)?;
         let micros = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -101,10 +115,10 @@ impl Inbox {
         receipt: &Receipt,
     ) -> anyhow::Result<()> {
         let (tag, key, commitment) = keep.decode()?;
-        let payment = serde_json::to_string(receipt)?;
         let now = now();
         let mut conn = self.conn();
         let tx = licash_store::begin(&mut conn)?;
+        let (payment, note) = stored(&tx, id, receipt)?;
         tx.execute(
             "DELETE FROM inbox_kept WHERE kept_at < ?1",
             [now.saturating_sub(self.terms.kept_for)],
@@ -114,8 +128,9 @@ impl Inbox {
         let next = self.next.load(Ordering::Relaxed);
         let seq = last.map_or(next, |last| (last + 1).max(next));
         let kept = tx.execute(
-            "INSERT INTO inbox_kept (seq, proposal, ephemeral, tag, key, commitment, payment, kept_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (proposal) DO NOTHING",
+            "INSERT INTO inbox_kept
+                 (seq, proposal, ephemeral, tag, key, commitment, payment, kept_at, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (proposal) DO NOTHING",
             params![
                 seq,
                 id.as_bytes(),
@@ -124,7 +139,8 @@ impl Inbox {
                 key,
                 commitment,
                 payment,
-                now
+                now,
+                note
             ],
         )?;
         tx.commit()?;
@@ -161,19 +177,24 @@ impl Inbox {
     /// kept under its key.
     pub fn take(&self, asked: &[(u64, [u8; 32])]) -> anyhow::Result<Vec<Option<Receipt>>> {
         let conn = self.conn();
-        let mut query =
-            conn.prepare("SELECT payment FROM inbox_kept WHERE seq = ?1 AND key = ?2")?;
+        let mut query = conn.prepare(
+            "SELECT payment, note, proposal FROM inbox_kept WHERE seq = ?1 AND key = ?2",
+        )?;
         asked
             .iter()
             .map(|(seq, key)| {
                 let seq = i64::try_from(*seq).unwrap_or(i64::MAX);
-                let payment: Option<String> = query
-                    .query_row(params![seq, key], |r| r.get(0))
+                let kept: Option<(String, Option<Vec<u8>>, [u8; 32])> = query
+                    .query_row(params![seq, key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .optional()?;
-                Ok(match payment {
-                    Some(payment) => Some(serde_json::from_str(&payment)?),
-                    None => None,
+                kept.map(|(payment, note, id)| {
+                    if payment.is_empty() {
+                        referred(&conn, &id, note)
+                    } else {
+                        Ok(serde_json::from_str(&payment)?)
+                    }
                 })
+                .transpose()
             })
             .collect()
     }
@@ -209,6 +230,43 @@ impl Inbox {
             })
             .collect()
     }
+}
+
+/// How `receipt` of proposal `id` is kept: its JSON, and no note, unless
+/// the ledger in `conn`'s file holds that very release, then no JSON and
+/// the note alone. Of a file without the ledger, or another release of
+/// the proposal, it is kept in full.
+fn stored(
+    conn: &Connection,
+    id: &ProposalId,
+    receipt: &Receipt,
+) -> anyhow::Result<(String, Option<Vec<u8>>)> {
+    let same = licash_hub::released_payment(conn, id.as_bytes())?.is_some_and(|released| {
+        released.keyset == receipt.keyset.0
+            && released.signed == receipt.signed.0
+            && released.unlock == receipt.unlock.0
+    });
+    if same {
+        Ok((
+            String::new(),
+            receipt.note.as_ref().map(|note| note.0.clone()),
+        ))
+    } else {
+        Ok((serde_json::to_string(receipt)?, None))
+    }
+}
+
+/// The payment kept as a reference to the ledger's release of proposal
+/// `id`, with its `note`: an error if the ledger holds none.
+fn referred(conn: &Connection, id: &[u8; 32], note: Option<Vec<u8>>) -> anyhow::Result<Receipt> {
+    let released = licash_hub::released_payment(conn, id)?
+        .with_context(|| format!("no release of {} in the ledger", hex::encode(id)))?;
+    Ok(Receipt {
+        keyset: Hex(released.keyset),
+        signed: Hex(released.signed),
+        unlock: Hex(released.unlock),
+        note: note.map(Hex),
+    })
 }
 
 fn now() -> i64 {
@@ -386,6 +444,194 @@ mod tests {
         let rest = inbox.feed(first.entries.last().unwrap().seq).unwrap();
         assert_eq!(rest.entries.len(), 1);
         assert!(!rest.more);
+    }
+
+    /// A hub's database in `dir` with its ledger, holding the grant of
+    /// proposal `n` released as `receipt(n)` is, and that of `n + 1` not.
+    fn ledger_releasing(dir: &std::path::Path, n: u8) -> std::path::PathBuf {
+        let db = dir.join("hub.sqlite");
+        licash_hub::Hub::init(&dir.join("seed"), &db).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        let keyset: Vec<u8> = conn
+            .query_row("SELECT id FROM keysets", [], |r| r.get(0))
+            .unwrap();
+        for (id, released) in [(n, true), (n + 1, false)] {
+            conn.execute(
+                "INSERT INTO proposals (id, keyset, created_at) VALUES (?1, ?2, 1)",
+                params![[id; 32], keyset],
+            )
+            .unwrap();
+            let (signed, at) = if released {
+                (Some(receipt(id).signed.0), Some(1))
+            } else {
+                (None, None)
+            };
+            conn.execute(
+                "INSERT INTO grants (id, offer, salt, signed, released_at)
+                 VALUES (?1, x'00', x'00', ?2, ?3)",
+                params![[id; 32], signed, at],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO released_unlocks (id, unlock) VALUES (?1, ?2)",
+            params![[n; 32], receipt(n).unlock.0],
+        )
+        .unwrap();
+        db
+    }
+
+    fn released(db: &Path, n: u8) -> Receipt {
+        let conn = Connection::open(db).unwrap();
+        let keyset: Vec<u8> = conn
+            .query_row("SELECT id FROM keysets", [], |r| r.get(0))
+            .unwrap();
+        Receipt {
+            keyset: Hex(keyset),
+            note: Some(Hex(vec![n; inbox::NOTE_SEALED])),
+            ..receipt(n)
+        }
+    }
+
+    fn stored_form(inbox: &Inbox, n: u8) -> (String, Option<Vec<u8>>) {
+        inbox
+            .conn()
+            .query_row(
+                "SELECT payment, note FROM inbox_kept WHERE proposal = ?1",
+                [[n; 32]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    fn taken(inbox: &Inbox, n: u8) -> anyhow::Result<Option<Receipt>> {
+        let seq = inbox.feed(0).unwrap().entries[usize::from(n) - 1].seq;
+        Ok(inbox.take(&[(seq, inbox::key(&[n; 32]))])?.remove(0))
+    }
+
+    #[test]
+    fn a_payment_the_ledger_released_is_kept_as_a_reference_and_taken_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ledger_releasing(dir.path(), 1);
+        let inbox = Inbox::open(&db, Default::default()).unwrap();
+        let id = ProposalId::from_bytes([1; 32]);
+        let whole = released(&db, 1);
+        inbox.keep(&id, &[2; 33], &keep(1).0, &whole).unwrap();
+        assert_eq!(
+            stored_form(&inbox, 1),
+            (String::new(), Some(vec![1; inbox::NOTE_SEALED]))
+        );
+        let got = taken(&inbox, 1).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&got).unwrap(),
+            serde_json::to_value(&whole).unwrap()
+        );
+
+        let seq = inbox.feed(0).unwrap().entries[0].seq;
+        let wrong = inbox.take(&[(seq, [0; 32])]).unwrap();
+        assert!(wrong[0].is_none(), "not without its key");
+
+        let id = ProposalId::from_bytes([3; 32]);
+        let bare = Receipt {
+            note: None,
+            ..whole
+        };
+        inbox.keep(&id, &[2; 33], &keep(3).0, &bare).unwrap();
+        assert_eq!(
+            stored_form(&inbox, 3).0,
+            serde_json::to_string(&bare).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_payment_differing_from_the_release_is_kept_whole() {
+        for field in 0..3 {
+            let dir = tempfile::tempdir().unwrap();
+            let db = ledger_releasing(dir.path(), 1);
+            let mut other = released(&db, 1);
+            [&mut other.keyset, &mut other.signed, &mut other.unlock][field].0[0] ^= 1;
+            let inbox = Inbox::open(&db, Default::default()).unwrap();
+            let id = ProposalId::from_bytes([1; 32]);
+            inbox.keep(&id, &[2; 33], &keep(1).0, &other).unwrap();
+            let kept = stored_form(&inbox, 1);
+            assert_eq!(kept, (serde_json::to_string(&other).unwrap(), None));
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = ledger_releasing(dir.path(), 1);
+        let inbox = Inbox::open(&db, Default::default()).unwrap();
+        for n in [2, 7] {
+            let id = ProposalId::from_bytes([n; 32]);
+            let own = Receipt {
+                note: None,
+                ..released(&db, n)
+            };
+            inbox.keep(&id, &[2; 33], &keep(n).0, &own).unwrap();
+            let kept = stored_form(&inbox, n);
+            assert_eq!(kept, (serde_json::to_string(&own).unwrap(), None));
+        }
+    }
+
+    #[test]
+    fn a_hub_without_a_ledger_keeps_payments_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
+        let id = ProposalId::from_bytes([1; 32]);
+        inbox.keep(&id, &[2; 33], &keep(1).0, &receipt(1)).unwrap();
+        let kept = stored_form(&inbox, 1);
+        assert_eq!(kept, (serde_json::to_string(&receipt(1)).unwrap(), None));
+        assert_eq!(taken(&inbox, 1).unwrap().unwrap().unlock, receipt(1).unlock);
+    }
+
+    #[test]
+    fn payments_kept_before_references_are_still_taken_after_the_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::testing::hub_file(dir.path());
+        let mut conn = licash_store::open(&path, Kind::Hub).unwrap();
+        let v1 = SCHEMA.replace(",\n    note BLOB", "");
+        assert!(!v1.contains("note BLOB"));
+        licash_store::component(&mut conn, COMPONENT, 1, &v1).unwrap();
+        let legacy = Receipt {
+            note: Some(Hex(vec![5; inbox::NOTE_SEALED])),
+            ..receipt(1)
+        };
+        let (tag, key, commitment) = keep(1).0.decode().unwrap();
+        conn.execute(
+            "INSERT INTO inbox_kept (seq, proposal, ephemeral, tag, key, commitment, payment, kept_at)
+             VALUES (10, ?1, x'02', ?2, ?3, ?4, ?5, ?6)",
+            params![[1u8; 32], tag, key, commitment, serde_json::to_string(&legacy).unwrap(), now()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let inbox = Inbox::open(&path, Default::default()).unwrap();
+        let version = licash_store::component_version(&inbox.conn(), COMPONENT).unwrap();
+        assert_eq!(version, Some(VERSION));
+        let got = taken(&inbox, 1).unwrap().unwrap();
+        assert_eq!(got.unlock, legacy.unlock);
+        assert_eq!(got.note.unwrap().0, vec![5; inbox::NOTE_SEALED]);
+        assert_eq!(stored_form(&inbox, 1).1, None);
+        let id = ProposalId::from_bytes([2; 32]);
+        inbox.keep(&id, &[2; 33], &keep(2).0, &receipt(2)).unwrap();
+        assert_eq!(inbox.feed(0).unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn a_reference_without_its_release_is_an_error_when_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ledger_releasing(dir.path(), 1);
+        let inbox = Inbox::open(&db, Default::default()).unwrap();
+        let id = ProposalId::from_bytes([1; 32]);
+        inbox
+            .keep(&id, &[2; 33], &keep(1).0, &released(&db, 1))
+            .unwrap();
+        inbox
+            .conn()
+            .execute("DELETE FROM released_unlocks", [])
+            .unwrap();
+        let seq = inbox.feed(0).unwrap().entries[0].seq;
+        assert!(inbox.take(&[(seq, [0; 32])]).unwrap()[0].is_none());
+        assert!(taken(&inbox, 1).is_err());
     }
 
     #[test]

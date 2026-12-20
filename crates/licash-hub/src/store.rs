@@ -22,7 +22,7 @@ use std::{
 };
 
 use licash_store::Kind;
-use rusqlite::{Connection, Savepoint, Transaction};
+use rusqlite::{Connection, OptionalExtension, Savepoint, Transaction};
 
 use crate::Error;
 
@@ -332,6 +332,42 @@ CREATE TABLE released_unlocks (
     unlock BLOB NOT NULL
 ) STRICT;
 ";
+
+/// The permanent ledger fields of a released payment.
+pub struct ReleasedPayment {
+    pub keyset: Vec<u8>,
+    pub signed: Vec<u8>,
+    pub unlock: Vec<u8>,
+}
+
+/// Look up a release in the inbox's transaction. A standalone inbox
+/// without the ledger and its unlocks has no releases to reference.
+pub fn released_payment(
+    conn: &Connection,
+    id: &[u8; 32],
+) -> Result<Option<ReleasedPayment>, licash_store::Error> {
+    let ledger = licash_store::component_version(conn, COMPONENT)? == Some(VERSION);
+    let unlocks = licash_store::component_version(conn, UNLOCKS)? == Some(UNLOCKS_VERSION);
+    if !(ledger && unlocks) {
+        return Ok(None);
+    }
+    let released = conn
+        .query_row(
+            "SELECT p.keyset, g.signed, u.unlock FROM grants g
+             JOIN proposals p ON p.id = g.id JOIN released_unlocks u ON u.id = g.id
+             WHERE g.id = ?1 AND g.signed IS NOT NULL",
+            [id],
+            |r| {
+                Ok(ReleasedPayment {
+                    keyset: r.get(0)?,
+                    signed: r.get(1)?,
+                    unlock: r.get(2)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(released)
+}
 
 /// The notes the hub issued its operator's payees against what it lent
 /// ([`crate::Hub::mint`]), a component of its own beside the ledger's: a
