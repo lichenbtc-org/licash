@@ -147,7 +147,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 4), ("wallet".to_owned(), 13)]
+        [("provider".to_owned(), 4), ("wallet".to_owned(), 14)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
