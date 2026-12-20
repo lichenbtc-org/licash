@@ -124,7 +124,7 @@ impl<T: Transport> Wallet<T> {
         description: [u8; 32],
         expiry: Option<u32>,
         feature: &str,
-    ) -> Result<Order, Error> {
+    ) -> Result<(Order, Info), Error> {
         let info = self.hub_info(url).await?;
         let locks = info
             .locks
@@ -143,14 +143,15 @@ impl<T: Transport> Wallet<T> {
         let keyset = sets
             .first()
             .ok_or_else(|| unavailable(url, "no receipt keyset"))?;
-        Ok(Order::new(
+        let order = Order::new(
             recipient,
             *keyset.id(),
             self.network(),
             expiry,
             amount,
             description,
-        ))
+        );
+        Ok((order, info))
     }
 
     /// Lock payment to a signed invoice. Its acceptance identifies the order.
@@ -175,7 +176,7 @@ impl<T: Transport> Wallet<T> {
         description: [u8; 32],
         expiry: Option<u32>,
     ) -> Result<(Lock, Order), Error> {
-        let order = self
+        let (order, _) = self
             .receipt_order(
                 url,
                 payee,

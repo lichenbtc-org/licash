@@ -87,7 +87,7 @@ impl<T: Transport> Wallet<T> {
                 "this wallet receives only at its main address: no one-time invoice".into(),
             ));
         }
-        let mut order = self
+        let (mut order, _) = self
             .receipt_order(
                 url,
                 self.address(),

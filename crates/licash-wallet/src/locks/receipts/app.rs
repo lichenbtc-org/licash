@@ -393,7 +393,7 @@ impl<T: Transport> Wallet<T> {
         amount_msat: u64,
         description: String,
         expiry: Option<u32>,
-    ) -> Result<Offer, Error> {
+    ) -> Result<(Offer, Info), Error> {
         let hub = self.receipt_hub(&url)?;
         let payment = code.trim().parse::<PaymentCode>()?;
         let code = payment.licash.ok_or_else(bad)?;
@@ -406,7 +406,7 @@ impl<T: Transport> Wallet<T> {
         {
             return Err(bad());
         }
-        let order = self
+        let (order, info) = self
             .receipt_order(
                 &url,
                 code.address,
@@ -416,15 +416,16 @@ impl<T: Transport> Wallet<T> {
                 licash_api::FEATURE_SIGNATURE_LOCKS,
             )
             .await?;
-        Ok(Offer {
+        let offer = Offer {
             url,
             id: None,
             data: hex::encode(order.to_bytes()),
             description,
-        })
+        };
+        Ok((offer, info))
     }
 
-    async fn preview(&self, offer: Offer) -> Result<Value, Error> {
+    async fn preview(&self, offer: Offer, fetched: Option<Info>) -> Result<Value, Error> {
         if offer.id.is_some() {
             return Err(bad());
         }
@@ -436,7 +437,10 @@ impl<T: Transport> Wallet<T> {
         if let Some(inv) = &invoice {
             self.store.read(|c| check_unused(c, &inv.to_bytes()))?;
         }
-        let info = self.hub_info(&offer.url).await?;
+        let info = match fetched {
+            Some(info) => info,
+            None => self.hub_info(&offer.url).await?,
+        };
         let (hub, known) = self.hub(&offer.url)?;
         let feature = if invoice.is_some() {
             FEATURE_POINT_LOCKS
@@ -588,15 +592,17 @@ impl<T: Transport> Wallet<T> {
                 amount_msat,
                 description,
             } => {
-                let offer = match (text, url, code, amount_msat, description) {
-                    (Some(text), None, None, None, None) => Offer::parse(&text)?,
+                let (offer, info) = match (text, url, code, amount_msat, description) {
+                    (Some(text), None, None, None, None) => (Offer::parse(&text)?, None),
                     (None, Some(url), Some(code), Some(amount), Some(description)) => {
-                        self.static_offer(url, code, amount, description, None)
-                            .await?
+                        let (offer, info) = self
+                            .static_offer(url, code, amount, description, None)
+                            .await?;
+                        (offer, Some(info))
                     }
                     _ => return Err(bad()),
                 };
-                self.preview(offer).await?
+                self.preview(offer, info).await?
             }
             Action::Pay {
                 text,
@@ -621,7 +627,7 @@ impl<T: Transport> Wallet<T> {
                 max_locked_msat,
                 expiry,
             } => {
-                let offer = self
+                let (offer, _) = self
                     .static_offer(url, code, amount_msat, description, expiry)
                     .await?;
                 self.hand_over(offer, max_fee_msat, max_locked_msat, expiry)
