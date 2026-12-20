@@ -51,7 +51,8 @@ pub struct Policy {
     /// What the port's server says first (`SSH-`), if anything: a port
     /// that takes a connection but says not that is not up yet.
     pub greeting: Option<String>,
-    /// The most machines rented at once.
+    /// The most machines rented at once, released ones not counted; all
+    /// open rentals, those included, are at most twice as many.
     pub machines: usize,
     /// Hours a market keeps a machine unless extended, where it keeps a
     /// lease: what a machine costs at most once the fleet is gone.
@@ -300,9 +301,8 @@ impl Fleet {
     pub async fn rent(&self, env: &[(String, String)]) -> Result<Machine> {
         let _turn = self.turn.lock().await;
         let open = self.ledger().open_entries()?;
-        let live = open.iter().filter(|e| e.release_at.is_none()).count();
-        if live >= self.policy.machines {
-            bail!("{live} machines rented, the most configured");
+        if let Some(full) = self.full()? {
+            bail!("{full}");
         }
         let busy: HashSet<(String, String)> = open
             .iter()
@@ -356,6 +356,10 @@ impl Fleet {
             if skipped.contains(&i) || tries >= TRIES {
                 continue;
             }
+            if let Some(full) = self.full()? {
+                why.push(full);
+                break;
+            }
             let market = &*self.markets[i];
             if !funded.contains(&i) {
                 let need = offer.usd_hour * f64::from(self.policy.lease_hours.max(1));
@@ -400,6 +404,27 @@ impl Fleet {
         };
         self.problem("rent", Some(format!("no machine could be rented: {what}")));
         bail!("no machine rented: {what}")
+    }
+
+    /// Why no machine is to be rented now, if the ledger holds as many as
+    /// the policy allows: `machines` rented and not released, or twice that
+    /// many open, those released and not yet ended being billed still.
+    fn full(&self) -> Result<Option<String>> {
+        let open = self.ledger().open_entries()?;
+        let live = open.iter().filter(|e| e.release_at.is_none()).count();
+        let most = self.policy.machines;
+        Ok(if live >= most {
+            Some(format!("{live} machines rented, the most configured"))
+        } else if open.len() >= most.saturating_mul(2) {
+            Some(format!(
+                "{} rentals open, {} of them released and not yet ended, \
+                 the most allowed",
+                open.len(),
+                open.len() - live
+            ))
+        } else {
+            None
+        })
     }
 
     /// Rent one offer: the machine, or why not and whether its market is
@@ -494,8 +519,8 @@ impl Fleet {
             "rented"
         );
         if let Some(why) = rental.as_ref().and_then(|r| self.too_dear(r)) {
-            let _ = self.release(&tag, &why).await;
-            return Err((anyhow::anyhow!(why), false));
+            let unreleased = self.release(&tag, &why).await.is_err();
+            return Err((anyhow::anyhow!(why), unreleased));
         }
         self.held
             .lock()
@@ -893,17 +918,21 @@ impl Fleet {
                         tag,
                         "released, yet listed: released again"
                     );
-                    if let Err(e) = market.release(&r.id).await {
-                        warn!(market = name, id = r.id, "release: {e}");
-                        if now() - ended >= RELEASE_FAILING {
-                            let what = format!(
-                                "{name} rental {} still listed {} minutes after its \
-                                 release, billed meanwhile: {e}",
-                                r.id,
-                                (now() - ended) / 60
-                            );
-                            failing.insert(format!("{again}{}", r.id), (what, None));
+                    let refused = match market.release(&r.id).await {
+                        Ok(()) => String::new(),
+                        Err(e) => {
+                            warn!(market = name, id = r.id, "release: {e}");
+                            format!(": {e}")
                         }
+                    };
+                    if now() - ended >= RELEASE_FAILING {
+                        let what = format!(
+                            "{name} rental {} still listed {} minutes after its \
+                             release, billed meanwhile{refused}",
+                            r.id,
+                            (now() - ended) / 60
+                        );
+                        failing.insert(format!("{again}{}", r.id), (what, None));
                     }
                 }
             }
@@ -1487,6 +1516,78 @@ mod tests {
         f.reconcile().await.unwrap();
         assert_eq!(vb.lock().unwrap().released, ["vast1"]);
         assert!(entries(&f).is_empty());
+    }
+
+    #[tokio::test]
+    async fn rentals_pending_release_stay_within_twice_the_machines() {
+        let dir = tempfile::tempdir().unwrap();
+        let offers = (0..8).map(|i| offer(&i.to_string(), 0.2)).collect();
+        let (vast, vb) = market("vast", true, offers);
+        let f = fleet(dir.path(), vec![vast], policy(1));
+        vb.lock().unwrap().release_fails = 50;
+        let mut rented = 0;
+        for _ in 0..5 {
+            if let Ok(m) = f.rent(&[]).await {
+                rented += 1;
+                assert!(f.release(&m.tag, "not needed").await.is_err());
+            }
+        }
+        assert_eq!(rented, 2);
+        assert_eq!(vb.lock().unwrap().rentals.len(), 2);
+        let e = f.rent(&[]).await.unwrap_err().to_string();
+        assert!(e.contains("rentals open"), "{e}");
+        assert!(f.held().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_rent_on_a_dear_market_leaves_one_release_pending_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let offers = (0..8).map(|i| offer(&i.to_string(), 0.2)).collect();
+        let (vast, vb) = market("vast", true, offers);
+        {
+            let mut b = vb.lock().unwrap();
+            b.dearer = Some(0.9);
+            b.release_fails = 50;
+        }
+        let f = fleet(dir.path(), vec![vast], policy(1));
+        let e = f.rent(&[]).await.unwrap_err().to_string();
+        assert!(e.contains("more than allowed"), "{e}");
+        assert_eq!(vb.lock().unwrap().rentals.len(), 1);
+        assert_eq!(vb.lock().unwrap().asked, 1);
+        assert_eq!(entries(&f).len(), 1);
+
+        vb.lock().unwrap().release_fails = 0;
+        f.reconcile().await.unwrap();
+        assert!(entries(&f).is_empty());
+        assert!(vb.lock().unwrap().rentals.is_empty());
+        vb.lock().unwrap().dearer = None;
+        assert!(f.rent(&[]).await.is_ok(), "the slot is free");
+    }
+
+    #[tokio::test]
+    async fn a_release_accepted_yet_listed_is_a_problem_after_a_quarter_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, vb) = market("vast", true, vec![offer("5", 0.2)]);
+        let f = fleet(dir.path(), vec![vast], policy(1));
+        let m = f.rent(&[]).await.unwrap();
+        let mut listed = vb.lock().unwrap().rentals[0].clone();
+        f.release(&m.tag, "done").await.unwrap();
+        assert!(entries(&f).is_empty());
+        listed.tag = Some(m.tag.clone());
+        vb.lock().unwrap().rentals.push(listed.clone());
+        f.reconcile().await.unwrap();
+        assert!(f.problems().is_empty(), "not yet a quarter hour");
+        assert_eq!(vb.lock().unwrap().rentals.len(), 0, "released again");
+
+        vb.lock().unwrap().rentals.push(listed);
+        let c = rusqlite::Connection::open(dir.path().join("rentals.sqlite")).unwrap();
+        c.execute("UPDATE rentals SET ended_at = ended_at - 7200", [])
+            .unwrap();
+        drop(c);
+        f.reconcile().await.unwrap();
+        let told = f.problems();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].what.contains("still listed"), "{told:?}");
     }
 
     #[tokio::test]

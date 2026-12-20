@@ -1552,6 +1552,12 @@ for SSH, checking the machine's host key.
 
 - `--rent-machines N` (1): the most machines rented at once. Fixed: the hub
   never rents more, and admits only what these and its own prover can make.
+  A machine released but not yet confirmed ended by its market (its release
+  failed) is billed still: it frees no slot of this count, but all open
+  rentals, those and the machines rented, are never more than twice N, and
+  both counts are checked before every offer tried. A release the market
+  accepted while the machine stays listed is repeated, and told to the
+  operator after 15 minutes.
 - `--rent-usd-hour` (1.0): the most a machine may cost an hour, as billed:
   one its host repriced between the offer and the rent is released once
   listed, at most a few minutes of it paid.

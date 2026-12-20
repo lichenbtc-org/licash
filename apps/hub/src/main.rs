@@ -148,7 +148,8 @@ struct Rent {
     rent_keys: Vec<String>,
     /// The most machines rented at once (`--rent-key`): as many proofs as
     /// these make at once, the hub admits and defends. Fixed: the hub
-    /// never rents more.
+    /// never rents more, and while ones it released are still billed, at
+    /// most twice this many are open in all.
     #[arg(
         long = "rent-machines",
         value_name = "N",
