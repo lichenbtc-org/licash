@@ -23,8 +23,8 @@ const at = (secondsAgo: number) => Math.floor(Date.now() / 1000) - secondsAgo;
 const DAY = 2_880;
 
 const hubs = (many: boolean, signatures: boolean) => [
-  { url: HUB, invoices: true, signatures },
-  ...(many ? [{ url: OTHER_HUB, invoices: true, signatures }] : []),
+  { url: HUB, invoices: true, signatures, height: TOP },
+  ...(many ? [{ url: OTHER_HUB, invoices: true, signatures, height: TOP }] : []),
 ];
 
 const line = (l: Record<string, unknown>) => ({
@@ -113,14 +113,14 @@ function receiptAction(setup: Setup) {
         await sleep(setup.hubsDelay ?? 1500);
         return JSON.stringify(hubs(setup.many === true, setup.noSignatures !== true));
       case "inspect":
-        return JSON.stringify(request.text?.startsWith("licash-proof:") ? inspected.proof : request.text === OFFER_TEXT ? inspected.offer : inspected.invoice);
+        return JSON.stringify({ height: TOP, ...(request.text?.startsWith("licash-proof:") ? inspected.proof : request.text === OFFER_TEXT ? inspected.offer : inspected.invoice) });
       case "invoice":
-        return JSON.stringify({ text: text("licash-receipt:", "new1q2z"), expiry: TOP + DAY });
+        return JSON.stringify({ text: text("licash-receipt:", "new1q2z"), expiry: TOP + DAY, height: TOP });
       case "invoices":
         return JSON.stringify(setup.invoices ?? []);
       case "preview":
         await sleep(setup.previewDelay ?? 0);
-        return JSON.stringify(previewed);
+        return JSON.stringify({ ...previewed, height: TOP });
       case "pay":
       case "send":
         return JSON.stringify({ text: OFFER_TEXT, id: ids.lock, expiry: TOP + DAY, delivered: request.action === "send" });

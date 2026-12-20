@@ -2,7 +2,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { leftWords, receipts, syncDue, SYNC_EVERY_MS, untilWords, type IssuedInvoice, type ReceiptLine } from "./receipts-logic";
+import { knownHeight, leftWords, onHeight, receipts, syncDue, SYNC_EVERY_MS, untilWords, type IssuedInvoice, type ReceiptLine } from "./receipts-logic";
 import type { Failure } from "./types";
 import { blockSeconds } from "./vault-logic";
 
@@ -21,16 +21,23 @@ export const ReceiptContext = createContext<ReceiptLines | null>(null);
 
 export const useReceiptLines = () => useContext(ReceiptContext)!;
 
+/** The chain's height as known now: the scan's, or the highest a receipt answer has said, whichever is more; 0 while neither is known. */
+const heightNow = (scan: number | undefined): number => Math.max(scan ?? 0, knownHeight());
+
 /** When blocks `expiry` comes, in time and not in blocks, by the chain's height now. */
 export function useExpiry(): { until: (expiry: number) => string; left: (expiry: number) => string | null } {
   const state = useHostState();
-  const height = state?.scan?.height ?? 0;
+  const [, learned] = useState(0);
+  useEffect(() => onHeight(() => learned((n) => n + 1)), []);
+  const height = heightNow(state?.scan?.height);
   const secs = blockSeconds(state?.network ?? null);
   return { until: (expiry) => untilWords(expiry, height, secs), left: (expiry) => leftWords(expiry, height, secs) };
 }
 
 export function useWalletReceipts(): ReceiptLines {
   const core = useCore();
+  const scanHeight = useRef<number | undefined>(undefined);
+  scanHeight.current = useHostState()?.scan?.height;
   const [lines, setLines] = useState<ReceiptLine[] | null>(null);
   const [invoices, setInvoices] = useState<IssuedInvoice[]>([]);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -53,6 +60,8 @@ export function useWalletReceipts(): ReceiptLines {
       try {
         const found = await receipts.sync(core);
         const mine = await invoicesOf();
+        // Time is said by the chain's height: while none is known, the hubs say it.
+        if (heightNow(scanHeight.current) === 0) await receipts.hubs(core).catch(() => []);
         if (live) {
           setLines(found);
           if (mine) setInvoices(mine);

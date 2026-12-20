@@ -136,9 +136,28 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 const isText = (x: unknown): x is string => typeof x === "string";
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
+let known = 0;
+const heightListeners = new Set<() => void>();
+
+/** The highest chain height any receipt answer has said this session; 0 until one has. */
+export const knownHeight = (): number => known;
+
+/** Takes the `height` an answer may carry (missing, null or not a count: ignored, as an older core says none); tells whoever shows time of a new one. */
+export function learnHeight(x: unknown): void {
+  if (!isObject(x) || !isCount(x.height) || x.height <= known) return;
+  known = x.height;
+  heightListeners.forEach((listener) => listener());
+}
+
+export const onHeight = (listener: () => void): (() => void) => {
+  heightListeners.add(listener);
+  return () => void heightListeners.delete(listener);
+};
+
 const isAttribution = (x: unknown): x is ReceiptAttribution => x === "invoice" || x === "offer";
 
 function inspection(x: unknown): ReceiptInspection | ReceiptProof {
+  learnHeight(x);
   if (!isObject(x) || !isCount(x.amount_msat) || !isText(x.description) || !isCount(x.expiry) || !isText(x.url) || !isAttribution(x.attribution)) throw UNEXPECTED;
   const { amount_msat, description, expiry, url, attribution } = x;
   if (x.kind === "proof") {
@@ -162,6 +181,7 @@ function inspection(x: unknown): ReceiptInspection | ReceiptProof {
 }
 
 function preview(x: unknown): ReceiptPreview {
+  learnHeight(x);
   if (!isObject(x) || !isCount(x.fee_msat) || !isCount(x.locked_msat) || !isCount(x.expiry) || !isCount(x.amount_msat) || !isText(x.url)) throw UNEXPECTED;
   return { fee_msat: x.fee_msat, locked_msat: x.locked_msat, expiry: x.expiry, amount_msat: x.amount_msat, url: x.url };
 }
@@ -172,6 +192,7 @@ function handover(x: unknown): ReceiptHandover {
 }
 
 function issued(x: unknown): ReceiptIssued {
+  learnHeight(x);
   if (!isObject(x) || !isText(x.text) || x.text === "" || !isCount(x.expiry)) throw UNEXPECTED;
   return { text: x.text, expiry: x.expiry };
 }
@@ -215,6 +236,7 @@ function list<T>(x: unknown, each: (item: unknown) => T): T[] {
 }
 
 function hub(x: unknown): ReceiptHub {
+  learnHeight(x);
   if (!isObject(x) || !isText(x.url) || typeof x.invoices !== "boolean" || typeof x.signatures !== "boolean") throw UNEXPECTED;
   return { url: x.url, invoices: x.invoices, signatures: x.signatures };
 }
