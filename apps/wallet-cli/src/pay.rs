@@ -21,7 +21,7 @@ use licash_wallet::{
     Target, ViaQuote, Wallet,
 };
 
-use crate::{payout, say, Paying};
+use crate::{payout, receipt, say, Paying};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -84,6 +84,15 @@ pub struct Args {
     /// with a reference.
     #[arg(long)]
     no_keep: bool,
+    /// Pay a Licash payment code for a signed receipt, locked until the payee
+    /// accepts it: refused if the code is not a Licash code. A
+    /// `licash-receipt:` invoice needs no flag.
+    #[arg(long)]
+    require_receipt: bool,
+    /// What the receipt is for, in plain text (at most 160 bytes), with
+    /// `--require-receipt`.
+    #[arg(long, visible_alias = "memo", requires = "require_receipt")]
+    text: Option<String>,
     /// Lightning: seconds to wait for the payment to end; `resume` follows
     /// it after.
     #[arg(long, default_value_t = 60)]
@@ -108,6 +117,12 @@ pub async fn run(
     json: bool,
 ) -> anyhow::Result<()> {
     let text = args.target.trim();
+    if text.starts_with(receipt::OFFER) {
+        return pay_receipt_offer(wallet, text, &args, note, json).await;
+    }
+    if args.require_receipt {
+        return pay_for_receipt(wallet, text, &args, note, json).await;
+    }
     // A Licash address is hex, which nothing else read is.
     let target = match wallet.target(text) {
         Err(_) if hex::decode(text).is_ok() => return send(wallet, &args, json).await,
@@ -215,6 +230,60 @@ pub async fn run(
             bail!("a bearer drop code is taken, not paid: `licash-wallet receive` takes it")
         }
     }
+}
+
+/// Refuse what a receipt payment cannot take: `--from` unless it is paid
+/// to a code (`named`, else the invoice names its hub), and always the
+/// rest of what pays notes or a payout.
+fn receipt_alone(args: &Args, note: &PaymentNote, named: bool) -> anyhow::Result<()> {
+    if args.from.is_some() && !named {
+        bail!("--from: a shareable invoice names the hub it is paid at");
+    }
+    if args.via.is_some() || args.out.is_some() || args.no_keep {
+        bail!("--via, --out and --no-keep: a receipt is paid at a hub, to the payee's mailbox");
+    }
+    if note.text.is_some() || note.from.is_some() {
+        bail!("--note, --share-code and --share-extra are not sent with a receipt");
+    }
+    Ok(())
+}
+
+/// Pay the shareable invoice `text`, as `receipt pay` does.
+async fn pay_receipt_offer(
+    wallet: &Wallet<Http>,
+    text: &str,
+    args: &Args,
+    note: &PaymentNote,
+    json: bool,
+) -> anyhow::Result<()> {
+    receipt_alone(args, note, false)?;
+    if args.text.is_some() {
+        bail!("--text: a shareable invoice says what it is for");
+    }
+    if args.amount.is_some() {
+        bail!("the invoice names its amount: no other");
+    }
+    receipt::pay_offer(wallet, text, (args.max_fee, args.ask), json).await
+}
+
+/// Pay the Licash payment code `code` for a receipt, as `receipt send` does.
+async fn pay_for_receipt(
+    wallet: &Wallet<Http>,
+    code: &str,
+    args: &Args,
+    note: &PaymentNote,
+    json: bool,
+) -> anyhow::Result<()> {
+    receipt_alone(args, note, true)?;
+    let asked = code.parse::<licash_wallet::PaymentCode>()?.amount;
+    let amount = args
+        .amount
+        .or(asked)
+        .context("an AMOUNT to pay for a receipt: the code says none")?;
+    let hub = receipt::hub_for_code(wallet, code, args.from.clone())?;
+    let fees = receipt::Fees::new(args.max_fee, args.ask);
+    let text = args.text.as_deref().unwrap_or_default();
+    receipt::send_code(wallet, (code, amount, text), &hub, fees, json).await
 }
 
 /// Pay `args.amount` to a Licash address, printing the payment to hand the

@@ -392,6 +392,18 @@ Accepting discloses the signature to the hub and so to the payer, and for an ord
 
 After `resume` follows the lock to paid, the payer runs `receipt export <lock id>` for the signature in hex. `receipt verify <signature> --invoice <invoice>`, or `--order <order> --lock <lock id>`, checks it offline with no wallet at all. It shows the payee accepted, and for an order that it did so as that lock; the lock id is opaque, so only the hub's record of the lock shows who funded it.
 
+### Exchange receipts with the apps
+
+Run `receipt invoice <amount> --text "Order 1042"` to print a shareable `licash-receipt:` invoice. The description can contain up to 160 UTF-8 bytes. `--memo` is an alias for `--text`. Omit `--text` to use the original hex format and description digest.
+
+The payer runs `pay '<invoice>'` or `receipt pay @file`. Use a fresh invoice per order. A wallet refuses a second attempt, but another wallet can still lock funds against that invoice. The signature acknowledges the order without identifying a particular payment.
+
+For a signature tied to one payment, use `pay <code> [amount] --require-receipt --text "Order 1042"` or `receipt send <code> <amount> --text "Order 1042"`. Use the recipient's main Licash code without a reference. The wallet respects the amount and hubs specified by the code. Both flows check the fee, locked amount and expiry before sending. Use `--ask` for confirmation and `--max-fee` to set the fee limit.
+
+The payee runs `receipt list` to collect encrypted offers, checks the amount and description, then runs `receipt accept <lock-id> --discovered`. If delivery fails, the payer can share the printed offer directly and the payee can use `receipt accept --offer @file`. `receipt list --offline` reads only local records. An offer marked `stale` needs a fresh check. Delivery alone does not establish settlement.
+
+The payer runs `receipt export <lock-id> --proof` to print a `licash-proof:` receipt. Anyone can run `receipt verify @file` offline without opening a wallet. Compare the recipient identifier with the expected one. The proof identifies the order for an invoice or the lock for a static code. Neither identifies who funded it.
+
 Hubs pay and make no Lightning invoices: swap providers do, from their own
 nodes. `receive <amount> --lightning` has a provider taking payments for
 wallets (`licash-swaps run --receive`) make an invoice paying the wallet:

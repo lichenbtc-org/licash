@@ -369,8 +369,11 @@ enum Command {
     /// issues an invoice (`invoice`, `pay`, `accept`), or the payer sends an
     /// order to a static address (`send`, `accept`). The payer then exports
     /// the signature (`export`), which anyone checks offline (`verify`).
-    /// Everything shared is hex. The payee needs the lock's id, and for
-    /// `send` the order too: the lock alone names neither.
+    /// Everything shared is hex, or with `--text` one `licash-receipt:`
+    /// text that `pay` pays and `accept --discovered` or `--offer` takes
+    /// (`list` shows them, `export --proof` makes a `licash-proof:` text
+    /// for `verify`). In hex the payee needs the lock's id, and for `send`
+    /// the order too: the lock alone names neither.
     Receipt {
         #[command(subcommand)]
         command: receipt::ReceiptCommand,
