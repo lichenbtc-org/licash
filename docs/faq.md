@@ -23,11 +23,17 @@ No. Come back before your contract ends and meet any deadlines during a recovery
 
 ### Can I ask for a signed receipt?
 
-Yes. Open **Signed receipts** and agree on the amount and description. For an online order the merchant can issue an invoice. Paying it locks the funds until acceptance. The merchant's signature acknowledges that order. Anyone with a copy of the invoice can pay to the same point, so the signature alone cannot establish which payment revealed it.
+Yes. On Android, web and desktop, choose **Receive → Licash → Invoice** to request a payment for an order. Enter the amount and description and share the invoice. The payer scans or pastes it in **Send**, reviews the fee, locked amount and expiry, then confirms. The merchant's signature acknowledges the order. It cannot establish which payment revealed it.
 
-With a static Licash code, choose **Send** under **Signed receipts** to require a signature for your exact payment. This needs a hub offering `signature-locks`. The merchant can leave their phone offline and open **Receipts** later to find the encrypted offer. If delivery fails, send the offer text directly. The merchant checks the amount and terms and taps **Accept**, or leaves the offer to expire. A merchant needs no server. Accepting reveals the signature. Without a protective contract you rely on the hub for the full amount, and with one you still depend on it for any excess over protected capacity.
+For a signature on an exact payment, scan the recipient's main Licash code in **Send** and turn on **Require signed receipt** during review. This works for direct payments through a hub offering `signature-locks`. Leave it off for an ordinary payment.
 
-The payer can copy the receipt from the list and anyone can verify it locally in **Pay**. Compare the recipient identifier with the one you expect. The signature shows acceptance and says nothing about delivery of the goods. During a dispute a hub that relies on acceptance to defeat a refund must disclose the scalar that completes the invoice signature or the full signature for a signature lock.
+In both cases the merchant can be offline when the payer locks the funds. No merchant server is needed. When the merchant reconnects, look on Home, **Receive** or **Activity** for the incoming offer. If encrypted delivery fails, the payer can share the offer from **Activity** and the merchant can paste it in **Send**. Check the amount and terms before choosing **Accept payment**. Accepting reveals the signature. Until settlement, the merchant relies on the hub for any amount a contract does not protect.
+
+Open the payment in **Activity** to share its receipt. Anyone can use **Activity → Verify receipt** offline. Compare the recipient identifier with the one you expect. A valid signature shows acceptance. It does not establish real-world identity, settlement or delivery of goods.
+
+### Can two wallets pay the same invoice?
+
+Use a fresh invoice for each order. The payer's wallet refuses a second attempt, even after restarting. A different wallet can still lock funds, even if the invoice was already paid. The merchant's wallet selects one payment and refuses the others. An unused lock normally refunds after expiry, minus fees. The same secret can unlock every payment to that invoice, so a refund is not guaranteed. The hub sees the payment point but cannot distinguish invoices from other point locks. Rejecting every repeated point would let anyone with the invoice block a legitimate payment by locking the wrong amount first.
 
 ### Can I restore signed receipts from my seed?
 
