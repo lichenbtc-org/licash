@@ -6,7 +6,7 @@
 // The merchant's wallet accepts the first by itself (an invoice it issued, on its
 // next sync), the merchant accepts the second from the payment text handed over
 // and pasted in Send. The payer's receipt is then verified from its sheet in Activity and from Activity's
-// Verify receipt. Two wallets, one story, in order.
+// Verify receipt. The texts are compact (`licash:tlicashreceipt1...`); the second payment of the invoice and the Verify are typed as a QR code gives them (no scheme, capitals). Two wallets, one story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { OUTSIDE, pay } from "../stack";
@@ -20,8 +20,9 @@ const INVOICED = 2_000;
 const INVOICE_FOR = "Two coffees, order 7";
 const ORDERED = 2_500;
 const ORDER_FOR = "Rent, March";
-const OFFER = "licash-receipt:";
-const PROOF = "licash-proof:";
+/** The compact texts of a receipt on regtest: the scheme, `t` for a network that is not main, the kind and its bech32 data, with nothing else in them. */
+const OFFER = /^licash:tlicashreceipt1[a-z0-9]+$/;
+const PROOF = /^licash:tlicashproof1[a-z0-9]+$/;
 
 test.describe.configure({ mode: "serial" });
 // A selector the page doesn't have fails in seconds, not after the default two minutes: waits that are long say so.
@@ -109,20 +110,20 @@ async function pasteInSend(page: Page, text: string) {
   await page.getByTestId("continue").click();
 }
 
-/** The receipt text of a Copy, as `JSON` of its offer. */
-function offerOf(text: string): { url: string; id: string | null; data: string; description: string } {
-  expect(text.startsWith(OFFER), text.slice(0, 40)).toBe(true);
-  return JSON.parse(text.slice(OFFER.length));
+/** A shareable invoice or offer, as a Copy holds it: compact, nothing but letters and digits after the scheme. */
+function offerOf(text: string): string {
+  expect(text, text.slice(0, 40)).toMatch(OFFER);
+  return text;
 }
 
-/** The offer a signed receipt (licash-proof:<signature>:<licash-receipt:...>) carries. */
-function offerInProof(text: string) {
-  expect(text.startsWith(PROOF), text.slice(0, 40)).toBe(true);
-  const rest = text.slice(PROOF.length);
-  const at = rest.indexOf(":");
-  expect(rest.slice(0, at)).toMatch(/^[0-9a-f]{128}$/);
-  return offerOf(rest.slice(at + 1));
+/** A signed receipt, as a Copy holds it: compact, as the offer is. */
+function proofOf(text: string): string {
+  expect(text, text.slice(0, 40)).toMatch(PROOF);
+  return text;
 }
+
+/** The text as a QR code gives it back and a person may type it: no scheme, in capitals. */
+const scanned = (text: string) => text.replace(/^licash:/, "").toUpperCase();
 
 /** Activity: the hubs are asked for receipts by themselves, every 30 s, so callers look again until what they wait for shows. */
 async function refreshReceipts(page: Page) {
@@ -207,11 +208,9 @@ test("2. the merchant makes an invoice in Receive's Other tab", async () => {
   await expect(b.getByTestId("invoice-made")).toBeVisible({ timeout: 2 * MINUTE });
   await expect(b.getByTestId("invoice-expiry")).toContainText("Expires");
   invoiceText = await copied(b.getByTestId("invoice-text"));
-  // A receipt's text is its prefix and a JSON of an offer, which has the description in it: spaces and all.
-  const invoice = offerOf(invoiceText);
-  expect(invoice.description).toBe(INVOICE_FOR);
-  expect(invoice.id).toBeNull();
-  expect(invoice.url).toContain("127.0.0.1:38338");
+  offerOf(invoiceText);
+  expect(invoiceText).not.toMatch(/[{}"\s]/);
+  await expect(b.getByTestId("invoice-made").getByRole("img", { name: "QR code" })).toBeVisible();
 });
 
 test("3. the payer pastes the invoice in Send and locks the payment, and the merchant's wallet accepts it by itself", async () => {
@@ -230,9 +229,8 @@ test("3. the payer pastes the invoice in Send and locks the payment, and the mer
   const done = a.getByTestId("receipt-review-done");
   await expect(done).toBeVisible({ timeout: 2 * MINUTE });
   const lock = await copied(done.getByTestId("handover-id"));
-  const handed = offerOf(await copied(done.getByTestId("handover-text")));
-  expect(handed.id).toBe(lock);
-  expect(handed.description).toBe(INVOICE_FOR);
+  expect(lock).toMatch(/^[0-9a-f]+$/);
+  offerOf(await copied(done.getByTestId("handover-text")));
   await done.getByTestId("receipt-done").click();
 
   // The merchant issued this invoice, so the wallet accepts its payment by itself on a sync: nothing to tap.
@@ -253,9 +251,7 @@ test("4. the payer's receipt for the invoice is viewed and verified from its Act
   await expect(valueOf(sheet.getByTestId("receipt-for"))).toHaveText(INVOICE_FOR);
   await expect(valueOf(sheet.getByTestId("receipt-state"))).toHaveText("Paid");
   const receipt = await copied(sheet.getByTestId("receipt-text-out"));
-  const signed = offerInProof(receipt);
-  expect(signed.description).toBe(INVOICE_FOR);
-  expect(signed.id).toMatch(/^[0-9a-f]+$/);
+  proofOf(receipt);
   await sheet.getByTestId("receipt-verify").click();
   const proved = await expectProof(a, { amount: "2,000 sat", description: INVOICE_FOR, attribution: "invoice" });
   recipient = proved.who;
@@ -265,7 +261,7 @@ test("4. the payer's receipt for the invoice is viewed and verified from its Act
 
 test("5. the same invoice paid a second time by the same wallet is refused", async () => {
   test.setTimeout(3 * MINUTE);
-  await pasteInSend(a, invoiceText);
+  await pasteInSend(a, scanned(invoiceText));
   const review = a.getByTestId("receipt-review-invoice");
   await expect(review).toBeVisible({ timeout: MINUTE });
   const refused = review.getByTestId("problem").filter({ hasText: /already (attempted|paid, or tried to pay)/i });
@@ -309,9 +305,8 @@ test("6. a static code is paid with Require signed receipt on, its payment text 
   await expect(done).toBeVisible({ timeout: 2 * MINUTE });
   const lock = await copied(done.getByTestId("handover-id"));
   const handed = await copied(done.getByTestId("handover-text"));
-  const offer = offerOf(handed);
-  expect(offer.id).toBe(lock);
-  expect(offer.description).toBe(ORDER_FOR);
+  offerOf(handed);
+  expect(lock).toMatch(/^[0-9a-f]+$/);
   await done.getByTestId("receipt-done").click();
 
   // Nothing is paid until the merchant, given the text by hand, accepts it.
@@ -337,13 +332,11 @@ test("7. the receipt for the static code's payment is verified from Activity's V
   await expect(sheet).toBeVisible();
   await expect(valueOf(sheet.getByTestId("receipt-for"))).toHaveText(ORDER_FOR);
   const receipt = await copied(sheet.getByTestId("receipt-text-out"));
-  const signed = offerInProof(receipt);
-  expect(signed.description).toBe(ORDER_FOR);
-  expect(signed.id).toBe(lockOfStatic);
+  proofOf(receipt);
   await sheet.getByTestId("receipt-close").click();
 
   await a.getByTestId("activity-receipt-verify").click();
-  await a.getByTestId("verify-text").fill(receipt);
+  await a.getByTestId("verify-text").fill(scanned(receipt));
   await a.getByTestId("verify-go").click();
   const proved = await expectProof(a, { amount: "2,500 sat", description: ORDER_FOR, attribution: "offer" });
   expect(proved.id).toBe(lockOfStatic);

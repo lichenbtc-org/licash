@@ -458,11 +458,17 @@ export function ordered(lines: ReceiptLine[]): ReceiptLine[] {
 export const RECEIPT_PREFIX = "licash-receipt:";
 export const PROOF_PREFIX = "licash-proof:";
 
-/** Whether pasted or scanned text is a receipt's: an invoice or payment offer, or a signed receipt to verify. The core's inspect says which. */
+/** The compact form: an optional `licash:` scheme, then `licashreceipt1` or `licashproof1` (a `t` before them off mainnet), in any one case (a QR code carries it in capitals). */
+const COMPACT_RECEIPT = /^(?:licash:)?t?licash(?:receipt|proof)1/i;
+
+/** Whether pasted or scanned text is a receipt's: an invoice or payment offer, or a signed receipt to verify, in the legacy or the compact form. The core's inspect says which. */
 export const isReceiptText = (text: string): boolean => {
   const t = text.trim();
-  return t.startsWith(RECEIPT_PREFIX) || t.startsWith(PROOF_PREFIX);
+  return t.startsWith(RECEIPT_PREFIX) || t.startsWith(PROOF_PREFIX) || COMPACT_RECEIPT.test(t);
 };
+
+/** The text a QR code of a receipt carries: a compact one in capitals, which a QR code holds in fewer modules (the core reads either case); a legacy one as it is. */
+export const qrTextOf = (text: string): string => (COMPACT_RECEIPT.test(text.trim()) ? text.trim().toUpperCase() : text);
 
 export const REVIEW_WAITING = "Waiting for your wallet to check.";
 

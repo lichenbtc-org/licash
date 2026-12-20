@@ -1,5 +1,6 @@
 // Reviewing a receipt on the way to paying or taking it: what Send opens when
-// it reads a `licash-receipt:` or `licash-proof:` text, and what an ordinary
+// it reads a `licash:licashreceipt1…` or `licash:licashproof1…` text (or the
+// legacy `licash-receipt:` and `licash-proof:`), and what an ordinary
 // static Licash payment asks when Require signed receipt is on. Each pays,
 // accepts or verifies on its own explicit page; none falls back to another.
 

@@ -13,9 +13,9 @@ const OTHER_HUB = "https://hub2.mutinynet.example.org";
 const LICASH = "licash1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9pslzf3u4ehjtmm7c3sh9fqm8v2q4xtq9hw3kxm6uqvfk7mw8";
 const TOP = 20;
 const text = (prefix: string, seed: string) => `${prefix}${seed.repeat(60)}`;
-const INVOICE_TEXT = text("licash-receipt:", "inv1q9x");
-const OFFER_TEXT = text("licash-receipt:", "off1q7m");
-const PROOF_TEXT = text("licash-proof:", "prf1q4k");
+const INVOICE_TEXT = text("licash:licashreceipt1", "inv1q9x");
+const OFFER_TEXT = text("licash:licashreceipt1", "off1q7m");
+const PROOF_TEXT = text("licash:licashproof1", "prf1q4k");
 const RECIPIENT = "029f3c1ab47d5e8206cc41b7e9a05d3f68217e4b90ca63d8f15e2a7b04c9d6e3f8";
 const ids = { invoice: "7d1e4a09b3c25f86", offer: "a40c9e1d72b6385f", lock: "c9b2e07f41a8d653" };
 const at = (secondsAgo: number) => Math.floor(Date.now() / 1000) - secondsAgo;
@@ -105,7 +105,7 @@ interface Setup {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-const UNKNOWN_TEXT = text("licash-receipt:", "unk1q3w");
+const UNKNOWN_TEXT = text("licash:licashreceipt1", "unk1q3w");
 const WAITING = "Waiting for your wallet to check the chain.";
 
 function receiptAction(setup: Setup) {
@@ -119,7 +119,7 @@ function receiptAction(setup: Setup) {
       case "inspect":
         return JSON.stringify({
           height: TOP,
-          ...(request.text?.startsWith("licash-proof:")
+          ...(request.text?.startsWith("licash:licashproof1")
             ? inspected.proof
             : request.text === OFFER_TEXT
               ? inspected.offer
@@ -128,7 +128,7 @@ function receiptAction(setup: Setup) {
                 : inspected.invoice),
         });
       case "invoice":
-        return JSON.stringify({ text: text("licash-receipt:", "new1q2z"), expiry: TOP + DAY, height: TOP });
+        return JSON.stringify({ text: text("licash:licashreceipt1", "new1q2z"), expiry: TOP + DAY, height: TOP });
       case "invoices":
         return JSON.stringify(setup.invoices ?? []);
       case "preview":

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Core } from "../src/core";
+import { Qr } from "../src/parts";
 import { exportReceipts, invoicesShown, lineActivity, mergeReceipts, receiptNote, receiptTitle } from "../src/receipt-merge";
 import {
   ALREADY_TRIED,
@@ -17,6 +18,7 @@ import {
   needsInspect,
   payFailureWords,
   previewOf,
+  qrTextOf,
   receipts,
   requireEligibility,
   signedSendRequest,
@@ -345,5 +347,55 @@ describe("the screens and their tags", () => {
     expect(lines).not.toContain("receipts.list(");
     expect(lines).toContain("syncDue(lastSync, now)");
     expect(lines).toContain("}, [core, round]);");
+  });
+});
+
+describe("the compact receipt texts", () => {
+  const compact = (kind: "receipt" | "proof", main = true) => `licash:${main ? "" : "t"}licash${kind}1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9`;
+
+  test("the scheme is optional, a t marks a network that is not main, and case does not matter", () => {
+    for (const kind of ["receipt", "proof"] as const) {
+      for (const main of [true, false]) {
+        const text = compact(kind, main);
+        expect(isReceiptText(text)).toBe(true);
+        expect(isReceiptText(text.replace("licash:", ""))).toBe(true);
+        expect(isReceiptText(text.toUpperCase())).toBe(true);
+        expect(isReceiptText(`  ${text.toUpperCase()}\n`)).toBe(true);
+        expect(isReceiptText(`LICASH:${text.slice(7)}`)).toBe(true);
+      }
+    }
+  });
+
+  test("other licash texts are not receipts", () => {
+    for (const other of ["licash:licash1qabc", "licash:tlicash1qabc", "licash:licashreceipt", "licash:licashproof", "licash:xlicashreceipt1q", "lightning:licashreceipt1q", "licash: licashreceipt1q", "receipt1q"]) {
+      expect(isReceiptText(other)).toBe(false);
+    }
+  });
+
+  test("a legacy text is read as it was, and only with its own prefix in its own case", () => {
+    expect(isReceiptText('licash-receipt:{"url":"https://hub"}')).toBe(true);
+    expect(isReceiptText("licash-proof:ab:licash-receipt:{}")).toBe(true);
+    expect(isReceiptText("LICASH-RECEIPT:{}")).toBe(false);
+    expect(isReceiptText("licash-Proof:ab")).toBe(false);
+  });
+
+  test("a QR code carries a compact text in capitals and a legacy one as it is", () => {
+    const text = compact("receipt");
+    expect(qrTextOf(text)).toBe(text.toUpperCase());
+    expect(qrTextOf(`  ${text}\n`)).toBe(text.toUpperCase());
+    expect(qrTextOf(text.toUpperCase())).toBe(text.toUpperCase());
+    expect(qrTextOf(compact("proof", false).replace("licash:", ""))).toBe(compact("proof", false).replace("licash:", "").toUpperCase());
+    const legacy = 'licash-receipt:{"url":"https://hub","id":null}';
+    expect(qrTextOf(legacy)).toBe(legacy);
+    expect(qrTextOf("licash1qabc")).toBe("licash1qabc");
+  });
+
+  test("the capitals draw a smaller code than the same text in small letters", () => {
+    const text = compact("receipt") + "q".repeat(300);
+    const side = (shown: string) => {
+      const card = Qr({ text: shown }) as unknown as { props: { children: { props: { viewBox: string } } } };
+      return Number(card.props.children.props.viewBox.split(" ")[2]);
+    };
+    expect(side(qrTextOf(text))).toBeLessThan(side(text));
   });
 });

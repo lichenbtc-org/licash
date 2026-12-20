@@ -23,6 +23,7 @@ import {
   expiresWords,
   fitsQr,
   invoiceRequest,
+  qrTextOf,
   receipts,
   receiptsAre,
   stateWords,
@@ -72,7 +73,7 @@ export function useChosenHub(hubs: ReceiptHub[] | null): [ReceiptHub | undefined
 export function Qrs(props: { text: string; testid: string }) {
   return (
     <>
-      {fitsQr(props.text) ? <Qr text={props.text} /> : <p class="quiet center">Too long for a QR code: copy it.</p>}
+      {fitsQr(props.text) ? <Qr text={qrTextOf(props.text)} /> : <p class="quiet center">Too long for a QR code: copy it.</p>}
       <Copy text={props.text} testid={props.testid} />
     </>
   );

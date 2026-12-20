@@ -17,6 +17,13 @@ describe("which links are ours", () => {
     expect(linkOf("licash:licash1qabc")).toBe("licash:licash1qabc");
     expect(linkOf("  BITCOIN:" + ADDRESS + "  ")).toBe(`bitcoin:${ADDRESS}`);
   });
+  test("a compact receipt link keeps its text, as Send detects it", () => {
+    expect(linkOf("licash:licashreceipt1qabc")).toBe("licash:licashreceipt1qabc");
+    expect(linkOf("licash:tlicashproof1qabc")).toBe("licash:tlicashproof1qabc");
+    expect(linkOf("web+licash:licashreceipt1qabc")).toBe("licash:licashreceipt1qabc");
+    expect(linkOf("LICASH:LICASHPROOF1QABC")).toBe("licash:LICASHPROOF1QABC");
+    expect(linkInQuery("?link=licash%3Alicashreceipt1qabc")).toBe("licash:licashreceipt1qabc");
+  });
   test("what a browser's handler adds is taken off: the web+ of its name, the slashes after its scheme", () => {
     expect(linkOf("web+licash:licash1qabc")).toBe("licash:licash1qabc");
     expect(linkOf("web+lightning:lnbc1u1pabc")).toBe("lightning:lnbc1u1pabc");

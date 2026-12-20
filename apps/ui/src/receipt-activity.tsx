@@ -242,7 +242,7 @@ function VerifySheet(props: { close: () => void }) {
   return (
     <Sheet title="Verify receipt" close={props.close}>
       <Field label="Signed receipt">
-        <textarea rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder="A licash-proof: receipt" spellcheck={false} autoComplete="off" data-testid="verify-text" />
+        <textarea rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder="A signed receipt" spellcheck={false} autoComplete="off" data-testid="verify-text" />
       </Field>
       {failure ? <Problem title="Couldn't verify it" failure={failure} /> : null}
       <Actions>

@@ -2107,7 +2107,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let wallet = w()?;
             ops::invoice_now(wallet.as_ref(), wallet.follow_invoice(&hash).await, None)?
         };
-        "receipt_action" true (request: String) => w()?.receipt_action(&request).await?;
+        "receipt_action" true (request: String) => w()?.receipt_app_action(&request).await?;
         "lnurl_pay" false (text: String) => LnurlPay::from(w()?.lnurl_pay_request(&text).await?);
         "lnurl_invoice" false (pay: LnurlPay, amount_msat: u64) =>
             w()?.lnurl_invoice(&pay.into(), Msat::from_msat(amount_msat)).await?;

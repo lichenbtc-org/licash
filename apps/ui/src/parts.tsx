@@ -652,10 +652,13 @@ export function More(props: { label?: string; children: ComponentChildren }) {
   );
 }
 
+/** The characters a QR code's alphanumeric mode holds: capitals, digits and nine marks (a text of only these is drawn smaller). */
+const QR_ALPHANUMERIC = /^[0-9A-Z $%*+\-./:]+$/;
+
 /** A QR code of `text`, drawn as SVG on its white card: no markup made of strings. */
 export function Qr(props: { text: string }) {
   const code = qrcode(0, "M");
-  code.addData(props.text);
+  code.addData(props.text, QR_ALPHANUMERIC.test(props.text) ? "Alphanumeric" : "Byte");
   code.make();
   const count = code.getModuleCount();
   let path = "";
