@@ -483,7 +483,7 @@ fn the_largest_spend_is_released_and_cited_by_its_signatures() {
         "{}",
         whole.len()
     );
-    let cited = licash::recovery::cite(&claim, spend.clone()).unwrap();
+    let cited = licash::recovery::cite(licash::recovery::WIDE_FROM, &claim, spend.clone()).unwrap();
     let bytes = evidence_to_bytes(std::slice::from_ref(&cited));
     assert!(
         bytes.len() < whole.len(),

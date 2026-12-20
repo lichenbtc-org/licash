@@ -3834,7 +3834,7 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
 
     // The mixed spend: the one input of Alice's, whatever else it took.
     let spent = whole(&mixed, &mixed_notes);
-    let cited = recovery::cite(&unsigned, spent.clone()).unwrap();
+    let cited = recovery::cite(recovery::WIDE_FROM, &unsigned, spent.clone()).unwrap();
     assert_eq!(relied(&cited), [9]);
     let (by_whole, by_sig) = (
         owed(std::slice::from_ref(&spent)).unwrap(),
@@ -3851,7 +3851,8 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
 
     // Her own payment, a Plain source she names: executed whole, so every
     // input of it is relied on, and its change is owed by fallback.
-    let executed = recovery::cite(&unsigned, whole(&paid, &notes[..2])).unwrap();
+    let executed =
+        recovery::cite(recovery::WIDE_FROM, &unsigned, whole(&paid, &notes[..2])).unwrap();
     assert_eq!(relied(&executed), [0, 1]);
     let c = owed(std::slice::from_ref(&executed)).unwrap();
     assert_eq!((c.mask, c.owed), {
@@ -3865,7 +3866,12 @@ fn a_spend_cited_by_its_signatures_decides_as_the_spend_whole() {
 
     // A spend of nothing she names keeps one signature, and voids nothing.
     let elsewhere = spend(&o, &mixed_notes[..1], &owners[..1], vec![bob(4, 40)]);
-    let unrelated = recovery::cite(&unsigned, whole(&elsewhere, &mixed_notes[..1])).unwrap();
+    let unrelated = recovery::cite(
+        recovery::WIDE_FROM,
+        &unsigned,
+        whole(&elsewhere, &mixed_notes[..1]),
+    )
+    .unwrap();
     assert_eq!(relied(&unrelated), [0]);
     assert!(owed(&[unrelated]).is_err());
 
@@ -3927,7 +3933,12 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
         signed: w.signed.clone(),
         unlock,
     };
-    let cited = recovery::cite(w.publication.claim(), spend(Some(w.unlock))).unwrap();
+    let cited = recovery::cite(
+        recovery::WIDE_FROM,
+        w.publication.claim(),
+        spend(Some(w.unlock)),
+    )
+    .unwrap();
     let Evidence::Signed {
         body,
         signers,
@@ -3950,7 +3961,7 @@ fn a_granted_spend_cited_by_its_signatures_voids_only_with_its_unlock() {
         bytes
     );
     // Without its unlock it is no evidence, nor with another, nor as plain.
-    assert!(recovery::cite(w.publication.claim(), spend(None)).is_err());
+    assert!(recovery::cite(recovery::WIDE_FROM, w.publication.claim(), spend(None)).is_err());
     let with = |grant| {
         owed(&[Evidence::Signed {
             body: body.clone(),
@@ -6324,5 +6335,36 @@ fn before_graph_23_one_spend_sharing_an_input_voids_a_lock_of_her_own_notes() {
         let one = owed(&[whole_spend(&l.taken(&[0], 0))]).unwrap();
         assert_eq!((one.mask, one.owed), (0b1, 0), "{graph}");
         assert!(one.shared.is_empty(), "{graph}");
+    }
+}
+
+/// From graph 23 a spend sharing inputs with a lock of her own notes is
+/// cited by every one of them, which the lock's value is reduced by, and
+/// decides as the spend whole; before it, by one, which voids it whole.
+#[test]
+fn a_spend_sharing_inputs_with_a_lock_of_her_own_notes_is_cited_by_each_from_graph_23() {
+    let (chain, _) = activated_chain();
+    let relied = |e: &Evidence| match e {
+        Evidence::Signed { signers, .. } => signers.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+        _ => panic!("cited by its signatures"),
+    };
+    for (graph, each, owed_cited) in [
+        (PARTIAL_GRAPH, vec![0, 1], 2),
+        (SIGNATURE_GRAPH, vec![0], 0),
+    ] {
+        let l = partial_lock(graph);
+        let (p, request, witness) = l.file();
+        let owed = |e: &[Evidence]| decide(&l.o, &request, &p, &witness, e, Some(&chain));
+        let ab = whole_spend(&l.taken(&[0, 1], 2));
+        let cited = recovery::cite(graph, p.claim(), ab.clone()).unwrap();
+        assert_eq!(relied(&cited), each, "{graph}");
+        let (by_sig, by_whole) = (owed(&[cited]).unwrap(), owed(&[ab]).unwrap());
+        assert_eq!(
+            (by_sig.mask, by_sig.owed),
+            (by_whole.mask, by_whole.owed),
+            "{graph}"
+        );
+        assert_eq!(by_sig.owed, owed_cited, "{graph}");
+        assert_eq!(by_sig.shared, by_whole.shared, "{graph}");
     }
 }

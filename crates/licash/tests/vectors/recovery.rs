@@ -809,7 +809,7 @@ fn evidence_pieces(f: &mut File, env: &Env) {
         signed: env.spend(f, "spend/note-1", 1),
         unlock: None,
     };
-    let signed = recovery::cite(&claim, spend.clone()).unwrap();
+    let signed = recovery::cite(recovery::WIDE_FROM, &claim, spend.clone()).unwrap();
     let Evidence::Signed { body, .. } = &signed else {
         panic!("a spend is cited as signed");
     };
@@ -1193,7 +1193,7 @@ fn owed(f: &mut File, env: &Env) {
         unlock: None,
     };
     let (spend1, spend3) = (spend(f, 1), spend(f, 3));
-    let signed1 = recovery::cite(&claim, spend1.clone()).unwrap();
+    let signed1 = recovery::cite(recovery::WIDE_FROM, &claim, spend1.clone()).unwrap();
     let second2 = env.second_claim(f, "second-claim/other-contract", OTHER_BASE, 2);
     let same = env.second_claim(f, "second-claim/same-contract", env.base.digest(), 2);
 

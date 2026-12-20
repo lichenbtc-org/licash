@@ -1031,13 +1031,14 @@ fn signed_by(
 /// is. The inputs relied on are those the claim speaks of: each that is an
 /// item of it, each of the spend if the claim names it as a Plain source,
 /// which it then executes whole, and, of each other source the spend shares
-/// an input with, one, which voids its outputs as well as all would. A
-/// spend that touches nothing of the claim keeps one signature, and voids
-/// nothing, as it did.
+/// an input with, one, which voids its outputs as well as all would; from
+/// [`PARTIAL_OWN_FROM`], of a lock of her own notes, every one, which its
+/// value is reduced by. A spend that touches nothing of the claim keeps one
+/// signature, and voids nothing, as it did. `graph` is the contract's.
 ///
 /// What it cites so costs the statement what the claim names, whatever the
 /// spend took and made: it decides on it exactly as on the spend whole.
-pub fn cite(claim: &UnsignedClaim, evidence: Evidence) -> Result<Evidence, Error> {
+pub fn cite(graph: u32, claim: &UnsignedClaim, evidence: Evidence) -> Result<Evidence, Error> {
     let Evidence::Spend { signed, unlock } = evidence else {
         return Ok(evidence);
     };
@@ -1053,7 +1054,9 @@ pub fn cite(claim: &UnsignedClaim, evidence: Evidence) -> Result<Evidence, Error
         .collect();
     for source in parts.sources.iter().filter(|s| s.id() != id) {
         let shared = |i: &usize| source.inputs().contains(&inputs[*i]);
-        if !relied.iter().any(shared) {
+        if partial_own(graph) && matches!(source, Source::OwnInputs { .. }) {
+            relied.extend((0..inputs.len()).filter(shared));
+        } else if !relied.iter().any(shared) {
             relied.extend((0..inputs.len()).find(shared));
         }
     }

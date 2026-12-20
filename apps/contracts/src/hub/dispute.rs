@@ -1296,8 +1296,9 @@ impl Openings {
         // Each spend by the signatures her claim makes it rely on, so that
         // its proof costs what she names, not what the spend took and made.
         let mut unread = found.unread;
+        let graph = o.base.parts().graph.id;
         let candidates = (found.evidence.into_iter())
-            .filter_map(|e| match recovery::cite(named.claim(), e) {
+            .filter_map(|e| match recovery::cite(graph, named.claim(), e) {
                 Ok(e) => Some(e),
                 Err(e) => {
                     unread.push(format!("a spend not cited by its signatures: {e}"));
