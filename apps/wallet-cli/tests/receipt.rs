@@ -660,3 +660,78 @@ fn a_receipt_payment_takes_only_the_options_that_mean_something_for_it() {
     assert_eq!(sent["delivered"], true);
     assert_eq!(locks(&alice), 1);
 }
+
+#[test]
+fn a_one_time_invoice_is_listed_open_then_paid_and_accepted_when_discovered() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = funded(dir.path(), "alice", &hub, 64);
+    let (bob, bob_at) = party(dir.path(), "bob", &hub);
+
+    assert_eq!(
+        ok(wallet(&bob, &["receipt", "invoices"], None)).trim(),
+        "no invoices"
+    );
+    failed(
+        wallet(&bob, &["receipt", "invoice", "10", "--one-time"], None),
+        2,
+        "--text",
+    );
+
+    let legacy = json(&bob, &["receipt", "invoice", "10"]);
+    assert!(legacy.get("text").is_none() && legacy.get("one_time").is_none());
+    let once = json(
+        &bob,
+        &["receipt", "invoice", "10", "--text", "tea", "--one-time"],
+    );
+    let invoice = text(&once, "text");
+    assert_eq!(once["one_time"], true);
+    let body: Value =
+        serde_json::from_str(invoice.strip_prefix("licash-receipt:").unwrap()).unwrap();
+    assert!(!body["data"].as_str().unwrap().contains(&bob_at));
+
+    let open = json(&bob, &["receipt", "invoices"]);
+    let [tea, hex_only] = open.as_array().unwrap().as_slice() else {
+        panic!("{open}");
+    };
+    assert_eq!(
+        (
+            tea["state"].as_str(),
+            tea["text"].as_str(),
+            tea["one_time"].as_bool()
+        ),
+        (Some("open"), Some(invoice), Some(true))
+    );
+    assert_eq!(
+        (
+            hex_only["state"].as_str(),
+            hex_only["text"].is_null(),
+            hex_only["one_time"].as_bool()
+        ),
+        (Some("open"), true, Some(false))
+    );
+    let line = ok(wallet(&bob, &["receipt", "invoices"], None));
+    assert!(
+        line.lines()
+            .next()
+            .unwrap()
+            .starts_with("open  10 sat  tea  ")
+            && line.contains("one-time"),
+        "{line}"
+    );
+
+    let paid = json(&alice, &["pay", invoice]);
+    let id = text(&paid, "id").to_owned();
+    let waiting = json(&bob, &["receipt", "list"]);
+    assert_eq!(item(&waiting, &id)["description"], "tea");
+    let accepted = json(&bob, &["receipt", "accept", &id, "--discovered"]);
+    assert_eq!(accepted["amount"].as_u64(), Some(10));
+
+    let settled = json(&bob, &["receipt", "invoices"]);
+    assert_eq!(
+        (settled[0]["state"].as_str(), settled[0]["paid"].as_str()),
+        (Some("paid"), Some(id.as_str()))
+    );
+    assert!(ok(wallet(&bob, &["receipt", "invoices"], None)).starts_with("paid  10 sat  tea"));
+    assert_eq!(settled[1]["state"], "open");
+}

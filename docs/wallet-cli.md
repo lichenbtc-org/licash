@@ -394,7 +394,9 @@ After `resume` follows the lock to paid, the payer runs `receipt export <lock id
 
 ### Exchange receipts with the apps
 
-Run `receipt invoice <amount> --text "Order 1042"` to print a shareable `licash-receipt:` invoice. The description can contain up to 160 UTF-8 bytes. `--memo` is an alias for `--text`. Omit `--text` to use the original hex format and description digest.
+Run `receipt invoice <amount> --text "Order 1042"` to print a shareable `licash-receipt:` invoice. The description can contain up to 160 UTF-8 bytes. `--memo` is an alias for `--text`. Omit `--text` to use the original hex format and description digest. Add `--one-time` (with `--text` only) to make the invoice to a fresh one-time owner that links to neither your address nor your other invoices, at most 8 open per hub.
+
+`receipt invoices` lists the invoices this wallet issued, newest first, with their state (`open`, `paid` or `expired`), amount, description and time left; `--json` also gives the `licash-receipt:` text of each shareable one to show again.
 
 The payer runs `pay '<invoice>'` or `receipt pay @file`. Use a fresh invoice per order. A wallet refuses a second attempt, but another wallet can still lock funds against that invoice. The signature acknowledges the order without identifying a particular payment.
 

@@ -52,7 +52,18 @@ pub enum ReceiptCommand {
         /// admits].
         #[arg(long)]
         expiry: Option<u32>,
+        /// Receive under a one-time owner made for this invoice alone, so
+        /// that no key of it links to the wallet's address or its other
+        /// invoices. At most 8 are open at a hub. Shareable invoices only.
+        #[arg(long, requires = "text")]
+        one_time: bool,
     },
+    /// List the invoices this wallet issued, newest first.
+    ///
+    /// Reads only what the wallet holds. An invoice is `open`, `paid` (a
+    /// payment was accepted) or `expired`. A shareable one prints again with
+    /// `--json`, under `text`.
+    Invoices,
     /// Pay an invoice: lock its amount to the signature it promises.
     ///
     /// The lock pays once the invoice's issuer accepts it, which hands you
@@ -222,19 +233,20 @@ pub async fn run(wallet: &Wallet<Http>, command: ReceiptCommand, json: bool) -> 
             amount,
             text: Some(text),
             hub,
+            one_time,
             ..
         } => {
             let hub = hub_or_only(wallet, hub)?;
             let made = action(
                 wallet,
                 json!({"action": "invoice", "url": hub, "amount_msat": amount.msat(),
-                    "description": text}),
+                    "description": text, "one_time": one_time}),
             )
             .await?;
             let offer = made["text"].as_str().context("an invoice text")?.to_owned();
             let shown = json!({
                 "text": offer, "hub": hub, "amount": say::json_sat(amount),
-                "expiry": made["expiry"], "description": text,
+                "expiry": made["expiry"], "description": text, "one_time": one_time,
             });
             show(json, shown, offer);
         }
@@ -260,6 +272,18 @@ pub async fn run(wallet: &Wallet<Http>, command: ReceiptCommand, json: bool) -> 
                 }),
                 text,
             );
+        }
+        ReceiptCommand::Invoices => {
+            let items = action(wallet, json!({"action": "invoices"})).await?;
+            let tip = wallet.tip()?;
+            let lines: Vec<String> = items.as_array().map_or_else(Vec::new, |a| {
+                a.iter().map(|i| invoice_line(i, tip)).collect()
+            });
+            let text = match lines.is_empty() {
+                true => "no invoices".to_owned(),
+                false => lines.join("\n"),
+            };
+            show(json, items, text);
         }
         ReceiptCommand::Pay { invoice, hub, fees } => {
             let shared = text_arg(&invoice, "invoice")?;
@@ -557,6 +581,35 @@ fn receipt_line(item: &Value) -> String {
         item["state"].as_str().unwrap_or("?"),
         say::sat(amount),
         item["description"].as_str().unwrap_or(""),
+    )
+}
+
+/// One line of `receipt invoices`: an open invoice shows its time left,
+/// at ten minutes a block, once the wallet knows the chain's tip.
+fn invoice_line(item: &Value, tip: Option<u32>) -> String {
+    let state = item["state"].as_str().unwrap_or("?");
+    let amount = Msat::from_msat(item["amount_msat"].as_u64().unwrap_or(0));
+    let left = match (state, item["expiry"].as_u64(), tip) {
+        ("open", Some(expiry), Some(tip)) => {
+            let blocks = expiry.saturating_sub(u64::from(tip));
+            match blocks.div_ceil(6) {
+                0 | 1 => "  under 1h left".to_owned(),
+                hours => format!("  {hours}h left"),
+            }
+        }
+        ("open", Some(expiry), None) => format!("  expires at block {expiry}"),
+        _ => String::new(),
+    };
+    let kind = if item["one_time"] == true {
+        "  one-time"
+    } else {
+        ""
+    };
+    format!(
+        "{state}  {}  {}{left}{kind}  {}",
+        say::sat(amount),
+        item["description"].as_str().unwrap_or("(no text)"),
+        item["id"].as_str().unwrap_or("?"),
     )
 }
 
