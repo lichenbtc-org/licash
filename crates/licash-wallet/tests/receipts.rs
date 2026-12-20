@@ -1268,3 +1268,318 @@ async fn a_receipt_expires_in_a_day_by_default_unless_the_hub_or_she_says_otherw
     let capped = invoice(&bob, 10, None).await;
     assert_eq!(capped.order().expiry, latest);
 }
+
+mod compact {
+    use super::*;
+    use bitcoin::bech32::{self, primitives::iter::Fe32IterExt, Bech32m, Fe32, Hrp};
+
+    const RECEIPT: &str = "licash:tlicashreceipt1";
+    const PROOF: &str = "licash:tlicashproof1";
+    const CHARSET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+    async fn app(wallet: &Wallet<Link>, request: Value) -> Value {
+        let answer = wallet.receipt_app_action(&request.to_string()).await;
+        serde_json::from_str(&answer.unwrap()).unwrap()
+    }
+
+    fn is_compact(code: &str, prefix: &str) -> bool {
+        code.starts_with(prefix)
+            && code == code.to_ascii_lowercase()
+            && code[7..].chars().all(|c| c.is_ascii_alphanumeric())
+    }
+
+    fn rebuilt(code: &str, hrp: Option<&str>, edit: impl FnOnce(&mut Vec<u8>)) -> String {
+        let (was, mut bytes) = bech32::decode(code.strip_prefix("licash:").unwrap()).unwrap();
+        edit(&mut bytes);
+        let hrp = hrp.map_or(was, |hrp| Hrp::parse(hrp).unwrap());
+        format!("licash:{}", bech32::encode::<Bech32m>(hrp, &bytes).unwrap())
+    }
+
+    fn with_zero_digit(code: &str) -> String {
+        let body = code.strip_prefix("licash:").unwrap();
+        let (hrp, _) = bech32::decode(body).unwrap();
+        let at = body.rfind('1').unwrap();
+        let mut digits: Vec<Fe32> = body[at + 1..body.len() - 6]
+            .chars()
+            .map(|c| Fe32::try_from(CHARSET.find(c).unwrap() as u8).unwrap())
+            .collect();
+        digits.push(Fe32::try_from(0u8).unwrap());
+        let text: String = digits
+            .into_iter()
+            .with_checksum::<Bech32m>(&hrp)
+            .chars()
+            .collect();
+        format!("licash:{text}")
+    }
+
+    fn flip_case(code: &str) -> String {
+        let at = code.rfind('1').unwrap() + 3;
+        let (head, tail) = code.split_at(at);
+        let letter = tail.find(|c: char| c.is_ascii_lowercase()).unwrap();
+        let mut tail = tail.to_owned();
+        tail[letter..=letter].make_ascii_uppercase();
+        format!("{head}{tail}")
+    }
+
+    fn typo(code: &str) -> String {
+        let at = code.len() - 10;
+        let swapped = if &code[at..=at] == "q" { "p" } else { "q" };
+        format!("{}{swapped}{}", &code[..at], &code[at + 1..])
+    }
+
+    /// An invoice of Bob's paid by Alice and accepted: its offer and the
+    /// proof Alice holds, both compact.
+    async fn settled(net: &Arc<Net>, alice: &Party, bob: Party) -> (String, String, Party) {
+        let made = app(
+            &bob,
+            json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"café"}),
+        )
+        .await;
+        let offer = text(&made).to_owned();
+        let bob = reload(net, bob);
+        let sent = app(alice, json!({"action":"pay","text":offer})).await;
+        let bob = reload(net, bob);
+        app(&bob, json!({"action":"list"})).await;
+        app(&bob, json!({"action":"accept","text":text(&sent)})).await;
+        let mine = app(alice, json!({"action":"list"})).await;
+        let proof = mine[0]["receipt"].as_str().expect("a proof").to_owned();
+        (offer, proof, bob)
+    }
+
+    #[tokio::test]
+    async fn an_invoice_is_paid_and_proved_with_compact_codes_and_kept_as_legacy_texts() {
+        let (net, alice, bob) = parties().await;
+        let made = act(
+            &bob,
+            json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"coffee"}),
+        )
+        .await;
+        let legacy = text(&made).to_owned();
+        assert!(legacy.starts_with("licash-receipt:"));
+        let rows = app(&bob, json!({"action":"invoices"})).await;
+        let offer = text(&rows[0]).to_owned();
+        assert!(is_compact(&offer, RECEIPT), "{offer}");
+        assert_eq!(
+            act(&bob, json!({"action":"invoices"})).await[0]["text"],
+            json!(legacy)
+        );
+
+        let by_legacy = act(&alice, json!({"action":"inspect","text":legacy})).await;
+        assert_eq!(
+            act(&alice, json!({"action":"inspect","text":offer})).await,
+            by_legacy
+        );
+        let bob = reload(&net, bob);
+        let sent = app(&alice, json!({"action":"pay","text":offer})).await;
+        assert_eq!(sent["delivered"], json!(true));
+        let paid = text(&sent).to_owned();
+        assert!(is_compact(&paid, RECEIPT), "{paid}");
+        let old = act(&alice, json!({"action":"list"})).await;
+        let paid_legacy = text(&old[0]).to_owned();
+        assert!(paid_legacy.starts_with("licash-receipt:"));
+        assert_eq!(
+            app(&alice, json!({"action":"list"})).await[0]["text"],
+            json!(paid)
+        );
+
+        let bob = reload(&net, bob);
+        let incoming = app(&bob, json!({"action":"list"})).await;
+        assert_eq!(text(&incoming[0]), paid);
+        let accepted = app(&bob, json!({"action":"accept","text":paid})).await;
+        assert_eq!(accepted["id"], sent["id"]);
+        assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+        let kept = act(&reload(&net, bob), json!({"action":"list"})).await;
+        assert_eq!(text(&kept[0]), paid_legacy);
+
+        let proof = app(&alice, json!({"action":"list"})).await[0]["receipt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(is_compact(&proof, PROOF), "{proof}");
+        let old = act(&alice, json!({"action":"list"})).await[0]["receipt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(old.starts_with("licash-proof:"));
+        let verified = licash_wallet::verify_receipt_proof(&proof).unwrap();
+        assert_eq!(verified, licash_wallet::verify_receipt_proof(&old).unwrap());
+        assert_eq!(verified["attribution"], "invoice");
+        assert_eq!(verified["description"], "coffee");
+        assert_eq!(verified["amount_msat"], 10_000);
+        let inspected = act(&alice, json!({"action":"inspect","text":proof})).await;
+        assert_eq!(inspected["id"], verified["id"]);
+        assert_eq!(
+            act(&alice, json!({"action":"inspect","text":old})).await,
+            inspected
+        );
+    }
+
+    #[tokio::test]
+    async fn a_signature_request_is_accepted_and_proved_with_compact_codes() {
+        let (net, alice, bob) = parties().await;
+        let sent = app(
+            &alice,
+            json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10_000,
+                "description":"parcel"}),
+        )
+        .await;
+        let offer = text(&sent).to_owned();
+        assert!(is_compact(&offer, RECEIPT), "{offer}");
+        let bob = reload(&net, bob);
+        let shown = act(&bob, json!({"action":"inspect","text":offer})).await;
+        assert_eq!(
+            (&shown["kind"], &shown["state"], &shown["id"]),
+            (&json!("offer"), &json!("pending"), &sent["id"])
+        );
+        let incoming = app(&bob, json!({"action":"list"})).await;
+        assert_eq!(text(&incoming[0]), offer);
+        act(&bob, json!({"action":"accept","text":offer})).await;
+        assert!(refused(&bob, json!({"action":"accept","text":offer})).await);
+        let kept = act(&bob, json!({"action":"list"})).await;
+        assert!(text(&kept[0]).starts_with("licash-receipt:"));
+
+        let proof = app(&alice, json!({"action":"list"})).await[0]["receipt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(is_compact(&proof, PROOF), "{proof}");
+        let verified = licash_wallet::verify_receipt_proof(&proof).unwrap();
+        assert_eq!(verified["attribution"], "offer");
+        assert_eq!(verified["id"], sent["id"]);
+        assert_eq!(verified["description"], "parcel");
+        let old = act(&alice, json!({"action":"list"})).await[0]["receipt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(verified, licash_wallet::verify_receipt_proof(&old).unwrap());
+
+        let wrong = rebuilt(&proof, None, |bytes| *bytes.last_mut().unwrap() ^= 1);
+        assert!(licash_wallet::verify_receipt_proof(&wrong).is_err());
+        assert!(licash_wallet::verify_receipt_proof(&offer).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_code_is_read_in_one_case_with_or_without_its_scheme_and_nothing_else() {
+        let (net, alice, bob) = parties().await;
+        let (offer, proof, _bob) = settled(&net, &alice, bob).await;
+        let fresh = party(&net, 3).await;
+        protect(&fresh, &net);
+        let made = app(
+            &fresh,
+            json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"tea"}),
+        )
+        .await;
+        let open = text(&made).to_owned();
+        let reads = |code: String| {
+            let alice = &alice;
+            async move { !refused(alice, json!({"action":"inspect","text":code})).await }
+        };
+        let body = open.strip_prefix("licash:").unwrap();
+        for ok in [
+            open.clone(),
+            body.to_owned(),
+            open.to_ascii_uppercase(),
+            body.to_ascii_uppercase(),
+            format!("LICASH:{}", body.to_ascii_uppercase()),
+            format!("  {open}\n"),
+        ] {
+            assert!(reads(ok.clone()).await, "{ok}");
+        }
+        let proof_body = proof.strip_prefix("licash:").unwrap();
+        for ok in [
+            proof.clone(),
+            proof_body.to_owned(),
+            proof.to_ascii_uppercase(),
+            format!(" {proof}\n"),
+        ] {
+            licash_wallet::verify_receipt_proof(&ok).expect(&ok);
+        }
+
+        let bad_offers = [
+            flip_case(&open),
+            typo(&open),
+            open[..open.len() - 1].to_owned(),
+            format!("{open}q"),
+            with_zero_digit(&open),
+            rebuilt(&open, Some("licashreceipt"), |_| {}),
+            rebuilt(&open, Some("tlicashproof"), |_| {}),
+            rebuilt(&open, None, |b| b[0] = 0x20 | (b[0] & 0x0f)),
+            rebuilt(&open, None, |b| b[0] |= 0x04),
+            rebuilt(&open, None, |b| b[0] |= 0x01),
+            rebuilt(&open, None, |b| b[0] |= 0x02),
+            rebuilt(&open, None, |b| b.push(0)),
+            rebuilt(&open, None, |b| {
+                b.pop();
+            }),
+            rebuilt(&open, None, |b| {
+                let at = b.len() - 1 - "tea".len();
+                b[at] = 200;
+            }),
+            rebuilt(&open, None, |b| {
+                let at = b.len() - 2;
+                b[at] = 0xff;
+            }),
+            rebuilt(&open, None, |b| {
+                let at = b.iter().position(|b| *b == b'h').unwrap();
+                b[at] = 0xff;
+            }),
+            format!("licash:licashreceipt1{}", "q".repeat(9000)),
+            format!("{open}{}", "q".repeat(3000)),
+            "licash:tlicashreceipt1ééééé".to_owned(),
+            "licash:".to_owned(),
+            String::new(),
+        ];
+        for bad in bad_offers {
+            assert!(!reads(bad.clone()).await, "{bad}");
+        }
+        assert!(refused(&alice, json!({"action":"pay","text":proof})).await);
+        assert!(offer.starts_with(RECEIPT));
+
+        let bad_proofs = [
+            flip_case(&proof),
+            typo(&proof),
+            proof[..proof.len() - 1].to_owned(),
+            with_zero_digit(&proof),
+            rebuilt(&proof, Some("licashproof"), |_| {}),
+            rebuilt(&proof, Some("tlicashreceipt"), |_| {}),
+            rebuilt(&proof, None, |b| b.push(0)),
+            rebuilt(&proof, None, |b| {
+                b.pop();
+            }),
+            rebuilt(&proof, None, |b| b[40] ^= 1),
+            rebuilt(&proof, None, |b| *b.last_mut().unwrap() ^= 1),
+            format!("licash:tlicashproof1{}", "q".repeat(9000)),
+            offer.clone(),
+        ];
+        for (n, bad) in bad_proofs.into_iter().enumerate() {
+            assert!(
+                licash_wallet::verify_receipt_proof(&bad).is_err(),
+                "{n} {bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_longest_description_fits_a_compact_code_and_a_longer_one_is_refused() {
+        let (net, alice, bob) = parties().await;
+        let bob = reload(&net, bob);
+        let long = "é".repeat(80);
+        let made = app(
+            &bob,
+            json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":long}),
+        )
+        .await;
+        let offer = text(&made);
+        assert!(is_compact(offer, RECEIPT), "{offer}");
+        let shown = act(&alice, json!({"action":"inspect","text":offer})).await;
+        assert_eq!(shown["description"], json!(long));
+        assert!(
+            refused(
+                &bob,
+                json!({"action":"invoice","url":HUB,"amount_msat":10_000,
+                    "description":"é".repeat(81)})
+            )
+            .await
+        );
+    }
+}

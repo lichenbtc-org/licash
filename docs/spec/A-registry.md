@@ -199,7 +199,7 @@ A prefix is the first bytes of the encoding it starts, and a reader MUST refuse 
 
 ### Text forms
 
-**Reference:** `crates/licash-wallet/src/code.rs` (`LicashCode::hrp`, `PaymentCode`), `crates/licash-wallet/src/bearer.rs` (`UR_TYPE`), `crates/licash-wallet/src/bearer_drop.rs`, `crates/licash-wallet/src/lnurl.rs`, `crates/licash-onchain/src/silent.rs` (`SpAddress`)
+**Reference:** `crates/licash-wallet/src/code.rs` (`LicashCode::hrp`, `PaymentCode`), `crates/licash-wallet/src/bearer.rs` (`UR_TYPE`), `crates/licash-wallet/src/bearer_drop.rs`, `crates/licash-wallet/src/locks/receipts/code.rs`, `crates/licash-wallet/src/lnurl.rs`, `crates/licash-onchain/src/silent.rs` (`SpAddress`)
 
 | HRP or scheme | Network | What | Chapter |
 | --- | --- | --- | --- |
@@ -209,7 +209,13 @@ A prefix is the first bytes of the encoding it starts, and a reader MUST refuse 
 | `tlicashbearer` | Regtest, default signet, Mutinynet | Bearer note, bech32m human-readable part | [16-codes.md](16-codes.md#the-text-of-a-bearer-note) |
 | `licashdrop` | Mainnet | Bearer drop, bech32m human-readable part | [16-codes.md](16-codes.md#the-text-of-a-drop) |
 | `tlicashdrop` | Regtest, default signet, Mutinynet | Bearer drop, bech32m human-readable part | [16-codes.md](16-codes.md#the-text-of-a-drop) |
-| `licash:` | All | URI scheme of a payment URI, and the scheme before a bearer note or a bearer drop | [16-codes.md](16-codes.md#the-licash-uri) |
+| `licashreceipt` | Mainnet | Receipt offer, bech32m human-readable part | [16-codes.md](16-codes.md#the-compact-code) |
+| `tlicashreceipt` | Regtest, default signet, Mutinynet | Receipt offer, bech32m human-readable part | [16-codes.md](16-codes.md#the-compact-code) |
+| `licashproof` | Mainnet | Receipt proof, bech32m human-readable part | [16-codes.md](16-codes.md#the-compact-code) |
+| `tlicashproof` | Regtest, default signet, Mutinynet | Receipt proof, bech32m human-readable part | [16-codes.md](16-codes.md#the-compact-code) |
+| `licash-receipt:` | All | Prefix of the legacy JSON text of a receipt offer | [16-codes.md](16-codes.md#the-text-of-an-offer) |
+| `licash-proof:` | All | Prefix of the legacy text of a receipt proof | [16-codes.md](16-codes.md#the-text-of-a-proof) |
+| `licash:` | All | URI scheme of a payment URI, and the scheme before a bearer note, a bearer drop, or the compact code of a receipt offer or proof | [16-codes.md](16-codes.md#the-licash-uri) |
 | `ur:licash-bearer/` | All | Prefix of the frames of an animated QR code of a bearer note | [16-codes.md](16-codes.md#the-qr-form-of-a-bearer-note) |
 | `bitcoin:` | All | URI scheme of a Bitcoin payment URI | [16-codes.md](16-codes.md#codes-to-pay-on-bitcoin) |
 | `sp` | Mainnet | Silent payment address, bech32m human-readable part (BIP352) | [16-codes.md](16-codes.md#codes-to-pay-on-bitcoin) |
@@ -328,6 +334,7 @@ Three numbers of a contract are kept apart and never compared: the graph id, the
 | A sealed export of the bridge | `0x03` notes alone, `0x04` with the refunds of locks | The first byte of the `export` message | [19-bridge.md](19-bridge.md#the-sealed-export) |
 | A bearer note | Version `0x02` | The first byte of its bytes | [16-codes.md](16-codes.md#the-bytes-of-a-bearer-note) |
 | A bearer drop | Version `0x01` | The first byte of its bytes | [16-codes.md](16-codes.md#the-bytes-of-a-drop) |
+| A receipt offer or proof | `0x10` plus flags `0x01` (order) and `0x02` (id) | The first byte of its compact code's bytes | [16-codes.md](16-codes.md#the-compact-code) |
 | A payment code | Version character `q` (the value 0) | The first data character after `licash1` or `tlicash1` | [16-codes.md](16-codes.md#the-text-of-a-code) |
 | A payment note | `format` `0x01` | The first byte of the 512-byte plaintext | [15-delivery.md](15-delivery.md#the-plaintext) |
 | The mailbox's encryption | NIP-44 version 2 | The seal's and the wrap's `content` | [15-delivery.md](15-delivery.md#the-mailbox-on-nostr) |
@@ -469,6 +476,8 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 | Payment code reference | 1 to 64 | bytes | A reference | [16-codes.md](16-codes.md#references-and-memos) |
 | Payment code memo | 1 to 100 | characters | A memo | [16-codes.md](16-codes.md#references-and-memos) |
 | Bearer note | 5,000 bytes, 8,192 characters | bytes, characters | Its binary form, and its text after `licash:` | [16-codes.md](16-codes.md#the-bytes-of-a-bearer-note), [The text of a bearer note](16-codes.md#the-text-of-a-bearer-note) |
+| Receipt code | 1,108 bytes, 1,805 characters | bytes, characters | The bytes of a compact offer or proof, and its text with `licash:` | [16-codes.md](16-codes.md#the-compact-code) |
+| Receipt code URL, description | 512, 160 | bytes | The hub's URL, and the description | [16-codes.md](16-codes.md#the-compact-code) |
 | Bearer note QR | 600 | characters | The longest uppercase text shown as one QR code | [16-codes.md](16-codes.md#the-qr-form-of-a-bearer-note) |
 | Bearer frames | 4,096 characters a part, 4,096 parts, 64 KiB a message | characters, count, bytes | What a reader of frames reads | [16-codes.md](16-codes.md#the-qr-form-of-a-bearer-note) |
 | Backup object | 32,768 | bytes | Every object a hub keeps | [17-backups.md](17-backups.md#the-sealed-object) |
@@ -490,7 +499,7 @@ Values a chapter states as a reference default are left out. Sizes are in bytes 
 
 ## External specifications
 
-**Reference:** `crates/licash/src/crypto.rs`, `apps/nostr/src/announce.rs`, `apps/nostr/src/mailbox/envelope.rs`, `apps/bridge/src/nwc.rs`, `apps/bridge/src/lnurl.rs`, `crates/licash-wallet/src/code.rs`, `crates/licash-wallet/src/bearer.rs`, `crates/licash-wallet/src/checkpoint.rs`, `crates/licash-onchain/src/silent.rs`, `crates/licash-onchain/src/cosign.rs`
+**Reference:** `crates/licash/src/crypto.rs`, `apps/nostr/src/announce.rs`, `apps/nostr/src/mailbox/envelope.rs`, `apps/bridge/src/nwc.rs`, `apps/bridge/src/lnurl.rs`, `crates/licash-wallet/src/code.rs`, `crates/licash-wallet/src/bearer.rs`, `crates/licash-wallet/src/locks/receipts/code.rs`, `crates/licash-wallet/src/checkpoint.rs`, `crates/licash-onchain/src/silent.rs`, `crates/licash-onchain/src/cosign.rs`
 
 A URL appears only where a chapter gives one for that document.
 

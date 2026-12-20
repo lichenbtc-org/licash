@@ -124,7 +124,7 @@ pub struct BearerNote {
 
 /// The checksum of bech32m with a longer code, [`MAX_CHARS`].
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Long {}
+pub(crate) enum Long {}
 
 impl Checksum for Long {
     type MidstateRepr = u32;

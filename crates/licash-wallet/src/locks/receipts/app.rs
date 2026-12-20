@@ -59,9 +59,43 @@ fn plain_reason(why: &Unprotected) -> &'static str {
     }
 }
 
-/// Verify an exported receipt without opening a wallet or contacting a hub.
+pub(super) const LEGACY_RECEIPT: &str = "licash-receipt:";
+pub(super) const LEGACY_PROOF: &str = "licash-proof:";
+/// The most bytes of the legacy text of an offer: a notice's text.
+pub(super) const MAX_TEXT: usize = 1518;
+
+/// Whether `text` is a proof, of either form, rather than an offer.
+fn is_proof(text: &str) -> bool {
+    text.trim().starts_with(LEGACY_PROOF) || code::is_proof(text)
+}
+
+/// Verify an exported receipt, in its legacy or its compact text, without
+/// opening a wallet or contacting a hub.
 pub fn verify_receipt_proof(text: &str) -> Result<Value, Error> {
-    Offer::verify_proof(text.trim().strip_prefix("licash-proof:").ok_or_else(bad)?)
+    let (offer, signature) = Offer::parse_proof(text)?;
+    offer.verify_proof(&signature)
+}
+
+/// `value` with the legacy offer and proof texts of its `text` and
+/// `receipt` fields, at any depth, as compact codes. One that does not
+/// convert is left as it is.
+fn compact_texts(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(compact_texts),
+        Value::Object(fields) => {
+            for (key, field) in fields.iter_mut() {
+                match (key.as_str(), &*field) {
+                    ("text" | "receipt", Value::String(text)) => {
+                        if let Some(compact) = code::compact(text) {
+                            *field = Value::String(compact);
+                        }
+                    }
+                    _ => compact_texts(field),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,7 +116,7 @@ fn description_hash(text: &str) -> Result<[u8; 32], Error> {
     Ok(sha256::Hash::hash(text.as_bytes()).to_byte_array())
 }
 
-fn bad() -> Error {
+pub(super) fn bad() -> Error {
     Error::Invalid("invalid receipt payment code".into())
 }
 
@@ -95,53 +129,84 @@ impl Offer {
         }
     }
 
-    fn verify_proof(proof: &str) -> Result<Value, Error> {
-        let (signature, text) = proof.split_once(':').ok_or_else(bad)?;
+    /// The signature and the offer of the legacy or compact text of a proof.
+    pub(super) fn parse_proof(text: &str) -> Result<(Self, Signature), Error> {
+        let text = text.trim();
+        let Some(proof) = text.strip_prefix(LEGACY_PROOF) else {
+            return match code::read(text, true)? {
+                (offer, Some(signature)) => Ok((offer, signature)),
+                _ => Err(bad()),
+            };
+        };
+        let (signature, offer) = proof.split_once(':').ok_or_else(bad)?;
         let mut sig = Signature([0; 64]);
         hex::decode_to_slice(signature, &mut sig.0).map_err(invalid)?;
-        let offer = Self::parse(text)?;
-        let (order, invoice) = offer.details()?;
+        Ok((Self::parse_legacy(offer)?, sig))
+    }
+
+    fn verify_proof(&self, sig: &Signature) -> Result<Value, Error> {
+        let (order, invoice) = self.details()?;
         let id = match invoice {
             Some(invoice) => {
-                invoice.verify_receipt(&sig)?;
+                invoice.verify_receipt(sig)?;
                 hex::encode(order.reference)
             }
             None => {
-                let id = offer.id.as_deref().ok_or_else(bad)?;
-                order.verify_acceptance(&payment_id(id)?, &sig)?;
+                let id = self.id.as_deref().ok_or_else(bad)?;
+                order.verify_acceptance(&payment_id(id)?, sig)?;
                 id.to_owned()
             }
         };
         Ok(
-            json!({"kind":"proof","attribution":offer.attribution(),"id":id,
+            json!({"kind":"proof","attribution":self.attribution(),"id":id,
             "recipient":hex::encode(order.recipient.to_bytes()),"amount_msat":order.amount.msat(),
-            "description":offer.description,"expiry":order.expiry,"url":hex::encode(order.keyset)}),
+            "description":self.description,"expiry":order.expiry,"url":hex::encode(order.keyset)}),
         )
     }
 
     pub(super) fn text(&self) -> Result<String, Error> {
         Ok(format!(
-            "licash-receipt:{}",
+            "{LEGACY_RECEIPT}{}",
             serde_json::to_string(self).map_err(invalid)?
         ))
     }
 
+    /// What of `text`, as the offer was read from it, is stored: the legacy
+    /// text as it came, or the legacy text of a compact one.
+    fn stored(&self, text: &str) -> Result<String, Error> {
+        match text.trim().starts_with(LEGACY_RECEIPT) {
+            true => Ok(text.to_owned()),
+            false => self.text(),
+        }
+    }
+
+    /// The offer of the legacy or the compact text of one.
     pub(super) fn parse(text: &str) -> Result<Self, Error> {
-        if text.len() > 1518 {
+        match text.trim().starts_with(LEGACY_RECEIPT) {
+            true => Self::parse_legacy(text),
+            false => Ok(code::read(text, false)?.0),
+        }
+    }
+
+    pub(super) fn parse_legacy(text: &str) -> Result<Self, Error> {
+        if text.len() > MAX_TEXT {
             return Err(bad());
         }
-        let offer: Self = serde_json::from_str(
-            text.trim()
-                .strip_prefix("licash-receipt:")
-                .ok_or_else(bad)?,
-        )
-        .map_err(invalid)?;
-        if let Some(id) = &offer.id {
-            payment_id(id)?;
-        } else if offer.data.len() != 2 * INVOICE_BYTES {
-            return Err(bad());
-        }
+        let offer: Self =
+            serde_json::from_str(text.trim().strip_prefix(LEGACY_RECEIPT).ok_or_else(bad)?)
+                .map_err(invalid)?;
+        offer.check()?;
         Ok(offer)
+    }
+
+    /// Refused unless the offer has an id, or is an invoice.
+    pub(super) fn check(&self) -> Result<(), Error> {
+        if let Some(id) = &self.id {
+            payment_id(id)?;
+        } else if self.data.len() != 2 * INVOICE_BYTES {
+            return Err(bad());
+        }
+        Ok(())
     }
 
     pub(super) fn details(&self) -> Result<(Order, Option<Invoice>), Error> {
@@ -454,6 +519,18 @@ impl<T: Transport> Wallet<T> {
         Ok(json!({"id":lock.id,"text":text,"expiry":order.expiry,"delivered":delivered}))
     }
 
+    /// [`Wallet::receipt_action`] for an app: the same request, and the
+    /// same answer but for the `text` and `receipt` fields (of a list's
+    /// rows too, stored or new), which are compact codes
+    /// (`licash:licashreceipt1..`, `licash:licashproof1..`) rather than
+    /// the legacy JSON text. A request takes either form.
+    pub async fn receipt_app_action(&self, request: &str) -> Result<String, Error> {
+        let mut answer: Value =
+            serde_json::from_str(&self.receipt_action(request).await?).map_err(invalid)?;
+        compact_texts(&mut answer);
+        Ok(answer.to_string())
+    }
+
     /// Handle a receipt action from the native or browser wallet.
     pub async fn receipt_action(&self, request: &str) -> Result<String, Error> {
         let action: Action = serde_json::from_str(request).map_err(invalid)?;
@@ -496,18 +573,14 @@ impl<T: Transport> Wallet<T> {
                     "height":self.known_height(Some(&hub))?})
             }
             Action::Invoices => self.invoice_list()?,
-            Action::Inspect { text } => match text.trim().strip_prefix("licash-proof:") {
-                Some(proof) => {
-                    let mut proved = Offer::verify_proof(proof)?;
-                    let hub = proof
-                        .split_once(':')
-                        .and_then(|(_, text)| Offer::parse(text).ok())
-                        .and_then(|offer| self.receipt_hub(&offer.url).ok());
-                    proved["height"] = json!(self.known_height(hub.as_ref())?);
-                    proved
-                }
-                None => self.inspect_offer(&Offer::parse(&text)?).await?,
-            },
+            Action::Inspect { text } if is_proof(&text) => {
+                let (offer, signature) = Offer::parse_proof(&text)?;
+                let mut proved = offer.verify_proof(&signature)?;
+                let hub = self.receipt_hub(&offer.url).ok();
+                proved["height"] = json!(self.known_height(hub.as_ref())?);
+                proved
+            }
+            Action::Inspect { text } => self.inspect_offer(&Offer::parse(&text)?).await?,
             Action::Preview {
                 text,
                 url,
@@ -583,6 +656,7 @@ impl<T: Transport> Wallet<T> {
         }
         let id = offer.id.as_deref().ok_or_else(bad)?;
         let (order, invoice) = offer.details()?;
+        let text = offer.stored(text)?;
         self.store.write(|tx| {
             tx.execute("INSERT INTO receipt_offers(id,text,incoming) VALUES(?1,?2,1) ON CONFLICT DO NOTHING",params![payment_id(id)?.as_bytes(),text])?;
             Ok(())

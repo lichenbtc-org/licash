@@ -1,5 +1,6 @@
 use super::*;
 mod app;
+mod code;
 mod delivery;
 mod invoices;
 pub use app::verify_receipt_proof;

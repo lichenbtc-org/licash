@@ -16,11 +16,11 @@ This chapter specifies every text a wallet shows, scans or pastes: the payment c
 | Bearer note | `licash:licashbearer1`, `licash:tlicashbearer1` | A seed and the notes paid to it: money | The sender's wallet | The taker's wallet |
 | Bearer note frames | `ur:licash-bearer/` | The bytes of a bearer note, as an animated QR code | The sender's wallet | The taker's wallet |
 | Bearer drop | `licash:licashdrop1`, `licash:tlicashdrop1` | The key to a bearer note left on Nostr relays, and the relays | The sender's wallet | The taker's wallet |
-| Receipt offer | `licash-receipt:` | An invoice, or an order and the lock paying it | The payee's wallet (an invoice), the payer's wallet (an order) | The other party's wallet |
-| Receipt proof | `licash-proof:` | A signature and the offer it signs | The payer's wallet | Anyone |
+| Receipt offer | `licash:licashreceipt1`, `licash:tlicashreceipt1`; legacy `licash-receipt:` | An invoice, or an order and the lock paying it | The payee's wallet (an invoice), the payer's wallet (an order) | The other party's wallet |
+| Receipt proof | `licash:licashproof1`, `licash:tlicashproof1`; legacy `licash-proof:` | A signature and the offer it signs | The payer's wallet | Anyone |
 | Recovery words | 24 words | The wallet seed | The wallet | The wallet, to restore |
 
-After the scheme `licash:` the text is a payment code, a bearer note or a bearer drop, told apart by the prefix of the bech32 text that follows (`licash1`, `licashbearer1`, `licashdrop1`, each with a `t` in front on test networks). A reader of one form refuses the others by that prefix. A bech32 text is read in all lowercase or all uppercase, and one with both cases is refused: the bech32 library the reference uses checks the case of the whole text, its prefix included, for payment codes, silent payment addresses, LNURLs, bearer notes and bearer drops alike. The case of the scheme `licash:` and of a URI's parameters is independent of the case of the bech32 text. A writer writes lowercase except for a QR code ([The QR form of a URI](#the-qr-form-of-a-uri)). The limits on the length of a bech32 text (1,023 characters for a payment code or a drop, 8,192 for a bearer note) count the whole text: prefix, separator `1`, data and checksum.
+After the scheme `licash:` the text is a payment code, a bearer note, a bearer drop, a receipt offer or a receipt proof, told apart by the prefix of the bech32 text that follows (`licash1`, `licashbearer1`, `licashdrop1`, `licashreceipt1`, `licashproof1`, each with a `t` in front on test networks). A reader of one form refuses the others by that prefix. A bech32 text is read in all lowercase or all uppercase, and one with both cases is refused: the bech32 library the reference uses checks the case of the whole text, its prefix included, for payment codes, silent payment addresses, LNURLs, bearer notes and bearer drops alike. The case of the scheme `licash:` and of a URI's parameters is independent of the case of the bech32 text. A writer writes lowercase except for a QR code ([The QR form of a URI](#the-qr-form-of-a-uri)). The limits on the length of a bech32 text (1,023 characters for a payment code or a drop, 8,192 for a bearer note, 1,805 for a receipt offer or proof) count the whole text: prefix, separator `1`, data and checksum.
 
 A reader MUST refuse a code of another network than its own: a payment made on another chain is lost to its payee. The networks are those of [01-primitives.md](01-primitives.md#networks). Mutinynet and the default signet share the prefix `tlicash`, and only the network byte inside the code tells them apart.
 
@@ -389,9 +389,9 @@ The taker reads the drop, refuses it if it is of another network, derives the ma
 
 ## Signed receipts
 
-**Reference:** `crates/licash-wallet/src/locks/receipts/app.rs` (`Offer`, `Offer::parse`, `Offer::details`, `Offer::verify_proof`, `Wallet::inspect_offer`), `crates/licash/src/receipt.rs` (`ORDER_BYTES`, `INVOICE_BYTES`), `apps/ui/src/receipts-logic.ts` (`ATTRIBUTION`, `ReceiptInspection`, `ReceiptProof`)
+**Reference:** `crates/licash-wallet/src/locks/receipts/app.rs` (`Offer`, `Offer::parse`, `Offer::parse_proof`, `Offer::details`, `Offer::verify_proof`, `Wallet::inspect_offer`, `Wallet::receipt_app_action`), `crates/licash-wallet/src/locks/receipts/code.rs` (`write`, `read`), `crates/licash/src/receipt.rs` (`ORDER_BYTES`, `INVOICE_BYTES`), `apps/ui/src/receipts-logic.ts` (`ATTRIBUTION`, `ReceiptInspection`, `ReceiptProof`)
 
-A signed receipt ([06-locks.md](06-locks.md#signed-receipts)) travels as two texts: an offer, from the party that starts it to the party that completes it, and a proof, from the payer to anyone. Neither starts with `licash:`: a reader of a payment code or URI refuses them, and a reader of these refuses every other text.
+A signed receipt ([06-locks.md](06-locks.md#signed-receipts)) travels as two texts: an offer, from the party that starts it to the party that completes it, and a proof, from the payer to anyone. Each has two forms: a legacy text, a JSON text that starts with `licash-receipt:` or `licash-proof:`, and a compact code, a bech32m text that starts with `licash:licashreceipt1` or `licash:licashproof1` ([The compact code](#the-compact-code)). A reader of a payment code or URI refuses both forms, and a reader of these refuses every other text. A wallet reads either form and keeps and mails the legacy text of an offer: the compact code is how a wallet's app shows and scans it.
 
 ### The text of an offer
 
@@ -416,13 +416,30 @@ Its attribution is `invoice` when `data` is an invoice and `offer` when it is an
 
 An invoice is paid and an offer with an `id` is accepted: a wallet refuses to pay an offer with an `id`, and to accept one without.
 
+### The compact code
+
+The compact code of an offer is `licash:` and a bech32m of the bytes below, under `licashreceipt` on mainnet and `tlicashreceipt` on the other networks; that of a proof is under `licashproof` and `tlicashproof`. The checksum is bech32m's with the longer code of a bearer note ([The text of a bearer note](#the-text-of-a-bearer-note)), and a text is at most 1,805 characters in all, prefix and scheme included. All integers are big-endian.
+
+| Bytes | Value |
+| --- | --- |
+| 1 | The version and variant: `0x10`, plus `0x01` if the data is an order rather than an invoice, plus `0x02` if an id follows. Any other value is refused. |
+| 336 or 223 | The `data` of the offer, as bytes: an invoice's, or an order's if `0x01` is set. |
+| 32 or 0 | The `id` of the offer, as bytes, if `0x02` is set. |
+| 2 and 1 to 512 | The length of the hub's `url` and its UTF-8 bytes, with no control character. |
+| 1 and 0 to 160 | The length of the `description` and its UTF-8 bytes. |
+| 64 or 0 | The payee's signature, in a proof only. |
+
+The reader of a code takes the offer, and the signature of a proof, it writes. It MUST refuse a text with both cases or any character not of the bech32 alphabet, with a wrong checksum, with the prefix of the other kind of code or of another network than the order's, with padding bits that are not zero (or a whole character of padding), with bytes missing or left over, with a length it does not hold, and an offer that [the text of an offer](#the-text-of-an-offer) would refuse (an offer with no `id` MUST be an invoice, and the `description` is the order's). Nothing else reads as the offer: a reader writes the offer's code again and refuses the text unless it is the same, with its scheme and in lower case. It also refuses an offer whose legacy text would be of more than 1,518 bytes, which is what it stores. The scheme `licash:` may be left out, and its case is free. A QR code of one is its text in upper case, whole.
+
+A wallet keeps the offers it accepts, and mails them in notices, as legacy texts: a compact code it reads is turned into the legacy text of the same offer first. A proof is made of the signature and the offer, whichever text it is read from, and verified as [The text of a proof](#the-text-of-a-proof) says.
+
 ### What a reader checks
 
 Before it pays or accepts, a reader MUST: find `url` among the hubs it trusts and refuse otherwise; refuse an order of another network than its own, or of a keyset that hub does not issue under; and, of an offer with an `id`, refuse one whose order is not for its own address and read the lock at the hub ([06-locks.md](06-locks.md#lock-state-get-v1lockid)): the lock's amount and expiry are the order's, and its terms are the invoice's point $`T`$ (an invoice) or a signature lock with the order's commitment (an order). The state of an offer it shows is `pending` (the lock is unsettled and its expiry not reached), `paid`, `refunded`, or `expired` (unsettled with the hub's height at or past the expiry). Then it reveals nothing before the checks of [Before revealing a secret](06-locks.md#before-revealing-a-secret).
 
 ### The text of a proof
 
-The text is `licash-proof:`, the 128 hexadecimal digits of the payee's signature (64 bytes), `:`, and the offer text of the lock that returned it: `licash-proof:<signature>:licash-receipt:{...}`. The payer makes it when the signature is known to it ([06-locks.md](06-locks.md#what-a-signature-reveals)); it is not a secret, and anyone it is shown to checks it with no hub, no chain and no wallet. A verifier MUST read the offer as above and then check:
+The legacy text is `licash-proof:`, the 128 hexadecimal digits of the payee's signature (64 bytes), `:`, and the offer text of the lock that returned it: `licash-proof:<signature>:licash-receipt:{...}`. The payer makes it when the signature is known to it ([06-locks.md](06-locks.md#what-a-signature-reveals)); it is not a secret, and anyone it is shown to checks it with no hub, no chain and no wallet. A verifier MUST read the offer as above, or read the compact code of the proof, and then check:
 
 - of an invoice, that the signature is the recipient's acceptance of the order with the invoice's nonce (BIP340 under the x-only key of $`B_s`$ over the order's acceptance digest, with the invoice's $`R_x`$ as its first 32 bytes);
 - of an order, that the offer has an `id` and that the signature is the order's key's signature of the lock with that id and the order's commitment ([06-locks.md](06-locks.md#offers)).
