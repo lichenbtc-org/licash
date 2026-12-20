@@ -44,8 +44,19 @@ enum Action {
         text: String,
     },
     List,
-    Sync,
+    Sync {
+        #[serde(default)]
+        accept: bool,
+    },
     Local,
+}
+
+fn plain_reason(why: &Unprotected) -> &'static str {
+    match why {
+        Unprotected::NoChain => "Waiting for your wallet to check the chain.",
+        Unprotected::Unclaimable => "Your contracts can't protect this payment.",
+        Unprotected::Unknown => "Couldn't check this payment. Try again.",
+    }
 }
 
 /// Verify an exported receipt without opening a wallet or contacting a hub.
@@ -277,12 +288,15 @@ impl<T: Transport> Wallet<T> {
             return Err(bad());
         }
         match self
-            .protects(url, &keyset, anchor, (expiry, depth), tip, guard)
+            .protection_known(url, &keyset, anchor, (expiry, depth), tip, guard)
             .await
         {
-            Err(error) => Ok(("unknown", error.to_string())),
+            Err((why, error)) => {
+                tracing::warn!(%url, "payment {} not reviewed: {error}", hex::encode(id.as_bytes()));
+                Ok(("unknown", plain_reason(&why).into()))
+            }
             Ok(true) if own.is_none() => {
-                Ok(("unknown", "Wait for your wallet to check the chain.".into()))
+                Ok(("unknown", plain_reason(&Unprotected::NoChain).into()))
             }
             Ok(true) if expiry - tip < PROTECTED_MARGIN => Ok(("expired", String::new())),
             Ok(true) => Ok((
@@ -543,32 +557,51 @@ impl<T: Transport> Wallet<T> {
             Action::Accept { text } => {
                 let offer = Offer::parse(&text)?;
                 let review = self.inspect_offer(&offer).await?;
-                if review["state"] != "pending" {
-                    return Err(Error::Invalid(format!(
-                        "Cannot accept this payment. {}",
-                        review["protection"].as_str().unwrap_or_default()
-                    )));
-                }
-                let id = offer.id.as_deref().ok_or_else(bad)?;
-                let (order, invoice) = offer.details()?;
-                self.store.write(|tx| {
-                    tx.execute("INSERT INTO receipt_offers(id,text,incoming) VALUES(?1,?2,1) ON CONFLICT DO NOTHING",params![payment_id(id)?.as_bytes(),text])?;
-                    Ok(())
-                })?;
-                match invoice {
-                    Some(inv) => self.accept_receipt_invoice(&offer.url, id, &inv).await?,
-                    None => self.accept_receipt_order(&offer.url, id, &order).await?,
-                };
+                let id = self.accept_reviewed(&offer, &text, &review).await?;
                 json!({"id":id})
             }
-            Action::List => self.receipt_list(true, false).await?,
-            Action::Sync => self.receipt_list(true, true).await?,
-            Action::Local => self.receipt_list(false, true).await?,
+            Action::List => self.receipt_list(true, false, false).await?,
+            Action::Sync { accept } => self.receipt_list(true, true, accept).await?,
+            Action::Local => self.receipt_list(false, true, false).await?,
         };
         Ok(result.to_string())
     }
 
-    async fn receipt_list(&self, sync: bool, delivery_status: bool) -> Result<Value, Error> {
+    /// Accept the incoming `offer` of `text`, `review`ed: refused unless
+    /// it is pending.
+    async fn accept_reviewed(
+        &self,
+        offer: &Offer,
+        text: &str,
+        review: &Value,
+    ) -> Result<String, Error> {
+        if review["state"] != "pending" {
+            return Err(Error::Invalid(format!(
+                "Cannot accept this payment. {}",
+                review["protection"].as_str().unwrap_or_default()
+            )));
+        }
+        let id = offer.id.as_deref().ok_or_else(bad)?;
+        let (order, invoice) = offer.details()?;
+        self.store.write(|tx| {
+            tx.execute("INSERT INTO receipt_offers(id,text,incoming) VALUES(?1,?2,1) ON CONFLICT DO NOTHING",params![payment_id(id)?.as_bytes(),text])?;
+            Ok(())
+        })?;
+        match invoice {
+            Some(inv) => self.accept_receipt_invoice(&offer.url, id, &inv).await?,
+            None => self.accept_receipt_order(&offer.url, id, &order).await?,
+        };
+        Ok(id.to_owned())
+    }
+
+    /// With `accept`, the payments of invoices she issued that are pending
+    /// are accepted as the list is made: one that cannot be is left for her.
+    async fn receipt_list(
+        &self,
+        sync: bool,
+        delivery_status: bool,
+        accept: bool,
+    ) -> Result<Value, Error> {
         if sync {
             for (url, _) in self.hubs()? {
                 let _ = self.collect_receipts(&url).await;
@@ -594,11 +627,19 @@ impl<T: Transport> Wallet<T> {
             let pid = payment_id(id)?;
             let mut item = if incoming {
                 let at = self.received_at(&pid)?;
-                let checked = if sync && at.is_none() {
+                let mut checked = if sync && at.is_none() {
                     self.inspect_offer(&offer).await.ok()
                 } else {
                     None
                 };
+                if accept && offer.details()?.1.is_some() {
+                    if let Some(review) = checked.as_ref().filter(|r| r["state"] == "pending") {
+                        if self.accept_reviewed(&offer, &text, review).await.is_ok() {
+                            checked = self.inspect_offer(&offer).await.ok();
+                        }
+                    }
+                }
+                let at = self.received_at(&pid)?;
                 let mut details = if let Some(mut item) = checked {
                     item["stale"] = json!(false);
                     item

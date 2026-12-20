@@ -130,7 +130,14 @@ impl<T: Transport> Wallet<T> {
             .as_ref()
             .filter(|_| info.features.iter().any(|f| f == feature))
             .ok_or_else(|| Error::Invalid(format!("hub does not support {feature}")))?;
-        let expiry = self.lock_expiry(url, locks, locks.min_depth.max(1), expiry)?;
+        let depth = locks.min_depth.max(1);
+        let expiry = match expiry {
+            Some(_) => self.lock_expiry(url, locks, depth, expiry)?,
+            None => {
+                let day = locks.height.saturating_add(self.network().blocks_a_day());
+                self.lock_expiry(url, locks, depth, None)?.min(day)
+            }
+        };
         let sets = info.keysets().map_err(|p| unavailable(url, p))?;
         let keyset = sets
             .first()

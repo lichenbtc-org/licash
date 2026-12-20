@@ -133,6 +133,16 @@ pub const CLAIM_MARGIN: u32 = 3;
 /// it does.
 pub const PROTECTED_MARGIN: u32 = 15;
 
+/// Why a lock's protection could not be told ([`Wallet::protection_known`]).
+enum Unprotected {
+    /// Contracts protect notes at its hub and none claims the lock.
+    Unclaimable,
+    /// The wallet was never told a chain of its own to check its checkpoint
+    /// against.
+    NoChain,
+    Unknown,
+}
+
 /// How a claim reveals its preimage to the lock's hub.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reveal {
@@ -2003,14 +2013,30 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         keyset: &Keyset,
         anchor: &licash::chain::Checkpoint,
-        (expiry, depth): (u32, u32),
+        terms: (u32, u32),
         tip: u32,
         guard: Option<crate::RevealGuard>,
     ) -> Result<bool, Error> {
+        self.protection_known(url, keyset, anchor, terms, tip, guard)
+            .await
+            .map_err(|(_, error)| error)
+    }
+
+    /// As [`Wallet::protects`], with what kept it from telling in the
+    /// error's place.
+    async fn protection_known(
+        &self,
+        url: &str,
+        keyset: &Keyset,
+        anchor: &licash::chain::Checkpoint,
+        (expiry, depth): (u32, u32),
+        tip: u32,
+        guard: Option<crate::RevealGuard>,
+    ) -> Result<bool, (Unprotected, Error)> {
         let Some(guard) = guard else {
             return Ok(false);
         };
-        let urls = self.hub_urls(url)?;
+        let urls = self.hub_urls(url).map_err(|e| (Unprotected::Unknown, e))?;
         let lock = crate::Revealing {
             urls: &urls,
             keyset: *keyset.id(),
@@ -2022,23 +2048,31 @@ impl<T: Transport> Wallet<T> {
         };
         let unrevealed =
             |why: String| unavailable(url, format!("its preimage not revealed: {why}"));
-        match guard(&lock).map_err(|e| unrevealed(format!("its protection is unknown, {e}")))? {
+        let unknown = |e: Error| (Unprotected::Unknown, e);
+        match guard(&lock)
+            .map_err(|e| unknown(unrevealed(format!("its protection is unknown, {e}"))))?
+        {
             crate::Protection::NoContract => Ok(false),
-            crate::Protection::Unclaimable(why) => Err(unrevealed(why)),
+            crate::Protection::Unclaimable(why) => Err((Unprotected::Unclaimable, unrevealed(why))),
             crate::Protection::Claimable => {
                 let Some(checkpoints) = self.chain_checkpoints() else {
-                    return Err(Error::Chain(
-                        "no chain of the wallet's own to check the lock's checkpoint against, \
-                         to reveal its preimage: tell it the chain"
-                            .into(),
+                    return Err((
+                        Unprotected::NoChain,
+                        Error::Chain(
+                            "no chain of the wallet's own to check the lock's checkpoint \
+                             against, to reveal its preimage: tell it the chain"
+                                .into(),
+                        ),
                     ));
                 };
-                let ours = checkpoints(anchor.height()).await.map_err(Error::Chain)?;
+                let ours = checkpoints(anchor.height())
+                    .await
+                    .map_err(|e| unknown(Error::Chain(e)))?;
                 if ours.commitment() != anchor.commitment() {
-                    return Err(unrevealed(format!(
+                    return Err(unknown(unrevealed(format!(
                         "the lock's checkpoint, block {}, is not of the chain",
                         anchor.height()
-                    )));
+                    ))));
                 }
                 Ok(true)
             }

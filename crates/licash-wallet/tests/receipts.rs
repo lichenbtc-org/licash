@@ -11,7 +11,7 @@ use std::sync::Arc;
 use licash::{receipt::Invoice, spend::ChainProfile};
 use licash_api::{LockKind, LockState as HubLockState, SpendFee};
 use licash_wallet::{Error, LicashCode, LockState, Msat, Protection, Wallet};
-use net::{Link, Net, HUB};
+use net::{Link, Net, HUB, TIMING};
 use serde_json::{json, Value};
 
 const FEE: SpendFee = SpendFee {
@@ -1129,4 +1129,142 @@ async fn every_answer_that_shows_an_expiry_says_the_height_it_is_read_at() {
     let proved = act(&alice, json!({"action":"inspect","text":proof})).await;
     assert_eq!(proved["kind"], "proof");
     assert!(height(&proved) >= known);
+}
+
+async fn offer_of_invoice(alice: &Wallet<Link>, bob: &Wallet<Link>) -> String {
+    let made = act(
+        bob,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":"coffee"}),
+    )
+    .await;
+    let sent = act(alice, json!({"action":"pay","text":text(&made)})).await;
+    text(&sent).to_owned()
+}
+
+#[tokio::test]
+async fn a_sync_accepts_the_payments_of_her_invoices_only_when_asked_to() {
+    let (net, alice, bob) = parties().await;
+    let paid = offer_of_invoice(&alice, &bob).await;
+
+    let plain = act(&bob, json!({"action":"sync"})).await;
+    assert_eq!(plain[0]["state"], json!("pending"));
+    let explicit = act(&bob, json!({"action":"sync","accept":false})).await;
+    assert_eq!(explicit[0]["state"], json!("pending"));
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+
+    let accepted = act(&bob, json!({"action":"sync","accept":true})).await;
+    assert_eq!(text(&accepted[0]), paid);
+    assert_eq!(accepted[0]["state"], json!("paid"));
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+    assert!(settled(&net, accepted[0]["id"].as_str().unwrap()));
+    let again = act(&bob, json!({"action":"sync","accept":true})).await;
+    assert_eq!(again[0]["state"], json!("paid"));
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
+}
+
+#[tokio::test]
+async fn a_sync_never_accepts_a_signature_request_and_leaves_what_cannot_be_accepted() {
+    let (net, alice, bob) = parties().await;
+    let sent = act(
+        &alice,
+        json!({"action":"send","url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":"parcel"}),
+    )
+    .await;
+    let listed = act(&bob, json!({"action":"sync","accept":true})).await;
+    assert_eq!(text(&listed[0]), text(&sent));
+    assert_eq!(listed[0]["state"], json!("pending"));
+    assert_eq!(available(&bob), (Msat::sats(0), Msat::sats(0)));
+
+    let unprotected = Wallet::open(&bob.dir.path().join("w.sqlite"), Link(net.clone())).unwrap();
+    unprotected.guard_point_locks(Arc::new(|_| Ok(Protection::Claimable)));
+    let listed = act(&unprotected, json!({"action":"sync","accept":true})).await;
+    assert_eq!(listed[0]["state"], json!("pending"));
+}
+
+#[tokio::test]
+async fn an_unknown_payment_says_why_in_a_plain_sentence() {
+    let (net, alice, bob) = parties().await;
+    let paid = offer_of_invoice(&alice, &bob).await;
+    let reopen = |guard: Option<Protection>| {
+        let wallet = Wallet::open(&bob.dir.path().join("w.sqlite"), Link(net.clone())).unwrap();
+        if let Some(answer) = guard {
+            wallet.guard_point_locks(Arc::new(move |_| Ok(answer.clone())));
+        }
+        wallet
+    };
+    let review = |wallet: Wallet<Link>| {
+        let paid = paid.clone();
+        async move { act(&wallet, json!({"action":"inspect","text":paid})).await }
+    };
+
+    let tipless = reopen(Some(Protection::Claimable));
+    tipless.saw_tip(net.view(HUB).height());
+    let waiting = review(tipless).await;
+    assert_eq!(waiting["state"], json!("unknown"));
+    assert_eq!(
+        waiting["protection"],
+        json!("Waiting for your wallet to check the chain.")
+    );
+
+    let unclaimable = reopen(Some(Protection::Unclaimable("no contract".into())));
+    let no = review(unclaimable).await;
+    assert_eq!(no["state"], json!("unknown"));
+    assert_eq!(
+        no["protection"],
+        json!("Your contracts can't protect this payment.")
+    );
+
+    let unreadable = reopen(None);
+    unreadable.guard_point_locks(Arc::new(|_| Err("store locked".into())));
+    let unknown = review(unreadable).await;
+    assert_eq!(
+        (&unknown["state"], &unknown["protection"]),
+        (
+            &json!("unknown"),
+            &json!("Couldn't check this payment. Try again.")
+        )
+    );
+
+    let told = reopen(Some(Protection::Claimable));
+    told.saw_tip(net.view(HUB).height());
+    let view = net.view(HUB);
+    told.see_checkpoints(Arc::new(move |height| {
+        let checkpoint = view.checkpoint(height);
+        Box::pin(async move { Ok(checkpoint) })
+    }));
+    let pending = review(told).await;
+    assert_eq!(pending["state"], json!("pending"));
+}
+
+#[tokio::test]
+async fn a_receipt_expires_in_a_day_by_default_unless_the_hub_or_she_says_otherwise() {
+    let (net, alice, bob) = parties().await;
+    let day = ChainProfile::Core30DefaultRegtest.blocks_a_day();
+    let wide = licash_hub::Timing {
+        window: 1_000,
+        ..TIMING
+    };
+    net.retime(HUB, wide);
+    net.open_signature_locks(HUB);
+    let height = net.view(HUB).height();
+
+    let kept = invoice(&bob, 10, None).await;
+    assert_eq!(kept.order().expiry, height + day);
+    let asked = invoice(&bob, 10, Some(height + 500)).await;
+    assert_eq!(asked.order().expiry, height + 500);
+
+    let sent = act(
+        &alice,
+        json!({"action":"send","url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":"parcel"}),
+    )
+    .await;
+    assert_eq!(sent["expiry"], json!(height + day));
+
+    net.retime(HUB, TIMING);
+    net.open_signature_locks(HUB);
+    let latest = net.view(HUB).height() + TIMING.window - TIMING.reaction - TIMING.min_depth;
+    let capped = invoice(&bob, 10, None).await;
+    assert_eq!(capped.order().expiry, latest);
 }
