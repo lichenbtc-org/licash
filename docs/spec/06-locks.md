@@ -203,7 +203,7 @@ The info's `features` ([04-hub-api.md](04-hub-api.md)) name what a hub reads:
 | --- | --- |
 | `tx-locks` | Every contract of the hub that is not ended is of a graph that reads transaction locks (graph 20 or later) and the hub quotes one. A hub that does not name it MUST refuse a transaction lock. |
 | `point-locks` | Every contract of the hub that is not ended is of graph 21 or later and the hub quotes one. A hub that does not name it MUST refuse a point lock. |
-| `signature-locks` | Every contract of the hub that is not ended is of graph 22 or later and the hub quotes one: the contracts' statement reads a signature lock, a Pay signature in a response's evidence and its disclosure of two slots ([10-recovery.md](10-recovery.md)). A hub that does not name it MUST refuse a signature lock (`unavailable`). |
+| `signature-locks` | The hub quotes graph 22 or later, whatever the graphs of its live contracts: that graph's statement reads a signature lock, a Pay signature in a response's evidence and its disclosure of two slots ([10-recovery.md](10-recovery.md)). A hub that does not name it MUST refuse a signature lock (`unavailable`). |
 | `refund-released` | The hub answers `POST /v1/refund/released`. |
 | `lock-void` | The hub answers `POST /v1/lock/void`. |
 

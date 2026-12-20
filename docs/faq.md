@@ -33,7 +33,7 @@ The payer can copy the receipt from the list and anyone can verify it locally in
 
 Keep a current full wallet backup. Update it after issuing an invoice, accepting a payment and receiving a receipt. A seed alone cannot recreate a random invoice signature, tell you which lock was selected for it or restore saved offers. A stale copy can lose that history. Avoid accepting the same invoice from two copies of the wallet.
 
-Opening a wallet from schema 13 adds five empty receipt tables. The hub adds empty storage for signature locks, activations and notices. Existing payments keep their original terms. Upgrading starts no historical scan and issues no receipts for past payments. Existing contracts keep their original verifier. A hub enables signature locks only when its quoted graph and all live contracts can read them.
+Opening a wallet from schema 13 adds five empty receipt tables. The hub adds empty storage for signature locks, activations and notices. Existing payments keep their original terms. Upgrading starts no historical scan and issues no receipts for past payments. Existing contracts keep their original verifier. A hub quoting graph 22 admits signature locks even beside older contracts, whose holders can't claim signature lock funds on Bitcoin: open a new contract to be protected.
 A Lightning invoice is the other exception: the payer's payment waits on
 your wallet's claim, so keep the app open and online until it is paid. Once
 paid, the wallet has about 15 blocks to claim it (minutes on a test network),

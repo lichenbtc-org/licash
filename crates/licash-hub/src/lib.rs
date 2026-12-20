@@ -142,11 +142,9 @@ pub enum Refusal {
     /// ([`Reads::point_locks`]).
     #[error("the hub's contracts read no point lock yet: not every one is of graph 21 or later")]
     PointLockClosed,
-    /// The hub's contracts do not all read signature locks yet
+    /// The hub quotes no graph that reads signature locks
     /// ([`Reads::signature_locks`]).
-    #[error(
-        "the hub's contracts read no signature lock yet: not every one is of graph 22 or later"
-    )]
+    #[error("the hub reads no signature lock: it quotes no graph 22 or later")]
     SignatureLockClosed,
     #[error("not the signature the lock's terms require of this proposal")]
     Signature,
@@ -538,8 +536,9 @@ pub struct Reads {
     /// Whether every contract reads point locks, from graph
     /// [`licash::recovery::POINT_LOCKS_FROM`]: none while any does not.
     pub point_locks: bool,
-    /// Whether every contract reads signature locks, from graph
-    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`]: none while any does not.
+    /// Whether the hub admits signature locks: it quotes a graph from
+    /// [`licash::recovery::SIGNATURE_LOCKS_FROM`]. Holders of contracts of
+    /// earlier graphs can't claim their funds on Bitcoin.
     pub signature_locks: bool,
 }
 

@@ -324,7 +324,7 @@ The reference wallet treats the `https://` form of the URL it knows a hub at as 
 | `lock-void` | It serves `POST /v1/lock/void`, which issues the refund branch of a lock request it never admitted ([06-locks.md](06-locks.md#voiding-a-lock-request-post-v1lockvoid)). | Ask that refund of a refused lock request. Hubs before it have no such path. |
 | `tx-locks` | It admits locks of a transaction's terms (the `transaction` field of `POST /v1/lock`, decided at `POST /v1/lock/{id}/decide`): every one of its contracts reads them ([06-locks.md](06-locks.md)). | Make a transaction lock there. |
 | `point-locks` | It admits point locks: timed locks paid by the scalar of a point rather than a preimage, which every one of its contracts reads ([06-locks.md](06-locks.md)). | Make a point lock there, and a swap of notes between hubs that both name it ([12-swaps.md](12-swaps.md)). |
-| `signature-locks` | It admits signature locks: timed locks paid by the signature of a key over the lock's own proposal id, which every one of its contracts reads (graph 22 or later), and serves `POST /v1/lock/accept` ([06-locks.md](06-locks.md)). | Make a signature lock there, which returns the payee's signed receipt. |
+| `signature-locks` | It admits signature locks: timed locks paid by the signature of a key over the lock's own proposal id, which the graph it quotes reads (22 or later), and serves `POST /v1/lock/accept` ([06-locks.md](06-locks.md)). | Make a signature lock there, which returns the payee's signed receipt. |
 | `dust-donations` | It takes a dust donation ([Dust donations](#dust-donations)). | Give it a balance too small to pay out. |
 | `note` | It keeps the sealed note of a payment with it ([15-delivery.md](15-delivery.md)). Hubs before it drop one. | Send a note with a payment to be kept there. |
 | `forced-disputes` | It disputes a contract's claim on its holder's request though the claim is owed whole, and serves `POST /v1/contracts/openings/{id}/dispute` ([10-recovery.md](10-recovery.md)). It is named only by a hub built for tests of disputes, on a test network. | Ask it, to try its wallet's contest of a false response. |
@@ -338,7 +338,7 @@ When the reference hub names them:
 - `forced-disputes` while it is built and told to dispute on request.
 - `tx-locks` while every contract it has not ended reads transaction locks (is of a graph that does) and the hub quotes such a graph. A hub with no contracts never names it.
 - `point-locks` while every contract it has not ended reads point locks and the hub quotes a graph that does. A hub with no contracts never names it.
-- `signature-locks` while every contract it has not ended reads signature locks (is of graph 22 or later) and the hub quotes a graph that does. A hub with no contracts never names it. A hub that names it names `point-locks` too, as a graph that reads the one reads the other.
+- `signature-locks` while the hub quotes a graph that reads signature locks (22 or later), whatever the graphs of its live contracts. A hub with no contracts never names it. The holder of a contract of an earlier graph can claim no signature lock on Bitcoin, and its program can't read a signature lock the holder paid, so such a holder can claim again notes it spent into one: on a test network the hub accepts that loss, up to the contract's cap.
 
 ### Limits the info states
 

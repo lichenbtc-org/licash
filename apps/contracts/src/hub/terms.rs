@@ -403,7 +403,7 @@ impl Timing {
             work_depth: Floors::of(profile).work_depth,
             opening_fee: OPENING_FEE,
             before_slim: false,
-            signature_quotes: false,
+            signature_quotes: true,
             lending: Lending::default(),
             own_setup_fee: None,
             own: false,
@@ -1002,10 +1002,11 @@ mod tests {
     /// The quote of the least cap over 1 000 blocks, none of it funded by
     /// its holder: byte for byte as the hub quotes it, on each network, as
     /// it did when hubs offered it as their fixed terms, priced by the
-    /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Every
-    /// profile quotes graph 21 (the slim graph, her reserve none and a
-    /// Winternitz key for π1, with transaction locks, spends of 64 outputs
-    /// and point locks) where its program reads it, which the signets' do. The
+    /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Graph 21
+    /// (the slim graph, her reserve none and a Winternitz key for π1, with
+    /// transaction locks, spends of 64 outputs and point locks) is pinned as
+    /// every hub quoted it before graph 22, which differs only in its id and
+    /// is quoted by default where the program reads it. The
     /// graph before it (17, her reserve 34 700) stays pinned as regtest's
     /// mock quotes it when told to ([`Timing::with_before_slim`]): none of
     /// the genuine program's does, as it has no fixture of that graph.
@@ -1023,7 +1024,11 @@ mod tests {
             assert_eq!(timing.range().reserve, reserve);
             (digest(&quote), timing.bounds(&quote))
         };
-        let on = |profile| Timing::of(profile, RANGE).unwrap();
+        let on = |profile| {
+            Timing::of(profile, RANGE)
+                .unwrap()
+                .with_signature_quotes(false)
+        };
         let regtest = on(ChainProfile::Core30DefaultRegtest);
         // The graph before the slim one, as every hub quoted it.
         let (before, bounds) = quoted(regtest.with_before_slim(), RESERVE_ALICE, 3_024);
@@ -1053,17 +1058,22 @@ mod tests {
             "56d6cf0e5b17350c7801b91fbf06db46106abead5a316fa5eff8b15b8325e490"
         );
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
+        let newest = |profile| Timing::of(profile, RANGE).unwrap();
         for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
-            let timing = on(profile);
-            assert_eq!(graph(timing), licash::recovery::POINT_LOCKS_FROM);
+            assert_eq!(graph(on(profile)), licash::recovery::POINT_LOCKS_FROM);
+            assert_eq!(graph(newest(profile)), SIGNATURE_LOCKS_FROM);
             // No option quotes an earlier id under a genuine program.
             assert_eq!(
-                graph(timing.with_before_slim()),
-                licash::recovery::POINT_LOCKS_FROM
+                graph(newest(profile).with_before_slim()),
+                SIGNATURE_LOCKS_FROM
             );
         }
         // Regtest's mock reads every graph: the newest, and the one
         // before the slim one told to.
+        assert_eq!(
+            graph(newest(ChainProfile::Core30DefaultRegtest)),
+            SIGNATURE_LOCKS_FROM
+        );
         assert_eq!(graph(regtest), licash::recovery::POINT_LOCKS_FROM);
         assert_eq!(
             graph(regtest.with_before_slim()),
@@ -1072,7 +1082,7 @@ mod tests {
     }
 
     #[test]
-    fn opting_into_signature_locks_changes_only_the_graph_id_of_the_quote() {
+    fn quoting_signature_locks_changes_only_the_graph_id_of_the_quote() {
         let parts = Hub::peek(funded()).unwrap().base.parts().clone();
         for profile in [
             ChainProfile::Core30DefaultRegtest,
@@ -1081,14 +1091,11 @@ mod tests {
         ] {
             let timing = Timing::of(profile, RANGE).unwrap();
             let quote = |t: &Timing| least(t, &parts.keyset, &parts.chain.checkpoint);
-            let mut expected = quote(&timing);
+            let before = timing.with_signature_quotes(false);
+            let mut expected = quote(&before);
+            assert_eq!(expected.graph.id, POINT_LOCKS_FROM);
             expected.graph.id = SIGNATURE_LOCKS_FROM;
-            let enabled = timing.with_signature_quotes(true);
-            assert_eq!(digest(&quote(&enabled)), digest(&expected));
-            assert_eq!(
-                digest(&quote(&enabled.with_signature_quotes(false))),
-                digest(&quote(&timing))
-            );
+            assert_eq!(digest(&quote(&timing)), digest(&expected));
         }
     }
 

@@ -153,26 +153,6 @@ const LISTED: &str =
      FROM openings";
 
 impl Store {
-    pub(super) fn signature_quotes(&mut self, enable: bool) -> Result<bool> {
-        const MARKER: &str = "signature_quotes";
-        match licash_store::component_version(&self.0, MARKER)? {
-            Some(1) => return Ok(true),
-            Some(v) => bail!("unknown signature quote version {v}"),
-            None => (),
-        }
-        let admitted = licash_store::component_version(&self.0, "signature_locks")?.is_some()
-            && self
-                .0
-                .query_row("SELECT EXISTS(SELECT 1 FROM signature_locks)", [], |r| {
-                    r.get::<_, bool>(0)
-                })?;
-        if enable || admitted {
-            licash_store::component(&mut self.0, MARKER, 1, "")?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
     /// How many openings in `dir` the hub signed and did not give up,
     /// read only: none if no opening was ever stored there.
     pub fn signed(dir: &Path) -> Result<u64> {
@@ -858,36 +838,6 @@ fn outpoints(bytes: &[u8]) -> Result<Vec<OutPoint>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn signature_quotes_stay_enabled_after_restart() -> Result<()> {
-        let data = tempfile::tempdir()?;
-        let dir = crate::testing::hub_data(data.path());
-        let mut store = Store::open(&dir)?;
-        assert!(!store.signature_quotes(false)?);
-        assert!(store.signature_quotes(true)?);
-        drop(store);
-        assert!(Store::open(&dir)?.signature_quotes(false)?);
-        Ok(())
-    }
-
-    #[test]
-    fn existing_signature_locks_imply_activation_even_without_a_marker() -> Result<()> {
-        let data = tempfile::tempdir()?;
-        let mut store = Store::open(&crate::testing::hub_data(data.path()))?;
-        licash_store::component(
-            &mut store.0,
-            "signature_locks",
-            1,
-            "CREATE TABLE signature_locks(id BLOB PRIMARY KEY) STRICT;",
-        )?;
-        assert!(!store.signature_quotes(false)?);
-        store
-            .0
-            .execute("INSERT INTO signature_locks VALUES(zeroblob(32))", [])?;
-        assert!(store.signature_quotes(false)?);
-        Ok(())
-    }
 
     #[test]
     fn a_fee_coin_is_kept_once_and_an_ended_contract_is_played_no_more() -> Result<()> {

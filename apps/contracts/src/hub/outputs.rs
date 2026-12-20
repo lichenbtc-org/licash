@@ -29,7 +29,9 @@ pub struct Reads {
     /// Whether every contract reads point locks
     /// ([`licash::recovery::point_locks`]).
     pub point_locks: bool,
-    /// Whether the quoted graph and all live contracts can read signature locks.
+    /// Whether the quoted graph reads signature locks. Live contracts of
+    /// earlier graphs do not close them: their holders can't claim
+    /// signature lock funds on Bitcoin.
     pub signature_locks: bool,
 }
 
@@ -62,7 +64,9 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// transaction locks, of the fewest bytes of a transaction any of them
 /// reads, else [`LEGACY_MAX_OUTPUTS`] and none; and point locks only where
 /// the hub quotes a graph that reads them
-/// ([`licash::recovery::point_locks`]) and every opening is of one. An opening whose graph is
+/// ([`licash::recovery::point_locks`]) and every opening is of one;
+/// signature locks where the hub quotes a graph that reads them, whatever
+/// graph its openings are of. An opening whose graph is
 /// not read (of a format this build does not read, or a state that does not
 /// decode) allows no more.
 pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
@@ -72,7 +76,7 @@ pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
     }
     let mut bytes = super::terms::quoted_limits().max_transaction_bytes as usize;
     let mut points = point_locks(quoting);
-    let mut signatures = signature_locks(quoting);
+    let signatures = signature_locks(quoting);
     for (format, state) in Store::live(data)? {
         if ![store::FORMAT, store::OWN_KEY].contains(&format) {
             return Ok(legacy);
@@ -81,7 +85,6 @@ pub(super) fn allowed(data: &std::path::Path, quoting: u32) -> Result<Reads> {
             Ok(peek) if wide(peek.base.parts().graph.id) => {
                 bytes = bytes.min(peek.base.parts().limits.max_transaction_bytes as usize);
                 points &= point_locks(peek.base.parts().graph.id);
-                signatures &= signature_locks(peek.base.parts().graph.id);
             }
             _ => return Ok(legacy),
         }
@@ -186,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn signature_locks_require_every_live_graph_to_read_them() {
+    fn signature_locks_follow_the_quoted_graph_even_beside_older_contracts() {
         let data = tempfile::tempdir().unwrap();
         let dir = crate::testing::hub_data(data.path());
         let store = Store::open(&dir).unwrap();
@@ -194,10 +197,9 @@ mod tests {
         assert!(allowed(&dir, graph).unwrap().signature_locks);
         assert!(!allowed(&dir, graph - 1).unwrap().signature_locks);
         insert(&store, 1, &crate::testing::opened_points().hub);
-        assert!(!allowed(&dir, graph).unwrap().signature_locks);
-        assert!(allowed(&dir, graph).unwrap().point_locks);
-        store.end(&[1; 32], 9).unwrap();
         assert!(allowed(&dir, graph).unwrap().signature_locks);
+        assert!(allowed(&dir, graph).unwrap().point_locks);
+        assert!(!allowed(&dir, graph - 1).unwrap().signature_locks);
     }
 
     /// Point locks only where the hub quotes graph 21 or later and every
