@@ -53,6 +53,11 @@ const line = (over: Partial<ReceiptLine> = {}): ReceiptLine => ({
   expiry: 900,
   state: "pending",
   attribution: "offer",
+  url: "https://hub.example",
+  fee_msat: 0,
+  at: 1_700_000_000,
+  stale: false,
+  delivered: false,
   ...over,
 });
 
@@ -248,26 +253,37 @@ describe("the list of receipts", () => {
 });
 
 describe("the sections are optional, behind a cap", () => {
-  test("both hosts set it, no mock core does, and Receive and Send show the way in only with it", async () => {
+  test("both hosts set it, no mock core does, and the screens that show receipts ask for it", async () => {
     expect(await Bun.file("src/web.tsx").text()).toContain("receipts: true");
     expect(await Bun.file("src/desktop.tsx").text()).toContain("receipts: true");
     expect(await Bun.file("src/mock.tsx").text()).not.toContain("receipts: true");
-    const link = await Bun.file("src/receipts.tsx").text();
-    expect(link).toContain("if (!core.caps.receipts) return null;");
-    expect(await Bun.file("src/app.tsx").text()).toContain("core.caps.receipts ? <Receipts />");
-    expect(await Bun.file("src/receive.tsx").text()).toContain("<ReceiptsLink />");
-    expect(await Bun.file("src/send.tsx").text()).toContain("!core.caps.receipts");
+    expect(await Bun.file("src/receipt-activity.tsx").text()).toContain("core.caps.receipts ? <IncomingList /> : null");
+    expect(await Bun.file("src/receipt-activity.tsx").text()).toContain("if (!core.caps.receipts) return null;");
+    expect(await Bun.file("src/receipt-lines.ts").text()).toContain("if (!core.caps.receipts) return;");
+    expect(await Bun.file("src/receive.tsx").text()).toContain("core.caps.receipts");
+    expect(await Bun.file("src/send.tsx").text()).toContain("wallet.caps.receipts");
   });
 
-  test("a payment is never made as a plain one: the view calls only receipt_action to pay or send", async () => {
-    const view = await Bun.file("src/receipts.tsx").text();
-    expect(view).not.toContain('"pay_quote"');
-    expect(view).not.toContain('call<');
-    expect(view).not.toContain("useKinds");
-    expect(view).toContain('found?.inspected.kind === "proof" ? <Proof');
-    const proof = view.slice(view.indexOf("function Proof("), view.indexOf("function PayTab("));
-    expect(proof).not.toContain("receipts.pay");
-    expect(proof).not.toContain("receipts.accept");
-    expect(proof).toContain("full testid=\"proof-recipient\"");
+  test("there is no receipts page and no tabbed screen: the flows are native to Receive, Send, Home and Activity", async () => {
+    expect(await Bun.file("src/router.tsx").text()).not.toContain('"receipts"');
+    expect(await Bun.file("src/app.tsx").text()).not.toContain("<Receipts");
+    for (const file of ["receive.tsx", "send.tsx", "home.tsx", "activity.tsx", "app.tsx"]) expect(await Bun.file(`src/${file}`).text()).not.toContain("ReceiptsLink");
+    expect(await Bun.file("src/receipts.tsx").text()).not.toContain("receipts-tab");
+  });
+
+  test("a payment is never made as a plain one: the receipt views call only receipt_action to pay or send", async () => {
+    for (const file of ["receipts.tsx", "receipt-review.tsx", "receipt-activity.tsx", "receipt-lines.ts"]) {
+      const view = await Bun.file(`src/${file}`).text();
+      expect(view).not.toContain('"pay_quote"');
+      expect(view).not.toContain("call<");
+    }
+    const review = await Bun.file("src/receipt-review.tsx").text();
+    expect(review).toContain('i.kind === "proof"');
+    const proof = review.slice(review.indexOf("export function ReceiptReview"), review.indexOf("function InvoiceReview("));
+    expect(proof).toContain("<Proof proof={i}");
+    const shown = (await Bun.file("src/receipts.tsx").text()).slice((await Bun.file("src/receipts.tsx").text()).indexOf("export function Proof("), (await Bun.file("src/receipts.tsx").text()).indexOf("export function HandoverResult("));
+    expect(shown).not.toContain("receipts.pay");
+    expect(shown).not.toContain("receipts.accept");
+    expect(shown).toContain('full testid="proof-recipient"');
   });
 });

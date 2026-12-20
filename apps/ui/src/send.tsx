@@ -24,7 +24,9 @@ import { NOT_LICASH } from "./receive-logic";
 import { ScanSheet, useImageTarget } from "./scanner";
 import { useAdvanced } from "./prefs";
 import { Trail, useTrail } from "./trail";
-import { ReceiptsLink } from "./receipts";
+import { ReceiptReview, RequireReceiptControls, useRequireReceipt } from "./receipt-review";
+import { HandoverResult } from "./receipts";
+import { CONFIRM_PAYMENT, expiryWords, isReceiptText, receipts, type ReceiptAttribution, type ReceiptHandover, type ReceiptInspection, type ReceiptProof } from "./receipts-logic";
 import { useRouter } from "./router";
 import {
   ADDING,
@@ -101,6 +103,10 @@ type Step =
   | { at: "bearer"; scanned: BearerScanned }
   /** A bearer note left on relays, not fetched yet: fetching tells them this device's address. */
   | { at: "bearer-drop"; scanned: BearerDropScanned }
+  /** A receipt read: an invoice to pay, a payment to accept or a receipt to verify, each reviewed on its own page. */
+  | { at: "receipt"; text: string; inspected: ReceiptInspection | ReceiptProof }
+  /** A payment locked for a signed receipt: what to hand the recipient, if it did not go by itself. */
+  | { at: "receipt-done"; handover: ReceiptHandover; attribution: ReceiptAttribution }
   /** A question, or a failure that has its own page: what to do about it, or leave. */
   | { at: "ask"; title: string; why: string; action: string; act: () => void }
   | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
@@ -360,8 +366,10 @@ export function Send() {
     setStep({ at: "invoice", invoice, quote: offers[0]!, address });
   };
 
+  const receiptText = wallet.caps.receipts && !cashOut && !bearerOnly && isReceiptText(pasted);
   const read = () =>
     attempt(async () => {
+      if (receiptText) return setStep({ at: "receipt", text: pasted, inspected: await receipts.inspect(core, pasted) });
       const scanned = await core.call<Scanned>("scanned", { text: pasted });
       await quote(scanned, null, undefined, true);
     });
@@ -394,6 +402,8 @@ export function Send() {
     if (code === null || !core.caps.contacts) return;
     wallet.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
   }, [code]);
+
+  const required = useRequireReceipt(step.at === "code" && !cashOut && !intent.own && !bearerOnly ? step.quote : null, pasted);
 
   const header = <TopBar title={bearerOnly ? "Receive" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
   /** What is under the screen: the stages of the action under way, or the failure of the last. */
@@ -480,11 +490,6 @@ export function Send() {
             )}
           </Actions>
           {cashOut || bearerOnly ? null : <ContactPicker pick={(c) => setText(c.code)} />}
-          {cashOut || bearerOnly || intent.own || !core.caps.receipts ? null : (
-            <Group>
-              <ReceiptsLink />
-            </Group>
-          )}
           {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} continuous={!cashOut} /> : null}
         </main>
       );
@@ -570,6 +575,11 @@ export function Send() {
             setStep({ at: "code", quote, amountMsat: step.amountMsat });
           },
         );
+      const signed = required.on;
+      const payReceipt = () =>
+        attempt(async () => {
+          setStep({ at: "receipt-done", handover: await required.send(), attribution: "offer" });
+        });
       const high = swap ? highFee(q.swap_fee_msat, q.swapped_msat, usualFeeMsat(q.swapped_msat)) : null;
       const through = async (): Promise<(ReturnType<typeof payoutOffer> & { choose: () => void })[]> => {
         const offers = (await core.call<PayOffer[]>("pay_offers", { code: pasted, amount_msat: step.amountMsat })).filter((o) => o.provider !== null);
@@ -593,10 +603,14 @@ export function Send() {
         <Review
           header={header}
           problem={problem}
-          onPay={pay}
+          onPay={signed ? payReceipt : pay}
+          action={signed ? CONFIRM_PAYMENT : undefined}
+          confirmTestid={signed ? "receipt-confirm" : undefined}
+          disabled={signed && !required.ready}
+          locked={signed ? required.preview?.locked_msat : undefined}
           amountMsat={q.amount_msat}
-          feeMsat={q.fee_msat + q.swap_fee_msat}
-          arrives={swap ? "Shortly" : "Instantly"}
+          feeMsat={signed ? required.preview?.fee_msat : q.fee_msat + q.swap_fee_msat}
+          arrives={signed ? "When they sign" : swap ? "Shortly" : "Instantly"}
           head={
             <>
               {!q.trusted ? (
@@ -618,10 +632,14 @@ export function Send() {
               {advanced && step.through ? <Line label="Through" value={step.through} testid="through" /> : null}
               {q.memo ? <Line label="For" value={q.memo} testid="memo" /> : null}
               {q.reference ? <Line label="Reference" value={q.reference} testid="reference" /> : null}
+              {signed && required.preview ? <Line label="Expires" value={expiryWords(required.preview.expiry)} testid="expires" /> : null}
             </>
           }
           providers={advanced && swap ? <Providers load={through} /> : null}
         >
+          <RequireReceiptControls r={required} />
+          {signed ? null : (
+            <>
           {q.reference ? null : (
             <Field label="A note for them (optional)">
               <input value={note} maxLength={140} onInput={(e) => setNote(e.currentTarget.value)} />
@@ -641,6 +659,8 @@ export function Send() {
               {choosing ? <ShareWhich codes={codes} close={() => setChoosing(false)} pick={(i) => (setShareAs(i), setChoosing(false))} /> : null}
             </>
           ) : null}
+            </>
+          )}
         </Review>
       );
     }
@@ -819,6 +839,15 @@ export function Send() {
         </main>
       );
     }
+    case "receipt":
+      return <ReceiptReview header={header} text={step.text} inspected={step.inspected} recheck={() => void read()} back={back} />;
+    case "receipt-done":
+      return (
+        <main class="page" data-testid="send-receipt-done">
+          {header}
+          <HandoverResult handover={step.handover} attribution={step.attribution} done={back} />
+        </main>
+      );
     case "trust":
       return (
         <main class="page" data-testid="send-trust">
@@ -874,9 +903,14 @@ function Review(props: {
   problem: preact.JSX.Element | null;
   onPay: () => Promise<void>;
   amountMsat: number;
-  feeMsat: number;
+  feeMsat: number | undefined;
   arrives: string;
   action?: string;
+  confirmTestid?: string;
+  /** The button is shut until what it needs is in. */
+  disabled?: boolean;
+  /** What the payment locks in all, in place of the amount and fee as a total. */
+  locked?: number;
   /** Under the amount. */
   head?: preact.ComponentChildren;
   /** Whom or where to, first of the facts. */
@@ -897,8 +931,9 @@ function Review(props: {
       {props.head}
       <Group>
         {props.to ? <Line label="To" value={props.to} testid="to" /> : null}
-        <FeeLine label="Fee" fee={props.feeMsat} amount={props.amountMsat} parts={props.parts} testid="fee" />
-        {props.feeMsat > 0 ? <Line label="Total" value={compared(props.amountMsat + props.feeMsat)} testid="total" /> : null}
+        {props.feeMsat !== undefined ? <FeeLine label="Fee" fee={props.feeMsat} amount={props.amountMsat} parts={props.parts} testid="fee" /> : null}
+        {props.feeMsat !== undefined && props.feeMsat > 0 ? <Line label="Total" value={compared(props.amountMsat + props.feeMsat)} testid="total" /> : null}
+        {props.locked !== undefined ? <Line label="Total locked" value={compared(props.locked)} testid="locked" /> : null}
         <Line label="Arrives" value={props.arrives} testid="arrives" />
         {props.rows}
         {props.children}
@@ -907,7 +942,7 @@ function Review(props: {
       {props.providers}
       {props.problem}
       <Actions follow>
-        <Button label={props.action ?? "Pay"} onClick={props.onPay} testid="pay" />
+        <Button label={props.action ?? "Pay"} onClick={props.onPay} disabled={props.disabled} testid={props.confirmTestid ?? "pay"} />
       </Actions>
     </main>
   );

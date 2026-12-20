@@ -9,7 +9,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 
-export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts" | "vaults" | "receipts";
+export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts" | "vaults";
 
 export interface Route {
   page: Page;

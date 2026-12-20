@@ -12,6 +12,7 @@ import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
 import { StorageBanner } from "./storage-banner";
 import { HubBackupsAsk } from "./hub-backups";
+import { IncomingReview } from "./receipt-activity";
 import { PullToLook } from "./pull";
 import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
@@ -181,6 +182,7 @@ export function Home(props: { state: HostState }) {
       <StorageBanner />
       <HubBackupsAsk />
       {going ? <Going going={going} /> : null}
+      <IncomingReview />
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (
         <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={NO_VAULTS} testid="next-step">

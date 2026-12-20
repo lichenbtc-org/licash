@@ -15,6 +15,10 @@ import { BearerLine } from "./bearer";
 import { hasWaitingBearer, openLookDue } from "./bearer-logic";
 import { Segmented, TopBar, Value } from "./parts";
 import { useAdvanced } from "./prefs";
+import { ReceiptSheet, ReceiptTools } from "./receipt-activity";
+import { useReceiptLines } from "./receipt-lines";
+import { mergeReceipts, receiptNote, receiptTitle } from "./receipt-merge";
+import type { ReceiptLine } from "./receipts-logic";
 import { useRouter } from "./router";
 import type { Activity as Item, Kind } from "./types";
 
@@ -91,7 +95,7 @@ export const amountsSaid = (rows: Item[]): string[] => msatGroup(rows.map((a) =>
  * was paid at and where it stands or its day, and the amount at the end, as
  * `said` (from `amountsSaid` of the rows listed with it) or alone.
  */
-export function ActivityRow(props: { activity: Item; said?: string; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
+export function ActivityRow(props: { activity: Item; said?: string; contact?: string | null; coming?: boolean; open?: () => void; now?: number; receipt?: ReceiptLine | null; own?: boolean }) {
   const a = props.activity;
   const coming = props.coming ?? false;
   const ended = !coming && a.state === "failed";
@@ -109,6 +113,7 @@ export function ActivityRow(props: { activity: Item; said?: string; contact?: st
   else if (a.kind === "dust_donation") lines.push({ text: `To ${shortHost(a.detail)}`, testid: "row-contact" });
   else if (a.kind === "lightning" && a.to) lines.push({ text: `To ${a.to}`, testid: "row-contact" });
   if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
+  if (props.receipt) lines.push({ text: receiptNote(props.receipt), testid: "row-receipt" });
   if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
   if (ended) lines.push({ text: failedState, tone: failed ? "error" : undefined });
   else if (bearer) lines.push({ text: bearerLineState(a.state, a.detail), testid: under ? "pending" : "bearer-state", tone: under ? "pending" : undefined });
@@ -120,7 +125,7 @@ export function ActivityRow(props: { activity: Item; said?: string; contact?: st
         <Icon name={glyph(a, coming)} size={20} />
       </span>
       <span class="activity-text">
-        <span class="activity-title">{bearer ? "Bearer note" : titleOf(a, coming)}</span>
+        <span class="activity-title">{bearer ? "Bearer note" : props.own && props.receipt ? receiptTitle(props.receipt) : titleOf(a, coming)}</span>
         {lines.map((l) => (
           <span key={l.text} class={l.tone ? `activity-line ${l.tone}` : "activity-line"} data-testid={l.testid}>
             {l.text}
@@ -181,7 +186,12 @@ export function Activity() {
   const [advanced] = useAdvanced();
   const [pending, setPending] = useState(false);
   const [bearer, setBearer] = useState<string | null>(null);
-  const shown = linesOf(shownHistory(history ?? [], advanced), pending);
+  const receipts = useReceiptLines();
+  const [receipt, setReceipt] = useState<{ line: ReceiptLine; of: Item | null } | null>(null);
+  const all = mergeReceipts(shownHistory(history ?? [], advanced), receipts.lines ?? []);
+  const kept = new Set(linesOf(all.map((r) => r.activity), pending));
+  const merged = all.filter((r) => kept.has(r.activity));
+  const shown = merged.map((r) => r.activity);
   const said = amountsSaid([...incoming, ...shown]);
   return (
     <main class="page" data-testid="activity-page">
@@ -207,20 +217,31 @@ export function Activity() {
           {incoming.map((a, i) => (
             <ActivityRow key={`coming-${a.id}`} activity={a} said={said[i]} coming open={open(a)} now={now} />
           ))}
-          {shown.map((a, i) => (
+          {merged.map(({ key, activity: a, line, own }, i) => (
             <ActivityRow
-              key={keyOf(a)}
+              key={key}
               activity={a}
               said={said[incoming.length + i]}
               contact={names[keyOf(a)]}
               now={now}
-              // A bearer note waiting shows its code, to hand over or take back.
-              open={a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
+              receipt={line}
+              own={own}
+              // A bearer note waiting shows its code, to hand over or take back; a payment with a receipt, its receipt.
+              open={line ? () => setReceipt({ line, of: own ? null : a }) : a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
             />
           ))}
         </div>
         {history && !shown.length && !incoming.length ? <p class="empty start" data-testid="history-none">{pending ? "Nothing pending" : "Nothing yet"}</p> : null}
         {bearer ? <BearerLine id={bearer} close={() => setBearer(null)} /> : null}
+        <ReceiptTools receipts={receipts} />
+        {receipt ? (
+          <ReceiptSheet
+            line={receipt.line}
+            close={() => setReceipt(null)}
+            changed={receipts.refresh}
+            details={receipt.of && core.caps.details ? () => router.push({ page: "details", sub: keyOf(receipt.of!) }) : undefined}
+          />
+        ) : null}
       </PullToLook>
     </main>
   );

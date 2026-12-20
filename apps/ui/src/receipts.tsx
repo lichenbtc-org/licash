@@ -1,63 +1,45 @@
-// Signed receipts, an optional section opened from Receive and Send: ask to be
-// paid by an invoice, pay one or accept a payment handed over, send to a
-// static code under a signature lock, and the list of each with its receipt.
-// Nothing here is a default way to pay or be paid.
+// Signed receipts, in the places a payment is made or taken: the pieces they
+// share (what a receipt proves, what a payment left to hand over, what
+// accepting reveals), and the invoice made in Receive. Where a receipt is
+// reviewed, paid or accepted is in receipt-review.tsx and receipt-activity.tsx.
 
 import { useEffect, useState } from "preact/hooks";
 import { useCore } from "./app";
+import { useReceiptLines } from "./receipt-lines";
 import { failureOf } from "./core";
 import { msat, shortHost } from "./format";
-import { shortCode } from "./send-logic";
-import { Actions, AmountField, Button, Copy, Entry, Field, Group, Line, More, Notice, Outcome, Problem, Qr, Segmented, Sheet, TopBar } from "./parts";
+import { Actions, AmountField, Button, Copy, Field, Line, More, Notice, Outcome, Problem, Qr, Segmented } from "./parts";
 import {
   ATTRIBUTION,
-  CONFIRM_LABEL,
   DELIVERED_SAYS,
   HANDOVER_SAYS,
+  INVOICE_PRIMARY_ONLY,
   INVOICE_SAYS,
   MAX_DESCRIPTION,
   NO_INVOICE_HUB,
-  NO_SIGNATURE_HUB,
-  canAccept,
+  REVIEW_UNAVAILABLE,
+  acceptable,
   capacityRisk,
   expiryWords,
   fitsQr,
   invoiceRequest,
-  ordered,
-  pastedText,
   receipts,
   receiptsAre,
-  sendRequest,
   stateWords,
+  type ReceiptAttribution,
   type ReceiptHandover,
   type ReceiptHub,
   type ReceiptInspection,
   type ReceiptIssued,
-  type ReceiptAttribution,
   type ReceiptProof,
-  type ReceiptLine,
 } from "./receipts-logic";
-import { useRouter } from "./router";
-import { ScanSheet } from "./scanner";
 import type { Failure } from "./types";
 
-/** The way in, on Receive and Send: a row, there only where the wallet serves receipts. */
-export function ReceiptsLink() {
+/** The hubs, as `receipt_action` lists them: null while asked. */
+export function useReceiptHubs(): { hubs: ReceiptHub[] | null; failure: Failure | null } {
   const core = useCore();
-  const router = useRouter();
-  if (!core.caps.receipts) return null;
-  return <Entry title="Signed receipts" sub="Pay or be paid for a signed acknowledgment" onClick={() => router.push({ page: "receipts" })} testid="receipts-entry" />;
-}
-
-type Tab = "list" | "invoice" | "pay" | "send";
-
-export function Receipts() {
-  const core = useCore();
-  const router = useRouter();
-  const [tab, setTab] = useState<Tab>("list");
   const [hubs, setHubs] = useState<ReceiptHub[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [again, setAgain] = useState(0);
   useEffect(() => {
     let current = true;
     receipts.hubs(core).then(
@@ -68,53 +50,25 @@ export function Receipts() {
       current = false;
     };
   }, [core]);
-  const changed = () => setAgain((n) => n + 1);
-  const found = hubs ? receiptsAre(hubs) : null;
-  return (
-    <main class="page receipts" data-testid="receipts">
-      <TopBar title="Signed receipts" back={() => router.pop()} />
-      <Segmented
-        name="receipts-tab"
-        label="Receipts"
-        options={[
-          { value: "list", label: "Receipts", testid: "receipts-list-tab" },
-          { value: "invoice", label: "Invoice", testid: "receipts-invoice-tab" },
-          { value: "pay", label: "Pay", testid: "receipts-pay-tab" },
-          { value: "send", label: "Send", testid: "receipts-send-tab" },
-        ]}
-        chosen={tab}
-        choose={setTab}
-      />
-      {failure ? <Problem title="Couldn't ask your hubs" failure={failure} /> : null}
-      {tab === "list" ? <ReceiptList again={again} changed={changed} /> : null}
-      {tab === "invoice" ? <InvoiceTab hubs={found?.invoicing ?? null} /> : null}
-      {tab === "pay" ? <PayTab changed={changed} /> : null}
-      {tab === "send" ? <SendTab hubs={found?.signing ?? null} changed={changed} /> : null}
-    </main>
-  );
+  return { hubs, failure };
 }
 
-function HubPicker(props: { hubs: ReceiptHub[]; chosen: string; choose: (url: string) => void }) {
+export function HubPicker(props: { hubs: ReceiptHub[]; chosen: string; choose: (url: string) => void }) {
   if (props.hubs.length < 2) return props.hubs[0] ? <Line label="Hub" value={shortHost(props.hubs[0].url)} testid="receipt-hub" /> : null;
   return (
-    <Segmented
-      name="receipt-hub"
-      label="Hub"
-      options={props.hubs.map((h) => ({ value: h.url, label: shortHost(h.url) }))}
-      chosen={props.chosen}
-      choose={props.choose}
-    />
+    <Segmented name="receipt-hub" label="Hub" options={props.hubs.map((h) => ({ value: h.url, label: shortHost(h.url) }))} chosen={props.chosen} choose={props.choose} />
   );
 }
 
 /** The hub chosen of `hubs`: the first until another is picked. */
-function useChosenHub(hubs: ReceiptHub[] | null): [ReceiptHub | undefined, (url: string) => void] {
+export function useChosenHub(hubs: ReceiptHub[] | null): [ReceiptHub | undefined, (url: string) => void] {
   const [url, setUrl] = useState<string | null>(null);
   const chosen = hubs?.find((h) => h.url === url) ?? hubs?.[0];
   return [chosen, setUrl];
 }
 
-function Qrs(props: { text: string; testid: string }) {
+/** A text as a QR code where it fits one, and to copy and, where there is a share sheet, share. */
+export function Qrs(props: { text: string; testid: string }) {
   return (
     <>
       {fitsQr(props.text) ? <Qr text={props.text} /> : <p class="quiet center">Too long for a QR code: copy it.</p>}
@@ -123,7 +77,7 @@ function Qrs(props: { text: string; testid: string }) {
   );
 }
 
-function Attribution(props: { kind: ReceiptAttribution }) {
+export function Attribution(props: { kind: ReceiptAttribution }) {
   const a = ATTRIBUTION[props.kind];
   return (
     <p class="quiet wrap" data-testid={`attribution-${props.kind}`}>
@@ -132,142 +86,8 @@ function Attribution(props: { kind: ReceiptAttribution }) {
   );
 }
 
-function Blocked(props: { why: string }) {
-  return (
-    <p class="hint error" data-testid="receipts-blocked">
-      {props.why}
-    </p>
-  );
-}
-
-function InvoiceTab(props: { hubs: ReceiptHub[] | null }) {
-  const core = useCore();
-  const [hub, pick] = useChosenHub(props.hubs);
-  const [amount, setAmount] = useState("");
-  const [words, setWords] = useState("");
-  const [made, setMade] = useState<ReceiptIssued | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  if (props.hubs === null) return <p class="loading">Asking…</p>;
-  if (made) {
-    return (
-      <div class="address" data-testid="invoice-made">
-        <Qrs text={made.text} testid="invoice-text" />
-        <p class="quiet center">{INVOICE_SAYS}</p>
-        <p class="quiet center">Expires at {expiryWords(made.expiry)}.</p>
-        <Attribution kind="invoice" />
-        <Actions>
-          <Button label="Done" kind="quiet" onClick={() => (setMade(null), setAmount(""), setWords(""))} testid="invoice-done" />
-        </Actions>
-      </div>
-    );
-  }
-  const checked = invoiceRequest(hub, amount, words);
-  const typed = amount !== "" || words !== "";
-  const make = async () => {
-    if (!checked.ok) return;
-    setFailure(null);
-    try {
-      const { url, amount_msat, description } = checked.value;
-      setMade(await receipts.invoice(core, url, amount_msat, description));
-    } catch (e) {
-      setFailure(failureOf(e));
-    }
-  };
-  return (
-    <>
-      {props.hubs.length === 0 ? <Blocked why={NO_INVOICE_HUB} /> : <HubPicker hubs={props.hubs} chosen={hub?.url ?? ""} choose={pick} />}
-      <AmountField label="Amount" value={amount} set={setAmount} testid="invoice-amount" />
-      <Field label="What it is for" hint={`Up to ${MAX_DESCRIPTION} UTF-8 bytes`}>
-        <input value={words} onInput={(e) => setWords(e.currentTarget.value)} maxLength={MAX_DESCRIPTION} autoComplete="off" data-testid="invoice-description" />
-      </Field>
-      {typed && !checked.ok && props.hubs.length > 0 ? <p class="hint" data-testid="invoice-why">{checked.why}</p> : null}
-      {failure ? <Problem title="Couldn't make the invoice" failure={failure} /> : null}
-      <Actions follow>
-        <Button label="Make invoice" onClick={make} disabled={!checked.ok} testid="invoice-make" />
-      </Actions>
-    </>
-  );
-}
-
-type Done = { what: "handed"; handover: ReceiptHandover; attribution: ReceiptAttribution } | { what: "accepted"; id: string };
-
-function Result(props: { done: Done; again: () => void }) {
-  const d = props.done;
-  return (
-    <Outcome mark="done" title={d.what === "handed" ? "Locked" : "Accepted"} line={d.what === "handed" ? `Expires at ${expiryWords(d.handover.expiry)}` : undefined} cheer>
-      {d.what === "handed" ? (
-        <div class="address" data-testid="handover">
-          {d.handover.delivered ? (
-            <>
-              <p class="quiet center" data-testid="handover-delivered">{DELIVERED_SAYS}</p>
-              <More label="Show the text anyway">
-                <Qrs text={d.handover.text} testid="handover-text" />
-              </More>
-            </>
-          ) : (
-            <>
-              <Qrs text={d.handover.text} testid="handover-text" />
-              <p class="quiet center" data-testid="handover-share">{HANDOVER_SAYS}</p>
-            </>
-          )}
-          <Copy text={d.handover.id} label="Lock" compact testid="handover-id" />
-          <Attribution kind={d.attribution} />
-        </div>
-      ) : (
-        <p class="quiet center" data-testid="accepted">Accepted. Your signature is now revealed to the payer.</p>
-      )}
-      <Button label="Done" kind="quiet" onClick={props.again} testid="receipt-done" />
-    </Outcome>
-  );
-}
-
-/** What is about to happen, said whole, and the one tap that does it. */
-function Confirm(props: {
-  action: "pay" | "send" | "accept";
-  amount_msat: number;
-  description: string;
-  hub: string;
-  expiry: number | null;
-  attribution: ReceiptAttribution;
-  to?: string;
-  run: () => Promise<void>;
-  close: () => void;
-}) {
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [busy, setBusy] = useState(false);
-  const go = async () => {
-    setFailure(null);
-    setBusy(true);
-    try {
-      await props.run();
-    } catch (e) {
-      setFailure(failureOf(e));
-      setBusy(false);
-    }
-  };
-  const title = props.action === "accept" ? "Accept this payment?" : props.action === "send" ? "Send with a receipt?" : "Pay this invoice?";
-  return (
-    <Sheet title={title} close={props.close} busy={busy}>
-      <div data-testid="receipt-confirm">
-        <Line label="Amount" value={msat(props.amount_msat)} testid="confirm-amount" />
-        <Line label="For" value={props.description || "No description"} testid="confirm-description" />
-        {props.to ? <Line label="To" value={shortCode(props.to)} testid="confirm-to" /> : null}
-        <Line label="Hub" value={shortHost(props.hub)} testid="confirm-hub" />
-        <Line label="Expires" value={props.expiry === null ? "At the latest your hub allows" : expiryWords(props.expiry)} testid="confirm-expiry" />
-        <Attribution kind={props.attribution} />
-        <Notice strong title={props.action === "accept" ? "Capacity risk" : "Funds locked"} text={capacityRisk(props.action, props.amount_msat, props.hub, props.expiry)} testid="confirm-risk" />
-        {failure ? <Problem title="Couldn't go through" failure={failure} /> : null}
-        <Actions>
-          <Button label={CONFIRM_LABEL[props.action]} onClick={go} disabled={busy} testid="confirm-go" />
-          <Button label="Cancel" kind="quiet" onClick={props.close} disabled={busy} testid="confirm-cancel" />
-        </Actions>
-      </div>
-    </Sheet>
-  );
-}
-
 /** A receipt checked on this device: what it says and whose, to compare. Nothing here pays or accepts. */
-function Proof(props: { proof: ReceiptProof; close: () => void }) {
+export function Proof(props: { proof: ReceiptProof; close: () => void }) {
   const p = props.proof;
   return (
     <div class="proof" data-testid="receipt-proof">
@@ -293,249 +113,161 @@ function Proof(props: { proof: ReceiptProof; close: () => void }) {
   );
 }
 
-function PayTab(props: { changed: () => void }) {
+/** What a payment locked leaves to do: hand its text to the recipient where it did not go by itself. */
+export function HandoverResult(props: { handover: ReceiptHandover; attribution: ReceiptAttribution; done: () => void }) {
+  const h = props.handover;
+  return (
+    <Outcome mark="done" title="Locked" line={`Expires at ${expiryWords(h.expiry)}`} cheer>
+      <div class="address" data-testid="handover">
+        {h.delivered ? (
+          <>
+            <p class="quiet center" data-testid="handover-delivered">{DELIVERED_SAYS}</p>
+            <More label="Show the text anyway">
+              <Qrs text={h.text} testid="handover-text" />
+            </More>
+          </>
+        ) : (
+          <>
+            <Qrs text={h.text} testid="handover-text" />
+            <p class="quiet center" data-testid="handover-share">{HANDOVER_SAYS}</p>
+          </>
+        )}
+        <Copy text={h.id} label="Lock" compact testid="handover-id" />
+        <Attribution kind={props.attribution} />
+      </div>
+      <Button label="Done" kind="quiet" onClick={props.done} testid="receipt-done" />
+    </Outcome>
+  );
+}
+
+/**
+ * A payment offered to this wallet, to accept or leave: what it says, the
+ * protection warning of the core, and Accept payment only where the hub says
+ * it is still pending. Anything else says where it stands, and unknown can be
+ * asked again.
+ */
+export function AcceptPanel(props: { text: string; inspected: ReceiptInspection; recheck: () => void; done: () => void; notNow: () => void }) {
   const core = useCore();
-  const [text, setText] = useState("");
-  const [scanning, setScanning] = useState(false);
-  const [found, setFound] = useState<{ text: string; inspected: ReceiptInspection | ReceiptProof } | null>(null);
-  const [done, setDone] = useState<Done | null>(null);
+  const { refresh } = useReceiptLines();
+  const i = props.inspected;
+  const [accepted, setAccepted] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const pasted = pastedText(text);
-  const read = async (typed: string | null = pasted) => {
-    if (!typed) return;
+  if (accepted) {
+    return (
+      <Outcome mark="done" title="Accepted" line="Your signature is now revealed to the payer." cheer>
+        <Button label="Done" onClick={props.done} testid="receipt-accepted-done" />
+      </Outcome>
+    );
+  }
+  const accept = async () => {
     setFailure(null);
+    setBusy(true);
     try {
-      setFound({ text: typed, inspected: await receipts.inspect(core, typed) });
+      await receipts.accept(core, props.text);
+      refresh();
+      setAccepted(true);
     } catch (e) {
       setFailure(failureOf(e));
+      setBusy(false);
     }
   };
-  if (done) return <Result done={done} again={() => (setDone(null), setText(""))} />;
-  const finish = (d: Done) => {
-    setFound(null);
-    setDone(d);
-    props.changed();
-  };
+  const can = acceptable(i);
   return (
-    <>
-      <p class="quiet">Paste an invoice to pay it, a payment handed to you to accept it, or a receipt (licash-proof:) to check it.</p>
-      <Field label="Invoice, payment or receipt">
-        <textarea
-          rows={4}
-          value={text}
-          onInput={(e) => setText(e.currentTarget.value)}
-          placeholder="An invoice, a payment handed over or a licash-proof: receipt"
-          spellcheck={false}
-          autoComplete="off"
-          data-testid="receipt-text"
-        />
-      </Field>
-      {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
-      <Actions follow>
-        <Button label="Continue" onClick={() => read()} disabled={!pasted} testid="receipt-continue" />
-        <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="receipt-scan" />
-        {typeof navigator !== "undefined" && navigator.clipboard?.readText ? (
-          <Button label="Paste" kind="quiet" onClick={() => void navigator.clipboard.readText().then((t) => t.trim() && setText(t.trim()), () => {})} testid="receipt-paste" />
-        ) : null}
+    <div data-testid="receipt-offer">
+      <Line label="Amount" value={msat(i.amount_msat)} testid="offer-amount" />
+      <Line label="For" value={i.description || "No description"} testid="offer-description" />
+      <Line label="Hub" value={shortHost(i.url)} testid="offer-hub" />
+      <Line label="Expires" value={expiryWords(i.expiry)} testid="offer-expiry" />
+      <Line label="State" value={stateWords(i.state ?? "unknown", true)} testid="offer-state" />
+      <Attribution kind={i.attribution} />
+      {i.protection ? <Notice strong title="Protection" text={i.protection} testid="receipt-protection" /> : null}
+      {!can ? <p class={i.state === "pending" || i.state === undefined || i.state === "unknown" ? "hint error" : "quiet"} data-testid="receipt-unavailable">{i.state === undefined || i.state === "unknown" ? REVIEW_UNAVAILABLE : `This payment is ${stateWords(i.state, true).toLowerCase()}: it can't be accepted.`}</p> : null}
+      {can ? <Notice strong title="Capacity risk" text={capacityRisk("accept", i.amount_msat, i.url, i.expiry)} testid="confirm-risk" /> : null}
+      {failure ? <Problem title="Couldn't accept" failure={failure} /> : null}
+      <Actions>
+        {can ? <Button label="Accept payment" onClick={accept} disabled={busy} testid="receipt-accept" /> : null}
+        {!can && (i.state === undefined || i.state === "unknown") ? <Button label="Check again" onClick={props.recheck} testid="receipt-recheck" /> : null}
+        <Button label="Not now" kind="quiet" onClick={props.notNow} disabled={busy} testid="receipt-not-now" />
       </Actions>
-      {scanning ? (
-        <ScanSheet
-          close={() => setScanning(false)}
-          what="Scan an invoice"
-          onText={(scanned) => {
-            setScanning(false);
-            setText(scanned.trim());
-            void read(pastedText(scanned));
-          }}
-        />
-      ) : null}
-      {found?.inspected.kind === "proof" ? <Proof proof={found.inspected} close={() => setFound(null)} /> : null}
-      {found && found.inspected.kind !== "proof" ? (
-        <Confirm
-          action={found.inspected.kind === "invoice" ? "pay" : "accept"}
-          amount_msat={found.inspected.amount_msat}
-          description={found.inspected.description}
-          hub={found.inspected.url}
-          expiry={found.inspected.expiry}
-          attribution={found.inspected.attribution}
-          close={() => setFound(null)}
-          run={async () => {
-            const { kind, attribution } = found.inspected;
-            if (kind === "invoice") finish({ what: "handed", handover: await receipts.pay(core, found.text), attribution });
-            else finish({ what: "accepted", id: (await receipts.accept(core, found.text)).id });
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function SendTab(props: { hubs: ReceiptHub[] | null; changed: () => void }) {
-  const core = useCore();
-  const [hub, pick] = useChosenHub(props.hubs);
-  const [code, setCode] = useState("");
-  const [amount, setAmount] = useState("");
-  const [words, setWords] = useState("");
-  const [scanning, setScanning] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [done, setDone] = useState<Done | null>(null);
-  if (props.hubs === null) return <p class="loading">Asking…</p>;
-  if (done) return <Result done={done} again={() => (setDone(null), setCode(""), setAmount(""), setWords(""))} />;
-  const checked = sendRequest(hub, code, amount, words);
-  const typed = code !== "" || amount !== "" || words !== "";
-  return (
-    <>
-      <p class="quiet">Pay a static Licash code so that the payment is only paid once its owner signs for it. If the hub can't hold it for a signature, nothing is sent.</p>
-      {props.hubs.length === 0 ? <Blocked why={NO_SIGNATURE_HUB} /> : <HubPicker hubs={props.hubs} chosen={hub?.url ?? ""} choose={pick} />}
-      <Field label="Licash code">
-        <textarea rows={3} value={code} onInput={(e) => setCode(e.currentTarget.value)} placeholder="The recipient's static Licash code" spellcheck={false} autoComplete="off" data-testid="send-code" />
-      </Field>
-      <AmountField label="Amount" value={amount} set={setAmount} testid="send-amount" />
-      <Field label="What it is for" hint={`Up to ${MAX_DESCRIPTION} UTF-8 bytes`}>
-        <input value={words} onInput={(e) => setWords(e.currentTarget.value)} maxLength={MAX_DESCRIPTION} autoComplete="off" data-testid="send-description" />
-      </Field>
-      {typed && !checked.ok && props.hubs.length > 0 ? <p class="hint" data-testid="send-why">{checked.why}</p> : null}
-      <Actions follow>
-        <Button label="Review" onClick={() => setReviewing(true)} disabled={!checked.ok} testid="send-review" />
-        <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="send-scan" />
-      </Actions>
-      {scanning ? <ScanSheet close={() => setScanning(false)} what="Scan a code" onText={(scanned) => (setCode(scanned.trim()), setScanning(false))} /> : null}
-      {reviewing && checked.ok ? (
-        <Confirm
-          action="send"
-          amount_msat={checked.value.amount_msat}
-          description={checked.value.description}
-          hub={checked.value.url}
-          expiry={null}
-          attribution="offer"
-          to={checked.value.code}
-          close={() => setReviewing(false)}
-          run={async () => {
-            const { url, code: to, amount_msat, description } = checked.value;
-            const handover = await receipts.send(core, url, to, amount_msat, description);
-            setReviewing(false);
-            setDone({ what: "handed", handover, attribution: "offer" });
-            props.changed();
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function ReceiptList(props: { again: number; changed: () => void }) {
-  const core = useCore();
-  const [lines, setLines] = useState<ReceiptLine[] | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [accepting, setAccepting] = useState<ReceiptLine | null>(null);
-  useEffect(() => {
-    let current = true;
-    receipts.list(core).then(
-      (found) => current && (setFailure(null), setLines(ordered(found))),
-      (e) => current && setFailure(failureOf(e)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [core, props.again]);
-  if (failure) return <Problem title="Couldn't list your receipts" failure={failure} />;
-  if (lines === null) return <p class="loading">Asking…</p>;
-  return (
-    <>
-      <Button label="Refresh" kind="quiet" onClick={props.changed} testid="receipts-refresh" />
-      {!lines.length ? <p class="quiet center" data-testid="receipts-empty">No receipts yet.</p> : null}
-      <Group>
-        {lines.map((l) => (
-          <LineRow key={l.id + l.text} line={l} accept={() => setAccepting(l)} />
-        ))}
-      </Group>
-      {accepting ? <AcceptLine line={accepting} close={() => setAccepting(null)} done={() => (setAccepting(null), props.changed())} /> : null}
-    </>
-  );
-}
-
-function LineRow(props: { line: ReceiptLine; accept: () => void }) {
-  const l = props.line;
-  const open = canAccept(l);
-  return (
-    <div class="receipt-line" data-testid="receipt-line" data-state={l.state}>
-      <Entry
-        title={`${l.incoming ? "From payer" : "To recipient"} · ${msat(l.amount_msat)}`}
-        sub={`${l.description || "No description"} · ${stateWords(l.state, l.incoming)}`}
-        wrap
-        testid="receipt-line-entry"
-      />
-      <Attribution kind={l.attribution} />
-      <p class="quiet">Expires at {expiryWords(l.expiry)}</p>
-      {!l.incoming && l.state === "pending" ? <Copy text={l.text} label="Share offer" compact testid="receipt-share-offer" /> : null}
-      {open ? (
-        <>
-          <p class="quiet" data-testid="receipt-ignore">Leave it alone to ignore it: it expires.</p>
-          <Actions inline>
-            <Button label="Accept" onClick={props.accept} testid="receipt-accept" />
-          </Actions>
-        </>
-      ) : null}
-      {l.receipt ? (
-        <ReceiptShown receipt={l.receipt} />
-      ) : null}
     </div>
   );
 }
 
-function ReceiptShown(props: { receipt: string }) {
-  return (
-    <More label="Signed receipt">
-      <Qrs text={props.receipt} testid="receipt-text-out" />
-    </More>
-  );
-}
-
-/** Accepting a line of the list: its terms read from its own text, then confirmed. */
-function AcceptLine(props: { line: ReceiptLine; close: () => void; done: () => void }) {
+/**
+ * Receive's Invoice: an invoice made at a hub that issues them, for an amount
+ * and what it is for, shown as a QR code to copy or share. It is paid to the
+ * wallet's main address only, which is said.
+ */
+export function ReceiptInvoice(props: { extraIdentity: boolean; useMain: () => void; identities: boolean }) {
   const core = useCore();
-  const [inspected, setInspected] = useState<ReceiptInspection | null>(null);
+  const { hubs, failure: hubsFailure } = useReceiptHubs();
+  const invoicing = hubs ? receiptsAre(hubs).invoicing : null;
+  const [hub, pick] = useChosenHub(invoicing);
+  const [amount, setAmount] = useState("");
+  const [words, setWords] = useState("");
+  const [made, setMade] = useState<(ReceiptIssued & { amount_msat: number; description: string }) | null>(null);
+  const [making, setMaking] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
-  useEffect(() => {
-    let current = true;
-    receipts.inspect(core, props.line.text).then(
-      (found) => current && (found.kind === "proof" ? setFailure({ kind: "invalid", message: "This is a receipt, not a payment to accept." }) : setInspected(found)),
-      (e) => current && setFailure(failureOf(e)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [core, props.line.text]);
-  if (failure) {
+  if (props.extraIdentity) {
     return (
-      <Sheet title="Couldn't read it" close={props.close}>
-        <Problem title="Couldn't read it" failure={failure} />
+      <div data-testid="invoice-limit">
+        <Notice title="Main address only" text={INVOICE_PRIMARY_ONLY} />
         <Actions>
-          <Button label="Close" kind="quiet" onClick={props.close} />
+          <Button label="Use main address" onClick={props.useMain} testid="invoice-primary" />
         </Actions>
-      </Sheet>
+      </div>
     );
   }
-  if (!inspected) {
+  if (hubsFailure) return <Problem title="Couldn't ask your hubs" failure={hubsFailure} />;
+  if (invoicing === null) return <p class="loading">Asking…</p>;
+  if (made) {
     return (
-      <Sheet title="Reading" close={props.close}>
-        <p class="loading">Asking…</p>
-      </Sheet>
+      <div class="address" data-testid="invoice-made">
+        <Line label="Amount" value={msat(made.amount_msat)} />
+        <Line label="For" value={made.description} />
+        <Qrs text={made.text} testid="invoice-text" />
+        <p class="quiet center">{INVOICE_SAYS}</p>
+        <p class="quiet center">Expires at {expiryWords(made.expiry)}.</p>
+        <Attribution kind="invoice" />
+        <Actions>
+          <Button label="New invoice" kind="quiet" onClick={() => (setMade(null), setAmount(""), setWords(""))} testid="invoice-done" />
+        </Actions>
+      </div>
     );
   }
+  const checked = invoiceRequest(hub, amount, words);
+  const typed = amount !== "" || words !== "";
+  const make = async () => {
+    if (!checked.ok || making) return;
+    setMaking(true);
+    setFailure(null);
+    try {
+      const { url, amount_msat, description } = checked.value;
+      setMade({ ...await receipts.invoice(core, url, amount_msat, description), amount_msat, description });
+    } catch (e) {
+      setFailure(failureOf(e));
+    } finally {
+      setMaking(false);
+    }
+  };
   return (
-    <Confirm
-      action="accept"
-      amount_msat={inspected.amount_msat}
-      description={inspected.description}
-      hub={inspected.url}
-      expiry={inspected.expiry}
-      attribution={inspected.attribution}
-      close={props.close}
-      run={async () => {
-        await receipts.accept(core, props.line.text);
-        props.done();
-      }}
-    />
+    <div data-testid="invoice-form">
+      {invoicing.length === 0 ? (
+        <p class="hint error" data-testid="receipts-blocked">{NO_INVOICE_HUB}</p>
+      ) : (
+        <HubPicker hubs={invoicing} chosen={hub?.url ?? ""} choose={pick} />
+      )}
+      <AmountField label="Amount" value={amount} set={setAmount} testid="invoice-amount" />
+      <Field label="What it is for" hint={`Up to ${MAX_DESCRIPTION} UTF-8 bytes`}>
+        <input value={words} onInput={(e) => setWords(e.currentTarget.value)} maxLength={MAX_DESCRIPTION} autoComplete="off" data-testid="invoice-description" />
+      </Field>
+      {props.identities ? <p class="hint" data-testid="invoice-main-only">{INVOICE_PRIMARY_ONLY}</p> : null}
+      {typed && !checked.ok && invoicing.length > 0 ? <p class="hint" data-testid="invoice-why">{checked.why}</p> : null}
+      {failure ? <Problem title="Couldn't make the invoice" failure={failure} /> : null}
+      <Actions follow>
+        <Button label="Create invoice" onClick={make} disabled={!checked.ok || making} testid="invoice-make" />
+      </Actions>
+    </div>
   );
 }

@@ -37,7 +37,8 @@ import {
   type Tab,
 } from "./receive-logic";
 import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
-import { ReceiptsLink } from "./receipts";
+import { IncomingReview } from "./receipt-activity";
+import { ReceiptInvoice } from "./receipts";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan, onchainSenders } from "./vault-logic";
 import { sendSub } from "./send-logic";
@@ -59,6 +60,8 @@ export function Receive() {
   const [naming, setNaming] = useState(false);
   // The Other tab's list, in place of a way.
   const [listing, setListing] = useState(false);
+  // What the Licash tab shows: its payment code, or a signed invoice (where the wallet makes them).
+  const [licashShows, setLicashShows] = useState<"code" | "invoice">("code");
   // The amount each tab asks, in msat, and the memo of an invoice: typed in place of the QR code, kept once done.
   // One's never reaches another's (Receive.kt `codeAmount`, `lightningAmount`, `bitcoinAmount`).
   const [amounts, setAmounts] = useState<Record<Main, number | null>>({ licash: null, lightning: null, onchain: null });
@@ -143,7 +146,6 @@ export function Receive() {
   const rows = (
     <>
       <Entry title={TAKE_BEARER.label} onClick={() => router.push(TAKE_BEARER.route)} testid="take-bearer" />
-      <ReceiptsLink />
       <OpenFile
         chosen={async (chosen) => {
           setFile(null);
@@ -192,6 +194,19 @@ export function Receive() {
         </p>
       ) : null}
       <ArrivedLine />
+      <IncomingReview />
+      {main === "licash" && core.caps.receipts && !listing ? (
+        <Segmented
+          name="licash-shows"
+          label="Licash"
+          options={[
+            { value: "code", label: "Payment code", testid: "receipt-code" },
+            { value: "invoice", label: "Invoice", testid: "receipt-invoice" },
+          ]}
+          chosen={licashShows}
+          choose={setLicashShows}
+        />
+      ) : null}
       {listing ? (
         <>
           <OtherWays more={others} pick={(w) => (setWay(w), setListing(false), setEditing(false))}>
@@ -199,6 +214,8 @@ export function Receive() {
           </OtherWays>
           {fileResult}
         </>
+      ) : main === "licash" && core.caps.receipts && licashShows === "invoice" ? (
+        <ReceiptInvoice extraIdentity={index !== 0} useMain={() => setIndex(0)} identities={hasIdentities(core)} />
       ) : main ? (
         <MainWay
           way={main}

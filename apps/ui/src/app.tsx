@@ -4,6 +4,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Activity } from "./activity";
+import { ReceiptContext, useWalletReceipts } from "./receipt-lines";
 import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
 import { latestAnswer } from "./latest-answer";
@@ -16,7 +17,6 @@ import { MOVE_MS, stillWanted, wayOf } from "./motion";
 import { withOutcomes } from "./outcomes";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
-import { Receipts } from "./receipts";
 import { DetailsPage } from "./details";
 import { Money } from "./money";
 import { Stats } from "./stats";
@@ -122,11 +122,14 @@ function Screens() {
 
 /** Home and what it opens, as the router says, with the desktop's rail beside them. */
 function OpenScreens({ state }: { state: HostState }) {
+  const receipts = useWalletReceipts();
   const router = useMemo(() => new Router(window), []);
   useEffect(() => () => router.dispose(), [router]);
   return (
     <RouterProvider router={router}>
-      <Shell state={state} />
+      <ReceiptContext.Provider value={receipts}>
+        <Shell state={state} />
+      </ReceiptContext.Provider>
       <Arrivals />
       <CloseGuard />
       <PayoutWarnings />
@@ -176,8 +179,6 @@ function Shell({ state }: { state: HostState }) {
         return core.caps.vaults ? <Vaults /> : <Home state={state} />;
       case "contacts":
         return core.caps.contacts ? <Contacts /> : <Home state={state} />;
-      case "receipts":
-        return core.caps.receipts ? <Receipts /> : <Home state={state} />;
       case "settings":
         return <Settings state={state} />;
       default:

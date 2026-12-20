@@ -28,7 +28,29 @@ export interface ReceiptInspection {
   url: string;
   id: string | null;
   attribution: ReceiptAttribution;
+  /** Where an offer stands now, as the hub says; only `pending` can be accepted. Absent for an invoice, and from a core that does not say. */
+  state?: string;
+  /** What accepting leaves unprotected, in the core's words. */
+  protection?: string;
 }
+
+/** What paying or sending would cost and lock, and until when: the terms a payment is then held to. */
+export interface ReceiptPreview {
+  fee_msat: number;
+  locked_msat: number;
+  expiry: number;
+  amount_msat: number;
+  url: string;
+}
+
+/** The terms a preview showed, sent with the payment: the core refuses it if they have since gone up. */
+export interface ReceiptLimits {
+  max_fee_msat: number;
+  max_locked_msat: number;
+  expiry: number;
+}
+
+export const limitsOf = (p: ReceiptPreview): ReceiptLimits => ({ max_fee_msat: p.fee_msat, max_locked_msat: p.locked_msat, expiry: p.expiry });
 
 /** A receipt verified on this device: nothing to pay or accept, and the recipient's identifier to compare. */
 export interface ReceiptProof {
@@ -67,16 +89,28 @@ export interface ReceiptLine {
   state: string;
   attribution: ReceiptAttribution;
   receipt?: string;
+  url: string;
+  fee_msat: number;
+  /** Unix seconds, null where the wallet has no time for it. */
+  at: number | null;
+  /** The state was not confirmed with the hub just now: look again before acting on it. */
+  stale: boolean;
+  /** The recipient was sent the offer as an encrypted notice. */
+  delivered: boolean;
 }
 
 export type ReceiptRequest =
   | { action: "hubs" }
   | { action: "invoice"; url: string; amount_msat: number; description: string }
   | { action: "inspect"; text: string }
-  | { action: "pay"; text: string }
-  | { action: "send"; url: string; code: string; amount_msat: number; description: string }
+  | { action: "preview"; text: string }
+  | { action: "preview"; url: string; code: string; amount_msat: number; description: string }
+  | ({ action: "pay"; text: string } & Partial<ReceiptLimits>)
+  | ({ action: "send"; url: string; code: string; amount_msat: number; description: string } & Partial<ReceiptLimits>)
   | { action: "accept"; text: string }
-  | { action: "list" };
+  | { action: "list" }
+  | { action: "sync" }
+  | { action: "local" };
 
 const UNEXPECTED: Failure = { kind: "failed", message: "The wallet's answer was not what a receipt looks like." };
 
@@ -95,7 +129,23 @@ function inspection(x: unknown): ReceiptInspection | ReceiptProof {
   }
   if (x.kind !== "invoice" && x.kind !== "offer") throw UNEXPECTED;
   if (x.id !== undefined && x.id !== null && !isText(x.id)) throw UNEXPECTED;
-  return { kind: x.kind, amount_msat, description, expiry, url, id: x.id ?? null, attribution };
+  if ((x.state !== undefined && !isText(x.state)) || (x.protection !== undefined && !isText(x.protection))) throw UNEXPECTED;
+  return {
+    kind: x.kind,
+    amount_msat,
+    description,
+    expiry,
+    url,
+    id: x.id ?? null,
+    attribution,
+    ...(x.state !== undefined ? { state: x.state } : {}),
+    ...(x.protection !== undefined && x.protection !== "" ? { protection: x.protection } : {}),
+  };
+}
+
+function preview(x: unknown): ReceiptPreview {
+  if (!isObject(x) || !isCount(x.fee_msat) || !isCount(x.locked_msat) || !isCount(x.expiry) || !isCount(x.amount_msat) || !isText(x.url)) throw UNEXPECTED;
+  return { fee_msat: x.fee_msat, locked_msat: x.locked_msat, expiry: x.expiry, amount_msat: x.amount_msat, url: x.url };
 }
 
 function handover(x: unknown): ReceiptHandover {
@@ -112,8 +162,24 @@ function line(x: unknown): ReceiptLine {
   if (!isObject(x) || !isText(x.text) || !isText(x.id) || typeof x.incoming !== "boolean") throw UNEXPECTED;
   if (!isCount(x.amount_msat) || !isText(x.description) || !isCount(x.expiry) || !isText(x.state) || !isAttribution(x.attribution)) throw UNEXPECTED;
   if (x.receipt !== undefined && x.receipt !== null && !isText(x.receipt)) throw UNEXPECTED;
+  if (!isText(x.url) || !isCount(x.fee_msat) || (x.at !== null && !isCount(x.at)) || typeof x.stale !== "boolean" || typeof x.delivered !== "boolean") throw UNEXPECTED;
   const receipt = isText(x.receipt) && x.receipt !== "" ? x.receipt : undefined;
-  return { text: x.text, id: x.id, incoming: x.incoming, amount_msat: x.amount_msat, description: x.description, expiry: x.expiry, state: x.state, attribution: x.attribution, ...(receipt ? { receipt } : {}) };
+  return {
+    text: x.text,
+    id: x.id,
+    incoming: x.incoming,
+    amount_msat: x.amount_msat,
+    description: x.description,
+    expiry: x.expiry,
+    state: x.state,
+    attribution: x.attribution,
+    ...(receipt ? { receipt } : {}),
+    url: x.url,
+    fee_msat: x.fee_msat,
+    at: x.at,
+    stale: x.stale,
+    delivered: x.delivered,
+  };
 }
 
 function list<T>(x: unknown, each: (item: unknown) => T): T[] {
@@ -141,15 +207,23 @@ export const receipts = {
   hubs: async (core: Core) => list(await ask(core, { action: "hubs" }), hub),
   inspect: async (core: Core, text: string) => inspection(await ask(core, { action: "inspect", text })),
   invoice: async (core: Core, url: string, amount_msat: number, description: string) => issued(await ask(core, { action: "invoice", url, amount_msat, description })),
-  pay: async (core: Core, text: string) => handover(await ask(core, { action: "pay", text })),
-  send: async (core: Core, url: string, code: string, amount_msat: number, description: string) =>
-    handover(await ask(core, { action: "send", url, code, amount_msat, description })),
+  preview: async (core: Core, text: string) => preview(await ask(core, { action: "preview", text })),
+  previewStatic: async (core: Core, url: string, code: string, amount_msat: number, description: string) =>
+    preview(await ask(core, { action: "preview", url, code, amount_msat, description })),
+  pay: async (core: Core, text: string, limits?: ReceiptLimits) => handover(await ask(core, { action: "pay", text, ...limits })),
+  send: async (core: Core, url: string, code: string, amount_msat: number, description: string, limits?: ReceiptLimits) =>
+    handover(await ask(core, { action: "send", url, code, amount_msat, description, ...limits })),
   accept: async (core: Core, text: string): Promise<{ id: string }> => {
     const answer = await ask(core, { action: "accept", text });
     if (!isObject(answer) || !isText(answer.id)) throw UNEXPECTED;
     return { id: answer.id };
   },
+  /** The legacy call, kept as it was: asks the hubs and answers. The live screens use `sync`. */
   list: async (core: Core) => list(await ask(core, { action: "list" }), line),
+  /** Asks the hubs, then answers with the same lines as `list`, delivery status included: bounded by the caller, never in a loop. */
+  sync: async (core: Core) => list(await ask(core, { action: "sync" }), line),
+  /** What this device holds, offline: the same lines as `list`, as of the last sync. */
+  local: async (core: Core) => list(await ask(core, { action: "local" }), line),
 };
 
 export const MAX_DESCRIPTION = 160;
@@ -167,13 +241,18 @@ export const receiptsAre = (hubs: ReceiptHub[]) => ({
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; why: string };
 
-function amountAndWords(amount: string, description: string): Checked<{ amount_msat: number; description: string }> {
-  const asked = msatOf(amount);
-  if (asked === null || asked <= 0) return { ok: false, why: NEEDS_AMOUNT };
+function wordsOf(description: string): Checked<string> {
   const words = description.trim();
   if (!words) return { ok: false, why: NEEDS_DESCRIPTION };
   if (new TextEncoder().encode(words).length > MAX_DESCRIPTION || /\p{Cc}/u.test(words)) return { ok: false, why: `Use plain text up to ${MAX_DESCRIPTION} UTF-8 bytes.` };
-  return { ok: true, value: { amount_msat: asked, description: words } };
+  return { ok: true, value: words };
+}
+
+function amountAndWords(amount: string, description: string): Checked<{ amount_msat: number; description: string }> {
+  const asked = msatOf(amount);
+  if (asked === null || asked <= 0) return { ok: false, why: NEEDS_AMOUNT };
+  const words = wordsOf(description);
+  return words.ok ? { ok: true, value: { amount_msat: asked, description: words.value } } : words;
 }
 
 /** An invoice asked of a hub that issues them: the amount in sat as typed, and what it is for. */
@@ -183,13 +262,43 @@ export function invoiceRequest(hub: ReceiptHub | undefined, amount: string, desc
   return checked.ok ? { ok: true, value: { action: "invoice", url: hub.url, ...checked.value } } : checked;
 }
 
+export type SendRequest = Extract<ReceiptRequest, { action: "send" }>;
+
 /** A payment to a static code under a signature lock, at a hub that holds them: never a plain payment in its place. */
-export function sendRequest(hub: ReceiptHub | undefined, code: string, amount: string, description: string): Checked<Extract<ReceiptRequest, { action: "send" }>> {
+export function sendRequest(hub: ReceiptHub | undefined, code: string, amount: string, description: string): Checked<SendRequest> {
   if (!hub?.signatures) return { ok: false, why: NO_SIGNATURE_HUB };
   const text = code.trim();
   if (!isLicashCode(text)) return { ok: false, why: NOT_A_LICASH_CODE };
   const checked = amountAndWords(amount, description);
   return checked.ok ? { ok: true, value: { action: "send", url: hub.url, code: text, ...checked.value } } : checked;
+}
+
+/** The same for a payment whose amount is already known in msat, as a static code's review has it. */
+export function signedSendRequest(hub: ReceiptHub | undefined, code: string, amount_msat: number, description: string): Checked<SendRequest> {
+  if (!hub?.signatures) return { ok: false, why: NO_SIGNATURE_HUB };
+  const text = code.trim();
+  if (!isLicashCode(text)) return { ok: false, why: NOT_A_LICASH_CODE };
+  if (!Number.isSafeInteger(amount_msat) || amount_msat <= 0) return { ok: false, why: NEEDS_AMOUNT };
+  const words = wordsOf(description);
+  return words.ok ? { ok: true, value: { action: "send", url: hub.url, code: text, amount_msat, description: words.value } } : words;
+}
+
+/** The preview that asks what a send would cost, from the send itself: the two can never differ. */
+export const previewOf = ({ url, code, amount_msat, description }: SendRequest): Extract<ReceiptRequest, { action: "preview"; url: string }> => ({ action: "preview", url, code, amount_msat, description });
+
+export const NO_RECEIPT_REFERENCE = "A code with a reference can't carry a signed receipt.";
+export const NO_RECEIPT_SWAP = "A signed receipt is for a payment from one hub: this one moves funds between hubs first.";
+export const CHECKING_HUBS = "Checking which of your hubs hold payments for a signature.";
+
+const sameHub = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+/** Whether an ordinary static Licash payment can ask for a signed receipt: one hub pays it, the code names no reference, and that hub holds locks for a signature. Anything else is a refusal with its reason, never a plain payment. */
+export function requireEligibility(quote: { hub: string; swap_from: string | null; reference?: string }, hubs: ReceiptHub[] | null): Checked<ReceiptHub> {
+  if (hubs === null) return { ok: false, why: CHECKING_HUBS };
+  if (quote.reference) return { ok: false, why: NO_RECEIPT_REFERENCE };
+  if (quote.swap_from !== null) return { ok: false, why: NO_RECEIPT_SWAP };
+  const hub = hubs.find((h) => h.signatures && sameHub(h.url, quote.hub));
+  return hub ? { ok: true, value: hub } : { ok: false, why: NO_SIGNATURE_HUB };
 }
 
 /** What is pasted or scanned, trimmed; null if nothing. A whole file's worth is refused as not a receipt. */
@@ -241,6 +350,10 @@ const STATE_WORDS: Record<string, [string, string]> = {
   paid: ["Paid to you", "Paid"],
   refunded: ["Returned to the payer", "Returned to you"],
   expired: ["Expired", "Expired"],
+  refunding: ["Returning to the payer", "Returning to you"],
+  unknown: ["Not checked yet", "Not checked yet"],
+  failed: ["Failed", "Failed"],
+  duplicate: ["Another payment of this order was accepted", "Another payment of this order was accepted"],
 };
 
 /** A line's state in words, from where it stands: unknown states are shown as the core says them. */
@@ -252,8 +365,44 @@ export function stateWords(state: string, incoming: boolean): string {
 /** Whether a line can still be accepted: pending, and coming to this wallet. */
 export const canAccept = (line: Pick<ReceiptLine, "incoming" | "state">): boolean => line.incoming && line.state === "pending";
 
+/** Whether a line's state is not to be trusted as it stands: the hub was not reached for it, or it is not known. */
+export const needsInspect = (line: Pick<ReceiptLine, "stale" | "state">): boolean => line.stale || line.state === "unknown";
+
+/** Whether an inspected payment can be accepted now: an offer the hub says is pending. A state not said, or any other, is not. */
+export const acceptable = (inspected: ReceiptInspection): boolean => inspected.kind === "offer" && inspected.state === "pending";
+
+/** What a payment of an invoice that was already tried says, in place of the core's reason. */
+export const ALREADY_TRIED = "This wallet already paid, or tried to pay, this invoice. Nothing more was locked.";
+
+/** What each of the ways to pay an invoice twice does: said on the review of an invoice, before it is paid. */
+export const PAID_ONCE_SAYS =
+  "Pay this invoice only once. The recipient’s wallet accepts one payment, but the same secret can unlock every payment to this invoice. A refund is not guaranteed.";
+
+export const payFailureWords = (message: string): string => (/already attempted/i.test(message) ? ALREADY_TRIED : message);
+
 /** Those waiting for this wallet to accept first, then the other pending ones, then the rest, each in the order given. */
 export function ordered(lines: ReceiptLine[]): ReceiptLine[] {
   const rank = (l: ReceiptLine) => (canAccept(l) ? 0 : l.state === "pending" ? 1 : 2);
   return lines.map((l, i) => ({ l, i })).sort((a, b) => rank(a.l) - rank(b.l) || a.i - b.i).map(({ l }) => l);
 }
+
+export const RECEIPT_PREFIX = "licash-receipt:";
+export const PROOF_PREFIX = "licash-proof:";
+
+/** Whether pasted or scanned text is a receipt's: an invoice or payment offer, or a signed receipt to verify. The core's inspect says which. */
+export const isReceiptText = (text: string): boolean => {
+  const t = text.trim();
+  return t.startsWith(RECEIPT_PREFIX) || t.startsWith(PROOF_PREFIX);
+};
+
+export const REVIEW_UNAVAILABLE = "Review unavailable: the hub could not confirm where this payment stands. Check again before accepting; nothing is accepted until it says pending.";
+
+export const CONFIRM_PAYMENT = "Confirm payment";
+
+export const INVOICE_PRIMARY_ONLY = "A signed invoice is paid to your main address. An extra address can't issue one.";
+
+export const REQUIRE_SAYS = "The payment is held until its recipient signs for it, and is not made at all if they can't. Nothing falls back to an ordinary payment.";
+
+/** How often, at most, opening a screen asks the hubs for receipts: the rest is read from this device. */
+export const SYNC_EVERY_MS = 30_000;
+export const syncDue = (last: number | null, now: number): boolean => last === null || now - last >= SYNC_EVERY_MS || now < last;
