@@ -44,7 +44,7 @@
 //! branch. Those, each counted to the satoshi above, fit within a cap.
 
 use std::cmp::Reverse;
-use std::collections::{hash_map::Entry, BTreeSet, HashMap};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
 
 use licash::{
     address::Ephemeral,
@@ -118,6 +118,40 @@ pub(crate) struct Refund {
     pub certificate: Option<Certificate>,
     pub outputs: Vec<RefundOutput>,
     pub inputs: Vec<ScalarBytes>,
+    /// Those of `notes` the wallet's hub showed spent elsewhere, which the
+    /// refund cannot give back: a lock of its own inputs it owes only the
+    /// rest.
+    pub gone: Vec<Message>,
+}
+
+/// How an input of a lock never certified must stand for its refund to be
+/// read ([`Wallet::refund`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Inputs {
+    /// Reserved to the lock, none gone: a lock whose refund is due, or
+    /// exported.
+    Reserved,
+    /// Reserved to the lock, or gone: a lock a recovery claimed.
+    Claimed,
+    /// Free, or gone: a lock given up, whose recovery may claim its refund
+    /// of the free notes ([`Uncertified::Partial`]).
+    Free,
+}
+
+/// Which of the wallet's locks never certified a recovery claims
+/// ([`Wallet::claim_with_locks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uncertified {
+    /// None: only those the hub certified.
+    No,
+    /// Those never certified too, each on its own inputs, all still its
+    /// own or free, and those given up whose inputs are all free.
+    Whole,
+    /// [`Uncertified::Whole`], and those given up and expired of which some
+    /// inputs are gone and the others free, claimed for what the free ones
+    /// are worth less the refund's fee: their free inputs are reserved to
+    /// the lock.
+    Partial,
 }
 
 #[derive(Clone)]
@@ -169,6 +203,19 @@ impl Refund {
                 preimage: None,
             });
             value = value.saturating_add(output.amount);
+        }
+        if !self.gone.is_empty() {
+            let kept: BTreeMap<&Message, Msat> = (self.notes.iter())
+                .filter(|n| !self.gone.contains(n.message()))
+                .map(|n| (n.message(), n.amount()))
+                .collect();
+            let fee = (proposal.lock())
+                .ok_or_else(|| Error::Invalid("a lock of no terms".into()))?
+                .fee();
+            value = value.min(kept.into_values().sum::<Msat>().saturating_sub(fee));
+            if value.is_zero() {
+                return Ok(None);
+            }
         }
         if matches!(source, Source::OwnInputs { .. }) {
             keys.extend(
@@ -543,14 +590,18 @@ impl<T: Transport> Wallet<T> {
     /// and, given `pays`, the pay branches of the locks paying it, unpaid,
     /// whose activation is at depth by `tip`, of those `pays` keeps: an
     /// activation the claim's chain would not show voids it all, so the
-    /// caller checks each against it. With `uncertified`, the refunds of
-    /// the wallet's locks its hub never certified too, on their own inputs,
+    /// caller checks each against it. Unless `uncertified` is
+    /// [`Uncertified::No`], the refunds of the wallet's locks its hub never
+    /// certified too, on their own inputs,
     /// and those an earlier version gave up, whose refunds are due, are
     /// taken on again for it, as their hub may hold their requests
     /// (`crate::legacy`): [`Wallet::unclaim_notes`] gives them back as
     /// given up. A hub that kept such a request can then void none of
     /// their notes, for the claim owes the refund, at the cost of the
-    /// refund's fee if it never did.
+    /// refund's fee if it never did. With [`Uncertified::Partial`], a lock
+    /// given up some of whose inputs are gone is claimed too, for what its
+    /// other inputs are worth less that fee, its free inputs reserved to it
+    /// in the same transaction.
     ///
     /// The payments of the keyset's notes never signed are given up first,
     /// for good, their notes claimed as any: their hub can release none.
@@ -560,10 +611,11 @@ impl<T: Transport> Wallet<T> {
         slots: &[ClaimSlot],
         tip: u32,
         pays: Option<&dyn Fn(&LockClaim) -> bool>,
-        uncertified: bool,
+        uncertified: Uncertified,
     ) -> Result<(Vec<ClaimNote>, Vec<LockClaim>), Error> {
         let slot = *slot_of(id, slots)?;
         let keyset = self.keyset_of(&slot.keyset)?;
+        let uncertified_too = uncertified != Uncertified::No;
         self.store.write(|t| {
             if took(t, id)? {
                 return Err(Error::Invalid(
@@ -571,17 +623,39 @@ impl<T: Transport> Wallet<T> {
                 ));
             }
             give_up_unsigned(t, keyset.id())?;
-            let revived = match uncertified {
+            let revived = match uncertified_too {
                 true => crate::legacy::revive_for_claim(t, &keyset, tip)?,
                 false => vec![],
             };
-            let due = self.due_locks(t, &keyset, tip, pays, uncertified)?;
+            let mut due = self.due_locks(t, &keyset, tip, pays, uncertified_too)?;
+            let partial = match uncertified {
+                Uncertified::Partial => self.partial_locks(t, &keyset, tip)?,
+                _ => vec![],
+            };
+            let mut free_inputs = BTreeMap::new();
+            for PartialLock { claim, free, .. } in partial {
+                free_inputs.insert(claim.id, free);
+                due.push(claim);
+            }
+            due.sort_by_key(|r| (Reverse(r.value), *r.id.as_bytes()));
             let (cap, max, locks) = fit(&slot, due);
             for id in revived
                 .iter()
                 .filter(|id| !locks.iter().any(|l| l.id == **id))
             {
                 crate::legacy::release(t, id)?;
+            }
+            for lock in &locks {
+                for y in free_inputs.get(&lock.id).into_iter().flatten() {
+                    let reserved = t.execute(
+                        "UPDATE notes SET spent_by = ?1, spent_kind = ?3
+                         WHERE id = ?2 AND spent_by IS NULL AND gone_at IS NULL",
+                        params![lock.id.as_bytes(), y, crate::Spender::Lock.name()],
+                    )?;
+                    if reserved != 1 {
+                        return Err(Error::NoteTaken);
+                    }
+                }
             }
             let left: Vec<_> = (slots.iter())
                 .map(|s| match s.id == *id {
@@ -595,7 +669,7 @@ impl<T: Transport> Wallet<T> {
                 false => vec![],
             };
             let mut locks = locks;
-            if uncertified {
+            if uncertified_too {
                 let held: Msat = notes.iter().map(|n| n.note.amount()).sum();
                 let left = (
                     cap.saturating_sub(held.sat_ceil()),
@@ -633,6 +707,96 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
+    /// The refunds of locks given up under `keyset` that [`Uncertified::Partial`]
+    /// claims at `tip`, each with its free inputs, to reserve to it: those
+    /// expired at depth, never certified, unsettled, unclaimed, not taken
+    /// on again, whose inputs are all the wallet's and none spent, some gone
+    /// and some free (all free is [`crate::legacy`]'s), no input shared with
+    /// another such lock. One that cannot be read is left as it is.
+    fn partial_locks(
+        &self,
+        c: &rusqlite::Connection,
+        keyset: &Keyset,
+        tip: u32,
+    ) -> Result<Vec<PartialLock>, Error> {
+        let thawed = crate::exports::thawed_sql(c, "hub")?;
+        let mut stmt = c.prepare(&format!(
+            "SELECT id, request FROM locks
+             WHERE abandoned IS NOT NULL AND certificate IS NULL AND claimed_by IS NULL
+                AND legacy < 2 AND tx_bytes IS NULL AND expiry_height <= ?1
+                AND id NOT IN (SELECT id FROM lock_settlements) AND {thawed}
+             ORDER BY id"
+        ))?;
+        let rows = stmt
+            .query_map([tip], |r| {
+                Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        let mut found = Vec::new();
+        for (lock, request) in rows {
+            match self.partial_lock(c, keyset, tip, &lock, &request) {
+                Ok(Some(partial)) => found.push(partial),
+                Ok(None) => {}
+                Err(e) => tracing::debug!(
+                    lock = %hex::encode(lock), "a lock given up not claimable in part: {e}"
+                ),
+            }
+        }
+        let mut uses: BTreeMap<[u8; 64], usize> = BTreeMap::new();
+        for lock in &found {
+            for y in &lock.inputs {
+                *uses.entry(*y).or_default() += 1;
+            }
+        }
+        found.retain(|lock| lock.inputs.iter().all(|y| uses[y] == 1));
+        Ok(found)
+    }
+
+    /// The refund [`Wallet::partial_locks`] claims of the lock `id` of
+    /// `request`, with all its inputs and its free ones: none if it is not
+    /// eligible.
+    fn partial_lock(
+        &self,
+        c: &rusqlite::Connection,
+        keyset: &Keyset,
+        tip: u32,
+        id: &[u8; 32],
+        request: &str,
+    ) -> Result<Option<PartialLock>, Error> {
+        let Some(refund) = self.refund(c, keyset, id, request, None, Inputs::Free)? else {
+            return Ok(None);
+        };
+        let inputs: Vec<[u8; 64]> = (refund.signed.proposal().inputs().iter())
+            .map(Message::to_bytes)
+            .collect();
+        let mut free = Vec::new();
+        for (y, message) in inputs.iter().zip(refund.signed.proposal().inputs()) {
+            let unspent: bool = c.query_row(
+                "SELECT spent_by IS NULL FROM notes WHERE id = ?1 AND keyset = ?2",
+                params![y, keyset.id()],
+                |r| r.get(0),
+            )?;
+            if !unspent {
+                return Ok(None);
+            }
+            if !refund.gone.contains(message) {
+                free.push(*y);
+            }
+        }
+        if refund.gone.is_empty() || free.is_empty() {
+            return Ok(None);
+        }
+        Ok(match refund.claim(keyset)? {
+            Some((claim, owed)) if owed <= tip => Some(PartialLock {
+                claim,
+                inputs,
+                free,
+            }),
+            _ => None,
+        })
+    }
+
     /// The lock branches under `keyset` owed by `tip`, unclaimed, the
     /// largest first, as [`Wallet::claim_with_locks`] reads them: with
     /// `uncertified`, the refunds of locks never certified too, each whose
@@ -667,7 +831,15 @@ impl<T: Transport> Wallet<T> {
         let mut due = Vec::new();
         for (lock, request, certificate) in rows {
             // One the wallet can't read back is left to its hub.
-            match self.lock_refund(c, keyset, &lock, &request, certificate.as_deref()) {
+            let read = self.lock_refund(
+                c,
+                keyset,
+                &lock,
+                &request,
+                certificate.as_deref(),
+                Inputs::Reserved,
+            );
+            match read {
                 Ok(Some((refund, expired))) if expired <= tip => due.push(refund),
                 Ok(_) => {}
                 Err(e) => tracing::warn!(
@@ -712,8 +884,14 @@ impl<T: Transport> Wallet<T> {
             let rows = rows.collect::<Result<Vec<_>, _>>()?;
             let mut refunds = Vec::with_capacity(rows.len());
             for (lock, request, certificate) in rows {
-                let refund =
-                    self.lock_refund(c, &keyset, &lock, &request, certificate.as_deref())?;
+                let refund = self.lock_refund(
+                    c,
+                    &keyset,
+                    &lock,
+                    &request,
+                    certificate.as_deref(),
+                    Inputs::Claimed,
+                )?;
                 refunds.extend(refund.map(|(refund, _)| refund));
             }
             Ok((refunds, owed_rows(c, OWED_CLAIMED, params![id])?))
@@ -1084,8 +1262,8 @@ impl<T: Transport> Wallet<T> {
     /// The refund of the lock `id` of `request`, certified by
     /// `certificate`, under `keyset`, and the height at which it is owed,
     /// its expiry at depth: none if under another keyset or paying the
-    /// wallet nothing. Never certified, on its own inputs, each still the
-    /// lock's; refused if one is not.
+    /// wallet nothing. Never certified, on its own inputs, each standing as
+    /// `inputs` says; refused if one does not.
     fn lock_refund(
         &self,
         c: &rusqlite::Connection,
@@ -1093,8 +1271,9 @@ impl<T: Transport> Wallet<T> {
         id: &[u8; 32],
         request: &str,
         certificate: Option<&[u8]>,
+        inputs: Inputs,
     ) -> Result<Option<(LockClaim, u32)>, Error> {
-        match self.refund(c, keyset, id, request, certificate)? {
+        match self.refund(c, keyset, id, request, certificate, inputs)? {
             Some(refund) => refund.claim(keyset),
             None => Ok(None),
         }
@@ -1102,7 +1281,8 @@ impl<T: Transport> Wallet<T> {
 
     /// What claims the refund of the lock `id` of `request`, certified by
     /// `certificate`, under `keyset` ([`Refund`]), as [`Wallet::lock_refund`]
-    /// reads it: none if under another keyset.
+    /// reads it: none if under another keyset. Never certified, the
+    /// witness holds all its inputs' notes, gone ones too.
     pub(crate) fn refund(
         &self,
         c: &rusqlite::Connection,
@@ -1110,6 +1290,7 @@ impl<T: Transport> Wallet<T> {
         id: &[u8; 32],
         request: &str,
         certificate: Option<&[u8]>,
+        standing: Inputs,
     ) -> Result<Option<Refund>, Error> {
         let request: licash_api::Lock = serde_json::from_str(request).map_err(invalid)?;
         if request.keyset.0 != keyset.id() {
@@ -1124,19 +1305,30 @@ impl<T: Transport> Wallet<T> {
         let certificate = certificate
             .map(|c| Certificate::from_bytes(keyset, c))
             .transpose()?;
-        let (mut notes, mut inputs) = (Vec::new(), Vec::new());
+        let (mut notes, mut inputs, mut gone) = (Vec::new(), Vec::new(), Vec::new());
         if certificate.is_none() {
             for message in proposal.inputs() {
-                let own: bool = c.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM notes
-                     WHERE id = ?1 AND spent_by = ?2 AND gone_at IS NULL)",
-                    params![message.to_bytes(), id],
-                    |r| r.get(0),
-                )?;
-                if !own {
+                let (is_gone, free, own) = c
+                    .query_row(
+                        "SELECT gone_at IS NOT NULL, spent_by IS NULL, COALESCE(spent_by = ?2, 0)
+                         FROM notes WHERE id = ?1",
+                        params![message.to_bytes(), id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?
+                    .unwrap_or((false, false, false));
+                let stands = match standing {
+                    Inputs::Reserved => own && !is_gone,
+                    Inputs::Claimed => own || is_gone,
+                    Inputs::Free => free || is_gone,
+                };
+                if !stands {
                     return Err(Error::Invalid(
                         "an input of a lock never certified is no longer its own".into(),
                     ));
+                }
+                if is_gone {
+                    gone.push(message.clone());
                 }
                 let held = held(c, keyset, &message.to_bytes())?;
                 let derivation = self.derivation(&held)?;
@@ -1172,6 +1364,7 @@ impl<T: Transport> Wallet<T> {
             certificate,
             outputs,
             inputs,
+            gone,
         }))
     }
 
@@ -1264,6 +1457,12 @@ impl<T: Transport> Wallet<T> {
                     )?;
                 }
             }
+            // The free inputs of a lock given up that it claimed in part.
+            t.execute(
+                "UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_by IN
+                    (SELECT id FROM locks WHERE claimed_by = ?1 AND abandoned IS NOT NULL)",
+                [id],
+            )?;
             let freed = freed + crate::imports::release(t, id)?;
             let locks = crate::legacy::give_back(t, id)?;
             let locks = locks
@@ -1563,6 +1762,14 @@ pub(crate) fn claim_note(
         branch: held.branch,
         position: held.position,
     })
+}
+
+/// A lock given up whose refund [`Uncertified::Partial`] claims.
+struct PartialLock {
+    claim: LockClaim,
+    inputs: Vec<[u8; 64]>,
+    /// Those of its inputs not gone, to reserve to it.
+    free: Vec<[u8; 64]>,
 }
 
 /// Of some slots, those whose recovery took no notes yet, and the notes

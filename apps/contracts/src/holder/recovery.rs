@@ -20,7 +20,8 @@ use licash_contract::{
 };
 use licash_onchain::deadline;
 use licash_wallet::{
-    first_spend, ClaimNote, ClaimSlot, FundedNote, LockClaim, PayoutState, Transport, Wallet,
+    first_spend, ClaimNote, ClaimSlot, FundedNote, LockClaim, PayoutState, Transport, Uncertified,
+    Wallet,
 };
 use lichen_contract::Role;
 use serde::{Deserialize, Serialize};
@@ -1796,9 +1797,13 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
                 None => shown.contains(&p.id),
             };
             let slots = self.slots(tip, &funded)?;
+            let uncertified = match licash::recovery::partial_own(self.o.base.parts().graph.id) {
+                true => Uncertified::Partial,
+                false => Uncertified::Whole,
+            };
             (notes, locks) =
                 self.wallet
-                    .claim_with_locks(&self.id, &slots, tip, Some(&pays), true)?;
+                    .claim_with_locks(&self.id, &slots, tip, Some(&pays), uncertified)?;
             // Narrowed while a lock is left to leave out: the payments
             // under way (sends signed, locks its hub never certified),
             // then those paying her, then every one.
@@ -1825,10 +1830,16 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
                 self.wallet.unclaim_notes(&self.id)?;
                 let wallet = self.wallet;
                 (notes, locks) = match (uncertified, paying) {
-                    (true, _) => {
-                        wallet.claim_with_locks(&self.id, &slots, tip, Some(&pays), false)?
+                    (true, _) => wallet.claim_with_locks(
+                        &self.id,
+                        &slots,
+                        tip,
+                        Some(&pays),
+                        Uncertified::No,
+                    )?,
+                    (false, true) => {
+                        wallet.claim_with_locks(&self.id, &slots, tip, None, Uncertified::No)?
                     }
-                    (false, true) => wallet.claim_with_locks(&self.id, &slots, tip, None, false)?,
                     (false, false) => (wallet.claim_notes(&self.id, &slots)?, vec![]),
                 };
             }

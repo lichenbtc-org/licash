@@ -15,7 +15,7 @@ use licash::{
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{Code, SpendFee};
-use licash_wallet::{ClaimSlot, Error, LockState, Protection, Wallet};
+use licash_wallet::{ClaimSlot, Error, LockState, Protection, Uncertified, Wallet};
 use net::{Fault, Link, Net, HUB};
 
 const FEE: SpendFee = SpendFee {
@@ -436,7 +436,7 @@ async fn a_recovery_claims_the_refund_of_a_point_lock_its_hub_never_certified() 
         max: 32,
     };
     let (_, refunds) = alice
-        .claim_with_locks(&[7; 32], &[slot], 100, None, true)
+        .claim_with_locks(&[7; 32], &[slot], 100, None, Uncertified::Whole)
         .unwrap();
     assert_eq!(refunds.len(), 1);
     let refund = &refunds[0];

@@ -12,7 +12,8 @@ use licash::spend::ChainProfile;
 use licash_api::{Code, Settled, SpendFee};
 use licash_hub::Timing;
 use licash_wallet::{
-    ClaimSlot, Error, LockState, Msat, Protection, TxExpected, TxHandover, TxLockTerms, Wallet,
+    ClaimSlot, Error, LockState, Msat, Protection, TxExpected, TxHandover, TxLockTerms,
+    Uncertified, Wallet,
 };
 use net::{Fault, Link, Net, HUB, TIMING};
 
@@ -556,7 +557,7 @@ async fn a_transaction_lock_is_claimed_only_where_the_application_keeps_it() {
     let take =
         |wallet: &Wallet<Link>, pays: Option<&dyn Fn(&licash_wallet::LockClaim) -> bool>, tip| {
             let (_, locks) = wallet
-                .claim_with_locks(&id, &[slot], tip, pays, true)
+                .claim_with_locks(&id, &[slot], tip, pays, Uncertified::Whole)
                 .unwrap();
             wallet.unclaim_notes(&id).unwrap();
             locks
@@ -592,7 +593,7 @@ async fn a_transaction_lock_is_claimed_only_where_the_application_keeps_it() {
     );
     // Taken, read back, given back.
     let (_, taken) = makers[0]
-        .claim_with_locks(&id, &[slot], late, Some(&any), true)
+        .claim_with_locks(&id, &[slot], late, Some(&any), Uncertified::Whole)
         .unwrap();
     assert_eq!(taken.len(), 1);
     assert_eq!(makers[0].claimed_locks(&id, &keyset).unwrap().len(), 1);
@@ -643,7 +644,7 @@ async fn a_claim_names_what_the_application_recorded_of_the_chain() {
     let any = |_: &licash_wallet::LockClaim| true;
     let claim_of = |wallet: &Wallet<Link>, tip| {
         let (_, locks) = wallet
-            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), true)
+            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), Uncertified::Whole)
             .unwrap();
         wallet.unclaim_notes(&slot.id).unwrap();
         locks
@@ -690,7 +691,13 @@ async fn a_claim_names_what_the_application_recorded_of_the_chain() {
 
     // A lock a recovery took keeps what it showed.
     let (_, taken) = makers[0]
-        .claim_with_locks(&slot.id, &[slot], reference.height, Some(&any), true)
+        .claim_with_locks(
+            &slot.id,
+            &[slot],
+            reference.height,
+            Some(&any),
+            Uncertified::Whole,
+        )
         .unwrap();
     assert_eq!(taken.len(), 1);
     let e = makers[0].record_tx_evidence(&id, None).unwrap_err();
@@ -708,7 +715,7 @@ async fn a_claim_names_what_the_application_recorded_of_the_chain() {
     };
     let claim_of = |wallet: &Wallet<Link>, tip| {
         let (_, locks) = wallet
-            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), true)
+            .claim_with_locks(&slot.id, &[slot], tip, Some(&any), Uncertified::Whole)
             .unwrap();
         wallet.unclaim_notes(&slot.id).unwrap();
         locks

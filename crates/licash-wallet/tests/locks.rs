@@ -7,7 +7,7 @@ use std::sync::Arc;
 use licash::claim::{Branch, Item, Source};
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{Code, SpendFee};
-use licash_wallet::{ClaimSlot, Error, LockState, PartTo, Wallet};
+use licash_wallet::{ClaimSlot, Error, LockState, PartTo, Uncertified, Wallet};
 use net::{Fault, Link, LockLie, Net, HUB};
 
 const FEE: SpendFee = SpendFee {
@@ -166,11 +166,11 @@ async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
     let (first, second) = ([7; 32], [8; 32]);
     // At its expiry, short of its depth: owed nothing on Bitcoin yet.
     let (notes, refunds) = alice
-        .claim_with_locks(&first, &[slot(first)], 8, None, false)
+        .claim_with_locks(&first, &[slot(first)], 8, None, Uncertified::No)
         .unwrap();
     assert!(notes.is_empty() && refunds.is_empty());
     let (_, refunds) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, false)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::No)
         .unwrap();
     assert_eq!(refunds.len(), 1);
     let refund = &refunds[0];
@@ -190,7 +190,7 @@ async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
     assert_eq!(again[0].id, refund.id);
     // Taken: no other recovery claims it.
     let (_, none) = alice
-        .claim_with_locks(&second, &[slot(second)], 100, None, false)
+        .claim_with_locks(&second, &[slot(second)], 100, None, Uncertified::No)
         .unwrap();
     assert!(none.is_empty());
     // Settled on Bitcoin, not asked of its hub.
@@ -242,7 +242,7 @@ async fn a_refund_owed_takes_its_part_of_a_recoverys_cap_before_notes() {
     assert_eq!((each[&first], each[&second]), (0, 32));
     // As the recovery takes them.
     let (notes, refunds) = alice
-        .claim_with_locks(&first, &alone, 100, None, false)
+        .claim_with_locks(&first, &alone, 100, None, Uncertified::No)
         .unwrap();
     let face: Msat = notes.iter().map(|n| n.note.amount()).sum();
     assert_eq!((refunds.len(), refunds[0].value), (1, Msat::sats(10)));
@@ -324,7 +324,7 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
     let any = |_: &licash_wallet::LockClaim| true;
     // Not activated: nothing to claim.
     let (_, none) = bob
-        .claim_with_locks(&first, &[slot(first)], 100, Some(&any), false)
+        .claim_with_locks(&first, &[slot(first)], 100, Some(&any), Uncertified::No)
         .unwrap();
     assert!(none.is_empty());
     bob.unclaim_notes(&first).unwrap();
@@ -348,7 +348,13 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
     let depth = o.depth;
     // Short of its depth, or refused by the caller: not claimed.
     let (_, none) = bob
-        .claim_with_locks(&first, &[slot(first)], 10 + depth - 2, Some(&any), false)
+        .claim_with_locks(
+            &first,
+            &[slot(first)],
+            10 + depth - 2,
+            Some(&any),
+            Uncertified::No,
+        )
         .unwrap();
     assert!(none.is_empty());
     bob.unclaim_notes(&first).unwrap();
@@ -358,18 +364,24 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
             &[slot(first)],
             100,
             Some(&|_: &licash_wallet::LockClaim| false),
-            false,
+            Uncertified::No,
         )
         .unwrap();
     assert!(none.is_empty());
     bob.unclaim_notes(&first).unwrap();
     let (_, none) = bob
-        .claim_with_locks(&first, &[slot(first)], 100, None, false)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::No)
         .unwrap();
     assert!(none.is_empty());
     bob.unclaim_notes(&first).unwrap();
     let (_, pays) = bob
-        .claim_with_locks(&first, &[slot(first)], 10 + depth - 1, Some(&any), false)
+        .claim_with_locks(
+            &first,
+            &[slot(first)],
+            10 + depth - 1,
+            Some(&any),
+            Uncertified::No,
+        )
         .unwrap();
     assert_eq!(pays.len(), 1);
     let pay = &pays[0];
@@ -393,7 +405,7 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
     assert!(bob.owed_locks().unwrap()[0].claimed);
     // Claimed: by no other recovery, its activation kept as filed.
     let (_, none) = bob
-        .claim_with_locks(&second, &[slot(second)], 100, Some(&any), false)
+        .claim_with_locks(&second, &[slot(second)], 100, Some(&any), Uncertified::No)
         .unwrap();
     assert!(none.is_empty());
     assert!(bob.record_activation(&o.id, None).is_err());
@@ -403,7 +415,7 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
     bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap();
     assert!(bob.owed_locks().unwrap().is_empty());
     let (_, none) = bob
-        .claim_with_locks(&first, &[slot(first)], 100, Some(&any), false)
+        .claim_with_locks(&first, &[slot(first)], 100, Some(&any), Uncertified::No)
         .unwrap();
     assert!(none.is_empty());
 }
@@ -976,15 +988,15 @@ async fn a_recovery_claims_the_refund_of_a_lock_its_hub_never_certified() {
     let (first, second) = ([7; 32], [8; 32]);
     // Short of its expiry at depth, or such locks left out: none.
     let (notes, refunds) = alice
-        .claim_with_locks(&first, &[slot(first)], 8, None, true)
+        .claim_with_locks(&first, &[slot(first)], 8, None, Uncertified::Whole)
         .unwrap();
     assert!(notes.is_empty() && refunds.is_empty());
     let (notes, refunds) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, false)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::No)
         .unwrap();
     assert!(notes.is_empty() && refunds.is_empty());
     let (notes, refunds) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, true)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::Whole)
         .unwrap();
     assert!(notes.is_empty());
     assert_eq!(refunds.len(), 1);
@@ -1001,7 +1013,7 @@ async fn a_recovery_claims_the_refund_of_a_lock_its_hub_never_certified() {
     assert_eq!(again[0].id, refund.id);
     // Taken: no other recovery claims it, nor its input as a note.
     let (notes, none) = alice
-        .claim_with_locks(&second, &[slot(second)], 100, None, true)
+        .claim_with_locks(&second, &[slot(second)], 100, None, Uncertified::Whole)
         .unwrap();
     assert!(notes.is_empty() && none.is_empty());
     // Given back: the lock is the wallet's to follow again.
@@ -1030,7 +1042,7 @@ async fn a_recovery_takes_the_notes_of_a_payment_its_hub_never_signed() {
     let offered = alice.sends().unwrap();
     assert_eq!(offered[0].state, licash_wallet::State::Offered);
     let (notes, locks) = alice
-        .claim_with_locks(&slot.id, &[slot], 100, None, true)
+        .claim_with_locks(&slot.id, &[slot], 100, None, Uncertified::Whole)
         .unwrap();
     assert!(locks.is_empty());
     assert_eq!(notes.len(), 1);
@@ -1228,11 +1240,11 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     let (first, second) = ([7; 32], [8; 32]);
     // Left out where the caller leaves such payments out.
     let (notes, locks) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, false)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::No)
         .unwrap();
     assert!(notes.is_empty() && locks.is_empty());
     let (notes, locks) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, true)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::Whole)
         .unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].note.amount(), Msat::sats(64));
@@ -1251,7 +1263,7 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     assert_eq!(alice.claimed_notes(&first, &keyset).unwrap().len(), 1);
     assert_eq!(alice.claimed_locks(&first, &keyset).unwrap().len(), 1);
     let (notes, none) = alice
-        .claim_with_locks(&second, &[slot(second)], 100, None, true)
+        .claim_with_locks(&second, &[slot(second)], 100, None, Uncertified::Whole)
         .unwrap();
     assert!(notes.is_empty() && none.is_empty());
 
@@ -1261,7 +1273,7 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     assert_eq!(available(&alice).0, Msat::sats(0));
     assert_eq!(state(&alice), licash_wallet::State::Signed);
     let (notes, _) = alice
-        .claim_with_locks(&first, &[slot(first)], 100, None, true)
+        .claim_with_locks(&first, &[slot(first)], 100, None, Uncertified::Whole)
         .unwrap();
     assert_eq!(notes.len(), 1);
     // Finished while claimed: its change the recovery's.

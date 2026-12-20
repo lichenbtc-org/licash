@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 use licash::spend::ChainProfile;
 use licash_api::{Code, Hex, Payment, SpendFee};
-use licash_wallet::{Balance, Checked, Error, HubId, PartTo, State, Wallet};
+use licash_wallet::{Balance, Checked, Error, HubId, PartTo, State, Uncertified, Wallet};
 use net::{Fault, Link, Net, HUB};
 
 const FEE: SpendFee = SpendFee {
@@ -1339,7 +1339,7 @@ async fn a_signed_send_whose_forgotten_offer_is_refused_again_stays_pending() {
         max: 32,
     };
     let (notes, locks) = alice
-        .claim_with_locks(&[7; 32], &[slot], 100, None, true)
+        .claim_with_locks(&[7; 32], &[slot], 100, None, Uncertified::Whole)
         .unwrap();
     assert_eq!((notes.len(), locks.len()), (1, 1));
     assert!(matches!(&locks[0].source, Source::Plain { .. }));

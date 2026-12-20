@@ -288,6 +288,7 @@ impl ExportedLock {
             certificate,
             outputs,
             inputs,
+            gone: Vec::new(),
         })
     }
 }
@@ -678,7 +679,14 @@ impl<T: Transport> Wallet<T> {
                         crate::claims::keyset_in(c, &keyset)
                     })
                     .and_then(|keyset| {
-                        self.refund(c, &keyset, id, request, certificate.as_deref())
+                        self.refund(
+                            c,
+                            &keyset,
+                            id,
+                            request,
+                            certificate.as_deref(),
+                            crate::claims::Inputs::Reserved,
+                        )
                     });
                 match refund {
                     Ok(Some(refund)) if !refund.outputs.is_empty() => {

@@ -18,7 +18,7 @@ use licash::{
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{bridge::Info, SpendFee};
-use licash_wallet::{ClaimNote, ClaimSlot, Error, LockClaim, LockState, Wallet};
+use licash_wallet::{ClaimNote, ClaimSlot, Error, LockClaim, LockState, Uncertified, Wallet};
 use net::{Fault, Link, Net, HUB};
 
 const FEE: SpendFee = SpendFee {
@@ -309,7 +309,13 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
         .is_empty());
     // Each whole or not at all: the smaller alone fits.
     let (_, b_claims) = b
-        .claim_with_locks(&[1; 32], &[slot(&bridge, [1; 32], 1_000)], 100, None, true)
+        .claim_with_locks(
+            &[1; 32],
+            &[slot(&bridge, [1; 32], 1_000)],
+            100,
+            None,
+            Uncertified::Whole,
+        )
         .unwrap();
     let smallest = b_claims.iter().map(|l| l.value).min().unwrap();
     b.unclaim_notes(&[1; 32]).unwrap();

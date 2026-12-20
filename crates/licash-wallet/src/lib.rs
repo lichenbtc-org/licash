@@ -114,7 +114,7 @@ pub use checkpoint::{
     open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, BackupTurn, BackupView,
     HubAudit, HubBackup, Restored, RestoredRecord, MOST_RECORD_PARTS, MOST_STATUS,
 };
-pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
+pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays, Uncertified};
 pub use code::{
     donation_name, payment_memo, payment_reference, ContractSecrets, DonationAddress, HubId,
     LicashCode, PaymentCode, CODE_HUBS, MAX_HUBS, MAX_REFERENCE,

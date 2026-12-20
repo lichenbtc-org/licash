@@ -15,12 +15,14 @@ use licash::{
     chain::{Chain as Headers, Checkpoint},
     claim::{Context, Item, Parts, Source, UnsignedClaim},
     note::Keyset,
-    recovery::{self, Evidence, Filing, Format, Publication, Witness},
+    recovery::{self, Evidence, Filing, Format, Publication, SourceWitness, Witness},
     request::Request,
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{Code, SpendFee};
-use licash_wallet::{Blocks, ClaimNote, ClaimSlot, Error, LockClaim, LockState, Msat, Wallet};
+use licash_wallet::{
+    Blocks, ClaimNote, ClaimSlot, Error, LockClaim, LockState, Msat, Uncertified, Wallet,
+};
 use net::{Fault, Link, Net, View, HUB};
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -274,7 +276,7 @@ async fn recover(net: &Arc<Net>, alice: &Party_, blocks: u32, extra: &[Evidence]
     };
     let (notes, locks) = alice
         .wallet
-        .claim_with_locks(&CONTRACT, &[slot], view.height(), None, true)
+        .claim_with_locks(&CONTRACT, &[slot], view.height(), None, Uncertified::Whole)
         .unwrap();
     let (request, filed, claim) = filing(&alice.wallet, &base, &notes, &locks);
     let mut found = net.hub(HUB).found(&claim).unwrap().evidence;
@@ -725,6 +727,18 @@ fn sql(alice: &Party_, statements: &str) {
 /// earlier version, its notes freed: a hub that voids nothing meanwhile,
 /// its flag left set.
 async fn given_up(net: &Arc<Net>, alice: &Party_, bob: &Party_, fault: Fault) -> String {
+    given_up_of(net, alice, bob, fault, PREIMAGE, Msat::sats(12)).await
+}
+
+/// [`given_up`] of the lock to `preimage`, `alice` holding `held`.
+async fn given_up_of(
+    net: &Arc<Net>,
+    alice: &Party_,
+    bob: &Party_,
+    fault: Fault,
+    preimage: [u8; 32],
+    held: Msat,
+) -> String {
     net.without_lock_void.store(true, SeqCst);
     net.fail(licash_api::LOCK, fault);
     let refused = alice
@@ -733,7 +747,7 @@ async fn given_up(net: &Arc<Net>, alice: &Party_, bob: &Party_, fault: Fault) ->
             HUB,
             &bob.wallet.address(),
             Msat::sats(10),
-            lock_hash(&PREIMAGE),
+            lock_hash(&preimage),
             None,
         )
         .await;
@@ -743,12 +757,12 @@ async fn given_up(net: &Arc<Net>, alice: &Party_, bob: &Party_, fault: Fault) ->
     );
     sql(
         alice,
-        "UPDATE locks SET abandoned = refused, refused = NULL;
+        "UPDATE locks SET abandoned = refused, refused = NULL WHERE abandoned IS NULL;
          UPDATE notes SET spent_by = NULL, spent_kind = NULL WHERE spent_kind = 'lock';",
     );
-    let lock = lock_of(alice, lock_hash(&PREIMAGE));
+    let lock = lock_of(alice, lock_hash(&preimage));
     assert!(matches!(lock.state, LockState::Abandoned(_)));
-    assert_eq!(available(&alice.wallet), Msat::sats(12));
+    assert_eq!(available(&alice.wallet), held);
     lock.id
 }
 
@@ -948,7 +962,7 @@ async fn a_claim_given_back_returns_a_revived_lock_to_given_up() {
     let tip = net.view(HUB).height();
     let (notes, locks) = alice
         .wallet
-        .claim_with_locks(&CONTRACT, &[slot], tip, None, false)
+        .claim_with_locks(&CONTRACT, &[slot], tip, None, Uncertified::No)
         .unwrap();
     assert_eq!((notes.len(), locks.len()), (1, 0));
 }
@@ -990,6 +1004,258 @@ async fn a_lock_given_back_whose_void_was_refused_stays_marked() {
     alice.wallet.resume().await.unwrap();
     assert_eq!(asked(&net, "/v1/lock/void"), 1);
     assert_eq!(available(&alice.wallet), Msat::sats(12));
+}
+
+/// Alice holding notes of 8 and 4, which a lock of 10 (fee 2) spends whole.
+async fn setup_two() -> (Arc<Net>, Party_, Party_) {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    for amount in [8, 4] {
+        alice
+            .wallet
+            .receive(&net.pay(HUB, &alice.wallet.address(), amount))
+            .unwrap();
+    }
+    (net, alice, bob)
+}
+
+/// A lock over both notes of `setup_two`, given up, whose request the hub
+/// kept and cited: with `refused`, its refusal and its void's kept, as a
+/// lock given up on proof of a spend elsewhere.
+async fn given_up_two(
+    net: &Arc<Net>,
+    alice: &Party_,
+    bob: &Party_,
+    refused: bool,
+    preimage: [u8; 32],
+) {
+    given_up_of(
+        net,
+        alice,
+        bob,
+        Fault::Belied(Code::Timing),
+        preimage,
+        Msat::sats(12),
+    )
+    .await;
+    if refused {
+        sql(
+            alice,
+            "UPDATE locks SET refused = 'refused', void_refused = 'void refused'
+             WHERE refused IS NULL",
+        );
+    }
+}
+
+fn gone(alice: &Party_, sats: u64) {
+    sql(
+        alice,
+        &format!(
+            "UPDATE notes SET gone_at = 1 WHERE amount = {}",
+            sats * 1_000
+        ),
+    );
+}
+
+/// The amounts, in satoshis, of the notes reserved to a lock.
+fn reserved(alice: &Party_) -> Vec<u64> {
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    let mut stmt = db
+        .prepare("SELECT amount FROM notes WHERE spent_kind = 'lock' ORDER BY amount")
+        .unwrap();
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).unwrap();
+    rows.map(|r| r.unwrap() as u64 / 1_000).collect()
+}
+
+fn claim_at(
+    net: &Arc<Net>,
+    alice: &Party_,
+    blocks: u32,
+    uncertified: Uncertified,
+) -> (Vec<ClaimNote>, Vec<LockClaim>) {
+    net.mine(HUB, blocks, None);
+    let keyset = net.hub(HUB).info().keysets[0].clone();
+    let slot = ClaimSlot {
+        id: CONTRACT,
+        keyset: *keyset.id(),
+        cap: 1_000,
+        max: 32,
+    };
+    let tip = net.view(HUB).height();
+    alice
+        .wallet
+        .claim_with_locks(&CONTRACT, &[slot], tip, None, uncertified)
+        .unwrap()
+}
+
+/// What a lock claimed in part is worth: its outputs, or what its inputs
+/// that are not gone are worth, less its refund's fee, if less.
+fn kept_value(lock: &LockClaim, kept: Msat) -> (Msat, Msat) {
+    let SourceWitness::Signed { signed, .. } = &lock.witness else {
+        panic!("a lock of own inputs is witnessed by its body");
+    };
+    let fee = signed.proposal().lock().unwrap().fee();
+    let outputs: Msat = lock.items.iter().map(Item::amount).sum();
+    (outputs, outputs.min(kept.saturating_sub(fee)))
+}
+
+/// A given up lock one input of which is gone, expired at depth, is
+/// claimed as its refund on all its inputs, for what its other inputs are
+/// worth less its fee, the others reserved to it: whichever way it was
+/// given up and whichever input is gone.
+#[tokio::test]
+async fn a_lock_given_up_with_an_input_gone_is_claimed_in_part_once_due() {
+    for (refused, gone_sats) in [(false, 4), (true, 4), (false, 8), (true, 8)] {
+        let (net, alice, bob) = setup_two().await;
+        given_up_two(&net, &alice, &bob, refused, PREIMAGE).await;
+        gone(&alice, gone_sats);
+        let before = marks(&alice);
+        let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+        let case = format!("refused {refused}, gone {gone_sats}");
+        assert!(notes.is_empty(), "{case}");
+        assert_eq!(locks.len(), 1, "{case}");
+        let lock = &locks[0];
+        let Source::OwnInputs { inputs, .. } = &lock.source else {
+            panic!("{case}: not a lock of own inputs");
+        };
+        assert_eq!(inputs.len(), 2, "{case}");
+        let SourceWitness::Signed { notes, .. } = &lock.witness else {
+            panic!("{case}");
+        };
+        assert_eq!(notes.len(), 2, "{case}");
+        assert_eq!(lock.keys.len(), lock.items.len() + 2, "{case}");
+        for note in notes {
+            assert!(
+                lock.keys.iter().any(|(m, _)| m == note.message()),
+                "{case}: a hold key of each input"
+            );
+        }
+        let kept = Msat::sats(12 - gone_sats);
+        let (outputs, value) = kept_value(lock, kept);
+        assert!(value < outputs && !value.is_zero(), "{case}");
+        assert_eq!(lock.value, value, "{case}");
+        assert_eq!(reserved(&alice), vec![12 - gone_sats], "{case}");
+        let (abandoned, kept_refused, kept_void, legacy, claimed) = marks(&alice);
+        assert_eq!(
+            (abandoned, kept_refused, kept_void, legacy),
+            (before.0, before.1, before.2, before.3),
+            "{case}"
+        );
+        assert!(claimed, "{case}");
+        let keyset = net.hub(HUB).info().keysets[0].clone();
+        let again = alice.wallet.claimed_locks(&CONTRACT, keyset.id()).unwrap();
+        assert_eq!(again.len(), 1, "{case}");
+        assert_eq!(
+            (again[0].id, again[0].value, again[0].items.len()),
+            (lock.id, lock.value, lock.items.len()),
+            "{case}"
+        );
+    }
+}
+
+/// Claimed whole, the same lock is not claimed, and its free input is
+/// taken as a plain note, as before.
+#[tokio::test]
+async fn a_lock_given_up_with_an_input_gone_is_not_claimed_whole() {
+    let (net, alice, bob) = setup_two().await;
+    given_up_two(&net, &alice, &bob, false, PREIMAGE).await;
+    gone(&alice, 4);
+    let before = marks(&alice);
+    let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Whole);
+    assert!(locks.is_empty());
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].note.amount(), Msat::sats(8));
+    assert_eq!(marks(&alice), before);
+    assert!(reserved(&alice).is_empty());
+}
+
+/// Given back, the claim frees the inputs it reserved and leaves the lock
+/// as it was given up, to be claimed again.
+#[tokio::test]
+async fn a_lock_claimed_in_part_and_given_back_is_as_it_was() {
+    for refused in [false, true] {
+        let (net, alice, bob) = setup_two().await;
+        given_up_two(&net, &alice, &bob, refused, PREIMAGE).await;
+        gone(&alice, 4);
+        let before = marks(&alice);
+        let (_, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+        assert_eq!(locks.len(), 1);
+        alice.wallet.unclaim_notes(&CONTRACT).unwrap();
+        assert!(reserved(&alice).is_empty());
+        assert_eq!(marks(&alice), before);
+        assert_eq!(available(&alice.wallet), Msat::sats(8));
+        let (notes, again) = claim_at(&net, &alice, 0, Uncertified::Partial);
+        assert!(notes.is_empty());
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].value, locks[0].value);
+        assert_eq!(reserved(&alice), vec![8]);
+    }
+}
+
+/// Nothing is reserved nor claimed of a lock not yet due, with every input
+/// gone, or with an input spent elsewhere, gone or not: its free inputs
+/// stay the wallet's to claim as plain notes.
+#[tokio::test]
+async fn a_lock_given_up_not_claimable_in_part_is_left_as_it_is() {
+    let cases = [
+        (
+            "not due",
+            0,
+            "UPDATE notes SET gone_at = 1 WHERE amount = 4000",
+            1,
+        ),
+        ("all gone", 30, "UPDATE notes SET gone_at = 1", 0),
+        (
+            "a free input spent elsewhere",
+            30,
+            "UPDATE notes SET gone_at = 1 WHERE amount = 4000;
+             UPDATE notes SET spent_by = x'01', spent_kind = 'send' WHERE amount = 8000",
+            0,
+        ),
+        (
+            "the gone input spent elsewhere",
+            30,
+            "UPDATE notes SET gone_at = 1, spent_by = x'01', spent_kind = 'send'
+             WHERE amount = 4000",
+            1,
+        ),
+    ];
+    for (case, blocks, statement, plain) in cases {
+        let (net, alice, bob) = setup_two().await;
+        given_up_two(&net, &alice, &bob, false, PREIMAGE).await;
+        sql(&alice, statement);
+        let before = marks(&alice);
+        let (notes, locks) = claim_at(&net, &alice, blocks, Uncertified::Partial);
+        assert!(locks.is_empty(), "{case}");
+        assert_eq!(notes.len(), plain, "{case}");
+        assert!(reserved(&alice).is_empty(), "{case}");
+        assert_eq!(marks(&alice), before, "{case}");
+    }
+}
+
+/// Two locks given up over the same inputs are both left: neither is
+/// claimed in part.
+#[tokio::test]
+async fn locks_given_up_over_the_same_input_are_not_claimed_in_part() {
+    let (net, alice, bob) = setup_two().await;
+    for preimage in [PREIMAGE, [8; 32]] {
+        let fault = Fault::Refused(Code::Timing);
+        given_up_of(&net, &alice, &bob, fault, preimage, Msat::sats(12)).await;
+    }
+    gone(&alice, 4);
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    let given_up: i64 = (db.query_row(
+        "SELECT COUNT(*) FROM locks WHERE abandoned IS NOT NULL",
+        [],
+        |r| r.get(0),
+    ))
+    .unwrap();
+    assert_eq!(given_up, 2);
+    let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+    assert!(locks.is_empty());
+    assert_eq!(notes.len(), 1);
+    assert!(reserved(&alice).is_empty());
 }
 
 /// A lock the hub shows made, taken on again from a given up one, is a
