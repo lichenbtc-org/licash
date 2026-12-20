@@ -6,7 +6,7 @@
 // answer out; this is what is asked, checked and said around it.
 
 import type { Core } from "./core";
-import { digits, msat, msatOf, shortHost } from "./format";
+import { digits, msatOf } from "./format";
 import { isLicashCode } from "./send-logic";
 import type { Failure } from "./types";
 
@@ -79,6 +79,23 @@ export interface ReceiptIssued {
   expiry: number;
 }
 
+/** An invoice this wallet issued, as the core holds it: local, no network. */
+export interface IssuedInvoice {
+  /** The hex of the order's reference. */
+  id: string;
+  /** What to show a payer; null for an invoice issued before the wallet kept its text, or a legacy one. */
+  text: string | null;
+  amount_msat: number;
+  description: string | null;
+  expiry: number;
+  url: string | null;
+  state: "open" | "paid" | "expired";
+  /** The id of the payment that filled it, once one did. */
+  paid: string | null;
+  /** Issued to an identity of its own, not the wallet's usual one. */
+  one_time: boolean;
+}
+
 export interface ReceiptLine {
   text: string;
   id: string;
@@ -101,7 +118,8 @@ export interface ReceiptLine {
 
 export type ReceiptRequest =
   | { action: "hubs" }
-  | { action: "invoice"; url: string; amount_msat: number; description: string }
+  | { action: "invoice"; url: string; amount_msat: number; description: string; one_time?: true }
+  | { action: "invoices" }
   | { action: "inspect"; text: string }
   | { action: "preview"; text: string }
   | { action: "preview"; url: string; code: string; amount_msat: number; description: string }
@@ -158,6 +176,15 @@ function issued(x: unknown): ReceiptIssued {
   return { text: x.text, expiry: x.expiry };
 }
 
+function issuedInvoice(x: unknown): IssuedInvoice {
+  const orNull = (v: unknown) => v === null || isText(v);
+  if (!isObject(x) || !isText(x.id) || !orNull(x.text) || !isCount(x.amount_msat) || !orNull(x.description) || !isCount(x.expiry) || !orNull(x.url)) throw UNEXPECTED;
+  if (x.state !== "open" && x.state !== "paid" && x.state !== "expired") throw UNEXPECTED;
+  if (x.paid !== null && !isText(x.paid)) throw UNEXPECTED;
+  if (typeof x.one_time !== "boolean") throw UNEXPECTED;
+  return { id: x.id, text: x.text as string | null, amount_msat: x.amount_msat, description: x.description as string | null, expiry: x.expiry, url: x.url as string | null, state: x.state, paid: x.paid, one_time: x.one_time };
+}
+
 function line(x: unknown): ReceiptLine {
   if (!isObject(x) || !isText(x.text) || !isText(x.id) || typeof x.incoming !== "boolean") throw UNEXPECTED;
   if (!isCount(x.amount_msat) || !isText(x.description) || !isCount(x.expiry) || !isText(x.state) || !isAttribution(x.attribution)) throw UNEXPECTED;
@@ -206,7 +233,10 @@ async function ask(core: Core, request: ReceiptRequest): Promise<unknown> {
 export const receipts = {
   hubs: async (core: Core) => list(await ask(core, { action: "hubs" }), hub),
   inspect: async (core: Core, text: string) => inspection(await ask(core, { action: "inspect", text })),
-  invoice: async (core: Core, url: string, amount_msat: number, description: string) => issued(await ask(core, { action: "invoice", url, amount_msat, description })),
+  invoice: async (core: Core, url: string, amount_msat: number, description: string, oneTime = false) =>
+    issued(await ask(core, { action: "invoice", url, amount_msat, description, ...(oneTime ? { one_time: true as const } : {}) })),
+  /** The invoices this wallet issued, newest first, as the core holds them: no network. */
+  invoices: async (core: Core) => list(await ask(core, { action: "invoices" }), issuedInvoice),
   preview: async (core: Core, text: string) => preview(await ask(core, { action: "preview", text })),
   previewStatic: async (core: Core, url: string, code: string, amount_msat: number, description: string) =>
     preview(await ask(core, { action: "preview", url, code, amount_msat, description })),
@@ -248,7 +278,7 @@ function wordsOf(description: string): Checked<string> {
   return { ok: true, value: words };
 }
 
-function amountAndWords(amount: string, description: string): Checked<{ amount_msat: number; description: string }> {
+export function amountAndWords(amount: string, description: string): Checked<{ amount_msat: number; description: string }> {
   const asked = msatOf(amount);
   if (asked === null || asked <= 0) return { ok: false, why: NEEDS_AMOUNT };
   const words = wordsOf(description);
@@ -256,10 +286,10 @@ function amountAndWords(amount: string, description: string): Checked<{ amount_m
 }
 
 /** An invoice asked of a hub that issues them: the amount in sat as typed, and what it is for. */
-export function invoiceRequest(hub: ReceiptHub | undefined, amount: string, description: string): Checked<Extract<ReceiptRequest, { action: "invoice" }>> {
+export function invoiceRequest(hub: ReceiptHub | undefined, amount: string, description: string, oneTime = false): Checked<Extract<ReceiptRequest, { action: "invoice" }>> {
   if (!hub?.invoices) return { ok: false, why: NO_INVOICE_HUB };
   const checked = amountAndWords(amount, description);
-  return checked.ok ? { ok: true, value: { action: "invoice", url: hub.url, ...checked.value } } : checked;
+  return checked.ok ? { ok: true, value: { action: "invoice", url: hub.url, ...checked.value, ...(oneTime ? { one_time: true as const } : {}) } } : checked;
 }
 
 export type SendRequest = Extract<ReceiptRequest, { action: "send" }>;
@@ -301,6 +331,14 @@ export function requireEligibility(quote: { hub: string; swap_from: string | nul
   return hub ? { ok: true, value: hub } : { ok: false, why: NO_SIGNATURE_HUB };
 }
 
+/** Why Require signed receipt is off for a payment, in a few words for the switch's own line. */
+export function notOfferedWords(why: string): string {
+  if (why === CHECKING_HUBS) return "Checking…";
+  if (why === NO_RECEIPT_REFERENCE) return "Not for a code with a reference";
+  if (why === NO_RECEIPT_SWAP) return "Not when funds move between hubs";
+  return "Not offered by this hub";
+}
+
 /** What is pasted or scanned, trimmed; null if nothing. A whole file's worth is refused as not a receipt. */
 export function pastedText(text: string): string | null {
   const trimmed = text.trim();
@@ -311,29 +349,39 @@ export function pastedText(text: string): string | null {
 export const QR_LIMIT = 1_800;
 export const fitsQr = (text: string): boolean => text.length <= QR_LIMIT;
 
-export const expiryWords = (expiry: number): string => `Block ${digits(expiry)}`;
+/** The time left to block `expiry` at chain `height`, in the unit that fits: "45 min", "23 h", "3 days"; null once passed. Blocks take `blockSecs` each. */
+export function leftSpan(expiry: number, height: number, blockSecs: number): string | null {
+  const seconds = (expiry - height) * blockSecs;
+  if (seconds <= 0) return null;
+  if (seconds < 7_200) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  if (seconds < 172_800) return `${Math.round(seconds / 3_600)} h`;
+  return `${Math.round(seconds / 86_400)} days`;
+}
 
-/** What the receipt of each attribution proves, and what it does not. */
-export const ATTRIBUTION: Record<ReceiptAttribution, { title: string; says: string }> = {
-  invoice: {
-    title: "Order only",
-    says: "The recipient's signature acknowledges this order. It does not identify a particular payment.",
-  },
-  offer: {
-    title: "A proposal",
-    says: "This payment is a proposal: the recipient may accept or ignore it until it expires. The signature, if they accept, names this payment and no other.",
-  },
+/** When something expires, as "in 23 h" or "Expired"; the block itself where the chain's height is not known. */
+export function untilWords(expiry: number, height: number, blockSecs: number): string {
+  if (height <= 0) return `at block ${digits(expiry)}`;
+  const span = leftSpan(expiry, height, blockSecs);
+  return span === null ? "Expired" : `in ${span}`;
+}
+
+/** The time left, as "23 h left"; null once passed. */
+export function leftWords(expiry: number, height: number, blockSecs: number): string | null {
+  if (height <= 0) return `until block ${digits(expiry)}`;
+  const span = leftSpan(expiry, height, blockSecs);
+  return span === null ? null : `${span} left`;
+}
+
+/** `until`'s words ("in 23 h") as a line of what expires: "Expires in 23 h". */
+export const expiresWords = (until: string): string => (until === "Expired" ? until : `Expires ${until}`);
+
+/** What a receipt of each attribution acknowledges, said as one line under a verified receipt. */
+export const ATTRIBUTION: Record<ReceiptAttribution, string> = {
+  invoice: "Accepted this order",
+  offer: "Accepted this payment",
 };
 
-/** The risk of locking funds or accepting a payment through a hub, said before the tap that takes it. */
-export function capacityRisk(action: "pay" | "send" | "accept", amount_msat: number, hub: string, expiry: number | null): string {
-  const where = shortHost(hub);
-  if (action === "accept") {
-    return `Accepting reveals your signature to ${where} and the payer. Without a contract you trust ${where} for the entire payment. If your balance at ${where} is more than your contracts protect, the excess depends on ${where}, and nothing guarantees it is returned automatically.`;
-  }
-  const by = expiry === null ? "it expires" : `${expiryWords(expiry)} passes`;
-  return `This locks ${msat(amount_msat)} at ${where} until the recipient accepts or ${by}. It can't be spent meanwhile and is paid only if the recipient accepts. If they never accept, it returns to you only after it expires.`;
-}
+export const HELD_SAYS = "Held until they accept.";
 
 export const CONFIRM_LABEL: Record<"pay" | "send" | "accept", string> = {
   pay: "Lock and pay",
@@ -343,7 +391,6 @@ export const CONFIRM_LABEL: Record<"pay" | "send" | "accept", string> = {
 
 export const DELIVERED_SAYS = "Sent to the recipient as an encrypted notice. There is nothing to share.";
 export const HANDOVER_SAYS = "Not delivered. Share this text with the recipient yourself: they can't accept without it.";
-export const INVOICE_SAYS = "Show this to the payer. Once they pay, accept the payment here to give them your signed receipt.";
 
 const STATE_WORDS: Record<string, [string, string]> = {
   pending: ["Waiting for you to accept", "Waiting for the recipient"],
@@ -399,7 +446,7 @@ export const REVIEW_UNAVAILABLE = "Review unavailable: the hub could not confirm
 
 export const CONFIRM_PAYMENT = "Confirm payment";
 
-export const INVOICE_PRIMARY_ONLY = "A signed invoice is paid to your main address. An extra address can't issue one.";
+export const ONE_TIME_SAYS = "Hides your usual address from the payer.";
 
 export const REQUIRE_SAYS = "The payment is held until its recipient signs for it, and is not made at all if they can't. Nothing falls back to an ordinary payment.";
 

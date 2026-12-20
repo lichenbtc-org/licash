@@ -1,7 +1,7 @@
 // Signed receipts in a browser, against the regtest stack of apps/e2e: two
 // wallets on hub 1, the first (the payer) paid over Lightning. Both receipt
 // flows, end to end, as a person does them: an invoice the merchant makes in
-// Receive's Licash tab (Invoice) and the payer pastes in Send, and a static
+// Receive's Other tab (Invoice) and the payer pastes in Send, and a static
 // Licash code the payer pastes in Send and pays with Require signed receipt on.
 // The merchant accepts the first from Incoming review (after Activity asks the
 // hubs), the second from the payment text handed over and pasted in Send. The
@@ -124,15 +124,11 @@ function offerInProof(text: string) {
   return offerOf(rest.slice(at + 1));
 }
 
-/** Activity, with the hubs asked for receipts once more. */
+/** Activity: the hubs are asked for receipts by themselves, every 30 s, so callers look again until what they wait for shows. */
 async function refreshReceipts(page: Page) {
   await home(page);
   await page.getByTestId("rail-activity").click();
   await expect(page.getByTestId("activity-page")).toBeVisible();
-  const refresh = page.getByTestId("activity-receipt-refresh");
-  await expect(refresh).toContainText("Refresh receipts", { timeout: MINUTE });
-  await refresh.click();
-  await expect(refresh).toContainText("Refresh receipts", { timeout: 2 * MINUTE });
 }
 
 /** The payer's Activity row of a receipt for `amount`, once its line says `note`. */
@@ -141,7 +137,7 @@ async function receiptRow(page: Page, amount: string, note: RegExp): Promise<Loc
   await expect(async () => {
     await refreshReceipts(page);
     await expect(row().first().getByTestId("row-receipt")).toHaveText(note, { timeout: 5_000 });
-  }).toPass({ timeout: MINUTE, intervals: [3_000] });
+  }).toPass({ timeout: 3 * MINUTE, intervals: [3_000] });
   return row().first();
 }
 
@@ -199,17 +195,17 @@ test("1. two wallets are made on hub 1, the payer paid over Lightning", async ()
   await expect.poll(() => balanceOf(a), { timeout: 3 * MINUTE }).toBeGreaterThan(FUNDS - 1_000);
 });
 
-test("2. the merchant makes an invoice in Receive's Licash tab", async () => {
+test("2. the merchant makes an invoice in Receive's Other tab", async () => {
   test.setTimeout(3 * MINUTE);
   await home(b);
   await b.getByTestId("to-receive").click();
-  await b.getByTestId("way-licash").click();
-  await b.getByTestId("receipt-invoice").click();
+  await b.getByTestId("other-ways").click();
+  await b.getByTestId("way-invoice").click();
   await b.getByTestId("invoice-amount").fill(String(INVOICED));
   await b.getByTestId("invoice-description").fill(INVOICE_FOR);
   await b.getByTestId("invoice-make").click({ timeout: MINUTE });
   await expect(b.getByTestId("invoice-made")).toBeVisible({ timeout: 2 * MINUTE });
-  await expect(b.getByTestId("attribution-invoice")).toBeVisible();
+  await expect(b.getByTestId("invoice-expiry")).toContainText("Expires");
   invoiceText = await copied(b.getByTestId("invoice-text"));
   // A receipt's text is its prefix and a JSON of an offer, which has the description in it: spaces and all.
   const invoice = offerOf(invoiceText);
@@ -225,12 +221,10 @@ test("3. the payer pastes the invoice in Send and locks the payment, and the mer
   await expect(review).toBeVisible({ timeout: MINUTE });
   await expect(review.getByTestId("review-amount")).toContainText("2,000.000");
   await expect(review.getByTestId("for")).toHaveText(INVOICE_FOR);
-  await expect(review.getByTestId("confirm-hub")).toContainText("127.0.0.1:38338");
-  await expect(review.getByTestId("attribution-invoice")).toBeVisible();
   await expect(review.getByTestId("paid-once")).toBeVisible();
   await expect(review.getByTestId("fee")).toBeVisible({ timeout: MINUTE });
-  await expect(review.getByTestId("locked")).toBeVisible();
-  await expect(review.getByTestId("confirm-expiry")).toBeVisible();
+  await expect(review.getByTestId("receipt-total")).toBeVisible();
+  await expect(review.getByTestId("confirm-expiry")).toContainText(/^Refund if not accepted\s*in /);
   await review.getByTestId("receipt-confirm").click({ timeout: MINUTE });
 
   const done = a.getByTestId("receipt-review-done");
@@ -247,16 +241,13 @@ test("3. the payer pastes the invoice in Send and locks the payment, and the mer
     await refreshReceipts(b);
     await home(b);
     await expect(b.getByTestId("incoming-review-line").filter({ hasText: INVOICE_FOR })).toBeVisible({ timeout: 5_000 });
-  }).toPass({ timeout: MINUTE, intervals: [3_000] });
+  }).toPass({ timeout: 3 * MINUTE, intervals: [3_000] });
   await b.getByTestId("incoming-review-line").filter({ hasText: INVOICE_FOR }).click();
   const offer = b.getByTestId("receipt-offer");
   await expect(offer).toBeVisible({ timeout: MINUTE });
-  await expect(valueOf(offer.getByTestId("offer-amount"))).toHaveText("2,000 sat");
-  await expect(valueOf(offer.getByTestId("offer-description"))).toHaveText(INVOICE_FOR);
-  await expect(valueOf(offer.getByTestId("offer-state"))).toHaveText("Waiting for you to accept");
+  await expect(offer.getByTestId("offer-amount")).toContainText("2,000");
+  await expect(offer.getByTestId("offer-description")).toHaveText(INVOICE_FOR);
   await expect(offer.getByTestId("offer-hub")).toContainText("127.0.0.1:38338");
-  await expect(offer.getByTestId("attribution-invoice")).toBeVisible();
-  await expect(offer.getByTestId("confirm-risk")).toBeVisible();
   await offer.getByTestId("receipt-accept").click({ timeout: MINUTE });
   await b.getByTestId("receipt-accepted-done").click({ timeout: MINUTE });
   await expect
@@ -266,7 +257,7 @@ test("3. the payer pastes the invoice in Send and locks the payment, and the mer
 
 test("4. the payer's receipt for the invoice is viewed and verified from its Activity row", async () => {
   test.setTimeout(8 * MINUTE);
-  const row = await receiptRow(a, "2,000", /^Receipt: Paid$/);
+  const row = await receiptRow(a, "2,000", /^Receipt$/);
   await row.click();
   const sheet = a.getByTestId("receipt-sheet");
   await expect(sheet).toBeVisible();
@@ -304,7 +295,6 @@ test("6. a static code is paid with Require signed receipt on, its payment text 
   await home(b);
   await b.getByTestId("to-receive").click();
   await b.getByTestId("way-licash").click();
-  await b.getByTestId("receipt-code").click();
   const code = await copied(b.getByTestId("address"), MINUTE);
   expect(code.length).toBeGreaterThan(20);
   const before = await balanceOf(b);
@@ -320,13 +310,11 @@ test("6. a static code is paid with Require signed receipt on, its payment text 
   await expect(require).not.toBeChecked();
   await expect(review.getByTestId("locked")).toHaveCount(0);
   await require.check();
-  await expect(review.getByTestId("attribution-offer")).toBeVisible();
   await expect(review.getByTestId("receipt-confirm")).toBeDisabled();
   await review.getByTestId("receipt-description").fill(ORDER_FOR);
-  await expect(valueOf(review.getByTestId("arrives"))).toHaveText("When they sign");
-  await expect(review.getByTestId("locked")).toBeVisible({ timeout: MINUTE });
-  await expect(review.getByTestId("expires")).toBeVisible();
-  await expect(review.getByTestId("confirm-risk")).toBeVisible();
+  await expect(review.getByTestId("arrives")).toHaveCount(0);
+  await expect(review.getByTestId("expires")).toContainText(/^Refund if not accepted\s*in /, { timeout: MINUTE });
+  await expect(review.getByTestId("held-says")).toBeVisible();
   await review.getByTestId("receipt-confirm").click({ timeout: MINUTE });
 
   const done = a.getByTestId("send-receipt-done");
@@ -343,10 +331,8 @@ test("6. a static code is paid with Require signed receipt on, its payment text 
   await pasteInSend(b, handed);
   const review2 = b.getByTestId("receipt-review-offer");
   await expect(review2).toBeVisible({ timeout: MINUTE });
-  await expect(valueOf(review2.getByTestId("offer-amount"))).toHaveText("2,500 sat");
-  await expect(valueOf(review2.getByTestId("offer-description"))).toHaveText(ORDER_FOR);
-  await expect(valueOf(review2.getByTestId("offer-state"))).toHaveText("Waiting for you to accept");
-  await expect(review2.getByTestId("attribution-offer")).toBeVisible();
+  await expect(review2.getByTestId("offer-amount")).toContainText("2,500");
+  await expect(review2.getByTestId("offer-description")).toHaveText(ORDER_FOR);
   await review2.getByTestId("receipt-accept").click({ timeout: MINUTE });
   await b.getByTestId("receipt-accepted-done").click({ timeout: MINUTE });
   await expect
@@ -357,7 +343,7 @@ test("6. a static code is paid with Require signed receipt on, its payment text 
 
 test("7. the receipt for the static code's payment is verified from Activity's Verify receipt", async () => {
   test.setTimeout(8 * MINUTE);
-  const row = await receiptRow(a, "2,500", /^Receipt: Paid$/);
+  const row = await receiptRow(a, "2,500", /^Receipt$/);
   await row.click();
   const sheet = a.getByTestId("receipt-sheet");
   await expect(sheet).toBeVisible();

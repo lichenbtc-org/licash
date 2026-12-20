@@ -23,7 +23,9 @@ const base: Capabilities =
       : { tor: true, onchain: true, persistent: true, lock: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, receipts: false, watchesClosed: kind === "android", backupFolder: kind !== "android", restartPreparing: false };
 
 // The desktop app with its tray icon (the scenario's `tray`): it watches closed. The switch of Settings does not change these, as the real app redraws the view with new ones.
-const caps: Capabilities = scenario.tray === true && kind === "desktop" ? { ...base, watchesClosed: true } : base;
+const trayCaps: Capabilities = scenario.tray === true && kind === "desktop" ? { ...base, watchesClosed: true } : base;
+// The signed receipts, for the scenarios that show them (`receipts` on the scenario): off otherwise, as no other mock has them.
+const caps: Capabilities = scenario.receipts ? { ...trayCaps, receipts: scenario.receipts } : trayCaps;
 
 // A stand-in for the desktop app's bridge, for a scenario that needs it: what the view invokes is kept, and an event it listens for fired by `__fire`.
 if (scenario.tauri) {

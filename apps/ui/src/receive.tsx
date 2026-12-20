@@ -5,7 +5,8 @@
 // Copy (Cancel and Done while an amount is typed; New invoice in place of
 // Amount once an invoice is asked). Each tab asks its own amount. A fourth
 // tab, Other, lists the other ways (they have their own pages,
-// receive-more.tsx), Take a bearer note and Open a payment file.
+// receive-more.tsx), the signed Invoice (receipts.tsx), Take a bearer note and
+// Open a payment file.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
@@ -45,7 +46,7 @@ import { sendSub } from "./send-logic";
 import type { Activity, Code, Failure, Hub, LightningInvoice, Scanned } from "./types";
 
 type Main = "licash" | "lightning" | "onchain";
-type Way = Main | MoreWay;
+type Way = Main | MoreWay | "invoice";
 
 /** What each of the main ways is called under its code (Receive.kt `Way.label`). */
 const LABEL: Record<Main, string> = { licash: "Licash address", lightning: "Lightning invoice", onchain: "Bitcoin address" };
@@ -60,8 +61,6 @@ export function Receive() {
   const [naming, setNaming] = useState(false);
   // The Other tab's list, in place of a way.
   const [listing, setListing] = useState(false);
-  // What the Licash tab shows: its payment code, or a signed invoice (where the wallet makes them).
-  const [licashShows, setLicashShows] = useState<"code" | "invoice">("code");
   // The amount each tab asks, in msat, and the memo of an invoice: typed in place of the QR code, kept once done.
   // One's never reaches another's (Receive.kt `codeAmount`, `lightningAmount`, `bitcoinAmount`).
   const [amounts, setAmounts] = useState<Record<Main, number | null>>({ licash: null, lightning: null, onchain: null });
@@ -195,27 +194,15 @@ export function Receive() {
       ) : null}
       <ArrivedLine />
       <IncomingReview />
-      {main === "licash" && core.caps.receipts && !listing ? (
-        <Segmented
-          name="licash-shows"
-          label="Licash"
-          options={[
-            { value: "code", label: "Payment code", testid: "receipt-code" },
-            { value: "invoice", label: "Invoice", testid: "receipt-invoice" },
-          ]}
-          chosen={licashShows}
-          choose={setLicashShows}
-        />
-      ) : null}
       {listing ? (
         <>
-          <OtherWays more={others} pick={(w) => (setWay(w), setListing(false), setEditing(false))}>
+          <OtherWays more={others} invoice={core.caps.receipts} pick={(w) => (setWay(w), setListing(false), setEditing(false))}>
             {rows}
           </OtherWays>
           {fileResult}
         </>
-      ) : main === "licash" && core.caps.receipts && licashShows === "invoice" ? (
-        <ReceiptInvoice extraIdentity={index !== 0} useMain={() => setIndex(0)} identities={hasIdentities(core)} />
+      ) : way === "invoice" ? (
+        <ReceiptInvoice done={() => setWay("licash")} />
       ) : main ? (
         <MainWay
           way={main}

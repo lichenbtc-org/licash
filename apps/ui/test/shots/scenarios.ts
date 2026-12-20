@@ -41,6 +41,7 @@ import {
 } from "../fixtures";
 import type { Activity, Connection, Details, HostState } from "../../src/types";
 import { scenariosU5 } from "./scenarios-u5";
+import { scenariosReceipts } from "./scenarios-receipts";
 
 const vaultTerms = { cap: 10_000, price: 1_500, blocks: 144, mock: false, range: contractQuote.range!, funds: 500_000, full: false, exit_blocks: 2_016 };
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
@@ -88,6 +89,8 @@ export interface Scenario {
   tauri?: boolean;
   /** Inside the desktop app (`tauri`) with a tray icon: it watches closed. Absent, none, as on a Linux without the library. */
   tray?: boolean;
+  /** The signed receipts section is on (the capability the web and desktop hosts set); absent, off. */
+  receipts?: boolean;
   script?: (page: Page) => Promise<void>;
 }
 
@@ -672,3 +675,4 @@ Object.assign(scenarios, {
   "vault-recovery-done": { state: scanned, answers: forced({ stage: "done", received: 78_500 }), script: unfold() },
 } satisfies Record<string, Scenario>);
 Object.assign(scenarios, scenariosU5);
+Object.assign(scenarios, scenariosReceipts);

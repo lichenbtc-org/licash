@@ -98,11 +98,12 @@ export function Unprotected() {
  * with why, then `children`, the rows of what is not a way to be paid (a
  * bearer note to take, a payment file to open).
  */
-export function OtherWays(props: { more: More; pick: (way: MoreWay) => void; children?: ComponentChildren }) {
+export function OtherWays(props: { more: More; pick: (way: MoreWay | "invoice") => void; invoice?: boolean; children?: ComponentChildren }) {
   const open = openWays(props.more.offer);
   const closed = closedWays(props.more.offer, props.more.looking);
   return (
     <Group>
+      {props.invoice ? <Entry title="Invoice" sub="Ask for an amount, get a signed receipt" onClick={() => props.pick("invoice")} testid="way-invoice" /> : null}
       {open.map((way) => (
         <Entry key={way} title={MORE[way].label} sub={MORE[way].says} onClick={() => props.pick(way)} testid={`way-${way}`} />
       ))}

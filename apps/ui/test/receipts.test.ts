@@ -4,21 +4,29 @@ import {
   ATTRIBUTION,
   DELIVERED_SAYS,
   HANDOVER_SAYS,
+  HELD_SAYS,
+  PAID_ONCE_SAYS,
+  CHECKING_HUBS,
   NEEDS_AMOUNT,
+  NO_RECEIPT_REFERENCE,
+  NO_RECEIPT_SWAP,
   NEEDS_DESCRIPTION,
   NOT_A_LICASH_CODE,
   NO_INVOICE_HUB,
   NO_SIGNATURE_HUB,
   canAccept,
-  capacityRisk,
+  expiresWords,
   fitsQr,
   invoiceRequest,
+  leftWords,
+  notOfferedWords,
   ordered,
   pastedText,
   receipts,
   receiptsAre,
   sendRequest,
   stateWords,
+  untilWords,
   type ReceiptHub,
   type ReceiptLine,
 } from "../src/receipts-logic";
@@ -120,6 +128,34 @@ describe("the calls of receipt_action", () => {
     await expect(receipts.list(c)).rejects.toEqual({ kind: "invalid", message: "expired" });
   });
 
+  test("an invoice asks for an identity of its own only when told to", async () => {
+    const c = core(() => ({ text: "inv", expiry: 10 }));
+    await receipts.invoice(c, both.url, 5_000, "tea", true);
+    expect(c.asked).toEqual([{ action: "invoice", url: both.url, amount_msat: 5_000, description: "tea", one_time: true }]);
+    expect(invoiceRequest(both, "5", "tea", true)).toEqual({ ok: true, value: { action: "invoice", url: both.url, amount_msat: 5_000, description: "tea", one_time: true } });
+  });
+
+  test("the invoices issued are read as the core lists them, a wrong shape rejected whole", async () => {
+    const issued = { id: "i1", text: "licash-receipt:x", amount_msat: 5_000, description: "tea", expiry: 10, url: both.url, state: "open", paid: null, one_time: false };
+    const c = core(() => [issued, { ...issued, id: "i2", state: "paid", paid: "L1", one_time: true }]);
+    expect(await receipts.invoices(c)).toEqual([issued, { ...issued, id: "i2", state: "paid", paid: "L1", one_time: true }] as never);
+    expect(c.asked).toEqual([{ action: "invoices" }]);
+    for (const bad of [{ state: "lost" }, { paid: 3 }, { one_time: "no" }, { expiry: -1 }, { text: undefined }]) {
+      await expect(receipts.invoices(core(() => [{ ...issued, ...bad }]))).rejects.toMatchObject({ kind: "failed" });
+    }
+    await expect(receipts.invoices(core(() => ({ ...issued })))).rejects.toBeDefined();
+  });
+
+  test("an invoice without text, description or hub, as an older wallet issued it, is listed with the rest", async () => {
+    const issued = { id: "i1", text: "licash-receipt:x", amount_msat: 5_000, description: "tea", expiry: 10, url: both.url, state: "open", paid: null, one_time: false };
+    const old = { ...issued, id: "i0", text: null, description: null, url: null, state: "expired" };
+    const listed = await receipts.invoices(core(() => [issued, old]));
+    expect(listed.map((i) => i.id)).toEqual(["i1", "i0"]);
+    expect(listed[1]).toMatchObject({ text: null, description: null, url: null, state: "expired" });
+    await expect(receipts.invoices(core(() => [{ ...old, id: 7 }]))).rejects.toBeDefined();
+    await expect(receipts.invoices(core(() => [{ ...old, text: 5 }]))).rejects.toBeDefined();
+  });
+
   test("an incoming offer is told by what it attributes, an unfilled invoice by a null id", async () => {
     const offer = { amount_msat: 5_000, description: "tea", expiry: 10, kind: "offer", url: both.url, id: "L1", attribution: "invoice" };
     expect(await receipts.inspect(core(() => offer), "x")).toEqual(offer as never);
@@ -190,43 +226,54 @@ describe("the inputs checked before a request is made", () => {
 });
 
 describe("what is said before the tap that takes the risk", () => {
-  test("paying and sending lock the amount and say when it returns, and claim nothing of the hub's capacity", () => {
-    for (const action of ["pay", "send"] as const) {
-      const words = capacityRisk(action, 2_000_000, "https://hub.example", 1_234);
-      expect(words).toContain("locks 2,000 sat at hub.example");
-      expect(words).toContain("Block 1,234");
-      expect(words).toContain("returns to you only after it expires");
-      expect(words).not.toContain("capacity to");
-    }
+  test("holding is one short line, and the long caveat of paying an invoice twice is kept behind it", () => {
+    expect(HELD_SAYS).toBe("Held until they accept.");
+    expect(PAID_ONCE_SAYS).toContain("Pay this invoice only once");
   });
 
-  test("a send does not know its expiry before the hub sets it", () => {
-    const words = capacityRisk("send", 1_000, "https://hub.example", null);
-    expect(words).toContain("accepts or it expires.");
-    expect(words).not.toContain("Block");
-  });
-
-  test("accepting reveals the signature, and what is above the protection depends on the hub with no promise of a return", () => {
-    const words = capacityRisk("accept", 1_000, "https://hub.example", 77);
-    expect(words).toContain("reveals your signature");
-    expect(words).toContain("more than your contracts protect");
-    expect(words).toContain("depends on hub.example");
-    expect(words).toContain("nothing guarantees it is returned automatically");
-    expect(words).not.toContain("capacity to settle");
-    expect(words).not.toContain("returns to the payer");
-  });
-
-  test("an invoice's receipt is for the order only and names no payment, a send is a proposal", () => {
-    expect(ATTRIBUTION.invoice.title).toBe("Order only");
-    expect(ATTRIBUTION.invoice.says).toContain("does not identify a particular payment");
-    expect(ATTRIBUTION.invoice.says).not.toContain("names this payment");
-    expect(ATTRIBUTION.offer.title).toBe("A proposal");
-    expect(ATTRIBUTION.offer.says).toContain("accept or ignore");
+  test("an invoice's receipt acknowledges the order only, a send's the payment", () => {
+    expect(ATTRIBUTION.invoice).toBe("Accepted this order");
+    expect(ATTRIBUTION.offer).toBe("Accepted this payment");
   });
 
   test("a handover says whether it went by itself or is to be shared by hand", () => {
     expect(DELIVERED_SAYS).toContain("encrypted notice");
     expect(HANDOVER_SAYS).toContain("Share this text");
+  });
+});
+
+describe("when something expires is said in time, not in blocks", () => {
+  test("Bitcoin's ten minutes and Mutinynet's thirty seconds, in the unit that fits", () => {
+    expect(untilWords(100 + 144, 100, 600)).toBe("in 24 h");
+    expect(untilWords(100 + 144, 100, 30)).toBe("in 72 min");
+    expect(untilWords(100 + 6, 100, 600)).toBe("in 60 min");
+    expect(untilWords(100 + 3, 100, 600)).toBe("in 30 min");
+    expect(untilWords(100 + 216, 100, 600)).toBe("in 36 h");
+    expect(untilWords(100 + 432, 100, 600)).toBe("in 3 days");
+    expect(untilWords(100 + 1, 100, 600)).toBe("in 10 min");
+    expect(leftWords(100 + 144, 100, 600)).toBe("24 h left");
+  });
+
+  test("a block reached or passed is expired, and an unknown height says the block", () => {
+    expect(untilWords(100, 100, 600)).toBe("Expired");
+    expect(untilWords(99, 100, 600)).toBe("Expired");
+    expect(leftWords(100, 100, 600)).toBeNull();
+    expect(untilWords(1_234, 0, 600)).toBe("at block 1,234");
+    expect(leftWords(1_234, 0, 600)).toBe("until block 1,234");
+  });
+
+  test("a line of what expires reads as a sentence, and expired as itself", () => {
+    expect(expiresWords("in 24 h")).toBe("Expires in 24 h");
+    expect(expiresWords("Expired")).toBe("Expired");
+  });
+});
+
+describe("Require signed receipt says why it is off in a few words", () => {
+  test("each refusal has its own, and an unknown one is the hub's", () => {
+    expect(notOfferedWords(CHECKING_HUBS)).toBe("Checking…");
+    expect(notOfferedWords(NO_RECEIPT_REFERENCE)).toBe("Not for a code with a reference");
+    expect(notOfferedWords(NO_RECEIPT_SWAP)).toBe("Not when funds move between hubs");
+    expect(notOfferedWords(NO_SIGNATURE_HUB)).toBe("Not offered by this hub");
   });
 });
 
@@ -258,7 +305,7 @@ describe("the sections are optional, behind a cap", () => {
     expect(await Bun.file("src/desktop.tsx").text()).toContain("receipts: true");
     expect(await Bun.file("src/mock.tsx").text()).not.toContain("receipts: true");
     expect(await Bun.file("src/receipt-activity.tsx").text()).toContain("core.caps.receipts ? <IncomingList /> : null");
-    expect(await Bun.file("src/receipt-activity.tsx").text()).toContain("if (!core.caps.receipts) return null;");
+    expect(await Bun.file("src/receipt-activity.tsx").text()).toContain("if (!core.caps.receipts) return { buttons: null, extras: null };");
     expect(await Bun.file("src/receipt-lines.ts").text()).toContain("if (!core.caps.receipts) return;");
     expect(await Bun.file("src/receive.tsx").text()).toContain("core.caps.receipts");
     expect(await Bun.file("src/send.tsx").text()).toContain("wallet.caps.receipts");
@@ -284,6 +331,6 @@ describe("the sections are optional, behind a cap", () => {
     const shown = (await Bun.file("src/receipts.tsx").text()).slice((await Bun.file("src/receipts.tsx").text()).indexOf("export function Proof("), (await Bun.file("src/receipts.tsx").text()).indexOf("export function HandoverResult("));
     expect(shown).not.toContain("receipts.pay");
     expect(shown).not.toContain("receipts.accept");
-    expect(shown).toContain('full testid="proof-recipient"');
+    expect(shown).toContain('<Copy text={p.recipient} label="Signed by" compact testid="proof-recipient" />');
   });
 });

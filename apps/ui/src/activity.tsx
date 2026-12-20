@@ -15,10 +15,10 @@ import { BearerLine } from "./bearer";
 import { hasWaitingBearer, openLookDue } from "./bearer-logic";
 import { Segmented, TopBar, Value } from "./parts";
 import { useAdvanced } from "./prefs";
-import { ReceiptSheet, ReceiptTools } from "./receipt-activity";
-import { useReceiptLines } from "./receipt-lines";
-import { mergeReceipts, receiptNote, receiptTitle } from "./receipt-merge";
-import type { ReceiptLine } from "./receipts-logic";
+import { InvoiceSheet, ReceiptSheet, useReceiptTools } from "./receipt-activity";
+import { useExpiry, useReceiptLines } from "./receipt-lines";
+import { invoicesShown, mergeReceipts, receiptNote, receiptTitle, waiting } from "./receipt-merge";
+import type { IssuedInvoice, ReceiptLine } from "./receipts-logic";
 import { useRouter } from "./router";
 import type { Activity as Item, Kind } from "./types";
 
@@ -55,8 +55,8 @@ export function failedLineState(a: Pick<Item, "kind" | "detail">): string {
   return a.detail.startsWith("refund ") ? "Coming back" : "Failed";
 }
 
-function glyph(a: Item, coming: boolean): IconName {
-  if (a.state === "failed" && !coming && failedLineState(a) === "Failed") return "warning";
+function glyph(a: Item, coming: boolean, alarm: boolean): IconName {
+  if (alarm) return "warning";
   if (coming) return "down";
   switch (a.kind) {
     case "lightning":
@@ -87,7 +87,7 @@ export function refreshCost(fee: number, failed: boolean): string {
 }
 
 /** The amounts of `rows`, listed together, as their lines say them (`msatGroup`); a line that says its cost only counts as none (History.kt `amountsSaid`). */
-export const amountsSaid = (rows: Item[]): string[] => msatGroup(rows.map((a) => (costOnly(a.kind) ? 0 : a.amount_msat)));
+export const amountsSaid = (rows: Item[], more: number[] = []): string[] => msatGroup([...rows.map((a) => (costOnly(a.kind) ? 0 : a.amount_msat)), ...more]);
 
 /**
  * One thing that happened, as Android's row: an icon in a circle, what it was,
@@ -95,37 +95,42 @@ export const amountsSaid = (rows: Item[]): string[] => msatGroup(rows.map((a) =>
  * was paid at and where it stands or its day, and the amount at the end, as
  * `said` (from `amountsSaid` of the rows listed with it) or alone.
  */
-export function ActivityRow(props: { activity: Item; said?: string; contact?: string | null; coming?: boolean; open?: () => void; now?: number; receipt?: ReceiptLine | null; own?: boolean }) {
+export function ActivityRow(props: { activity: Item; said?: string; contact?: string | null; coming?: boolean; open?: () => void; now?: number; receipt?: ReceiptLine | null; own?: boolean; refund?: string }) {
   const a = props.activity;
   const coming = props.coming ?? false;
   const ended = !coming && a.state === "failed";
   const failedState = failedLineState(a);
-  const failed = ended && failedState === "Failed";
+  // A payment with a receipt says where it stands in the receipt's own line, quietly: only one that truly failed is an alarm.
+  const quietEnd = ended && !!props.receipt && props.receipt.state !== "failed";
+  const failed = ended && failedState === "Failed" && !quietEnd;
   const under = coming || a.state === "pending";
-  const sign = coming ? "+" : signOf(a.kind, a.state);
+  // What a receipt has not settled (to accept, awaiting acceptance, not accepted) is not money moved: no sign, no color.
+  const unsettled = !!props.receipt && props.receipt.state !== "paid";
+  const sign = coming ? "+" : unsettled ? "" : signOf(a.kind, a.state);
   // A bearer note says where it stands: Waiting, Taken, Taken back (Bearer.kt `bearerLineState`).
   const bearer = a.kind === "bearer" && !coming;
   const tone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : a.kind === "swap" ? "secondary" : "quiet";
   // The amount is the text's own color unless it is incoming, failed or still under way (History.kt).
-  const amountTone = failed ? "error" : under ? "quiet" : sign === "+" ? "primary" : "";
+  const amountTone = failed ? "error" : under || unsettled ? "quiet" : sign === "+" ? "primary" : "";
   const lines: { text: string; testid?: string; tone?: "error" | "pending" }[] = [];
   if (props.contact) lines.push({ text: `${a.kind === "sent" || a.kind === "dust_donation" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
   else if (a.kind === "dust_donation") lines.push({ text: `To ${shortHost(a.detail)}`, testid: "row-contact" });
   else if (a.kind === "lightning" && a.to) lines.push({ text: `To ${a.to}`, testid: "row-contact" });
-  if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
-  if (props.receipt) lines.push({ text: receiptNote(props.receipt), testid: "row-receipt" });
+  if (a.memo && a.memo !== props.receipt?.description) lines.push({ text: a.memo, testid: "row-memo" });
+  if (props.receipt) lines.push({ text: receiptNote(props.receipt, props.refund ?? ""), testid: "row-receipt" });
   if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
-  if (ended) lines.push({ text: failedState, tone: failed ? "error" : undefined });
+  if (ended && !quietEnd) lines.push({ text: failedState, tone: failed ? "error" : undefined });
   else if (bearer) lines.push({ text: bearerLineState(a.state, a.detail), testid: under ? "pending" : "bearer-state", tone: under ? "pending" : undefined });
-  else if (under) lines.push({ text: "Pending", testid: "pending", tone: "pending" });
-  else if (a.at) lines.push({ text: day(a.at, props.now ?? Date.now() / 1000) });
+  else if (under) {
+    if (!props.receipt) lines.push({ text: "Pending", testid: "pending", tone: "pending" });
+  } else if (a.at) lines.push({ text: day(a.at, props.now ?? Date.now() / 1000) });
   const body = (
     <>
       <span class={`activity-icon ${tone}`}>
-        <Icon name={glyph(a, coming)} size={20} />
+        <Icon name={glyph(a, coming, failed)} size={20} />
       </span>
       <span class="activity-text">
-        <span class="activity-title">{bearer ? "Bearer note" : props.own && props.receipt ? receiptTitle(props.receipt) : titleOf(a, coming)}</span>
+        <span class="activity-title">{bearer ? "Bearer note" : props.receipt && (props.own || props.receipt.description) ? receiptTitle(props.receipt) : titleOf(a, coming)}</span>
         {lines.map((l) => (
           <span key={l.text} class={l.tone ? `activity-line ${l.tone}` : "activity-line"} data-testid={l.testid}>
             {l.text}
@@ -143,6 +148,36 @@ export function ActivityRow(props: { activity: Item; said?: string; contact?: st
     </button>
   ) : (
     <div class="activity-row" data-testid="activity">
+      {body}
+    </div>
+  );
+}
+
+/** An invoice this wallet issued: waiting for its payment, or expired. Open, it shows its QR code. */
+function InvoiceRow(props: { invoice: IssuedInvoice; said: string; left: string | null; open?: () => void }) {
+  const i = props.invoice;
+  const body = (
+    <>
+      <span class="activity-icon quiet">
+        <Icon name="history" size={20} />
+      </span>
+      <span class="activity-text">
+        <span class="activity-title">{i.description || "Invoice"}</span>
+        <span class="activity-line" data-testid="row-invoice">
+          {i.state === "open" ? `Waiting for payment${props.left ? ` · ${props.left}` : ""}` : "Expired"}
+        </span>
+      </span>
+      <span class="activity-amount quiet">
+        <Value value={props.said} />
+      </span>
+    </>
+  );
+  return props.open ? (
+    <button class="activity-row" onClick={props.open} data-testid="activity-invoice">
+      {body}
+    </button>
+  ) : (
+    <div class="activity-row" data-testid="activity-invoice">
       {body}
     </div>
   );
@@ -187,15 +222,39 @@ export function Activity() {
   const [pending, setPending] = useState(false);
   const [bearer, setBearer] = useState<string | null>(null);
   const receipts = useReceiptLines();
+  const { until, left } = useExpiry();
+  const tools = useReceiptTools(receipts.lines ?? []);
   const [receipt, setReceipt] = useState<{ line: ReceiptLine; of: Item | null } | null>(null);
+  const [invoice, setInvoice] = useState<IssuedInvoice | null>(null);
   const all = mergeReceipts(shownHistory(history ?? [], advanced), receipts.lines ?? []);
   const kept = new Set(linesOf(all.map((r) => r.activity), pending));
   const merged = all.filter((r) => kept.has(r.activity));
   const shown = merged.map((r) => r.activity);
-  const said = amountsSaid([...incoming, ...shown]);
+  // My invoices still waiting come after what waits on a receipt; the expired ones, in All, after the rest.
+  const mine = invoicesShown(receipts.invoices, pending);
+  const said = amountsSaid([...incoming, ...shown], mine.map((i) => i.amount_msat));
+  const rows = merged.map((r, i) => ({ ...r, said: said[incoming.length + i] }));
+  const invoiceRow = (i: IssuedInvoice) => (
+    <InvoiceRow key={`invoice:${i.id}`} invoice={i} said={said[incoming.length + shown.length + mine.indexOf(i)]!} left={left(i.expiry)} open={i.state === "open" ? () => setInvoice(i) : undefined} />
+  );
+  const row = ({ key, activity: a, line, own, said: amount }: (typeof rows)[number]) => (
+    <ActivityRow
+      key={key}
+      activity={a}
+      said={amount}
+      contact={names[keyOf(a)]}
+      now={now}
+      receipt={line}
+      own={own}
+      refund={line ? until(line.expiry) : undefined}
+      // A bearer note waiting shows its code, to hand over or take back; a payment with a receipt, its receipt.
+      open={line ? () => setReceipt({ line, of: own ? null : a }) : a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
+    />
+  );
   return (
     <main class="page" data-testid="activity-page">
       <TopBar title="Activity" back={() => router.pop()}>
+        {tools.buttons}
         {core.caps.stats ? (
           <button class="icon-button" aria-label="Stats" onClick={() => router.push({ page: "stats" })} data-testid="stats-open">
             <Icon name="stats" />
@@ -217,23 +276,15 @@ export function Activity() {
           {incoming.map((a, i) => (
             <ActivityRow key={`coming-${a.id}`} activity={a} said={said[i]} coming open={open(a)} now={now} />
           ))}
-          {merged.map(({ key, activity: a, line, own }, i) => (
-            <ActivityRow
-              key={key}
-              activity={a}
-              said={said[incoming.length + i]}
-              contact={names[keyOf(a)]}
-              now={now}
-              receipt={line}
-              own={own}
-              // A bearer note waiting shows its code, to hand over or take back; a payment with a receipt, its receipt.
-              open={line ? () => setReceipt({ line, of: own ? null : a }) : a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
-            />
-          ))}
+          {rows.filter(waiting).map(row)}
+          {mine.filter((i) => i.state === "open").map(invoiceRow)}
+          {rows.filter((r) => !waiting(r)).map(row)}
+          {mine.filter((i) => i.state !== "open").map(invoiceRow)}
         </div>
-        {history && !shown.length && !incoming.length ? <p class="empty start" data-testid="history-none">{pending ? "Nothing pending" : "Nothing yet"}</p> : null}
+        {history && !shown.length && !incoming.length && !mine.length ? <p class="empty start" data-testid="history-none">{pending ? "Nothing pending" : "Nothing yet"}</p> : null}
         {bearer ? <BearerLine id={bearer} close={() => setBearer(null)} /> : null}
-        <ReceiptTools receipts={receipts} />
+        {tools.extras}
+        {invoice ? <InvoiceSheet invoice={invoice} close={() => setInvoice(null)} /> : null}
         {receipt ? (
           <ReceiptSheet
             line={receipt.line}

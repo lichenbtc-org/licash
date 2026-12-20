@@ -637,6 +637,18 @@ button.activity-row:hover .activity-title {
   color: var(--error);
 }
 
+.with-info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: space-between;
+}
+
+.proof-detail {
+  width: 100%;
+  text-align: left;
+}
+
 .center {
   text-align: center;
 }

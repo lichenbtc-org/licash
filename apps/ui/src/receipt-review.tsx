@@ -4,20 +4,20 @@
 // accepts or verifies on its own explicit page; none falls back to another.
 
 import { useEffect, useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useAnswer, useCore } from "./app";
 import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
 import { compared, shortHost } from "./format";
-import { Actions, Button, Field, Figures, Group, Line, Notice, Problem, Toggle } from "./parts";
-import { AcceptPanel, Attribution, HandoverResult, Proof } from "./receipts";
-import { useReceiptLines } from "./receipt-lines";
+import { Actions, Button, Field, Group, Info, Line, Problem, Toggle } from "./parts";
+import { AcceptPanel, HandoverResult, Proof, ReceiptHead } from "./receipts";
+import { useExpiry, useReceiptLines } from "./receipt-lines";
 import {
   CONFIRM_PAYMENT,
+  HELD_SAYS,
   PAID_ONCE_SAYS,
   REQUIRE_SAYS,
-  capacityRisk,
-  expiryWords,
   limitsOf,
+  notOfferedWords,
   payFailureWords,
   previewOf,
   receipts,
@@ -31,7 +31,7 @@ import {
   type ReceiptProof,
   type SendRequest,
 } from "./receipts-logic";
-import type { Failure, PayQuote } from "./types";
+import type { Failure, Hub, PayQuote } from "./types";
 
 /** A receipt read in Send: an invoice to pay, a payment to accept or a receipt to verify, each on its own page. */
 export function ReceiptReview(props: { header: preact.JSX.Element; text: string; inspected: ReceiptInspection | ReceiptProof; recheck: () => void; back: () => void }) {
@@ -48,7 +48,6 @@ export function ReceiptReview(props: { header: preact.JSX.Element; text: string;
     return (
       <main class="page" data-testid="receipt-review-offer">
         {props.header}
-        <h2 class="section-title">Accept this payment?</h2>
         <AcceptPanel text={props.text} inspected={i} recheck={props.recheck} done={props.back} notNow={props.back} />
       </main>
     );
@@ -59,6 +58,8 @@ export function ReceiptReview(props: { header: preact.JSX.Element; text: string;
 function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspected: ReceiptInspection; back: () => void }) {
   const core = useCore();
   const { refresh } = useReceiptLines();
+  const { until } = useExpiry();
+  const hubs = useAnswer<Hub[]>("hubs");
   const [paying, setPaying] = useState(false);
   const i = props.inspected;
   const [preview, setPreview] = useState<ReceiptPreview | null>(null);
@@ -83,7 +84,7 @@ function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspec
     return (
       <main class="page" data-testid="receipt-review-done">
         {props.header}
-        <HandoverResult handover={handed} attribution={i.attribution} done={props.back} />
+        <HandoverResult handover={handed} done={props.back} />
       </main>
     );
   }
@@ -105,19 +106,19 @@ function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspec
   return (
     <main class="page" data-testid="receipt-review-invoice">
       {props.header}
-      <Figures msat={i.amount_msat} testid="review-amount" compared />
-      <p class="center wrap" data-testid="for">{i.description || "No description"}</p>
+      <ReceiptHead amount_msat={i.amount_msat} description={i.description} amountTestid="review-amount" forTestid="for" />
       <Group>
-        <Line label="Hub" value={shortHost(i.url)} testid="confirm-hub" />
+        {(hubs?.length ?? 0) > 1 ? <Line label="Hub" value={shortHost(i.url)} testid="confirm-hub" /> : null}
         {preview ? <FeeLine label="Fee" fee={preview.fee_msat} amount={preview.amount_msat} testid="fee" /> : null}
         {preview ? <Line label="Total" value={compared(preview.amount_msat + preview.fee_msat)} testid="receipt-total" /> : null}
-        {preview ? <Line label="Total locked" value={compared(preview.locked_msat)} testid="locked" /> : null}
-        {preview ? <Line label="Expires" value={expiryWords(preview.expiry)} testid="confirm-expiry" /> : null}
+        {preview && preview.locked_msat !== preview.amount_msat + preview.fee_msat ? <Line label="Held" value={compared(preview.locked_msat)} testid="locked" /> : null}
+        {preview ? <Line label="Refund if not accepted" value={until(preview.expiry)} testid="confirm-expiry" /> : null}
       </Group>
       {!preview && !failure ? <p class="loading">Asking…</p> : null}
-      <Attribution kind={i.attribution} />
-      <p class="quiet wrap" data-testid="paid-once">{PAID_ONCE_SAYS}</p>
-      {preview ? <Notice strong title="Funds locked" text={capacityRisk("pay", preview.locked_msat, i.url, preview.expiry)} testid="confirm-risk" /> : null}
+      <p class="quiet wrap with-info" data-testid="paid-once">
+        <span>{HELD_SAYS} Pay this invoice once.</span>
+        <Info title="Pay once" text={PAID_ONCE_SAYS} />
+      </p>
       {failure ? <Problem title="Couldn't go through" failure={failure} /> : null}
       <Actions follow>
         <Button label={paying ? "Confirming…" : CONFIRM_PAYMENT} onClick={pay} disabled={!preview || paying} testid="receipt-confirm" />
@@ -130,8 +131,12 @@ function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspec
 
 /** Require signed receipt on the review of an ordinary static Licash payment: eligibility, the signed description, and the terms its preview names. */
 export interface RequireReceipt {
-  /** Whether the toggle is offered: one hub pays it, no reference, and that hub holds locks for a signature. */
+  /** The wallet has receipts and there is a Licash payment to ask it of: the switch is shown. */
+  offered: boolean;
+  /** Whether the toggle can be turned on: one hub pays it, no reference, and that hub holds locks for a signature. */
   eligible: boolean;
+  /** Why it can't, in a few words; null when it can. */
+  reason: string | null;
   on: boolean;
   set: (on: boolean) => void;
   words: string;
@@ -197,7 +202,9 @@ export function useRequireReceipt(quote: PayQuote | null, code: string): Require
     };
   }, [core, key, round]);
   return {
+    offered: asking,
     eligible,
+    reason: eligibility && !eligibility.ok ? notOfferedWords(eligibility.why) : null,
     on: active,
     set: setOn,
     words,
@@ -221,31 +228,20 @@ export function useRequireReceipt(quote: PayQuote | null, code: string): Require
   };
 }
 
-/** The toggle, and once on, the description that is signed in place of the note and the shared address. */
+/** The switch, always there for a Licash code; off and saying why where the payment can't carry a receipt. Once on, the text that is signed, in place of the note. */
 export function RequireReceiptControls(props: { r: RequireReceipt }) {
   const r = props.r;
-  if (!r.eligible) return null;
+  if (!r.offered) return null;
   return (
     <>
-      <Toggle
-        title="Require signed receipt"
-        sub={r.on ? "Held until they sign" : "Off: an ordinary payment"}
-        on={r.on}
-        set={r.set}
-        means={REQUIRE_SAYS}
-        testid="require-receipt"
-      />
+      <Toggle title="Require signed receipt" sub={r.reason ?? undefined} on={r.on} set={r.set} disabled={!r.eligible} means={REQUIRE_SAYS} testid="require-receipt" />
       {r.on ? (
         <>
-          <Field label="What it is for (signed)" hint="Replaces the note. The recipient signs for exactly this.">
+          <Field label="For">
             <input value={r.words} onInput={(e) => r.setWords(e.currentTarget.value)} maxLength={160} autoComplete="off" data-testid="receipt-description" />
           </Field>
           {r.why ? <p class="hint" data-testid="receipt-why">{r.why}</p> : null}
           {r.previewFailure ? <Problem title="Couldn't price the signed payment" failure={r.previewFailure} /> : null}
-          {r.preview ? (
-            <Notice strong title="Funds locked" text={capacityRisk("send", r.preview.locked_msat, r.preview.url, r.preview.expiry)} testid="confirm-risk" />
-          ) : null}
-          <Attribution kind="offer" />
         </>
       ) : null}
     </>

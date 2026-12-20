@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Core } from "../src/core";
-import { exportReceipts, lineActivity, mergeReceipts } from "../src/receipt-merge";
+import { exportReceipts, invoicesShown, lineActivity, mergeReceipts, receiptNote, receiptTitle } from "../src/receipt-merge";
 import {
   ALREADY_TRIED,
   CHECKING_HUBS,
@@ -22,6 +22,7 @@ import {
   signedSendRequest,
   stateWords,
   syncDue,
+  type IssuedInvoice,
   type ReceiptHub,
   type ReceiptLine,
 } from "../src/receipts-logic";
@@ -177,6 +178,8 @@ describe("Require signed receipt on an ordinary static Licash payment", () => {
     const hook = await Bun.file("src/receipt-review.tsx").text();
     expect(hook).toContain("useState(false)");
     expect(hook).toContain('testid="require-receipt"');
+    expect(hook).toContain("if (!r.offered) return null;");
+    expect(hook).toContain("disabled={!r.eligible}");
     expect(hook).toContain("ready: active && request?.ok === true && preview !== null");
     const send = await Bun.file("src/send.tsx").text();
     expect(send).toContain('confirmTestid={signed ? "receipt-confirm" : undefined}');
@@ -241,18 +244,59 @@ describe("receipt lines among the lines of Activity", () => {
   });
 });
 
+describe("what a row of Activity says of a receipt or an invoice", () => {
+  test("a receipt's line is a short state, not a prefixed sentence", () => {
+    expect(receiptNote(line(), "in 23 h")).toBe("Accept");
+    expect(receiptNote(line({ incoming: false }), "in 23 h")).toBe("Awaiting acceptance");
+    expect(receiptNote(line({ state: "paid", receipt: "licash-proof:a" }), "")).toBe("Receipt");
+    expect(receiptNote(line({ state: "paid" }), "")).toBe("Paid");
+    expect(receiptNote(line({ incoming: false, state: "duplicate" }), "in 23 h")).toBe("Not accepted · refund in 23 h");
+    expect(receiptNote(line({ incoming: false, state: "duplicate" }), "Expired")).toBe("Not accepted");
+    expect(receiptNote(line({ incoming: true, state: "duplicate" }), "in 23 h")).toBe("Not accepted");
+    expect(receiptNote(line({ state: "failed" }), "")).toBe("Failed");
+    expect(receiptNote(line({ state: "mystery" }), "")).toBe("mystery");
+  });
+
+  test("a row is called by what it is for, and by what it is only where nothing is said", () => {
+    expect(receiptTitle(line())).toBe("tea");
+    expect(receiptTitle(line({ description: "" }))).toBe("Payment offer");
+    expect(receiptTitle(line({ description: "", incoming: false }))).toBe("Signed payment");
+  });
+
+  test("a row of a receipt not yet paid carries no sign and no color of money moved", async () => {
+    const row = await Bun.file("src/activity.tsx").text();
+    expect(row).toContain('const unsettled = !!props.receipt && props.receipt.state !== "paid";');
+    expect(row).toContain('coming ? "+" : unsettled ? "" : signOf(a.kind, a.state)');
+    expect(row).toContain('under || unsettled ? "quiet"');
+  });
+
+  test("open invoices are listed, the expired only in All, the paid never", () => {
+    const issued = (id: string, state: IssuedInvoice["state"]): IssuedInvoice => ({ id, text: "t", amount_msat: 1_000, description: "", expiry: 9, url: hub.url, state, paid: null, one_time: false });
+    const all = [issued("a", "open"), issued("b", "paid"), issued("c", "expired")];
+    expect(invoicesShown(all, false).map((i) => i.id)).toEqual(["a", "c"]);
+    expect(invoicesShown(all, true).map((i) => i.id)).toEqual(["a"]);
+    expect(invoicesShown([], false)).toEqual([]);
+  });
+});
+
 describe("the screens and their tags", () => {
   const read = (file: string) => Bun.file(`src/${file}`).text();
 
-  test("Receive's Licash tab offers Payment code and Invoice, the invoice of the main address only", async () => {
+  test("Receive's Other tab lists Invoice where the wallet has receipts, and the Licash tab is its payment code alone", async () => {
     const receive = await read("receive.tsx");
-    for (const id of ["receipt-code", "receipt-invoice", "<IncomingReview />"]) expect(receive).toContain(id);
-    expect(receive).toContain("extraIdentity={index !== 0}");
-    expect(receive).toContain('useState<"code" | "invoice">("code")');
+    expect(receive).toContain("<IncomingReview />");
+    expect(receive).toContain("invoice={core.caps.receipts}");
+    expect(receive).toContain('<ReceiptInvoice done={() => setWay("licash")} />');
+    for (const gone of ["receipt-code", "receipt-invoice", "licash-shows", "extraIdentity"]) expect(receive).not.toContain(gone);
+    const more = await read("receive-more.tsx");
+    expect(more).toContain('testid="way-invoice"');
+    expect(more).toContain("Ask for an amount, get a signed receipt");
     const invoice = await read("receipts.tsx");
-    for (const id of ["invoice-make", "invoice-amount", "invoice-description", "invoice-text", "invoice-limit", "invoice-primary", "invoice-main-only"]) expect(invoice).toContain(id);
+    for (const id of ["invoice-make", "invoice-amount", "invoice-description", "invoice-text", "invoice-one-time", "invoice-made", "invoice-done", "invoice-new"]) expect(invoice).toContain(id);
+    for (const gone of ["invoice-limit", "invoice-primary", "invoice-main-only", "Up to", "Asking…</p>"]) expect(invoice).not.toContain(gone);
     expect(invoice).toContain("<Copy text={props.text} testid={props.testid}");
     expect(invoice).toContain('label="Create invoice"');
+    expect(invoice).toContain("loading={invoicing === null && !hubsFailure}");
   });
 
   test("Send reads a receipt text by inspect and routes it to a page of its own, never to scanned", async () => {
@@ -264,14 +308,15 @@ describe("the screens and their tags", () => {
     expect(review).toContain("CONFIRM_PAYMENT");
     const panel = await read("receipts.tsx");
     for (const id of ["receipt-accept", "receipt-not-now", "receipt-protection", "receipt-unavailable", "receipt-recheck"]) expect(panel).toContain(id);
-    expect(panel).toContain('label="Accept payment"');
+    expect(panel).toContain('label="Accept"');
   });
 
   test("Home and Receive list incoming payments, Activity merges, verifies and exports", async () => {
     expect(await read("home.tsx")).toContain("<IncomingReview />");
     const activity = await read("receipt-activity.tsx");
-    for (const id of ["incoming-review", "incoming-review-line", "receipt-sheet", "receipt-verify", "activity-receipt-verify", "activity-receipt-export", "activity-receipt-refresh", "receipt-offer-text", "receipt-text-out"]) expect(activity).toContain(id);
+    for (const id of ["incoming-review", "incoming-review-line", "receipt-sheet", "receipt-verify", "activity-receipt-verify", "activity-receipt-export", "receipt-offer-text", "receipt-text-out"]) expect(activity).toContain(id);
     expect(activity).toContain('<Qrs text={l.receipt} testid="receipt-text-out"');
+    expect(activity).not.toContain("activity-receipt-refresh");
     for (const label of ["Share payment offer", "View receipt", "Verify receipt", "Export receipts", "Not now"]) expect(activity + (await read("receipts.tsx"))).toContain(label);
     expect(await read("activity.tsx")).toContain("mergeReceipts(");
   });

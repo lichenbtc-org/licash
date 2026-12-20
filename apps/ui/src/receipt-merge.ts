@@ -4,7 +4,7 @@
 // of its own. What waits on a receipt comes first.
 
 import { toBase64 } from "./bytes";
-import { canAccept, stateWords, type ReceiptLine } from "./receipts-logic";
+import { canAccept, stateWords, type IssuedInvoice, type ReceiptLine } from "./receipts-logic";
 import type { Activity, Stage } from "./types";
 
 export interface MergedRow {
@@ -34,7 +34,8 @@ export function lineActivity(l: ReceiptLine): Activity {
   };
 }
 
-const waiting = (r: MergedRow) => r.line !== null && (canAccept(r.line) || r.line.state === "pending");
+/** Whether a row waits on a receipt: a payment to accept, or one the recipient has yet to. */
+export const waiting = (r: MergedRow) => r.line !== null && (canAccept(r.line) || r.line.state === "pending");
 
 /**
  * `history` with the receipt `lines` merged in by id. Without lines it is
@@ -67,8 +68,17 @@ export function exportReceipts(lines: ReceiptLine[]): { name: string; base64: st
   return { name: "licash-receipts.json", base64: toBase64(new TextEncoder().encode(JSON.stringify({ receipts }, null, 2))), count: signed.length };
 }
 
-/** The line a receipt adds under a row: where the payment stands as a receipt says it. */
-export const receiptNote = (l: ReceiptLine): string => `Receipt: ${stateWords(l.state, l.incoming)}`;
+/** The line a receipt adds under a row, short: what is to be done, or where the payment stands. `refund` is when a payment not accepted comes back, as words ("in 23 h"). */
+export function receiptNote(l: ReceiptLine, refund: string): string {
+  if (l.state === "pending") return l.incoming ? "Accept" : "Awaiting acceptance";
+  if (l.state === "paid") return l.receipt ? "Receipt" : "Paid";
+  if (l.state === "duplicate") return l.incoming || refund === "Expired" ? "Not accepted" : `Not accepted · refund ${refund}`;
+  return stateWords(l.state, l.incoming);
+}
 
-/** What a row is called when it is the receipt's own, with no activity yet. */
-export const receiptTitle = (l: ReceiptLine): string => (l.incoming ? "Payment offer" : "Signed payment");
+/** The invoices to list in Activity: the open ones, and the expired too unless `pendingOnly`. A paid one is its payment's row, not one of its own. */
+export const invoicesShown = (invoices: IssuedInvoice[], pendingOnly: boolean): IssuedInvoice[] =>
+  invoices.filter((i) => i.state === "open" || (i.state === "expired" && !pendingOnly));
+
+/** What a row is called: what it is for, else what it is where it has no activity yet. */
+export const receiptTitle = (l: ReceiptLine): string => l.description || (l.incoming ? "Payment offer" : "Signed payment");

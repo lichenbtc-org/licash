@@ -199,6 +199,8 @@ export function Button(props: {
   small?: boolean;
   /** Drawn faint, as what is grayed but still taps. */
   grayed?: boolean;
+  /** Waiting on something else before it can be pressed: a spinner, and shut. */
+  loading?: boolean;
   testid?: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -214,12 +216,12 @@ export function Button(props: {
   return (
     <button
       class={`button ${props.kind ?? "primary"}${props.small ? " small" : ""}${props.grayed ? " grayed" : ""}`}
-      disabled={props.disabled || busy}
-      aria-busy={busy}
+      disabled={props.disabled || props.loading || busy}
+      aria-busy={busy || props.loading}
       onClick={press}
       data-testid={props.testid}
     >
-      {busy ? <span class="spinner" aria-hidden="true" /> : null}
+      {busy || props.loading ? <span class="spinner" aria-hidden="true" /> : null}
       <span class="button-label">{props.label}</span>
       {busy ? <Waited /> : null}
     </button>
