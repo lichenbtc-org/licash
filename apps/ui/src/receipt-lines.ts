@@ -58,7 +58,7 @@ export function useWalletReceipts(): ReceiptLines {
       lastSync = now;
       setSyncing(true);
       try {
-        const found = await receipts.sync(core);
+        const found = await receipts.sync(core, true);
         const mine = await invoicesOf();
         // Time is said by the chain's height: while none is known, the hubs say it.
         if (heightNow(scanHeight.current) === 0) await receipts.hubs(core).catch(() => []);

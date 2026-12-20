@@ -79,6 +79,15 @@ export function ReceiptSheet(props: { line: ReceiptLine; close: () => void; chan
       setVerifyFailure(failureOf(e));
     }
   };
+  const recheck = async () => {
+    try {
+      const found = await receipts.inspect(core, l.text);
+      if (found.kind === "proof") setFailure({ kind: "invalid", message: "This is a receipt, not a payment to accept." });
+      else (setFailure(null), setInspected(found));
+    } catch (e) {
+      setFailure(failureOf(e));
+    }
+  };
   const done = () => {
     props.changed();
     props.close();
@@ -105,7 +114,7 @@ export function ReceiptSheet(props: { line: ReceiptLine; close: () => void; chan
             <AcceptPanel
               text={l.text}
               inspected={inspected}
-              recheck={() => setRound((n) => n + 1)}
+              recheck={recheck}
               done={done}
               notNow={() => {
                 snoozed.add(l.id);

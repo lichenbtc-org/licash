@@ -843,7 +843,7 @@ export function Send() {
       );
     }
     case "receipt":
-      return <ReceiptReview header={header} text={step.text} inspected={step.inspected} recheck={() => void read()} back={back} />;
+      return <ReceiptReview header={header} text={step.text} inspected={step.inspected} recheck={() => read()} back={back} />;
     case "receipt-done":
       return (
         <main class="page" data-testid="send-receipt-done">

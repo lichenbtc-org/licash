@@ -127,7 +127,7 @@ export type ReceiptRequest =
   | ({ action: "send"; url: string; code: string; amount_msat: number; description: string } & Partial<ReceiptLimits>)
   | { action: "accept"; text: string }
   | { action: "list" }
-  | { action: "sync" }
+  | { action: "sync"; accept?: true }
   | { action: "local" };
 
 const UNEXPECTED: Failure = { kind: "failed", message: "The wallet's answer was not what a receipt looks like." };
@@ -272,8 +272,8 @@ export const receipts = {
   },
   /** The legacy call, kept as it was: asks the hubs and answers. The live screens use `sync`. */
   list: async (core: Core) => list(await ask(core, { action: "list" }), line),
-  /** Asks the hubs, then answers with the same lines as `list`, delivery status included: bounded by the caller, never in a loop. */
-  sync: async (core: Core) => list(await ask(core, { action: "sync" }), line),
+  /** Asks the hubs, then answers with the same lines as `list`, delivery status included: bounded by the caller, never in a loop. With `accept`, the core also accepts the payments of invoices this wallet issued that it can: the app's own sync asks it, nothing else. */
+  sync: async (core: Core, accept = false) => list(await ask(core, { action: "sync", ...(accept ? { accept: true as const } : {}) }), line),
   /** What this device holds, offline: the same lines as `list`, as of the last sync. */
   local: async (core: Core) => list(await ask(core, { action: "local" }), line),
 };
@@ -420,7 +420,7 @@ const STATE_WORDS: Record<string, [string, string]> = {
   refunded: ["Returned to the payer", "Returned to you"],
   expired: ["Expired", "Expired"],
   refunding: ["Returning to the payer", "Returning to you"],
-  unknown: ["Not checked yet", "Not checked yet"],
+  unknown: ["Waiting", "Waiting"],
   failed: ["Failed", "Failed"],
   duplicate: ["Another payment of this order was accepted", "Another payment of this order was accepted"],
 };
@@ -464,7 +464,10 @@ export const isReceiptText = (text: string): boolean => {
   return t.startsWith(RECEIPT_PREFIX) || t.startsWith(PROOF_PREFIX);
 };
 
-export const REVIEW_UNAVAILABLE = "Review unavailable: the hub could not confirm where this payment stands. Check again before accepting; nothing is accepted until it says pending.";
+export const REVIEW_WAITING = "Waiting for your wallet to check.";
+
+/** Why a payment can't be accepted yet, when the hub has not said where it stands: the core's own reason, else a short line. */
+export const waitingWords = (inspected: Pick<ReceiptInspection, "protection">): string => inspected.protection?.trim() || REVIEW_WAITING;
 
 export const CONFIRM_PAYMENT = "Confirm payment";
 

@@ -34,7 +34,7 @@ import {
 import type { Failure, Hub, PayQuote } from "./types";
 
 /** A receipt read in Send: an invoice to pay, a payment to accept or a receipt to verify, each on its own page. */
-export function ReceiptReview(props: { header: preact.JSX.Element; text: string; inspected: ReceiptInspection | ReceiptProof; recheck: () => void; back: () => void }) {
+export function ReceiptReview(props: { header: preact.JSX.Element; text: string; inspected: ReceiptInspection | ReceiptProof; recheck: () => Promise<void>; back: () => void }) {
   const i = props.inspected;
   if (i.kind === "proof") {
     return (

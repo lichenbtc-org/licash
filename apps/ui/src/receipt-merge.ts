@@ -72,6 +72,7 @@ export function exportReceipts(lines: ReceiptLine[]): { name: string; base64: st
 export function receiptNote(l: ReceiptLine, refund: string): string {
   if (l.state === "pending") return l.incoming ? "Accept" : "Awaiting acceptance";
   if (l.state === "paid") return l.receipt ? "Receipt" : "Paid";
+  if (l.state === "unknown") return l.stale ? "Checking…" : "Waiting";
   if (l.state === "duplicate") return l.incoming || refund === "Expired" ? "Not accepted" : `Not accepted · refund ${refund}`;
   return stateWords(l.state, l.incoming);
 }

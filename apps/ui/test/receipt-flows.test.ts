@@ -9,7 +9,7 @@ import {
   NO_RECEIPT_SWAP,
   NO_SIGNATURE_HUB,
   PAID_ONCE_SAYS,
-  REVIEW_UNAVAILABLE,
+  REVIEW_WAITING,
   SYNC_EVERY_MS,
   acceptable,
   isReceiptText,
@@ -22,6 +22,7 @@ import {
   signedSendRequest,
   stateWords,
   syncDue,
+  waitingWords,
   type IssuedInvoice,
   type ReceiptHub,
   type ReceiptLine,
@@ -95,6 +96,16 @@ describe("preview, sync and local of receipt_action", () => {
     ]);
   });
 
+  test("only the app's own sync asks the core to accept what it can: local, list and a plain sync never do", async () => {
+    const c = core(() => []);
+    await receipts.sync(c, true);
+    await receipts.sync(c);
+    await receipts.local(c);
+    await receipts.list(c);
+    expect(c.asked).toEqual([{ action: "sync", accept: true }, { action: "sync" }, { action: "local" }, { action: "list" }]);
+    expect(await Bun.file("src/receipt-lines.ts").text()).toContain("receipts.sync(core, true)");
+  });
+
   test("local, sync and list are asked apart and read as the same lines, with their new fields", async () => {
     const c = core(() => [line({ receipt: "licash-proof:x", delivered: true, stale: true, at: null, fee_msat: 5 })]);
     const [local] = await receipts.local(c);
@@ -114,6 +125,7 @@ describe("preview, sync and local of receipt_action", () => {
 
   test("states of the new kinds are said, and an unknown one as it came", () => {
     for (const state of ["refunding", "unknown", "failed", "duplicate"]) expect(stateWords(state, true)).not.toBe(state);
+    expect(stateWords("unknown", true)).toBe("Waiting");
     expect(stateWords("duplicate", false)).toBe("Another payment of this order was accepted");
     expect(stateWords("mystery", false)).toBe("mystery");
   });
@@ -135,7 +147,10 @@ describe("preview, sync and local of receipt_action", () => {
     expect(needsInspect(line({ state: "unknown" }))).toBe(true);
     expect(needsInspect(line({ stale: true }))).toBe(true);
     expect(needsInspect(line())).toBe(false);
-    expect(REVIEW_UNAVAILABLE).toContain("Review unavailable");
+    expect(waitingWords({ protection: "Waiting for your wallet to check the chain." })).toBe("Waiting for your wallet to check the chain.");
+    expect(waitingWords({ protection: "  " })).toBe(REVIEW_WAITING);
+    expect(waitingWords({})).toBe(REVIEW_WAITING);
+    expect(REVIEW_WAITING).not.toMatch(/unknown|not known|unavailable/i);
   });
 });
 
@@ -254,6 +269,8 @@ describe("what a row of Activity says of a receipt or an invoice", () => {
     expect(receiptNote(line({ incoming: false, state: "duplicate" }), "Expired")).toBe("Not accepted");
     expect(receiptNote(line({ incoming: true, state: "duplicate" }), "in 23 h")).toBe("Not accepted");
     expect(receiptNote(line({ state: "failed" }), "")).toBe("Failed");
+    expect(receiptNote(line({ state: "unknown", stale: true }), "")).toBe("Checking…");
+    expect(receiptNote(line({ state: "unknown" }), "")).toBe("Waiting");
     expect(receiptNote(line({ state: "mystery" }), "")).toBe("mystery");
   });
 
@@ -323,7 +340,7 @@ describe("the screens and their tags", () => {
 
   test("the live calls sync and read local, and the sync is bounded", async () => {
     const lines = await read("receipt-lines.ts");
-    expect(lines).toContain("receipts.sync(core)");
+    expect(lines).toContain("receipts.sync(core, true)");
     expect(lines).toContain("receipts.local(core)");
     expect(lines).not.toContain("receipts.list(");
     expect(lines).toContain("syncDue(lastSync, now)");

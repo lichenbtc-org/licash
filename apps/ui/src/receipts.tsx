@@ -18,7 +18,6 @@ import {
   NEEDS_DESCRIPTION,
   NO_INVOICE_HUB,
   ONE_TIME_SAYS,
-  REVIEW_UNAVAILABLE,
   acceptable,
   amountAndWords,
   expiresWords,
@@ -27,6 +26,7 @@ import {
   receipts,
   receiptsAre,
   stateWords,
+  waitingWords,
   type ReceiptHandover,
   type ReceiptHub,
   type ReceiptInspection,
@@ -148,9 +148,10 @@ export function HandoverResult(props: { handover: ReceiptHandover; done: () => v
  * A payment offered to this wallet, to accept or leave: what it says, the
  * core's note of what accepting leaves unprotected (only where it says there
  * is some), and Accept only where the hub says it is still pending. Anything
- * else says where it stands, and unknown can be asked again.
+ * else says where it stands; where the hub has not said, the core's reason
+ * is shown and the check can be made again.
  */
-export function AcceptPanel(props: { text: string; inspected: ReceiptInspection; recheck: () => void; done: () => void; notNow: () => void }) {
+export function AcceptPanel(props: { text: string; inspected: ReceiptInspection; recheck: () => Promise<void>; done: () => void; notNow: () => void }) {
   const core = useCore();
   const { refresh } = useReceiptLines();
   const { until } = useExpiry();
@@ -178,6 +179,7 @@ export function AcceptPanel(props: { text: string; inspected: ReceiptInspection;
     }
   };
   const can = acceptable(i);
+  const unsaid = i.state === undefined || i.state === "unknown";
   return (
     <div data-testid="receipt-offer">
       <ReceiptHead amount_msat={i.amount_msat} description={i.description} amountTestid="offer-amount" forTestid="offer-description" />
@@ -186,13 +188,19 @@ export function AcceptPanel(props: { text: string; inspected: ReceiptInspection;
         <Line label="Expires" value={until(i.expiry)} testid="offer-expiry" />
       </Group>
       {can && i.protection ? <p class="quiet wrap" data-testid="receipt-protection">{i.protection}</p> : null}
-      {!can ? <p class={i.state === "pending" || i.state === undefined || i.state === "unknown" ? "hint error" : "quiet"} data-testid="receipt-unavailable">{i.state === undefined || i.state === "unknown" ? REVIEW_UNAVAILABLE : `This payment is ${stateWords(i.state, true).toLowerCase()}: it can't be accepted.`}</p> : null}
+      {!can ? <p class={i.state === "pending" ? "hint error" : "quiet"} data-testid="receipt-unavailable">{unsaid ? waitingWords(i) : `This payment is ${stateWords(i.state!, true).toLowerCase()}: it can't be accepted.`}</p> : null}
       {failure ? <Problem title="Couldn't accept" failure={failure} /> : null}
-      <Actions>
-        {can ? <Button label="Accept" onClick={accept} disabled={busy} testid="receipt-accept" /> : null}
-        {!can && (i.state === undefined || i.state === "unknown") ? <Button label="Check again" onClick={props.recheck} testid="receipt-recheck" /> : null}
-        <Button label="Not now" kind="quiet" onClick={props.notNow} disabled={busy} testid="receipt-not-now" />
-      </Actions>
+      {!can && unsaid ? (
+        <Actions row>
+          <Button label="Not now" kind="quiet" onClick={props.notNow} testid="receipt-not-now" />
+          <Button label="Check again" onClick={props.recheck} testid="receipt-recheck" />
+        </Actions>
+      ) : (
+        <Actions>
+          {can ? <Button label="Accept" onClick={accept} disabled={busy} testid="receipt-accept" /> : null}
+          <Button label="Not now" kind="quiet" onClick={props.notNow} disabled={busy} testid="receipt-not-now" />
+        </Actions>
+      )}
     </div>
   );
 }

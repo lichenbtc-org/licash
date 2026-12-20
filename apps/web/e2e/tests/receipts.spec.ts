@@ -3,9 +3,9 @@
 // flows, end to end, as a person does them: an invoice the merchant makes in
 // Receive's Other tab (Invoice) and the payer pastes in Send, and a static
 // Licash code the payer pastes in Send and pays with Require signed receipt on.
-// The merchant accepts the first from Incoming review (after Activity asks the
-// hubs), the second from the payment text handed over and pasted in Send. The
-// payer's receipt is then verified from its sheet in Activity and from Activity's
+// The merchant's wallet accepts the first by itself (an invoice it issued, on its
+// next sync), the merchant accepts the second from the payment text handed over
+// and pasted in Send. The payer's receipt is then verified from its sheet in Activity and from Activity's
 // Verify receipt. Two wallets, one story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
@@ -214,7 +214,7 @@ test("2. the merchant makes an invoice in Receive's Other tab", async () => {
   expect(invoice.url).toContain("127.0.0.1:38338");
 });
 
-test("3. the payer pastes the invoice in Send and locks the payment, and the merchant accepts it from Incoming review", async () => {
+test("3. the payer pastes the invoice in Send and locks the payment, and the merchant's wallet accepts it by itself", async () => {
   test.setTimeout(10 * MINUTE);
   await pasteInSend(a, invoiceText);
   const review = a.getByTestId("receipt-review-invoice");
@@ -235,24 +235,12 @@ test("3. the payer pastes the invoice in Send and locks the payment, and the mer
   expect(handed.description).toBe(INVOICE_FOR);
   await done.getByTestId("receipt-done").click();
 
-  // Locked, not paid: the merchant has nothing until they accept.
-  expect(await balanceOf(b)).toBe(0);
-  await expect(async () => {
-    await refreshReceipts(b);
-    await home(b);
-    await expect(b.getByTestId("incoming-review-line").filter({ hasText: INVOICE_FOR })).toBeVisible({ timeout: 5_000 });
-  }).toPass({ timeout: 3 * MINUTE, intervals: [3_000] });
-  await b.getByTestId("incoming-review-line").filter({ hasText: INVOICE_FOR }).click();
-  const offer = b.getByTestId("receipt-offer");
-  await expect(offer).toBeVisible({ timeout: MINUTE });
-  await expect(offer.getByTestId("offer-amount")).toContainText("2,000");
-  await expect(offer.getByTestId("offer-description")).toHaveText(INVOICE_FOR);
-  await expect(offer.getByTestId("offer-hub")).toContainText("127.0.0.1:38338");
-  await offer.getByTestId("receipt-accept").click({ timeout: MINUTE });
-  await b.getByTestId("receipt-accepted-done").click({ timeout: MINUTE });
+  // The merchant issued this invoice, so the wallet accepts its payment by itself on a sync: nothing to tap.
+  await receiptRow(b, "2,000", /^(Receipt|Paid)$/);
   await expect
     .poll(() => balanceOf(b), { timeout: 4 * MINUTE, intervals: [5_000] })
     .toBeGreaterThan(INVOICED * 0.9);
+  await expect(b.getByTestId("incoming-review")).toHaveCount(0);
 });
 
 test("4. the payer's receipt for the invoice is viewed and verified from its Activity row", async () => {

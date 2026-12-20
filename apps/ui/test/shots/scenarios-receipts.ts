@@ -105,15 +105,28 @@ interface Setup {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+const UNKNOWN_TEXT = text("licash-receipt:", "unk1q3w");
+const WAITING = "Waiting for your wallet to check the chain.";
+
 function receiptAction(setup: Setup) {
+  let held = (setup.lines ?? []) as Record<string, unknown>[];
   return async (args: Record<string, unknown>) => {
-    const request = JSON.parse(args.request as string) as { action: string; text?: string };
+    const request = JSON.parse(args.request as string) as { action: string; text?: string; accept?: boolean };
     switch (request.action) {
       case "hubs":
         await sleep(setup.hubsDelay ?? 1500);
         return JSON.stringify(hubs(setup.many === true, setup.noSignatures !== true));
       case "inspect":
-        return JSON.stringify({ height: TOP, ...(request.text?.startsWith("licash-proof:") ? inspected.proof : request.text === OFFER_TEXT ? inspected.offer : inspected.invoice) });
+        return JSON.stringify({
+          height: TOP,
+          ...(request.text?.startsWith("licash-proof:")
+            ? inspected.proof
+            : request.text === OFFER_TEXT
+              ? inspected.offer
+              : request.text === UNKNOWN_TEXT
+                ? { ...inspected.offer, state: "unknown", protection: WAITING }
+                : inspected.invoice),
+        });
       case "invoice":
         return JSON.stringify({ text: text("licash-receipt:", "new1q2z"), expiry: TOP + DAY, height: TOP });
       case "invoices":
@@ -126,10 +139,13 @@ function receiptAction(setup: Setup) {
         return JSON.stringify({ text: OFFER_TEXT, id: ids.lock, expiry: TOP + DAY, delivered: request.action === "send" });
       case "accept":
         return JSON.stringify({ id: ids.offer });
-      case "list":
       case "sync":
+        // Asked to accept: the payments of invoices this wallet issued become paid.
+        if (request.accept) held = held.map((l) => (l.incoming === true && l.state === "pending" && l.attribution === "invoice" ? { ...l, state: "paid", receipt: PROOF_TEXT } : l));
+        return JSON.stringify(held);
+      case "list":
       case "local":
-        return JSON.stringify(setup.lines ?? []);
+        return JSON.stringify(held);
       default:
         throw { kind: "unavailable", message: `the mock has no receipt action ${request.action}` };
     }
@@ -192,6 +208,8 @@ async function toRequireReview(page: Page) {
 }
 
 const withLines = { lines, invoices };
+const incomingInvoicePayment = line({ id: "d4e6", amount_msat: 2_100_000, description: "Two coffees", attribution: "invoice", text: INVOICE_TEXT, at: at(120) });
+const unknownLine = line({ id: "u9k1", state: "unknown", stale: true, text: UNKNOWN_TEXT, description: "Order 1050" });
 const openRow = (index: number) => async (page: Page) => {
   await toActivity(page);
   await page.getByTestId("activity").nth(index).click();
@@ -383,6 +401,25 @@ export const scenariosReceipts: Record<string, Scenario> = {
       await toActivity(page);
       await page.getByTestId("activity-receipt-verify").waitFor();
       await page.getByTestId("row-receipt").first().waitFor();
+    },
+  },
+  "receipts-activity-auto-accepted": {
+    state: open,
+    receipts: true,
+    answers: make({ lines: [incomingInvoicePayment, ...lines.slice(1)], invoices }),
+    script: async (page) => {
+      await toActivity(page);
+      await page.getByTestId("row-receipt").filter({ hasText: "Receipt" }).first().waitFor();
+    },
+  },
+  "receipts-incoming-unknown-sheet": {
+    state: open,
+    receipts: true,
+    answers: make({ lines: [unknownLine], invoices: [] }),
+    script: async (page) => {
+      await toActivity(page);
+      await page.getByTestId("activity").first().click();
+      await page.getByTestId("receipt-unavailable").waitFor();
     },
   },
   "receipts-activity-pending": {
