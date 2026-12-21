@@ -314,10 +314,14 @@ impl Eco {
     async fn new(stock: u64, terms: swaps::Chain) -> Self {
         let net = Net::new();
         net.start_timed(A, FEE, TIMED);
+        Self::at(net, stock, terms, 0x50).await
+    }
+
+    async fn at(net: Arc<Net>, stock: u64, terms: swaps::Chain, seed: u8) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let wallet = Wallet::create(
             &dir.path().join("wallet.sqlite"),
-            &[0x50; 32],
+            &[seed; 32],
             ChainProfile::Core30DefaultRegtest,
             Link(net.clone()),
         )
@@ -2652,6 +2656,8 @@ async fn locks_made_ahead_are_declined_once_too_close_to_their_expiry() {
 /// the provider (MuSig2, adaptor signature of the lock's point) and claims
 /// on Bitcoin, which gives the provider the scalar that claims the lock.
 mod ptlc_payouts {
+    mod confidential;
+
     use super::*;
     use bitcoin::{
         consensus::serialize,
