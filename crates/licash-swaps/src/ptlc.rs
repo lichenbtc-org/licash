@@ -475,7 +475,7 @@ CREATE TABLE provider_ptlc_legs (
         let path = provider(&dir);
         let s = store::Store::open(&path).unwrap();
         assert_eq!(version(&path), None);
-        assert!(!s.read(|c| present(c)).unwrap());
+        assert!(!s.read(present).unwrap());
         assert!(s.read(|c| load(c, &[1; 32], false)).unwrap().is_none());
         let tables: i64 = raw(&path)
             .query_row(
