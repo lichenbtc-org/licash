@@ -610,8 +610,11 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
     let alice = Wallet::open(dir, None).unwrap();
     assert_eq!((alice.network(), alice.tor()), (Network::Regtest, false));
 
-    // No hub: nothing to scan with or move to.
-    assert!(invalid(alice.scan(light.clone())).contains("no hub trusted serves"));
+    // No hub: Bitcoin is looked in all the same, with no tweaks to find
+    // silent payments with, and nothing to move to.
+    let looked = alice.scan(light.clone()).unwrap();
+    assert!(!looked.tweaks);
+    assert_eq!((looked.found, looked.found_value), (0, 0));
     assert!(
         invalid(alice.move_to_licash(light.clone())).contains("Coins can't be moved to Licash now")
     );
@@ -919,6 +922,47 @@ fn a_phone_paid_at_its_fallback_address_finds_it_and_shows_the_next() {
     assert_eq!(alice.balance().unwrap().onchain, 3_000);
     let next = alice.bitcoin_code(None).unwrap().address.unwrap();
     assert_ne!(next, address);
+}
+
+#[test]
+fn a_phone_with_no_hub_finds_what_its_fallback_address_was_paid_and_the_silent_payments_once_a_hub_serves_tweaks(
+) {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let born = net.height();
+    let alice = Wallet::create(net.dir("alice"), Network::Regtest, born, None).unwrap();
+    assert!(alice.hubs().unwrap().is_empty());
+    let code = alice.bitcoin_code(None).unwrap();
+    assert_eq!(code.silent, None);
+    let address = code.address.expect("a fallback address");
+    // The same words with a hub, for the silent payment address it would give.
+    let twin = Wallet::from_phrase(
+        net.dir("twin"),
+        alice.backup_phrase().unwrap(),
+        Network::Regtest,
+        Some(born),
+        None,
+    )
+    .unwrap();
+    twin.add_hub(net.url.clone()).unwrap();
+    let silent = twin.bitcoin_code(None).unwrap();
+    net.mine(1, vec![net.pay_silent(&silent.text, 2_000, 1)]);
+    let silent_block = net.height();
+    net.mine(1, vec![net.pay_plain(&address, 3_000, 2)]);
+    let plain_block = net.height();
+
+    let first = alice.scan(light.clone()).unwrap();
+    assert!(!first.tweaks);
+    assert_eq!((first.found, first.found_value), (1, 3_000));
+    assert_eq!(light.fetched(), [plain_block]);
+    assert_eq!(alice.balance().unwrap().onchain, 3_000);
+    assert_ne!(alice.bitcoin_code(None).unwrap().address.unwrap(), address);
+
+    alice.add_hub(net.url.clone()).unwrap();
+    assert_eq!(scan(&alice, &light).1, 5_000);
+    assert!(light.fetched().contains(&silent_block));
+    assert_eq!(alice.balance().unwrap().onchain, 5_000);
+    assert!(alice.scan(light.clone()).unwrap().tweaks);
 }
 
 #[test]

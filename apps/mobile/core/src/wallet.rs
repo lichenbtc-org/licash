@@ -1638,10 +1638,12 @@ impl Wallet {
 
     /// Look for payments on Bitcoin in the next blocks of `chain`, and
     /// broadcast again the wallet's spends not in a block yet once caught
-    /// up. Called until `next` passes `height`, once a hub is trusted. With
+    /// up. Called until `next` passes `height`. With
     /// the tweaks of every hub trusted serving them, of each block those
     /// any of them serves; without, of blocks no hub trusted serves tweaks
-    /// of, for the fallback addresses and the coins held only.
+    /// of (all of them if none is trusted), for the fallback addresses and
+    /// the coins held only: silent payments are found once a hub serves
+    /// their tweaks, the blocks looked in without them looked in again then.
     pub fn scan(&self, chain: Arc<dyn ChainSource>) -> Result<Scan, LicashError> {
         self.scan_with(chain, None)
     }
@@ -1670,11 +1672,6 @@ impl Wallet {
     ) -> Result<Scan, LicashError> {
         let _timed = crate::log::timed("scan");
         let _background = licash_wallet::Background::enter();
-        if self.wallet.hubs()?.is_empty() {
-            return Err(LicashError::invalid(
-                "no hub trusted serves what finds payments on Bitcoin",
-            ));
-        }
         if self.wallet.silent_next()?.is_none() {
             // Recorded before any block is looked in.
             let from = self.first_block(chain.as_ref())?;

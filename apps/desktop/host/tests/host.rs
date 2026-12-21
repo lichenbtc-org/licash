@@ -229,6 +229,39 @@ impl Net {
     }
 }
 
+impl Net {
+    /// A payment of `value` to `address` from coin `n` of a payer's, of a
+    /// script-hash input, which silent payments skip.
+    fn pay_plain(&self, address: &str, value: u64, n: u8) -> Transaction {
+        let address: bitcoin::Address<bitcoin::address::NetworkUnchecked> =
+            address.parse().unwrap();
+        let script = ScriptBuf::from_bytes(vec![0x51]);
+        let previous_output = OutPoint::new(Txid::from_byte_array([n; 32]), 0);
+        let spent = ScriptBuf::new_p2wsh(&script.wscript_hash());
+        self.backend
+            .lock()
+            .unwrap()
+            .outside
+            .insert(previous_output, spent);
+        let mut witness = Witness::new();
+        witness.push(script.as_bytes());
+        Transaction {
+            version: transaction::Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness,
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(value),
+                script_pubkey: address.assume_checked().script_pubkey(),
+            }],
+        }
+    }
+}
+
 /// A host of `dir`, and the states it told, in turn.
 fn start(dir: &std::path::Path) -> (Arc<Host>, Arc<Mutex<Vec<State>>>) {
     let told = Arc::new(Mutex::new(Vec::new()));
@@ -356,6 +389,34 @@ fn a_wallet_made_through_calls_finds_its_coins_on_esplora() {
     restored.round();
     let balance = call(&restored, "balance", Value::Null);
     assert_eq!(balance["onchain"], 50_000, "{balance}");
+}
+
+/// A wallet trusting no hub still looks in blocks in a round: a payment to
+/// its fallback address is found, with no problem told for the hubs it has
+/// none of; one to its silent payment address waits for a hub's tweaks.
+#[test]
+fn a_wallet_with_no_hub_finds_what_its_fallback_address_was_paid_in_a_round() {
+    let net = Net::new();
+    let (host, _) = start(&net.dir("desktop"));
+    call(
+        &host,
+        "create",
+        json!({"network": "regtest", "chain": net.esplora}),
+    );
+    assert_eq!(call(&host, "hubs", Value::Null), json!([]));
+    let code = call(&host, "bitcoin_code", json!({}));
+    assert_eq!(code["silent"], Value::Null, "{code}");
+    let address = code["address"].as_str().unwrap().to_owned();
+    net.mine(1, vec![net.pay_plain(&address, 3_000, 1)]);
+    net.mine(1, Vec::new());
+    host.round();
+    let state = host.state();
+    assert!(state.problem.is_none(), "{:?}", state.problem);
+    let scan = state.scan.expect("looked in blocks");
+    assert!(scan.next > scan.height, "{scan:?}");
+    assert_eq!((scan.found, scan.tweaks), (1, false), "{scan:?}");
+    let balance = call(&host, "balance", Value::Null);
+    assert_eq!(balance["onchain"], 3_000, "{balance}");
 }
 
 /// A coin found on Bitcoin is listed, quoted and sent whole to an address

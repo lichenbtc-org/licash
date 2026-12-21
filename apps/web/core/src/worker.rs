@@ -1518,11 +1518,8 @@ async fn scan_step() -> bool {
     if !marker && birthday.is_none() {
         return false;
     }
-    // Nothing to read Bitcoin from, or no hub yet to find payments with.
+    // Nothing to read Bitcoin from.
     let Some(base) = base else { return false };
-    if wallet.hubs().map_or(true, |hubs| hubs.is_empty()) {
-        return false;
-    }
     let (filters, relayed) =
         WORKER.with_borrow_mut(|worker| (worker.filters(), worker.relayed.clone()));
     let chain = Esplora::new(base, wallet.network(), Fetch)

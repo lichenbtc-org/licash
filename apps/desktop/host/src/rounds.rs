@@ -150,9 +150,7 @@ impl Host {
             }
         };
         let urls: Vec<String> = hubs.iter().map(|hub| hub.url.clone()).collect();
-        if hubs.is_empty() {
-            return self.finish(&open, asked, &urls, problems);
-        }
+        let hubless = hubs.is_empty();
         let due = lock(&self.learned).is_none_or(|at| at.elapsed() > RELEARN);
         if due {
             // Not holding the wallet: what a hub tells is kept in one write,
@@ -274,6 +272,10 @@ impl Host {
             None
         };
         lock(&self.health).relays = relays;
+        if hubless {
+            // Only Bitcoin is read without a hub: what asks one waits for it.
+            return self.finish(&open, asked, &urls, problems);
+        }
         {
             let _held = self.hold();
             match w.top_up_bridges() {
