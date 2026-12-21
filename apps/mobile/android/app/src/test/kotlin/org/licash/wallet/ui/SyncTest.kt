@@ -168,8 +168,11 @@ class SyncTest {
             Link("Bitcoin", Reach.UP, "Up to date, block 900, 2 nodes"),
             chain(Ui(chain = caughtUp, hubs = hubs, scan = done, developer = true)).single(),
         )
-        // No hub yet: payments are not looked for, and Bitcoin is not behind.
-        assertEquals(Reach.UP, chain(Ui(chain = caughtUp)).single().reach)
+        // No hub yet: the coins of its addresses are looked for all the same.
+        val noHub = Ui(chain = caughtUp)
+        assertEquals(Reach.GOING, chain(noHub).single().reach)
+        assertEquals(Reach.GOING, chain(noHub.copy(scan = scan(800u, 500u, 900u, tweaks = false))).single().reach)
+        assertEquals(Reach.UP, chain(noHub.copy(scan = scan(800u, 901u, 900u, tweaks = false))).single().reach)
         assertEquals(Link("Bitcoin", Reach.GOING, "Looking for Bitcoin nodes"), chain(Ui(hubs = hubs)).single())
 
         val ready = TorStatus(percent = 100u.toUByte(), ready = true, summary = "done", blocked = null)
@@ -273,7 +276,7 @@ class SyncTest {
         assertEquals("Up to date", stages(ui).last().detail)
         assertFalse(catchingUp(ui))
         val fallback = ui.copy(scan = scan(from = 800u, next = 901u, height = 900u, tweaks = false))
-        assertEquals("Up to date, fallback addresses only", stages(fallback).last().detail)
+        assertEquals("Up to date, silent payments not looked for", stages(fallback).last().detail)
     }
 
     @Test
@@ -308,8 +311,17 @@ class SyncTest {
     }
 
     @Test
-    fun without_a_hub_payments_wait_for_one() {
-        assertEquals("Choose a hub first", stages(Ui(chain = caughtUp)).last().detail)
+    fun without_a_hub_payments_are_looked_for_all_the_same() {
+        val starting = stages(Ui(chain = caughtUp)).last()
+        assertEquals(Progress.DOING, starting.state)
+        assertEquals("Starting", starting.detail)
+        assertTrue(bitcoinBehind(Ui(chain = caughtUp)))
+        val scanning = stages(Ui(chain = caughtUp, scan = scan(800u, 850u, 900u, tweaks = false))).last()
+        assertEquals(Progress.DOING, scanning.state)
+        assertEquals("Block 850 of 900, 51 to go (49%)", scanning.detail)
+        val done = Ui(chain = caughtUp, scan = scan(800u, 901u, 900u, tweaks = false))
+        assertEquals("Up to date, silent payments not looked for", stages(done).last().detail)
+        assertFalse(bitcoinBehind(done))
     }
 
     @Test
@@ -320,8 +332,10 @@ class SyncTest {
         assertTrue(behind(Ui(chain = caughtUp, hubs = hubs)))
         assertTrue(behind(Ui(chain = caughtUp, hubs = hubs, scan = scan(100u, 500u, 900u))))
         assertFalse(behind(Ui(chain = caughtUp, hubs = hubs, scan = scan(100u, 901u, 900u))))
-        // Waiting for her to choose a hub is not catching up.
-        assertFalse(behind(Ui(chain = caughtUp)))
+        // With no hub the chain is still looked in: behind until it is.
+        assertTrue(behind(Ui(chain = caughtUp)))
+        assertTrue(behind(Ui(chain = caughtUp, scan = scan(100u, 500u, 900u, tweaks = false))))
+        assertFalse(behind(Ui(chain = caughtUp, scan = scan(100u, 901u, 900u, tweaks = false))))
         assertTrue(behind(Ui(chain = ChainStatus())))
     }
 

@@ -172,7 +172,9 @@ and behind its chart button Stats, what the history came to, what a payment
 cost and how it was made behind its line, what a word means
 behind its (i). Times are said as times, never as blocks; ids, notes and
 providers show in advanced mode only. With no hub, Receive offers to add
-one instead of making a Licash address. While a new
+one instead of making a Licash address, and its Onchain tab says "Silent
+payments are found once you add a hub. Payments to this address arrive
+without one." with a button to add one. While a new
 wallet first catches up with Bitcoin, Home says the step under way in
 plain words and how far (each step, block numbers and all, in advanced
 mode), the headers this release pins counted as downloaded, then as
@@ -482,7 +484,8 @@ LNURL, which payers reach without the name). A way not open says why, grayed
 out in Other (no hub or provider taking Lightning, no hub indexing silent payments,
 no provider taking donations, or still looking for one). Tapping a hub in Settings lists its fees. Silent payments
 before the first block the hub indexed are not found; payments to the
-fallback address are, from the day before the wallet was made.
+fallback address are, from the day before the wallet was made, with or
+without a hub: a wallet with no hub looks for these alone.
 
 Send pays Bitcoin addresses and silent payment addresses from notes too (a
 `bitcoin:` code at its `sp=` address first), through a swap provider paying
@@ -1200,6 +1203,17 @@ gives the notes up: `giveUpNotes` sets the wallet as it was aside in
 before to read), makes it a wallet of this build, and the app opens it.
 Whatever is worth something or under way is given up only after a second
 confirmation.
+
+The wallet opened this way has no hub. It still looks in the chain for
+the coins of its addresses (the fallback addresses and the coins it holds),
+with no hub asked, so coins sent to its Onchain address are found and
+counted as they were, and the sync steps that need a hub (learning what
+hubs serve, the mailbox, offering a contract, bridge top-ups, bearer
+notes and the contracts) are skipped. Silent payments are looked for only
+once a hub serving their tweaks is added: Receive's Onchain tab says so,
+and the sync's last step reads "Up to date, silent payments not looked
+for" until then. A problem left from the failed opening is cleared once
+the wallet opens.
 
 ## Upgrading from note format v5
 

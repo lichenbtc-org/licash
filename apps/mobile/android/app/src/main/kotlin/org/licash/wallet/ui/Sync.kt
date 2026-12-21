@@ -140,10 +140,6 @@ fun stages(ui: Ui): List<Stage> {
         "Block ${block(filters)}",
         fraction(0, filters, headers),
     )
-    if (ui.hubs.isEmpty()) {
-        add(PAYMENTS, false, "Choose a hub first", "", waiting = "Choose a hub first")
-        return out
-    }
     val scan = ui.scan
     if (scan == null) {
         add(PAYMENTS, false, "Starting", "")
@@ -161,7 +157,7 @@ fun stages(ui: Ui): List<Stage> {
         else -> "Block ${block(next)} of ${block(reachable)}, ${block(reachable - next + 1)} to go" +
             shown(fraction(from, next, reachable + 1))
     }
-    val finished = "Up to date" + if (scan.tweaks) "" else ", fallback addresses only"
+    val finished = "Up to date" + if (scan.tweaks) "" else ", silent payments not looked for"
     add(PAYMENTS, looked && !newer, doing, finished, fraction(from, next, reachable + 1).takeIf { !looked })
     return out
 }
@@ -246,7 +242,7 @@ internal const val NEEDS_TOR = "Needs Tor: turn it on in Settings, Network"
 
 /**
  * The app's connections: Tor if on, then Bitcoin, up once caught up (a
- * wallet with no hub yet does not look for payments, and is not behind).
+ * wallet with no hub yet looks for the coins of its addresses only).
  * Once the wallet has caught up, Bitcoin stays up while it keeps up with
  * new blocks as usual: behind only once `stale`, [STALE_MS] behind.
  */
@@ -295,10 +291,8 @@ fun links(ui: Ui, stale: Boolean = true): List<Link> {
     return out
 }
 
-/** The step of catching up with Bitcoin under way, if any: not Tor's, nor looking for payments with no hub. */
-internal fun bitcoinStep(ui: Ui): Stage? = stages(ui).firstOrNull {
-    it.state != Progress.DONE && it.name != TOR && !(it.name == PAYMENTS && ui.hubs.isEmpty())
-}
+/** The step of catching up with Bitcoin under way, if any: not Tor's. */
+internal fun bitcoinStep(ui: Ui): Stage? = stages(ui).firstOrNull { it.state != Progress.DONE && it.name != TOR }
 
 /** Whether Bitcoin is behind now, as its connection says once [STALE_MS] long. */
 internal fun bitcoinBehind(ui: Ui): Boolean = bitcoinStep(ui) != null

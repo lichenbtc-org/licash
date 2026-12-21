@@ -584,7 +584,7 @@ class Engine(context: Context) {
                 runCatching { configured(Wallet.open(walletDir, tor())) }
                     .onSuccess { opened ->
                         wallet = opened
-                        state.update { it.copy(unopened = null, upgrade = null) }
+                        state.update { it.copy(unopened = null, upgrade = null, problem = null) }
                     }
                     .onFailure { e ->
                         AppLog.warn("opening the wallet", e)
@@ -1067,8 +1067,10 @@ class Engine(context: Context) {
         // Nothing to ask of it before it starts.
         if (status.importing >= 0) return
         var hubs = wallet?.let { local { w -> w.hubs() } } ?: return
-        if (hubs.isEmpty()) return
-        if (!hubsLearned || System.currentTimeMillis() - hubsLearnedAt > HUBS_MS) {
+        // Without a hub the chain is still looked in: the coins of the
+        // wallet's addresses are found, its silent payments are not.
+        val hubbed = hubs.isNotEmpty()
+        if (hubbed && (!hubsLearned || System.currentTimeMillis() - hubsLearnedAt > HUBS_MS)) {
             learnHubs(hubs)
             hubs = local { it.hubs() }
         }
@@ -1141,7 +1143,7 @@ class Engine(context: Context) {
         } catch (e: LicashException) {
             failed("finishing what is under way", e)
         }
-        lookIntoBearers()
+        if (hubbed) lookIntoBearers()
         // With the chain as it is: a claim waits for the provider's coin.
         if (status.synced) {
             try {
@@ -1149,7 +1151,7 @@ class Engine(context: Context) {
             } catch (e: LicashException) {
                 failed("paying out on Bitcoin", e)
             }
-            resumeContracts(chain)
+            if (hubbed) resumeContracts(chain)
             // Its balance looked for, and a withdrawal made if due.
             try {
                 locked { it.runCold(chain) }
@@ -1168,7 +1170,7 @@ class Engine(context: Context) {
             relaysStand(reached)
         }
         // Only with every coin found: a partial look could move part.
-        if (caughtUp) {
+        if (caughtUp && hubbed) {
             try {
                 offer()
             } catch (e: LicashException) {
@@ -1176,12 +1178,14 @@ class Engine(context: Context) {
             }
         }
         // Bridges whose rules say so topped up out of the notes: each on its own.
-        try {
-            locked { it.topUpBridges() }.forEach { t ->
-                t.error?.let { AppLog.info("a top-up of a bridge deferred: $it") }
+        if (hubbed) {
+            try {
+                locked { it.topUpBridges() }.forEach { t ->
+                    t.error?.let { AppLog.info("a top-up of a bridge deferred: $it") }
+                }
+            } catch (e: LicashException) {
+                AppLog.info("bridge top-ups deferred: ${explain(e)}")
             }
-        } catch (e: LicashException) {
-            AppLog.info("bridge top-ups deferred: ${explain(e)}")
         }
         state.update { it.copy(problem = problems.firstOrNull()) }
         refresh()

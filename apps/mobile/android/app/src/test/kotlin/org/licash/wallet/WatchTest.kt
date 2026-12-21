@@ -68,6 +68,10 @@ class WatchTest {
         assertTrue(catchUpOutOfSight(Ui(chain = ChainStatus(importing = 3)), 0))
         assertTrue(catchUpOutOfSight(Ui(chain = ChainStatus(height = 10, peerHeight = 1_000)), 0))
         assertTrue(catchUpOutOfSight(caught.copy(scan = scan(10u)), 0))
+        // No hub: the chain is looked in all the same.
+        val hubless = Ui(chain = synced, scan = scan(10u).copy(tweaks = false))
+        assertTrue(catchUpOutOfSight(hubless, 0))
+        assertFalse(catchUpOutOfSight(hubless.copy(scan = scan(1_001u).copy(tweaks = false)), CATCH_UP_AFTER_MS))
         // Unsynced, its peers' height unknown yet: after a while.
         assertFalse(catchUpOutOfSight(Ui(chain = ChainStatus(height = 10)), 0))
     }

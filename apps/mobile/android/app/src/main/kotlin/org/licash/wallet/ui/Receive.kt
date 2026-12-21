@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -186,6 +187,16 @@ internal fun licashCodeOpen(loaded: Boolean, hubs: Int): Boolean = loaded && hub
 
 /** Said in place of the Licash code while no hub is added: nobody can pay it. */
 internal const val NO_HUB = "Add a hub to get a Licash address."
+
+/**
+ * Whether the Onchain tab warns that silent payments are found only with a
+ * hub: on that tab, the hubs `loaded` and none added. The address itself is
+ * found without one.
+ */
+internal fun silentNeedsHub(way: Way, loaded: Boolean, hubs: Int): Boolean = way == Way.BITCOIN && loaded && hubs == 0
+
+/** Said on the Onchain tab while no hub is added: what is found without one, and what is not. */
+internal const val SILENT_NEEDS_HUB = "Silent payments are found once you add a hub. Payments to this address arrive without one."
 
 /** Said in place of the Licash code while the hubs are still loading. */
 internal const val LOADING_HUBS = "Loading your hubs…"
@@ -833,6 +844,18 @@ internal fun Receive(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+            }
+            if (silentNeedsHub(way, ui.loaded, hubUrls.size)) {
+                Text(
+                    SILENT_NEEDS_HUB,
+                    modifier = Modifier.padding(top = 8.dp).testTag("silent-needs-hub"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                if (addHub != null && !editing) {
+                    TextButton(onClick = addHub, modifier = Modifier.testTag("add-hub")) { Text("Add a hub") }
+                }
             }
             invoiceOnlineWords(way, request).takeIf { !editing }?.let {
                 Text(

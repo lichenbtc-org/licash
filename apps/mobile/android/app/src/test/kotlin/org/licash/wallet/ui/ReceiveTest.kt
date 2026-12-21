@@ -30,6 +30,18 @@ class ReceiveTest {
         assertFalse(licashCodeOpen(loaded = false, hubs = 2))
         assertFalse(licashCodeOpen(loaded = true, hubs = 0))
         assertTrue(licashCodeOpen(loaded = true, hubs = 1))
+    }
+
+    @Test
+    fun the_onchain_tab_warns_of_silent_payments_only_with_no_hub() {
+        assertTrue(silentNeedsHub(Way.BITCOIN, loaded = true, hubs = 0))
+        assertFalse(silentNeedsHub(Way.BITCOIN, loaded = false, hubs = 0))
+        assertFalse(silentNeedsHub(Way.BITCOIN, loaded = true, hubs = 1))
+        assertFalse(silentNeedsHub(Way.CODE, loaded = true, hubs = 0))
+        assertEquals(
+            "Silent payments are found once you add a hub. Payments to this address arrive without one.",
+            SILENT_NEEDS_HUB,
+        )
         assertEquals("Add a hub to get a Licash address.", NO_HUB)
     }
 
