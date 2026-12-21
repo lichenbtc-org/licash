@@ -37,7 +37,7 @@ pub type Nonce = [u8; 66];
 /// A signer's partial signature: a scalar.
 pub type Partial = [u8; 32];
 
-fn signing(e: impl std::fmt::Display) -> Error {
+pub(crate) fn signing(e: impl std::fmt::Display) -> Error {
     Error::Signing(e.to_string())
 }
 
@@ -90,7 +90,7 @@ impl Htlc {
 
     /// Its keys aggregated as its internal key is, tweaked to its output
     /// key.
-    fn key_agg_context(&self) -> Result<KeyAggContext, Error> {
+    pub(crate) fn key_agg_context(&self) -> Result<KeyAggContext, Error> {
         let lift = |key: &bitcoin::secp256k1::XOnlyPublicKey| {
             let mut bytes = [2u8; 33];
             bytes[1..].copy_from_slice(&key.serialize());
@@ -118,7 +118,7 @@ impl Htlc {
 
 /// The key `secret` is of, of `htlc`'s two, as a scalar of its key of
 /// even y, and the other key, of even y.
-fn signer(htlc: &Htlc, secret: &SecretKey) -> Result<(Scalar, Point), Error> {
+pub(crate) fn signer(htlc: &Htlc, secret: &SecretKey) -> Result<(Scalar, Point), Error> {
     let mine = secret.x_only_public_key(&Secp256k1::signing_only()).0;
     let other = match mine {
         k if k == htlc.claim => htlc.refund,

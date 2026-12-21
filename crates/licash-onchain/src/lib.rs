@@ -7,6 +7,7 @@ pub mod cosign;
 pub mod deadline;
 pub mod deposit;
 pub mod key_agg;
+pub mod ptlc;
 pub mod silent;
 pub mod silent_claim;
 
