@@ -109,6 +109,16 @@ The address is the three public points, 99 bytes:
 
 A reader MUST refuse bytes whose length is not 99, and a point in them that does not decode, is not in the compressed form (its first byte is not `0x02` or `0x03`) or is the identity. Nothing in the address shows that its three secrets are independent. In JSON an address is `hex(99)`; the text forms a wallet shows are in [16-codes.md](16-codes.md).
 
+### Aggregate spend and hold keys
+
+A group can control either signing root with [MuSig2 (BIP327)](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki). For example, Alice and Bob can jointly control spending, a separate group of three can jointly authorize recovery, and a scan service can find outputs. Each group produces one BIP340 signature per note for its role. The address, proposal, claim size and verification rules stay the same.
+
+1. Agree on the ordered public keys for each role over an authenticated channel. Each participant checks that its own public key occupies the agreed position, recomputes both aggregate roots and checks all three compressed points of the address before accepting funds. Use separate keys for separate roles. The address alone cannot establish who controls a key.
+2. The scanner finds an output as in [Receiving](#receiving). The signing groups can use `Derivation::spend_tweak()` and `Derivation::hold_tweak()` respectively. Apply each as a **plain additive tweak** to the corresponding full aggregate point. Check the resulting x-only key against the note's $`P`$ or $`Q`$. Treat the tweaks as private metadata because they can link the note to the address.
+3. Each participant checks the proposed operation and the digest for its role. The spend group signs the owner authorization. The hold group signs the claim context for this note. Use a fresh signing session with fresh nonces for each signature. An independent group can also authorize a [signature lock](06-locks.md#choosing-the-signer) under its own key.
+
+MuSig2 requires every member of the chosen group. Plan for each member's availability through recovery deadlines. A policy allowing any two of three members requires a threshold scheme that produces BIP340 signatures. The [aggregate signing tests](../../crates/licash-onchain/tests/aggregate.rs) exercise key setup and signature verification in one process. A deployed wallet also needs authenticated coordination and backups of each participant's keys and group configuration.
+
 ## Paying an address
 
 **Reference:** `crates/licash/src/address.rs` (`Ephemeral`, `index`, `REFUND_INDEX`), `crates/licash/src/note.rs` (`Derivation`, `derive_output`, `bound_tweak`, `mask_amount`)

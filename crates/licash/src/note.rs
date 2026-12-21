@@ -599,6 +599,18 @@ impl Derivation {
         Ownership::from_seed(self.seed)
     }
 
+    /// Plain additive tweak of the compressed spend root for this output.
+    /// An external signer can check the resulting x-only key against `P`.
+    pub fn spend_tweak(&self) -> ScalarBytes {
+        bound_tweak(&self.spend_root, &self.seed)
+    }
+
+    /// Plain additive tweak of the compressed hold root for this output.
+    /// Check the resulting x-only key against `Q` before signing a claim.
+    pub fn hold_tweak(&self) -> ScalarBytes {
+        ScalarBytes::from_scalar(&hold_tweak(&self.hold_root, &self.spend_root, &self.seed))
+    }
+
     pub fn hold_key(&self, root: &HoldRoot) -> Result<ScalarBytes, Error> {
         if root.public() != self.hold_root {
             return Err(bad("hold root does not match receiving address"));
