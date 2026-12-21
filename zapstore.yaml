@@ -16,3 +16,4 @@ license: MIT
 tags: [bitcoin, lightning, ecash, wallet]
 images:
   - assets/android.png
+metadata_sources: [github]
