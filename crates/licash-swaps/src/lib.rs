@@ -28,7 +28,11 @@
 //! provider swaps only between hubs where that fits: hub `from`'s window
 //! must be the longer. With no contract at hub `to`, it locks nothing there
 //! but at a hub its operator trusts. The provider makes no such request
-//! itself: it alerts its operator with the deadline.
+//! itself: it alerts its operator with the deadline, timed by the depth
+//! signed into its lock, whatever the hub announces after it. The provider
+//! locks at most at the depth its hub last told it, the one its lead
+//! counts: a hub asking a deeper one when the lock is made gets none
+//! ([`Wallet::lock_within`]).
 //!
 //! The provider swaps between the hubs its wallet added. Each step is
 //! recorded before the next is asked for, so a provider stopped at any
@@ -1080,6 +1084,21 @@ impl<T: Transport> Provider<T> {
         })
     }
 
+    /// The most depth a lock at hub `url` may be made at: the one the hub
+    /// last told the provider, as its wallet recorded it, which the lead
+    /// counts ([`Provider::lead`]). None if it told none. Locks are made at
+    /// it at most ([`Wallet::lock_within`]), so a hub asking a deeper one
+    /// when the lock is made gets none, and the alert on a hub keeping the
+    /// preimage is timed by the depth signed into the lock, whatever the
+    /// hub announces since ([`Provider::withheld_due`]).
+    pub(crate) fn most_depth(&self, url: &str) -> Result<Option<u32>, Error> {
+        let hubs = self.wallet.hubs()?;
+        Ok((hubs.iter())
+            .find(|(u, _)| u == url)
+            .and_then(|(_, info)| info.locks.as_ref())
+            .map(|locks| locks.min_depth.max(1)))
+    }
+
     /// What the provider holds of the notes of the hub at `url`, by any
     /// URL its wallet knows it by, and is owed there by the clients of the
     /// swaps and payouts it took from there: what it would lose if the hub
@@ -1377,7 +1396,9 @@ impl<T: Transport> Provider<T> {
         };
         self.record(request, &key, &terms, &to_info).await?;
         tracing::info!(id = %hex::encode(key), %from, %to, amount = %request.amount, %fee, expiry, "swap accepted");
-        self.lock(&key).await.map_err(unavailable)?;
+        self.lock(&key, locks.min_depth.max(1))
+            .await
+            .map_err(unavailable)?;
         Ok(self
             .row(&key)
             .map_err(unavailable)?
@@ -1504,9 +1525,10 @@ impl<T: Transport> Provider<T> {
         }
     }
 
-    /// Lock the amount of the swap `id` to its client, as recorded: give
-    /// it up if nothing was locked.
-    async fn lock(&self, id: &[u8; 32]) -> Result<(), Error> {
+    /// Lock the amount of the swap `id` to its client, as recorded, at
+    /// most at `depth`, the one its lead counted: give it up if nothing was
+    /// locked.
+    async fn lock(&self, id: &[u8; 32], depth: u32) -> Result<(), Error> {
         let row = self.row(id)?.expect("recorded");
         let address = Address::from_bytes(&row.address).map_err(licash_wallet::Error::from)?;
         let (to, address, point) = (&row.to, &address, &row.point);
@@ -1515,12 +1537,15 @@ impl<T: Transport> Provider<T> {
             .locking(|| async move {
                 match point {
                     Some(point) => {
-                        let lock = self
-                            .wallet
-                            .lock_point(to, address, amount, &point.to, expiry);
+                        let lock = (self.wallet)
+                            .lock_point_within(to, address, amount, &point.to, expiry, depth);
                         lock.await
                     }
-                    None => self.wallet.lock(to, address, amount, hash, expiry).await,
+                    None => {
+                        let lock =
+                            (self.wallet).lock_within(to, address, amount, hash, expiry, depth);
+                        lock.await
+                    }
                 }
             })
             .await;
@@ -1801,12 +1826,14 @@ impl<T: Transport> Provider<T> {
     /// reaction passed ([`Withheld::alert_at`]); the refund request
     /// then has [`Config::confirm`] blocks to confirm, and the hub's
     /// disclosure, its reading and the provider's margin follow before
-    /// `settle_by` ([`Hop::forced_tail`]). The depth and reaction are the
-    /// hub's now: those the lock was made with are not recorded. A hub that
-    /// raises them since cannot delay the alert past the last height at
-    /// which `confirm` blocks still fit before `settle_by`, which a lock
-    /// made as [`Config::lead`] says reaches at the latest as it was made.
-    /// A hub that lowers them, or follows no chain (depth 1, no reaction),
+    /// `settle_by` ([`Hop::forced_tail`]). The depth is `depth`, the one
+    /// signed into the lock ([`Wallet::lock_depth`]), whatever the hub
+    /// announces since: the provider locks at most at the depth its hub
+    /// last told it ([`Provider::most_depth`]), the one its lead counts, so
+    /// the alert falls no later than [`Config::lead`] allows. The reaction is the hub's
+    /// now, not recorded: a hub that raises it since cannot delay the alert
+    /// past the last height at which `confirm` blocks still fit before
+    /// `settle_by`. A hub that lowers it, or follows no chain (no reaction),
     /// is alerted on earlier: told early rather than late.
     ///
     /// The height is the highest any hub the wallet knows reports, and
@@ -1816,7 +1843,7 @@ impl<T: Transport> Provider<T> {
     pub(crate) fn withheld_due(
         &self,
         url: &str,
-        expiry: u32,
+        (expiry, depth): (u32, u32),
         settle_by: u32,
         own: Option<u32>,
     ) -> Result<Option<Withheld>, Error> {
@@ -1825,7 +1852,7 @@ impl<T: Transport> Provider<T> {
             .iter()
             .find(|(u, _)| u == url)
             .and_then(|(_, info)| info.locks.as_ref());
-        let (depth, reaction) = locks.map_or((1, 0), |l| (l.min_depth.max(1), l.reaction));
+        let reaction = locks.map_or(0, |l| l.reaction);
         let confirm = self.config.confirm;
         // As the hub's window leaves time to read the preimage before the
         // client's lock expires, as the contracts there time it, else as
@@ -1857,7 +1884,8 @@ impl<T: Transport> Provider<T> {
     /// by the soonest of them to expire.
     fn check_withheld(&self, id: &[u8; 32], row: &Row, lock: &[u8; 32]) -> Result<(), Error> {
         let (from, settle_by) = self.soonest_lock(row)?;
-        let Some(due) = self.withheld_due(&row.to, row.expiry, settle_by, None)? else {
+        let depth = self.wallet.lock_depth(&ProposalId::from_bytes(*lock))?;
+        let Some(due) = self.withheld_due(&row.to, (row.expiry, depth), settle_by, None)? else {
             return Ok(());
         };
         let mut withheld = self.withheld.lock().unwrap_or_else(PoisonError::into_inner);

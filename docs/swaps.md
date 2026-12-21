@@ -657,7 +657,7 @@ blocks. It fires on the highest height any hub the provider's wallet knows (or i
 own node) reports, not the suspect hub's alone, and no later than the last
 height leaving `--confirm` blocks before the client's lock (the soonest to
 expire, of a swap paid by several) needs the preimage, whatever the hub
-announces after the lock. Swaps, receipts and deposits under way keep the
+announces after the lock: the alert counts the depth signed into the lock, and the provider locks at most at the depth the hub last told it, the one its lead counts (a hub asking a deeper one when the lock is made gets none: the swap fails, the receipt's invoice is canceled or the deposit's coin is left to its payer, with nothing locked or sent to the hub). Swaps, receipts and deposits under way keep the
 expiries they were made with, and their alert comes no later than before.
 
 A usual wallet allows a provider's lock to expire what the hub swapped to

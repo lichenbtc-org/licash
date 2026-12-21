@@ -1062,19 +1062,32 @@ impl<T: Transport> Provider<T> {
             .and_then(|(_, info)| info.locks))
     }
 
-    /// Lock the deposit's amount to its wallet, expiring at `expiry`:
-    /// canceled if nothing was locked.
+    /// Lock the deposit's amount to its wallet, expiring at `expiry`, at
+    /// most at the depth its hub last told the provider
+    /// ([`Provider::most_depth`]): canceled if nothing was locked.
     async fn lock_deposit(&self, deposit: &Deposit, expiry: u32) -> Result<(), Error> {
         let hash = &deposit.hash;
         let address = Address::from_bytes(&deposit.address).map_err(licash_wallet::Error::from)?;
         // Past all the millisatoshis there are, no lock is made.
         let amount = Msat::from_sat(deposit.amount).unwrap_or(Msat::MAX);
-        let locked = self
-            .locking(|| {
-                self.wallet
-                    .lock(&deposit.hub, &address, amount, *hash, Some(expiry))
-            })
-            .await;
+        let locked = match self.most_depth(&deposit.hub)? {
+            Some(depth) => {
+                self.locking(|| {
+                    self.wallet.lock_within(
+                        &deposit.hub,
+                        &address,
+                        amount,
+                        *hash,
+                        Some(expiry),
+                        depth,
+                    )
+                })
+                .await
+            }
+            None => Err(licash_wallet::Error::Invalid(
+                "the hub's locks are not known".into(),
+            )),
+        };
         match locked {
             Ok(lock) => {
                 let id = crate::lock_id(&lock.id)?;
@@ -1113,7 +1126,8 @@ impl<T: Transport> Provider<T> {
         // chain's tip counts too. The coin is claimed `sweep` blocks before
         // it times out.
         let by = deposit.timeout.saturating_sub(taker.terms.sweep);
-        let Some(due) = self.withheld_due(&deposit.hub, expiry, by, Some(tip))? else {
+        let depth = (self.wallet).lock_depth(&licash::spend::ProposalId::from_bytes(*lock))?;
+        let Some(due) = self.withheld_due(&deposit.hub, (expiry, depth), by, Some(tip))? else {
             return Ok(());
         };
         let message = format!(

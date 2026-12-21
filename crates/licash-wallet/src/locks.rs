@@ -87,6 +87,17 @@ pub(crate) fn horizon(terms: &LockTerms) -> (u32, u32) {
     }
 }
 
+/// Refuse a lock at the hub at `url`, of `info`, if it now asks a depth
+/// above `most`, the one the lock was timed for.
+pub(crate) fn within_depth(url: &str, info: &Info, most: u32) -> Result<(), Error> {
+    match info.locks.as_ref().map(|l| l.min_depth.max(1)) {
+        Some(asked) if asked > most => Err(Error::Invalid(format!(
+            "hub {url} asks a lock depth of {asked}, more than the {most} the lock was timed for"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// The checkpoint's commitment a lock of `terms` (of [`secret_terms`])
 /// names.
 pub(crate) fn checkpoint_of(terms: &LockTerms) -> [u8; 32] {
@@ -530,7 +541,39 @@ impl<T: Transport> Wallet<T> {
         hash: [u8; 32],
         expiry: Option<u32>,
     ) -> Result<Lock, Error> {
-        self.lock_on(url, payee, amount, Condition::Hash(hash), expiry)
+        self.lock_on(url, payee, amount, Condition::Hash(hash), expiry, None)
+            .await
+    }
+
+    /// [`Wallet::lock`] refused, with nothing recorded or sent, if its hub
+    /// now asks a depth above `most_depth`: a caller timed its lock for
+    /// that depth and no deeper.
+    pub async fn lock_within(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        hash: [u8; 32],
+        expiry: Option<u32>,
+        most_depth: u32,
+    ) -> Result<Lock, Error> {
+        let condition = Condition::Hash(hash);
+        self.lock_on(url, payee, amount, condition, expiry, Some(most_depth))
+            .await
+    }
+
+    /// [`Wallet::lock_point`] refused as [`Wallet::lock_within`] is.
+    pub async fn lock_point_within(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        point: &Point,
+        expiry: Option<u32>,
+        most_depth: u32,
+    ) -> Result<Lock, Error> {
+        let condition = Condition::Point(*point);
+        self.lock_on(url, payee, amount, condition, expiry, Some(most_depth))
             .await
     }
 
@@ -548,7 +591,7 @@ impl<T: Transport> Wallet<T> {
         point: &Point,
         expiry: Option<u32>,
     ) -> Result<Lock, Error> {
-        self.lock_on(url, payee, amount, Condition::Point(*point), expiry)
+        self.lock_on(url, payee, amount, Condition::Point(*point), expiry, None)
             .await
     }
 
@@ -571,6 +614,7 @@ impl<T: Transport> Wallet<T> {
             amount,
             Condition::Signature(signer, commitment),
             expiry,
+            None,
         )
         .await
     }
@@ -622,12 +666,16 @@ impl<T: Transport> Wallet<T> {
         amount: Msat,
         condition: Condition,
         expiry: Option<u32>,
+        most_depth: Option<u32>,
     ) -> Result<Lock, Error> {
         let url = hub_url(url)?;
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
         }
         let (hub, info) = self.refresh_info(&url).await?;
+        if let Some(most) = most_depth {
+            within_depth(&url, &info, most)?;
+        }
         self.lock_paying(
             (&url, hub, &info),
             payee,
@@ -2291,6 +2339,25 @@ impl<T: Transport> Wallet<T> {
             let rows = stmt.query_map([], lock_of)?;
             rows.map(|row| Ok(row??.addressed(c))).collect()
         })
+    }
+
+    /// The depth signed into the lock `id`: the confirmations its refund
+    /// needs, as its hub asked when it was made, whatever it asks now.
+    pub fn lock_depth(&self, id: &ProposalId) -> Result<u32, Error> {
+        let (hub, request): (i64, String) = self.store.read(|c| {
+            c.query_row(
+                "SELECT hub, request FROM locks WHERE id = ?1",
+                [id.as_bytes()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| Error::UnknownPayment(hex::encode(id.as_bytes())))
+        })?;
+        let keysets = self.keysets(hub)?;
+        let lookup = |id: &[u8; 32]| keysets.iter().find(|k| k.id() == id);
+        let request: licash_api::Lock = serde_json::from_str(&request).map_err(invalid)?;
+        let (signed, _) = request.decode(lookup).map_err(invalid)?;
+        Ok(horizon(secret_terms(signed.proposal())?).1)
     }
 
     /// The lock `id`, as [`Wallet::locks`] lists it.

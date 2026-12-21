@@ -167,6 +167,9 @@ impl<T: Transport> Provider<T> {
             return Err(declined("deposit closed"));
         }
         let expiry = self.private_room(taker, &d, chain).await?;
+        let depth = (self.most_depth(&d.hub))
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable(format!("the locks of {} are not known", d.hub)))?;
         let _taking = self.taking.lock().await;
         if d.expiry.is_none() {
             let free = self
@@ -181,7 +184,7 @@ impl<T: Transport> Provider<T> {
         }
         let prepared = self
             .wallet
-            .private_draft(&d.hub, &plan, expiry)
+            .private_draft(&d.hub, &plan, expiry, depth)
             .await
             .map_err(crate::refused)?;
         self.store.write(|tx| {

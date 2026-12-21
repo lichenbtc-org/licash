@@ -507,6 +507,80 @@ async fn a_lock_is_not_made_at_a_hub_charging_more_than_agreed() {
         .unwrap();
 }
 
+fn proposal(lock: &licash_wallet::Lock) -> licash::spend::ProposalId {
+    let id: [u8; 32] = hex::decode(&lock.id).unwrap().try_into().unwrap();
+    licash::spend::ProposalId::from_bytes(id)
+}
+
+#[tokio::test]
+async fn a_lock_within_a_depth_is_refused_when_its_hub_now_asks_deeper() {
+    let (net, alice, bob) = parties().await;
+    let before = (available(&alice), alice.hubs().unwrap().len());
+    *net.depth.lock().unwrap() = Some(5);
+    let asked = net.asked.lock().unwrap().len();
+    let refused = alice
+        .lock_within(HUB, &bob.address(), Msat::sats(10), hash(), Some(8), 3)
+        .await;
+    let Err(Error::Invalid(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        why.contains(HUB) && why.contains('5') && why.contains('3'),
+        "{why}"
+    );
+    assert!(alice.locks().unwrap().is_empty());
+    assert_eq!((available(&alice), alice.hubs().unwrap().len()), before);
+    let after = net.asked.lock().unwrap()[asked..].to_vec();
+    assert!(
+        after
+            .iter()
+            .all(|(url, _)| !url.ends_with(licash_api::LOCK)),
+        "{after:?}"
+    );
+    // At the depth it asks, or more, it is made, and signs that depth.
+    let lock = alice
+        .lock_within(HUB, &bob.address(), Msat::sats(10), hash(), Some(8), 5)
+        .await
+        .unwrap();
+    assert_eq!(alice.lock_depth(&proposal(&lock)).unwrap(), 5);
+    let sent = net.asked.lock().unwrap()[asked..].to_vec();
+    assert!(
+        sent.iter().any(|(url, _)| url.ends_with(licash_api::LOCK)),
+        "{sent:?}"
+    );
+    // The hub asks another since: the lock's depth is the one signed.
+    for now in [1, 50] {
+        *net.depth.lock().unwrap() = Some(now);
+        alice.hubs().unwrap();
+        assert_eq!(alice.lock_depth(&proposal(&lock)).unwrap(), 5);
+    }
+    assert!(matches!(
+        alice.lock_depth(&licash::spend::ProposalId::from_bytes([9; 32])),
+        Err(Error::UnknownPayment(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_point_lock_within_a_depth_is_refused_as_a_hash_lock_is() {
+    let (net, alice, bob) = parties().await;
+    net.open_point_locks(HUB);
+    alice.add_hub(HUB).await.unwrap();
+    let point = licash::crypto::Point::from_projective(&licash::crypto::generator_mul(
+        &licash::crypto::scalar_from_hash(&[3; 32]),
+    ));
+    *net.depth.lock().unwrap() = Some(4);
+    let refused = alice
+        .lock_point_within(HUB, &bob.address(), Msat::sats(10), &point, Some(8), 2)
+        .await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert!(alice.locks().unwrap().is_empty());
+    let lock = alice
+        .lock_point_within(HUB, &bob.address(), Msat::sats(10), &point, Some(8), 4)
+        .await
+        .unwrap();
+    assert_eq!(alice.lock_depth(&proposal(&lock)).unwrap(), 4);
+}
+
 #[tokio::test]
 async fn each_branch_of_a_lock_pays_for_the_notes_it_makes() {
     // 2 in each branch, and a sat for each note the branch makes; a split

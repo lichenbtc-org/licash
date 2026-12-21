@@ -93,7 +93,7 @@ async fn draft(i: &Ingress, client: &Client) -> (Deposit, PrivateDraft) {
     let plan = client.plan().clone();
     let draft = i
         .wallet
-        .private_draft(HUB, &plan, expiry(&i.net))
+        .private_draft(HUB, &plan, expiry(&i.net), u32::MAX)
         .await
         .unwrap();
     (plan, draft)
@@ -182,7 +182,7 @@ async fn a_private_lock_refuses_an_extra_millisatoshi_in_its_note() {
     let client = client(&i.net, point(11));
     let sent = i
         .wallet
-        .private_draft(HUB, client.plan(), expiry(&i.net))
+        .private_draft(HUB, client.plan(), expiry(&i.net), u32::MAX)
         .await;
     assert!(matches!(sent, Err(Error::Insufficient { .. })), "{sent:?}");
 }
@@ -196,13 +196,73 @@ async fn a_private_draft_refuses_a_plan_of_another_hub_or_keyset() {
     plan.signature =
         schnorr_sign(&client.secret().to_scalar().unwrap(), &plan.id().unwrap()).unwrap();
     assert!(matches!(
-        i.wallet.private_draft(HUB, &plan, expiry(&i.net)).await,
+        i.wallet
+            .private_draft(HUB, &plan, expiry(&i.net), u32::MAX)
+            .await,
         Err(Error::Invalid(_))
     ));
     let mut plan = client.plan().clone();
     plan.signature = Signature([1; 64]);
     assert!(matches!(
-        i.wallet.private_draft(HUB, &plan, expiry(&i.net)).await,
+        i.wallet
+            .private_draft(HUB, &plan, expiry(&i.net), u32::MAX)
+            .await,
         Err(Error::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn a_private_lock_keeps_the_depth_signed_when_it_was_drafted() {
+    let i = ingress(|total| total).await;
+    *i.net.depth.lock().unwrap() = Some(3);
+    let client = client(&i.net, point(11));
+    let plan = client.plan().clone();
+    let at = expiry(&i.net);
+    let draft = i.wallet.private_draft(HUB, &plan, at, 3).await.unwrap();
+    let proof = client.prove(&draft.challenge).unwrap();
+    let id = i
+        .wallet
+        .record_private_lock(HUB, &plan, at, &draft, &proof)
+        .unwrap();
+    assert_eq!(i.wallet.lock_depth(&id).unwrap(), 3);
+    for now in [1, 50] {
+        *i.net.depth.lock().unwrap() = Some(now);
+        i.wallet.add_hub(HUB).await.unwrap();
+        assert_eq!(i.wallet.lock_depth(&id).unwrap(), 3);
+    }
+    let lock = i
+        .wallet
+        .follow_lock(&hex::encode(id.as_bytes()))
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+}
+
+#[tokio::test]
+async fn a_private_draft_is_refused_before_anything_is_spent_when_its_hub_asks_deeper() {
+    let i = ingress(|total| total.saturating_add(Msat::sats(7))).await;
+    let client = client(&i.net, point(11));
+    let plan = client.plan().clone();
+    let at = expiry(&i.net);
+    let before = i.wallet.balance().unwrap()[0].available;
+    *i.net.depth.lock().unwrap() = Some(5);
+    let asked = i.net.asked.lock().unwrap().len();
+    let refused = i.wallet.private_draft(HUB, &plan, at, 2).await;
+    let Err(Error::Invalid(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        why.contains(HUB) && why.contains('5') && why.contains('2'),
+        "{why}"
+    );
+    assert_eq!(i.wallet.balance().unwrap()[0].available, before);
+    assert!(i.wallet.locks().unwrap().is_empty());
+    assert!(i.wallet.sends().unwrap().is_empty());
+    let sent = i.net.asked.lock().unwrap()[asked..].to_vec();
+    assert!(
+        sent.iter().all(|(url, _)| url.ends_with(licash_api::INFO)),
+        "{sent:?}"
+    );
+    let draft = i.wallet.private_draft(HUB, &plan, at, 5).await;
+    assert!(draft.is_ok(), "{draft:?}");
 }

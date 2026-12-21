@@ -890,6 +890,78 @@ async fn a_hub_neither_paying_nor_refunding_a_deposits_lock_is_alerted() {
     assert_eq!(eco.state(&hash), DepositState::Locked);
 }
 
+/// The depth signed into the lock times the alert, not the one the hub
+/// announces since: else its refund request could not confirm in time.
+#[tokio::test]
+async fn a_hub_deepening_its_locks_after_the_lock_cannot_delay_the_alert() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.funded(1_000, 5).await;
+    let expiry = eco
+        .provider
+        .deposit_record(&hash)
+        .unwrap()
+        .unwrap()
+        .expiry
+        .unwrap();
+    *eco.net.depth.lock().unwrap() = Some(100);
+    eco.mine(expiry + 1 + 2 + 1 - eco.height()).await;
+    let hubs = eco.provider.wallet().hubs().unwrap();
+    assert_eq!(hubs[0].1.locks.as_ref().unwrap().min_depth, 100);
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    assert_eq!(
+        eco.provider.follow_deposits(&eco.pool).await.unwrap().len(),
+        1
+    );
+    assert!(eco.alerts().is_empty());
+    eco.mine(1).await;
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    let pending = eco.provider.follow_deposits(&eco.pool).await.unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains("may keep the preimage"), "{alerts:?}");
+    assert!(
+        alerts[0].contains(&format!("confirmed after height {}", expiry + 1)),
+        "{alerts:?}"
+    );
+}
+
+/// A hub asking a deeper lock when locking than its lead counted leaves
+/// the lock unmade: the coin is left to its payer.
+#[tokio::test]
+async fn a_hub_asking_a_deeper_lock_than_the_lead_counted_is_not_locked_to() {
+    let eco = Eco::new(TERMS).await;
+    let terms = eco
+        .provider
+        .deposit(&eco.request(1_000, 5), None, &eco.pool)
+        .await
+        .unwrap();
+    let hash = lock_hash(&[5; 32]);
+    let funding = eco.pay(&hash, terms.amount);
+    eco.mine(TERMS.depth - 1).await;
+    *eco.net.depth.lock().unwrap() = Some(40);
+    let asked = eco.net.asked.lock().unwrap().len();
+    let status = eco
+        .provider
+        .deposit_funded(&hash, &funding, &eco.pool)
+        .await
+        .unwrap();
+    assert_ne!(status.state, ReceiveState::Locked);
+    assert_eq!(eco.state(&hash), DepositState::Canceled);
+    let reason = eco.provider.deposit_record(&hash).unwrap().unwrap().reason;
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("not locked")),
+        "{reason:?}"
+    );
+    assert!(eco.provider.wallet().locks().unwrap().is_empty());
+    assert_eq!(eco.held(), Msat::sats(HELD));
+    let sent = eco.net.asked.lock().unwrap()[asked..].to_vec();
+    assert!(
+        sent.iter().all(|(url, _)| !url.ends_with(licash_api::LOCK)),
+        "{sent:?}"
+    );
+}
+
 /// A hub that stops reporting a rising height is alerted on all the same,
 /// by the chain's tip (as the reporter of F-301, Argus, found it was not).
 #[tokio::test]

@@ -877,10 +877,12 @@ impl<T: Transport> Provider<T> {
         Ok((expiry >= room).then_some(expiry))
     }
 
-    /// Lock the receipt's amount to its wallet, expiring at `expiry`:
-    /// cancel its invoice if nothing was locked. Paid `in_notes`, asked
-    /// again while the wallet would have time to claim: a client's lock
-    /// waits on it, not HTLCs failed back at once.
+    /// Lock the receipt's amount to its wallet, expiring at `expiry`, at
+    /// most at the depth its hub last told the provider
+    /// ([`Provider::most_depth`]): cancel its invoice if nothing was
+    /// locked. Paid `in_notes`, asked again while the wallet would have
+    /// time to claim: a client's lock waits on it, not HTLCs failed back at
+    /// once.
     async fn lock_receipt(
         &self,
         taker: &Taker,
@@ -890,12 +892,24 @@ impl<T: Transport> Provider<T> {
     ) -> Result<(), Error> {
         let hash = &receipt.hash;
         let address = Address::from_bytes(&receipt.address).map_err(licash_wallet::Error::from)?;
-        let locked = self
-            .locking(|| {
-                self.wallet
-                    .lock(&receipt.hub, &address, receipt.amount, *hash, Some(expiry))
-            })
-            .await;
+        let locked = match self.most_depth(&receipt.hub)? {
+            Some(depth) => {
+                self.locking(|| {
+                    self.wallet.lock_within(
+                        &receipt.hub,
+                        &address,
+                        receipt.amount,
+                        *hash,
+                        Some(expiry),
+                        depth,
+                    )
+                })
+                .await
+            }
+            None => Err(licash_wallet::Error::Invalid(
+                "the hub's locks are not known".into(),
+            )),
+        };
         match locked {
             Ok(lock) => {
                 let id = crate::lock_id(&lock.id)?;
@@ -989,7 +1003,9 @@ impl<T: Transport> Provider<T> {
         };
         // Not the hub's height alone, which it may stop advancing: the
         // node's tip counts too.
-        let Some(due) = self.withheld_due(&receipt.hub, expiry, settle_by, Some(tip))? else {
+        let depth = (self.wallet).lock_depth(&licash::spend::ProposalId::from_bytes(*lock))?;
+        let Some(due) = self.withheld_due(&receipt.hub, (expiry, depth), settle_by, Some(tip))?
+        else {
             return Ok(());
         };
         let message =

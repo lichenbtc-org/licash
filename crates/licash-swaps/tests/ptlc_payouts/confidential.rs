@@ -295,6 +295,24 @@ async fn three_providers_collect_their_own_shares_of_one_confidential_lock() {
 }
 
 #[tokio::test]
+async fn a_hub_asking_a_deeper_lock_than_the_provider_knows_gets_no_private_challenge() {
+    let split = Split::new().await;
+    let eco = &split.providers[0];
+    *eco.net.depth.lock().unwrap() = Some(40);
+    let refused = split.ingress.private_challenge(&split.id, &eco.pool).await;
+    let problem = refused.unwrap_err();
+    assert!(problem.message.contains("lock depth"), "{problem:?}");
+    assert!(split.ingress.wallet().locks().unwrap().is_empty());
+    *eco.net.depth.lock().unwrap() = None;
+    let challenge = split
+        .ingress
+        .private_challenge(&split.id, &eco.pool)
+        .await
+        .unwrap();
+    assert!(split.client.prove(&challenge).is_ok());
+}
+
+#[tokio::test]
 async fn a_reorganized_deposit_cannot_issue_the_proved_lock() {
     let split = Split::new().await;
     let eco = &split.providers[0];

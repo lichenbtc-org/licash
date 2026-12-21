@@ -330,7 +330,10 @@ async fn confidential(
     )
     .unwrap();
     let plan = client.plan();
-    let draft = ingress.private_draft(HUB, plan, LOCK_EXPIRY).await.unwrap();
+    let draft = ingress
+        .private_draft(HUB, plan, LOCK_EXPIRY, u32::MAX)
+        .await
+        .unwrap();
     let proof = client.prove(&draft.challenge).unwrap();
     let id = ingress
         .record_private_lock(HUB, plan, LOCK_EXPIRY, &draft, &proof)

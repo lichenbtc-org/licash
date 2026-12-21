@@ -427,13 +427,17 @@ impl<T: Transport> Provider<T> {
             if !can_issue || d.state != DepositState::Open {
                 return Err(Error::Setup("split issuance suspended".into()));
             }
+            let Some(depth) = self.most_depth(&d.hub)? else {
+                return Err(Error::Setup("the hub's locks are not known".into()));
+            };
             self.locking(|| {
-                self.wallet.lock_point(
+                self.wallet.lock_point_within(
                     &d.hub,
                     &leg.address,
                     leg.amount,
                     &leg.point.to,
                     Some(expiry),
+                    depth,
                 )
             })
             .await?

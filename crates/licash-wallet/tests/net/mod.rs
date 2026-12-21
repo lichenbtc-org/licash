@@ -136,6 +136,8 @@ pub struct Net {
     faults: Mutex<Vec<(&'static str, Fault)>>,
     /// Fees the hubs advertise instead of their own.
     pub stale: Mutex<Option<SpendFee>>,
+    /// The depth the hubs ask of locks instead of their own.
+    pub depth: Mutex<Option<u32>>,
     /// What the hubs advertise of keeping payments, if they do.
     pub keeping: Mutex<Option<licash_api::inbox::Terms>>,
     /// The mailbox relays the hubs name.
@@ -563,6 +565,9 @@ impl Net {
             .load(std::sync::atomic::Ordering::SeqCst)
         {
             info.features.push(licash_api::FEATURE_LOCK_VOID.into());
+        }
+        if let (Some(depth), Some(locks)) = (*self.depth.lock().unwrap(), info.locks.as_mut()) {
+            locks.min_depth = depth;
         }
         info.keeping = *self.keeping.lock().unwrap();
         info.relays = self.relays.lock().unwrap().clone();

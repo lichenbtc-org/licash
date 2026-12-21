@@ -19,7 +19,7 @@ use licash_api::{swaps::private as wire, Fees, Hex, Info, FEATURE_POINT_LOCKS};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-use super::{digest, point_of, PreparedLock};
+use super::{digest, point_of, within_depth, PreparedLock};
 use crate::{hub_url, invalid, unavailable, Error, Transport, Wallet};
 
 /// What the wallet keeps between asking its client for proofs and locking:
@@ -46,15 +46,19 @@ impl<T: Transport> Wallet<T> {
     /// sent: an exact note is made by a payment to the wallet itself when
     /// none is held, which is the one spend this makes. Refused unless the
     /// plan is signed by its ephemeral key, names this hub and a keyset it
-    /// issues, and the hub takes point locks and the expiry.
+    /// issues, and the hub takes point locks and the expiry; refused first
+    /// of all, as [`Wallet::lock_within`] is, if the hub now asks a depth
+    /// above `most_depth`.
     pub async fn private_draft(
         &self,
         url: &str,
         plan: &wire::Deposit,
         expiry: u32,
+        most_depth: u32,
     ) -> Result<PrivateDraft, Error> {
         let url = hub_url(url)?;
         let (hub, info) = self.refresh_info(&url).await?;
+        within_depth(&url, &info, most_depth)?;
         let ground = self.private_ground(&url, hub, &info, plan)?;
         let locks = info.locks.as_ref().ok_or_else(|| {
             Error::Invalid(format!("hub {url} follows no chain: it takes no locks"))
