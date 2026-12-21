@@ -10,7 +10,8 @@ use licash::{
     chain::{activation_script, activation_secret, Checkpoint},
     claim::Branch,
     crypto::{
-        generator_mul, scalar_from_hash, schnorr_verify, tagged_hash, Point, ScalarBytes, Signature,
+        generator_mul, scalar_from_hash, schnorr_sign, schnorr_verify, tagged_hash, x_only_pub,
+        Point, ScalarBytes, Signature,
     },
     ec::Pt,
     note::{Derivation, IssuerKeys, Message},
@@ -18,8 +19,8 @@ use licash::{
     route::{admissible, expiries, forced_span, Hop},
     source::{input_root, Certificate},
     spend::{
-        body_id, lock_hash, ChainProfile, LockTerms, Output, PointTerms, Proposal, SignatureTerms,
-        TimedLock, TimedTerms, TxTerms,
+        body_id, lock_hash, ChainProfile, LockTerms, Output, PointTerms, Proposal, ProposalId,
+        SignatureTerms, TimedLock, TimedTerms, TxTerms,
     },
     value::{note_m, own_lock_context, public_prove, public_verify, PublicProof},
     Msat,
@@ -40,6 +41,10 @@ const HASH_DOMAIN: &str = "licash/timed-lock-admission/v1";
 const TX_DOMAIN: &str = "licash/tx-lock-admission/v1";
 const POINT_DOMAIN: &str = "licash/point-lock-admission/v1";
 const SIGNATURE_DOMAIN: &str = "licash/signature-lock-admission/v1";
+const SIGNER: [u8; 32] = [0x3c; 32];
+const OTHER_SIGNER: [u8; 32] = [0x3d; 32];
+const COMMITMENT: [u8; 32] = [0x71; 32];
+const OTHER_COMMITMENT: [u8; 32] = [0x72; 32];
 const RELEASE_HEAD: usize = 15 + 32 + 32 + 4;
 const RELEASE_ENTRY: usize = 64 + 4 + 64 + 96;
 
@@ -131,6 +136,7 @@ fn locks() {
     digests(&mut f);
     let spec = Spec::new();
     proposals(&mut f, &spec);
+    signature_locks(&mut f, &spec);
     let certificates = certificates(&mut f, &spec);
     activation(&mut f);
     own_locks(&mut f);
@@ -1745,4 +1751,122 @@ fn routes(f: &mut File, hop: &Hop) {
         json!({ "hops": tight_json, "now": now, "terminals_from": now + 1, "terminals_to": now + 300 }),
         valid(false),
     );
+}
+
+fn signature_locks(f: &mut File, spec: &Spec) {
+    let key = |secret: &[u8; 32]| x_only_pub(&ScalarBytes(*secret).to_scalar().unwrap());
+    let terms_of = |profile, expiry, depth| {
+        SignatureTerms::new(
+            profile,
+            checkpoint(profile),
+            expiry,
+            depth,
+            key(&SIGNER),
+            COMMITMENT,
+        )
+        .unwrap()
+    };
+    let cases = [
+        ("regtest", REGTEST, 1000, 3),
+        ("mainnet", ChainProfile::Core30Mainnet, 840_000, 6),
+    ];
+    for (name, profile, expiry, depth) in cases {
+        let terms = terms_of(profile, expiry, depth);
+        let bytes = terms.to_bytes();
+        assert!(SignatureTerms::from_bytes(&bytes).unwrap() == terms);
+        let root = tagged_hash("licash/signature-lock-terms/v1", &[&bytes]);
+        assert_eq!(terms.root(), root);
+        f.vector(
+            &format!("terms/signature/{name}"),
+            "Signature terms",
+            json!({
+                "checkpoint": h(checkpoint(profile)), "commitment": h(COMMITMENT), "depth": depth,
+                "expiry": expiry, "key": h(key(&SIGNER)), "profile": profile.tag(),
+            }),
+            json!({ "length": bytes.len(), "root": h(root), "terms": h(bytes), "valid": true }),
+        );
+    }
+    let terms = terms_of(REGTEST, 1000, 3);
+    let bytes = terms.to_bytes().to_vec();
+    let off_curve = hex::decode(NOT_ON_CURVE_X).unwrap();
+    refuse(
+        f,
+        "key-not-on-curve",
+        "Signature terms",
+        "signature",
+        with(&bytes, 41, &off_curve),
+    );
+    refuse(
+        f,
+        "one-byte-short",
+        "Signature terms",
+        "signature",
+        bytes[..104].to_vec(),
+    );
+
+    let id = spec.proposal(terms.clone()).id();
+    let other_id = spec.proposal(terms_of(REGTEST, 1000, 4)).id();
+    assert_ne!(id, other_id);
+    let digest = |id: &ProposalId, commitment: &[u8; 32]| {
+        tagged_hash(
+            "licash/signature-lock-accept/v1",
+            &[id.as_bytes(), commitment],
+        )
+    };
+    assert_eq!(terms.digest(&id), digest(&id, &COMMITMENT));
+    for (name, id, commitment) in [
+        ("lock", id, COMMITMENT),
+        ("another-proposal", other_id, COMMITMENT),
+        ("another-commitment", id, OTHER_COMMITMENT),
+    ] {
+        f.vector(
+            &format!("digest/signature/{name}"),
+            "Signature terms",
+            json!({ "commitment": h(commitment), "source": h(id.as_bytes()) }),
+            json!({ "digest": h(digest(&id, &commitment)) }),
+        );
+    }
+    let cases = [
+        ("signer", SIGNER, digest(&id, &COMMITMENT), true),
+        (
+            "another-proposal",
+            SIGNER,
+            digest(&other_id, &COMMITMENT),
+            false,
+        ),
+        (
+            "another-commitment",
+            SIGNER,
+            digest(&id, &OTHER_COMMITMENT),
+            false,
+        ),
+        (
+            "another-signer",
+            OTHER_SIGNER,
+            digest(&id, &COMMITMENT),
+            false,
+        ),
+    ];
+    for (name, secret, signed, expected) in cases {
+        let vector = format!("pays/signature/{name}");
+        let signature = f
+            .kept(&vector, "signature")
+            .and_then(|b| <[u8; 64]>::try_from(b).ok())
+            .map(Signature)
+            .filter(|s| schnorr_verify(&key(&secret), &signed, s).is_ok())
+            .unwrap_or_else(|| {
+                schnorr_sign(&ScalarBytes(secret).to_scalar().unwrap(), &signed).unwrap()
+            });
+        let ok = terms.pays(&id, &signature);
+        assert_eq!(ok, expected, "{name}");
+        f.vector(
+            &vector,
+            "Signature terms",
+            json!({
+                "kind": "signature", "signature": h(signature.0),
+                "source": h(id.as_bytes()), "terms": h(terms.to_bytes()),
+            }),
+            valid(ok),
+        );
+    }
 }

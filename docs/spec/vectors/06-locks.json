@@ -1287,6 +1287,149 @@
       }
     },
     {
+      "name": "terms/signature/regtest",
+      "section": "Signature terms",
+      "input": {
+        "checkpoint": "1cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc",
+        "commitment": "7171717171717171717171717171717171717171717171717171717171717171",
+        "depth": 3,
+        "expiry": 1000,
+        "key": "6776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db1",
+        "profile": 1
+      },
+      "output": {
+        "length": 105,
+        "root": "9a0b5aa1b7f1ceb3d98314a88e0d8530e8bef9deb32e6beeaa4a52eb37056118",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171",
+        "valid": true
+      }
+    },
+    {
+      "name": "terms/signature/mainnet",
+      "section": "Signature terms",
+      "input": {
+        "checkpoint": "def1b6c67fa9d72a1535a8bdde6024da4a457e7d715f0daaf5fe065ebf9112c4",
+        "commitment": "7171717171717171717171717171717171717171717171717171717171717171",
+        "depth": 6,
+        "expiry": 840000,
+        "key": "6776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db1",
+        "profile": 0
+      },
+      "output": {
+        "length": 105,
+        "root": "9c04193340f1c47284a426915dd82788fd6cb32c299a1a7ae25481a3b0f2d4c5",
+        "terms": "00def1b6c67fa9d72a1535a8bdde6024da4a457e7d715f0daaf5fe065ebf9112c4000cd140000000066776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171",
+        "valid": true
+      }
+    },
+    {
+      "name": "refuse/signature/key-not-on-curve",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e80000000300000000000000000000000000000000000000000000000000000000000000057171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "refuse/signature/one-byte-short",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "digest/signature/lock",
+      "section": "Signature terms",
+      "input": {
+        "commitment": "7171717171717171717171717171717171717171717171717171717171717171",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3"
+      },
+      "output": {
+        "digest": "afaf0fcbad262d9bac83b93618725b5fc2d936d32c4c78aa58f6a51d48bd805f"
+      }
+    },
+    {
+      "name": "digest/signature/another-proposal",
+      "section": "Signature terms",
+      "input": {
+        "commitment": "7171717171717171717171717171717171717171717171717171717171717171",
+        "source": "d624ba3f315c053ad7aa9291b344fc22306d9330e928e26e929f4c2feb52ca37"
+      },
+      "output": {
+        "digest": "ec0c02cdca7e1100ea6628285d484bbce31587903c97cfa82edfa58b6dd2e7cd"
+      }
+    },
+    {
+      "name": "digest/signature/another-commitment",
+      "section": "Signature terms",
+      "input": {
+        "commitment": "7272727272727272727272727272727272727272727272727272727272727272",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3"
+      },
+      "output": {
+        "digest": "95607dc84bb7a4484e90f2d71644322e34300509087d7551bc11294e969229b3"
+      }
+    },
+    {
+      "name": "pays/signature/signer",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "signature": "c9658049f50f1cfdf3f67353aa49e5bbdaebc2b5a6142b2a843c249d81e991e4b686c3c1d3c1f3560162aadb3c1d219f00436bc6e0721a02674ec158321c302a",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": true
+      }
+    },
+    {
+      "name": "pays/signature/another-proposal",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "signature": "44c869c53bab6fdca429eeaaa0ad545b24b6524a04f4a35030fa53c9f22c083402d9fa2887e62fa9c4e64d49b53e4bb5e73953f74071bfe19f21de507a862919",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pays/signature/another-commitment",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "signature": "5fb3c13b2e397f70ce60f18fbb060706bf37c34f3ee19aee0a51221bf9580db010a8a38a44519b9325f70c0d0a8958676ca17690fd84bbe882ec6d51c00b37b7",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
+      "name": "pays/signature/another-signer",
+      "section": "Signature terms",
+      "input": {
+        "kind": "signature",
+        "signature": "a6c6484741b34db4cd2ed6dd491c1651ee9dbffd89f89dec6b6278ad196663785744bd455725fcdfcd300aacb48a49f1bee05161cff474176484beaf7e3beff1",
+        "source": "0a3df549126a234fb67e4faafa12bafcaabe1bbe6c58396dc6a2bfbc48d2cde3",
+        "terms": "011cee4706a7671d6af35de1b20cbde21aca22ca7b850698a51004fe6ec3028dfc000003e8000000036776bee20c9bf74c421e703c23a132f6dbdf6c882c7f6634b128e66820139db17171717171717171717171717171717171717171717171717171717171717171"
+      },
+      "output": {
+        "valid": false
+      }
+    },
+    {
       "name": "certificate/hash",
       "section": "Bytes",
       "input": {
