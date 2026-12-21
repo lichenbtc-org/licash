@@ -1599,6 +1599,80 @@ impl<T: Transport> Wallet<T> {
         Ok(cancel)
     }
 
+    /// A child of `parent`, signed, that raises the package's feerate to
+    /// `rate`: `parent` is a provider's sweep of a deposit of
+    /// `input_value`, one input paying one output, index 0, to a fallback
+    /// address of the wallet's, which the child spends whole back to the
+    /// same script, replaceable, paying what `parent` lacks of `rate` over
+    /// both. None if `parent` already pays `rate` alone, or the child
+    /// would leave dust. Nothing is recorded or reserved: the
+    /// child is the application's to broadcast with `parent`, and to
+    /// replace by asking again at another rate. Refused unless `parent` is
+    /// so shaped, pays a fallback address watched, and `input_value`
+    /// covers its output.
+    pub fn fallback_child(
+        &self,
+        parent: &Transaction,
+        input_value: Amount,
+        rate: FeeRate,
+    ) -> Result<Option<Transaction>, Error> {
+        let ([_], [output]) = (parent.input.as_slice(), parent.output.as_slice()) else {
+            return Err(Error::Invalid(
+                "a sweep has one input and one output".into(),
+            ));
+        };
+        let parent_fee = input_value.checked_sub(output.value).ok_or_else(|| {
+            Error::Invalid(format!(
+                "sweep pays {} of {}",
+                output.value.to_sat(),
+                input_value.to_sat()
+            ))
+        })?;
+        let fee_at = |weight| {
+            rate.fee_wu(weight)
+                .ok_or_else(|| Error::Invalid("fee overflows".into()))
+        };
+        if parent_fee >= fee_at(parent.weight())? {
+            return Ok(None);
+        }
+        let keys = &self.keys.silent;
+        let scanner = keys.scanner([]);
+        let (watched, _) = self.store.read(|c| fallbacks(c, &scanner))?;
+        let finder = Finder {
+            scanner,
+            fallbacks: watched,
+        };
+        let Some(found) = finder.fallback(&output.script_pubkey) else {
+            return Err(Error::Invalid(
+                "sweep pays no fallback address of the wallet".into(),
+            ));
+        };
+        let held = Held {
+            outpoint: OutPoint::new(parent.compute_txid(), 0),
+            value: output.value.to_sat(),
+            found: *found,
+        };
+        let secret = keys.spend_secret(&held.found).map_err(invalid)?;
+        let back = |value: u64| {
+            vec![TxOut {
+                value: Amount::from_sat(value),
+                script_pubkey: output.script_pubkey.clone(),
+            }]
+        };
+        let weight = sign(std::slice::from_ref(&held), &[secret], back(held.value))?.weight();
+        let child_fee = fee_at(parent.weight() + weight)?
+            .checked_sub(parent_fee)
+            .expect("the parent pays less than its own share of the package")
+            .to_sat();
+        let dust = output.script_pubkey.minimal_non_dust().to_sat();
+        let Some(value) = held.value.checked_sub(child_fee).filter(|v| *v >= dust) else {
+            return Ok(None);
+        };
+        let child = sign(&[held], &[secret], back(value))?;
+        tracing::info!(parent = %parent.compute_txid(), child = %child.compute_txid(), "fallback sweep child signed");
+        Ok(Some(child))
+    }
+
     /// Set the wallet's coin at `outpoint` aside under `marker`, a txid of
     /// no transaction, as [`Wallet::sign_input`] sets one aside for a
     /// transaction to come: no spend or deposit takes it until
