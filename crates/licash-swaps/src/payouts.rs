@@ -1469,7 +1469,9 @@ impl<T: Transport> Provider<T> {
         let script = coin.htlc.script_pubkey();
         let spend = first_spend(chain, outpoint, &script, height..=tip).await?;
         if let Some((_, spend)) = &spend {
-            if coin.htlc.preimage_in(spend, outpoint).is_none() {
+            if coin.htlc.preimage_in(spend, outpoint).is_none()
+                && !coin.htlc.spent_by_key(spend, outpoint)
+            {
                 // Its refund, in another block.
                 return self.set_scanned(id, through);
             }

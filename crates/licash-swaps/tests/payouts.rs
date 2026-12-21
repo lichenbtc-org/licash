@@ -3100,6 +3100,35 @@ mod ptlc_payouts {
         assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
     }
 
+    /// The client's claim by the key path, held past the coin's timeout and
+    /// mined in place of the refund a reorganization undid: the provider
+    /// reads the scalar off it and is paid.
+    #[tokio::test]
+    async fn a_ptlc_claim_mined_in_place_of_a_refund_still_pays_the_provider() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        let claim = coin.spend(&coin.tx).complete(&adaptor, &SCALAR).unwrap();
+        eco.mine_to(coin.terms.timeout);
+        eco.follow().await;
+        assert_eq!(eco.pool.waiting().len(), 1, "its refund");
+        eco.pool.mine();
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Refunded);
+        let before = eco.provider_held();
+        let at = eco.pool.view.height();
+        eco.net.reorg(A, at - 1);
+        eco.pool.broadcast(&claim).await.unwrap();
+        assert_eq!(eco.pool.mine(), std::slice::from_ref(&claim));
+        eco.follow().await;
+        assert_eq!(refunds_undone(&eco), 1);
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+        let record = eco.provider().records(1).unwrap().remove(0);
+        assert_eq!(eco.provider_held(), before + record.paid);
+    }
+
     #[tokio::test]
     async fn a_signing_begun_before_a_restart_is_begun_again() {
         let eco = Eco::new(STOCK, TERMS).await;
