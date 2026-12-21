@@ -14,5 +14,6 @@ website: https://lichenbtc-org.github.io/licash/
 license: MIT
 tags: [bitcoin, lightning, ecash, wallet]
 images:
-  - assets/android.png
+  - assets/android-home.png
+  - assets/android-send.png
 metadata_sources: [github]
