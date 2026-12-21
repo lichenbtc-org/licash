@@ -286,16 +286,73 @@ fn prepare_all(
 #[tokio::test]
 #[ignore = "requires Docker with bitcoin/bitcoin:32.1"]
 async fn three_delayed_key_path_payouts() {
-    run(false).await;
+    run(false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires Docker with bitcoin/bitcoin:32.1"]
 async fn missing_last_provider_refunds_bitcoin_and_notes() {
-    run(true).await;
+    run(true, false).await;
 }
 
-async fn run(abort: bool) {
+#[tokio::test]
+#[ignore = "requires Docker with bitcoin/bitcoin:32.1"]
+async fn private_split_delayed_payouts() {
+    run(false, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker with bitcoin/bitcoin:32.1"]
+async fn private_split_missing_provider_refunds_both_sides() {
+    run(true, true).await;
+}
+
+async fn confidential(
+    net: &Net,
+    ingress: &Party,
+    split: &SplitRequest,
+    refund: [u8; 32],
+) -> Vec<Ticket> {
+    use licash_api::swaps::{private::Client, SplitPayment};
+    let payments: Vec<_> = split
+        .payments
+        .iter()
+        .map(|&(address, amount)| SplitPayment { address, amount })
+        .collect();
+    let hub = net.hub(HUB).info();
+    let client = Client::new(
+        &hub.keysets[0],
+        hub.address,
+        split.base,
+        refund,
+        LOCK_EXPIRY - net.view(HUB).height(),
+        &payments,
+    )
+    .unwrap();
+    let plan = client.plan();
+    let draft = ingress.private_draft(HUB, plan, LOCK_EXPIRY).await.unwrap();
+    let proof = client.prove(&draft.challenge).unwrap();
+    let id = ingress
+        .record_private_lock(HUB, plan, LOCK_EXPIRY, &draft, &proof)
+        .unwrap();
+    let lock = ingress
+        .follow_lock(&hex::encode(id.as_bytes()))
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(lock.amount, Msat::sats(TOTAL));
+    payments
+        .iter()
+        .map(|p| Ticket {
+            id: lock.id.clone(),
+            sats: p.amount,
+            point: split.base,
+            offset: Scalar::ZERO,
+        })
+        .collect()
+}
+
+async fn run(abort: bool, private: bool) {
     let core = Core::new();
     let (net, ingress, providers) = setup().await;
     let mine = |blocks| {
@@ -327,7 +384,11 @@ async fn run(abort: bool) {
     mine(2);
     assert!(deposit.confirmed(&core));
     let split = request(&providers, base);
-    let tickets = reserve(&ingress, &split).await.unwrap();
+    let tickets = if private {
+        confidential(&net, &ingress, &split, deposit.terms.refund.serialize()).await
+    } else {
+        reserve(&ingress, &split).await.unwrap()
+    };
     assert!(net.hub(HUB).lock_notices(0).unwrap().is_empty());
     let mut coins = Vec::new();
     let mut destinations = names.map(|_| destination(&core, "user").script_pubkey());
