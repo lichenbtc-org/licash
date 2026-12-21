@@ -4,7 +4,7 @@ This chapter specifies every proof of the value-note scheme: the transcript they
 
 ## Overview
 
-**Reference:** `crates/licash/src/value.rs` (`IssuerKey`, `Keyset`, `Issued`, `Sealed`, `Shown`, `RangeProof`, `PublicProof`, `BalanceProof`), `docs/value-notes.md`
+**Reference:** `crates/licash/src/value.rs` (`IssuerKey`, `Keyset`, `Issued`, `Sealed`, `Shown`, `RangeProof`, `PublicProof`, `BalanceProof`), `crates/licash/src/crypto.rs` (`random_scalar`), `docs/value-notes.md`
 
 The scheme is µCMZ (Figure 9 of [ePrint 2024/1552](https://eprint.iacr.org/2024/1552)), an algebraic MAC on the attributes $`(v, m)`$, with Fiat-Shamir proofs in $`(e, s)`$ form: a proof carries its challenge $`e`$ and its responses, and a verifier recomputes the commitments of the proof from them and checks that they hash to $`e`$. This chapter keeps the symbols of [02-notes.md](02-notes.md): $`v`$, $`m`$, $`s`$, $`C`$, $`P`$, $`Q`$, $`X_0`$, $`X_r`$, $`X_v`$, $`X_m`$, and the hub's secrets $`x_0`$, $`x_r`$, $`x_v`$, $`x_m`$.
 
@@ -18,6 +18,8 @@ The hub issues a credential on a commitment $`C`$ without opening it. With a non
 | Range $`\pi_{\mathrm{range}}`$ | 6289 | $`C`$ commits to $`v`$ with $`0 \le v < 2^{48}`$. | Payer | Hub | The witness of a spend, one per output ([05-payments.md](05-payments.md)). |
 | Show $`\pi_{\mathrm{show}}`$ | 160 | A credential on the note named by $`P \mathbin{\Vert} Q`$, with the amount hidden, and the amount committed in $`D`$. | Payer | Hub, with its secrets | The witness of a spend, one per input. |
 | Balance $`\pi_{\mathrm{bal}}`$ | 96 | In a branch, the amounts of the inputs equal the amounts of the outputs plus the public fee. | Payer | Hub | The witness of a spend, one per branch. |
+
+**Proof randomness.** Each time a prover generates a proof, it draws fresh, independent random scalars from a cryptographically secure source. The reference samples each draw uniformly from the nonzero scalars using the operating system's random number generator. This applies to the hub's proof scalars $`a`$ and $`b`$ (and $`k`$ for a seal) and to the payer's draws in the range proof, including those for the simulated branches. The hub derives the issuance nonce $`u`$ deterministically as specified in [Issuance](#issuance).
 
 ## The transcript
 
@@ -39,7 +41,9 @@ $`\mathrm{THs}`$ is that of [01-primitives.md](01-primitives.md): $`\mathrm{SHA2
 | `value keyset id` | 32 | The id of the value keyset, $`\mathrm{TH}(\texttt{"licash/value/keyset"}, \texttt{0x01} \mathbin{\Vert} \texttt{0x30}, X_0, X_r, X_v, X_m)`$ ([02-notes.md](02-notes.md)). Never the note keyset id. |
 | `ctx` | 32 | The context the caller names, below. |
 | `index` | 4 | $`\mathrm{LE32}`$, little-endian. In a balance proof it holds the branch number. |
-| `body` | varies | The proof's own values, in the order given for each proof, below. |
+| `body` | varies | The statement values and prover commitments hashed to derive the challenge, in the order specified for each proof. |
+
+For example, the [issuance](#issuance) body is $`C \mathbin{\Vert} U \mathbin{\Vert} V' \mathbin{\Vert} A_1 \mathbin{\Vert} A_2 \mathbin{\Vert} A_3`$. The proof carries $`(e, s_x, s_u)`$. The verifier uses these scalars and the statement to reconstruct the three commitments, then hashes the transcript to check $`e`$.
 
 Inside $`\mathit{body}`$, a point is its 33 bytes (the identity as 33 zero bytes, as in [01-primitives.md](01-primitives.md)), a scalar is its 32 bytes big-endian, and the one kind of integer, a `u64`, is 8 bytes little-endian ($`\mathrm{LE64}`$): the amount of a public proof and the counts and the fee of a balance proof. Points that are not in the statement, the commitments $`A`$ of the proof, are the points the verifier recomputes, written the same way.
 
@@ -82,8 +86,10 @@ For a request whose outputs have public amounts, $`\mathit{ctx} = \mathrm{TH}(\t
 **Hub's computation.** On a commitment $`C`$, a context $`\mathit{ctx}`$ and an index, the hub:
 
 1. Refuses a $`C`$ that is not a point or is the identity.
-2. Derives the nonce $`u`$, a nonzero scalar, deterministically, never at random: one $`(\mathit{ctx}, \mathit{index}, C)`$ MUST be issued under one $`u`$ only. The reference derives $`u = \mathrm{THs}(\texttt{"licash/value/u"}, u_{\mathrm{key}}, \text{value keyset id}, \mathit{ctx}, \mathrm{LE32}(\mathit{index}), C)`$ ([02-notes.md](02-notes.md)), with $`C`$ as 33 bytes, and refuses $`u = 0`$. Nothing outside the hub observes this derivation, because $`u`$ is never sent. What another party observes is that the hub answers the same $`U`$ and $`V'`$ for the same $`(\mathit{ctx}, \mathit{index}, C)`$ each time it is asked, and a different $`U`$ for any change of the three. The proof differs from one answer to the next.
+2. Derives the nonzero nonce $`u`$ deterministically. Under a given value keyset, the same $`(\mathit{ctx}, \mathit{index}, C)`$ MUST always give the same $`u`$. The reference derives $`u = \mathrm{THs}(\texttt{"licash/value/u"}, u_{\mathrm{key}}, \text{value keyset id}, \mathit{ctx}, \mathrm{LE32}(\mathit{index}), C)`$ ([02-notes.md](02-notes.md#how-a-hub-derives-its-secrets)), with $`C`$ as 33 bytes, and refuses $`u = 0`$. The hub keeps $`u`$ secret.
 3. Computes $`U = u \cdot G`$, $`C'' = C + X_r`$ and $`V' = x_0 \cdot U + u \cdot C''`$.
+
+For the same issuance, $`U`$ and $`V'`$ stay the same. A newly generated proof normally differs because the hub draws fresh scalars. When the hub returns a stored answer, such as a [grant requested again](05-payments.md#offering-again), it sends the original proof byte for byte.
 
 **Prover.** The hub draws $`a`$ and $`b`$, nonzero and uniformly random, and computes:
 
@@ -150,6 +156,8 @@ A granted spend seals each output under one unlock key $`T = t \cdot G`$, so tha
 | $`A_4`$ | $`(a + k) \cdot U + b \cdot C''`$ |
 
 Then $`e = \mathrm{THs}(\texttt{"licash/value/seal"}, \mathit{buf})`$ with the body $`C \mathbin{\Vert} U \mathbin{\Vert} \tilde{V} \mathbin{\Vert} T \mathbin{\Vert} A_1 \mathbin{\Vert} A_2 \mathbin{\Vert} A_3 \mathbin{\Vert} A_4`$, and $`s_x = a + e \cdot x_0`$, $`s_u = b + e \cdot u`$, $`s_t = k + e \cdot t`$.
+
+**Bytes.** The seal proof is 128 bytes, $`e \mathbin{\Vert} s_x \mathbin{\Vert} s_u \mathbin{\Vert} s_t`$, each scalar 32 bytes big-endian. It follows the two points in [the sealed answer](#the-sealed-answer).
 
 **Verification.** Given $`C`$, $`U`$, $`\tilde{V}`$, $`T`$ and $`(e, s_x, s_u, s_t)`$:
 

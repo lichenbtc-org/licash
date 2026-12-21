@@ -16,7 +16,8 @@ A value note is ecash of any amount whose amount the hub never sees. It has thes
 | $`m`$ | The attribute $`m = \mathrm{THs}(\texttt{"licash/value/m"}, P, Q)`$, with $`P`$ and $`Q`$ as 32 bytes each. | Holder |
 | $`s`$ | The blinding, a scalar. | Holder |
 | $`C`$ | The commitment $`C = v \cdot X_v + m \cdot X_m + s \cdot G`$, a point. | Hub, from the payer's spend |
-| $`(U, V', \pi_{\mathrm{is}})`$ | The hub's credential on $`C`$: the issuance of a plain note, or the opened seal $`(U, \tilde{V}, t, \pi_{\mathrm{seal}})`$. | Holder, and a claim publishes it |
+| $`(U, V', \pi_{\mathrm{is}})`$ | The hub's plain credential on $`C`$. The [issuance proof](03-note-proofs.md#issuance) $`\pi_{\mathrm{is}}`$ lets the holder check that the hub issued the credential for this commitment. | Holder, and a claim publishes it |
+| $`(U, \tilde{V}, t, \pi_{\mathrm{seal}})`$ | The alternative credential is an [opened seal](03-note-proofs.md#the-opened-seal). The holder uses the released unlock key $`t`$ to check the [seal proof](03-note-proofs.md#sealed-issuance) $`\pi_{\mathrm{seal}}`$ for $`C`$. | Holder, and a claim publishes it |
 
 $`P \mathbin{\Vert} Q`$ (64 bytes) is the identity of the note: the hub records a note as spent by its identity, and spends, claims and inquiries name a note by it. Two notes with one identity void each other, so a wallet MUST NOT count an output whose identity it ever held from another proposal. The identity does not contain the amount.
 
@@ -126,44 +127,44 @@ MuSig2 requires every member of the chosen group. Plan for each member's availab
 A payer pays the address $`(B_s, B_v, B_h)`$ with the outputs of one proposal ([05-payments.md](05-payments.md)). It computes, for each output, the keys $`P`$ and $`Q`$, the blinding $`s`$, the commitment $`C`$ and the masked amount, and the hub issues $`C`$ without learning any other of them.
 
 1. The payer draws a fresh ephemeral scalar $`a`$, not zero, for the proposal, and puts $`A = a \cdot G`$ (33 bytes) in it. It MUST draw $`a`$ anew for each proposal: a second proposal under the same $`a`$ to one address derives the same outputs again.
-2. The shared secret is $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(a \cdot B_v))`$, with $`x`$ the 32-byte x coordinate of the point $`a \cdot B_v`$. The payee gets the same value as $`x(b_v \cdot A)`$. A reader MUST refuse an $`A`$ that is not a valid non-identity point, and a product that is the identity.
+2. The payer computes $`\mathtt{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(a \cdot B_v))`$, where $`x`$ gives the 32-byte x coordinate. A reader MUST refuse an invalid or identity point $`A`$. Since $`b_v \cdot A = a \cdot B_v`$, the payee gets the same shared secret by hashing $`x(b_v \cdot A)`$ with the same tag. With a nonzero scan secret $`b_v`$ and a valid non-identity $`A`$, the product cannot be the identity. The reference checks the product as a precaution.
 3. Each output has an index $`j`$, a `u32`: for the output at position $`k`$ of the payment branch, $`j = k`$; for the output at position $`k`$ of the refund branch of a timed lock ([06-locks.md](06-locks.md)), $`j = 2^{31} + k`$. A position of $`2^{31}`$ or more is refused. The index is also the output's issuance index.
 
 For the output with index $`j`$ and amount $`v`$ ($`v < 2^{48}`$), the payer uses $`\mathrm{BE32}(j)`$ in the following formulas.
 
 | Value | Formula |
 | --- | --- |
-| $`\mathit{seed}`$ | $`\mathrm{TH}(\texttt{"licash/seed"}, \mathit{shared}, \mathrm{BE32}(j))`$ |
-| $`\mathit{tweak}`$ | $`\mathrm{THs}(\texttt{"licash/tweak"}, B_s, \mathit{seed})`$, with $`B_s`$ as 33 bytes |
-| $`P`$ | The x-only key of $`B_s + \mathit{tweak} \cdot G`$ |
-| $`\text{hold tweak}`$ | $`\mathrm{THs}(\texttt{"licash/hold-tweak/v2"}, B_h, B_s, \mathit{seed})`$, each point as 33 bytes |
-| $`Q`$ | The x-only key of $`B_h + \text{hold tweak} \cdot G`$ |
-| $`s`$ | $`\mathrm{THs}(\texttt{"licash/value/s"}, \mathit{shared}, \mathrm{BE32}(j))`$ |
+| $`\mathtt{seed}`$ | $`\mathrm{TH}(\texttt{"licash/seed"}, \mathtt{shared}, \mathrm{BE32}(j))`$ |
+| $`\mathtt{tweak}`$ | $`\mathrm{THs}(\texttt{"licash/tweak"}, B_s, \mathtt{seed})`$, with $`B_s`$ as 33 bytes |
+| $`P`$ | The x-only key of $`B_s + \mathtt{tweak} \cdot G`$ |
+| $`\mathtt{hold\_tweak}`$ | $`\mathrm{THs}(\texttt{"licash/hold-tweak/v2"}, B_h, B_s, \mathtt{seed})`$, each point as 33 bytes |
+| $`Q`$ | The x-only key of $`B_h + \mathtt{hold\_tweak} \cdot G`$ |
+| $`s`$ | $`\mathrm{THs}(\texttt{"licash/value/s"}, \mathtt{shared}, \mathrm{BE32}(j))`$ |
 | $`m`$ | $`\mathrm{THs}(\texttt{"licash/value/m"}, P, Q)`$ |
 | $`C`$ | $`v \cdot X_v + m \cdot X_m + s \cdot G`$, under the keyset's value keys ([The commitment](#the-commitment)) |
-| masked amount | $`v \mathbin{\mathrm{XOR}}`$ the first 8 bytes of $`\mathrm{TH}(\texttt{"licash/value/amount"}, \mathit{shared}, \mathrm{BE32}(j))`$, read as a big-endian `u64` |
+| masked amount | $`v \mathbin{\mathrm{XOR}}`$ the first 8 bytes of $`\mathrm{TH}(\texttt{"licash/value/amount"}, \mathtt{shared}, \mathrm{BE32}(j))`$, read as a big-endian `u64` |
 
-The payer MUST refuse an amount of $`2^{48}`$ or more, an identity $`B_s`$ or $`B_h`$, an identity point for $`P`$ or $`Q`$, and $`s = 0`$. The output the payer puts in the proposal is $`C`$ and the masked amount: 41 bytes, $`C \mathbin{\Vert} \mathrm{BE64}(\text{masked amount})`$ ([05-payments.md](05-payments.md)). The mask is the only place the amount is in the proposal, so the payee reads it from the proposal alone, and it is part of the proposal's id. The index is 4 bytes big-endian in $`\mathit{seed}`$, in $`s`$ and in the mask.
+The payer MUST refuse an amount of $`2^{48}`$ or more, an identity $`B_s`$ or $`B_h`$, an identity point for $`P`$ or $`Q`$, and $`s = 0`$. The output the payer puts in the proposal is $`C`$ and the masked amount: 41 bytes, $`C \mathbin{\Vert} \mathrm{BE64}(\text{masked amount})`$ ([05-payments.md](05-payments.md)). The mask is the only place the amount is in the proposal, so the payee reads it from the proposal alone, and it is part of the proposal's id. The index is 4 bytes big-endian in $`\mathtt{seed}`$, in $`s`$ and in the mask.
 
-The tweak commits to $`B_s`$ as a taproot tweak commits to its internal key: no other spend root opens the same owner key $`P`$. $`\mathit{seed}`$ is what a holder keeps to show that $`P`$ is bound to its spend root.
+The tweak commits to $`B_s`$ as a taproot tweak commits to its internal key: no other spend root opens the same owner key $`P`$. $`\mathtt{seed}`$ is what a holder keeps to show that $`P`$ is bound to its spend root.
 
 ## Receiving
 
 **Reference:** `crates/licash/src/address.rs` (`ScanKey`, `Received`), `crates/licash/src/note.rs` (`Derivation`, `Ownership`, `mask_amount`), `crates/licash/src/authorization.rs` (`SignedProposal::open_granted_output`), `crates/licash-wallet/src/lib.rs` (`insert_note`, `received`)
 
-A payee finds its outputs in a proposal with its scan secret $`b_v`$ and the public $`B_s`$ and $`B_h`$, without a spending secret. With the proposal's ephemeral key $`A`$, it computes $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(b_v \cdot A))`$. Then for each output of each branch, at position $`k`$ with index $`j`$ ([Paying an address](#paying-an-address)):
+A payee finds its outputs in a proposal with its scan secret $`b_v`$ and the public $`B_s`$ and $`B_h`$, without a spending secret. With the proposal's ephemeral key $`A`$, it computes $`\mathtt{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(b_v \cdot A))`$. Then for each output of each branch, at position $`k`$ with index $`j`$ ([Paying an address](#paying-an-address)):
 
-1. Unmask the amount: $`v = \text{masked amount} \mathbin{\mathrm{XOR}} \mathrm{first8}(\mathrm{TH}(\texttt{"licash/value/amount"}, \mathit{shared}, \mathrm{BE32}(j)))`$.
+1. Unmask the amount: $`v = \text{masked amount} \mathbin{\mathrm{XOR}} \mathrm{first8}(\mathrm{TH}(\texttt{"licash/value/amount"}, \mathtt{shared}, \mathrm{BE32}(j)))`$.
 2. Derive $`P`$, $`Q`$, $`s`$ and $`C`$ for $`v`$ and $`j`$ as in [Paying an address](#paying-an-address), under the proposal's keyset. If the derivation is refused ($`v`$ of $`2^{48}`$ or more, for one), the output is not the payee's.
 3. The output is the payee's if and only if the derived $`C`$ is exactly the output's $`C`$. A wrong mask, a wrong index or branch, and another payer's key give another $`C`$: the output is not received.
 
-A received output gives the payee $`v`$, $`s`$, $`P`$, $`Q`$ and $`\mathit{seed}`$. The owner secret is $`b_s + \mathit{tweak}`$ (mod $`n`$) with $`\mathit{tweak} = \mathrm{THs}(\texttt{"licash/tweak"}, B_s, \mathit{seed})`$, and its x-only key MUST be $`P`$. The hold secret is $`b_h + \text{hold tweak}`$ (mod $`n`$), and its x-only key MUST be $`Q`$. Either point can have an odd y coordinate: a signer MUST sign as BIP340 does for the x-only key, with the scalar negated if needed. A holder shows that $`P`$ is bound to its spend root by recomputing $`\mathit{tweak}`$ from $`\mathit{seed}`$ and $`B_s`$, and checking that the x-only key of $`B_s + \mathit{tweak} \cdot G`$ is $`P`$; this proves the owner field only, and not the amount, $`Q`$ or that the note was issued.
+A received output gives the payee $`v`$, $`s`$, $`P`$, $`Q`$ and $`\mathtt{seed}`$. The owner secret is $`b_s + \mathtt{tweak}`$ (mod $`n`$) with $`\mathtt{tweak} = \mathrm{THs}(\texttt{"licash/tweak"}, B_s, \mathtt{seed})`$, and its x-only key MUST be $`P`$. The hold secret is $`b_h + \mathtt{hold\_tweak}`$ (mod $`n`$), and its x-only key MUST be $`Q`$. Either point can have an odd y coordinate: a signer MUST sign as BIP340 does for the x-only key, with the scalar negated if needed. A holder shows that $`P`$ is bound to its spend root by recomputing $`\mathtt{tweak}`$ from $`\mathtt{seed}`$ and $`B_s`$, and checking that the x-only key of $`B_s + \mathtt{tweak} \cdot G`$ is $`P`$. This proves only the owner field, without proving the amount, $`Q`$ or issuance.
 
-Before it counts an output as a note, a payee MUST check:
+Before it counts an output as a note, a payee MUST perform all three checks.
 
-- that the derived $`C`$ is the output's $`C`$, as above;
-- that the note was issued: the credential verifies under the note keyset for $`C`$, the context and the index ([03-note-proofs.md](03-note-proofs.md)), where a sealed issuance verifies as issued only once its unlock key is released ([05-payments.md](05-payments.md));
-- that the identity $`P \mathbin{\Vert} Q`$ is not one it ever held from another proposal, spent or not.
+- Check that the derived $`C`$ equals the output's $`C`$.
+- Verify the hub's proof under the expected keyset for the derived $`C`$, the proposal's id and the output's index $`j`$. For a plain note, verify the [issuance proof](03-note-proofs.md#issuance) $`\pi_{\mathrm{is}}`$. For an [opened seal](03-note-proofs.md#the-opened-seal), use the [released unlock key](05-payments.md#release) $`t`$ to compute $`T = t \cdot G`$ and verify the [seal proof](03-note-proofs.md#sealed-issuance) $`\pi_{\mathrm{seal}}`$.
+- Check that the payee has never held a note with this identity $`P \mathbin{\Vert} Q`$ from another proposal, even if it has since spent that note.
 
 **Reference default:** the reference wallet does not keep an output whose amount is 0, and when one output of a payment has a reused identity it refuses that output only and keeps the others.
 
@@ -181,7 +182,7 @@ $`m`$ binds $`P \mathbin{\Vert} Q`$ into the commitment, so that the credential 
 
 **Reference:** `crates/licash/src/note.rs` (`Note`, `Message`, `MESSAGE_BYTES`), `crates/licash/src/value.rs` (`Issued`, `ISSUED_PLAIN_BYTES`, `ISSUED_SEALED_BYTES`)
 
-A held note has two encodings, and the whole note has two variants by the kind of its issuance. The layouts of the issuance itself are in [03-note-proofs.md](03-note-proofs.md); here it is the field `issued`, whose first byte is its kind: `0x00` for a plain issuance $`(U, V', \pi_{\mathrm{is}})`$, 163 bytes, and `0x01` for an opened seal $`(U, \tilde{V}, t, \pi_{\mathrm{seal}})`$, 227 bytes. Integers are big-endian.
+A holder can encode a note in full or compact form. In both forms, the length of `issued` includes its one-byte kind. Chapter 03 gives the layouts of the [plain issuance](03-note-proofs.md#the-credential-the-owner-keeps) and the [opened seal](03-note-proofs.md#the-opened-seal). Integers are big-endian.
 
 ### The note
 
@@ -194,7 +195,7 @@ A held note has two encodings, and the whole note has two variants by the kind o
 | `s` | 32 | scalar, the blinding. |
 | `ctx` | 32 | The context of the issuance. |
 | `index` | 4 | `u32`, the index of the issuance. |
-| `issued` | 163 or 227 | The issuance: kind `0x00` (163) or `0x01` (227). |
+| `issued` | 163 or 227 | A plain issuance is `0x00` followed by 162 bytes. An opened seal is `0x01` followed by 226 bytes. |
 
 A note is 313 bytes with a plain issuance and 377 with an opened seal. A reader MUST refuse bytes shorter than a field requires or whose first 10 bytes are not the tag, a $`P`$ or $`Q`$ that is not a valid x-only key, and an `issued` whose kind byte is not `0x00` or `0x01` or whose length is not that of its kind (so bytes that continue past the last field are refused). A reader that relies on the note MUST also verify it under the note keyset it expects, in this order: $`v`$ below $`2^{48}`$; $`s`$ below $`n`$; the issuance valid for the commitment $`C`$ of $`(v, P, Q, s)`$, under $`\mathit{ctx}`$ and $`\mathit{index}`$ ([03-note-proofs.md](03-note-proofs.md)). A note that does not verify under the keyset is refused. The reference has no JSON object form of a note: where a note is written as text, it is the hex of these bytes, `hex(313)` or `hex(377)`.
 
@@ -206,7 +207,7 @@ A wallet keeps a note's $`P \mathbin{\Vert} Q`$, $`v`$ and $`s`$ separately, and
 | --- | --- | --- |
 | `ctx` | 32 | The context of the issuance. |
 | `index` | 4 | `u32`, the index of the issuance. |
-| `issued` | 163 or 227 | As above. |
+| `issued` | 163 or 227 | The same `issued` field as in the [full note](#the-note), including the kind byte. |
 
 A compact note is 199 bytes with a plain issuance and 263 with an opened seal; a note is its 114-byte head (`tag`, $`P`$, $`Q`$, $`v`$, $`s`$) followed by its compact note. A compact note is read as the note of the $`P \mathbin{\Vert} Q`$, $`v`$ and $`s`$ it is read with, and no other, and the reader MUST verify it as above. It is refused if it is shorter than 36 bytes or its `issued` is invalid. The reference has no JSON form of a compact note.
 
