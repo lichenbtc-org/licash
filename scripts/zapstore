@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run zsp from the repository's root (docs/android.md, "Zapstore"), signed
+# with the nsec typed at its prompt, which is not echoed and lives in zsp's
+# environment alone. With SIGN_WITH set, it asks nothing. `scripts/zapstore`
+# runs the wizard, `scripts/zapstore publish` publishes the main-build APK.
+set -eu
+
+cd "$(dirname "$0")/.."
+command -v zsp >/dev/null || {
+    echo "zsp not found: go install github.com/zapstore/zsp/v2/cmd/zsp@latest" >&2
+    exit 1
+}
+
+if [ -z "${SIGN_WITH:-}" ]; then
+    trap 'stty echo </dev/tty' EXIT
+    trap 'exit 130' INT TERM
+    stty -echo </dev/tty
+    printf 'nsec: ' >/dev/tty
+    IFS= read -r SIGN_WITH </dev/tty
+    stty echo </dev/tty
+    printf '\n' >/dev/tty
+    export SIGN_WITH
+fi
+exec zsp "$@"
