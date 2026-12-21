@@ -1045,8 +1045,11 @@ async fn backup_read(
 }
 
 /// An object written under `id`, kept if the spend paying for it pays the
-/// price beyond its fee: that spend is released only once the object is
-/// certain to be kept ([`Backups::put`]), and never recorded against it.
+/// price beyond its fee: that spend is released only once the object and
+/// the spend are written in the transaction that commits them
+/// ([`Backups::put`]), and never recorded against it. A commit failing
+/// after the release leaves the spend released, which the same write again
+/// completes.
 async fn backup_write(
     State((hub, backups)): State<(Arc<Hub>, Arc<Backups>)>,
     Path(id): Path<String>,

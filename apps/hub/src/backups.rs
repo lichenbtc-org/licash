@@ -93,8 +93,12 @@ impl Backups {
     }
 
     /// Keep `body`, [`OBJECT`] bytes, under `id`, paid for by the spend of
-    /// `proposal`, which `pay` takes as payment: called only once the write
-    /// is certain to be kept, so that a refused one releases nothing.
+    /// `proposal`, which `pay` takes as payment: called only once the object
+    /// and the spend are written in the transaction that commits them, so
+    /// that a write that fails or is refused releases nothing, and a refused
+    /// payment keeps nothing. A commit failing after `pay` leaves the spend
+    /// released, and the same write again keeps the object, as the release
+    /// is idempotent and no spend is recorded.
     ///
     /// Of a spend that paid already, the same object answers as before; the
     /// same object paid for by another spend is renewed, kept from now on.
@@ -138,9 +142,6 @@ impl Backups {
                 return Ok(Put::Full);
             }
         }
-        if let Err(refused) = pay() {
-            return Ok(Put::Unpaid(refused));
-        }
         let until = now.saturating_add(self.terms.kept_for);
         tx.execute("INSERT INTO used (proposal) VALUES (?1)", [proposal])?;
         tx.execute(
@@ -148,6 +149,9 @@ impl Backups {
              ON CONFLICT (id) DO UPDATE SET expires_at = excluded.expires_at",
             params![id, body, until],
         )?;
+        if let Err(refused) = pay() {
+            return Ok(Put::Unpaid(refused));
+        }
         tx.commit()?;
         Ok(Put::Kept(until))
     }
@@ -223,6 +227,37 @@ mod tests {
         assert_eq!(put, Put::Unpaid("unpaid"));
         assert_eq!((rows(&store, "objects"), rows(&store, "used")), (0, 0));
         kept(self::put(&store, 1, 1, 1));
+    }
+
+    #[test]
+    fn a_failed_insert_releases_nothing_and_the_same_write_again_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path(), 10);
+        let body = vec![1; OBJECT];
+        store
+            .conn()
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE INSERT ON objects
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+            .unwrap();
+        let mut paid = 0;
+        let failed = store.put(&[1; 32], &[1; 32], &body, || {
+            paid += 1;
+            Ok::<(), ()>(())
+        });
+        assert!(failed.is_err());
+        assert_eq!(paid, 0, "the spend is released only once it can be kept");
+        assert_eq!((rows(&store, "objects"), rows(&store, "used")), (0, 0));
+
+        store.conn().execute_batch("DROP TRIGGER fail").unwrap();
+        let again = store.put(&[1; 32], &[1; 32], &body, || {
+            paid += 1;
+            Ok::<(), ()>(())
+        });
+        assert!(matches!(again.unwrap(), Put::Kept(_)));
+        assert_eq!(paid, 1);
+        assert_eq!((rows(&store, "objects"), rows(&store, "used")), (1, 1));
     }
 
     #[test]

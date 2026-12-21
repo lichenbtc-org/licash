@@ -69,7 +69,7 @@ The hub makes these checks, in this order, and answers the first that fails:
 | 9 | The hub releases the spend ([05-payments.md](05-payments.md)). It refuses the release, or the spend is not one it offered. | 400 `invalid` |
 | 10 | The hub cannot serve now (a failure of its own at any step, or a release that failed for a reason of its own). | 503 `unavailable` |
 
-The refusal is a problem document ([04-hub-api.md](04-hub-api.md)): its `code` is the name in the table and its HTTP status is the one in the table. A hub MUST release the spend only once the object is certain to be kept (after steps 6 to 8), and a refused write MUST NOT use the spend: the wallet may offer it again.
+The refusal is a problem document ([04-hub-api.md](04-hub-api.md)): its `code` is the name in the table and its HTTP status is the one in the table. A hub MUST release the spend only once steps 1 to 8 passed and the object and the spend are written, ready to be kept together, and a write refused at steps 1 to 8 MUST NOT use the spend: the wallet may offer it again. If the hub fails after releasing the spend (step 10), the wallet writing the same object with the same spend again has it kept without a new payment, as the release is idempotent.
 
 When the checks pass the hub releases the spend, records that the spend paid, keeps the object (or, if the id holds the same object, renews it) and answers 200 with:
 
