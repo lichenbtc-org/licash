@@ -72,10 +72,10 @@ pub use txlocks::Decision;
 /// The most grants a hub process makes for one note: a payer abandoning a
 /// spend and trying again needs a few; anyone holding a note could
 /// otherwise have it offered endlessly, each grant a row kept. Counted
-/// whether the note is spent or not, as an offer its owner did not sign
-/// is answered as if it were not. As many again of offers its owner signed
-/// ([`Hub::offer_held`]), which no one else knowing the note, its payer
-/// say, can use up.
+/// whether the note is spent or not, a release included, as an offer its
+/// owner did not sign is answered as if it were not. As many again of
+/// offers its owner signed ([`Hub::offer_held`]), which no one else knowing
+/// the note, its payer say, can use up.
 pub const MAX_OFFERS: u8 = 8;
 
 /// How long, in seconds, a grant left unreleased is kept: a day. Then it
@@ -500,11 +500,13 @@ pub struct Hub {
     secrets: Option<Secrets>,
     /// This process's public boot id, never stored.
     boot: [u8; 16],
-    /// How many grants this process made for each note not spent, its
-    /// identity's bytes: [`MAX_OFFERS`] at most. Never stored, so
-    /// nothing old is refused, and a restart forgets.
+    /// How many grants this process made for each note of an offer its
+    /// owner did not sign, its identity's bytes: [`MAX_OFFERS`] at most,
+    /// kept when the note is spent. Never stored, so nothing old is
+    /// refused, and a restart forgets.
     offers: Mutex<HashMap<[u8; 64], u8>>,
-    /// [`Hub::offers`] of the offers their notes' owners signed.
+    /// The same of the offers their notes' owners signed, forgotten when
+    /// the note is spent.
     held_offers: Mutex<HashMap<[u8; 64], u8>>,
     /// When this process last deleted the grants left unreleased too long.
     forgotten_at: Mutex<Option<Instant>>,
@@ -1562,12 +1564,15 @@ impl Hub {
         );
         if released? {
             tracing::info!(proposal = %hex::encode(id.as_bytes()), fee = %fee, "released");
-            // Its notes spent: offered no more, not counted.
-            for counted in [&self.offers, &self.held_offers] {
-                let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
-                for y in &ys {
-                    offers.remove(y);
-                }
+            // Its notes spent: no held offer of one is counted, as each is
+            // answered `Spent` first. Unheld offers stay counted, or the
+            // answer to one would change when a note is spent.
+            let mut offers = self
+                .held_offers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for y in &ys {
+                offers.remove(y);
             }
         }
         Ok(unlock)

@@ -518,6 +518,15 @@ fn an_unheld_offer_of_a_spent_note_is_answered_as_of_an_unspent_one() {
     )
     .complete(&hub);
     assert_eq!(hub.spent(&[id(&spent)]).unwrap(), [true]);
+    // The same history for the other: a grant of a spend, never released.
+    Spend::new(
+        &keyset,
+        std::slice::from_ref(&unspent),
+        &paying(bob.address()),
+        sats(1),
+    )
+    .offer(&hub)
+    .unwrap();
     // Another spend released: the outputs an offer of any note may reuse.
     let issued = Spend::new(
         &keyset,
@@ -566,8 +575,9 @@ fn an_unheld_offer_of_a_spent_note_is_answered_as_of_an_unspent_one() {
             seen.push(show(&copy.offer(&hub)));
         }
         assert_eq!(rows_of(), before);
-        // Fresh and paying: a grant, the same again, up to the limit.
-        let fresh: Vec<_> = (0..MAX_OFFERS)
+        // Fresh and paying: a grant, the same again, up to the limit, one
+        // grant of it made before.
+        let fresh: Vec<_> = (0..MAX_OFFERS - 1)
             .map(|k| Spend::new(&keyset, one, &paying(owner(10 + k).address()), sats(1)))
             .collect();
         let mut grants = Vec::new();
@@ -596,4 +606,41 @@ fn an_unheld_offer_of_a_spent_note_is_answered_as_of_an_unspent_one() {
     assert!(of_unspent[0].starts_with("Fee"));
     assert!(of_unspent.contains(&"Reissued".to_string()));
     assert!(of_unspent.contains(&"Offered".to_string()));
+}
+
+/// The grants an offer not signed by its notes' hold keys counts stay
+/// counted when a spend of the note is released: the offer answered
+/// `Offered` once the limit is reached is answered so whether the note is
+/// spent or not.
+#[test]
+fn an_unheld_offer_at_the_limit_is_answered_alike_once_a_spend_is_released() {
+    let files = files();
+    let hub = hub_of(&files, Policy::default());
+    let keys = issuer(&files);
+    let keyset = keys.keyset().clone();
+    let alice = owner(1);
+    let (spent, unspent) = (mint(&keys, &alice, sats(8)), mint(&keys, &alice, sats(8)));
+    let to = |coin: &Coin, k: u8| {
+        Spend::new(
+            &keyset,
+            std::slice::from_ref(coin),
+            &[(owner(k).address(), sats(8))],
+            Msat::ZERO,
+        )
+    };
+    for k in 0..MAX_OFFERS {
+        to(&spent, 10 + k).offer(&hub).unwrap();
+        to(&unspent, 40 + k).offer(&hub).unwrap();
+    }
+    assert_eq!(refused(to(&spent, 100).offer(&hub)), Refusal::Offered);
+    assert_eq!(refused(to(&unspent, 101).offer(&hub)), Refusal::Offered);
+
+    let release = to(&spent, 200);
+    let grant = release.offer_held(&hub).unwrap();
+    let signed = release.sign(Authorization::Granted(Box::new(grant)));
+    hub.release(&signed, &release.witness()).unwrap();
+    assert_eq!(hub.spent(&[id(&spent)]).unwrap(), [true]);
+
+    assert_eq!(refused(to(&spent, 102).offer(&hub)), Refusal::Offered);
+    assert_eq!(refused(to(&unspent, 103).offer(&hub)), Refusal::Offered);
 }
