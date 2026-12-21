@@ -567,7 +567,10 @@ impl Eco {
     }
 
     /// Spend `coin` to a transaction of nearly 100,000 vB of data at
-    /// `sat_per_kvb`: Core takes it, or says why not.
+    /// `sat_per_kvb`: Core takes it, or says why not. Refused as `mempool
+    /// full`, it filled the mempool all the same: taken, it was trimmed out
+    /// at once with all paying less, since Core evicts the largest txid of
+    /// equal feerates first, as likely this filler as any other.
     pub async fn fill(
         &self,
         (txid, vout, value): &(String, u32, u64),
@@ -588,10 +591,11 @@ impl Eco {
         let signed = self
             .miner("signrawtransactionwithwallet", json!([raw]))
             .await?;
-        self.core("sendrawtransaction", json!([signed["hex"], 0]))
-            .await
-            .context("filling the mempool")?;
-        Ok(())
+        let sent = self.core("sendrawtransaction", json!([signed["hex"], 0]));
+        match sent.await {
+            Err(e) if format!("{e:#}").contains("mempool full") => Ok(()),
+            sent => sent.map(drop).context("filling the mempool"),
+        }
     }
 
     /// Fill Core's mempool from `coins` at `sat_per_kvb` until it holds
