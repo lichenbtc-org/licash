@@ -1269,6 +1269,110 @@ async fn a_receipt_expires_in_a_day_by_default_unless_the_hub_or_she_says_otherw
     assert_eq!(capped.order().expiry, latest);
 }
 
+#[tokio::test]
+async fn an_invoice_or_a_preview_takes_an_absolute_expiry_within_what_the_hub_admits() {
+    let (net, alice, bob) = parties().await;
+    let height = net.view(HUB).height();
+    let latest = height + TIMING.window - TIMING.reaction - TIMING.min_depth;
+    let invoice_for = |expiry: Option<u32>| {
+        let mut request = json!({"action":"invoice","url":HUB,"amount_msat":10_000,
+            "description":"parcel"});
+        if let Some(expiry) = expiry {
+            request["expiry"] = json!(expiry);
+        }
+        request
+    };
+
+    assert_eq!(act(&bob, invoice_for(None)).await["expiry"], latest);
+    for edge in [height + 1, height + 7, latest] {
+        let made = act(&bob, invoice_for(Some(edge))).await;
+        assert_eq!(made["expiry"], edge);
+        assert_eq!(invoice_of(text(&made)).order().expiry, edge);
+    }
+    for outside in [0, height, latest + 1, u32::MAX] {
+        assert!(refused(&bob, invoice_for(Some(outside))).await);
+    }
+
+    let preview = |expiry: Option<u32>| {
+        let mut request = json!({"action":"preview","url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":"parcel"});
+        if let Some(expiry) = expiry {
+            request["expiry"] = json!(expiry);
+        }
+        request
+    };
+    assert_eq!(act(&alice, preview(None)).await["expiry"], latest);
+    for edge in [height + 1, height + 7, latest] {
+        assert_eq!(act(&alice, preview(Some(edge))).await["expiry"], edge);
+    }
+    for outside in [0, height, latest + 1, u32::MAX] {
+        assert!(refused(&alice, preview(Some(outside))).await);
+    }
+    let horizon = height + 10;
+    let last = horizon - TIMING.min_depth;
+    alice.guard_locks(Arc::new(move |_, _| Ok(Some(horizon))));
+    bob.guard_locks(Arc::new(move |_, _| Ok(Some(horizon))));
+    assert_eq!(act(&alice, preview(None)).await["expiry"], last);
+    assert_eq!(act(&bob, invoice_for(None)).await["expiry"], last);
+    assert!(refused(&alice, preview(Some(last + 1))).await);
+    assert!(refused(&bob, invoice_for(Some(last + 1))).await);
+    assert!(alice.locks().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_given_invoice_keeps_its_expiry_and_a_send_locks_to_the_reviewed_one() {
+    let (net, alice, bob) = parties().await;
+    let height = net.view(HUB).height();
+    let made = act(
+        &bob,
+        json!({"action":"invoice","url":HUB,"amount_msat":10_000,
+            "description":"parcel","expiry":height + 9}),
+    )
+    .await;
+    let given = text(&made).to_owned();
+    assert!(
+        refused(
+            &alice,
+            json!({"action":"preview","text":given,"expiry":height + 5})
+        )
+        .await
+    );
+    let quote = act(&alice, json!({"action":"preview","text":given})).await;
+    assert_eq!(quote["expiry"], height + 9);
+    let pay = |expiry: u32| {
+        json!({"action":"pay","text":given,"max_fee_msat":quote["fee_msat"],
+            "max_locked_msat":quote["locked_msat"],"expiry":expiry})
+    };
+    assert!(refused(&alice, pay(height + 5)).await);
+    assert!(alice.locks().unwrap().is_empty());
+
+    let quote = act(
+        &alice,
+        json!({"action":"preview","url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":"parcel","expiry":height + 5}),
+    )
+    .await;
+    assert_eq!(quote["expiry"], height + 5);
+    let send = |expiry: Option<u32>| {
+        let mut request = json!({"action":"send","url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":"parcel",
+            "max_fee_msat":quote["fee_msat"],"max_locked_msat":quote["locked_msat"]});
+        if let Some(expiry) = expiry {
+            request["expiry"] = json!(expiry);
+        }
+        request
+    };
+    assert!(refused(&alice, send(None)).await);
+    assert!(refused(&alice, send(Some(0))).await);
+    assert!(refused(&alice, send(Some(u32::MAX))).await);
+    assert!(alice.locks().unwrap().is_empty());
+    let sent = act(&alice, send(Some(height + 5))).await;
+    assert_eq!(sent["expiry"], height + 5);
+    let locks = alice.locks().unwrap();
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].expiry, height + 5);
+}
+
 mod compact {
     use super::*;
     use bitcoin::bech32::{self, primitives::iter::Fe32IterExt, Bech32m, Fe32, Hrp};

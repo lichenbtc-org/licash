@@ -13,6 +13,7 @@ enum Action {
         description: String,
         #[serde(default)]
         one_time: bool,
+        expiry: Option<u32>,
     },
     Invoices,
     Inspect {
@@ -24,6 +25,7 @@ enum Action {
         code: Option<String>,
         amount_msat: Option<u64>,
         description: Option<String>,
+        expiry: Option<u32>,
     },
     Pay {
         text: String,
@@ -559,12 +561,13 @@ impl<T: Transport> Wallet<T> {
                 amount_msat,
                 description,
                 one_time,
+                expiry,
             } => {
                 let hub = self.receipt_hub(&url)?;
                 let amount = Msat::from_msat(amount_msat);
                 let digest = description_hash(&description)?;
                 let inv = self
-                    .issue_invoice(&url, amount, digest, None, one_time, Some(&description))
+                    .issue_invoice(&url, amount, digest, expiry, one_time, Some(&description))
                     .await?;
                 let text = Offer {
                     url,
@@ -591,12 +594,15 @@ impl<T: Transport> Wallet<T> {
                 code,
                 amount_msat,
                 description,
+                expiry,
             } => {
                 let (offer, info) = match (text, url, code, amount_msat, description) {
-                    (Some(text), None, None, None, None) => (Offer::parse(&text)?, None),
+                    (Some(text), None, None, None, None) if expiry.is_none() => {
+                        (Offer::parse(&text)?, None)
+                    }
                     (None, Some(url), Some(code), Some(amount), Some(description)) => {
                         let (offer, info) = self
-                            .static_offer(url, code, amount, description, None)
+                            .static_offer(url, code, amount, description, expiry)
                             .await?;
                         (offer, Some(info))
                     }
