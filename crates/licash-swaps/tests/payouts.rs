@@ -2514,3 +2514,136 @@ async fn a_split_payout_never_claimed_counts_against_every_hub_that_paid_it() {
         "{why}"
     );
 }
+
+/// Blocks the client's locks last from the chain's tip when made.
+const PRELOCK: u32 = 100;
+
+/// `blocks` pass, the last one mined, with locks made to a provider that is
+/// not asked: it sees nothing, owes nothing, and holds nothing.
+async fn silent_for(eco: &Eco, blocks: u32) {
+    let height = eco.pool.view.height();
+    eco.mine_to(height + blocks - 1);
+    eco.pool.mine();
+    eco.follow().await;
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.pool.waiting().is_empty());
+    assert_eq!(eco.held_at(A) + eco.held_at(B), Msat::ZERO);
+    assert_eq!(eco.provider_coins(), STOCK);
+}
+
+/// A client locks funds to a provider at two hubs, many notes each, and the
+/// provider is not asked for a few blocks: it does nothing, then the
+/// unchanged payout request with the locks' ids is taken, its coin timing
+/// out the margin before the first expiry as made, and claimed as ever.
+#[tokio::test]
+async fn locks_made_ahead_to_a_provider_unasked_are_paid_out_when_asked_later() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    let made = eco.pool.view.height();
+    let split = eco.split(PRELOCK, PRELOCK).await;
+    assert!(split.a.amount > Msat::sats(64) && split.b.amount > Msat::sats(64));
+    assert_eq!(eco.provider().wallet().address(), split.a.payee);
+
+    silent_for(&eco, 6).await;
+    assert_eq!(eco.part_states(), Vec::<String>::new());
+
+    let swap = eco
+        .provider()
+        .take_payout(&split.request, &eco.pool)
+        .await
+        .unwrap();
+    assert_eq!(swap.state, swaps::State::Accepted);
+    assert_eq!(swap.timeout, made + PRELOCK - TERMS.margin);
+    assert_eq!(eco.part_states(), ["open"]);
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!(record.paid, TERMS.pays(1_000));
+    let coin = eco.pool.waiting().remove(0);
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Locked);
+    assert_eq!(eco.held_at(A) + eco.held_at(B), Msat::ZERO);
+
+    let claim = eco.claim_of(&split, &swap, &coin);
+    eco.pool.broadcast(&claim).await.unwrap();
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert_eq!(eco.part_states(), ["claimed"]);
+    assert_eq!(eco.held_at(A), Msat::sats(600));
+    assert_eq!(eco.held_at(B), TERMS.pays(1_000) - Msat::sats(600));
+    for lock in [&split.a, &split.b] {
+        let lock = eco.client.follow_lock(&lock.id).await.unwrap();
+        assert_eq!(lock.state, licash_wallet::LockState::Paid(split.preimage));
+    }
+}
+
+#[tokio::test]
+async fn an_ingress_lock_made_ahead_can_be_requested_by_the_bitcoin_client() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let made = eco.pool.view.height();
+    let due = TERMS.pays(1_000);
+    let ingress = Wallet::create(
+        &eco.dir.path().join("ingress.sqlite"),
+        &[0x31; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(eco.net.clone()),
+    )
+    .unwrap();
+    ingress.add_hub(A).await.unwrap();
+    ingress
+        .receive(&eco.net.pay(A, &ingress.address(), HELD))
+        .unwrap();
+    let lock = ingress
+        .lock(
+            A,
+            &eco.provider().wallet().address(),
+            due,
+            lock_hash(&[7; 32]),
+            Some(made + PRELOCK),
+        )
+        .await
+        .unwrap();
+    let id = lock_id(&lock);
+    drop(ingress);
+
+    silent_for(&eco, 6).await;
+
+    let key = bitcoin::secp256k1::SecretKey::from_slice(&[3; 32]).unwrap();
+    let claim = key
+        .x_only_public_key(&bitcoin::secp256k1::Secp256k1::new())
+        .0;
+    let request = ChainRequest::new(&eco.address(A), &id, claim.serialize(), 1_000);
+    let swap = eco
+        .provider()
+        .take_payout(&request, &eco.pool)
+        .await
+        .unwrap();
+    assert_eq!(swap.state, swaps::State::Accepted);
+    assert_eq!(swap.timeout, made + PRELOCK - TERMS.margin);
+    assert_eq!(eco.pool.waiting().len(), 1);
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Locked);
+}
+
+/// Asked too late, with too little of the locks' time left for the coin to
+/// time out before it, the provider declines and spends nothing.
+#[tokio::test]
+async fn locks_made_ahead_are_declined_once_too_close_to_their_expiry() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.second_hub().await;
+    let made = eco.pool.view.height();
+    let split = eco.split(PRELOCK, PRELOCK).await;
+
+    silent_for(&eco, PRELOCK - 50).await;
+    assert_eq!(eco.pool.view.height(), made + PRELOCK - 50);
+    let declined = eco.provider().take_payout(&split.request, &eco.pool).await;
+    let problem = declined.unwrap_err();
+    assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    assert!(problem.message.contains("too soon"), "{problem:?}");
+    assert!(eco.provider().records(10).unwrap().is_empty());
+    assert!(eco.pool.waiting().is_empty());
+    assert_eq!(eco.part_states(), Vec::<String>::new());
+    let lock = eco.client.follow_lock(&split.a.id).await.unwrap();
+    assert_eq!(lock.state, licash_wallet::LockState::Locked);
+}
