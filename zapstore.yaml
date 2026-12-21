@@ -1,0 +1,18 @@
+repository: https://github.com/lichenbtc-org/licash
+prerelease_channel: main
+match: '^licash-main\.apk$'
+
+summary: Bitcoin ecash with a unilateral exit, in public beta on Mutinynet
+description: |
+  Get paid in bitcoin, pay a friend instantly or scan a Lightning invoice. Everyday Licash payments stay off the public blockchain, with no channels to manage, coins to combine or change to deal with.
+
+  Keep spending money on your phone and savings in cold storage: Licash can move what exceeds a threshold to cold storage, each time to a fresh address, optionally at varied times and amounts.
+
+  A hub issues digital cash, and swap providers connect it to Lightning, onchain Bitcoin and other hubs. You choose how much of your balance to protect with a Bitcoin contract: if the hub disappears, you recover the protected amount onchain without it.
+
+  **Public beta on test networks.** On the last slide of the tour, tap "Use a test network" and pick Mutinynet. Coins come from the [Mutinynet faucet](https://faucet.mutinynet.com).
+website: https://lichenbtc-org.github.io/licash/
+license: MIT
+tags: [bitcoin, lightning, ecash, wallet]
+images:
+  - assets/android.png

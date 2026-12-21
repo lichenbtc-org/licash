@@ -1279,6 +1279,16 @@ the wallet from its backup). Its password is the debug default, so whoever
 has the file can sign updates. `publish-app` refuses an APK signed with
 another certificate (`ANDROID_CERTIFICATE` in `.github/workflows/ci.yml`).
 
+### Zapstore
+
+Zapstore lists the same APK, as [`zapstore.yaml`](../zapstore.yaml) says: Zapstore follows the `main-build` prerelease and publishes each new build there, under the developer's claim. No Nostr key is kept in CI. The claim is a proof signed with the keystore above that names the developer's Nostr key; it is made once, and renewed every two years, by running `zsp` (`go install github.com/zapstore/zsp/v2/cmd/zsp@latest`) in the repository's root with that keystore, which also publishes the first build. `zsp check` says what Zapstore holds and what to do next. To publish a build Zapstore has not picked up, from the root, with `SIGN_WITH` (a `bunker://` URL or an `nsec1`) in the environment or in an owner-only `.env`:
+
+```sh
+zsp publish
+```
+
+It publishes the APK on `main-build`, and refuses one whose version code is not above the one published.
+
 ## Logs and tests
 
 Settings, About, Export logs shares the app's log and the light client's as
