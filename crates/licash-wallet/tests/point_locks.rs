@@ -3,6 +3,8 @@
 //! where no contract of its is at the hub, only as a contract of graph 21
 //! or later claims them on Bitcoin where one is.
 
+#[path = "experiments/coinswap.rs"]
+mod coinswap;
 #[allow(dead_code)]
 mod net;
 use licash_wallet::Msat;

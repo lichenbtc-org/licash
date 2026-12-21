@@ -1231,6 +1231,7 @@ dependencies = [
  "licash-store",
  "lightning-invoice",
  "minicbor",
+ "musig2",
  "rand_core 0.6.4",
  "rusqlite",
  "serde",

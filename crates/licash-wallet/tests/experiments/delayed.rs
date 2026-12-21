@@ -17,91 +17,12 @@ use bitcoin::{
     script::Builder,
     secp256k1::{Message, Secp256k1, SecretKey},
     sighash::SighashCache,
-    Address, EcdsaSighashType, Network, PublicKey,
+    EcdsaSighashType, Network, PublicKey,
 };
-use serde_json::{json, Value};
-use std::process::Command;
-
-struct Core(String);
-
-impl Drop for Core {
-    fn drop(&mut self) {
-        let _ = Command::new("docker").args(["rm", "-f", &self.0]).output();
-    }
-}
-
-impl Core {
-    fn new() -> Self {
-        let run = Command::new("docker")
-            .args([
-                "run",
-                "-d",
-                "--rm",
-                "--network=none",
-                "--entrypoint",
-                "bitcoind",
-                "bitcoin/bitcoin:32.1",
-                "-regtest",
-                "-listen=0",
-                "-fallbackfee=0.0001",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success(),
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
-        );
-        let node = Self(String::from_utf8(run.stdout).unwrap().trim().to_owned());
-        node.rpc("miner", "createwallet", &["miner"]);
-        node.mine(101);
-        node
-    }
-
-    fn rpc(&self, wallet: &str, method: &str, args: &[&str]) -> Value {
-        let result = Command::new("docker")
-            .args([
-                "exec",
-                &self.0,
-                "bitcoin-cli",
-                "-regtest",
-                "-rpcwait",
-                "-rpcwaittimeout=15",
-                &format!("-rpcwallet={wallet}"),
-                method,
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{method}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let text = String::from_utf8(result.stdout).unwrap();
-        serde_json::from_str(text.trim()).unwrap_or_else(|_| json!(text.trim()))
-    }
-
-    fn mine(&self, blocks: u32) {
-        self.rpc("miner", "-generate", &[&blocks.to_string()]);
-    }
-
-    fn check(&self, tx: &Transaction) -> Value {
-        self.rpc(
-            "miner",
-            "testmempoolaccept",
-            &[&json!([hex::encode(bytes(tx))]).to_string()],
-        )[0]
-        .clone()
-    }
-
-    fn send(&self, tx: &Transaction) {
-        assert_eq!(
-            self.rpc("miner", "sendrawtransaction", &[&hex::encode(bytes(tx))]),
-            tx.compute_txid().to_string()
-        );
-    }
-}
+use serde_json::json;
+#[path = "core.rs"]
+mod regtest;
+use regtest::{destination, Core};
 
 struct Payout {
     key: SecretKey,
@@ -152,16 +73,6 @@ impl Payout {
         tx.input[0].witness.push(script);
         tx
     }
-}
-
-fn destination(core: &Core, wallet: &str) -> Address {
-    core.rpc(wallet, "getnewaddress", &[])
-        .as_str()
-        .unwrap()
-        .parse::<Address<_>>()
-        .unwrap()
-        .require_network(Network::Regtest)
-        .unwrap()
 }
 
 #[tokio::test]
