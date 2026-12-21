@@ -27,6 +27,9 @@ struct Ledger {
     packaged: Mutex<Vec<Vec<Transaction>>>,
     mempool: Mutex<Result<Option<Transaction>, String>>,
     advance_after_mempool: AtomicBool,
+    /// Whether the chain source cannot look at pending requests at all, as
+    /// the phone's light client: its `in_mempool` answers `Ok(None)`.
+    cannot_look: AtomicBool,
 }
 impl Ledger {
     fn new() -> Self {
@@ -36,6 +39,7 @@ impl Ledger {
             packaged: Mutex::new(vec![]),
             mempool: Mutex::new(Ok(None)),
             advance_after_mempool: AtomicBool::new(false),
+            cannot_look: AtomicBool::new(false),
             blocks: Mutex::new(BTreeMap::from([(
                 0,
                 bitcoin::blockdata::constants::genesis_block(Network::Regtest),
@@ -111,6 +115,9 @@ impl Blocks for Ledger {
 }
 impl Chain for Ledger {
     async fn in_mempool(&self, txid: &Txid) -> Result<Option<bool>, String> {
+        if self.cannot_look.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let answer = self
             .mempool
             .lock()

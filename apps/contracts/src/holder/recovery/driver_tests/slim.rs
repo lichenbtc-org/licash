@@ -339,6 +339,30 @@ async fn a_failed_mempool_lookup_does_not_hold_an_unmarked_wallet_past_its_deadl
     assert_eq!(w.chain.sent.lock().unwrap()[0], r);
 }
 
+/// Accepted behavior: the owner's confirmation that a restored copy is the
+/// only one is the control, not the chain source. Once confirmed, the guard
+/// row is gone, and a source that cannot look at pending requests (the
+/// phone's light client) holds nothing, so the copy signs its request.
+#[tokio::test]
+async fn a_confirmed_restored_copy_signs_on_a_chain_source_that_cannot_look() {
+    let w = ready_to_file().await;
+    let c = licash_store::open(&w.file(), licash_store::Kind::Wallet).unwrap();
+    Store::guard_restored(&c).unwrap();
+    drop(c);
+    assert_eq!(
+        w.store.request_guard(&w.id).unwrap(),
+        Some(crate::holder::store::RequestGuard::Restored)
+    );
+    w.store.confirm_unused(&w.id).unwrap();
+    assert_eq!(w.store.request_guard(&w.id).unwrap(), None);
+    w.chain.cannot_look.store(true, Ordering::SeqCst);
+    let sent = w.advance().await.remove(0);
+    assert_eq!(sent.stage, Stage::Published, "{sent:?}");
+    assert_eq!(sent.error, None, "{sent:?}");
+    assert!(w.state().r.is_some());
+    assert_eq!(w.chain.sent.lock().unwrap()[0], w.state().r.unwrap());
+}
+
 #[tokio::test]
 async fn a_block_arriving_after_the_scan_retries_before_signing() {
     let w = ready_to_file().await;
