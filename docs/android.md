@@ -1281,17 +1281,13 @@ another certificate (`ANDROID_CERTIFICATE` in `.github/workflows/ci.yml`).
 
 ### Zapstore
 
-Zapstore lists the same APK, as [`zapstore.yaml`](../zapstore.yaml) says: Zapstore follows the `main-build` prerelease and publishes each new build there, under the developer's claim. No Nostr key is kept in CI. `scripts/zapstore` runs zsp (`go install github.com/zapstore/zsp/v2/cmd/zsp@latest`) from the repository's root with the developer's nsec, typed at its prompt and not echoed, or with `SIGN_WITH` (an `nsec1` or a `bunker://` URL) if set. The claim is a proof signed with the keystore above that names the developer's Nostr key. It is made once, and renewed every two years, by the wizard, which also publishes the first build:
-
-```sh
-scripts/zapstore
-```
-
-`zsp check` says what Zapstore holds and what to do next. To publish a build Zapstore has not picked up (it refuses one whose version code is not above the one published):
+Zapstore lists the same APK, published by hand under the developer's claim, as [`zapstore.yaml`](../zapstore.yaml) says. No Nostr key is kept in CI. A listing pins its APK by hash, and `main-build` replaces its file at each push, so a listing pointing at it fails its downloads from the next push on. Each build is published instead from a copy uploaded to Zapstore's Blossom server (`cdn.zapstore.dev`), which serves it at its hash. `scripts/zapstore` fetches the APK `main-build` holds now to `tmp/zapstore`, checks it against its `SHA256SUMS`, and runs zsp (`go install github.com/zapstore/zsp/v2/cmd/zsp@latest`) on it from the repository's root, which uploads it. It signs with the developer's nsec, typed at its prompt and not echoed, or with `SIGN_WITH` (an `nsec1` or a `bunker://` URL) if set. To publish the build on `main-build` (Zapstore refuses one whose version code is not above the one published):
 
 ```sh
 scripts/zapstore publish
 ```
+
+`scripts/zapstore check` says what Zapstore holds and what to do next. The claim is a proof signed with the keystore above that names the developer's Nostr key. It is made once, and renewed every two years, by the wizard, `scripts/zapstore` alone.
 
 ## Logs and tests
 

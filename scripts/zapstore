@@ -1,8 +1,11 @@
 #!/bin/sh
-# Run zsp from the repository's root (docs/android.md, "Zapstore"), signed
-# with the nsec typed at its prompt, which is not echoed and lives in zsp's
-# environment alone. With SIGN_WITH set, it asks nothing. `scripts/zapstore`
-# runs the wizard, `scripts/zapstore publish` publishes the main-build APK.
+# Run zsp from the repository's root (docs/android.md, "Zapstore") on the APK
+# main-build holds now, fetched to tmp/zapstore and checked against its
+# SHA256SUMS. zsp uploads it to Zapstore's Blossom server: Zapstore pins an
+# APK by its hash, and main-build's changes at each push. To sign, it reads
+# the nsec at a prompt, not echoed, kept in zsp's environment alone; with
+# SIGN_WITH set, or for `check`, it asks nothing. `scripts/zapstore` runs the
+# wizard, `scripts/zapstore publish` publishes.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -11,7 +14,21 @@ command -v zsp >/dev/null || {
     exit 1
 }
 
-if [ -z "${SIGN_WITH:-}" ]; then
+base=https://github.com/lichenbtc-org/licash/releases/download/main-build
+mkdir -p tmp/zapstore
+cd tmp/zapstore
+curl -fsSL -o SHA256SUMS "$base/SHA256SUMS"
+grep ' licash-main\.apk$' SHA256SUMS >apk.sha256
+if ! sha256sum -c --status apk.sha256 2>/dev/null; then
+    curl -fL --progress-bar -o licash-main.apk "$base/licash-main.apk"
+    sha256sum -c --quiet apk.sha256 || {
+        echo "licash-main.apk is not the one main-build's SHA256SUMS names: CI replaced it meanwhile, run again." >&2
+        exit 1
+    }
+fi
+cd ../..
+
+if [ -z "${SIGN_WITH:-}" ] && [ "${1:-}" != check ]; then
     trap 'stty echo </dev/tty' EXIT
     trap 'exit 130' INT TERM
     stty -echo </dev/tty

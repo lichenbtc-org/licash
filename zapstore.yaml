@@ -1,6 +1,5 @@
 repository: https://github.com/lichenbtc-org/licash
-prerelease_channel: main
-match: '^licash-main\.apk$'
+release_source: ./tmp/zapstore/licash-main.apk
 
 summary: Bitcoin ecash with a unilateral exit, in public beta on Mutinynet
 description: |
