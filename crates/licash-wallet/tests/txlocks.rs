@@ -1,3 +1,5 @@
+#[path = "experiments/delayed.rs"]
+mod delayed;
 #[allow(dead_code)]
 mod net;
 
