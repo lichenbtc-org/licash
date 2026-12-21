@@ -100,6 +100,31 @@ mod value_notes {
     }
 
     #[test]
+    fn repeated_issuance_refreshes_both_proofs_and_preserves_the_mac() {
+        let key = key();
+        let ks = key.keyset();
+        let op = opening(42, 1);
+        let c = op.commitment(ks);
+        let t = random_scalar();
+        let t_pt = point(&(ProjectivePoint::GENERATOR * t));
+        let plain = key.issue(&CTX, 3, &c).unwrap();
+        let sealed = key.seal(&CTX, 3, &c, &t).unwrap();
+        let again = key.issue(&CTX, 3, &c).unwrap();
+        let resealed = key.seal(&CTX, 3, &c, &t).unwrap();
+        assert_ne!(plain, again);
+        assert_ne!(sealed.proof, resealed.proof);
+        assert_eq!(sealed.v_tilde, resealed.v_tilde);
+        for packet in [sealed, resealed] {
+            packet.verify(ks, &CTX, 3, &c, &t_pt).unwrap();
+        }
+        for answer in [plain, again, sealed.open(&t), resealed.open(&t)] {
+            answer.verify(ks, &CTX, 3, &op).unwrap();
+            assert_eq!(answer.u(), plain.u());
+            assert_eq!(answer.v_prime().unwrap(), plain.v_prime().unwrap());
+        }
+    }
+
+    #[test]
     fn issue_rejects_any_altered_statement_field() {
         let key = key();
         let ks = key.keyset();

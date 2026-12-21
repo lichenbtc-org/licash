@@ -161,6 +161,13 @@ impl Transcript {
     fn finish(&self) -> Scalar {
         scalar_from_hash(&tagged_hash(self.tag, &[&self.buf]))
     }
+
+    fn finish_with_commits<const N: usize>(mut self, commits: [Pt; N]) -> Scalar {
+        for a in &commits {
+            self.pt(a);
+        }
+        self.finish()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -351,8 +358,8 @@ impl Wire for Keyset {
 wire_methods!(Keyset);
 wire_serde!(Keyset, KEYSET_BYTES);
 
-/// The hub's secrets: `(x0, xr, xv, xm)`, and the key its issuance nonces
-/// `u` are derived from.
+/// The hub's secrets: `(x0, xr, xv, xm)` and separate keys for issuance
+/// nonces `u` and ephemeral proof scalars.
 #[derive(Clone)]
 pub struct IssuerKey {
     x0: Scalar,
@@ -360,6 +367,7 @@ pub struct IssuerKey {
     xv: Scalar,
     xm: Scalar,
     u_key: [u8; 32],
+    proof_key: [u8; 32],
     keyset: Keyset,
 }
 
@@ -392,6 +400,7 @@ impl IssuerKey {
             derive_secret(seed, "xm"),
         );
         let u_key = tagged_hash("licash/value/u-key", &[seed]);
+        let proof_key = tagged_hash("licash/value/proof-key", &[seed]);
         let keyset = Keyset::new(
             &enc(&(h().to_projective() * x0)),
             &enc(&(ProjectivePoint::GENERATOR * xr)),
@@ -405,6 +414,7 @@ impl IssuerKey {
             xv,
             xm,
             u_key,
+            proof_key,
             keyset,
         }
     }
@@ -447,23 +457,53 @@ impl IssuerKey {
         })
     }
 
+    /// Share the OS draw across all roles so a repeated draw on the same
+    /// statement reproduces the whole proof. Bump the nonce domain if the
+    /// proof equations or challenge encoding change.
+    fn proof_scalars<const N: usize>(
+        &self,
+        statement: &Transcript,
+        aux: [u8; 32],
+    ) -> Result<[Scalar; N], Error> {
+        use bitcoin::hashes::{sha256, Hash, HashEngine, Hmac, HmacEngine};
+
+        let mut base = HmacEngine::<sha256::Hash>::new(&self.proof_key);
+        base.input(b"licash/value/proof-nonce/v1");
+        base.input(statement.tag.as_bytes());
+        base.input(&statement.buf);
+        base.input(&aux);
+        let mut scalars = [Scalar::ZERO; N];
+        for (role, scalar) in scalars.iter_mut().enumerate() {
+            *scalar = (0..=u8::MAX)
+                .find_map(|counter| {
+                    let mut engine = base.clone();
+                    engine.input(&[role as u8, counter]);
+                    let candidate = Hmac::from_engine(engine).to_byte_array();
+                    ScalarBytes(candidate).to_nonzero().ok()
+                })
+                .map(|s| *s)
+                .ok_or(Error::InvalidScalar)?;
+        }
+        Ok(scalars)
+    }
+
     /// Issue `C` at position `index` of the context: `U = u·G`,
     /// `V′ = x0·U + u·(C + Xr)` and `π_is`.
     pub fn issue(&self, ctx: &[u8; 32], index: u32, c: &Point) -> Result<Issued, Error> {
         let m = self.mac(ctx, index, c)?;
-        let (a, b) = (random_scalar(), random_scalar());
-        let g = ProjectivePoint::GENERATOR;
-        let h = h().to_projective();
-        let commits = [g * b, h * a, m.u_pt * a + m.c2 * b];
-        let e = issue_challenge(
+        let statement = issue_challenge(
             &self.keyset,
             ctx,
             index,
             c,
             &Pt::from_projective(&m.u_pt),
             &Pt::from_projective(&m.v_prime),
-            commits.map(|p| Pt::from_projective(&p)),
         );
+        let [a, b] = self.proof_scalars(&statement, os_aux()?)?;
+        let g = ProjectivePoint::GENERATOR;
+        let h = h().to_projective();
+        let commits = [g * b, h * a, m.u_pt * a + m.c2 * b];
+        let e = statement.finish_with_commits(commits.map(|p| Pt::from_projective(&p)));
         Ok(Issued::Plain {
             u: enc(&m.u_pt),
             v_prime: enc(&m.v_prime),
@@ -485,11 +525,7 @@ impl IssuerKey {
         let m = self.mac(ctx, index, c)?;
         let v_tilde = m.v_prime + m.u_pt * t;
         let t_pt = ProjectivePoint::GENERATOR * t;
-        let (a, b, k) = (random_scalar(), random_scalar(), random_scalar());
-        let g = ProjectivePoint::GENERATOR;
-        let h = h().to_projective();
-        let commits = [g * b, h * a, g * k, m.u_pt * (a + k) + m.c2 * b];
-        let e = seal_challenge(
+        let statement = seal_challenge(
             &self.keyset,
             ctx,
             index,
@@ -497,8 +533,12 @@ impl IssuerKey {
             &Pt::from_projective(&m.u_pt),
             &Pt::from_projective(&v_tilde),
             &Pt::from_projective(&t_pt),
-            commits.map(|p| Pt::from_projective(&p)),
         );
+        let [a, b, k] = self.proof_scalars(&statement, os_aux()?)?;
+        let g = ProjectivePoint::GENERATOR;
+        let h = h().to_projective();
+        let commits = [g * b, h * a, g * k, m.u_pt * (a + k) + m.c2 * b];
+        let e = statement.finish_with_commits(commits.map(|p| Pt::from_projective(&p)));
         Ok(Sealed {
             u: enc(&m.u_pt),
             v_tilde: enc(&v_tilde),
@@ -510,6 +550,16 @@ impl IssuerKey {
             },
         })
     }
+}
+
+fn os_aux() -> Result<[u8; 32], Error> {
+    use rand_core::RngCore;
+
+    let mut aux = [0; 32];
+    rand_core::OsRng
+        .try_fill_bytes(&mut aux)
+        .map_err(|_| bad("issuance proof randomness unavailable"))?;
+    Ok(aux)
 }
 
 struct Mac {
@@ -590,17 +640,12 @@ fn issue_challenge(
     c: &Point,
     u: &Pt,
     v_prime: &Pt,
-    commits: [Pt; 3],
-) -> Scalar {
+) -> Transcript {
     let mut t = Transcript::new("licash/value/is", ks, ctx, index);
     t.point(c).pt(u).pt(v_prime);
-    for a in &commits {
-        t.pt(a);
-    }
-    t.finish()
+    t
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seal_challenge(
     ks: &Keyset,
     ctx: &[u8; 32],
@@ -609,14 +654,10 @@ fn seal_challenge(
     u: &Pt,
     v_tilde: &Pt,
     t_pt: &Pt,
-    commits: [Pt; 4],
-) -> Scalar {
+) -> Transcript {
     let mut t = Transcript::new("licash/value/seal", ks, ctx, index);
     t.point(c).pt(u).pt(v_tilde).pt(t_pt);
-    for a in &commits {
-        t.pt(a);
-    }
-    t.finish()
+    t
 }
 
 /// `π_is` on `(C, U, V′)`.
@@ -643,7 +684,7 @@ fn issue_check(
         msm(&[(h(), s_x), (ks.x0, neg_e)]),
         msm(&[(u, s_x), (c2, s_u), (v_prime, neg_e)]),
     ];
-    if issue_challenge(ks, ctx, index, c, &u, &v_prime, commits) == e {
+    if issue_challenge(ks, ctx, index, c, &u, &v_prime).finish_with_commits(commits) == e {
         Ok(())
     } else {
         Err(Error::BadDleq)
@@ -681,7 +722,7 @@ fn seal_check(
         msm(&[(Pt::generator(), s_t), (*t_pt, neg_e)]),
         msm(&[(u, s_x + s_t), (c2, s_u), (v_tilde, neg_e)]),
     ];
-    if seal_challenge(ks, ctx, index, c, &u, &v_tilde, t_pt, commits) == e {
+    if seal_challenge(ks, ctx, index, c, &u, &v_tilde, t_pt).finish_with_commits(commits) == e {
         Ok(())
     } else {
         Err(Error::BadDleq)
@@ -1513,6 +1554,64 @@ mod tests {
             s: random_scalar(),
         };
         (key, opening)
+    }
+
+    #[test]
+    fn issuance_hedge_binds_every_role_even_with_repeated_os_bytes() {
+        let key = IssuerKey::from_seed(&[1; 32]);
+        let c = Point(H_BYTES);
+        let m = key.mac(&CTX, 3, &c).unwrap();
+        let aux = [0; 32];
+        let u = Pt::from_projective(&m.u_pt);
+        let v = Pt::from_projective(&m.v_prime);
+        let issue = |ks, ctx, index, c| issue_challenge(ks, ctx, index, c, &u, &v);
+        let ks = key.keyset();
+        let statement = issue(ks, &CTX, 3, &c);
+        let plain = key.proof_scalars::<2>(&statement, aux).unwrap();
+        assert_eq!(plain, key.proof_scalars(&statement, aux).unwrap());
+        assert_ne!(plain[0], plain[1]);
+        let other = IssuerKey::from_seed(&[2; 32]);
+        let other_c = enc(&ProjectivePoint::GENERATOR);
+        for changed in [
+            key.proof_scalars::<2>(&statement, [1; 32]),
+            key.proof_scalars(&issue(ks, &[8; 32], 3, &c), aux),
+            key.proof_scalars(&issue(ks, &CTX, 4, &c), aux),
+            key.proof_scalars(&issue(ks, &CTX, 3, &other_c), aux),
+            other.proof_scalars(&statement, aux),
+            key.proof_scalars(&issue(other.keyset(), &CTX, 3, &c), aux),
+        ] {
+            for s in changed.unwrap() {
+                assert!(!plain.contains(&s));
+            }
+        }
+
+        let seal = |v, t, bytes| {
+            let statement = seal_challenge(
+                ks,
+                &CTX,
+                3,
+                &c,
+                &u,
+                &Pt::from_projective(&v),
+                &Pt::from_projective(&t),
+            );
+            key.proof_scalars::<3>(&statement, bytes).unwrap()
+        };
+        let t = ProjectivePoint::GENERATOR;
+        let v = m.v_prime + m.u_pt;
+        let sealed = seal(v, t, aux);
+        assert_eq!(sealed, seal(v, t, aux));
+        for (i, s) in sealed.iter().enumerate() {
+            assert!(!plain.contains(s));
+            assert!(!sealed[..i].contains(s));
+        }
+        for changed in [seal(v, t, [1; 32]), seal(v, -t, aux), seal(-v, t, aux)] {
+            for s in changed {
+                assert!(!sealed.contains(&s));
+            }
+        }
+        assert!(!plain.contains(&Scalar::ZERO));
+        assert!(!sealed.contains(&Scalar::ZERO));
     }
 
     /// The straightforward range prover (a generic multiplication for every
