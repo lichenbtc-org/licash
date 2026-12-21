@@ -1152,3 +1152,129 @@ fn a_fold_is_open_to_notes_nothing_spent() {
         Refusal::Spent
     );
 }
+
+/// An offered and signed spend of a note of its own, for the tests of the
+/// services a spend pays for.
+fn offered_spend(files: &Files, hub: &Hub) -> (Spend, licash::authorization::SignedProposal) {
+    let keys = issuer(files);
+    let keyset = keys.keyset().clone();
+    let (alice, bob) = (owner(1), owner(2));
+    let spend = Spend::new(
+        &keyset,
+        &[mint(&keys, &alice, sats(8))],
+        &[(bob.address(), sats(8))],
+        Msat::ZERO,
+    );
+    let grant = spend.offer(hub).unwrap();
+    let signed = spend.sign(Authorization::Granted(Box::new(grant)));
+    (spend, signed)
+}
+
+#[test]
+fn a_spend_pays_for_one_service_and_gets_its_unlock_again_from_that_one() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (spend, signed) = offered_spend(&files, &hub);
+    let unlock = hub.release_for(&signed, &spend.witness(), "a").unwrap();
+    assert_eq!(
+        hub.release_for(&signed, &spend.witness(), "a").unwrap(),
+        unlock
+    );
+    assert_eq!(
+        refused(hub.release_for(&signed, &spend.witness(), "b")),
+        Refusal::AlreadyPaid
+    );
+    assert_eq!(Refusal::AlreadyPaid.code(), licash_api::Code::Taken);
+    assert_eq!(hub.release(&signed, &spend.witness()).unwrap(), unlock);
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!((stats.released, stats.spent), (1, 1));
+    assert_eq!(rows(&files.db, "paid_for"), 1);
+}
+
+#[test]
+fn a_spend_released_without_a_service_is_taken_once_by_one() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (spend, signed) = offered_spend(&files, &hub);
+    let unlock = hub.release(&signed, &spend.witness()).unwrap();
+    assert_eq!(rows(&files.db, "paid_for"), 0);
+    assert_eq!(
+        hub.release_for(&signed, &spend.witness(), "a").unwrap(),
+        unlock
+    );
+    assert_eq!(
+        refused(hub.release_for(&signed, &spend.witness(), "b")),
+        Refusal::AlreadyPaid
+    );
+    assert_eq!(hub.release(&signed, &spend.witness()).unwrap(), unlock);
+}
+
+#[test]
+fn a_release_that_is_refused_takes_the_spend_for_no_service() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let keys = issuer(&files);
+    let keyset = keys.keyset().clone();
+    let (alice, bob, carol) = (owner(1), owner(2), owner(3));
+    let coin = mint(&keys, &alice, sats(8));
+    let first = Spend::new(
+        &keyset,
+        std::slice::from_ref(&coin),
+        &[(bob.address(), sats(8))],
+        Msat::ZERO,
+    );
+    let second = Spend::new(&keyset, &[coin], &[(carol.address(), sats(8))], Msat::ZERO);
+    let granted = second.offer(&hub).unwrap();
+    first.complete(&hub);
+    let signed = second.sign(Authorization::Granted(Box::new(granted)));
+    for service in ["a", "b", "a"] {
+        assert_eq!(
+            refused(hub.release_for(&signed, &second.witness(), service)),
+            Refusal::Spent
+        );
+    }
+    assert_eq!(rows(&files.db, "paid_for"), 0);
+}
+
+#[test]
+fn racing_services_take_a_spend_for_one() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (spend, signed) = offered_spend(&files, &hub);
+    let witness = spend.witness();
+    let results = std::thread::scope(|s| {
+        let x = s.spawn(|| hub.release_for(&signed, &witness, "a"));
+        let y = s.spawn(|| hub.release_for(&signed, &witness, "b"));
+        [x.join().unwrap(), y.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!((stats.released, stats.spent), (1, 1));
+    assert_eq!(rows(&files.db, "paid_for"), 1);
+}
+
+#[test]
+fn a_ledger_of_before_the_services_are_kept_is_opened_with_none_taken() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (spend, signed) = offered_spend(&files, &hub);
+    let unlock = hub.release(&signed, &spend.witness()).unwrap();
+    drop(hub);
+    sql(&files.db)
+        .execute_batch(
+            "DROP TABLE paid_for;
+             DELETE FROM schema_versions WHERE component = 'paid_for';",
+        )
+        .unwrap();
+    let hub = open(&files, Policy::default());
+    assert_eq!(rows(&files.db, "paid_for"), 0);
+    assert_eq!(
+        hub.release_for(&signed, &spend.witness(), "b").unwrap(),
+        unlock
+    );
+    assert_eq!(rows(&files.db, "paid_for"), 1);
+    assert_eq!(
+        refused(hub.release_for(&signed, &spend.witness(), "a")),
+        Refusal::AlreadyPaid
+    );
+}

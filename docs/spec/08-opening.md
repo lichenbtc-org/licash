@@ -610,7 +610,7 @@ Every route answers an error with its status and a plain-text reason as the body
 4. If the setup is already paid for, the status is answered at once and nothing is released.
 5. The release decodes under keysets the hub knows, as a spend (400).
 6. The spend's public fee exceeds the hub's spending fee for a spend with that many outputs ([04-hub-api.md](04-hub-api.md)) by at least `own_setup_fee` sat (402, `the spend pays the hub {beyond} beyond its fee, {asked} is asked`; 503 if the hub cannot compute its fee). A spend with a lock counts as paying nothing beyond. The hub makes no check of the spend's outputs or of any address: the payment is the public fee, which the hub keeps as income.
-7. The hub releases the spend ([05-payments.md](05-payments.md)): 400 if it refuses it, 503 if it cannot serve now. A spend the hub released before is released again without effect.
+7. The hub releases the spend ([05-payments.md](05-payments.md)): 400 if it refuses it, 409 if it was taken as payment for another service of the hub already (a backup's, [17-backups.md](17-backups.md)), with nothing released, 503 if it cannot serve now. A spend the hub released before is released again without effect, unless it paid for another service.
 8. The payment is recorded: 409 if this spend paid another setup (`a spend pays one`), or if it paid this setup's check and that check is had (`pay again`); the spend is already released then. The record is written for the spend first and for the setup second, so that repeating the same release after a stop completes it.
 
 The spend is a payment of the holder's notes with a public fee of the hub's spending fee plus `own_setup_fee`, and its release is what the hub takes. The reference wallet pays its notes to itself, and only when the status is `unpaid`. The hub does not refuse a payment for a setup that is `failed` once its earlier payment is used up: it takes and records it, to no use, since an upload of a `failed` setup is refused.
@@ -649,7 +649,7 @@ When an Open names a key, the hub checks in this order, after it has checked the
 ### What each side verifies
 
 - The holder, before she garbles for a contract, checks that the Base names the setup she chose: `Recipe.setup` equals the digest of her key when her Open carries one, and the digest the holder trusts for SP1's otherwise ([07-contract.md](07-contract.md)).
-- The hub MUST NOT release a payment for a spend that pays less than `own_setup_fee` beyond its fee, MUST take a payment for one setup only once, and MUST NOT take an upload before it is paid.
+- The hub MUST NOT release a payment for a spend that pays less than `own_setup_fee` beyond its fee, MUST take a payment for one setup only once, MUST refuse a spend as the payment for a setup once it was taken as payment for another service of the hub, and MUST NOT take an upload before it is paid.
 - The hub MUST keep the keys of a `ready` setup for as long as a contract opened under it can still need a proof, and MUST NOT mark a `ready` setup `failed`: its proofs cannot be made otherwise.
 
 ### What the hub charges

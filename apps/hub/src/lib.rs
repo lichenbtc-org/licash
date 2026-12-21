@@ -140,16 +140,25 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
     }));
 }
 
+/// The service a spend paid for as an own setup's check, as the ledger keeps
+/// it: stored in `paid_for`, so never changed.
+const SETUP_SERVICE: &str = "setup";
+
+/// The service a spend paid for as a backup's payment, as the ledger keeps
+/// it: stored in `paid_for`, so never changed.
+const BACKUP_SERVICE: &str = "backup";
+
 /// The spend `release`, released on `hub`'s ledger if it pays the hub `sat`
 /// beyond its fee for the spend itself: its proposal's id. Refused, nothing
-/// released, if it pays less, or is not a spend the hub offered.
+/// released, if it pays less, is not a spend the hub offered, or paid for
+/// a backup.
 pub fn pay_setup(
     hub: &Hub,
     release: &licash_api::Release,
     sat: u64,
 ) -> Result<[u8; 32], licash_contracts::hub::Refused> {
     let (signed, witness) = priced(hub, release, licash::Msat::sats(sat))?;
-    release_paid(hub, &signed, &witness)
+    release_paid(hub, &signed, &witness, SETUP_SERVICE)
 }
 
 fn refused(status: StatusCode, reason: String) -> licash_contracts::hub::Refused {
@@ -188,15 +197,21 @@ fn priced(
     Ok((signed, witness))
 }
 
-/// The spend `signed` released on `hub`'s ledger, as the same spend
-/// released already: its proposal's id.
+/// The spend `signed` released on `hub`'s ledger as payment for `service`, as
+/// the same spend released already: its proposal's id. Refused with
+/// `CONFLICT` if it paid for another service.
 fn release_paid(
     hub: &Hub,
     signed: &licash::authorization::SignedProposal,
     witness: &licash::spend::SpendWitness,
+    service: &str,
 ) -> Result<[u8; 32], licash_contracts::hub::Refused> {
-    match hub.release(signed, witness) {
+    match hub.release_for(signed, witness, service) {
         Ok(_) => Ok(*signed.proposal().id().as_bytes()),
+        Err(Error::Refused(licash_hub::Refusal::AlreadyPaid)) => Err(refused(
+            StatusCode::CONFLICT,
+            "the spend paid for another of the hub's services".into(),
+        )),
         Err(e @ (Error::Refused(_) | Error::Invalid(_))) => {
             Err(refused(StatusCode::BAD_REQUEST, e.to_string()))
         }
@@ -1003,6 +1018,7 @@ fn payment_refused(refused: licash_contracts::hub::Refused) -> Failure {
     let code = match refused.status {
         StatusCode::BAD_REQUEST => Code::Invalid,
         StatusCode::PAYMENT_REQUIRED => Code::Unpaid,
+        StatusCode::CONFLICT => Code::Taken,
         _ => Code::Unavailable,
     };
     Failure(Problem::new(code, refused.reason))
@@ -1064,7 +1080,7 @@ async fn backup_write(
         let (signed, witness) =
             priced(&hub, release, backups.terms().price).map_err(payment_refused)?;
         let proposal = *signed.proposal().id().as_bytes();
-        let pay = || release_paid(&hub, &signed, &witness).map(|_| ());
+        let pay = || release_paid(&hub, &signed, &witness, BACKUP_SERVICE).map(|_| ());
         match backups
             .put(&id, &proposal, &body.object.0, pay)
             .map_err(backups_failed)?

@@ -50,7 +50,7 @@ The release under `spend` has the three fields of a release in [05-payments.md](
 | `signed` | `hex` | yes | The signed proposal. |
 | `witness` | `hex` | yes | The proposal's witness. |
 
-The spend is one at this hub, offered and signed as [05-payments.md](05-payments.md) says: the hub releases only a spend it offered. The wallet forms it as a spend of its own notes there paid to itself: one output (the change), the fee being the hub's fee for a spend with one output plus the price, so that the proposal's public fee exceeds what the hub asks for the spend itself by exactly the price. The spend has no lock. The same spend MUST NOT be offered for two objects: the hub accepts each spend once.
+The spend is one at this hub, offered and signed as [05-payments.md](05-payments.md) says: the hub releases only a spend it offered. The wallet forms it as a spend of its own notes there paid to itself: one output (the change), the fee being the hub's fee for a spend with one output plus the price, so that the proposal's public fee exceeds what the hub asks for the spend itself by exactly the price. The spend has no lock. The same spend MUST NOT be offered for two objects, nor as the payment of another service of the hub: the hub accepts each spend once, for one service. A hub MUST refuse a spend as payment for a service once it was taken as payment for another, at the release (step 9), whatever the checks before it passed. A spend released before the hub kept this is taken once by either service.
 
 The hub counts what the spend pays beyond its fee as the proposal's public fee minus the hub's spending fee for the proposal's number of outputs (zero if the fee is below it), and zero for a proposal with a lock. The write is paid if that count is at least `price_msat`.
 
@@ -66,7 +66,7 @@ The hub makes these checks, in this order, and answers the first that fails:
 | 6 | Objects past their time are forgotten. The id holds a different object that is still kept. | 409 `taken` |
 | 7 | The spend has paid for an object already, and the id holds no object (the spend paid for another id, or the object it paid for was forgotten). | 409 `taken` |
 | 8 | The id is new and the hub already keeps the most objects it will. | 507 `full` |
-| 9 | The hub releases the spend ([05-payments.md](05-payments.md)). It refuses the release, or the spend is not one it offered. | 400 `invalid` |
+| 9 | The hub releases the spend ([05-payments.md](05-payments.md)). It refuses the release, or the spend is not one it offered. The spend was taken as payment for another service of the hub already (a setup's check, [08-opening.md](08-opening.md)): nothing is released. | 400 `invalid`; 409 `taken` |
 | 10 | The hub cannot serve now (a failure of its own at any step, or a release that failed for a reason of its own). | 503 `unavailable` |
 
 The refusal is a problem document ([04-hub-api.md](04-hub-api.md)): its `code` is the name in the table and its HTTP status is the one in the table. A hub MUST release the spend only once steps 1 to 8 passed and the object and the spend are written, ready to be kept together, and a write refused at steps 1 to 8 MUST NOT use the spend: the wallet may offer it again. If the hub fails after releasing the spend (step 10), the wallet writing the same object with the same spend again has it kept without a new payment, as the release is idempotent.

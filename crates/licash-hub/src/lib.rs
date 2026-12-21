@@ -189,6 +189,10 @@ pub enum Refusal {
     Spent,
     #[error("an output is already issued")]
     Reissued,
+    /// The spend paid for another of the hub's services already
+    /// ([`Hub::release_for`]).
+    #[error("the spend paid for another of the hub's services")]
+    AlreadyPaid,
     /// More than a contract's statement reads of one spend: the hub could
     /// never cite it against a claim of its notes ([`MAX_EVIDENCE_BYTES`]).
     #[error(
@@ -234,7 +238,7 @@ impl Refusal {
             Self::UnknownLock => Code::UnknownLock,
             Self::Preimage | Self::Signature => Code::Preimage,
             Self::Settled => Code::Settled,
-            Self::NoticeTaken => Code::Taken,
+            Self::NoticeTaken | Self::AlreadyPaid => Code::Taken,
             Self::Admitted => Code::Admitted,
             Self::LockExpired => Code::LockExpired,
             Self::Unexpired => Code::Unexpired,
@@ -1456,6 +1460,31 @@ impl Hub {
         signed: &SignedProposal,
         witness: &SpendWitness,
     ) -> Result<Unlock, Error> {
+        self.release_as(signed, witness, None)
+    }
+
+    /// [`Hub::release`] of a spend that pays for the hub's service named
+    /// `service`: a spend pays for one service only. The first to ask for a
+    /// spend takes it, in the write that releases it, or in the write that
+    /// answers a spend released already (by [`Hub::release`], say, which
+    /// takes nothing); the same service again gets the unlock again, any
+    /// other [`Refusal::AlreadyPaid`] with nothing released. A release that
+    /// is refused takes nothing.
+    pub fn release_for(
+        &self,
+        signed: &SignedProposal,
+        witness: &SpendWitness,
+        service: &str,
+    ) -> Result<Unlock, Error> {
+        self.release_as(signed, witness, Some(service))
+    }
+
+    fn release_as(
+        &self,
+        signed: &SignedProposal,
+        witness: &SpendWitness,
+        service: Option<&str>,
+    ) -> Result<Unlock, Error> {
         let mut at = Instant::now();
         let proposal = signed.proposal();
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
@@ -1475,18 +1504,21 @@ impl Hub {
         witness.verify(keys.value(), proposal)?;
         let verified_us = lap(&mut at);
         // One released gets its unlock again, whatever this release would
-        // admit: answered with nothing written, once verified.
-        let released_before: Option<i64> = self.store.read_current(|c| {
-            Ok(c.query_row(
-                "SELECT released_at FROM grants WHERE id = ?1",
-                [id.as_bytes()],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten())
-        })?;
-        if released_before.is_some() {
-            return Ok(unlock);
+        // admit: answered with nothing written, once verified. Not for a
+        // service's: whose claim is written first.
+        if service.is_none() {
+            let released_before: Option<i64> = self.store.read_current(|c| {
+                Ok(c.query_row(
+                    "SELECT released_at FROM grants WHERE id = ?1",
+                    [id.as_bytes()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten())
+            })?;
+            if released_before.is_some() {
+                return Ok(unlock);
+            }
         }
         // Refused once known not to be released already.
         let citable = citable::Citable::check(keyset, signed, Some(unlock));
@@ -1504,6 +1536,21 @@ impl Hub {
                 )
                 .optional()?
                 .ok_or(Refusal::UnknownOffer)?;
+            if let Some(service) = service {
+                tx.execute(
+                    "INSERT INTO paid_for (proposal, service) VALUES (?1, ?2)
+                     ON CONFLICT DO NOTHING",
+                    params![id.as_bytes(), service],
+                )?;
+                let taken: String = tx.query_row(
+                    "SELECT service FROM paid_for WHERE proposal = ?1",
+                    [id.as_bytes()],
+                    |r| r.get(0),
+                )?;
+                if taken != service {
+                    return Err(Refusal::AlreadyPaid.into());
+                }
+            }
             if released.is_some() {
                 return Ok(false);
             }

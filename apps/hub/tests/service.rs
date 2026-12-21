@@ -445,6 +445,52 @@ mod backups {
     }
 
     #[tokio::test]
+    async fn a_spend_that_paid_for_a_setup_pays_for_no_backup() {
+        let mut service = service(2);
+        with_backups(&mut service, Terms::default(), 10);
+        let (release, id, coin) = spend_paying(&service, 4).await;
+        let paid = licash_hub_service::pay_setup(&service.hub, &release, 2).unwrap();
+        assert_eq!(paid, id);
+        assert!(retired(&service, &coin));
+        let (status, body) = write(&service, 1, &release, object(1)).await;
+        assert_eq!((status, code(&body)), (StatusCode::CONFLICT, Code::Taken));
+        let (status, _) = service
+            .call(Method::GET, &backups::path(&[1; 32]), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The setup is paid for again by the same spend, as when its answer
+        // was lost.
+        assert_eq!(
+            licash_hub_service::pay_setup(&service.hub, &release, 2).unwrap(),
+            id
+        );
+    }
+
+    #[tokio::test]
+    async fn a_spend_that_paid_for_a_backup_pays_for_no_setup() {
+        let mut service = service(2);
+        with_backups(&mut service, Terms::default(), 10);
+        let (release, _, coin) = spend_paying(&service, 4).await;
+        kept(write(&service, 1, &release, object(1)).await);
+        assert!(retired(&service, &coin));
+        let refused = licash_hub_service::pay_setup(&service.hub, &release, 2).unwrap_err();
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{refused:?}");
+        kept(write(&service, 1, &release, object(1)).await);
+    }
+
+    #[tokio::test]
+    async fn a_spend_the_wallet_released_itself_pays_for_one_service() {
+        let mut service = service(2);
+        with_backups(&mut service, Terms::default(), 10);
+        let (release, _, coin) = spend_paying(&service, 4).await;
+        let _: Released = service.post(licash_api::RELEASE, &release).await;
+        assert!(retired(&service, &coin));
+        kept(write(&service, 1, &release, object(1)).await);
+        let refused = licash_hub_service::pay_setup(&service.hub, &release, 2).unwrap_err();
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{refused:?}");
+    }
+
+    #[tokio::test]
     async fn a_full_hub_refuses_new_objects_and_an_expired_one_is_gone() {
         let mut service = service(2);
         let terms = Terms {

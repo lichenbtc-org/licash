@@ -484,6 +484,22 @@ CREATE TABLE notices (
 ) STRICT;
 ";
 
+/// The hub's service each spend paid for ([`crate::Hub::release_for`]), a
+/// component of its own beside the ledger's: a file of before has none, made
+/// empty when it is opened, so that no spend released before is taken. It
+/// touches no row of the ledger, and the ledger's version stays. The service
+/// names are the callers', kept as given. Never deleted.
+pub(crate) const PAID_FOR: &str = "paid_for";
+pub(crate) const PAID_FOR_VERSION: i64 = 1;
+
+const PAID_FOR_SCHEMA: &str = "
+-- The service a spend was taken as payment for, once, by the first to ask.
+CREATE TABLE paid_for (
+    proposal BLOB PRIMARY KEY,
+    service TEXT NOT NULL
+) STRICT;
+";
+
 /// The settlement of signature locks and the signatures scanned for them, a
 /// component of its own beside the ledger's: a file of before has none, made
 /// empty when it is opened, for no release before admitted a signature lock.
@@ -642,6 +658,8 @@ impl Store {
             .map_err(setup)?;
             licash_store::component_in(tx, NOTICES, NOTICES_VERSION, NOTICES_SCHEMA)
                 .map_err(setup)?;
+            licash_store::component_in(tx, PAID_FOR, PAID_FOR_VERSION, PAID_FOR_SCHEMA)
+                .map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -697,6 +715,9 @@ impl Store {
         .map_err(setup)?;
         // A file of before kept no notice: the table, empty.
         licash_store::component(&mut conn, NOTICES, NOTICES_VERSION, NOTICES_SCHEMA)
+            .map_err(setup)?;
+        // A file of before took no spend for a service: the table, empty.
+        licash_store::component(&mut conn, PAID_FOR, PAID_FOR_VERSION, PAID_FOR_SCHEMA)
             .map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
