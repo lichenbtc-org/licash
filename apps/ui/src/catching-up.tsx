@@ -8,7 +8,7 @@ import { useAnswer } from "./app";
 import { catchSaid, catchStages, firstCatchingUp, type CatchStage } from "./home-logic";
 import { useAdvanced } from "./prefs";
 import { useTorStatus } from "./settings";
-import type { Activity, HostState, Hub } from "./types";
+import type { Activity, HostState } from "./types";
 
 /** Kept in this browser or webview: the wallet caught up with Bitcoin once (Prefs.kt `caughtUp`). Absent, not yet: shown only while it catches up and has nothing in its history. */
 export const CAUGHT_UP_KEY = "licash.caught-up";
@@ -47,11 +47,10 @@ function Row(props: { stage: CatchStage }) {
 /** The card on Home while the wallet's first catching up lasts. */
 export function FirstCatchUp(props: { state: HostState }) {
   const [advanced] = useAdvanced();
-  const hubs = useAnswer<Hub[]>("hubs");
   const history = useAnswer<Activity[]>("history");
   const torStatus = useTorStatus(props.state.tor);
   const [caught, setCaught] = useState(readCaught);
-  const stages = hubs && history ? catchStages({ tor: props.state.tor, torStatus, connections: props.state.connections, hubs: hubs.length, scan: props.state.scan }) : null;
+  const stages = history ? catchStages({ tor: props.state.tor, torStatus, connections: props.state.connections, scan: props.state.scan }) : null;
   const catching = stages ? stages.some((s) => s.state !== "done") : true;
   // Caught up once the wallet looked in every block: remembered, so a later behind is the dot's to say.
   useEffect(() => {

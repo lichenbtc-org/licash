@@ -181,7 +181,7 @@ export function useVaultStep(): Next | null {
   if (step) return step;
   // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
   const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;
-  const behind = behindBitcoin({ connections: host?.connections ?? [], hubs: hubs.length, scan: host?.scan ?? null });
+  const behind = behindBitcoin({ connections: host?.connections ?? [], scan: host?.scan ?? null });
   return quietStep({ fund, coming, behind, opening: openingHub(contracts) !== null, birthday: { due: birthdayDue === true, block: birthday } });
 }
 
@@ -1102,7 +1102,7 @@ function Fund(props: { hint: string | null }) {
   const deposit = FIRST_DEPOSIT;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
-  const behind = behindBitcoin({ connections: state?.connections ?? [], hubs: hubCount, scan: state?.scan ?? null });
+  const behind = behindBitcoin({ connections: state?.connections ?? [], scan: state?.scan ?? null });
   // Felt when the funding moves on to seeing the bitcoin, opening the vault, and ready (Setup.kt), not at the first look.
   const was = useRef<FundingStage | null>(null);
   useEffect(() => {

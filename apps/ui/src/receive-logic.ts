@@ -31,6 +31,12 @@ export const licashCodeOpen = (hubs: readonly unknown[] | null): boolean => hubs
 /** Said in place of the Licash code while no hub is added: nobody can pay it. */
 export const NO_HUB = "Add a hub to get a Licash address.";
 
+/** Whether Receive's Onchain tab warns that silent payments need a hub: the hubs are loaded and none is added. */
+export const silentNeedsHub = (hubs: readonly unknown[] | null): boolean => hubs !== null && hubs.length === 0;
+
+/** Said on the Onchain tab while no hub is added (the same words as Android's). */
+export const SILENT_NEEDS_HUB = "Silent payments are found once you add a hub. Payments to this address arrive without one.";
+
 /** Said in place of the Licash code while the hubs are still loading. */
 export const LOADING_HUBS = "Loading your hubs…";
 

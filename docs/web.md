@@ -35,7 +35,7 @@ hubs and swap providers on onion services too.
 - Lightning: pay and receive through those providers. LNURL-pay.
 - Onchain receive: a Bitcoin code (a taproot fallback address, and a
   silent payment address when a hub serves tweaks), coins found by reading
-  the chain, and each coin moved to Licash from its own sheet, through a
+  the chain (with no hub too, except silent payments), and each coin moved to Licash from its own sheet, through a
   swap provider. See
   [Bitcoin](#bitcoin).
 - Not yet: payments to a payee at another hub (cross-hub swaps) and onchain
@@ -169,7 +169,11 @@ gives the notes up. It first keeps the old wallet in the origin's files as
 wallets of its extra codes beside it, moved there), for a build before to
 read, and refuses before changing anything if the files cannot take it. The
 page also saves the old file as a download. Then the wallet is rewritten in
-place and opened.
+place and opened. The wallet that results has no hub (its hubs are dropped
+with its notes), and it still looks for payments: the scan reads the chain
+with no hub and finds coins paid to its fallback addresses and those it held.
+Silent payments are found once a hub is added, as only a hub serves their
+tweaks; Receive's Onchain tab says so while there is none.
 
 ## Storage the browser may delete
 
@@ -324,7 +328,9 @@ while you back it up. The deploy's discovery URLs alone don't grant trust.
 Restoring, reopening or upgrading a wallet leaves its hubs alone. In Settings,
 Hubs you can find more or remove unused hubs. Share a new address after a
 removal: the wallet stops collecting payments at that hub. Without a hub,
-Receive offers to add one instead of generating a Licash address.
+Receive offers to add one instead of generating a Licash address, and its
+Onchain tab says that silent payments are found once a hub is added while
+payments to its address arrive without one.
 Unset or empty, none, and a first run lists the hubs
 it finds on Nostr; a value of another shape fails the build. The job
 runs for a push to `main` or a manual run, after the web wallet's tests

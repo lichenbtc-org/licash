@@ -276,7 +276,7 @@ const shown = (f: number | null): string => (f === null ? "" : ` (${Math.floor(f
  * light client has more steps, headers and filters: a desktop reads Bitcoin
  * through a chain source, which says only how it stands.)
  */
-export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; connections: Connection[]; hubs: number; scan: Scan | null }): CatchStage[] {
+export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; connections: Connection[]; scan: Scan | null }): CatchStage[] {
   const out: CatchStage[] = [];
   let before = true;
   // A step waiting says so, not where it would be.
@@ -292,10 +292,6 @@ export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; 
   }
   const bitcoin = input.connections.find((c) => c.kind === "bitcoin");
   add(BITCOIN_STEP, !bitcoin || bitcoin.state === "ok", bitcoin?.detail ?? "Looking for Bitcoin", "Up to date");
-  if (input.hubs === 0) {
-    add(PAYMENTS_STEP, false, "Choose a hub first", "", null, "Choose a hub first");
-    return out;
-  }
   const scan = input.scan;
   if (!scan) {
     add(PAYMENTS_STEP, false, "Starting", "");
@@ -306,15 +302,14 @@ export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; 
   const looked = scan.next > reachable;
   const fraction = fractionOf(from, scan.next, reachable + 1);
   const doing = `Block ${digits(scan.next)} of ${digits(reachable)}, ${digits(reachable - scan.next + 1)} to go${shown(fraction)}`;
-  add(PAYMENTS_STEP, looked, doing, `Up to date${scan.tweaks ? "" : ", fallback addresses only"}`, looked ? null : fraction);
+  add(PAYMENTS_STEP, looked, doing, `Up to date${scan.tweaks ? "" : ", silent payments not looked for"}`, looked ? null : fraction);
   return out;
 }
 
-/** Whether the wallet is behind Bitcoin: its chain source not up to date, or its payments not looked for up to the blocks its hubs index; waiting for a hub is not behind (Watch.kt `behind`). */
-export function behindBitcoin(input: { connections: Connection[]; hubs: number; scan: Scan | null }): boolean {
+/** Whether the wallet is behind Bitcoin: its chain source not up to date, or its payments not looked for up to the chain's tip, with a hub or without one (Watch.kt `behind`). */
+export function behindBitcoin(input: { connections: Connection[]; scan: Scan | null }): boolean {
   const bitcoin = input.connections.find((c) => c.kind === "bitcoin");
   if (bitcoin && bitcoin.state !== "ok") return true;
-  if (input.hubs === 0) return false;
   return !input.scan || input.scan.next <= input.scan.height;
 }
 

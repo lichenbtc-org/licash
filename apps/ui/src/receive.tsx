@@ -23,6 +23,7 @@ import {
   MAX_MEMO,
   NOT_LICASH,
   NO_HUB,
+  SILENT_NEEDS_HUB,
   TAKE_BEARER,
   fileWay,
   hubsKey,
@@ -33,6 +34,7 @@ import {
   licashCodeOpen,
   lightningOpen,
   memoOf,
+  silentNeedsHub,
   tabOf,
   type MoreWay,
   type Tab,
@@ -267,6 +269,7 @@ function MainWay(props: {
 }) {
   const core = useCore();
   const host = useHostState();
+  const router = useRouter();
   const { way, amount, memo, editing, index } = props;
   const lightning = way === "lightning";
   const [made, setMade] = useState<{ key: string; code: Code } | null>(null);
@@ -397,6 +400,12 @@ function MainWay(props: {
             ) : null}
             {says ? <p class="receive-says" data-testid="receive-says">{says}</p> : null}
             {online ? <p class="receive-says" data-testid="invoice-online">{online}</p> : null}
+            {way === "onchain" && silentNeedsHub(props.hubs) ? (
+              <>
+                <p class="receive-says" data-testid="silent-needs-hub">{SILENT_NEEDS_HUB}</p>
+                <Button label="Add a hub" kind="text" onClick={() => router.push(ADD_HUB_ROUTE)} testid="silent-add-hub" />
+              </>
+            ) : null}
             {props.note}
             {/* Where the page has a share sheet (a phone's): the address or the request, shared as text. */}
             {canShare() && shown ? <Button label="Share" kind="text" onClick={() => void shareText(shown)} testid="share-address" /> : null}

@@ -33,11 +33,14 @@ describe("the setup card checks for payments while the wallet is behind (Funding
   const scan = (next: number, height: number): Scan => ({ from: 1, next, height, tweaks: true, found: 0, found_value: 0 });
   const bitcoin = (state: Connection["state"]): Connection[] => [{ kind: "bitcoin", name: "Bitcoin", state, detail: "", ms: null, url: null }];
   test("behind as Android's Watch.kt behind: the chain source not up to date, or payments not looked for to the tip", () => {
-    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: null })).toBe(true);
-    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: scan(500, 900) })).toBe(true);
-    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: scan(901, 900) })).toBe(false);
-    expect(behindBitcoin({ connections: bitcoin("trying"), hubs: 1, scan: scan(901, 900) })).toBe(true);
-    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 0, scan: null })).toBe(false);
+    expect(behindBitcoin({ connections: bitcoin("ok"), scan: null })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), scan: scan(500, 900) })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), scan: scan(901, 900) })).toBe(false);
+    expect(behindBitcoin({ connections: bitcoin("trying"), scan: scan(901, 900) })).toBe(true);
+  });
+  test("a wallet with no hub is behind while its scan is, as any", () => {
+    expect(behindBitcoin({ connections: bitcoin("ok"), scan: { ...scan(500, 900), tweaks: false } })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), scan: { ...scan(901, 900), tweaks: false } })).toBe(false);
   });
 });
 

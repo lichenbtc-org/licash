@@ -38,7 +38,7 @@ describe("a new wallet's first catching up (Sync.kt)", () => {
   const bitcoin = (over: Partial<Connection> = {}): Connection => ({ kind: "bitcoin", name: "Bitcoin", state: "trying", detail: "Catching up: block 21 of 20", ms: null, url: null, ...over });
   const scan = (over: Partial<Scan> = {}): Scan => ({ from: 1, next: 501, height: 1_000, tweaks: true, found: 0, found_value: 0, ...over });
   const tor = (over: Partial<TorStatus> = {}): TorStatus => ({ percent: 40, ready: false, summary: "Building circuits", blocked: null, ...over });
-  const input = { tor: false, torStatus: null, connections: [bitcoin()], hubs: 1, scan: scan() };
+  const input = { tor: false, torStatus: null, connections: [bitcoin()], scan: scan() };
   const at = (stages: CatchStage[], name: string) => stages.find((s) => s.name === name)!;
 
   test("a step waits for the one before it", () => {
@@ -61,10 +61,15 @@ describe("a new wallet's first catching up (Sync.kt)", () => {
   test("up to date once looked in past the last block, its fallback addresses said if no tweaks", () => {
     const ok = [bitcoin({ state: "ok" })];
     expect(at(catchStages({ ...input, connections: ok, scan: scan({ next: 1_001 }) }), "Your payments")).toMatchObject({ state: "done", detail: "Up to date" });
-    expect(at(catchStages({ ...input, connections: ok, scan: scan({ next: 1_001, tweaks: false }) }), "Your payments").detail).toBe("Up to date, fallback addresses only");
+    expect(at(catchStages({ ...input, connections: ok, scan: scan({ next: 1_001, tweaks: false }) }), "Your payments").detail).toBe("Up to date, silent payments not looked for");
   });
-  test("no hub yet: choose one first; no look yet: starting; no connection told of: nothing to wait on", () => {
-    expect(at(catchStages({ ...input, hubs: 0 }), "Your payments")).toMatchObject({ state: "waiting", detail: "Choose a hub first" });
+  test("a wallet with no hub looks for its payments as any: the scan's own progress", () => {
+    const ok = [bitcoin({ state: "ok" })];
+    expect(at(catchStages({ ...input, connections: ok, scan: scan({ next: 701, tweaks: false }) }), "Your payments")).toMatchObject({ state: "doing", detail: "Block 701 of 1,000, 300 to go (70%)" });
+    expect(at(catchStages({ ...input, connections: ok, scan: scan({ next: 1_001, tweaks: false }) }), "Your payments")).toMatchObject({ state: "done", detail: "Up to date, silent payments not looked for" });
+    expect(at(catchStages({ ...input, connections: ok, scan: null }), "Your payments").detail).not.toBe("Choose a hub first");
+  });
+  test("no look yet: starting; no connection told of: nothing to wait on", () => {
     expect(at(catchStages({ ...input, connections: [], scan: null }), "Your payments")).toMatchObject({ state: "doing", detail: "Starting" });
     expect(catchStages({ ...input, connections: [] })[0]).toMatchObject({ name: "Bitcoin", state: "done" });
   });

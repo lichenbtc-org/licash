@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADD_HUB_ROUTE, ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, hubsKey, initialWay, invoiceOnlineWords, licashCodeOpen, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
+import { ADD_HUB_ROUTE, ONCHAIN_SUB, RECEIVED_UNPROTECTED, SILENT_NEEDS_HUB, buyNameLabel, closedWays, donationName, donationRange, donationWords, hubsKey, initialWay, invoiceOnlineWords, licashCodeOpen, openWays, silentNeedsHub, tabOf, unprotectedWay } from "../src/receive-logic";
 import { donation } from "./fixtures";
 
 const SILENT_AND_DONATIONS = { silent: true, donations: true, address: false };
@@ -89,6 +89,13 @@ describe("the Licash code without a hub", () => {
     expect(licashCodeOpen(null)).toBe(false);
     expect(licashCodeOpen([])).toBe(false);
     expect(licashCodeOpen([{ url: "http://hub.example" }])).toBe(true);
+  });
+
+  test("the Onchain tab warns that silent payments need a hub, once the hubs are loaded and none is added", () => {
+    expect(silentNeedsHub(null)).toBe(false);
+    expect(silentNeedsHub([])).toBe(true);
+    expect(silentNeedsHub([{ url: "http://hub.example" }])).toBe(false);
+    expect(SILENT_NEEDS_HUB).toBe("Silent payments are found once you add a hub. Payments to this address arrive without one.");
   });
 
   test("Add a hub leads to Settings, Hubs", () => {

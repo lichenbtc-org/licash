@@ -73,7 +73,12 @@ button, never a start of the app, gives the notes up: the `give_up_notes`
 call sets the wallet as it was aside in `wallet.sqlite.before-value-notes/`
 (with its backup record, for a build before to read), makes it a wallet of
 this build and opens it. What is worth something or under way is given up
-only after the view's extra confirmation.
+only after the view's extra confirmation. The wallet that results has no
+hub (its hubs are dropped with its notes), and it still looks for payments:
+its scan reads the chain with no hub, finds coins paid to its fallback
+addresses and those it held, and Home shows the scan's progress as with a
+hub. Silent payments are found once a hub is added, as only a hub serves
+their tweaks; Receive's Onchain tab says so while there is none.
 
 ## Bitcoin and Tor
 
@@ -184,7 +189,9 @@ environment variable `LICASH_RECOMMENDED_HUBS`, JSON of hubs by network
 (`{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`).
 New wallets add them all while you back up. Restoring, reopening or
 upgrading a wallet leaves its hubs alone. Settings, Hubs lets you add
-more or remove unused ones. Receive makes no Licash address without a hub.
+more or remove unused ones. Receive makes no Licash address without a hub,
+and its Onchain tab says that silent payments are found once a hub is added
+while payments to its address arrive without one.
 Unset or empty, none: a first run then lists the hubs it finds on Nostr, or
 takes one by its address. A value of another shape fails the build. CI reads
 it from the repository variable of the same name, for the desktop builds and
