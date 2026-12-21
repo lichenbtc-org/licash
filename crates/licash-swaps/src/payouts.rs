@@ -116,6 +116,19 @@ pub trait Chain: Blocks + Sync {
     /// Hand `tx` to the network.
     fn broadcast(&self, tx: &Transaction) -> impl Future<Output = Result<(), String>> + Send;
 
+    /// Submit a sweep and its fee-paying child as a package where supported.
+    fn broadcast_package(
+        &self,
+        txs: &[Transaction],
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async move {
+            for tx in txs {
+                self.broadcast(tx).await?;
+            }
+            Ok(())
+        }
+    }
+
     /// The fee rate a transaction confirms at within `blocks` blocks, as
     /// the chain estimates it, if it does.
     fn fee_rate(&self, blocks: u16)
@@ -141,6 +154,7 @@ fn funding_rate(
 /// A payout's coin as recorded.
 struct Coin {
     htlc: Htlc,
+    transcript: Option<crate::ptlc::Transcript>,
     refund_key: SecretKey,
     funding: Option<(Transaction, u32)>,
     refund: Option<Transaction>,
@@ -276,11 +290,44 @@ impl<T: Transport> Provider<T> {
         request: &ChainRequest,
         chain: &impl Chain,
     ) -> Result<ChainSwap, Problem> {
+        self.take_coin(request, chain, false).await
+    }
+
+    /// Fund a key-path payout for one point lock. An ordinary payout
+    /// request cannot opt into a different kind of lock by accident.
+    pub async fn take_ptlc_payout(
+        &self,
+        request: &ChainRequest,
+        chain: &impl Chain,
+    ) -> Result<ChainSwap, Problem> {
+        if !request.parts.is_empty() || request.scan.is_some() {
+            return Err(declined(
+                "a PTLC payout takes a single lock and an explicit claim key",
+            ));
+        }
+        self.take_coin(request, chain, true).await
+    }
+
+    async fn take_coin(
+        &self,
+        request: &ChainRequest,
+        chain: &impl Chain,
+        ptlc: bool,
+    ) -> Result<ChainSwap, Problem> {
         let id = request.lock()?;
         let key = *id.as_bytes();
         let scan = blinded_scan(request)?;
         let all = request.all_parts()?;
         if let Some(row) = self.row(&key).map_err(unavailable)? {
+            if self
+                .store
+                .read(|c| crate::ptlc::load(c, &key, false))
+                .map_err(unavailable)?
+                .is_some()
+                != ptlc
+            {
+                return Err(declined("another payout type"));
+            }
             return self.payout_again(&row, request, scan.as_ref());
         }
         let Some(terms) = self.chain_info().map_err(unavailable)? else {
@@ -306,7 +353,15 @@ impl<T: Transport> Provider<T> {
         let keys = parts::keys(&all)?;
         let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
         let _holds = self.hold_all(&keys)?;
-        let incoming = self.incoming_hashed(from, &key).await?;
+        let incoming = if ptlc {
+            let incoming = self.incoming(from, &key).await?;
+            if incoming.point.is_none() {
+                return Err(declined("a PTLC payout requires a point lock"));
+            }
+            incoming
+        } else {
+            self.incoming_hashed(from, &key).await?
+        };
         if incoming.settled.is_some() || incoming.preimage.is_some() {
             return Err(declined("the lock is settled"));
         }
@@ -365,13 +420,14 @@ impl<T: Transport> Provider<T> {
         }
         let refund_key = random_key();
         let htlc = Htlc {
-            hash: incoming.hash,
+            hash: if ptlc { [0; 32] } else { incoming.hash },
             claim,
             refund: x_only(&refund_key),
             timeout,
             sized: true,
         };
         let taken = Taken {
+            point: incoming.point,
             from,
             value: request.value,
             fee: due.saturating_sub(sats(request.value)),
@@ -392,6 +448,65 @@ impl<T: Transport> Provider<T> {
             .map_err(unavailable)?
             .ok_or_else(|| unavailable("the payout is not recorded"))?;
         with_share(answer, scan.as_ref(), &refund_key)
+    }
+
+    /// Sign a confirmed payout once. The client can finish the saved
+    /// adaptor without contacting this provider again.
+    pub async fn sign_ptlc_payout(
+        &self,
+        id: &ProposalId,
+        ask: &swaps::PtlcSign,
+        chain: &impl Chain,
+    ) -> Result<swaps::PtlcReply, Problem> {
+        let key = id.as_bytes();
+        let _hold = Hold::take(&self.busy, *key).ok_or_else(|| unavailable("payout busy"))?;
+        let coin = self
+            .coin(key)
+            .map_err(unavailable)?
+            .ok_or_else(|| declined("unknown payout"))?;
+        let row = self
+            .row(key)
+            .map_err(unavailable)?
+            .ok_or_else(|| declined("unknown payout"))?;
+        let tip = chain.height().await.map_err(unavailable)?;
+        if coin.transcript.is_none()
+            || row.stage != Stage::Locked
+            || coin.refund.is_some()
+            || tip >= coin.htlc.timeout
+            || self.funding_height(&coin).map_err(unavailable)?.is_none()
+        {
+            return Err(declined("no confirmed live PTLC payout"));
+        }
+        let funding = coin.outpoint().ok_or_else(|| declined("no payout coin"))?;
+        let value = Amount::from_sat(row.amount.sat_floor());
+        self.sign_ptlc(
+            crate::ptlc::Signing {
+                id: key,
+                terms: &coin.htlc,
+                funding,
+                value,
+                key: &coin.refund_key,
+                deposit: false,
+            },
+            ask,
+            || {
+                let swaps::PtlcSign::Start { tx: Some(raw) } = ask else {
+                    return Err(Problem::invalid("missing payout claim"));
+                };
+                let tx: Transaction =
+                    deserialize(&raw.0).map_err(|_| Problem::invalid("invalid payout claim"))?;
+                if tx.input.len() != 1
+                    || !tx.input[0].witness.is_empty()
+                    || !tx.input[0].script_sig.is_empty()
+                    || tx.output.len() != 1
+                    || tx.output[0].value >= value
+                    || tx.lock_time != bitcoin::absolute::LockTime::ZERO
+                {
+                    return Err(Problem::invalid("expected an unsigned payout claim"));
+                }
+                Ok(tx)
+            },
+        )
     }
 
     /// The payout `row` asked for again: where it stands, if it is the
@@ -452,6 +567,9 @@ impl<T: Transport> Provider<T> {
             .map_err(|e| Problem::invalid(format!("not a transaction: {e}")))?;
         let unknown = || Problem::new(licash_api::Code::UnknownLock, "no such payout");
         let coin = self.coin(&key).map_err(unavailable)?.ok_or_else(unknown)?;
+        if coin.transcript.is_some() {
+            return Err(declined("use PTLC signing"));
+        }
         if licash::spend::lock_hash(&preimage) != coin.htlc.hash {
             return Err(Problem::new(
                 licash_api::Code::Preimage,
@@ -547,8 +665,11 @@ impl<T: Transport> Provider<T> {
         };
         let besides: Vec<[u8; 32]> = taken.beside.iter().map(|part| part.key).collect();
         const HASH_TAKEN: &str = "a swap under this hash was taken before";
+        let hash = taken.point.map_or(htlc.hash, |p| {
+            licash::crypto::tagged_hash("licash/swaps/point/v1", &[&p])
+        });
         let recorded = self.store.write(|tx| {
-            if crate::held_beyond_swaps(tx, &htlc.hash)? {
+            if crate::held_beyond_swaps(tx, &hash)? {
                 return Ok(Some(HASH_TAKEN));
             }
             if let Some(why) = parts::taken(tx, id, &besides)? {
@@ -562,7 +683,7 @@ impl<T: Transport> Provider<T> {
                  ON CONFLICT DO NOTHING",
                 params![
                     id,
-                    htlc.hash,
+                    hash,
                     taken.from,
                     to,
                     script.as_bytes(),
@@ -575,6 +696,9 @@ impl<T: Transport> Provider<T> {
                 ],
             )?;
             if inserted == 1 {
+                if let Some(point) = taken.point {
+                    crate::ptlc::record(tx, id, &point, false)?;
+                }
                 tx.execute(
                     "INSERT INTO provider_payouts (id, claim_key, refund_key) VALUES (?1, ?2, ?3)",
                     params![id, htlc.claim.serialize(), refund_key.secret_bytes()],
@@ -637,6 +761,7 @@ impl<T: Transport> Provider<T> {
 
 /// What the provider checked of a client's lock for a payout.
 struct Taken<'a> {
+    point: Option<[u8; 33]>,
     from: &'a str,
     /// The coin's value, in satoshis.
     value: u64,
@@ -769,8 +894,14 @@ impl<T: Transport> Provider<T> {
         };
         let bad = |what: &str| licash_wallet::Error::Invalid(format!("a payout's {what}"));
         let refund_key = SecretKey::from_slice(&refund_key).map_err(|_| bad("refund key"))?;
+        let transcript = self.store.read(|c| crate::ptlc::load(c, id, false))?;
+        if let Some(t) = &transcript {
+            if licash::crypto::tagged_hash("licash/swaps/point/v1", &[&t.point]) != hash {
+                return Err(bad("PTLC point mismatch").into());
+            }
+        }
         let terms = Htlc {
-            hash,
+            hash: if transcript.is_some() { [0; 32] } else { hash },
             claim: XOnlyPublicKey::from_slice(&claim).map_err(|_| bad("claim key"))?,
             refund: x_only(&refund_key),
             timeout,
@@ -791,6 +922,7 @@ impl<T: Transport> Provider<T> {
             _ => None,
         };
         Ok(Some(Coin {
+            transcript,
             htlc,
             refund_key,
             funding,
@@ -1025,7 +1157,29 @@ impl<T: Transport> Provider<T> {
             }
             return Ok(());
         };
-        if let Some(preimage) = coin.htlc.preimage_in(&spend, outpoint) {
+        let revealed = match &coin.transcript {
+            Some(t) if coin.htlc.spent_by_key(&spend, outpoint) => {
+                let (tx, sig) = t
+                    .signed
+                    .as_ref()
+                    .ok_or_else(|| Error::Setup("missing payout adaptor".into()))?;
+                let claim = licash_onchain::ptlc::Spend {
+                    terms: &coin.htlc,
+                    tx,
+                    funding: outpoint,
+                    value: Amount::from_sat(row.amount.sat_floor()),
+                    point: t.point,
+                };
+                Some(
+                    claim
+                        .reveal(sig, &spend)
+                        .ok_or_else(|| Error::Setup("invalid PTLC spend".into()))?,
+                )
+            }
+            Some(_) => None,
+            None => coin.htlc.preimage_in(&spend, outpoint),
+        };
+        if let Some(preimage) = revealed {
             tracing::info!(id = %hex::encode(id), height = at, "payout's coin claimed");
             self.advance(id, Stage::Locked, Stage::Paid, Some(&preimage), None)?;
             let row = self.row(id)?.expect("recorded");

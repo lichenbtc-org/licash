@@ -55,6 +55,139 @@ const TIMEOUT: u32 = TERMS.window + TERMS.depth + RECEIVE_BLOCKS + LEAD + TERMS.
 /// The payer's refund key.
 const REFUND: [u8; 32] = [0x77; 32];
 
+#[tokio::test]
+async fn ptlc_split_resumes_without_duplicate_locks_and_sweeps_on_any_leg() {
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, SplitPayment};
+    use licash_onchain::ptlc::{start, Spend};
+    let mut eco = Eco::new(TERMS).await;
+    eco.net.open_point_locks(A);
+    eco.mine(0).await;
+    let scalar = ScalarBytes([7; 32]).to_scalar().unwrap();
+    let point = Point::from_projective(&generator_mul(&scalar));
+    let mut plan = SplitDeposit {
+        hub: eco.request(100, 1).hub,
+        refund: Hex(refund_key().to_vec()),
+        point: Hex(point.0.to_vec()),
+        blocks: 15,
+        payments: [400, 500, 600]
+            .into_iter()
+            .map(|amount| SplitPayment {
+                address: eco.payee.address(),
+                amount,
+            })
+            .collect(),
+    };
+    let id = plan.id().unwrap();
+    let terms = eco
+        .provider
+        .split_deposit(&plan, None, &eco.pool)
+        .await
+        .unwrap();
+    plan.payments[0].amount += 1;
+    assert!(eco
+        .provider
+        .split_deposit(&plan, None, &eco.pool)
+        .await
+        .is_err());
+    let funding = eco.pay(&id, terms.amount);
+    eco.mine(TERMS.depth - 1).await;
+    eco.provider
+        .deposit_funded(&id, &funding, &eco.pool)
+        .await
+        .unwrap();
+    assert!(eco.provider.deposit_tickets(&id).is_err());
+    assert!(eco.provider.wallet().locks().unwrap().is_empty());
+    let PtlcReply::Offer { session, tx, nonce } = eco
+        .provider
+        .sign_ptlc_deposit(&id, &PtlcSign::Start { tx: None }, &eco.pool)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let tx: Transaction = bitcoin::consensus::deserialize(&tx.0).unwrap();
+    let deposit = eco.provider.deposit_record(&id).unwrap().unwrap();
+    let coin = deposit.htlc().unwrap();
+    let spend = Spend {
+        terms: &coin,
+        tx: &tx,
+        funding: deposit.funding.unwrap().0,
+        value: Amount::from_sat(terms.amount),
+        point: point.0,
+    };
+    let key = SecretKey::from_slice(&REFUND).unwrap();
+    let (client, public) = start(&key);
+    let partial = client
+        .partial(&spend, &key, nonce.0.as_slice().try_into().unwrap())
+        .unwrap();
+    let finish = PtlcSign::Finish {
+        session,
+        nonce: Hex(public.to_vec()),
+        partial: Hex(partial.to_vec()),
+    };
+    eco.net.reorg(A, funding.height - 1);
+    eco.mine(TERMS.depth).await;
+    assert!(eco
+        .provider
+        .sign_ptlc_deposit(&id, &finish, &eco.pool)
+        .await
+        .is_err());
+    assert!(eco.provider.wallet().locks().unwrap().is_empty());
+    assert!(eco.provider.deposit_tickets(&id).is_err());
+    eco.net.reorg(A, funding.height - 1);
+    let restored = eco.pay(&id, terms.amount);
+    assert_eq!(funding.txid, restored.txid);
+    eco.mine(TERMS.depth - 1).await;
+    let path = eco._dir.path().join("wallet.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TRIGGER interrupt BEFORE UPDATE OF lock ON provider_ptlc_legs WHEN NEW.idx=1 BEGIN SELECT RAISE(FAIL,'interrupted'); END;").unwrap();
+    assert!(eco
+        .provider
+        .sign_ptlc_deposit(&id, &finish, &eco.pool)
+        .await
+        .is_err());
+    assert!(eco.provider.deposit_tickets(&id).is_err());
+    db.execute_batch("DROP TRIGGER interrupt").unwrap();
+    drop(db);
+    drop(eco.provider);
+    let wallet = Wallet::open(&path, Link(eco.net.clone())).unwrap();
+    eco.provider = Arc::new(
+        Provider::open(wallet, Config::default())
+            .unwrap()
+            .take_deposits(TERMS)
+            .unwrap(),
+    );
+    eco.follow().await;
+    let tickets = eco.provider.deposit_tickets(&id).unwrap();
+    assert_eq!(tickets.tickets.len(), 3);
+    assert_eq!(eco.provider.wallet().locks().unwrap().len(), 3);
+    assert!(eco.net.hub(A).lock_notices(0).unwrap().is_empty());
+    let ticket = &tickets.tickets[1];
+    let offset = ScalarBytes(ticket.offset.0.as_slice().try_into().unwrap())
+        .to_scalar()
+        .unwrap();
+    let secret = ScalarBytes::from_scalar(&(scalar + offset));
+    eco.payee
+        .claim(A, &hex::encode(&ticket.lock.0), &secret.0)
+        .await
+        .unwrap();
+    *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(3)));
+    eco.follow().await;
+    let spending = eco.pool.waiting();
+    assert_eq!(spending.len(), 2);
+    assert_eq!(spending[0].compute_txid(), tx.compute_txid());
+    assert_eq!(spending[0].input[0].witness.len(), 1);
+    assert_eq!(
+        spending[1].input[0].previous_output,
+        OutPoint::new(tx.compute_txid(), 0)
+    );
+    eco.pool.mine();
+    eco.mine(TERMS.depth - 1).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&id), DepositState::Swept);
+}
+
 /// Hub A's chain and a mempool: what is broadcast waits there until a test
 /// mines it.
 #[derive(Clone)]

@@ -74,6 +74,14 @@ impl licash_wallet::Blocks for ChainView {
 }
 
 impl Chain for ChainView {
+    async fn broadcast_package(&self, txs: &[Transaction]) -> Result<(), String> {
+        self.0
+            .broadcast_package(txs)
+            .await
+            .map(|_| ())
+            .map_err(text)
+    }
+
     async fn broadcast(&self, tx: &Transaction) -> Result<(), String> {
         self.0.broadcast(tx).await.map(|_| ()).map_err(text)
     }
@@ -168,6 +176,13 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
         )
         .route(swaps::DEPOSIT_COSIGN, post(cosign_deposit::<T, C>))
         .route(swaps::DEPOSIT_SWEEP, post(deposit_swept::<T, C>))
+        .route(swaps::PTLC_PAYOUT, post(take_ptlc_payout::<T, C>))
+        .route(swaps::PTLC_PAYOUT_SIGN, post(sign_ptlc_payout::<T, C>))
+        .route(swaps::PTLC_DEPOSIT, post(split_deposit::<T, C>))
+        .route(
+            swaps::PTLC_DEPOSIT_SIGN,
+            get(deposit_tickets::<T, C>).post(sign_ptlc_deposit::<T, C>),
+        )
         .with_state(Arc::new(served))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
@@ -351,6 +366,7 @@ async fn info<T: Transport + 'static, C>(State(served): Shared<T, C>) -> Answer<
     if served.chain.is_none() {
         info.chain = None;
         info.deposits = None;
+        info.features.retain(|f| f != swaps::FEATURE_PTLC);
     }
     // Up to what its node's channels pay now.
     info.lightning = served.provider.lightning_now().await;
@@ -616,6 +632,102 @@ async fn deposit_swept<T: Transport + 'static, C: Chain>(
             tracing::debug!(code = ?p.code, message = %p.message, "deposit's claim refused");
         })?;
     Ok(Json(json!({})))
+}
+
+/// Take a payout whose claim is paid for by a point lock
+/// ([`Provider::take_ptlc_payout`]).
+async fn take_ptlc_payout<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    body: Result<Json<ChainRequest>, JsonRejection>,
+) -> Answer<ChainSwap> {
+    let Json(request) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no payouts on Bitcoin").into());
+    };
+    let payout = served
+        .provider
+        .take_ptlc_payout(&request, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "point payout declined");
+        })?;
+    Ok(Json(payout))
+}
+
+/// A step of the signing of a point payout's claim
+/// ([`Provider::sign_ptlc_payout`]).
+async fn sign_ptlc_payout<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(id): Path<String>,
+    body: Result<Json<swaps::PtlcSign>, JsonRejection>,
+) -> Answer<swaps::PtlcReply> {
+    let id = licash_api::lock_id(&id)?;
+    let Json(step) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no payouts on Bitcoin").into());
+    };
+    let reply = served
+        .provider
+        .sign_ptlc_payout(&id, &step, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "point payout's claim not signed");
+        })?;
+    Ok(Json(reply))
+}
+
+/// Take a deposit on Bitcoin paying up to eight point locks
+/// ([`Provider::split_deposit`]).
+async fn split_deposit<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Admission(source): Admission,
+    body: Result<Json<swaps::SplitDeposit>, JsonRejection>,
+) -> Answer<Depositing> {
+    let Json(request) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let source = source.as_ref().map(AdmissionSource::as_bytes);
+    let depositing = served
+        .provider
+        .split_deposit(&request, source, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "split deposit declined");
+        })?;
+    Ok(Json(depositing))
+}
+
+/// A step of the signing of a split deposit's sweep
+/// ([`Provider::sign_ptlc_deposit`]).
+async fn sign_ptlc_deposit<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+    body: Result<Json<swaps::PtlcSign>, JsonRejection>,
+) -> Answer<swaps::PtlcReply> {
+    let hash = licash_api::hash_of(&hash)?;
+    let Json(step) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let reply = served
+        .provider
+        .sign_ptlc_deposit(&hash, &step, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "split deposit's sweep not signed");
+        })?;
+    Ok(Json(reply))
+}
+
+/// The tickets of a split deposit, for its depositor
+/// ([`Provider::deposit_tickets`]).
+async fn deposit_tickets<T: Transport + 'static, C>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+) -> Answer<swaps::Tickets> {
+    let hash = licash_api::hash_of(&hash)?;
+    Ok(Json(served.provider.deposit_tickets(&hash)?))
 }
 
 /// How often the canceled are forgotten ([`Provider::forget_canceled`]).

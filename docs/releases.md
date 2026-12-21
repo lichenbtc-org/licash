@@ -139,6 +139,8 @@ the break is intended, said in the commit, and served both ways as above.
 
 ## Contract generations
 
+Providers supporting `ptlc-v1` keep provider schema 4. Upgrading preserves existing hash swaps and requires no rescan. The first accepted PTLC creates the `provider_ptlcs` component at version 1 in the transaction recording the coin. An interrupted signing exchange starts again with fresh nonces. Completed signatures and split lock IDs survive restart. Before downgrading, drain all PTLC deposits, payouts and outstanding split locks. Older binaries can open the provider file but cannot settle these coins.
+
 A contract is played under the rules it opened under, as long as it lives:
 its Base's form (`LICASH-BASE\x08`) and graph version (3), its graph id
 (the rules `licash::recovery` gates by `*_FROM`), its statement program and

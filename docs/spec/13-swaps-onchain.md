@@ -8,7 +8,37 @@ Conventions of this chapter: $`\mathrm{TH340}(\mathit{tag}, m_1, \ldots, m_k)`$ 
 
 **Reference:** `crates/licash-api/src/swaps.rs` (`ChainRequest`, `ChainSwap`, `DepositRequest`, `Deposits`, `Chain`), `crates/licash-swaps/src/payouts.rs` (`Provider::take_payout`), `crates/licash-swaps/src/deposits.rs` (`Provider::deposit`, `Provider::deposit_funded`), `crates/licash-wallet/src/payouts.rs`, `crates/licash-wallet/src/deposits_via.rs`
 
-Both directions are atomic by one hash $`H = \mathrm{SHA256}(\mathit{preimage})`$ that the client (the wallet) draws. The coin on Bitcoin and the lock at the hub are under the same $`H`$, and whoever learns the preimage from the other leg can settle the leg it is owed. A swap provider that pays out or takes deposits names the terms `chain` or `deposits` in its info document ([12-swaps.md](12-swaps.md)); the feature `cosign` ([Cosigned claims](#cosigned-claims)) is named in its `features`. Every chain swap uses a hash lock: a transaction lock is refused (see [Paying out to Bitcoin](#paying-out-to-bitcoin)), and no route here carries the terms of one.
+The original routes use one hash $`H = \mathrm{SHA256}(\mathit{preimage})`$ that the client draws. The coin on Bitcoin and the lock at the hub are under the same $`H`$, and whoever learns the preimage from the other leg can settle the leg it is owed. A swap provider that pays out or takes deposits names the terms `chain` or `deposits` in its info document ([12-swaps.md](12-swaps.md)) and advertises `cosign` ([Cosigned claims](#cosigned-claims)). Providers supporting [point-locked coins](#point-locked-coins) also advertise `ptlc-v1`. Neither route accepts transaction locks.
+
+## Point-locked coins
+
+The client uses only Bitcoin. Each provider needs the usual coverage for its own notes and point locks at the chosen hub. The following example omits fees. A, B and C fund their own payouts. Only the middle diagram represents Licash transfers.
+
+```text
+1. Bitcoin deposit
+   User 1 BTC -> deposit -> ingress provider
+
+2. Off-chain settlement
+                     +-> 0.23 BTC -> A
+   Ingress provider -+-> 0.46 BTC -> B
+                     +-> 0.31 BTC -> C
+
+3. Independent Bitcoin payouts
+   A -> payout A -> user UTXO 1
+   B -> payout B -> user UTXO 2
+   C -> payout C -> user UTXO 3
+```
+
+The client chooses a fresh nonzero scalar `s` and compressed point `P = sG`. Keep the deposit ID and tickets private. Anyone with the ID can request the tickets while the split is locked. The ingress provider knows the payment list, and the hub sees the locks. The chain has no explicit link across these four flows in the successful case. Amounts, timing and wallet behavior may still correlate them.
+
+1. POST `/v1/swaps/ptlc/deposit` with `hub`, `point` (P), `refund` (x-only), `blocks` (requested lock window), and `payments` (one to eight objects containing a payout provider's `address` and `amount` in sat including its fees). The deposit amount is their sum. Its ID is the BIP340 tagged hash of P with tag `licash/swaps/point/v1`. Verify the returned `Depositing` terms, fund the coin, and report it through the ordinary `/v1/swaps/deposit/{hash}` funding route using this ID.
+2. Sign the provider's proposed sweep at `/v1/swaps/ptlc/deposit/{hash}`. The provider saves the encrypted signature, then creates independent point locks under `P_i = P + d_i G` for random nonzero offsets `d_i`. GET the same route for `expiry` and the complete ordered `tickets` array of `lock` and `offset`. Keep the offsets local. Each payout scalar is `s + d_i` modulo the group order.
+3. At a time chosen locally, POST `/v1/swaps/ptlc/payout` to each payout provider with `from`, `lock`, `claim` and `value` as in `ChainRequest`. The lock must still cover the provider's margin, confirmation depth and claim time. The request names one lock and an explicit claim key. Check `ChainSwap` and follow the ordinary payout status route. Sign the claim at `/v1/swaps/ptlc/payout/{id}`.
+4. Before broadcasting **any** claim, independently verify every funding outpoint, unspent status, depth, amount, script, timeout, destination, fee and completed signature. Save all the signed claims. Allow ample time for confirmation before the earliest refund. If a leg is missing, withhold every claim and recover the deposit after its timeout. Once any claim is released, its provider can learn the leg scalar and claim its notes. The ingress provider subtracts that offset and can sweep the whole deposit. A client who misses another deadline can lose that payout. Prefer staggering requests and claiming promptly.
+
+Both coins use the sized `Htlc` tree with 32 zero hash bytes and distinct keys. The successful spend uses the tweaked aggregate key and SIGHASH_DEFAULT. The refund leaf remains available. The client signs as refund key holder on deposits and claim key holder on payouts. Each side generates a fresh single-use MuSig2 nonce. Byte fields use hex. POST `{"step":"start"}` for deposits or `{"step":"start","tx":"<unsigned claim>"}` for payouts. The `offer` gives a session token, unsigned transaction and 66-byte provider nonce. Verify the transaction locally and POST `{"step":"finish","session":"...","nonce":"...","partial":"..."}` with the client's public nonce and 32-byte adaptor partial. `signed` returns the transaction and, on payouts only, its 65-byte encrypted signature. Restart an interrupted signing session with fresh nonces. Completed retries return the saved transaction. The provider can accelerate a fixed sweep by spending its output in a higher-fee child. See `licash_onchain::ptlc` and `crates/licash-swaps/tests/payouts.rs`.
+
+## Hash-locked coins
 
 ### Payout (notes to Bitcoin)
 

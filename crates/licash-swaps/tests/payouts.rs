@@ -2647,3 +2647,625 @@ async fn locks_made_ahead_are_declined_once_too_close_to_their_expiry() {
     let lock = eco.client.follow_lock(&split.a.id).await.unwrap();
     assert_eq!(lock.state, licash_wallet::LockState::Locked);
 }
+
+/// Payouts of point locks, by the coin's key path: the client signs with
+/// the provider (MuSig2, adaptor signature of the lock's point) and claims
+/// on Bitcoin, which gives the provider the scalar that claims the lock.
+mod ptlc_payouts {
+    use super::*;
+    use bitcoin::{
+        consensus::serialize,
+        secp256k1::{Secp256k1, SecretKey, XOnlyPublicKey},
+        ScriptBuf,
+    };
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    use licash_api::{
+        swaps::{PtlcReply, PtlcSign},
+        Hex,
+    };
+    use licash_onchain::ptlc::{start, Spend};
+    use licash_wallet::Protection;
+
+    const SCALAR: [u8; 32] = [7; 32];
+
+    struct Funded {
+        id: licash::spend::ProposalId,
+        point: [u8; 33],
+        key: SecretKey,
+        terms: Htlc,
+        funding: OutPoint,
+        value: Amount,
+        tx: Transaction,
+    }
+
+    impl Funded {
+        fn spend<'a>(&'a self, tx: &'a Transaction) -> Spend<'a> {
+            Spend {
+                terms: &self.terms,
+                tx,
+                funding: self.funding,
+                value: self.value,
+                point: self.point,
+            }
+        }
+    }
+
+    fn point() -> Point {
+        let scalar = ScalarBytes(SCALAR).to_scalar().unwrap();
+        Point::from_projective(&generator_mul(&scalar))
+    }
+
+    fn request(eco: &Eco, id: &licash::spend::ProposalId, key: &SecretKey) -> ChainRequest {
+        let from = eco.net.hub(A).info().address;
+        let claim = key.x_only_public_key(&Secp256k1::new()).0.serialize();
+        ChainRequest::new(&from, id, claim, 1_000)
+    }
+
+    /// The provider claims the client's point lock at A where its
+    /// contracts would.
+    fn protect(eco: &Eco) {
+        let provider = eco.provider();
+        let wallet = provider.wallet();
+        wallet.guard_point_locks(Arc::new(|_| Ok(Protection::Claimable)));
+        let view = eco.net.view(A);
+        wallet.saw_tip(view.height());
+        wallet.see_checkpoints(Arc::new(move |height| {
+            let checkpoint = view.checkpoint(height);
+            Box::pin(async move { Ok(checkpoint) })
+        }));
+    }
+
+    async fn lock(eco: &Eco) -> licash::spend::ProposalId {
+        let to = eco.provider().wallet().address();
+        let expiry = eco.pool.view.height() + 100;
+        let lock = eco
+            .client
+            .lock_point(A, &to, Msat::sats(1_300), &point(), Some(expiry))
+            .await
+            .unwrap();
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap())
+    }
+
+    /// A point lock paid to the provider, its payout requested with a claim
+    /// key of the client's, the coin mined, and the client's unsigned claim.
+    async fn funded(eco: &Eco) -> Funded {
+        eco.net.open_point_locks(A);
+        protect(eco);
+        let id = lock(eco).await;
+        let key = SecretKey::from_slice(&[3; 32]).unwrap();
+        let swap = eco
+            .provider()
+            .take_ptlc_payout(&request(eco, &id, &key), &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(swap.funding, None);
+        assert_eq!(eco.pool.waiting().len(), 1);
+        eco.pool.mine();
+        eco.follow().await;
+        funded_after(eco, id, key).await
+    }
+
+    fn ask(tx: &Transaction) -> PtlcSign {
+        PtlcSign::Start {
+            tx: Some(Hex(serialize(tx))),
+        }
+    }
+
+    /// The client's whole signing: the provider's offer, the client's part,
+    /// the provider's signature. The adaptor signature the client holds.
+    async fn sign(eco: &Eco, coin: &Funded, tx: &Transaction) -> [u8; 65] {
+        let provider = eco.provider();
+        let offer = provider
+            .sign_ptlc_payout(&coin.id, &ask(tx), &eco.pool)
+            .await
+            .unwrap();
+        let PtlcReply::Offer {
+            session,
+            tx: offered,
+            nonce,
+        } = offer
+        else {
+            panic!("{offer:?}")
+        };
+        assert_eq!(offered.0, serialize(tx), "signs what the client asked");
+        let (started, mine) = start(&coin.key);
+        let partial = started
+            .partial(
+                &coin.spend(tx),
+                &coin.key,
+                nonce.0.as_slice().try_into().unwrap(),
+            )
+            .unwrap();
+        let finish = PtlcSign::Finish {
+            session,
+            nonce: Hex(mine.to_vec()),
+            partial: Hex(partial.to_vec()),
+        };
+        let signed = provider
+            .sign_ptlc_payout(&coin.id, &finish, &eco.pool)
+            .await
+            .unwrap();
+        let PtlcReply::Signed {
+            tx: signed,
+            adaptor: Some(adaptor),
+        } = signed
+        else {
+            panic!("{signed:?}")
+        };
+        assert_eq!(signed.0, serialize(tx));
+        adaptor.0.try_into().unwrap()
+    }
+
+    /// The client claims on Bitcoin with the scalar, which the provider
+    /// reads off the chain.
+    async fn claim_on_chain(eco: &Eco, coin: &Funded, adaptor: &[u8; 65]) -> Transaction {
+        let claim = coin.spend(&coin.tx).complete(adaptor, &SCALAR).unwrap();
+        assert_eq!(claim.compute_txid(), coin.tx.compute_txid());
+        eco.pool.broadcast(&claim).await.unwrap();
+        let mined = eco.pool.mine();
+        assert_eq!(mined, std::slice::from_ref(&claim));
+        claim
+    }
+
+    fn revealed_at_hub(eco: &Eco, id: &licash::spend::ProposalId) -> Option<[u8; 32]> {
+        eco.net.hub(A).locked(id).unwrap().preimage
+    }
+
+    #[tokio::test]
+    async fn a_split_ticket_funds_a_delayed_payout_and_the_claim_sweeps_the_deposit() {
+        use licash_api::{
+            swaps::{SplitDeposit, SplitPayment},
+            Funding,
+        };
+        use licash_swaps::{DepositState, DepositTerms};
+
+        let eco = Eco::new(STOCK, TERMS).await;
+        eco.net.open_point_locks(A);
+        protect(&eco);
+        let wallet = Wallet::create(
+            &eco.dir.path().join("ingress.sqlite"),
+            &[0x31; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Link(eco.net.clone()),
+        )
+        .unwrap();
+        wallet.add_hub(A).await.unwrap();
+        wallet
+            .receive(&eco.net.pay(A, &wallet.address(), 5000))
+            .unwrap();
+        let ingress = Provider::create(wallet, CONFIG)
+            .unwrap()
+            .take_deposits(DepositTerms::default())
+            .unwrap();
+        let refund = SecretKey::from_slice(&[42; 32]).unwrap();
+        let plan = SplitDeposit {
+            hub: eco.address(A),
+            point: Hex(point().0.to_vec()),
+            refund: Hex(refund
+                .x_only_public_key(&Secp256k1::new())
+                .0
+                .serialize()
+                .to_vec()),
+            blocks: 100,
+            payments: vec![
+                SplitPayment {
+                    address: eco.provider().wallet().address(),
+                    amount: TERMS.pays(1000).sat_floor(),
+                },
+                SplitPayment {
+                    address: eco.client.address(),
+                    amount: 1100,
+                },
+            ],
+        };
+        let id = plan.id().unwrap();
+        let quote = ingress.split_deposit(&plan, None, &eco.pool).await.unwrap();
+        let deposit = ingress
+            .deposit_record(&id)
+            .unwrap()
+            .unwrap()
+            .htlc()
+            .unwrap();
+        let value = Amount::from_sat(quote.amount);
+        let tx = made_up(TxOut {
+            value,
+            script_pubkey: deposit.script_pubkey(),
+        });
+        let funding = OutPoint::new(tx.compute_txid(), 0);
+        eco.net.confirm(A, vec![tx]);
+        let proof = Funding {
+            txid: funding.txid.to_string(),
+            vout: 0,
+            height: eco.pool.view.height(),
+        };
+        eco.net.mine(A, 2, None);
+        ingress.wallet().add_hub(A).await.unwrap();
+        ingress
+            .deposit_funded(&id, &proof, &eco.pool)
+            .await
+            .unwrap();
+        let PtlcReply::Offer { tx, session, nonce } = ingress
+            .sign_ptlc_deposit(&id, &PtlcSign::Start { tx: None }, &eco.pool)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let sweep = bitcoin::consensus::deserialize(&tx.0).unwrap();
+        let offer = Spend {
+            terms: &deposit,
+            tx: &sweep,
+            funding,
+            value,
+            point: point().0,
+        };
+        let (client, public) = start(&refund);
+        let partial = client
+            .partial(&offer, &refund, nonce.0.as_slice().try_into().unwrap())
+            .unwrap();
+        let finish = PtlcSign::Finish {
+            session,
+            nonce: Hex(public.to_vec()),
+            partial: Hex(partial.to_vec()),
+        };
+        ingress
+            .sign_ptlc_deposit(&id, &finish, &eco.pool)
+            .await
+            .unwrap();
+        let tickets = ingress.deposit_tickets(&id).unwrap();
+        let ticket = &tickets.tickets[0];
+        let offset = ScalarBytes(ticket.offset.0.as_slice().try_into().unwrap())
+            .to_scalar()
+            .unwrap();
+        let secret = ScalarBytes(SCALAR).to_scalar().unwrap() + offset;
+        let lock = licash_api::lock_id(&hex::encode(&ticket.lock.0)).unwrap();
+        silent_for(&eco, 6).await;
+        let claim_key = SecretKey::from_slice(&[3; 32]).unwrap();
+        let swap = eco
+            .provider()
+            .take_ptlc_payout(&request(&eco, &lock, &claim_key), &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(swap.timeout + TERMS.margin, tickets.expiry);
+        eco.pool.mine();
+        eco.follow().await;
+        let mut payout = funded_after(&eco, lock, claim_key).await;
+        payout.point = Point::from_projective(&generator_mul(&secret)).0;
+        let adaptor = sign(&eco, &payout, &payout.tx).await;
+        let claim = payout
+            .spend(&payout.tx)
+            .complete(&adaptor, &ScalarBytes::from_scalar(&secret).0)
+            .unwrap();
+        eco.pool.broadcast(&claim).await.unwrap();
+        eco.pool.mine();
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert!(ingress.follow_deposits(&eco.pool).await.unwrap().is_empty());
+        let mined = eco.pool.mine();
+        assert_eq!(mined[0].compute_txid(), sweep.compute_txid());
+        assert_eq!(mined[0].input[0].witness.len(), 1);
+        eco.net.mine(A, 2, None);
+        ingress.follow_deposits(&eco.pool).await.unwrap();
+        assert_eq!(
+            ingress.deposit_record(&id).unwrap().unwrap().state,
+            DepositState::Swept
+        );
+    }
+
+    #[tokio::test]
+    async fn the_provider_names_ptlc_payouts_and_funds_a_point_lock_with_a_coin_of_two_keys() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let features = eco.provider().info().unwrap().features;
+        assert!(
+            features.iter().any(|f| f == swaps::FEATURE_PTLC),
+            "{features:?}"
+        );
+        let coin = funded(&eco).await;
+        assert_eq!(eco.stage(), Stage::Locked);
+        assert_eq!(coin.terms.hash, [0; 32]);
+        let record = eco.provider().records(1).unwrap().remove(0);
+        assert_eq!(record.amount, Msat::sats(1_000));
+        assert_eq!(record.paid, Msat::sats(1_300));
+        assert_eq!(revealed_at_hub(&eco, &coin.id), None);
+        // Asked again, the same coin.
+        let again = eco
+            .provider()
+            .take_ptlc_payout(&request(&eco, &coin.id, &coin.key), &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(again.funding.unwrap().txid, coin.funding.txid.to_string());
+        assert_eq!(eco.provider().records(10).unwrap().len(), 1);
+        assert!(eco.pool.waiting().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_ptlc_payout_signed_with_the_client_and_claimed_on_bitcoin_pays_the_provider() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        // The signature alone is no claim: the lock is not claimed, the
+        // provider not paid, until the scalar decrypts it on chain.
+        assert_eq!(eco.stage(), Stage::Locked);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), None);
+        let before = eco.provider_held();
+        // Only the point's scalar decrypts it.
+        assert!(coin.spend(&coin.tx).complete(&adaptor, &[9; 32]).is_err());
+        let claim = claim_on_chain(&eco, &coin, &adaptor).await;
+        let witness: Vec<&[u8]> = claim.input[0].witness.iter().collect();
+        assert_eq!(witness.len(), 1, "a signature alone");
+        assert_eq!(witness[0].len(), 64);
+        assert_eq!(
+            coin.spend(&coin.tx).reveal(&adaptor, &claim),
+            Some(SCALAR),
+            "the scalar is what the chain shows of the signature"
+        );
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+        let record = eco.provider().records(1).unwrap().remove(0);
+        assert_eq!(eco.provider_held(), before + record.paid);
+        let answer = eco.provider().payout(&coin.id).unwrap().unwrap();
+        assert_eq!(answer.state, swaps::State::Done);
+        let stats = eco.provider().stats().unwrap();
+        assert_eq!(stats.done, 1);
+    }
+
+    #[tokio::test]
+    async fn a_provider_restarted_after_signing_gives_the_same_signature_and_is_paid_on_the_claim()
+    {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        eco.restart();
+        protect(&eco);
+        let provider = eco.provider();
+        // Asked again for the same claim: the one signature, with no new
+        // nonce of the provider's.
+        let again = provider
+            .sign_ptlc_payout(&coin.id, &ask(&coin.tx), &eco.pool)
+            .await
+            .unwrap();
+        let PtlcReply::Signed {
+            adaptor: Some(saved),
+            ..
+        } = again
+        else {
+            panic!("{again:?}")
+        };
+        assert_eq!(saved.0, adaptor);
+        // Never another claim of the coin.
+        let mut other = coin.tx.clone();
+        other.output[0].value -= Amount::from_sat(1);
+        let problem = provider
+            .sign_ptlc_payout(&coin.id, &ask(&other), &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(problem.message.contains("already signed"), "{problem:?}");
+        // Claimed with what was saved before the restart.
+        claim_on_chain(&eco, &coin, &adaptor).await;
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+    }
+
+    #[tokio::test]
+    async fn a_provider_restarted_after_claiming_on_bitcoin_but_before_following_it_is_paid() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        claim_on_chain(&eco, &coin, &adaptor).await;
+        eco.restart();
+        protect(&eco);
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+    }
+
+    #[tokio::test]
+    async fn a_signing_begun_before_a_restart_is_begun_again() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let offer = eco
+            .provider()
+            .sign_ptlc_payout(&coin.id, &ask(&coin.tx), &eco.pool)
+            .await
+            .unwrap();
+        let PtlcReply::Offer { session, nonce, .. } = offer else {
+            panic!("{offer:?}")
+        };
+        let (started, mine) = start(&coin.key);
+        let partial = started
+            .partial(
+                &coin.spend(&coin.tx),
+                &coin.key,
+                nonce.0.as_slice().try_into().unwrap(),
+            )
+            .unwrap();
+        eco.restart();
+        protect(&eco);
+        let finish = PtlcSign::Finish {
+            session,
+            nonce: Hex(mine.to_vec()),
+            partial: Hex(partial.to_vec()),
+        };
+        let problem = eco
+            .provider()
+            .sign_ptlc_payout(&coin.id, &finish, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(
+            problem.message.contains("new signing session"),
+            "{problem:?}"
+        );
+        // Nothing was signed by it: a new exchange signs, and is claimed.
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        claim_on_chain(&eco, &coin, &adaptor).await;
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+    }
+
+    #[tokio::test]
+    async fn a_ptlc_payout_is_signed_only_once_its_coin_confirms_and_only_for_a_claim_of_it_alone()
+    {
+        let eco = Eco::new(STOCK, TERMS).await;
+        eco.net.open_point_locks(A);
+        protect(&eco);
+        let id = lock(&eco).await;
+        let key = SecretKey::from_slice(&[3; 32]).unwrap();
+        let unknown = eco
+            .provider()
+            .sign_ptlc_payout(&id, &PtlcSign::Start { tx: None }, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code, Code::Declined, "{unknown:?}");
+        eco.provider()
+            .take_ptlc_payout(&request(&eco, &id, &key), &eco.pool)
+            .await
+            .unwrap();
+        let unconfirmed = made_up(TxOut {
+            value: Amount::from_sat(900),
+            script_pubkey: ScriptBuf::new(),
+        });
+        let problem = eco
+            .provider()
+            .sign_ptlc_payout(&id, &ask(&unconfirmed), &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(problem.message.contains("confirmed"), "{problem:?}");
+        eco.pool.mine();
+        eco.follow().await;
+        let coin = funded_after(&eco, id, key).await;
+        // A claim paying all of the coin, or of another coin, is refused,
+        // and nothing was begun by it.
+        let mut greedy = coin.tx.clone();
+        greedy.output[0].value = coin.value;
+        let mut elsewhere = coin.tx.clone();
+        elsewhere.input[0].previous_output.vout += 1;
+        for bad in [&greedy, &elsewhere] {
+            let problem = eco
+                .provider()
+                .sign_ptlc_payout(&coin.id, &ask(bad), &eco.pool)
+                .await
+                .unwrap_err();
+            assert_eq!(problem.code, Code::Invalid, "{problem:?}");
+        }
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        claim_on_chain(&eco, &coin, &adaptor).await;
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+    }
+
+    async fn funded_after(eco: &Eco, id: licash::spend::ProposalId, key: SecretKey) -> Funded {
+        let swap = eco.provider().payout(&id).unwrap().unwrap();
+        let funding = swap.funding.clone().expect("confirmed");
+        let funding = OutPoint::new(funding.txid.parse().unwrap(), funding.vout);
+        let terms = Htlc {
+            hash: [0; 32],
+            claim: key.x_only_public_key(&Secp256k1::new()).0,
+            refund: XOnlyPublicKey::from_slice(&swap.refund().unwrap()).unwrap(),
+            timeout: swap.timeout,
+            sized: true,
+        };
+        let value = Amount::from_sat(swap.value);
+        let to = ScriptBuf::new_p2tr(&Secp256k1::new(), terms.claim, None);
+        let tx = terms.key_claim_capped(funding, value, to, ONE_SAT).unwrap();
+        Funded {
+            id,
+            point: point().0,
+            key,
+            terms,
+            funding,
+            value,
+            tx,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_legacy_payout_route_declines_a_point_lock_and_the_ptlc_route_takes_it_on_retry() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        eco.net.open_point_locks(A);
+        protect(&eco);
+        let id = lock(&eco).await;
+        let key = SecretKey::from_slice(&[3; 32]).unwrap();
+        let ask = request(&eco, &id, &key);
+        let problem = eco
+            .provider()
+            .take_payout(&ask, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(problem.message.contains("point lock"), "{problem:?}");
+        assert!(eco.pool.waiting().is_empty());
+        assert!(eco.provider().records(10).unwrap().is_empty());
+        assert_eq!(eco.provider_coins(), STOCK);
+        let swap = eco
+            .provider()
+            .take_ptlc_payout(&ask, &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(swap.value, 1_000);
+        assert_eq!(eco.pool.waiting().len(), 1);
+        // Taken as a PTLC payout, never again as the other kind.
+        let problem = eco
+            .provider()
+            .take_payout(&ask, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(
+            problem.message.contains("another payout type"),
+            "{problem:?}"
+        );
+        assert_eq!(eco.provider().records(10).unwrap().len(), 1);
+        assert_eq!(eco.pool.waiting().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_ptlc_payout_route_declines_a_hash_lock_and_the_legacy_route_takes_it_on_retry() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let to = eco.provider().wallet().address();
+        let expiry = eco.pool.view.height() + 100;
+        let lock = eco
+            .client
+            .lock(A, &to, Msat::sats(1_300), lock_hash(&[5; 32]), Some(expiry))
+            .await
+            .unwrap();
+        let id = licash::spend::ProposalId::from_bytes(
+            hex::decode(&lock.id).unwrap().try_into().unwrap(),
+        );
+        let key = SecretKey::from_slice(&[3; 32]).unwrap();
+        let ask = request(&eco, &id, &key);
+        let problem = eco
+            .provider()
+            .take_ptlc_payout(&ask, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+        assert!(problem.message.contains("point lock"), "{problem:?}");
+        assert!(eco.pool.waiting().is_empty());
+        assert!(eco.provider().records(10).unwrap().is_empty());
+        let swap = eco.provider().take_payout(&ask, &eco.pool).await.unwrap();
+        assert_eq!(swap.value, 1_000);
+        assert_eq!(eco.pool.waiting().len(), 1);
+        let problem = eco
+            .provider()
+            .take_ptlc_payout(&ask, &eco.pool)
+            .await
+            .unwrap_err();
+        assert!(
+            problem.message.contains("another payout type"),
+            "{problem:?}"
+        );
+        // Nor with parts or a scan key: a single lock and its claim key.
+        let split = ask.clone().with_scan([2; 33]);
+        let problem = eco
+            .provider()
+            .take_ptlc_payout(&split, &eco.pool)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    }
+}

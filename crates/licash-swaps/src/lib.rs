@@ -60,6 +60,7 @@ mod names;
 mod own;
 mod parts;
 mod payouts;
+mod ptlc;
 mod receives;
 mod release;
 mod store;
@@ -670,6 +671,7 @@ pub struct Provider<T: Transport> {
     config: Config,
     /// Swaps in hand, by the client's lock.
     busy: Mutex<HashSet<[u8; 32]>>,
+    signing: Mutex<ptlc::Sessions>,
     /// Held while one request is checked against what the provider holds
     /// and recorded, and while its wallet pays its notes to itself
     /// ([`Provider::step`]): what it holds is not known between the two.
@@ -821,6 +823,7 @@ impl<T: Transport> Provider<T> {
             store: Arc::new(store),
             config,
             busy: Mutex::default(),
+            signing: Mutex::default(),
             taking: tokio::sync::Mutex::default(),
             refreshing: Mutex::default(),
             short: Mutex::default(),
@@ -898,6 +901,7 @@ impl<T: Transport> Provider<T> {
         // key path, signed with the wallet's.
         if chain.is_some() || deposits.is_some() {
             features.push(swaps::FEATURE_COSIGN.to_owned());
+            features.push(swaps::FEATURE_PTLC.to_owned());
         }
         if self.lightning.is_some() {
             features.push(swaps::FEATURE_LIGHTNING_QUOTE.to_owned());

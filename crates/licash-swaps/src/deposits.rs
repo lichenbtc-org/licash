@@ -54,6 +54,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::{
     declined, now, store, unavailable, Chain, Error, Hold, Provider, MIN_ROOM, RECEIVE_BLOCKS,
 };
+mod split;
 
 /// Blocks the provider's and the wallet's heights may differ by.
 const TIP_SLACK: u32 = 3;
@@ -236,13 +237,17 @@ impl Deposit {
             XOnlyPublicKey::from_slice(bytes).map_err(|e| Error::Setup(e.to_string()))
         };
         Ok(Htlc {
-            hash: self.hash,
+            hash: if self.address.is_empty() {
+                [0; 32]
+            } else {
+                self.hash
+            },
             claim: key(&self.claim_public()?)?,
             refund: key(&self.refund)?,
             timeout: self.timeout,
             // As a hub's deposits: the provider claims with the preimage
             // the wallet's claim of its lock showed, whatever its size.
-            sized: false,
+            sized: self.address.is_empty(),
         })
     }
 
@@ -482,6 +487,16 @@ impl<T: Transport> Provider<T> {
         source: Option<&[u8]>,
         chain: &impl Chain,
     ) -> Result<Depositing, Problem> {
+        self.offer_deposit(request, None, source, chain).await
+    }
+
+    async fn offer_deposit(
+        &self,
+        request: &DepositRequest,
+        split: Option<&licash_api::swaps::SplitDeposit>,
+        source: Option<&[u8]>,
+        chain: &impl Chain,
+    ) -> Result<Depositing, Problem> {
         let taker = self
             .deposits
             .as_ref()
@@ -491,7 +506,7 @@ impl<T: Transport> Provider<T> {
         XOnlyPublicKey::from_slice(&refund).map_err(|_| Problem::invalid("not an x-only key"))?;
         let terms = &taker.terms;
         if let Some(deposit) = self.deposit_record(&hash).map_err(unavailable)? {
-            return self.deposit_again(&deposit, request, &refund);
+            return self.deposit_again(&deposit, request, &refund, split);
         }
         if !(terms.min..=terms.max).contains(&request.amount) {
             return Err(Problem::invalid(format!(
@@ -514,11 +529,34 @@ impl<T: Transport> Provider<T> {
         let Some(lead) = self.lead(&url, &locks).map_err(unavailable)? else {
             return Err(declined("no deposits at this hub now"));
         };
+        if let Some(plan) = split {
+            let supported = hubs.iter().any(|(u, info)| {
+                *u == url
+                    && info
+                        .features
+                        .iter()
+                        .any(|f| f == licash_api::FEATURE_POINT_LOCKS)
+            });
+            if !supported
+                || plan.blocks < MIN_ROOM
+                || plan
+                    .blocks
+                    .saturating_add(locks.reaction)
+                    .saturating_add(locks.min_depth.max(1))
+                    > locks.window
+                || plan
+                    .payments
+                    .iter()
+                    .any(|p| hubs.iter().any(|(_, i)| p.address == i.address))
+            {
+                return Err(declined("unsupported point lock window, payee or hub"));
+            }
+        }
         let tip = chain.height().await.map_err(unavailable)?;
         let blocks = [
             terms.window,
             terms.depth,
-            RECEIVE_BLOCKS,
+            split.map_or(RECEIVE_BLOCKS, |p| p.blocks),
             lead,
             terms.sweep,
             TIP_SLACK,
@@ -533,6 +571,9 @@ impl<T: Transport> Provider<T> {
             )));
         }
         let timeout = tip.saturating_add(blocks);
+        if timeout >= bitcoin::absolute::LOCK_TIME_THRESHOLD {
+            return Err(declined("deposit timeout exceeds height range"));
+        }
         let fund_by = tip.saturating_add(terms.window);
         let pays = terms.offered().pays(request.amount);
         let at = now();
@@ -586,6 +627,13 @@ impl<T: Transport> Provider<T> {
                             )));
                         }
                     }
+                    let address = match split {
+                        Some(plan) => {
+                            split::record(tx, &hash, plan)?;
+                            Vec::new()
+                        }
+                        None => request.address.to_bytes().to_vec(),
+                    };
                     tx.execute(
                         "INSERT INTO provider_deposits (hash, hub, address, amount, pays, refund,
                             claim_key, timeout, fund_by, state, source, created_at, updated_at)
@@ -593,7 +641,7 @@ impl<T: Transport> Provider<T> {
                         params![
                             hash,
                             url,
-                            request.address.to_bytes(),
+                            address,
                             store::sat(request.amount)?,
                             store::sat(pays)?,
                             refund,
@@ -625,6 +673,7 @@ impl<T: Transport> Provider<T> {
         deposit: &Deposit,
         request: &DepositRequest,
         refund: &[u8; 32],
+        split: Option<&licash_api::swaps::SplitDeposit>,
     ) -> Result<Depositing, Problem> {
         let hubs = self.wallet.hubs().map_err(unavailable)?;
         let hub = hubs
@@ -632,7 +681,13 @@ impl<T: Transport> Provider<T> {
             .find(|(url, _)| *url == deposit.hub)
             .map(|(_, info)| info.address);
         let same = hub == Some(request.hub)
-            && deposit.address == request.address.to_bytes()
+            && match split {
+                Some(plan) => {
+                    deposit.address.is_empty()
+                        && self.same_split(deposit, plan).map_err(unavailable)?
+                }
+                None => deposit.address == request.address.to_bytes(),
+            }
             && deposit.amount == request.amount
             && deposit.refund == *refund;
         if !same {
@@ -754,8 +809,11 @@ impl<T: Transport> Provider<T> {
             return Ok(Vec::new());
         };
         let open: Vec<[u8; 32]> = self.store.read(|c| {
+            let watching = if crate::ptlc::present(c)? {
+                "OR hash IN (SELECT id FROM provider_ptlc_legs WHERE lock IS NOT NULL AND settled=0)"
+            } else { "" };
             let mut stmt = c.prepare(&format!(
-                "SELECT hash FROM provider_deposits WHERE {UNDER_WAY} ORDER BY created_at, rowid"
+                "SELECT hash FROM provider_deposits WHERE {UNDER_WAY} {watching} ORDER BY created_at, rowid"
             ))?;
             let rows = stmt.query_map([], |r| r.get(0))?;
             Ok(rows.collect::<Result<_, _>>()?)
@@ -795,6 +853,9 @@ impl<T: Transport> Provider<T> {
         let Some(deposit) = self.deposit_record(hash)? else {
             return Ok(());
         };
+        if deposit.address.is_empty() && deposit.funding.is_some() {
+            return Box::pin(self.follow_split(taker, &deposit, chain, tip)).await;
+        }
         match deposit.state {
             DepositState::Paid => return self.sweep_deposit(taker, &deposit, chain, tip).await,
             DepositState::Open | DepositState::Locked => {}
@@ -1041,11 +1102,7 @@ impl<T: Transport> Provider<T> {
             due.deadline,
             deposit.timeout,
         );
-        self.alert_deposit(
-            taker,
-            format!("withheld {}", hex::encode(deposit.hash)),
-            &message,
-        )
+        self.alert_deposit(taker, format!("withheld {}", hex::encode(lock)), &message)
     }
 
     /// Claim the coin of the deposit paid on, with the preimage, to the
@@ -1324,6 +1381,9 @@ impl<T: Transport> Provider<T> {
             .deposit_record(hash)
             .map_err(unavailable)?
             .ok_or_else(|| Problem::new(Code::UnknownLock, "no deposit under this hash"))?;
+        if deposit.address.is_empty() {
+            return Err(declined("use PTLC signing"));
+        }
         match deposit.state {
             DepositState::Open | DepositState::Locked | DepositState::Paid => Ok(deposit),
             _ => Err(declined("the deposit is over")),
@@ -1338,6 +1398,12 @@ impl<T: Transport> Provider<T> {
 pub(crate) fn forget(c: &Connection, before: i64) -> Result<usize, Error> {
     if !kept(c)? {
         return Ok(0);
+    }
+    if crate::ptlc::present(c)? {
+        c.execute("DELETE FROM provider_ptlcs WHERE deposit=1 AND id IN (
+            SELECT hash FROM provider_deposits WHERE state='canceled' AND updated_at < ?1
+            AND funding_txid IS NULL AND expiry IS NULL AND lock IS NULL AND preimage IS NULL AND sweep_tx IS NULL LIMIT ?2)",
+            params![before,crate::FORGET_AT_ONCE])?;
     }
     Ok(c.execute(
         "DELETE FROM provider_deposits WHERE hash IN (

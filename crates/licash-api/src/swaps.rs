@@ -1,6 +1,6 @@
 //! The swap provider API, version 1: a provider swaps notes at one hub for
 //! notes at another, atomically, with a timed lock at each: point locks, and
-//! hash locks for what touches Bitcoin or Lightning.
+//! hash locks for Lightning, and either kind for Bitcoin.
 //!
 //! | Path | Body | Answer |
 //! |------|------|--------|
@@ -8,6 +8,11 @@
 //! | `POST /v1/swaps`     | [`Request`] | [`Swap`] |
 //! | `GET /v1/swaps/{id}` |  | [`Swap`] |
 //! | `POST /v1/swaps/chain` | [`ChainRequest`] | [`ChainSwap`] |
+//! | `POST /v1/swaps/ptlc/payout` | [`ChainRequest`] | [`ChainSwap`] |
+//! | `POST /v1/swaps/ptlc/payout/{id}` | [`PtlcSign`] | [`PtlcReply`] |
+//! | `POST /v1/swaps/ptlc/deposit` | [`SplitDeposit`] | [`crate::Depositing`] |
+//! | `POST /v1/swaps/ptlc/deposit/{hash}` | [`PtlcSign`] | [`PtlcReply`] |
+//! | `GET /v1/swaps/ptlc/deposit/{hash}` | | [`Tickets`] |
 //! | `GET /v1/swaps/chain/{id}` |  | [`ChainSwap`] |
 //! | `POST /v1/swaps/chain/{id}/cosign` | [`PayoutCosign`] | [`crate::CosignPart`] |
 //! | `POST /v1/swaps/lightning` | [`LightningRequest`] | [`LightningSwap`] |
@@ -84,6 +89,91 @@ pub const SWAPS_INFO: &str = "/v1/swaps/info";
 /// The path of [`swap_state`], as a route.
 pub const SWAP_STATE: &str = "/v1/swaps/{id}";
 pub const CHAIN_SWAPS: &str = "/v1/swaps/chain";
+pub const FEATURE_PTLC: &str = "ptlc-v1";
+pub const PTLC_PAYOUT: &str = "/v1/swaps/ptlc/payout";
+pub const PTLC_PAYOUT_SIGN: &str = "/v1/swaps/ptlc/payout/{id}";
+pub const PTLC_DEPOSIT: &str = "/v1/swaps/ptlc/deposit";
+pub const PTLC_DEPOSIT_SIGN: &str = "/v1/swaps/ptlc/deposit/{hash}";
+
+/// One payment at the deposit's hub, in satoshis including the payout fee.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitPayment {
+    pub address: Address,
+    pub amount: u64,
+}
+
+/// One Bitcoin deposit paying up to eight point locks. `blocks` is the
+/// requested lock window, including time to request and claim every payout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitDeposit {
+    pub hub: Address,
+    pub point: Hex,
+    pub refund: Hex,
+    pub blocks: u32,
+    pub payments: Vec<SplitPayment>,
+}
+
+impl SplitDeposit {
+    pub fn point(&self) -> Result<[u8; 33], Problem> {
+        let bytes = self.point.array("point")?;
+        if !matches!(bytes[0], 2 | 3) || licash::crypto::Point(bytes).to_projective().is_err() {
+            return Err(Problem::invalid("invalid deposit point"));
+        }
+        Ok(bytes)
+    }
+
+    /// Also used with the existing funding and status endpoints.
+    pub fn id(&self) -> Result<[u8; 32], Problem> {
+        Ok(licash::crypto::tagged_hash(
+            "licash/swaps/point/v1",
+            &[&self.point()?],
+        ))
+    }
+}
+
+/// The client supplies the unsigned payout claim. The provider chooses the
+/// deposit sweep. A restart before Finish requires a new exchange of nonces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PtlcSign {
+    Start {
+        tx: Option<Hex>,
+    },
+    Finish {
+        session: Hex,
+        nonce: Hex,
+        partial: Hex,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum PtlcReply {
+    Offer {
+        session: Hex,
+        tx: Hex,
+        nonce: Hex,
+    },
+    /// The encrypted signature is returned only to payout clients.
+    Signed {
+        tx: Hex,
+        adaptor: Option<Hex>,
+    },
+}
+
+/// Delivered privately to the depositor in request order. Only `lock`
+/// needs to be forwarded to the corresponding payout provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ticket {
+    pub lock: Hex,
+    pub offset: Hex,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tickets {
+    pub expiry: u32,
+    pub tickets: Vec<Ticket>,
+}
 /// The path of [`chain_swap_state`], as a route.
 pub const CHAIN_SWAP_STATE: &str = "/v1/swaps/chain/{id}";
 /// The path of [`chain_swap_cosign`], as a route: POST.

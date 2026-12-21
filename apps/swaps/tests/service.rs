@@ -72,6 +72,27 @@ fn problem(body: &[u8]) -> Problem {
 }
 
 #[tokio::test]
+async fn ptlc_routes_are_present_but_unadvertised_without_bitcoin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, provider) = router(&dir);
+    let (_, body) = call(&router, swaps::SWAPS_INFO, None).await;
+    let info: swaps::Info = serde_json::from_slice(&body).unwrap();
+    assert!(!info.features.iter().any(|f| f == swaps::FEATURE_PTLC));
+    let id = licash::spend::ProposalId::from_bytes([1; 32]);
+    let request = swaps::ChainRequest::new(&provider.wallet().address(), &id, [2; 32], 20_000);
+    let body = serde_json::to_string(&request).unwrap();
+    let (status, answer) = call(&router, swaps::PTLC_PAYOUT, Some(&body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem(&answer).code, Code::Declined);
+    for path in [swaps::PTLC_PAYOUT, swaps::PTLC_DEPOSIT] {
+        let target = format!("{path}/{}", "01".repeat(32));
+        let (status, answer) = call(&router, &target, Some(r#"{"step":"start"}"#)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(problem(&answer).code, Code::Declined);
+    }
+}
+
+#[tokio::test]
 async fn the_api_answers_what_the_provider_swaps_and_declines_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     let (router, provider) = router(&dir);
