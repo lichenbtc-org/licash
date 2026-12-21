@@ -54,7 +54,23 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::{
     declined, now, store, unavailable, Chain, Error, Hold, Provider, MIN_ROOM, RECEIVE_BLOCKS,
 };
+mod private;
 mod split;
+
+#[derive(Clone, Copy)]
+enum Plan<'a> {
+    Tickets(&'a licash_api::swaps::SplitDeposit),
+    Private(&'a licash_api::swaps::private::Deposit),
+}
+
+impl Plan<'_> {
+    fn blocks(self) -> u32 {
+        match self {
+            Self::Tickets(p) => p.blocks,
+            Self::Private(p) => p.blocks,
+        }
+    }
+}
 
 /// Blocks the provider's and the wallet's heights may differ by.
 const TIP_SLACK: u32 = 3;
@@ -493,7 +509,7 @@ impl<T: Transport> Provider<T> {
     async fn offer_deposit(
         &self,
         request: &DepositRequest,
-        split: Option<&licash_api::swaps::SplitDeposit>,
+        split: Option<Plan<'_>>,
         source: Option<&[u8]>,
         chain: &impl Chain,
     ) -> Result<Depositing, Problem> {
@@ -516,7 +532,9 @@ impl<T: Transport> Provider<T> {
         }
         // As the hubs last said of themselves: the request reaches none.
         let hubs = self.wallet.hubs().map_err(unavailable)?;
-        if hubs.iter().any(|(_, info)| info.address == request.address) {
+        if !matches!(split, Some(Plan::Private(_)))
+            && hubs.iter().any(|(_, info)| info.address == request.address)
+        {
             return Err(Problem::invalid("a hub's address is not a wallet's"));
         }
         let Some((url, locks)) = hubs
@@ -538,16 +556,16 @@ impl<T: Transport> Provider<T> {
                         .any(|f| f == licash_api::FEATURE_POINT_LOCKS)
             });
             if !supported
-                || plan.blocks < MIN_ROOM
+                || plan.blocks() < MIN_ROOM
                 || plan
-                    .blocks
+                    .blocks()
                     .saturating_add(locks.reaction)
                     .saturating_add(locks.min_depth.max(1))
                     > locks.window
-                || plan
+                || matches!(plan, Plan::Tickets(plan) if plan
                     .payments
                     .iter()
-                    .any(|p| hubs.iter().any(|(_, i)| p.address == i.address))
+                    .any(|p| hubs.iter().any(|(_, i)| p.address == i.address)))
             {
                 return Err(declined("unsupported point lock window, payee or hub"));
             }
@@ -556,7 +574,7 @@ impl<T: Transport> Provider<T> {
         let blocks = [
             terms.window,
             terms.depth,
-            split.map_or(RECEIVE_BLOCKS, |p| p.blocks),
+            split.map_or(RECEIVE_BLOCKS, Plan::blocks),
             lead,
             terms.sweep,
             TIP_SLACK,
@@ -628,8 +646,12 @@ impl<T: Transport> Provider<T> {
                         }
                     }
                     let address = match split {
-                        Some(plan) => {
+                        Some(Plan::Tickets(plan)) => {
                             split::record(tx, &hash, plan)?;
+                            Vec::new()
+                        }
+                        Some(Plan::Private(plan)) => {
+                            private::record(tx, &hash, plan)?;
                             Vec::new()
                         }
                         None => request.address.to_bytes().to_vec(),
@@ -673,7 +695,7 @@ impl<T: Transport> Provider<T> {
         deposit: &Deposit,
         request: &DepositRequest,
         refund: &[u8; 32],
-        split: Option<&licash_api::swaps::SplitDeposit>,
+        split: Option<Plan<'_>>,
     ) -> Result<Depositing, Problem> {
         let hubs = self.wallet.hubs().map_err(unavailable)?;
         let hub = hubs
@@ -682,10 +704,14 @@ impl<T: Transport> Provider<T> {
             .map(|(_, info)| info.address);
         let same = hub == Some(request.hub)
             && match split {
-                Some(plan) => {
+                Some(Plan::Tickets(plan)) => {
                     deposit.address.is_empty()
                         && self.same_split(deposit, plan).map_err(unavailable)?
                 }
+                Some(Plan::Private(plan)) => self
+                    .store
+                    .read(|c| Ok(private::request(c, &deposit.hash)?.as_ref() == Some(plan)))
+                    .map_err(unavailable)?,
                 None => deposit.address == request.address.to_bytes(),
             }
             && deposit.amount == request.amount

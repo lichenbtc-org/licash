@@ -38,6 +38,8 @@ use licash_api::{
 };
 use rusqlite::{params, OptionalExtension, Row};
 
+mod private;
+pub use private::PrivateDraft;
 mod receipts;
 pub use receipts::verify_receipt_proof;
 
@@ -1522,10 +1524,43 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         owner: Option<u32>,
     ) -> Result<Incoming, Error> {
+        self.read_incoming(url, id, owner, None).await
+    }
+
+    /// Read a provider request, checking the private payout capability
+    /// before looking for a receipt or reporting any amount.
+    pub async fn provider_incoming(
+        &self,
+        url: &str,
+        id: &str,
+        key: Option<[u8; 32]>,
+    ) -> Result<Incoming, Error> {
+        self.read_incoming(url, id, None, Some(key)).await
+    }
+
+    async fn read_incoming(
+        &self,
+        url: &str,
+        id: &str,
+        owner: Option<u32>,
+        access: Option<Option<[u8; 32]>>,
+    ) -> Result<Incoming, Error> {
         let url = hub_url(url)?;
         let id = payment_id(id)?;
         let (_, info, keyset, view) = self.lock_view(&url, &id).await?;
         let proposal = &view.proposal;
+        if let Some(key) = access {
+            let expected = if private_payout(proposal) {
+                let shared = self.owner.scan_key().shared(&proposal.ephemeral())?;
+                Some(licash_api::swaps::private::capability(&shared, &id))
+            } else {
+                None
+            };
+            let digest = |k: [u8; 32]| licash::crypto::tagged_hash("licash/swaps/access", &[&k]);
+            if expected.map(digest) != key.map(digest) {
+                return Err(Error::PaysNothing);
+            }
+        }
         let received = self.received(&keyset, proposal, owner)?;
         let amount = (received.iter().filter(|r| r.branch == Branch::Pay))
             .map(|r| r.derivation.amount())
@@ -1586,6 +1621,9 @@ impl<T: Transport> Wallet<T> {
             return Err(Error::Invalid("the lock is settled already".into()));
         }
         let proposal = &view.proposal;
+        if private_payout(proposal) {
+            return Err(Error::PaysNothing);
+        }
         let mut pay = self.received(&keyset, proposal, None)?;
         pay.retain(|r| r.branch == Branch::Pay);
         if pay.is_empty() {
@@ -2282,6 +2320,11 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     LEFT JOIN lock_routes v ON v.id = l.id";
 
 type LockInputs = (Keyset, crate::selection::Selection<[u8; 64]>);
+
+fn private_payout(p: &Proposal) -> bool {
+    p.outputs().len() >= licash_api::swaps::private::MIN_OUTPUTS
+        && p.lock().is_some_and(|l| l.terms().point().is_some())
+}
 
 pub(crate) fn review_again() -> Error {
     Error::Invalid("The cost or amount locked changed. Review the payment again.".into())

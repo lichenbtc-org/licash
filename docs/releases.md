@@ -139,7 +139,9 @@ the break is intended, said in the commit, and served both ways as above.
 
 ## Contract generations
 
-Providers supporting `ptlc-v1` keep provider schema 4. Upgrading preserves existing hash swaps and requires no rescan. The first accepted PTLC creates the `provider_ptlcs` component at version 1 in the transaction recording the coin. An interrupted signing exchange starts again with fresh nonces. Completed signatures and split lock IDs survive restart. Before downgrading, drain all PTLC deposits, payouts and outstanding split locks. Older binaries can open the provider file but cannot settle these coins.
+Providers supporting `private-ptlc-v1` keep provider schema 4. Opening a provider upgrades an existing `provider_ptlcs` component from version 1 to 2 in one transaction. Existing tickets and signatures keep their legacy access rules. Existing hash swaps are unchanged. An absent component stays absent until the first PTLC is recorded. No rescan is needed. Version 2 adds payout authorization, a unique private deposit ephemeral key and a saved proof challenge. An interrupted signing exchange starts again with fresh nonces. Older binaries cannot service version 2. Drain outstanding swaps before any rollback and use a compatible backup.
+
+On Mutinynet beta, new HTTP split quotes require `private-ptlc-v1`. Earlier quotes, tickets and payouts can finish on the original routes. Third-party point locks with three or more payment outputs now require a private payout capability. The earlier wallet generated at most two outputs per point lock.
 
 A contract is played under the rules it opened under, as long as it lives:
 its Base's form (`LICASH-BASE\x08`) and graph version (3), its graph id

@@ -832,6 +832,183 @@ async fn deposits_on_bitcoin_are_declined_through_the_api_without_a_chain() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+fn depositing_router(dir: &tempfile::TempDir, chain: bool) -> (Router, licash::address::Address) {
+    let wallet = Wallet::create(
+        &dir.path().join("wallet.sqlite"),
+        &[5; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Offline,
+    )
+    .unwrap();
+    let address = wallet.address();
+    let provider = Provider::create(wallet, Config::default())
+        .unwrap()
+        .take_deposits(licash_swaps::DepositTerms::default())
+        .unwrap();
+    let chain = chain.then(|| {
+        Arc::new(licash_swaps_service::ChainView(
+            "http://127.0.0.1:9".parse().unwrap(),
+        ))
+    });
+    let router = licash_swaps_service::router(
+        Arc::new(provider),
+        licash_swaps_service::Serving {
+            chain,
+            ..Default::default()
+        },
+    );
+    (router, address)
+}
+
+fn private_path(template: &str, id: &str) -> String {
+    template.replace("{hash}", id).replace("{id}", id)
+}
+
+fn authorized(request: &str) -> String {
+    format!(r#"{{"key":"{}","request":{request}}}"#, "07".repeat(32))
+}
+
+#[tokio::test]
+async fn private_routes_are_declined_without_bitcoin_and_refuse_malformed_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, _) = depositing_router(&dir, false);
+    let id = "01".repeat(32);
+    let (_, body) = call(&router, swaps::SWAPS_INFO, None).await;
+    let info: swaps::Info = serde_json::from_slice(&body).unwrap();
+    assert!(!info.features.iter().any(|f| f == swaps::private::FEATURE));
+    let proof = r#"{"lock":"00","ranges":[],"balance":"00"}"#;
+    let ask = authorized(r#"{"step":"start"}"#);
+    for (path, body) in [
+        (private_path(swaps::private::CHALLENGE, &id), "null"),
+        (private_path(swaps::private::PROVE, &id), proof),
+        (private_path(swaps::private::SIGN, &id), ask.as_str()),
+    ] {
+        let (status, answer) = call(&router, &path, Some(body)).await;
+        assert_ne!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        if path.ends_with("/challenge") {
+            assert_eq!(status, StatusCode::CONFLICT, "{path}");
+            assert_eq!(problem(&answer).code, Code::Declined);
+        }
+    }
+    let (status, answer) = call(
+        &router,
+        &private_path(swaps::private::SIGN, &id),
+        Some(&ask),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem(&answer).code, Code::Declined);
+    for path in [swaps::private::DEPOSIT, swaps::private::PAYOUT] {
+        let (status, answer) = call(&router, path, Some("{}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(problem(&answer).code, Code::Invalid);
+    }
+    let status_path = private_path(swaps::private::STATUS, &id);
+    let (status, answer) = call(&router, &status_path, Some(&authorized("null"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem(&answer).code, Code::UnknownLock);
+    let (status, answer) = call(&router, &status_path, Some(r#"{"key":"07"}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(problem(&answer).code, Code::Invalid);
+    let (status, _) = call(
+        &router,
+        &private_path(swaps::private::STATUS, "nonsense"),
+        Some(&authorized("null")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &router,
+        &private_path(swaps::private::PROVE, "nonsense"),
+        Some(proof),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn private_routes_with_bitcoin_refuse_malformed_bodies_before_reaching_the_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, _) = depositing_router(&dir, true);
+    let id = "01".repeat(32);
+    for (path, body) in [
+        (swaps::private::DEPOSIT.to_owned(), "{}"),
+        (swaps::private::PAYOUT.to_owned(), r#"{"key":"07"}"#),
+        (private_path(swaps::private::PROVE, &id), "[]"),
+        (
+            private_path(swaps::private::SIGN, &id),
+            r#"{"key":"07","request":{"step":"nope"}}"#,
+        ),
+    ] {
+        let (status, answer) = call(&router, &path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(problem(&answer).code, Code::Invalid);
+    }
+}
+
+#[tokio::test]
+async fn a_proof_may_be_larger_than_other_requests_but_not_past_its_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, _) = depositing_router(&dir, true);
+    let id = "01".repeat(32);
+    let prove = private_path(swaps::private::PROVE, &id);
+    let big = format!(r#"{{"lock":"{}"}}"#, "00".repeat(50_000));
+    assert!(big.len() > licash_swaps_service::BODY_LIMIT);
+    assert!(big.len() < licash_swaps_service::PROVE_BODY_LIMIT);
+    let (status, answer) = call(&router, &prove, Some(&big)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        !problem(&answer).message.contains("length limit"),
+        "{}",
+        problem(&answer).message
+    );
+    let (status, answer) = call(&router, swaps::private::PAYOUT, Some(&big)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(problem(&answer).message.contains("length limit"));
+    let huge = format!(
+        r#"{{"lock":"{}"}}"#,
+        "00".repeat(licash_swaps_service::PROVE_BODY_LIMIT)
+    );
+    let (status, answer) = call(&router, &prove, Some(&huge)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(problem(&answer).message.contains("length limit"));
+}
+
+#[tokio::test]
+async fn new_legacy_splits_are_declined_pointing_to_the_private_feature() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, hub) = depositing_router(&dir, true);
+    let split = swaps::SplitDeposit {
+        hub,
+        point: licash_api::Hex(hex_bytes(
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        )),
+        refund: licash_api::Hex(vec![2; 32]),
+        blocks: 144,
+        payments: vec![swaps::SplitPayment {
+            address: hub,
+            amount: 20_000,
+        }],
+    };
+    let body = serde_json::to_string(&split).unwrap();
+    let (status, answer) = call(&router, swaps::PTLC_DEPOSIT, Some(&body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let declined = problem(&answer);
+    assert_eq!(declined.code, Code::Declined);
+    assert!(declined.message.contains(swaps::private::FEATURE));
+    let (status, answer) = call(&router, swaps::PTLC_DEPOSIT, Some("{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(problem(&answer).code, Code::Invalid);
+}
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
 /// Behind a proxy it trusts, the provider counts receipts and donations
 /// by the client the proxy names, and refuses a chain it cannot read,
 /// over LNURL as LNURL asks; another peer's chain is not read at all.

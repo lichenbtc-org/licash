@@ -20,7 +20,7 @@ use axum::{
 use bitcoin::{BlockHash, Transaction};
 use licash_api::{
     swaps::{
-        self, ChainRequest, ChainSwap, DepositRequest, LightningRequest, LightningSwap,
+        self, private, ChainRequest, ChainSwap, DepositRequest, LightningRequest, LightningSwap,
         ReceiveRequest, Request, Swap,
     },
     Code, Depositing, Funding, Problem, ReceiveStatus, Receiving,
@@ -35,6 +35,11 @@ use tower_http::trace::TraceLayer;
 
 /// The largest request body: a swap request is far smaller.
 pub const BODY_LIMIT: usize = 64 * 1024;
+
+/// The largest body of [`private::PROVE`]: eight range proofs in hex
+/// (about 100 KB) and the balance proof, with room to spare. Every other
+/// request keeps [`BODY_LIMIT`].
+pub const PROVE_BODY_LIMIT: usize = 128 * 1024;
 
 /// How long a deposit paid on waits for its wallet to sign the claim of
 /// its coin by the key path before the provider claims by the script: the
@@ -132,7 +137,7 @@ pub fn router<T: Transport + 'static>(provider: Arc<Provider<T>>, serving: Servi
     let routes = licash_serve::shed(
         routes,
         MAX_SERVING,
-        BODY_LIMIT,
+        PROVE_BODY_LIMIT,
         "the provider is too busy now",
     );
     licash_serve::for_browsers(licash_serve::resolving(routes, ingress))
@@ -183,6 +188,15 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
             swaps::PTLC_DEPOSIT_SIGN,
             get(deposit_tickets::<T, C>).post(sign_ptlc_deposit::<T, C>),
         )
+        .route(private::DEPOSIT, post(private_deposit::<T, C>))
+        .route(private::CHALLENGE, post(private_challenge::<T, C>))
+        .route(
+            private::PROVE,
+            post(prove_private_deposit::<T, C>).layer(DefaultBodyLimit::max(PROVE_BODY_LIMIT)),
+        )
+        .route(private::PAYOUT, post(take_private_payout::<T, C>))
+        .route(private::STATUS, post(private_payout::<T, C>))
+        .route(private::SIGN, post(sign_private_payout::<T, C>))
         .with_state(Arc::new(served))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
@@ -366,7 +380,8 @@ async fn info<T: Transport + 'static, C>(State(served): Shared<T, C>) -> Answer<
     if served.chain.is_none() {
         info.chain = None;
         info.deposits = None;
-        info.features.retain(|f| f != swaps::FEATURE_PTLC);
+        info.features
+            .retain(|f| f != swaps::FEATURE_PTLC && f != private::FEATURE);
     }
     // Up to what its node's channels pay now.
     info.lightning = served.provider.lightning_now().await;
@@ -677,7 +692,8 @@ async fn sign_ptlc_payout<T: Transport + 'static, C: Chain>(
 }
 
 /// Take a deposit on Bitcoin paying up to eight point locks
-/// ([`Provider::split_deposit`]).
+/// ([`Provider::split_deposit`]): only one already recorded, so a retry
+/// answers as before. New ones go to [`private::DEPOSIT`].
 async fn split_deposit<T: Transport + 'static, C: Chain>(
     State(served): Shared<T, C>,
     Admission(source): Admission,
@@ -687,6 +703,19 @@ async fn split_deposit<T: Transport + 'static, C: Chain>(
     let Some(chain) = &served.chain else {
         return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
     };
+    if let Ok(id) = request.id() {
+        if served.provider.deposit_record(&id)?.is_none() {
+            return Err(Problem::new(
+                Code::Declined,
+                format!(
+                    "new point-lock splits are not quoted here: use the {} feature at {}",
+                    private::FEATURE,
+                    private::DEPOSIT,
+                ),
+            )
+            .into());
+        }
+    }
     let source = source.as_ref().map(AdmissionSource::as_bytes);
     let depositing = served
         .provider
@@ -728,6 +757,122 @@ async fn deposit_tickets<T: Transport + 'static, C>(
 ) -> Answer<swaps::Tickets> {
     let hash = licash_api::hash_of(&hash)?;
     Ok(Json(served.provider.deposit_tickets(&hash)?))
+}
+
+/// Take a confidential split deposit ([`Provider::private_deposit`]).
+async fn private_deposit<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Admission(source): Admission,
+    body: Result<Json<private::Deposit>, JsonRejection>,
+) -> Answer<Depositing> {
+    let Json(request) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let source = source.as_ref().map(AdmissionSource::as_bytes);
+    let depositing = served
+        .provider
+        .private_deposit(&request, source, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "private deposit declined");
+        })?;
+    Ok(Json(depositing))
+}
+
+/// The challenge of a funded private deposit ([`Provider::private_challenge`]).
+async fn private_challenge<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+) -> Answer<private::Challenge> {
+    let hash = licash_api::hash_of(&hash)?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let challenge = served
+        .provider
+        .private_challenge(&hash, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "private challenge declined");
+        })?;
+    Ok(Json(challenge))
+}
+
+/// The client's proof of a private deposit's challenge
+/// ([`Provider::prove_private_deposit`]).
+async fn prove_private_deposit<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+    body: Result<Json<private::Proof>, JsonRejection>,
+) -> Answer<ReceiveStatus> {
+    let hash = licash_api::hash_of(&hash)?;
+    let Json(proof) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let status = served
+        .provider
+        .prove_private_deposit(&hash, &proof, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "private deposit's proof refused");
+        })?;
+    Ok(Json(status))
+}
+
+/// Take a payout of a private lock, which only the holder of its key may
+/// follow and sign ([`Provider::take_private_payout`]).
+async fn take_private_payout<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    body: Result<Json<private::Authorized<ChainRequest>>, JsonRejection>,
+) -> Answer<ChainSwap> {
+    let Json(ask) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no payouts on Bitcoin").into());
+    };
+    let payout = served
+        .provider
+        .take_private_payout(&ask, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "private payout declined");
+        })?;
+    Ok(Json(payout))
+}
+
+/// Where a private payout stands, for the holder of its key
+/// ([`Provider::private_payout`]).
+async fn private_payout<T: Transport + 'static, C>(
+    State(served): Shared<T, C>,
+    Path(id): Path<String>,
+    body: Result<Json<private::Authorized<()>>, JsonRejection>,
+) -> Answer<ChainSwap> {
+    let id = licash_api::lock_id(&id)?;
+    let Json(ask) = body?;
+    Ok(Json(served.provider.private_payout(&id, &ask)?))
+}
+
+/// A step of the signing of a private payout's claim
+/// ([`Provider::sign_private_payout`]).
+async fn sign_private_payout<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(id): Path<String>,
+    body: Result<Json<private::Authorized<swaps::PtlcSign>>, JsonRejection>,
+) -> Answer<swaps::PtlcReply> {
+    let id = licash_api::lock_id(&id)?;
+    let Json(ask) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no payouts on Bitcoin").into());
+    };
+    let reply = served
+        .provider
+        .sign_private_payout(&id, &ask, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "private payout's claim not signed");
+        })?;
+    Ok(Json(reply))
 }
 
 /// How often the canceled are forgotten ([`Provider::forget_canceled`]).

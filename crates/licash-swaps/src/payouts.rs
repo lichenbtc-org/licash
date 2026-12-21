@@ -48,7 +48,7 @@ use licash::{
     spend::{ChainProfile, ProposalId},
 };
 use licash_api::{
-    swaps::{self, ChainRequest, ChainSwap},
+    swaps::{self, private::Authorized, ChainRequest, ChainSwap},
     Funding, Hex, Problem,
 };
 use licash_onchain::{cosign, deadline, deposit::Htlc, silent_claim::Share};
@@ -183,6 +183,14 @@ fn random_key() -> SecretKey {
     }
 }
 
+fn verifier(key: [u8; 32]) -> [u8; 32] {
+    licash::crypto::tagged_hash("licash/swaps/access", &[&key])
+}
+
+fn unknown_payout() -> Problem {
+    Problem::new(licash_api::Code::UnknownLock, "no such payout")
+}
+
 /// A fee rate in sat per 1000 virtual bytes, as [`swaps::Chain::rate`].
 fn rate(per_kvb: u64) -> FeeRate {
     FeeRate::from_sat_per_kwu(per_kvb.div_ceil(4))
@@ -290,7 +298,7 @@ impl<T: Transport> Provider<T> {
         request: &ChainRequest,
         chain: &impl Chain,
     ) -> Result<ChainSwap, Problem> {
-        self.take_coin(request, chain, false).await
+        self.take_coin(request, chain, false, None).await
     }
 
     /// Fund a key-path payout for one point lock. An ordinary payout
@@ -300,12 +308,16 @@ impl<T: Transport> Provider<T> {
         request: &ChainRequest,
         chain: &impl Chain,
     ) -> Result<ChainSwap, Problem> {
-        if !request.parts.is_empty() || request.scan.is_some() {
-            return Err(declined(
-                "a PTLC payout takes a single lock and an explicit claim key",
-            ));
-        }
-        self.take_coin(request, chain, true).await
+        self.take_coin(request, chain, true, None).await
+    }
+
+    pub async fn take_private_payout(
+        &self,
+        ask: &Authorized<ChainRequest>,
+        chain: &impl Chain,
+    ) -> Result<ChainSwap, Problem> {
+        self.take_coin(&ask.request, chain, true, Some(ask.capability()?))
+            .await
     }
 
     async fn take_coin(
@@ -313,19 +325,26 @@ impl<T: Transport> Provider<T> {
         request: &ChainRequest,
         chain: &impl Chain,
         ptlc: bool,
+        access: Option<[u8; 32]>,
     ) -> Result<ChainSwap, Problem> {
+        if ptlc && (!request.parts.is_empty() || request.scan.is_some()) {
+            return Err(declined(
+                "a PTLC payout takes a single lock and an explicit claim key",
+            ));
+        }
         let id = request.lock()?;
         let key = *id.as_bytes();
         let scan = blinded_scan(request)?;
         let all = request.all_parts()?;
         if let Some(row) = self.row(&key).map_err(unavailable)? {
-            if self
+            let saved = self
                 .store
                 .read(|c| crate::ptlc::load(c, &key, false))
-                .map_err(unavailable)?
-                .is_some()
-                != ptlc
-            {
+                .map_err(unavailable)?;
+            if saved.as_ref().and_then(|t| t.access) != access.map(verifier) {
+                return Err(unknown_payout());
+            }
+            if saved.is_some() != ptlc {
                 return Err(declined("another payout type"));
             }
             return self.payout_again(&row, request, scan.as_ref());
@@ -354,7 +373,7 @@ impl<T: Transport> Provider<T> {
         let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
         let _holds = self.hold_all(&keys)?;
         let incoming = if ptlc {
-            let incoming = self.incoming(from, &key).await?;
+            let incoming = self.authorized_incoming(from, &key, access).await?;
             if incoming.point.is_none() {
                 return Err(declined("a PTLC payout requires a point lock"));
             }
@@ -427,6 +446,7 @@ impl<T: Transport> Provider<T> {
             sized: true,
         };
         let taken = Taken {
+            access: access.map(verifier),
             point: incoming.point,
             from,
             value: request.value,
@@ -458,11 +478,32 @@ impl<T: Transport> Provider<T> {
         ask: &swaps::PtlcSign,
         chain: &impl Chain,
     ) -> Result<swaps::PtlcReply, Problem> {
+        self.sign_coin(id, ask, chain, None).await
+    }
+
+    pub async fn sign_private_payout(
+        &self,
+        id: &ProposalId,
+        ask: &Authorized<swaps::PtlcSign>,
+        chain: &impl Chain,
+    ) -> Result<swaps::PtlcReply, Problem> {
+        self.sign_coin(id, &ask.request, chain, Some(verifier(ask.capability()?)))
+            .await
+    }
+
+    async fn sign_coin(
+        &self,
+        id: &ProposalId,
+        ask: &swaps::PtlcSign,
+        chain: &impl Chain,
+        access: Option<[u8; 32]>,
+    ) -> Result<swaps::PtlcReply, Problem> {
         let key = id.as_bytes();
         let _hold = Hold::take(&self.busy, *key).ok_or_else(|| unavailable("payout busy"))?;
         let coin = self
             .coin(key)
             .map_err(unavailable)?
+            .filter(|coin| coin.transcript.as_ref().and_then(|t| t.access) == access)
             .ok_or_else(|| declined("unknown payout"))?;
         let row = self
             .row(key)
@@ -698,6 +739,15 @@ impl<T: Transport> Provider<T> {
             if inserted == 1 {
                 if let Some(point) = taken.point {
                     crate::ptlc::record(tx, id, &point, false)?;
+                    if let Some(access) = taken.access {
+                        if tx.execute(
+                            "UPDATE provider_ptlcs SET access=?2 WHERE id=?1 AND deposit=0",
+                            params![id, access],
+                        )? != 1
+                        {
+                            return Err(Error::Setup("missing payout authorization".into()));
+                        }
+                    }
                 }
                 tx.execute(
                     "INSERT INTO provider_payouts (id, claim_key, refund_key) VALUES (?1, ?2, ?3)",
@@ -761,6 +811,7 @@ impl<T: Transport> Provider<T> {
 
 /// What the provider checked of a client's lock for a payout.
 struct Taken<'a> {
+    access: Option<[u8; 32]>,
     point: Option<[u8; 33]>,
     from: &'a str,
     /// The coin's value, in satoshis.
@@ -802,7 +853,32 @@ fn with_share(
 impl<T: Transport> Provider<T> {
     /// The payout of the client's lock `id`, as its client is told.
     pub fn payout(&self, id: &ProposalId) -> Result<Option<ChainSwap>, Error> {
-        self.payout_answer(id.as_bytes())
+        self.visible_payout(id.as_bytes(), None)
+    }
+
+    pub fn private_payout(
+        &self,
+        id: &ProposalId,
+        ask: &Authorized<()>,
+    ) -> Result<ChainSwap, Problem> {
+        self.visible_payout(id.as_bytes(), Some(verifier(ask.capability()?)))
+            .map_err(unavailable)?
+            .ok_or_else(unknown_payout)
+    }
+
+    fn visible_payout(
+        &self,
+        id: &[u8; 32],
+        access: Option<[u8; 32]>,
+    ) -> Result<Option<ChainSwap>, Error> {
+        if self.row(id)?.is_none() {
+            return Ok(None);
+        }
+        let saved = self.store.read(|c| crate::ptlc::load(c, id, false))?;
+        if saved.and_then(|t| t.access) != access {
+            return Ok(None);
+        }
+        self.payout_answer(id)
     }
 
     fn payout_answer(&self, id: &[u8; 32]) -> Result<Option<ChainSwap>, Error> {

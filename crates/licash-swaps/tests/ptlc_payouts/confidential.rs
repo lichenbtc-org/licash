@@ -1,389 +1,403 @@
-//! One exact ingress input, one aggregate refund, three private payment outputs.
-
 use super::*;
-use licash::{
-    address::{self, Address, Ephemeral, OwnerKeys},
-    authorization::{Authorization, SignedProposal},
-    claim::Branch,
-    crypto::tagged_hash,
-    note::{Derivation, Keyset, Note},
-    spend::{Output, PointTerms, Proposal, SpendWitness, TimedLock},
-    value::{self, BalanceProof, Opening, RangeProof, Shown},
-};
+use licash::{address::OwnerKeys, spend::ProposalId};
+use licash_api::swaps::private::{self, Client};
+use licash_swaps::{DepositState, DepositTerms};
+
+const VALUES: [u64; 3] = [1000, 1700, 2300];
+const STOCK_NOTES: u64 = 10_000;
+
+#[tokio::test]
+async fn a_funded_legacy_ticket_can_still_sign_and_settle_after_upgrade() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let coin = funded(&eco).await;
+    let db = rusqlite::Connection::open(eco.dir.path().join("wallet.sqlite")).unwrap();
+    db.execute_batch(
+        "DROP INDEX provider_ptlcs_ephemeral;
+         ALTER TABLE provider_ptlcs DROP COLUMN draft;
+         ALTER TABLE provider_ptlcs DROP COLUMN ephemeral;
+         ALTER TABLE provider_ptlcs DROP COLUMN access;
+         UPDATE schema_versions SET version=1 WHERE component='provider_ptlcs';",
+    )
+    .unwrap();
+    drop(db);
+    eco.restart();
+    protect(&eco);
+    assert_eq!(
+        eco.provider().payout(&coin.id).unwrap().unwrap().value,
+        1000
+    );
+    let adaptor = sign(&eco, &coin, &coin.tx).await;
+    claim_on_chain(&eco, &coin, &adaptor).await;
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+}
 
 struct Split {
-    ephemeral: Ephemeral,
-    payments: Vec<Derivation>,
-}
-
-struct Plan {
-    public: Point,
-    outputs: Vec<Output>,
-}
-
-struct Challenge {
-    proposal: Proposal,
-    d: Point,
-    rho: ScalarBytes,
-}
-
-struct Proof {
-    ranges: Vec<RangeProof>,
-    balance: BalanceProof,
+    providers: Vec<Eco>,
+    ingress: Provider<Link>,
+    client: Client,
+    sweep: Transaction,
+    id: [u8; 32],
 }
 
 impl Split {
-    fn new(payments: &[(Address, Msat)]) -> Self {
-        let ephemeral = Ephemeral::random();
-        let payments = payments
-            .iter()
-            .enumerate()
-            .map(|(i, (to, amount))| ephemeral.derive(to, *amount, Branch::Pay, i).unwrap())
-            .collect();
-        Self {
-            ephemeral,
-            payments,
+    async fn new() -> Self {
+        let net = Net::new();
+        net.start_timed(A, FEE, TIMED);
+        net.open_point_locks(A);
+        let mut providers = Vec::new();
+        for seed in [0x50, 0x51, 0x52] {
+            providers.push(Eco::at(net.clone(), STOCK, TERMS, seed).await);
         }
-    }
-
-    fn plan(&self, keys: &Keyset) -> Plan {
-        Plan {
-            public: self.ephemeral.public(),
-            outputs: self
-                .payments
-                .iter()
-                .map(|d| Output::from_derivation(keys, d).unwrap())
-                .collect(),
-        }
-    }
-
-    fn prove(&self, keys: &Keyset, challenge: &Challenge) -> Proof {
-        let p = &challenge.proposal;
-        assert_eq!(p.ephemeral(), self.ephemeral.public());
-        assert_eq!(p.outputs(), self.plan(keys).outputs);
-        let id = p.id();
-        let ctx = id.as_bytes();
-        let openings: Vec<Opening> = self.payments.iter().map(|d| d.opening().clone()).collect();
-        let ranges = openings
-            .iter()
-            .enumerate()
-            .map(|(i, opening)| {
-                value::range_prove(
-                    keys.value(),
-                    ctx,
-                    address::index(Branch::Pay, i).unwrap(),
-                    opening,
-                )
-                .unwrap()
-            })
-            .collect();
-        let balance = value::balance_prove(
-            keys.value(),
-            ctx,
-            0,
-            &[challenge.d],
-            &[challenge.rho.to_scalar().unwrap()],
-            &openings,
-            p.fee().msat(),
-        )
-        .unwrap();
-        Proof { ranges, balance }
-    }
-}
-
-struct Ingress {
-    owner: OwnerKeys,
-    input: Derivation,
-    refund: Derivation,
-    shown: Shown,
-    challenge: Challenge,
-}
-
-impl Ingress {
-    fn prepare(net: &Net, keys: &Keyset, plan: Plan, total: Msat) -> Self {
-        let hub = net.hub(A);
-        let fees = hub.info().policy.fees();
-        let fee = fees.locking().due(plan.outputs.len());
-        let refund_fee = fees.refunding().due(1);
-        let owner = OwnerKeys::from_seed(&[0x31; 32]).unwrap();
-        let payment = net.pay_msat(A, &owner.address(), total + fee);
-        let (signed, unlock) = payment.decode(|id| hub.keyset(id)).unwrap();
-        let input = owner
-            .scan_key()
-            .receive(keys, signed.proposal())
-            .unwrap()
-            .remove(0)
-            .derivation;
-        let note = signed
-            .open_granted_output(keys, 0, &input, &unlock)
-            .unwrap();
-        let refund = owner
-            .scan_key()
-            .derive(&plan.public, note.amount() - refund_fee, Branch::Refund, 0)
-            .unwrap();
-        let terms = PointTerms::new(
+        let eco = &providers[0];
+        let wallet = Wallet::create(
+            &eco.dir.path().join("ingress.sqlite"),
+            &[0x31; 32],
             ChainProfile::Core30DefaultRegtest,
-            hub.checkpoint().unwrap().commitment(),
-            net.view(A).height() + hub.info().policy.timing.window / 2,
-            TIMED.min_depth,
-            point(),
+            Link(net.clone()),
         )
         .unwrap();
-        let lock = TimedLock::new(
-            terms,
-            vec![Output::from_derivation(keys, &refund).unwrap()],
-            refund_fee,
-        )
-        .unwrap();
-        let proposal = Proposal::new(
-            keys,
-            vec![note.message().clone()],
-            plan.public,
-            plan.outputs,
-            fee,
-            Some(lock),
-        )
-        .unwrap();
-        let (shown, rho) = value::show(
-            keys.value(),
-            proposal.id().as_bytes(),
-            0,
-            &note.to_value().unwrap(),
-        )
-        .unwrap();
-        let challenge = Challenge {
-            proposal,
-            d: shown.d,
-            rho: ScalarBytes::from_scalar(&rho),
+        wallet.add_hub(A).await.unwrap();
+        wallet
+            .receive(&net.pay(A, &wallet.address(), STOCK_NOTES))
+            .unwrap();
+        let ingress = Provider::create(wallet, CONFIG)
+            .unwrap()
+            .take_deposits(DepositTerms::default())
+            .unwrap();
+        let refund = SecretKey::from_slice(&[42; 32]).unwrap();
+        let offers: Vec<_> = providers
+            .iter()
+            .map(|e| e.provider().info().unwrap())
+            .collect();
+        let payments: Vec<_> = offers.iter().zip(VALUES).collect();
+        let keys = &net.hub(A).info().keysets[0];
+        let plan_for = |info: &swaps::Info| {
+            Client::from_offers(
+                keys,
+                eco.address(A),
+                point(),
+                refund.x_only_public_key(&Secp256k1::new()).0.serialize(),
+                100,
+                info,
+                &payments,
+            )
         };
+        let mut info = ingress.info().unwrap();
+        let client = plan_for(&info).unwrap();
+        info.features.retain(|f| f != private::FEATURE);
+        assert!(plan_for(&info).is_err());
+        let plan = client.plan();
+        let id = plan.id().unwrap();
+        let quote = ingress
+            .private_deposit(plan, None, &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            ingress
+                .private_deposit(plan, None, &eco.pool)
+                .await
+                .unwrap(),
+            quote
+        );
+        let stored = rusqlite::Connection::open(eco.dir.path().join("ingress.sqlite")).unwrap();
+        let request: Vec<u8> = stored
+            .query_row(
+                "SELECT request FROM provider_ptlcs WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<private::Deposit>(&request).unwrap(),
+            *plan
+        );
+        for (payment, _) in payments {
+            assert!(!String::from_utf8_lossy(&request)
+                .contains(&hex::encode(payment.address.to_bytes())));
+        }
+        assert!(ingress.private_challenge(&id, &eco.pool).await.is_err());
+        let sweep = fund_deposit(eco, &ingress, id, quote, refund).await;
         Self {
-            owner,
-            input,
-            refund,
-            shown,
-            challenge,
+            providers,
+            ingress,
+            client,
+            sweep,
+            id,
         }
     }
 
-    fn authorize(
-        &self,
-        keys: &Keyset,
-        proof: Proof,
-    ) -> Result<(SignedProposal, SpendWitness), licash::Error> {
-        let p = &self.challenge.proposal;
-        let id = p.id();
-        let ctx = id.as_bytes();
-        let ks = keys.value();
-        let ds = [self.shown.d];
-        let cs: Vec<_> = p.outputs().iter().map(Output::commitment).collect();
-        if cs.len() != proof.ranges.len() {
-            return Err(licash::Error::Protocol(
-                "one range proof per payment".into(),
-            ));
-        }
-        for (i, (c, range)) in cs.iter().zip(&proof.ranges).enumerate() {
-            value::range_verify(ks, ctx, address::index(Branch::Pay, i)?, c, range)?;
-        }
-        value::balance_verify(ks, ctx, 0, &ds, &cs, p.fee().msat(), &proof.balance)?;
-
-        let mut range = proof.ranges;
-        range.push(value::range_prove(
-            ks,
-            ctx,
-            address::index(Branch::Refund, 0)?,
-            self.refund.opening(),
-        )?);
-        let refund = value::balance_prove(
-            ks,
-            ctx,
-            1,
-            &ds,
-            &[self.challenge.rho.to_scalar()?],
-            std::slice::from_ref(self.refund.opening()),
-            p.lock().unwrap().fee().msat(),
-        )?;
-        let witness = SpendWitness {
-            shown: vec![self.shown],
-            range,
-            balance: vec![proof.balance, refund],
-        };
-        let secret = self
-            .input
-            .ownership()
-            .owner_secret(self.owner.spend_secret())?;
-        let signed = SignedProposal::sign(keys, p.clone(), Authorization::Plain, &[secret])?;
-        Ok((signed, witness))
+    fn restart(&mut self) {
+        let eco = &self.providers[0];
+        let wallet = Wallet::open(
+            &eco.dir.path().join("ingress.sqlite"),
+            Link(eco.net.clone()),
+        )
+        .unwrap();
+        self.ingress = Provider::open(wallet, CONFIG)
+            .unwrap()
+            .take_deposits(DepositTerms::default())
+            .unwrap();
     }
-}
 
-fn lock_split(net: &Net, payments: &[(Address, Msat)]) -> (Proposal, OwnerKeys, Ephemeral) {
-    let hub = net.hub(A);
-    let keys = &hub.info().keysets[0];
-    let client = Split::new(payments);
-    let total = payments.iter().map(|(_, amount)| *amount).sum();
-    let ingress = Ingress::prepare(net, keys, client.plan(keys), total);
-    let proof = client.prove(keys, &ingress.challenge);
-    let (signed, witness) = ingress.authorize(keys, proof).unwrap();
-    let p = signed.proposal();
-    let seen = ingress.owner.scan_key().receive(keys, p).unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].branch, Branch::Refund);
-    hub.lock(&signed, &witness).unwrap().verify(keys).unwrap();
-    (p.clone(), ingress.owner, client.ephemeral)
-}
-
-const VALUES: [u64; 3] = [1000, 1700, 2300];
-const PROVIDER_SEEDS: [u8; 3] = [0x50, 0x51, 0x52];
-
-fn check_status_access(
-    eco: &Eco,
-    seed: u8,
-    p: &Proposal,
-    ingress: &OwnerKeys,
-    client: &Ephemeral,
-    other: &Address,
-) {
-    let id = p.id();
-    let status_key = |shared: [u8; 32]| {
-        tagged_hash("licash/experiment/payout/status", &[&shared, id.as_bytes()])
-    };
-    let provider = OwnerKeys::from_seed(&[seed; 32]).unwrap();
-    assert_eq!(provider.address(), eco.provider().wallet().address());
-    let expected = status_key(provider.scan_key().shared(&p.ephemeral()).unwrap());
-    let private_status = |key| {
-        if key != expected {
-            return None;
-        }
-        eco.provider().payout(&id).unwrap()
-    };
-    let mine = status_key(client.shared(&provider.address()).unwrap());
-    assert_eq!(private_status(mine), eco.provider().payout(&id).unwrap());
-    assert_eq!(private_status(*id.as_bytes()), None);
-    assert_eq!(
-        private_status(status_key(client.shared(other).unwrap())),
-        None
-    );
-    let refund_key = status_key(ingress.scan_key().shared(&p.ephemeral()).unwrap());
-    assert_eq!(private_status(refund_key), None);
+    async fn lock(&mut self) -> ProposalId {
+        let challenge = self
+            .ingress
+            .private_challenge(&self.id, &self.providers[0].pool)
+            .await
+            .unwrap();
+        self.restart();
+        let eco = &self.providers[0];
+        assert_eq!(
+            self.ingress
+                .private_challenge(&self.id, &eco.pool)
+                .await
+                .unwrap(),
+            challenge
+        );
+        let p = challenge.proposal().unwrap();
+        let seen = OwnerKeys::from_seed(&[0x31; 32])
+            .unwrap()
+            .scan_key()
+            .receive(&eco.net.hub(A).info().keysets[0], &p)
+            .unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].branch, licash::claim::Branch::Refund);
+        let proof = self.client.prove(&challenge).unwrap();
+        let status = self
+            .ingress
+            .prove_private_deposit(&self.id, &proof, &eco.pool)
+            .await
+            .unwrap();
+        assert_eq!(status.lock.as_ref().unwrap().0, p.id().as_bytes());
+        assert_eq!(
+            self.ingress
+                .prove_private_deposit(&self.id, &proof, &eco.pool)
+                .await
+                .unwrap(),
+            status
+        );
+        assert!(self.ingress.deposit_tickets(&self.id).is_err());
+        assert_eq!(self.ingress.wallet().locks().unwrap().len(), 1);
+        p.id()
+    }
 }
 
 #[tokio::test]
 async fn three_providers_collect_their_own_shares_of_one_confidential_lock() {
-    let net = Net::new();
-    net.start_timed(A, FEE, TIMED);
-    net.open_point_locks(A);
-    let mut providers = Vec::new();
-    for seed in PROVIDER_SEEDS {
-        providers.push(Eco::at(net.clone(), STOCK, TERMS, seed).await);
-    }
-    let payments: Vec<_> = providers
-        .iter()
-        .zip(VALUES)
-        .map(|(eco, value)| (eco.provider().wallet().address(), TERMS.pays(value)))
-        .collect();
-    let (proposal, ingress, client) = lock_split(&net, &payments);
-    let id = proposal.id();
+    let mut split = Split::new().await;
+    let id = split.lock().await;
     let mut claims = Vec::new();
-    for (i, eco) in providers.iter().enumerate() {
-        net.mine(A, 2, None);
+    for (i, eco) in split.providers.iter().enumerate() {
+        eco.net.mine(A, 2, None);
         protect(eco);
-        let key = SecretKey::from_slice(&[i as u8 + 3; 32]).unwrap();
-        let mut ask = request(eco, &id, &key);
-        ask.value = VALUES[i];
+        let key = SecretKey::from_slice(&[3 + i as u8; 32]).unwrap();
+        let mut req = request(eco, &id, &key);
+        req.value = VALUES[i];
+        let address = eco.provider().wallet().address();
+        let other = split.providers[(i + 1) % 3].provider().wallet().address();
+        let take = split.client.authorize(&address, &id, req.clone()).unwrap();
+        let wrong = split.client.authorize(&other, &id, req.clone()).unwrap();
+        assert!(eco
+            .provider()
+            .take_ptlc_payout(&req, &eco.pool)
+            .await
+            .is_err());
+        assert!(eco
+            .provider()
+            .take_private_payout(&wrong, &eco.pool)
+            .await
+            .is_err());
+        assert!(eco
+            .provider()
+            .release(&swaps::ReleaseRequest::new(&req.from, &id))
+            .await
+            .is_err());
+        assert!(eco.pool.waiting().is_empty());
         eco.provider()
-            .take_ptlc_payout(&ask, &eco.pool)
+            .take_private_payout(&take, &eco.pool)
             .await
             .unwrap();
         eco.pool.mine();
         eco.follow().await;
-        let coin = funded_after(eco, id, key).await;
-        let adaptor = sign(eco, &coin, &coin.tx).await;
+        eco.restart();
+        protect(eco);
+        let status = split.client.authorize(&address, &id, ()).unwrap();
+        let wrong_status = split.client.authorize(&other, &id, ()).unwrap();
+        let provider = eco.provider();
+        assert_eq!(provider.payout(&id).unwrap(), None);
+        assert!(provider.private_payout(&id, &wrong_status).is_err());
+        assert!(provider.take_ptlc_payout(&req, &eco.pool).await.is_err());
+        assert!(provider
+            .take_private_payout(&wrong, &eco.pool)
+            .await
+            .is_err());
+        let swap = provider.private_payout(&id, &status).unwrap();
+        assert_eq!(swap.value, VALUES[i]);
+        assert_eq!(
+            provider
+                .take_private_payout(&take, &eco.pool)
+                .await
+                .unwrap(),
+            swap
+        );
+        let coin = funded_from(swap, id, key);
+        let wrong_sign = split.client.authorize(&other, &id, ask(&coin.tx)).unwrap();
+        assert!(provider
+            .sign_private_payout(&id, &wrong_sign, &eco.pool)
+            .await
+            .is_err());
+        let adaptor = sign_with(eco, &coin, &coin.tx, Some(&split.client)).await;
+        assert!(provider
+            .sign_ptlc_payout(&id, &ask(&coin.tx), &eco.pool)
+            .await
+            .is_err());
+        assert!(provider
+            .sign_private_payout(&id, &wrong_sign, &eco.pool)
+            .await
+            .is_err());
         let claim = coin.spend(&coin.tx).complete(&adaptor, &SCALAR).unwrap();
         assert_eq!(claim.input[0].witness.len(), 1);
         claims.push(claim);
-
-        // The current payout status handler only asks for the shared lock id.
-        let status = eco.provider().payout(&id).unwrap().unwrap();
-        assert_eq!(status.value, VALUES[i]);
-        assert_eq!(status.funding.unwrap().txid, coin.funding.txid.to_string());
-        check_status_access(
-            eco,
-            PROVIDER_SEEDS[i],
-            &proposal,
-            &ingress,
-            &client,
-            &payments[(i + 1) % payments.len()].0,
-        );
     }
-    assert_eq!(revealed_at_hub(&providers[0], &id), None);
-    for (eco, claim) in providers.iter().zip(claims) {
+    let first = &split.providers[0];
+    assert_eq!(revealed_at_hub(first, &id), None);
+    for (eco, claim) in split.providers.iter().zip(claims) {
         eco.pool.broadcast(&claim).await.unwrap();
         assert_eq!(eco.pool.mine(), [claim]);
         eco.follow().await;
         assert_eq!(revealed_at_hub(eco, &id), Some(SCALAR));
         assert_eq!(eco.stage(), Stage::Done);
     }
-    for (eco, (_, amount)) in providers.iter().zip(payments) {
-        assert_eq!(eco.provider_held(), amount);
+    for (eco, value) in split.providers.iter().zip(VALUES) {
+        assert_eq!(eco.provider_held(), TERMS.pays(value));
     }
-    assert!(net.hub(A).refund(&id).is_err());
-}
-
-fn fixture() -> (Arc<Net>, [(Address, Msat); 3]) {
-    let net = Net::new();
-    net.start_per_note(A, FEE, 100);
-    net.open_point_locks(A);
-    let payments = std::array::from_fn(|i| {
-        let owner = OwnerKeys::from_seed(&[PROVIDER_SEEDS[i]; 32]).unwrap();
-        (owner.address(), TERMS.pays(VALUES[i]))
-    });
-    (net, payments)
-}
-
-#[test]
-fn ingress_recovers_one_note_after_expiry_without_the_client() {
-    let (net, payments) = fixture();
-    let hub = net.hub(A);
-    let keys = &hub.info().keysets[0];
-    let (p, owner, _) = lock_split(&net, &payments);
-    let id = p.id();
-    assert!(hub.refund(&id).is_err());
-    let terms = p.lock().unwrap().terms().point().unwrap();
-    net.mine(
-        A,
-        terms.expiry() + terms.depth() - net.view(A).height(),
-        None,
+    assert!(first.net.hub(A).refund(&id).is_err());
+    assert!(split
+        .ingress
+        .follow_deposits(&first.pool)
+        .await
+        .unwrap()
+        .is_empty());
+    let sweep = first.pool.mine();
+    assert_eq!(sweep[0].compute_txid(), split.sweep.compute_txid());
+    first.net.mine(A, 2, None);
+    split.ingress.follow_deposits(&first.pool).await.unwrap();
+    assert_eq!(
+        split
+            .ingress
+            .deposit_record(&split.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DepositState::Swept
     );
-    let issued = hub.refund(&id).unwrap();
-    assert_eq!(issued.len(), 1);
-    let refund = owner.scan_key().receive(keys, &p).unwrap().remove(0);
-    let note = Note::new(
-        keys,
-        refund.derivation.opening(),
-        *id.as_bytes(),
-        address::index(Branch::Refund, 0).unwrap(),
-        issued[0],
+}
+
+#[tokio::test]
+async fn a_reorganized_deposit_cannot_issue_the_proved_lock() {
+    let split = Split::new().await;
+    let eco = &split.providers[0];
+    let challenge = split
+        .ingress
+        .private_challenge(&split.id, &eco.pool)
+        .await
+        .unwrap();
+    let proof = split.client.prove(&challenge).unwrap();
+    let height = eco.pool.view.height();
+    eco.net.reorg(A, height - 3);
+    eco.net.mine(A, 3, None);
+    let problem = split
+        .ingress
+        .prove_private_deposit(&split.id, &proof, &eco.pool)
+        .await
+        .unwrap_err();
+    assert!(problem.message.contains("reorganized"), "{problem:?}");
+    assert!(split.ingress.wallet().locks().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn restart_finds_the_signed_lock_before_the_provider_has_recorded_its_id() {
+    let mut split = Split::new().await;
+    let id = split.lock().await;
+    let eco = &split.providers[0];
+    let db = rusqlite::Connection::open(eco.dir.path().join("ingress.sqlite")).unwrap();
+    db.execute(
+        "UPDATE provider_deposits SET state='open',lock=NULL WHERE hash=?1",
+        [split.id],
     )
     .unwrap();
-    let total: Msat = payments.iter().map(|(_, amount)| *amount).sum();
-    assert_eq!(note.amount(), total + p.fee() - p.lock().unwrap().fee());
-    assert!(hub.settle(&id, &SCALAR).is_err());
+    drop(db);
+    split.restart();
+    let eco = &split.providers[0];
+    assert!(split
+        .ingress
+        .follow_deposits(&eco.pool)
+        .await
+        .unwrap()
+        .is_empty());
+    let d = split.ingress.deposit_record(&split.id).unwrap().unwrap();
+    assert_eq!(d.lock, Some(*id.as_bytes()));
+    assert_eq!(d.state, DepositState::Locked);
+    assert_eq!(split.ingress.wallet().locks().unwrap().len(), 1);
 }
 
-#[test]
-fn ingress_refuses_even_one_extra_millisatoshi_and_misplaced_range_proofs() {
-    let (net, payments) = fixture();
-    let keys = &net.hub(A).info().keysets[0];
-    let client = Split::new(&payments);
-    let total: Msat = payments.iter().map(|(_, amount)| *amount).sum();
-    let short = Ingress::prepare(&net, keys, client.plan(keys), total - Msat::from_msat(1));
-    assert!(matches!(
-        short.authorize(keys, client.prove(keys, &short.challenge)),
-        Err(licash::Error::BadDleq)
-    ));
-    let client = Split::new(&payments);
-    let ingress = Ingress::prepare(&net, keys, client.plan(keys), total);
-    let mut proof = client.prove(keys, &ingress.challenge);
+#[tokio::test]
+async fn ingress_recovers_one_note_after_expiry_without_the_client() {
+    let mut split = Split::new().await;
+    let id = split.lock().await;
+    split.restart();
+    let eco = &split.providers[0];
+    let hub = eco.net.hub(A);
+    let p = hub.locked(&id).unwrap().proposal;
+    let terms = p.lock().unwrap().terms().point().unwrap();
+    assert!(hub.refund(&id).is_err());
+    eco.mine_to(terms.expiry() + terms.depth());
+    assert!(split
+        .ingress
+        .follow_deposits(&eco.pool)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        split
+            .ingress
+            .deposit_record(&split.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DepositState::Canceled
+    );
+    assert_eq!(hub.refund(&id).unwrap().len(), 1);
+    assert!(hub.settle(&id, &SCALAR).is_err());
+    assert_eq!(
+        split.ingress.wallet().balance().unwrap()[0].available,
+        Msat::sats(STOCK_NOTES - 2)
+    );
+}
+
+#[tokio::test]
+async fn ingress_refuses_bad_balances_and_misplaced_range_proofs_before_signing() {
+    let split = Split::new().await;
+    let eco = &split.providers[0];
+    let challenge = split
+        .ingress
+        .private_challenge(&split.id, &eco.pool)
+        .await
+        .unwrap();
+    let mut proof = split.client.prove(&challenge).unwrap();
     proof.ranges.swap(0, 1);
-    assert!(ingress.authorize(keys, proof).is_err());
+    assert!(split
+        .ingress
+        .prove_private_deposit(&split.id, &proof, &eco.pool)
+        .await
+        .is_err());
+    proof.ranges.swap(0, 1);
+    proof.balance.e.0[0] ^= 1;
+    assert!(split
+        .ingress
+        .prove_private_deposit(&split.id, &proof, &eco.pool)
+        .await
+        .is_err());
+    assert!(split.ingress.wallet().locks().unwrap().is_empty());
 }

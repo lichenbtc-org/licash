@@ -275,9 +275,22 @@ impl Store {
     pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         let mut conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
         match licash_store::step_forward(&mut conn, COMPONENT, VERSION, STEPS).map_err(setup)? {
-            Some(VERSION) => Ok(Self {
-                conn: Mutex::new(conn),
-            }),
+            Some(VERSION) => {
+                match licash_store::step_forward(
+                    &mut conn,
+                    crate::ptlc::COMPONENT,
+                    crate::ptlc::VERSION,
+                    crate::ptlc::STEPS,
+                )
+                .map_err(setup)?
+                {
+                    None | Some(crate::ptlc::VERSION) => {}
+                    Some(v) => return Err(Error::Setup(format!("unknown PTLC schema {v}"))),
+                }
+                Ok(Self {
+                    conn: Mutex::new(conn),
+                })
+            }
             Some(v) => Err(Error::Setup(format!(
                 "swaps schema {v}, this version reads {VERSION}"
             ))),

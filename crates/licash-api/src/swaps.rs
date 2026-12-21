@@ -8,6 +8,12 @@
 //! | `POST /v1/swaps`     | [`Request`] | [`Swap`] |
 //! | `GET /v1/swaps/{id}` |  | [`Swap`] |
 //! | `POST /v1/swaps/chain` | [`ChainRequest`] | [`ChainSwap`] |
+//! | `POST /v1/swaps/private/deposit` | [`private::Deposit`] | [`crate::Depositing`] |
+//! | `POST /v1/swaps/private/deposit/{hash}/challenge` | | [`private::Challenge`] |
+//! | `POST /v1/swaps/private/deposit/{hash}/prove` | [`private::Proof`] | [`crate::ReceiveStatus`] |
+//! | `POST /v1/swaps/private/payout` | `Authorized<ChainRequest>` | [`ChainSwap`] |
+//! | `POST /v1/swaps/private/payout/{id}/status` | `Authorized<()>` | [`ChainSwap`] |
+//! | `POST /v1/swaps/private/payout/{id}/sign` | `Authorized<PtlcSign>` | [`PtlcReply`] |
 //! | `POST /v1/swaps/ptlc/payout` | [`ChainRequest`] | [`ChainSwap`] |
 //! | `POST /v1/swaps/ptlc/payout/{id}` | [`PtlcSign`] | [`PtlcReply`] |
 //! | `POST /v1/swaps/ptlc/deposit` | [`SplitDeposit`] | [`crate::Depositing`] |
@@ -83,6 +89,8 @@ use licash::{address::Address, amount::Msat, crypto::ScalarBytes, spend::Proposa
 use serde::{Deserialize, Serialize};
 
 use crate::{Fee, Funding, Hex, Pinned, Problem};
+
+pub mod private;
 
 pub const SWAPS: &str = "/v1/swaps";
 pub const SWAPS_INFO: &str = "/v1/swaps/info";

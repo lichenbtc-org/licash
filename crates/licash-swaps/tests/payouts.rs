@@ -2760,11 +2760,33 @@ mod ptlc_payouts {
     /// The client's whole signing: the provider's offer, the client's part,
     /// the provider's signature. The adaptor signature the client holds.
     async fn sign(eco: &Eco, coin: &Funded, tx: &Transaction) -> [u8; 65] {
+        sign_with(eco, coin, tx, None).await
+    }
+
+    async fn sign_with(
+        eco: &Eco,
+        coin: &Funded,
+        tx: &Transaction,
+        client: Option<&swaps::private::Client>,
+    ) -> [u8; 65] {
         let provider = eco.provider();
-        let offer = provider
-            .sign_ptlc_payout(&coin.id, &ask(tx), &eco.pool)
-            .await
-            .unwrap();
+        let step = async |ask: PtlcSign| {
+            if let Some(client) = client {
+                let authorized = client
+                    .authorize(&provider.wallet().address(), &coin.id, ask)
+                    .unwrap();
+                provider
+                    .sign_private_payout(&coin.id, &authorized, &eco.pool)
+                    .await
+                    .unwrap()
+            } else {
+                provider
+                    .sign_ptlc_payout(&coin.id, &ask, &eco.pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let offer = step(ask(tx)).await;
         let PtlcReply::Offer {
             session,
             tx: offered,
@@ -2787,10 +2809,7 @@ mod ptlc_payouts {
             nonce: Hex(mine.to_vec()),
             partial: Hex(partial.to_vec()),
         };
-        let signed = provider
-            .sign_ptlc_payout(&coin.id, &finish, &eco.pool)
-            .await
-            .unwrap();
+        let signed = step(finish).await;
         let PtlcReply::Signed {
             tx: signed,
             adaptor: Some(adaptor),
@@ -2819,10 +2838,7 @@ mod ptlc_payouts {
 
     #[tokio::test]
     async fn a_split_ticket_funds_a_delayed_payout_and_the_claim_sweeps_the_deposit() {
-        use licash_api::{
-            swaps::{SplitDeposit, SplitPayment},
-            Funding,
-        };
+        use licash_api::swaps::{SplitDeposit, SplitPayment};
         use licash_swaps::{DepositState, DepositTerms};
 
         let eco = Eco::new(STOCK, TERMS).await;
@@ -2866,6 +2882,22 @@ mod ptlc_payouts {
         };
         let id = plan.id().unwrap();
         let quote = ingress.split_deposit(&plan, None, &eco.pool).await.unwrap();
+        let sweep = fund_deposit(&eco, &ingress, id, quote, refund).await;
+        finish_ticket(&eco, &ingress, id, sweep).await;
+        assert_eq!(
+            ingress.deposit_record(&id).unwrap().unwrap().state,
+            DepositState::Swept
+        );
+    }
+
+    async fn fund_deposit(
+        eco: &Eco,
+        ingress: &Provider<Link>,
+        id: [u8; 32],
+        quote: licash_api::Depositing,
+        refund: SecretKey,
+    ) -> Transaction {
+        use licash_api::Funding;
         let deposit = ingress
             .deposit_record(&id)
             .unwrap()
@@ -2918,6 +2950,10 @@ mod ptlc_payouts {
             .sign_ptlc_deposit(&id, &finish, &eco.pool)
             .await
             .unwrap();
+        sweep
+    }
+
+    async fn finish_ticket(eco: &Eco, ingress: &Provider<Link>, id: [u8; 32], sweep: Transaction) {
         let tickets = ingress.deposit_tickets(&id).unwrap();
         let ticket = &tickets.tickets[0];
         let offset = ScalarBytes(ticket.offset.0.as_slice().try_into().unwrap())
@@ -2925,19 +2961,19 @@ mod ptlc_payouts {
             .unwrap();
         let secret = ScalarBytes(SCALAR).to_scalar().unwrap() + offset;
         let lock = licash_api::lock_id(&hex::encode(&ticket.lock.0)).unwrap();
-        silent_for(&eco, 6).await;
+        silent_for(eco, 6).await;
         let claim_key = SecretKey::from_slice(&[3; 32]).unwrap();
         let swap = eco
             .provider()
-            .take_ptlc_payout(&request(&eco, &lock, &claim_key), &eco.pool)
+            .take_ptlc_payout(&request(eco, &lock, &claim_key), &eco.pool)
             .await
             .unwrap();
         assert_eq!(swap.timeout + TERMS.margin, tickets.expiry);
         eco.pool.mine();
         eco.follow().await;
-        let mut payout = funded_after(&eco, lock, claim_key).await;
+        let mut payout = funded_after(eco, lock, claim_key).await;
         payout.point = Point::from_projective(&generator_mul(&secret)).0;
-        let adaptor = sign(&eco, &payout, &payout.tx).await;
+        let adaptor = sign(eco, &payout, &payout.tx).await;
         let claim = payout
             .spend(&payout.tx)
             .complete(&adaptor, &ScalarBytes::from_scalar(&secret).0)
@@ -2952,10 +2988,6 @@ mod ptlc_payouts {
         assert_eq!(mined[0].input[0].witness.len(), 1);
         eco.net.mine(A, 2, None);
         ingress.follow_deposits(&eco.pool).await.unwrap();
-        assert_eq!(
-            ingress.deposit_record(&id).unwrap().unwrap().state,
-            DepositState::Swept
-        );
     }
 
     #[tokio::test]
@@ -3166,6 +3198,14 @@ mod ptlc_payouts {
 
     async fn funded_after(eco: &Eco, id: licash::spend::ProposalId, key: SecretKey) -> Funded {
         let swap = eco.provider().payout(&id).unwrap().unwrap();
+        funded_from(swap, id, key)
+    }
+
+    fn funded_from(
+        swap: swaps::ChainSwap,
+        id: licash::spend::ProposalId,
+        key: SecretKey,
+    ) -> Funded {
         let funding = swap.funding.clone().expect("confirmed");
         let funding = OutPoint::new(funding.txid.parse().unwrap(), funding.vout);
         let terms = Htlc {

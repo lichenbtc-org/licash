@@ -98,7 +98,8 @@ impl<T: Transport> Provider<T> {
             hash: Hex(plan.id()?.to_vec()),
             refund: plan.refund.clone(),
         };
-        self.offer_deposit(&req, Some(plan), source, chain).await
+        self.offer_deposit(&req, Some(Plan::Tickets(plan)), source, chain)
+            .await
     }
 
     pub(super) fn same_split(&self, d: &Deposit, plan: &SplitDeposit) -> Result<bool, Error> {
@@ -238,6 +239,11 @@ impl<T: Transport> Provider<T> {
             }
             return self.watch_remaining(taker, d, tip).await;
         }
+        if self.store.read(|c| private::request(c, id))?.is_some() {
+            return self
+                .follow_private(taker, d, chain, tip, &spend, &signature)
+                .await;
+        }
         let legs = self.store.read(|c| legs(c, d))?;
         let can_issue = if legs.iter().any(|leg| leg.lock.is_none()) {
             let (_, height) = d.funding.ok_or_else(bad)?;
@@ -309,15 +315,7 @@ impl<T: Transport> Provider<T> {
                 Ok(LockState::Paid(scalar)) => {
                     let base = leg.point.claimed(&scalar)?;
                     let signed = spend.complete(&signature, &base).map_err(|_| bad())?;
-                    self.store.write(|c| {
-                        c.execute(
-                            "UPDATE provider_deposits SET preimage=?2,sweep_tx=?3,state='paid',updated_at=?4
-                             WHERE hash=?1",
-                            params![id,base,serialize(&signed),now()],
-                        )?;
-                        Ok(())
-                    })?;
-                    return self.sweep_split(taker, d, chain, tip, &signed).await;
+                    return self.pay_split(taker, d, chain, tip, base, &signed).await;
                 }
                 Ok(LockState::Locked) => {
                     finished = false;
@@ -452,6 +450,26 @@ impl<T: Transport> Provider<T> {
             Ok(())
         })?;
         Ok(lock.state)
+    }
+
+    pub(super) async fn pay_split(
+        &self,
+        taker: &Taker,
+        d: &Deposit,
+        chain: &impl Chain,
+        tip: u32,
+        base: [u8; 32],
+        signed: &Transaction,
+    ) -> Result<(), Error> {
+        self.store.write(|c| {
+            c.execute(
+                "UPDATE provider_deposits SET preimage=?2,sweep_tx=?3,state='paid',updated_at=?4
+                 WHERE hash=?1",
+                params![d.hash, base, serialize(signed), now()],
+            )?;
+            Ok(())
+        })?;
+        self.sweep_split(taker, d, chain, tip, signed).await
     }
 
     async fn sweep_split(

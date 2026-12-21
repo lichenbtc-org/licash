@@ -95,13 +95,25 @@ impl<T: Transport> Provider<T> {
         from: &str,
         key: &[u8; 32],
     ) -> Result<licash_wallet::Incoming, Problem> {
+        self.authorized_incoming(from, key, None).await
+    }
+
+    pub(crate) async fn authorized_incoming(
+        &self,
+        from: &str,
+        key: &[u8; 32],
+        access: Option<[u8; 32]>,
+    ) -> Result<licash_wallet::Incoming, Problem> {
         let id = hex::encode(key);
         if self.wallet.gave_up(&id).map_err(unavailable)? {
             return Err(declined(
                 "the provider released this lock: it takes no swap of it",
             ));
         }
-        self.wallet.incoming(from, &id).await.map_err(refused)
+        self.wallet
+            .provider_incoming(from, &id, access)
+            .await
+            .map_err(refused)
     }
 
     /// [`Provider::incoming`] of a lock a preimage pays: a hash lock. A point
