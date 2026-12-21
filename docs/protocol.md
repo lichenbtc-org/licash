@@ -61,6 +61,8 @@ LOCK  owner signatures, proofs, known checkpoint, synced scan,
   |   expiry in window, depth >= hub's, fee on each branch -> certificate
   |
   +-- z before expiry (SHA256(z) = h, or zG = T) ------> PAY once
+  +-- signature under K before expiry, binding the
+  |   proposal id and application commitment ---------> PAY once
   +-- expiry + depth, no activation -------------------> REFUND once
   +-- all pay owners release --------------------------> REFUND now
   +-- tx lock: X buried in (start, expiry) -> PAY; buried conflict -> REFUND;
@@ -69,6 +71,8 @@ LOCK  owner signatures, proofs, known checkpoint, synced scan,
 e_in > e_out + depth + reaction + confirm + span + detect + margin
 span = w_H + w_P from graph 17, w_H + w_X + w_A before
 ```
+
+A [signature lock](spec/06-locks.md#signature-terms) separates who approves from who gets paid. For a receipt the recipient signs. For escrow a third party or a signing group can approve the same fixed payment. A release by all Pay output owners instead gives the payer an early refund at a cooperating hub. Expiry is a block height chosen per lock within the hub's window and the wallet's recovery limits. A timely Bitcoin activation can secure Pay even if the hub withholds settlement.
 
 ## Recovery
 

@@ -6,6 +6,20 @@ mod invoices;
 pub use app::verify_receipt_proof;
 use licash::receipt::{INVOICE_BYTES, ORDER_BYTES};
 
+pub(super) const SIGNATURE_ONLY: &[u8] = b"licash/signature-only/v1";
+
+pub(super) fn record_condition(
+    tx: &rusqlite::Transaction<'_>,
+    id: &ProposalId,
+    data: &[u8],
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO receipt_orders(id,data) VALUES(?1,?2)",
+        params![id.as_bytes(), data],
+    )?;
+    Ok(())
+}
+
 fn check_unused(c: &rusqlite::Connection, data: &[u8]) -> Result<(), Error> {
     if c.query_row(
         "SELECT EXISTS(SELECT 1 FROM receipt_orders WHERE data=?1)",
@@ -249,10 +263,7 @@ impl<T: Transport> Wallet<T> {
         self.store.write(|tx| {
             check_unused(tx, data)?;
             prepared.record(tx)?;
-            tx.execute(
-                "INSERT INTO receipt_orders(id,data) VALUES(?1,?2)",
-                params![prepared.id.as_bytes(), data],
-            )?;
+            record_condition(tx, &prepared.id, data)?;
             if let Some((text, notice)) = offer {
                 tx.execute(
                     "INSERT INTO receipt_offers(id,text,pending,incoming) VALUES(?1,?2,?3,0)",
@@ -308,16 +319,7 @@ impl<T: Transport> Wallet<T> {
             }
             None => order.accept(&self.owner, &view.proposal)?,
         };
-        self.claim_proof(
-            url,
-            id,
-            Proof::Signature(sig),
-            Reveal::Margin,
-            Some(order.amount),
-            0,
-            None,
-        )
-        .await
+        self.claim_signature(url, id, order.amount, &sig).await
     }
 
     /// Retry an already disclosed signature. Require a local record of disclosure.
@@ -354,21 +356,52 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// Recover a signed acceptance from the public disclosure of a disputed
-    /// refund, independently of the hub's private evidence or availability.
-    pub fn recover_receipt(&self, id: &ProposalId, bytes: &[u8]) -> Result<(), Error> {
-        if bytes.len() > licash::disclosure::BYTES || !bytes.len().is_multiple_of(32) {
-            return Ok(());
-        }
-        let data: Option<Vec<u8>> = self.store.read(|c| {
+    fn order_data(&self, id: &ProposalId) -> Result<Option<Vec<u8>>, Error> {
+        self.store.read(|c| {
             Ok(c.query_row(
                 "SELECT data FROM receipt_orders WHERE id=?1",
                 [id.as_bytes()],
                 |r| r.get(0),
             )
             .optional()?)
+        })
+    }
+
+    fn saved_signature_terms(&self, id: &ProposalId) -> Result<SignatureTerms, Error> {
+        let (hub, request): (i64, String) = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT hub, request FROM locks WHERE id=?1",
+                [id.as_bytes()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
         })?;
-        let Some(data) = data else { return Ok(()) };
+        let request: licash_api::Lock = serde_json::from_str(&request).map_err(invalid)?;
+        let keys = self.keysets(hub)?;
+        let (signed, _) = request
+            .decode(|k| keys.iter().find(|s| s.id() == k))
+            .map_err(invalid)?;
+        if signed.proposal().id() != *id {
+            return Err(Error::Invalid("wrong stored lock".into()));
+        }
+        secret_terms(signed.proposal())?
+            .signature()
+            .cloned()
+            .ok_or_else(|| Error::Invalid("expected a signature lock".into()))
+    }
+
+    /// Recover a receipt or a third party's approval from a disputed
+    /// refund's public disclosure, independently of the hub.
+    pub fn recover_receipt(&self, id: &ProposalId, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() > licash::disclosure::BYTES || !bytes.len().is_multiple_of(32) {
+            return Ok(());
+        }
+        let Some(data) = self.order_data(id)? else {
+            return Ok(());
+        };
+        let mut signatures = bytes
+            .windows(64)
+            .step_by(32)
+            .map(|s| Signature(s.try_into().expect("64 bytes")));
         let sig = match data.len() {
             INVOICE_BYTES => {
                 let inv = Invoice::from_bytes(&data)?;
@@ -380,11 +413,11 @@ impl<T: Transport> Wallet<T> {
             }
             ORDER_BYTES => {
                 let order = Order::from_bytes(&data)?;
-                bytes
-                    .windows(64)
-                    .step_by(32)
-                    .map(|s| Signature(s.try_into().expect("64 bytes")))
-                    .find(|sig| order.verify_acceptance(id, sig).is_ok())
+                signatures.find(|sig| order.verify_acceptance(id, sig).is_ok())
+            }
+            _ if data == SIGNATURE_ONLY => {
+                let terms = self.saved_signature_terms(id)?;
+                signatures.find(|sig| terms.pays(id, sig))
             }
             _ => return Err(Error::Invalid("unknown receipt order".into())),
         };
@@ -394,7 +427,27 @@ impl<T: Transport> Wallet<T> {
         Ok(())
     }
 
-    /// The signed acceptance from settlement or from Bitcoin.
+    /// Approval of an outgoing signature lock from settlement or Bitcoin.
+    /// The signer need not be the recipient. Use [`Wallet::signed_receipt`]
+    /// to verify a receipt against a recipient's order.
+    pub fn signature_for_lock(&self, id: &str) -> Result<Option<Signature>, Error> {
+        let id = payment_id(id)?;
+        let Some(sig) = self.acceptance(&id)? else {
+            return Ok(None);
+        };
+        if !self.saved_signature_terms(&id)?.pays(&id, &sig) {
+            return Err(Error::Invalid("invalid lock signature".into()));
+        }
+        if let LockState::Paid(digest) = self.lock_record(&id)?.state {
+            if sha256::Hash::hash(&sig.0).to_byte_array() != digest {
+                return Err(Error::Invalid("lock signature digest mismatch".into()));
+            }
+        }
+        Ok(Some(sig))
+    }
+
+    /// The recipient's signed acceptance of an order from settlement or Bitcoin.
+    /// A generic signature lock carries no receipt.
     pub fn signed_receipt(&self, id: &str) -> Result<Option<Signature>, Error> {
         let id = payment_id(id)?;
         let stored = self.acceptance(&id)?;
@@ -403,13 +456,12 @@ impl<T: Transport> Wallet<T> {
             _ if stored.is_some() => None,
             _ => return Ok(None),
         };
-        let data: Vec<u8> = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT data FROM receipt_orders WHERE id=?1",
-                [id.as_bytes()],
-                |r| r.get(0),
-            )?)
-        })?;
+        let Some(data) = self.order_data(&id)? else {
+            return Ok(None);
+        };
+        if data == SIGNATURE_ONLY {
+            return Ok(None);
+        }
         match data.len() {
             INVOICE_BYTES => {
                 let inv = Invoice::from_bytes(&data)?;

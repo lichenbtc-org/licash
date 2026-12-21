@@ -1373,6 +1373,239 @@ async fn a_given_invoice_keeps_its_expiry_and_a_send_locks_to_the_reviewed_one()
     assert_eq!(locks[0].expiry, height + 5);
 }
 
+mod independent_signer {
+    use super::*;
+    use k256::Scalar;
+    use licash::crypto::{schnorr_sign, x_only_pub};
+
+    const PRICE: Msat = Msat::sats(10);
+
+    #[tokio::test]
+    async fn any_two_can_approve_only_the_pay_branch_of_a_two_of_three_lock() {
+        use frost_secp256k1_tr as frost;
+        use licash::crypto::Signature;
+        use rand_core::OsRng;
+        use std::collections::BTreeMap;
+
+        let (_, alice, bob) = parties().await;
+        let (shares, group) =
+            frost::keys::generate_with_dealer(3, 2, frost::keys::IdentifierList::Default, OsRng)
+                .unwrap();
+        let members: Vec<_> = shares
+            .into_values()
+            .map(|share| frost::keys::KeyPackage::try_from(share).unwrap())
+            .collect();
+        let key = group.verifying_key().serialize().unwrap()[1..]
+            .try_into()
+            .unwrap();
+        let lock = alice
+            .lock_signature(HUB, &bob.address(), PRICE, key, GOODS, None)
+            .await
+            .unwrap();
+        let (id, terms) = bob.signature_terms(HUB, &lock.id).await.unwrap();
+        assert_eq!((*terms.key(), *terms.commitment()), (key, GOODS));
+        assert_eq!(bob.incoming(HUB, &lock.id).await.unwrap().amount, PRICE);
+        let approve = |pair: &[usize]| -> Result<Signature, frost::Error> {
+            let mut secrets = BTreeMap::new();
+            let mut commitments = BTreeMap::new();
+            for &i in pair {
+                let member = &members[i];
+                let (nonce, commitment) = frost::round1::commit(member.signing_share(), &mut OsRng);
+                secrets.insert(*member.identifier(), (nonce, member));
+                commitments.insert(*member.identifier(), commitment);
+            }
+            let request = frost::SigningPackage::new(commitments, &terms.digest(&id));
+            let mut parts = BTreeMap::new();
+            for (who, (nonce, member)) in secrets {
+                parts.insert(who, frost::round2::sign(&request, &nonce, member)?);
+            }
+            let sig = frost::aggregate(&request, &parts, &group)?;
+            Ok(Signature(sig.serialize()?.try_into().unwrap()))
+        };
+        assert!(approve(&[2]).is_err());
+        for pair in [[0, 2], [1, 2]] {
+            assert!(terms.pays(&id, &approve(&pair).unwrap()));
+        }
+        let without_carol = approve(&[0, 1]).unwrap();
+        bob.claim_signature(HUB, &lock.id, PRICE, &without_carol)
+            .await
+            .unwrap();
+        assert_eq!(available(&bob), (PRICE, Msat::ZERO));
+        assert!(matches!(
+            alice.follow_lock(&lock.id).await.unwrap().state,
+            LockState::Paid(_)
+        ));
+        assert_eq!(
+            alice.signature_for_lock(&lock.id).unwrap(),
+            Some(without_carol)
+        );
+        assert!(alice.refund_released(&lock.id, vec![]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn carol_approves_a_payment_to_bob_without_signing_as_bob() {
+        let (net, alice, bob) = parties().await;
+        let carol = party(&net, 3).await;
+        let secret = Scalar::from(19u64);
+        let key = x_only_pub(&secret);
+        let expiry = net.view(HUB).height() + 16;
+        let lock = alice
+            .lock_signature(HUB, &bob.address(), PRICE, key, GOODS, Some(expiry))
+            .await
+            .unwrap();
+        assert!(lock.signature_lock);
+        assert!(matches!(
+            carol.incoming(HUB, &lock.id).await,
+            Err(Error::PaysNothing)
+        ));
+        let incoming = bob.incoming(HUB, &lock.id).await.unwrap();
+        assert_eq!(
+            (incoming.amount, incoming.hash, incoming.expiry),
+            (PRICE, GOODS, expiry)
+        );
+        let (id, terms) = carol.signature_terms(HUB, &lock.id).await.unwrap();
+        assert_eq!(
+            (*terms.key(), *terms.commitment(), terms.expiry()),
+            (key, GOODS, expiry)
+        );
+        let digest = terms.digest(&id);
+        let approval = schnorr_sign(&secret, &digest).unwrap();
+        let wrong = schnorr_sign(&Scalar::from(20u64), &digest).unwrap();
+        assert!(bob
+            .claim_signature(HUB, &lock.id, PRICE, &wrong)
+            .await
+            .is_err());
+        assert!(bob
+            .claim_signature(HUB, &lock.id, Msat::sats(9), &approval)
+            .await
+            .is_err());
+        assert!(!settled(&net, &lock.id));
+        net.fail(licash_api::ACCEPT, net::Fault::Lost);
+        assert!(bob
+            .claim_signature(HUB, &lock.id, PRICE, &approval)
+            .await
+            .is_err());
+        let bob = reload(&net, bob);
+        assert_eq!(
+            bob.claim_signature_revealed(HUB, &lock.id, &approval)
+                .await
+                .unwrap()
+                .amount,
+            PRICE
+        );
+        assert_eq!(available(&bob), (PRICE, Msat::ZERO));
+        let alice = reload(&net, alice);
+        assert!(alice.locks().unwrap()[0].signature_lock);
+        assert!(matches!(
+            alice.follow_lock(&lock.id).await.unwrap().state,
+            LockState::Paid(_)
+        ));
+        assert_eq!(alice.signature_for_lock(&lock.id).unwrap(), Some(approval));
+        assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+        assert!(bob.release_incoming(HUB, &lock.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_disclosure_recovers_only_the_approval_of_the_stored_proposal() {
+        let (net, alice, bob) = parties().await;
+        let secret = Scalar::from(19u64);
+        let key = x_only_pub(&secret);
+        let mut locks = vec![];
+        for _ in 0..2 {
+            let lock = alice
+                .lock_signature(HUB, &bob.address(), PRICE, key, GOODS, None)
+                .await
+                .unwrap();
+            let (id, terms) = bob.signature_terms(HUB, &lock.id).await.unwrap();
+            let signature = schnorr_sign(&secret, &terms.digest(&id)).unwrap();
+            locks.push((lock, id, signature));
+        }
+        let alice = reload(&net, alice);
+        let (lock, id, signature) = &locks[0];
+        let mut disclosure = vec![0; 32];
+        disclosure.extend(locks[1].2 .0);
+        alice.recover_receipt(id, &disclosure).unwrap();
+        assert_eq!(alice.signature_for_lock(&lock.id).unwrap(), None);
+        disclosure.extend(signature.0);
+        alice.recover_receipt(id, &disclosure).unwrap();
+        let alice = reload(&net, alice);
+        assert_eq!(
+            alice.signature_for_lock(&lock.id).unwrap(),
+            Some(*signature)
+        );
+        assert_eq!(alice.signed_receipt(&lock.id).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn bob_and_alice_release_payment_and_change_for_an_early_refund_without_carol() {
+        let net = Net::new();
+        net.start_per_note(HUB, FEE, 1_000);
+        net.open_signature_locks(HUB);
+        let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+        alice.receive(&net.pay(HUB, &alice.address(), 17)).unwrap();
+        let key = x_only_pub(&Scalar::from(19u64));
+        let lock = alice
+            .lock_signature(HUB, &bob.address(), PRICE, key, GOODS, None)
+            .await
+            .unwrap();
+        assert_eq!(available(&alice), (Msat::ZERO, Msat::sats(17)));
+        assert!(alice.refund_released(&lock.id, vec![]).await.is_err());
+        let release = bob.release_incoming(HUB, &lock.id).await.unwrap();
+        assert_eq!(release.positions().count(), 1);
+        let refunded = alice
+            .refund_released(&lock.id, vec![release])
+            .await
+            .unwrap();
+        assert!(net.view(HUB).height() < lock.expiry);
+        assert_eq!(refunded.state, LockState::Refunded);
+        assert_eq!(available(&alice), (Msat::sats(14), Msat::ZERO));
+        assert_eq!(hub_state(&net, &lock.id).acceptance, None);
+    }
+
+    #[tokio::test]
+    async fn an_unsigned_lock_refunds_at_depth_and_invalid_terms_cost_nothing() {
+        let (net, alice, bob) = parties().await;
+        let key = x_only_pub(&Scalar::from(19u64));
+        let height = net.view(HUB).height();
+        let expiry = height + 8;
+        for (k, e) in [
+            ([0xff; 32], expiry),
+            (key, height),
+            (key, height + TIMING.window),
+        ] {
+            assert!(alice
+                .lock_signature(HUB, &bob.address(), PRICE, k, GOODS, Some(e))
+                .await
+                .is_err());
+        }
+        assert_eq!(available(&alice), (Msat::sats(64), Msat::ZERO));
+        let lock = alice
+            .lock_signature(HUB, &bob.address(), PRICE, key, GOODS, Some(expiry))
+            .await
+            .unwrap();
+        let (id, terms) = bob.signature_terms(HUB, &lock.id).await.unwrap();
+        let approval = schnorr_sign(&Scalar::from(19u64), &terms.digest(&id)).unwrap();
+        let result = bob.claim_signature(HUB, &lock.id, PRICE, &approval).await;
+        assert!(matches!(result, Err(Error::Invalid(reason)) if reason.contains("too late")));
+        assert!(bob
+            .claim_signature_revealed(HUB, &lock.id, &approval)
+            .await
+            .is_err());
+        assert_eq!(hub_state(&net, &lock.id).acceptance, None);
+        net.mine(HUB, 8, None);
+        assert_eq!(
+            alice.follow_lock(&lock.id).await.unwrap().state,
+            LockState::Locked
+        );
+        net.mine(HUB, TIMING.min_depth, None);
+        assert_eq!(
+            alice.follow_lock(&lock.id).await.unwrap().state,
+            LockState::Refunded
+        );
+        assert_eq!(alice.signature_for_lock(&lock.id).unwrap(), None);
+    }
+}
+
 mod compact {
     use super::*;
     use bitcoin::bech32::{self, primitives::iter::Fe32IterExt, Bech32m, Fe32, Hrp};

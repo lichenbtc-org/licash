@@ -25,7 +25,7 @@ The arguments for why the protocol is secure and private are in the [paper](../.
 | [03-note-proofs.md](03-note-proofs.md) | The proofs of value notes: issuance, seal, public amount, range, show, balance, and their transcripts. |
 | [04-hub-api.md](04-hub-api.md) | The hub's HTTP API: transport, JSON, problems, the info document, versions and features, fees, every route. |
 | [05-payments.md](05-payments.md) | A payment: proposal, witness, offer, grant, authorization, release, unlock, and what the payee checks. Inquiries. |
-| [06-locks.md](06-locks.md) | Locks: hash, point and transaction locks, their certificates, settling, refunding, timing, routes across hubs. |
+| [06-locks.md](06-locks.md) | Hash, point, signature and transaction locks, signed receipts, escrow, certificates, settlement, refunds, expiry and routes across hubs. |
 | [07-contract.md](07-contract.md) | The recovery contract: its terms (the Base), its keys, its transactions on Bitcoin, graph versions. |
 | [08-opening.md](08-opening.md) | Opening a contract: the quote, the messages between holder and hub, funding, a setup of the holder's own, and closing it together. |
 | [09-claim.md](09-claim.md) | The claim a holder files: items, sources, hold signatures, the claim digest, the bytes published on Bitcoin. |

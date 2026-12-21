@@ -130,7 +130,7 @@ $`T`$ MUST decode as a point of [01-primitives.md](01-primitives.md) (a compress
 | `expiry` | 4 | As above. |
 | `depth` | 4 | As above. |
 | `key` | 32 | The x-only key $`K`$ whose signature pays. |
-| `commitment` | 32 | An opaque 32 bytes the signer accepts: the commitment of an order ([Signed receipts](#signed-receipts)). The hub reads nothing of it. |
+| `commitment` | 32 | An opaque application commitment. For [signed receipts](#signed-receipts) this commits to the order. The hub sees the bytes and leaves their meaning to the parties. |
 
 $`K`$ MUST be the x-only key of a point on the curve (the point with that x-coordinate and even y, [01-primitives.md](01-primitives.md)). The digest the key signs to pay a lock whose proposal id is $`\mathit{id}`$ is:
 
@@ -139,6 +139,23 @@ $`K`$ MUST be the x-only key of a point on the curve (the point with that x-coor
 ```
 
 with $`\mathit{id}`$ and $`\mathit{commitment}`$ 32 bytes each. A 64-byte signature pays the terms of the lock whose proposal id is $`\mathit{id}`$ when it is a BIP340 signature of $`\mathit{digest}`$ under $`K`$ ([01-primitives.md](01-primitives.md)). A signature is not unique: another valid BIP340 signature of the same digest, with another nonce, pays the same lock, and whichever the hub is shown or an activation publishes is the lock's. The id is in the digest, so a signature pays the one lock it signs and no other, even of the same terms. No 32-byte secret pays a signature lock, and no signature pays a hash, point or transaction lock.
+
+#### Choosing the signer
+
+The Pay and Refund outputs are fixed when the payer makes the proposal. The key $`K`$ controls approval of Pay. It can belong to the recipient, a third party such as an arbitrator or oracle, or a group producing one BIP340 signature. The hub checks the same digest in each case. An oracle must sign this particular proposal. An existing signature over an event alone cannot pay it.
+
+The parties agree on the signer, application commitment, hub, amount, recipient and deadline before locking. They should use a fresh commitment for each agreement. Reusing the same key or commitment makes locks linkable. The signer checks the certified proposal id and terms against the agreement. A signer without the recipient's scan secret cannot independently read the recipient's amount from the lock. The recipient checks its own outputs and confirms the id to the signer before approval. Anyone who obtains the signature can submit it. The signer should give it to the payee in time to settle or [activate on Bitcoin](#activation-on-bitcoin). A signature proves the designated key's approval. Calling it the recipient's receipt also requires the recipient and order checks in [Offers](#offers).
+
+For example, Alice locks a payment to Bob, refundable to Alice. The parties have two choices at setup.
+
+| Key in the lock | Who can authorize Pay to Bob? | Who can obtain an early Refund to Alice? |
+| --- | --- | --- |
+| Carol's key | Carol. Alice and Bob alone cannot pay Bob from this lock. | Bob releases his Pay outputs. Alice releases any Pay change. |
+| A 2-of-3 threshold key of Alice, Bob and Carol | Any pair, including Alice and Bob without Carol. Even Alice and Carol together can only approve the agreed Pay outputs. | The same Pay output owners must release. A threshold signature does not authorize Refund. |
+
+If nobody approves or releases, the ordinary refund is available after expiry at depth without activation. [Early release](#releasing-a-lock-early) requires a cooperating hub, and Bob gives up his claim when he releases. A successful refund prevents any later approval from paying the lock.
+
+**Reference wallet:** Alice calls `Wallet::lock_signature` with Bob's address, the amount, $`K`$, the commitment and an optional expiry height. She passes the hub URL and lock id to Bob and the signer. `Wallet::signature_terms` returns the checked id and terms even for a signer who receives no output. Bob checks `Wallet::incoming`. The signer signs `terms.digest(&id)` and Bob calls `Wallet::claim_signature` with the exact amount and signature. Alice follows the lock with `Wallet::follow_lock` and can read the approval with `Wallet::signature_for_lock`, including after public disclosure. `Wallet::signed_receipt` returns no receipt for a generic approval. The [wallet tests](../../crates/licash-wallet/tests/receipts.rs) exercise both arrangements, including a test-only dealer setup with `frost-secp256k1-tr` for 2-of-3. Key setup and signing rounds are outside the hub protocol.
 
 ### Transaction terms
 
@@ -226,7 +243,11 @@ A wallet derives the latest expiry the hub admits for a lock of `depth`, from th
 \mathrm{latest\_expiry}(\mathit{depth}) = \min(\mathit{height} + \mathit{window}, \mathit{checkpoint\_height} + \mathit{max\_headers}) - (\mathit{depth} + \mathit{reaction})
 ```
 
-where $`\mathit{checkpoint\_height}`$ is the height of the checkpoint of `locks.checkpoint`, every sum saturating at $`2^{32} - 1`$ and the difference at zero. A lock expires at a height in $`(\mathit{height}, \mathrm{latest\_expiry}(\mathit{depth})]`$. A wallet that asks for no expiry uses $`\mathrm{latest\_expiry}(\mathit{depth})`$. A lock that names an older checkpoint than `locks.checkpoint` is bound by that checkpoint's height in rule 6, so its latest expiry is lower.
+where $`\mathit{checkpoint\_height}`$ is the height of the checkpoint of `locks.checkpoint`, every sum saturating at $`2^{32} - 1`$ and the difference at zero. A lock expires at a height in $`(\mathit{height}, \mathrm{latest\_expiry}(\mathit{depth})]`$. A lock that names an older checkpoint than `locks.checkpoint` is bound by that checkpoint's height in rule 6, so its latest expiry is lower.
+
+**Reference wallet:** `expiry` is an absolute block height. For an explicit choice the wallet rejects a height outside the hub's range or one whose refund at depth would miss the wallet's contract horizon. Without a choice it uses the latest height within both limits for a generic lock. Receipt orders also cap the default at one network day from the hub's height. For example, at height 900,000 with a 144-block window, depth 3 and reaction 6, the latest expiry is 900,135 if the checkpoint and contracts allow it. An expiry of 900,060 gives a refund height of 900,063 absent activation. Leave time for the payee's [claim margins](#before-revealing-a-secret), including time to go online and collect signatures.
+
+The wallet's `invoice` and static-address `preview` actions accept `expiry`. The caller passes the reviewed height unchanged to `send` even if a block arrives in between. A supplied invoice already commits to its expiry. Preview it without an override and pass that height to `pay`.
 
 `window` is the most blocks a lock lives from its admission, and the hub's response window as a swap provider reads it. $`\mathit{forced}`$ is the blocks the hub's terms add to the lead of a payer that did not issue the lock ([Timing across hubs](#timing-across-hubs)):
 
@@ -628,7 +649,7 @@ A lock a payer makes whose every Pay output is the hub's address is not an own l
 
 **Reference:** `crates/licash/src/release.rs` (`Release`, `OpeningProof`, `covers_pay`), `crates/licash/src/authorization.rs` (`plain_digest`), `crates/licash-api/src/lib.rs` (`RefundReleased`), `crates/licash-hub/src/locks.rs` (`Hub::refund_released`), `crates/licash-wallet/src/locks.rs` (`Wallet::release_incoming`, `Wallet::refund_released`)
 
-The owners of the Pay outputs of a hash or point lock can give them up, so that the hub refunds the payer before the lock expires. Each owner signs, under her output's owner key, her notes' identities over a release. A release gives up her notes to nothing but this lock's release.
+The owners of the Pay outputs of a hash, point or signature lock can give them up so the hub refunds the payer before expiry. Each owner signs a release under the output's owner key. This gives up those notes only for this lock's refund. A signature lock needs no approval from $`K`$ for this operation.
 
 ### The release
 
@@ -763,7 +784,7 @@ A wallet MUST, before it sends a lock:
 - Build a witness that proves both branches. It SHOULD record the lock before it sends it, so that a lost answer is not a lost lock.
 - A wallet that protects its notes at the hub with a contract MUST choose an expiry such that $`\mathit{expiry} + \mathit{depth}`$ is not past the height after which that contract can no longer claim the lock's Refund on Bitcoin.
 
-**Reference default:** a wallet that asks for no expiry takes $`\mathrm{latest\_expiry}(\mathit{depth})`$. The reference makes the Refund branch one output to itself and the Pay branch one output to the payee, and one for its change if the notes it spends are worth more than the amount and the fee.
+**Reference default:** the wallet chooses an [expiry within its limits](#acceptable-expiry-depth-and-start). It makes the Refund branch one output to itself and the Pay branch one output to the payee, and one for its change if the notes it spends are worth more than the amount and the fee.
 
 After the hub answers, the wallet MUST check the certificate against the proposal it sent: the keyset, the signature and the metadata ([The certificate](#the-certificate)). A hub that does not answer leaves the lock pending, and the wallet follows it later with `GET /v1/lock/{id}`.
 

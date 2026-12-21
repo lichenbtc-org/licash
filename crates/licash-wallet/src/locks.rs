@@ -1,5 +1,5 @@
-//! Timed locks: notes that pay a payee on the preimage of a hash, or return
-//! to the wallet once the lock expired unpaid.
+//! Timed locks pay on a hash preimage, point scalar or signature, or
+//! return to the wallet once the lock expires unpaid.
 //!
 //! A lock is recorded before its hub hears of it, as a send is. Its hub
 //! certifies it, then settles one branch: the pay branch once someone
@@ -28,7 +28,7 @@ use licash::{
     note::{Keyset, Note},
     receipt::{Invoice, Order},
     release::{covers_pay, Release},
-    spend::{LockTerms, PointTerms, Proposal, ProposalId, TimedLock, TimedTerms},
+    spend::{LockTerms, PointTerms, Proposal, ProposalId, SignatureTerms, TimedLock, TimedTerms},
     value::Issued as Issuance,
 };
 use licash_api::{
@@ -46,8 +46,7 @@ use crate::{
     unavailable, Error, Received, Step, Transport, Wallet,
 };
 
-/// The terms of `proposal`'s lock that a secret pays: a hash lock's or a
-/// point lock's.
+/// The terms of a hash, point or signature lock.
 pub(crate) fn secret_terms(proposal: &Proposal) -> Result<&LockTerms, Error> {
     let terms = (proposal.lock())
         .ok_or_else(|| Error::Invalid("a lock of no terms".into()))?
@@ -61,7 +60,7 @@ pub(crate) fn secret_terms(proposal: &Proposal) -> Result<&LockTerms, Error> {
 }
 
 /// What a lock of `terms` (of [`secret_terms`]) is paid by, as its `hash`
-/// column keeps it: the hash, or the x coordinate of the point.
+/// column keeps it: the hash, point's x coordinate or signature commitment.
 pub(crate) fn digest(terms: &LockTerms) -> [u8; 32] {
     match terms {
         LockTerms::Point(terms) => terms.point().x_only(),
@@ -166,13 +165,14 @@ pub struct Lock {
     pub hub: String,
     pub payee: Address,
     /// Of a transaction lock ([`Lock::tx`]), the transaction's id; of a
-    /// point lock ([`Lock::point`]), its point's x coordinate.
+    /// point lock ([`Lock::point`]), its point's x coordinate. For a
+    /// signature lock this is the application commitment.
     pub hash: [u8; 32],
     /// Of a point lock ([`Wallet::lock_point`]), the compressed point whose
     /// scalar pays it: none of a hash lock.
     pub point: Option<[u8; 33]>,
-    /// Whether this lock pays on a signed acceptance. Its paid value is
-    /// the digest of the signature kept by [`Wallet::signed_receipt`].
+    /// Whether this lock pays on a signature. Its paid value is the
+    /// digest of the signature kept by [`Wallet::signature_for_lock`].
     pub signature_lock: bool,
     /// Whether it waits for a transaction ([`Wallet::lock_tx`]), not for
     /// the preimage of `hash`; its [`LockState::Paid`] names the
@@ -350,6 +350,7 @@ pub struct Incoming {
     /// What its pay branch pays this wallet.
     pub amount: Msat,
     /// Of a point lock ([`Incoming::point`]), its point's x coordinate.
+    /// Of a signature lock, the application commitment.
     pub hash: [u8; 32],
     /// Of a point lock, the compressed point whose scalar pays it, which
     /// [`Wallet::claim`] takes as its secret: none of a hash lock.
@@ -549,6 +550,69 @@ impl<T: Transport> Wallet<T> {
             .await
     }
 
+    /// Pay `payee` if the BIP340 key `signer` approves this proposal and
+    /// `commitment`. The signer can be independent of both wallets. Pass
+    /// the returned lock id to the payee and signer. `expiry` is an
+    /// absolute block height, defaulting to the latest allowed refund.
+    pub async fn lock_signature(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        signer: [u8; 32],
+        commitment: [u8; 32],
+        expiry: Option<u32>,
+    ) -> Result<Lock, Error> {
+        self.lock_on(
+            url,
+            payee,
+            amount,
+            Condition::Signature(signer, commitment),
+            expiry,
+        )
+        .await
+    }
+
+    /// Read the certified terms even when the signer receives no outputs.
+    /// Check the agreed key, commitment, deadline and proposal id before
+    /// signing [`SignatureTerms::digest`]. Only a payee with the scan
+    /// secret can check its own amount with [`Wallet::incoming`].
+    pub async fn signature_terms(
+        &self,
+        url: &str,
+        id: &str,
+    ) -> Result<(ProposalId, SignatureTerms), Error> {
+        let id = payment_id(id)?;
+        let (_, _, _, view) = self.lock_view(&hub_url(url)?, &id).await?;
+        let terms = secret_terms(&view.proposal)?
+            .signature()
+            .cloned()
+            .ok_or_else(|| Error::Invalid("expected a signature lock".into()))?;
+        Ok((id, terms))
+    }
+
+    /// Collect exactly `amount` with the signer's approval of `id`.
+    /// Applies the same protection and timing checks as a signed receipt.
+    /// Without a protective contract or guard this trusts the hub to issue.
+    pub async fn claim_signature(
+        &self,
+        url: &str,
+        id: &str,
+        amount: Msat,
+        signature: &Signature,
+    ) -> Result<Received, Error> {
+        self.claim_proof(
+            url,
+            id,
+            receipts::Proof::Signature(*signature),
+            Reveal::Margin,
+            Some(amount),
+            0,
+            None,
+        )
+        .await
+    }
+
     async fn lock_on(
         &self,
         url: &str,
@@ -585,6 +649,7 @@ impl<T: Transport> Wallet<T> {
         expiry: Option<u32>,
         pays: Pays<'_>,
     ) -> Result<Lock, Error> {
+        let condition = condition.into();
         let prepared = self
             .prepare_lock(
                 (url, hub, info),
@@ -596,7 +661,13 @@ impl<T: Transport> Wallet<T> {
                 None,
             )
             .await?;
-        self.store.write(|tx| prepared.record(tx))?;
+        self.store.write(|tx| {
+            prepared.record(tx)?;
+            if matches!(condition, Condition::Signature(..)) {
+                receipts::record_condition(tx, &prepared.id, receipts::SIGNATURE_ONLY)?;
+            }
+            Ok(())
+        })?;
         self.send_lock(url, &prepared).await
     }
 
@@ -658,6 +729,33 @@ impl<T: Transport> Wallet<T> {
         let checkpoint = locks.checkpoint().map_err(|p| unavailable(url, p))?;
         let depth = locks.min_depth.max(1);
         let expiry = self.lock_expiry(url, locks, depth, expiry)?;
+        let terms: LockTerms = match condition {
+            Condition::Signature(key, commitment) => SignatureTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                key,
+                commitment,
+            )?
+            .into(),
+            Condition::Hash(hash) => TimedTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                hash,
+            )?
+            .into(),
+            Condition::Point(point) => PointTerms::new(
+                checkpoint.profile(),
+                checkpoint.commitment(),
+                expiry,
+                depth,
+                point,
+            )?
+            .into(),
+        };
         // A lock freezes all the notes it spends until it settles, change
         // included: the pay branch has no output outside the lock. So it
         // spends one note of the amount and its fee exactly, which the
@@ -733,33 +831,6 @@ impl<T: Transport> Wallet<T> {
         if !selection.change().is_zero() {
             pay.push((me, selection.change()));
         }
-        let terms: LockTerms = match condition {
-            Condition::Signature(key, commitment) => licash::spend::SignatureTerms::new(
-                checkpoint.profile(),
-                checkpoint.commitment(),
-                expiry,
-                depth,
-                key,
-                commitment,
-            )?
-            .into(),
-            Condition::Hash(hash) => TimedTerms::new(
-                checkpoint.profile(),
-                checkpoint.commitment(),
-                expiry,
-                depth,
-                hash,
-            )?
-            .into(),
-            Condition::Point(point) => PointTerms::new(
-                checkpoint.profile(),
-                checkpoint.commitment(),
-                expiry,
-                depth,
-                point,
-            )?
-            .into(),
-        };
         let (hash, point) = (digest(&terms), point_of(&terms));
         let refund = outputs(&keyset, &ephemeral, Branch::Refund, &[(me, returned)])?;
         let pay = outputs(&keyset, &ephemeral, Branch::Pay, &pay)?;
