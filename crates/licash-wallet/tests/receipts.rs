@@ -1949,3 +1949,89 @@ async fn a_payee_finds_a_payment_noticed_after_its_hub_was_restored_from_an_olde
         .iter()
         .any(|item| item["id"] == sent["id"]));
 }
+
+const OTHER: &str = "http://other.test";
+const SECURE: &str = "https://hub.test";
+
+/// Bob, who knows the hub of `parties` only at `OTHER`.
+async fn known_elsewhere(net: &Arc<Net>) -> Party {
+    net.alias(OTHER, HUB);
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("w.sqlite"),
+        &[9; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    wallet.add_hub(OTHER).await.unwrap();
+    protect(&wallet, net);
+    Party { dir, wallet }
+}
+
+/// The payer names the hub by a URL the payee does not know: the payment is
+/// the payee's hub's all the same, by the keyset it is under.
+#[tokio::test]
+async fn a_receipt_payment_is_found_by_a_payee_who_knows_its_hub_by_another_url() {
+    let (net, alice, _) = parties().await;
+    let bob = known_elsewhere(&net).await;
+    let sent = act(
+        &alice,
+        json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10_000,"description":"tea"}),
+    )
+    .await;
+    assert_eq!(sent["delivered"], true);
+    let shown = act(&bob, json!({"action":"inspect","text":text(&sent)})).await;
+    assert_eq!(
+        (&shown["url"], &shown["state"]),
+        (&json!(OTHER), &json!("pending"))
+    );
+    let list = act(&bob, json!({"action":"sync"})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&list[0]["url"], &list[0]["state"]),
+        (&json!(OTHER), &json!("pending"))
+    );
+    act(&bob, json!({"action":"accept","text":text(&sent)})).await;
+    assert_eq!(available(&bob).0, Msat::sats(10));
+}
+
+/// An invoice issued over HTTP is paid after its wallet moved to HTTPS.
+#[tokio::test]
+async fn an_invoice_paid_after_its_wallet_moved_to_https_is_accepted() {
+    let (net, alice, bob) = parties().await;
+    let made = invoice_text(&bob, "tea", false).await;
+    net.alias(SECURE, HUB);
+    let bob = reload(&net, bob);
+    bob.add_hub(HUB).await.unwrap();
+    assert_eq!(bob.hubs().unwrap()[0].0, SECURE);
+    act(&alice, json!({"action":"pay","text":text(&made)})).await;
+    let list = act(&bob, json!({"action":"sync","accept":true})).await;
+    assert_eq!(
+        (&list[0]["url"], &list[0]["state"]),
+        (&json!(SECURE), &json!("paid"))
+    );
+    assert_eq!(available(&bob).0, Msat::sats(10));
+}
+
+/// A URL alike is not the hub's: an offer under no keyset of a hub trusted
+/// is refused.
+#[tokio::test]
+async fn an_offer_of_a_hub_not_trusted_is_refused_whatever_its_url_looks_like() {
+    let (_net, alice, bob) = parties().await;
+    let text = offer_of_invoice(&alice, &bob).await;
+    let stranger = Net::new();
+    let near = format!("{HUB}.example");
+    stranger.start(&near, FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("w.sqlite"),
+        &[9; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(stranger),
+    )
+    .unwrap();
+    wallet.add_hub(&near).await.unwrap();
+    let request = json!({"action":"inspect","text":text}).to_string();
+    assert!(wallet.receipt_action(&request).await.is_err());
+}

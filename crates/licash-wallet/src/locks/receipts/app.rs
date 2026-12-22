@@ -211,16 +211,21 @@ impl Offer {
         Ok(())
     }
 
-    pub(super) fn details(&self) -> Result<(Order, Option<Invoice>), Error> {
+    /// The order signed, whatever the description says.
+    fn order(&self) -> Result<(Order, Option<Invoice>), Error> {
         let data = hex::decode(&self.data).map_err(invalid)?;
-        let (order, invoice) = match data.len() {
+        match data.len() {
             INVOICE_BYTES => {
                 let invoice = Invoice::from_bytes(&data)?;
-                (invoice.order().clone(), Some(invoice))
+                Ok((invoice.order().clone(), Some(invoice)))
             }
-            ORDER_BYTES => (Order::from_bytes(&data)?, None),
-            _ => return Err(bad()),
-        };
+            ORDER_BYTES => Ok((Order::from_bytes(&data)?, None)),
+            _ => Err(bad()),
+        }
+    }
+
+    pub(super) fn details(&self) -> Result<(Order, Option<Invoice>), Error> {
+        let (order, invoice) = self.order()?;
         if order.description != description_hash(&self.description)? {
             return Err(bad());
         }
@@ -236,12 +241,46 @@ impl<T: Transport> Wallet<T> {
         Ok(reported.max(self.tip()?))
     }
 
+    /// What the trusted hub known at `url` last said of itself.
     fn receipt_hub(&self, url: &str) -> Result<Info, Error> {
+        let urls = self.hub_urls(url)?;
         self.hubs()?
             .into_iter()
-            .find(|(u, _)| u == url)
+            .find(|(u, _)| urls.contains(u))
             .map(|(_, i)| i)
             .ok_or_else(|| Error::Invalid("choose a trusted hub for this receipt".into()))
+    }
+
+    /// The URL the wallet reaches the trusted hub of `offer` at: the one it
+    /// knows at the offer's URL, or else the one whose keyset the offer is
+    /// signed under, as its other party may know the hub by a URL this
+    /// wallet does not. None if it is of no hub trusted.
+    pub(super) fn offer_hub(&self, offer: &Offer) -> Result<Option<String>, Error> {
+        let known = self.hub_urls(&offer.url).unwrap_or_default();
+        if let Some((url, _)) = self.hubs()?.into_iter().find(|(u, _)| known.contains(u)) {
+            return Ok(Some(url));
+        }
+        let Ok((order, _)) = offer.order() else {
+            return Ok(None);
+        };
+        self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT r.url FROM keysets k JOIN hubs h ON h.id = k.hub
+                 JOIN reach r ON r.hub = h.id WHERE k.id = ?1 AND h.trusted = 1",
+                [order.keyset],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// `offer` with the URL this wallet reaches its hub at
+    /// ([`Wallet::offer_hub`]), left as it is if of no hub trusted.
+    fn at_hub(&self, mut offer: Offer) -> Result<Offer, Error> {
+        if let Some(url) = self.offer_hub(&offer)? {
+            offer.url = url;
+        }
+        Ok(offer)
     }
 
     pub(super) async fn inspect_offer(&self, offer: &Offer) -> Result<Value, Error> {
@@ -583,11 +622,14 @@ impl<T: Transport> Wallet<T> {
             Action::Inspect { text } if is_proof(&text) => {
                 let (offer, signature) = Offer::parse_proof(&text)?;
                 let mut proved = offer.verify_proof(&signature)?;
-                let hub = self.receipt_hub(&offer.url).ok();
+                let hub = self.receipt_hub(&self.at_hub(offer)?.url).ok();
                 proved["height"] = json!(self.known_height(hub.as_ref())?);
                 proved
             }
-            Action::Inspect { text } => self.inspect_offer(&Offer::parse(&text)?).await?,
+            Action::Inspect { text } => {
+                self.inspect_offer(&self.at_hub(Offer::parse(&text)?)?)
+                    .await?
+            }
             Action::Preview {
                 text,
                 url,
@@ -598,7 +640,7 @@ impl<T: Transport> Wallet<T> {
             } => {
                 let (offer, info) = match (text, url, code, amount_msat, description) {
                     (Some(text), None, None, None, None) if expiry.is_none() => {
-                        (Offer::parse(&text)?, None)
+                        (self.at_hub(Offer::parse(&text)?)?, None)
                     }
                     (None, Some(url), Some(code), Some(amount), Some(description)) => {
                         let (offer, info) = self
@@ -616,7 +658,7 @@ impl<T: Transport> Wallet<T> {
                 max_locked_msat,
                 expiry,
             } => {
-                let offer = Offer::parse(&text)?;
+                let offer = self.at_hub(Offer::parse(&text)?)?;
                 if offer.id.is_some() {
                     return Err(bad());
                 }
@@ -641,6 +683,8 @@ impl<T: Transport> Wallet<T> {
             }
             Action::Accept { text } => {
                 let offer = Offer::parse(&text)?;
+                let text = offer.stored(&text)?;
+                let offer = self.at_hub(offer)?;
                 let review = self.inspect_offer(&offer).await?;
                 let id = self.accept_reviewed(&offer, &text, &review).await?;
                 json!({"id":id})
@@ -652,8 +696,8 @@ impl<T: Transport> Wallet<T> {
         Ok(result.to_string())
     }
 
-    /// Accept the incoming `offer` of `text`, `review`ed: refused unless
-    /// it is pending.
+    /// Accept the incoming `offer`, `review`ed, `text` its legacy text to
+    /// store: refused unless it is pending.
     async fn accept_reviewed(
         &self,
         offer: &Offer,
@@ -668,7 +712,6 @@ impl<T: Transport> Wallet<T> {
         }
         let id = offer.id.as_deref().ok_or_else(bad)?;
         let (order, invoice) = offer.details()?;
-        let text = offer.stored(text)?;
         self.store.write(|tx| {
             tx.execute("INSERT INTO receipt_offers(id,text,incoming) VALUES(?1,?2,1) ON CONFLICT DO NOTHING",params![payment_id(id)?.as_bytes(),text])?;
             Ok(())
@@ -708,7 +751,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         let mut list = Vec::new();
         for (text, incoming, mut delivered) in offers {
-            let offer = Offer::parse(&text)?;
+            let offer = self.at_hub(Offer::parse(&text)?)?;
             let id = offer.id.as_deref().ok_or_else(bad)?;
             let pid = payment_id(id)?;
             let mut item = if incoming {

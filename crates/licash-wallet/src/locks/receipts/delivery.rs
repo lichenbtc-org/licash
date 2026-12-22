@@ -126,6 +126,7 @@ impl<T: Transport> Wallet<T> {
                 return Err(unavailable(url, "oversized receipt page"));
             }
             let keys = self.notice_keys(url)?;
+            let mut relearned = false;
             let mut items = Vec::new();
             for entry in &page.entries {
                 if entry.seq <= after as u64 || entry.seq > i64::MAX as u64 {
@@ -139,11 +140,20 @@ impl<T: Transport> Wallet<T> {
                     continue;
                 };
                 let offer = Offer::parse_legacy(&text)?;
-                if offer.url == url
-                    && offer
-                        .details()
-                        .is_ok_and(|(o, _)| o.recipient == owner.address())
+                if !offer
+                    .details()
+                    .is_ok_and(|(o, _)| o.recipient == owner.address())
                 {
+                    continue;
+                }
+                let mut hub = self.offer_hub(&offer)?;
+                // Perhaps under a keyset the wallet has not learned yet.
+                if hub.is_none() && !relearned {
+                    self.refresh_info(url).await?;
+                    relearned = true;
+                    hub = self.offer_hub(&offer)?;
+                }
+                if hub.as_deref() == Some(url) {
                     items.push((entry.notice.lock().map_err(|p| unavailable(url, p))?, text));
                 }
             }

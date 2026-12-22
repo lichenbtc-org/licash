@@ -434,7 +434,7 @@ The payee reads the feed of each hub it trusts, from a cursor it keeps for the h
 1. $`\mathit{shared} = \mathrm{TH}(\texttt{"licash/ecdh"}, x(b_v \cdot E))`$ from its scan secret, $`E`$ the notice's `ephemeral`.
 2. The AEAD opens under the key above, with the notice's `id` and $`E`$.
 3. `length` is at most 1,518, and `text` is UTF-8 and an offer ([16-codes.md](16-codes.md#signed-receipts)) whose `id` is the notice's.
-4. The offer's `url` is the hub whose feed it read, and the order's recipient is the payee's own address.
+4. The offer is of the hub whose feed it read, and the order's recipient is the payee's own address. The hub is the one the payee knows at the offer's `url`, at any URL it knows it by, or, where it knows none at that `url`, the one of the order's keyset: the payer may know the hub by another URL. The payee asks only the hub it trusts, at its own URL, and never the offer's. Before it passes an entry whose keyset it does not know, it asks the hub for its keysets again; if that fails the cursor stays.
 
 An entry that fails a step is not for the payee and is passed: it is no error and the payee tells nothing of it. A kept offer is the payee's to inspect and to accept ([06-locks.md](06-locks.md#signed-receipts)). The cursor moves past every entry read, whether or not it opened, and is stored with the offers in one step.
 
