@@ -175,7 +175,9 @@ impl<T: Transport> Wallet<T> {
             .ok_or_else(|| Error::Invalid("notes of more than any amount".into()))?;
         let (hub, info) = self.hub(url)?;
         let fees = self.agreed_fees(hub, url, &info)?;
-        let (keyset, selection) = self.select(hub, total, amounts.len(), &fees.spending())?;
+        let (keyset, selection) = self
+            .select_unspent(url, hub, total, amounts.len(), &fees.spending())
+            .await?;
         if max_fee.is_some_and(|max| selection.fee > max) {
             return Err(crate::locks::review_again());
         }
@@ -249,7 +251,9 @@ impl<T: Transport> Wallet<T> {
         let owed = price.saturating_add(fees.spending().due(1));
         // A msat more than the fee, to be the change.
         let wanted = owed.saturating_add(Msat::from_msat(1));
-        let (keyset, found) = self.select(hub, wanted, 0, &NoteFee::default())?;
+        let (keyset, found) = self
+            .select_unspent(url, hub, wanted, 0, &NoteFee::default())
+            .await?;
         let selection = Selection {
             inputs: found.inputs,
             total: found.total,

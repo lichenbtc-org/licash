@@ -2005,7 +2005,7 @@ impl<T: Transport> Wallet<T> {
             None => fees.spending(),
         };
         progress::stage("Preparing payment");
-        let (keyset, selection) = self.select(hub, amount, 1, &spending)?;
+        let (keyset, selection) = (self.select_unspent(url, hub, amount, 1, &spending)).await?;
         if let Some(agreed) = max_fee.filter(|most| selection.fee > *most) {
             let asked = selection.fee;
             return Err(Error::FeeRose {
@@ -2155,6 +2155,21 @@ impl<T: Transport> Wallet<T> {
             }
         }
         Err(short)
+    }
+
+    /// [`Wallet::select`], several notes asked about at their hub before
+    /// they are signed into one payment ([`Wallet::unspent_selection`]).
+    pub(crate) async fn select_unspent(
+        &self,
+        url: &str,
+        hub: i64,
+        amount: Msat,
+        made: usize,
+        fee: &licash_api::NoteFee,
+    ) -> Result<locks::LockInputs, Error> {
+        self.unspent_selection(url, || self.select(hub, amount, made, fee).map(Some))
+            .await?
+            .ok_or_else(|| Error::Invalid("no notes to pay with".into()))
     }
 
     /// The notes of `keyset` the wallet can spend now, `(amount, id)`.

@@ -1645,3 +1645,88 @@ async fn a_lock_whose_gone_inputs_have_no_record_is_claimed_as_its_free_notes() 
     let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
     assert_eq!((notes.len(), locks.len()), (1, 0));
 }
+
+fn sends(alice: &Party_) -> usize {
+    alice.wallet.sends().unwrap().len()
+}
+
+/// A payment of several notes is asked about once at the hub before it is
+/// signed, and one of a single note is not.
+#[tokio::test]
+async fn a_send_asks_the_hub_about_several_notes_and_not_about_one() {
+    for (amounts, inquiries) in [(&[6, 6][..], 1), (&[12], 0)] {
+        let net = Net::new();
+        net.start(HUB, FEE);
+        let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+        for amount in amounts {
+            alice
+                .wallet
+                .receive(&net.pay(HUB, &alice.wallet.address(), *amount))
+                .unwrap();
+        }
+        alice
+            .wallet
+            .send(HUB, &bob.wallet.address(), Msat::sats(8))
+            .await
+            .unwrap();
+        assert_eq!(asked(&net, licash_api::INQUIRE), inquiries);
+    }
+}
+
+/// A note the hub shows spent by another proposal is dropped before the
+/// payment is signed, which is made over the notes that remain or not at
+/// all.
+#[tokio::test]
+async fn a_send_over_a_note_spent_elsewhere_signs_only_the_others() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    let before = asked(&net, licash_api::RELEASE);
+    let sent = alice
+        .wallet
+        .send(HUB, &bob.wallet.address(), Msat::sats(8))
+        .await;
+    assert!(matches!(&sent, Err(Error::Insufficient { .. })), "{sent:?}");
+    assert_eq!(asked(&net, licash_api::RELEASE), before);
+    assert_eq!((sends(&alice), gone_notes(&alice)), (0, 1));
+
+    let (_net, alice, bob) = stale_pair(&[7, 6, 6]).await;
+    alice
+        .wallet
+        .send(HUB, &bob.wallet.address(), Msat::sats(10))
+        .await
+        .unwrap();
+    assert_eq!((sends(&alice), gone_notes(&alice)), (1, 1));
+}
+
+/// An inquiry that fails leaves the payment unmade, its notes free.
+#[tokio::test]
+async fn a_failing_inquiry_before_a_send_of_several_notes_signs_nothing() {
+    let (net, alice, bob) = stale_pair(&[6, 6]).await;
+    for fault in [Fault::Lost, Fault::Refused(Code::Invalid)] {
+        net.fail(licash_api::INQUIRE, fault);
+        let sent = alice
+            .wallet
+            .send(HUB, &bob.wallet.address(), Msat::sats(8))
+            .await;
+        assert!(
+            matches!(&sent, Err(Error::Unavailable { .. })),
+            "{fault:?}: {sent:?}"
+        );
+        assert_eq!(sends(&alice), 0);
+        assert_eq!(available(&alice.wallet), Msat::sats(12));
+    }
+}
+
+/// Notes split for a lock are signed into one payment too.
+#[tokio::test]
+async fn a_split_over_a_note_spent_elsewhere_is_not_signed() {
+    let (_net, alice, _bob) = stale_pair(&[6, 6]).await;
+    let split = alice
+        .wallet
+        .reshape(HUB, &[Msat::sats(3), Msat::sats(5)])
+        .await;
+    assert!(
+        matches!(&split, Err(Error::Insufficient { .. })),
+        "{split:?}"
+    );
+    assert_eq!((sends(&alice), gone_notes(&alice)), (0, 1));
+}

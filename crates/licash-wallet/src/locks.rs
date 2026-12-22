@@ -927,7 +927,7 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// What `pick` selects to lock, asked about at the hub at `url` before
+    /// What `pick` selects to lock or pay, asked about at the hub at `url` before
     /// it is signed if it spends more than one note: a request carries the
     /// signature of every input, which its hub may keep, so a note spent
     /// already by another proposal must not be signed along with others.
@@ -947,11 +947,11 @@ impl<T: Transport> Wallet<T> {
             if selection.inputs.len() < 2 || self.all_unspent(url, &selection.inputs).await? {
                 return Ok(picked);
             }
-            tracing::warn!(%url, attempt, "a note about to be locked is spent by another proposal");
+            tracing::warn!(%url, attempt, "a note about to be signed is spent by another proposal");
         }
         Err(unavailable(
             url,
-            "notes to lock are shown spent by another proposal: try again",
+            "notes to spend are shown spent by another proposal: try again",
         ))
     }
 
@@ -2402,7 +2402,7 @@ const LOCKS: &str = "SELECT l.id, r.url, l.payee, l.hash, l.amount, l.fee, l.exp
     LEFT JOIN lock_settlements s ON s.id = l.id
     LEFT JOIN lock_routes v ON v.id = l.id";
 
-type LockInputs = (Keyset, crate::selection::Selection<[u8; 64]>);
+pub(crate) type LockInputs = (Keyset, crate::selection::Selection<[u8; 64]>);
 
 fn private_payout(p: &Proposal) -> bool {
     p.outputs().len() >= licash_api::swaps::private::MIN_OUTPUTS

@@ -317,6 +317,8 @@ A wallet checks, for each hub it asks:
 2. The answer has one entry for each note asked, and each entry decodes under the keyset.
 3. Each piece of evidence is verified against the note it answers ([10-recovery.md](10-recovery.md)). A piece that does not verify is ignored. A note is dropped as spent only on a piece that verifies, never on the hub's word.
 
+A wallet that signs several notes into one payment, or splits them for a lock, asks the hub about them first, as it does before a lock ([06-locks.md](06-locks.md)): a release carries the signature of each input and a hub may keep it. A note proved spent by another proposal is dropped and the notes are chosen again once; a second proof or an inquiry that fails ends the payment with nothing signed. A payment of one note is not asked about. Joining notes at a close asks too; a refresh of known notes and a dust donation do not. What remains is as for a lock: a hub hostile already when the payment is signed, which answers the inquiry with nothing and later cites the release, and two copies of a wallet that pay between one's inquiry and the other's release, can still cost the other inputs of a payment refused as spent in a recovery claim.
+
 ## Dust donations
 
 **Reference:** `crates/licash-hub/src/lib.rs` (`Hub::is_dust_donation`), `crates/licash-hub/src/locks.rs` (`Hub::pays_hub`), `crates/licash-api/src/lib.rs` (`FEATURE_DUST_DONATIONS`, `DUST_DONATION_MOST`), `crates/licash-wallet/src/dust.rs`
