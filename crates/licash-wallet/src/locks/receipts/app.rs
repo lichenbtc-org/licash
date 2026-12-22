@@ -75,6 +75,7 @@ fn is_proof(text: &str) -> bool {
 /// opening a wallet or contacting a hub.
 pub fn verify_receipt_proof(text: &str) -> Result<Value, Error> {
     let (offer, signature) = Offer::parse_proof(text)?;
+    in_order(&offer.description)?;
     offer.verify_proof(&signature)
 }
 
@@ -116,6 +117,19 @@ fn description_hash(text: &str) -> Result<[u8; 32], Error> {
         ));
     }
     Ok(sha256::Hash::hash(text.as_bytes()).to_byte_array())
+}
+
+/// `text`, of a description to sign or signed and given to the wallet,
+/// refused if it has a character reordering text, as a payment note is
+/// ([`crate::payment_note::reorders`]). One the wallet stored before it
+/// refused them is read all the same.
+fn in_order(text: &str) -> Result<(), Error> {
+    if text.chars().any(crate::payment_note::reorders) {
+        return Err(Error::Invalid(
+            "description must have no characters reordering text".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn bad() -> Error {
@@ -179,6 +193,13 @@ impl Offer {
             true => Self::parse_legacy(text),
             false => Ok(code::read(text, false)?.0),
         }
+    }
+
+    /// [`Offer::parse`] of a text given to the wallet, not one it stored.
+    pub(super) fn given(text: &str) -> Result<Self, Error> {
+        let offer = Self::parse(text)?;
+        in_order(&offer.description)?;
+        Ok(offer)
     }
 
     /// The offer of the legacy text of one, its id in lowercase, as the
@@ -431,6 +452,7 @@ impl<T: Transport> Wallet<T> {
         description: String,
         expiry: Option<u32>,
     ) -> Result<(Offer, Info), Error> {
+        in_order(&description)?;
         let hub = self.receipt_hub(&url)?;
         let payment = code.trim().parse::<PaymentCode>()?;
         let code = payment.licash.ok_or_else(bad)?;
@@ -600,6 +622,7 @@ impl<T: Transport> Wallet<T> {
             } => {
                 let hub = self.receipt_hub(&url)?;
                 let amount = Msat::from_msat(amount_msat);
+                in_order(&description)?;
                 let digest = description_hash(&description)?;
                 let inv = self
                     .issue_invoice(&url, amount, digest, expiry, one_time, Some(&description))
@@ -617,13 +640,14 @@ impl<T: Transport> Wallet<T> {
             Action::Invoices => self.invoice_list()?,
             Action::Inspect { text } if is_proof(&text) => {
                 let (offer, signature) = Offer::parse_proof(&text)?;
+                in_order(&offer.description)?;
                 let mut proved = offer.verify_proof(&signature)?;
                 let hub = self.receipt_hub(&self.at_hub(offer)?.url).ok();
                 proved["height"] = json!(self.known_height(hub.as_ref())?);
                 proved
             }
             Action::Inspect { text } => {
-                self.inspect_offer(&self.at_hub(Offer::parse(&text)?)?)
+                self.inspect_offer(&self.at_hub(Offer::given(&text)?)?)
                     .await?
             }
             Action::Preview {
@@ -636,7 +660,7 @@ impl<T: Transport> Wallet<T> {
             } => {
                 let (offer, info) = match (text, url, code, amount_msat, description) {
                     (Some(text), None, None, None, None) if expiry.is_none() => {
-                        (self.at_hub(Offer::parse(&text)?)?, None)
+                        (self.at_hub(Offer::given(&text)?)?, None)
                     }
                     (None, Some(url), Some(code), Some(amount), Some(description)) => {
                         let (offer, info) = self
@@ -654,7 +678,7 @@ impl<T: Transport> Wallet<T> {
                 max_locked_msat,
                 expiry,
             } => {
-                let offer = self.at_hub(Offer::parse(&text)?)?;
+                let offer = self.at_hub(Offer::given(&text)?)?;
                 if offer.id.is_some() {
                     return Err(bad());
                 }
@@ -678,7 +702,7 @@ impl<T: Transport> Wallet<T> {
                     .await?
             }
             Action::Accept { text } => {
-                let offer = Offer::parse(&text)?;
+                let offer = Offer::given(&text)?;
                 let text = offer.text()?;
                 let offer = self.at_hub(offer)?;
                 let review = self.inspect_offer(&offer).await?;

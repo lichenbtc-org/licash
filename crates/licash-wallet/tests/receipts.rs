@@ -2067,3 +2067,54 @@ async fn a_lock_id_in_capitals_is_kept_and_listed_in_lowercase() {
         (Some(id), Some(text(&sent)))
     );
 }
+
+async fn refused_as_reordering(wallet: &Wallet<Link>, request: Value) -> bool {
+    let answer = wallet.receipt_action(&request.to_string()).await;
+    matches!(answer, Err(Error::Invalid(why)) if why.contains("reordering"))
+}
+
+/// A description signed cannot reorder the text around it, no more than a
+/// payment note can: none is made or taken with such a character, while one
+/// an earlier version stored is still listed.
+#[tokio::test]
+async fn a_description_reordering_text_is_refused_but_read_where_stored() {
+    use bitcoin::hashes::{sha256, Hash};
+    let (_net, alice, bob) = parties().await;
+    let trick = "Order \u{202e}0001\u{202c} paid";
+    let make = |c: char| json!({"action":"invoice","url":HUB,"amount_msat":10_000,"description":format!("a{c}b")});
+    for c in ['\u{061c}', '\u{200e}', '\u{202e}', '\u{2066}'] {
+        assert!(refused_as_reordering(&bob, make(c)).await, "{c:?}");
+    }
+    for action in ["send", "preview"] {
+        let request = json!({"action":action,"url":HUB,"code":code(&bob),
+            "amount_msat":10_000,"description":trick});
+        assert!(refused_as_reordering(&alice, request).await, "{action}");
+    }
+
+    let digest = sha256::Hash::hash(trick.as_bytes()).to_byte_array();
+    let invoice = bob
+        .receipt_invoice(HUB, Msat::sats(10), digest, None)
+        .await
+        .unwrap();
+    let offer = |id: Option<&str>| {
+        let body = json!({"url":HUB,"id":id,"data":hex::encode(invoice.to_bytes()),
+            "description":trick});
+        format!("licash-receipt:{body}")
+    };
+    for action in ["inspect", "preview", "pay"] {
+        let request = json!({"action":action,"text":offer(None)});
+        assert!(refused_as_reordering(&alice, request).await, "{action}");
+    }
+    let lock = alice.pay_receipt_invoice(HUB, &invoice).await.unwrap();
+    let request = json!({"action":"accept","text":offer(Some(&lock.id))});
+    assert!(refused_as_reordering(&bob, request).await);
+
+    let db = rusqlite::Connection::open(alice.dir.path().join("w.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO receipt_offers (id, text, incoming) VALUES (?1, ?2, 0)",
+        rusqlite::params![hex::decode(&lock.id).unwrap(), offer(Some(&lock.id))],
+    )
+    .unwrap();
+    let list = act(&alice, json!({"action":"list"})).await;
+    assert_eq!(list[0]["description"], trick);
+}

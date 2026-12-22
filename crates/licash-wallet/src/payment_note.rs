@@ -91,8 +91,8 @@ impl PaymentNote {
     }
 }
 
-/// Characters that reorder the text around them, and so could show a note
-/// as saying what it does not.
+/// Characters that reorder the text around them, and so could show a note,
+/// or a receipt's description, as saying what it does not.
 pub(crate) fn reorders(c: char) -> bool {
     matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

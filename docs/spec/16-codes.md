@@ -402,9 +402,9 @@ The text is `licash-receipt:` followed by one JSON object, written compact, with
 | `url` | string | The hub the payment is made at: the URL of a hub the reader trusts. |
 | `id` | string or `null` | The lock's proposal id, 64 hexadecimal digits, once a payment was made. `null`, or absent, of an invoice no payment has filled. |
 | `data` | string | Hexadecimal, lowercase when written, of an invoice (336 bytes, 672 digits) or an order (223 bytes, 446 digits) of [06-locks.md](06-locks.md#signed-receipts). |
-| `description` | string | What the order is for, in plain text of at most 160 bytes with no control character. |
+| `description` | string | What the order is for, in plain text of at most 160 bytes with no control character and none of U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 (they reorder text). |
 
-A writer writes the members in this order. A reader MUST refuse a text without the prefix, one that is not such an object, one with another member, one of more than 1,518 bytes, an `id` that is not 64 hexadecimal digits, a `data` of another length, an order or an invoice that does not decode, a `description` of more than 160 bytes or with a control character, and one whose SHA-256 is not the order's `description`. An offer with no `id` MUST be an invoice: an order is offered with the id of the lock that pays it, as the lock holds no order. Whitespace around the text is ignored.
+A writer writes the members in this order. A reader MUST refuse a text without the prefix, one that is not such an object, one with another member, one of more than 1,518 bytes, an `id` that is not 64 hexadecimal digits, a `data` of another length, an order or an invoice that does not decode, a `description` of more than 160 bytes, or with a control character or one that reorders text, and one whose SHA-256 is not the order's `description`. An offer with no `id` MUST be an invoice: an order is offered with the id of the lock that pays it, as the lock holds no order. Whitespace around the text is ignored.
 
 Its attribution is `invoice` when `data` is an invoice and `offer` when it is an order. The attribution is for the reader and for what it shows ([What a reader shows](#what-a-reader-shows)); it is not a member.
 

@@ -25,7 +25,7 @@ fn open(notice: &Notice, scan: &licash::address::ScanKey) -> Option<String> {
         .ok()?;
     let size = u16::from_be_bytes([clear[0], clear[1]]) as usize;
     let text = std::str::from_utf8(clear.get(2..2 + size)?).ok()?;
-    let offer = Offer::parse_legacy(text).ok()?;
+    let offer = Offer::given(text).ok()?;
     (payment_id(offer.id.as_deref()?).ok()? == id).then(|| offer.text().ok())?
 }
 
