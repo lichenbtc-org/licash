@@ -78,6 +78,10 @@ fn asked(net: &Net, path: &str) -> usize {
 }
 
 fn base(keyset: Keyset, checkpoint: Checkpoint) -> Base {
+    base_of(recovery::TX_LOCK_FROM, keyset, checkpoint)
+}
+
+fn base_of(id: u32, keyset: Keyset, checkpoint: Checkpoint) -> Base {
     let key =
         |n: u8| licash::crypto::x_only_pub(OwnerKeys::from_seed(&[n; 32]).unwrap().spend_secret());
     let party = |n: u8| Party {
@@ -86,7 +90,6 @@ fn base(keyset: Keyset, checkpoint: Checkpoint) -> Base {
         delayed: key(n + 2),
         payout_script: [&[0x51, 0x20][..], &key(n + 3)[..]].concat(),
     };
-    let id = recovery::TX_LOCK_FROM;
     assert!(recovery::reserve_free(id));
     let mut deposit = [31; 36];
     deposit[32..].copy_from_slice(&7u32.to_le_bytes());
@@ -1523,4 +1526,122 @@ async fn a_row_recorded_with_a_void_refused_as_spent_is_given_up_on_resume() {
     assert!(marks(&alice).0.is_some());
     assert_eq!(gone_notes(&alice), 1);
     assert_eq!(available(&alice.wallet), Msat::sats(6));
+}
+
+/// Alice holding 5, 5 and 20, whose lock over all three never reached the
+/// hub, given up on the hub's proof that a copy of her wallet spent both
+/// notes of 5: in one send, or in two.
+async fn copy_spent_two(sends: &[u64]) -> (Arc<Net>, Party_) {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    for amount in [5, 5, 20] {
+        alice
+            .wallet
+            .receive(&net.pay(HUB, &alice.wallet.address(), amount))
+            .unwrap();
+    }
+    let copies = tempfile::tempdir().unwrap();
+    let path = copies.path().join("w.sqlite");
+    rusqlite::Connection::open(alice.dir.path().join("w.sqlite"))
+        .unwrap()
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE notes SET spent_by = x'01', spent_kind = 'send' WHERE amount = 20000",
+            [],
+        )
+        .unwrap();
+    let copy: Wallet<Link> = Wallet::open_with_seed(&path, &[1; 32], Link(net.clone())).unwrap();
+    for _ in 0..4 {
+        net.fail(licash_api::LOCK, Fault::Lost);
+    }
+    let lost = alice
+        .wallet
+        .lock(
+            HUB,
+            &bob.wallet.address(),
+            Msat::sats(28),
+            lock_hash(&PREIMAGE),
+            None,
+        )
+        .await;
+    assert!(lost.is_err());
+    assert_eq!(available(&alice.wallet), Msat::ZERO);
+    for sats in sends {
+        copy.send(HUB, &bob.wallet.address(), Msat::sats(*sats))
+            .await
+            .unwrap();
+    }
+    for _ in 0..5 {
+        if marks(&alice).0.is_some() {
+            break;
+        }
+        let _ = alice.wallet.resume().await;
+    }
+    assert!(marks(&alice).0.is_some());
+    assert_eq!(gone_notes(&alice), 2);
+    assert_eq!(available(&alice.wallet), Msat::sats(20));
+    (net, alice)
+}
+
+/// What the statement owes a claim of `notes` and `locks` on all the
+/// evidence the hub finds against it.
+async fn owed_on_evidence(
+    net: &Arc<Net>,
+    alice: &Party_,
+    notes: &[ClaimNote],
+    locks: &[LockClaim],
+) -> u32 {
+    let keyset = net.hub(HUB).info().keysets[0].clone();
+    let view = net.view(HUB);
+    let id = recovery::PARTIAL_OWN_FROM;
+    let base = base_of(id, keyset, view.checkpoint(0));
+    let (request, filed, claim) = filing(&alice.wallet, &base, notes, locks);
+    let read = read(&view).await;
+    let owed = |evidence: &[Evidence]| recovery::owed(&base, &request, &filed, evidence, &read);
+    assert!(owed(&[]).unwrap().ineligible.is_none());
+    let mut kept = Vec::new();
+    for evidence in net.hub(HUB).found(&claim).unwrap().evidence {
+        kept.push(recovery::cite(id, &claim, evidence).unwrap());
+        if owed(&kept).is_err() {
+            kept.pop();
+        }
+    }
+    owed(&kept).unwrap().owed
+}
+
+/// Two spends that share a lock's inputs void it whole, so a lock whose
+/// inputs two sends took is not claimed in part: its free note is claimed
+/// plainly, and owed in full.
+#[tokio::test]
+async fn a_lock_whose_inputs_two_sends_took_is_claimed_as_its_free_notes() {
+    let (net, alice) = copy_spent_two(&[3, 3]).await;
+    let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+    assert_eq!((notes.len(), locks.len()), (1, 0));
+    assert_eq!(owed_on_evidence(&net, &alice, &notes, &locks).await, 20);
+}
+
+/// One send that took two of a lock's inputs voids only those.
+#[tokio::test]
+async fn a_lock_whose_inputs_one_send_took_is_claimed_in_part() {
+    let (net, alice) = copy_spent_two(&[8]).await;
+    let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+    assert_eq!((notes.len(), locks.len()), (0, 1));
+    assert_eq!(owed_on_evidence(&net, &alice, &notes, &locks).await, 18);
+}
+
+/// Two inputs gone with no record of what took them, as an earlier version
+/// left them, may have gone to two spends.
+#[tokio::test]
+async fn a_lock_whose_gone_inputs_have_no_record_is_claimed_as_its_free_notes() {
+    let (net, alice) = copy_spent_two(&[8]).await;
+    sql(
+        &alice,
+        "DROP TABLE note_spends; DELETE FROM schema_versions WHERE component = 'note_spends'",
+    );
+    let (notes, locks) = claim_at(&net, &alice, 30, Uncertified::Partial);
+    assert_eq!((notes.len(), locks.len()), (1, 0));
 }

@@ -24,7 +24,7 @@ use licash::{
     spend::{body_id, ProposalId},
 };
 use licash_api::{Evidenced, Inquire, Payment};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::{held, now, unavailable, Error, Held, Transport, Wallet};
 
@@ -37,6 +37,80 @@ const ROUNDS: usize = 8;
 const HELD: &str = "SELECT r.url, n.id FROM notes n
     JOIN keysets k ON k.id = n.keyset JOIN reach r ON r.hub = k.hub
     WHERE n.spent_by IS NULL AND n.gone_at IS NULL";
+
+const COMPONENT: &str = "note_spends";
+const VERSION: i64 = 1;
+
+/// No foreign keys, indexes or triggers: nothing an earlier build writing
+/// the wallet's tables could ever trip over.
+const SCHEMA: &str = "
+-- What a hub proved spent a note: the id of the proposal whose signature it
+-- showed, or empty for a claim of it elsewhere, which names none. A note
+-- has a row for each it was shown. A note gone without one proves nothing:
+-- an earlier version dropped it, keeping no record.
+CREATE TABLE note_spends (
+    note BLOB NOT NULL CHECK (length(note) = 64),
+    spend BLOB NOT NULL CHECK (length(spend) IN (0, 32)),
+    PRIMARY KEY (note, spend)
+) STRICT;
+";
+
+fn component_version(c: &Connection) -> Result<Option<i64>, Error> {
+    licash_store::component_version(c, COMPONENT).map_err(crate::codes::stored)
+}
+
+/// Record in `tx` what a hub proved spent each note of `spends`, none for a
+/// claim elsewhere: nothing if the file keeps the record as a later version
+/// does.
+fn record_spends(
+    tx: &Transaction<'_>,
+    spends: &[([u8; 64], Option<ProposalId>)],
+) -> Result<(), Error> {
+    match component_version(tx)? {
+        Some(VERSION) => {}
+        Some(_) => return Ok(()),
+        None => {
+            licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA)
+                .map_err(crate::codes::stored)?;
+        }
+    }
+    for (y, by) in spends {
+        let by = by.as_ref().map_or(&[][..], |id| id.as_bytes());
+        tx.execute(
+            "INSERT INTO note_spends (note, spend) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            params![y, by],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether one proposal other than `lock` is all that took the `gone` ones
+/// of its `inputs`, as a hub proved: two that share a lock's inputs, or a
+/// claim of one, void the lock whole. Where no record says what took a gone
+/// input, only if it is the one gone.
+pub(crate) fn taken_by_one(
+    c: &Connection,
+    lock: &[u8; 32],
+    inputs: &[[u8; 64]],
+    gone: &[[u8; 64]],
+) -> Result<bool, Error> {
+    let mut spends = BTreeSet::new();
+    let mut recorded = BTreeSet::new();
+    if component_version(c)? == Some(VERSION) {
+        let mut stmt =
+            c.prepare("SELECT spend FROM note_spends WHERE note = ?1 AND spend != ?2")?;
+        for y in inputs {
+            for spend in stmt.query_map(params![y, lock], |r| r.get::<_, Vec<u8>>(0))? {
+                spends.insert(spend?);
+                recorded.insert(*y);
+            }
+        }
+    }
+    if spends.len() > 1 || spends.iter().any(Vec::is_empty) {
+        return Ok(false);
+    }
+    Ok(gone.len() == 1 || !gone.is_empty() && gone.iter().all(|y| recorded.contains(y)))
+}
 
 /// What a hub proved of notes asked about.
 #[derive(Default)]
@@ -139,6 +213,7 @@ impl<T: Transport> Wallet<T> {
         let evidence = answer
             .decode(keyset, notes.len())
             .map_err(|problem| unavailable(url, problem))?;
+        let known = shown.voided_by.len();
         for ((y, held), evidence) in ys.iter().zip(&notes).zip(&evidence) {
             let mut spent = false;
             for e in evidence {
@@ -182,6 +257,10 @@ impl<T: Transport> Wallet<T> {
             if spent {
                 shown.spent.push(*y);
             }
+        }
+        let spends = &shown.voided_by[known..];
+        if !spends.is_empty() {
+            self.store.write(|tx| record_spends(tx, spends))?;
         }
         Ok(())
     }

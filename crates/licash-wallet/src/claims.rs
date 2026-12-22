@@ -599,9 +599,10 @@ impl<T: Transport> Wallet<T> {
     /// given up. A hub that kept such a request can then void none of
     /// their notes, for the claim owes the refund, at the cost of the
     /// refund's fee if it never did. With [`Uncertified::Partial`], a lock
-    /// given up some of whose inputs are gone is claimed too, for what its
-    /// other inputs are worth less that fee, its free inputs reserved to it
-    /// in the same transaction.
+    /// given up some of whose inputs are gone, all to one spend, is claimed
+    /// too, for what its other inputs are worth less that fee, its free
+    /// inputs reserved to it in the same transaction. Of any other such
+    /// lock, the free inputs are claimed as notes.
     ///
     /// The payments of the keyset's notes never signed are given up first,
     /// for good, their notes claimed as any: their hub can release none.
@@ -711,7 +712,8 @@ impl<T: Transport> Wallet<T> {
     /// claims at `tip`, each with its free inputs, to reserve to it: those
     /// expired at depth, never certified, unsettled, unclaimed, not taken
     /// on again, whose inputs are all the wallet's and none spent, some gone
-    /// and some free (all free is [`crate::legacy`]'s), no input shared with
+    /// and some free (all free is [`crate::legacy`]'s), the gone taken by one
+    /// proposal (`crate::inquiry::taken_by_one`), no input shared with
     /// another such lock. One that cannot be read is left as it is.
     fn partial_locks(
         &self,
@@ -770,7 +772,7 @@ impl<T: Transport> Wallet<T> {
         let inputs: Vec<[u8; 64]> = (refund.signed.proposal().inputs().iter())
             .map(Message::to_bytes)
             .collect();
-        let mut free = Vec::new();
+        let (mut free, mut gone) = (Vec::new(), Vec::new());
         for (y, message) in inputs.iter().zip(refund.signed.proposal().inputs()) {
             let unspent: bool = c.query_row(
                 "SELECT spent_by IS NULL FROM notes WHERE id = ?1 AND keyset = ?2",
@@ -780,11 +782,12 @@ impl<T: Transport> Wallet<T> {
             if !unspent {
                 return Ok(None);
             }
-            if !refund.gone.contains(message) {
-                free.push(*y);
+            match refund.gone.contains(message) {
+                true => gone.push(*y),
+                false => free.push(*y),
             }
         }
-        if refund.gone.is_empty() || free.is_empty() {
+        if free.is_empty() || !crate::inquiry::taken_by_one(c, id, &inputs, &gone)? {
             return Ok(None);
         }
         Ok(match refund.claim(keyset)? {
