@@ -337,6 +337,12 @@ impl Net {
         site.hub = Some(Arc::new(hub));
     }
 
+    /// The ledger's file of the hub at `url`.
+    #[allow(dead_code)]
+    pub fn ledger(&self, url: &str) -> std::path::PathBuf {
+        self.sites.lock().unwrap()[url].db.clone()
+    }
+
     /// Stop the hub at `url`, its files kept: requests to it fail until
     /// [`Net::restart`] starts it again.
     #[allow(dead_code)]

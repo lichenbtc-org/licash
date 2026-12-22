@@ -470,7 +470,8 @@ CREATE TABLE voided (
 /// reads no keyset, and of the ledger only the settlement, expiry and depth
 /// of a notice's lock, to refuse a notice of a dead lock and delete those
 /// of locks settled or expired at depth: its sequence numbers only grow, as
-/// `AUTOINCREMENT` keeps them, deletions included.
+/// `AUTOINCREMENT` keeps them, deletions included, and each opening raises
+/// them above the clock (`notices::start_numbers`).
 pub(crate) const NOTICES: &str = "notices";
 pub(crate) const NOTICES_VERSION: i64 = 1;
 

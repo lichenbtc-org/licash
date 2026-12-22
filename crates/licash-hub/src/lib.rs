@@ -798,8 +798,10 @@ impl Hub {
         let boot = hex::encode(self.boot);
         let standby = self.standby();
         tracing::info!(keysets = self.keysets.len(), %boot, standby, "hub started");
-        self.store
-            .write(|tx| notify(tx, &Notice::Started { boot }))?;
+        self.store.write(|tx| {
+            notices::start_numbers(tx)?;
+            notify(tx, &Notice::Started { boot })
+        })?;
         Ok(self)
     }
 

@@ -3,16 +3,49 @@
 //! for its payee to find. The hub reads nothing of a notice but what keeps
 //! it honest and bounded, and keeps nothing of who it is for. A notice of a
 //! lock settled or expired is refused, and one kept is deleted once its lock
-//! is settled or expired at depth.
+//! is settled or expired at depth. Its sequence numbers start, at each opening
+//! but a ledger's first, above the time of day in microseconds, so that they
+//! only grow even when an older copy of the ledger is restored.
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use licash::crypto::schnorr_verify;
 use licash_api::notices::{Entry, Notice, MAX_ENTRIES};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Savepoint};
 
 use crate::{locks, Error, Hub, Refusal};
 
 /// The most notices of dead locks one posted notice deletes.
 const PRUNED_PER_POST: i64 = 64;
+
+/// Number the notices kept from this opening on above the time of day in
+/// microseconds, and above each kept so far: the ledger may be a copy older
+/// than notices that wallets have read, which skip any numbered at or below
+/// those. A ledger never opened before, with no event, numbered none and
+/// starts at 1. The numbers stay below 2^53, which JSON readers of any kind
+/// hold, until the year 2255.
+pub(crate) fn start_numbers(tx: &Savepoint<'_>) -> Result<(), Error> {
+    let opened: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM events)", [], |r| r.get(0))?;
+    if !opened {
+        return Ok(());
+    }
+    let micros = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|t| i64::try_from(t.as_micros()).ok())
+        .ok_or_else(|| Error::Setup("the clock is before 1970".into()))?;
+    let raised = tx.execute(
+        "UPDATE sqlite_sequence SET seq = max(seq, ?1) WHERE name = 'notices'",
+        [micros],
+    )?;
+    if raised == 0 {
+        tx.execute(
+            "INSERT INTO sqlite_sequence (name, seq) VALUES ('notices', ?1)",
+            [micros],
+        )?;
+    }
+    Ok(())
+}
 
 impl Hub {
     /// Keep `notice` in the feed, if it is the one notice of an admitted

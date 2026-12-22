@@ -670,3 +670,70 @@ fn a_deleted_notice_is_not_posted_again() {
     assert_eq!(hub.lock_notices(0).unwrap().len(), 1);
     assert_eq!(refused(hub.post_notice(&first)), Refusal::LockExpired);
 }
+
+#[test]
+fn a_ledger_restored_from_an_older_copy_numbers_its_notices_above_those_read() {
+    let (files, hub, chain) = setup();
+    let locks: Vec<Locking> = (0..3)
+        .map(|_| signature_lock(&files, &hub, &chain))
+        .collect();
+    for l in &locks {
+        admitted(&hub, l);
+    }
+    drop(hub);
+    let older = files.db.with_extension("older");
+    sql(&files.db)
+        .execute("VACUUM INTO ?1", [older.to_str().unwrap()])
+        .unwrap();
+
+    let last = |hub: &Hub| hub.lock_notices(0).unwrap().last().unwrap().seq;
+    let mut read = 0;
+    for (n, l) in locks.iter().enumerate() {
+        let hub = open(&files, policy());
+        hub.post_notice(&notice(l, fresh(), sealed(1))).unwrap();
+        assert_eq!(hub.lock_notices(read).unwrap().len(), 1);
+        assert_eq!(hub.lock_notices(0).unwrap().len(), n + 1);
+        read = last(&hub);
+        assert!(read < 1 << 53);
+    }
+
+    for suffix in ["-wal", "-shm"] {
+        let mut file = files.db.clone().into_os_string();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+    std::fs::rename(&older, &files.db).unwrap();
+    let hub = open(&files, policy());
+    assert!(hub.lock_notices(0).unwrap().is_empty());
+    hub.post_notice(&notice(&locks[0], fresh(), sealed(2)))
+        .unwrap();
+    assert_eq!(
+        hub.lock_notices(read).unwrap().len(),
+        1,
+        "found by a wallet that read the notices lost"
+    );
+}
+
+#[test]
+fn a_hub_whose_clock_went_back_still_numbers_its_notices_up() {
+    let (files, hub, chain) = setup();
+    let l = signature_lock(&files, &hub, &chain);
+    admitted(&hub, &l);
+    hub.post_notice(&notice(&l, fresh(), sealed(1))).unwrap();
+    let next = signature_lock(&files, &hub, &chain);
+    admitted(&hub, &next);
+    drop(hub);
+    let ahead = 1i64 << 52;
+    sql(&files.db)
+        .execute(
+            "UPDATE sqlite_sequence SET seq = ?1 WHERE name = 'notices'",
+            [ahead],
+        )
+        .unwrap();
+    let hub = open(&files, policy());
+    hub.post_notice(&notice(&next, fresh(), sealed(2))).unwrap();
+    let seqs: Vec<u64> = (hub.lock_notices(0).unwrap().iter())
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(seqs, [1, ahead as u64 + 1]);
+}

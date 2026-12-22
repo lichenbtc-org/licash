@@ -1920,3 +1920,32 @@ mod compact {
         );
     }
 }
+
+/// A payee that read the feed of a hub restored since from a copy older than
+/// those notices finds the payments made to it after.
+#[tokio::test]
+async fn a_payee_finds_a_payment_noticed_after_its_hub_was_restored_from_an_older_copy() {
+    let (net, alice, bob) = parties().await;
+    let carol = funded_payers(&net, &alice).await;
+    let send = json!({"action":"send","url":HUB,"code":code(&bob),"amount_msat":10_000,
+        "description":"tea"});
+    act(&alice, send.clone()).await;
+    assert_eq!(
+        act(&bob, json!({"action":"sync"})).await[0]["state"],
+        "pending"
+    );
+    rusqlite::Connection::open(net.ledger(HUB))
+        .unwrap()
+        .execute_batch("DELETE FROM notices; DELETE FROM sqlite_sequence WHERE name = 'notices';")
+        .unwrap();
+    net.restart(HUB);
+    net.open_signature_locks(HUB);
+    let sent = act(&carol, send).await;
+    assert_eq!(sent["delivered"], true);
+    let found = act(&bob, json!({"action":"sync"})).await;
+    assert!(found
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == sent["id"]));
+}
