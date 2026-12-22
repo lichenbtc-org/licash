@@ -277,6 +277,9 @@ impl Openings {
         if !new && quote.graph.id == licash::recovery::SIGNATURE_LOCKS_FROM {
             terms = terms.with_partial_quotes(false);
         }
+        if !new && quote.graph.id == licash::recovery::PARTIAL_OWN_FROM {
+            terms = terms.with_signed_input_quotes(false);
+        }
         let height = quote.chain.checkpoint.height();
         let tip = self
             .source

@@ -3030,16 +3030,17 @@ impl licash_wallet::Transport for NoLock {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_force_close_claims_the_refund_of_a_lock_its_hub_never_certified() -> Result<()> {
-    uncertified_refund([18; 32], || ()).await?;
+    uncertified_refund([18; 32], true, || ()).await?;
     Ok(())
 }
 
 /// The force close of a holder past the expiry of a lock of hers her hub
-/// never heard of, played to its end, her timeout paying her notes and the
-/// lock's refund; `before` run before she files. Her hub's directory and
-/// ledger.
+/// never heard of, played to its end: `owed` its refund, her timeout pays
+/// it with her notes, else her hub's response pays her notes alone.
+/// `before` is run before she files. Her hub's directory and ledger.
 async fn uncertified_refund(
     seed: [u8; 32],
+    owed: bool,
     before: impl FnOnce(),
 ) -> Result<(tempfile::TempDir, Arc<Hub>)> {
     use licash_contracts::holder::recovery::{self, Stage};
@@ -3135,31 +3136,34 @@ async fn uncertified_refund(
         }
     }
     let done = done.context("never paid")?;
-    ensure!(
-        done.response.is_none() && done.timeout.is_some() && done.payout == done.timeout,
-        "{done:?}"
-    );
+    if owed {
+        ensure!(
+            done.response.is_none() && done.timeout.is_some() && done.payout == done.timeout,
+            "{done:?}"
+        );
+    } else {
+        ensure!(
+            done.corrected == Some(forced.claimed - refund),
+            "{refund} of refund: {done:?}"
+        );
+        ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
+    }
     Ok((dir, hub))
 }
 
 /// The refund of such a lock claimed with a signature that is not its
-/// input's hold key's: the statement of a lean contract, which verifies no
-/// hold signature of a lock's inputs, owes it all the same, and her
-/// timeout pays it. Her hub, shown the lock in her filing, signed by the
-/// input's owner, retires that note by it: no spend takes it after, and
-/// the lock is its answer to any other claim of it. A hub that retired
-/// only what hold keys signed for left the note hers to spend or to claim
-/// again.
+/// input's hold key's is owed nothing: her hub answers what her notes
+/// alone are worth. The input, which no hold key gave up, stays its
+/// owner's, for the hub to take a spend of, and no evidence of the hub's.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
-async fn a_hub_retires_the_input_of_a_lock_whose_refund_is_claimed_without_its_hold_key(
-) -> Result<()> {
-    use licash::recovery::{Evidence, SourceWitness};
+async fn a_refund_claimed_without_its_input_s_hold_key_is_owed_nothing() -> Result<()> {
+    use licash::recovery::SourceWitness;
 
     let input = Arc::new(std::sync::Mutex::new(None));
     let mut forging = None;
     let seen = input.clone();
-    let (dir, hub) = uncertified_refund([23; 32], || {
+    let (dir, hub) = uncertified_refund([23; 32], false, || {
         forging = Some(Forging::of(Box::new(move |filing, mut bytes| {
             let [SourceWitness::Signed { notes, .. }] = &filing.witness().sources[..] else {
                 panic!("not one lock on its own inputs");
@@ -3187,15 +3191,13 @@ async fn a_hub_retires_the_input_of_a_lock_whose_refund_is_claimed_without_its_h
     let note = input.lock().unwrap().clone().context("nothing filed")?;
     let y = note.message().to_bytes();
     let message = note.message().clone();
-    // Retired, by the lock and no hold key's word, and spent by nothing.
-    ensure!(hub.spent(&[message])? == [true]);
+    ensure!(hub.spent(&[message])? == [false]);
     let db = rusqlite::Connection::open(dir.path().join("hub").join("hub.sqlite"))?;
     let rows = |sql: &str| -> Result<i64> { Ok(db.query_row(sql, [&y[..]], |r| r.get(0))?) };
-    ensure!(rows("SELECT count(*) FROM shown_inputs WHERE y = ?1")? == 1);
+    ensure!(rows("SELECT count(*) FROM shown_inputs WHERE y = ?1")? == 0);
     ensure!(rows("SELECT count(*) FROM claimed WHERE y = ?1")? == 0);
     ensure!(rows("SELECT count(*) FROM spent WHERE y = ?1")? == 0);
-    // Against a claim of it in any other contract: the lock, which voids
-    // it to whoever checks.
+    // Nor against a claim of it in any other contract.
     let keyset = hub.info().keysets[0].clone();
     let context = licash::claim::Context {
         base: [9; 32],
@@ -3213,11 +3215,7 @@ async fn a_hub_retires_the_input_of_a_lock_whose_refund_is_claimed_without_its_h
         authorizations: vec![note.message().clone()],
     };
     let again = licash::claim::UnsignedClaim::new(context, &keyset, 1, parts, 16)?;
-    let found = hub.evidence(&again)?;
-    let [lock @ Evidence::Spend { unlock: None, .. }] = &found[..] else {
-        anyhow::bail!("not the lock alone: {} found", found.len());
-    };
-    ensure!(licash::recovery::voids_note(&keyset, note.message(), lock)?);
+    ensure!(hub.evidence(&again)?.is_empty());
     Ok(())
 }
 
