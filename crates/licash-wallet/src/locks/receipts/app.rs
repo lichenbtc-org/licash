@@ -173,15 +173,6 @@ impl Offer {
         ))
     }
 
-    /// What of `text`, as the offer was read from it, is stored: the legacy
-    /// text as it came, or the legacy text of a compact one.
-    fn stored(&self, text: &str) -> Result<String, Error> {
-        match text.trim().starts_with(LEGACY_RECEIPT) {
-            true => Ok(text.to_owned()),
-            false => self.text(),
-        }
-    }
-
     /// The offer of the legacy or the compact text of one.
     pub(super) fn parse(text: &str) -> Result<Self, Error> {
         match text.trim().starts_with(LEGACY_RECEIPT) {
@@ -190,14 +181,19 @@ impl Offer {
         }
     }
 
+    /// The offer of the legacy text of one, its id in lowercase, as the
+    /// wallet writes every id, whatever the text says.
     pub(super) fn parse_legacy(text: &str) -> Result<Self, Error> {
         if text.len() > MAX_TEXT {
             return Err(bad());
         }
-        let offer: Self =
+        let mut offer: Self =
             serde_json::from_str(text.trim().strip_prefix(LEGACY_RECEIPT).ok_or_else(bad)?)
                 .map_err(invalid)?;
         offer.check()?;
+        if let Some(id) = &mut offer.id {
+            id.make_ascii_lowercase();
+        }
         Ok(offer)
     }
 
@@ -683,7 +679,7 @@ impl<T: Transport> Wallet<T> {
             }
             Action::Accept { text } => {
                 let offer = Offer::parse(&text)?;
-                let text = offer.stored(&text)?;
+                let text = offer.text()?;
                 let offer = self.at_hub(offer)?;
                 let review = self.inspect_offer(&offer).await?;
                 let id = self.accept_reviewed(&offer, &text, &review).await?;
@@ -751,7 +747,9 @@ impl<T: Transport> Wallet<T> {
         })?;
         let mut list = Vec::new();
         for (text, incoming, mut delivered) in offers {
-            let offer = self.at_hub(Offer::parse(&text)?)?;
+            let offer = Offer::parse(&text)?;
+            let text = offer.text()?;
+            let offer = self.at_hub(offer)?;
             let id = offer.id.as_deref().ok_or_else(bad)?;
             let pid = payment_id(id)?;
             let mut item = if incoming {

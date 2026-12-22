@@ -26,7 +26,7 @@ fn open(notice: &Notice, scan: &licash::address::ScanKey) -> Option<String> {
     let size = u16::from_be_bytes([clear[0], clear[1]]) as usize;
     let text = std::str::from_utf8(clear.get(2..2 + size)?).ok()?;
     let offer = Offer::parse_legacy(text).ok()?;
-    (payment_id(offer.id.as_deref()?).ok()? == id).then(|| text.to_owned())
+    (payment_id(offer.id.as_deref()?).ok()? == id).then(|| offer.text().ok())?
 }
 
 impl<T: Transport> Wallet<T> {

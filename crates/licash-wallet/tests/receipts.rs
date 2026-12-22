@@ -2035,3 +2035,35 @@ async fn an_offer_of_a_hub_not_trusted_is_refused_whatever_its_url_looks_like() 
     let request = json!({"action":"inspect","text":text}).to_string();
     assert!(wallet.receipt_action(&request).await.is_err());
 }
+
+/// A payer that writes the lock's id in capitals: the line of the payment
+/// has the id of the payment received, whether stored now or by an earlier
+/// version, which kept the text as it came.
+#[tokio::test]
+async fn a_lock_id_in_capitals_is_kept_and_listed_in_lowercase() {
+    let (_net, alice, bob) = parties().await;
+    let made = invoice_text(&bob, "tea", false).await;
+    let sent = act(&alice, json!({"action":"pay","text":text(&made)})).await;
+    let id = sent["id"].as_str().unwrap();
+    let capitals = text(&sent).replace(id, &id.to_uppercase());
+    assert_ne!(capitals, text(&sent));
+    let shown = act(&bob, json!({"action":"inspect","text":capitals})).await;
+    assert_eq!(shown["id"], id);
+    let accepted = act(&bob, json!({"action":"accept","text":capitals})).await;
+    assert_eq!(accepted["id"], id);
+    assert_eq!(bob.receipts().unwrap()[0].id, id);
+
+    let db = rusqlite::Connection::open(bob.dir.path().join("w.sqlite")).unwrap();
+    let stored: String = db
+        .query_row("SELECT text FROM receipt_offers", [], |r| r.get(0))
+        .unwrap();
+    assert!(stored.contains(id) && !stored.contains(&id.to_uppercase()));
+    db.execute("UPDATE receipt_offers SET text = ?1", [&capitals])
+        .unwrap();
+    let list = act(&bob, json!({"action":"list"})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (list[0]["id"].as_str(), list[0]["text"].as_str()),
+        (Some(id), Some(text(&sent)))
+    );
+}
