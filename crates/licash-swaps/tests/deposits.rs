@@ -978,6 +978,22 @@ async fn a_lock_never_claimed_is_refunded_and_the_coin_left_to_its_payer() {
     assert_eq!(eco.state(&hash), DepositState::Canceled);
 }
 
+/// The payer's refund of the coin of `deposit`.
+fn taken_back(eco: &Eco, deposit: &licash_swaps::Deposit) -> Transaction {
+    let (outpoint, _) = deposit.funding.unwrap();
+    deposit
+        .htlc()
+        .unwrap()
+        .refund_tx(
+            outpoint,
+            Amount::from_sat(deposit.pays),
+            eco.payee_script(),
+            FeeRate::from_sat_per_vb_u32(1),
+            &SecretKey::from_slice(&REFUND).unwrap(),
+        )
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_coin_taken_back_after_the_lock_was_claimed_is_lost_and_alerted() {
     let eco = Eco::new(TERMS).await;
@@ -988,25 +1004,52 @@ async fn a_coin_taken_back_after_the_lock_was_claimed_is_lost_and_alerted() {
     // The provider follows no more until the coin timed out, and its payer
     // took it back.
     eco.mine(deposit.timeout + 1 - eco.height()).await;
-    let (outpoint, _) = deposit.funding.unwrap();
-    let refund = deposit
-        .htlc()
-        .unwrap()
-        .refund_tx(
-            outpoint,
-            Amount::from_sat(deposit.pays),
-            eco.payee_script(),
-            FeeRate::from_sat_per_vb_u32(1),
-            &SecretKey::from_slice(&REFUND).unwrap(),
-        )
-        .unwrap();
-    eco.net.confirm(A, vec![refund]);
+    eco.net.confirm(A, vec![taken_back(&eco, &deposit)]);
     eco.mine(0).await;
+    for _ in 1..6 {
+        eco.follow().await;
+        assert_eq!(eco.state(&hash), DepositState::Paid);
+        assert!(eco.alerts().is_empty(), "{:?}", eco.alerts());
+        eco.mine(1).await;
+    }
     eco.follow().await;
     assert_eq!(eco.state(&hash), DepositState::Lost);
     let alerts = eco.alerts();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert!(alerts[0].contains("is lost"), "{alerts:?}");
+}
+
+#[tokio::test]
+async fn a_coin_taken_back_by_a_block_then_replaced_is_claimed_again() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.funded(1_000, 5).await;
+    let deposit = eco.provider.deposit_record(&hash).unwrap().unwrap();
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting().len(), 1);
+    // The claim is never mined, and the network drops it.
+    eco.mine(deposit.timeout + 1 - eco.height()).await;
+    eco.pool.txs.lock().unwrap().clear();
+    eco.net.confirm(A, vec![taken_back(&eco, &deposit)]);
+    eco.mine(0).await;
+    let height = eco.height();
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    assert!(eco.pool.waiting().is_empty());
+    eco.net.reorg(A, height - 1);
+    eco.mine(2).await;
+    eco.follow().await;
+    let waiting = eco.pool.waiting();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        waiting[0].input[0].previous_output,
+        deposit.funding.unwrap().0
+    );
+    eco.net.confirm(A, waiting);
+    eco.mine(TERMS.depth).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Swept);
 }
 
 #[tokio::test]

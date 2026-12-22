@@ -1679,7 +1679,7 @@ impl<T: Transport> Provider<T> {
 
 /// How deep a reorganization a payout's coin is looked back through for,
 /// where the block it was looked through to is not known; how deep its
-/// refund is followed once buried; how deep a split deposit's refund is before
+/// refund is followed once buried; how deep a deposit's refund is before
 /// the deposit is lost; and how long past its expiry what pays the
 /// provider is still held to for a lock refused and never voided.
 pub(crate) const REORG: u32 = 6;

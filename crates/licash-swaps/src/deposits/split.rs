@@ -1,10 +1,7 @@
 //! A split's empty legacy address prevents older code from locking to any
 //! single payee. Its immutable request and offsets precede all wallet writes.
 use super::*;
-use crate::{
-    payouts::{confirmations, REORG},
-    ptlc, Tweaked,
-};
+use crate::{ptlc, Tweaked};
 use licash::crypto::{random_scalar, Point, ScalarBytes};
 use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, Ticket, Tickets};
 

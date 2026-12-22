@@ -52,7 +52,9 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
-    declined, now, store, unavailable, Chain, Error, Hold, Provider, MIN_ROOM, RECEIVE_BLOCKS,
+    declined, now,
+    payouts::{confirmations, REORG},
+    store, unavailable, Chain, Error, Hold, Provider, MIN_ROOM, RECEIVE_BLOCKS,
 };
 mod private;
 mod split;
@@ -1162,8 +1164,8 @@ impl<T: Transport> Provider<T> {
     /// wallet's fallback address: at the rate the blocks left before it
     /// times out call for ([`deadline::rate`]), all of the coin but dust at
     /// most, made again in place of the one before as that rate rises.
-    /// Swept once the claim is deep enough; lost if its payer took the
-    /// coin back.
+    /// Swept once the claim is deep enough; lost once its payer took the
+    /// coin back [`REORG`] blocks deep.
     async fn sweep_deposit(
         &self,
         taker: &Taker,
@@ -1184,6 +1186,16 @@ impl<T: Transport> Provider<T> {
         if let Some((at, spend)) = first_spend(chain, outpoint, &script, height..=tip).await? {
             // By the key path, only the provider's: signed with its key.
             if !htlc.claimed_by(&spend, outpoint) && !htlc.spent_by_key(&spend, outpoint) {
+                // Until no reorganization undoes it, the coin may be the
+                // claim's yet.
+                if confirmations(tip, at) < REORG {
+                    tracing::warn!(
+                        hash = %name, txid = %spend.compute_txid(), at,
+                        "deposit taken back after its lock was claimed, not deep enough to be \
+                         lost yet"
+                    );
+                    return Ok(());
+                }
                 let why = "its payer took the coin back after the lock was claimed";
                 return self.lost_deposit(taker, hash, why);
             }
