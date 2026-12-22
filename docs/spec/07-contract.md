@@ -473,6 +473,7 @@ The program in the Base is the one the hub proves with ([11-statement.md](11-sta
 | 20 | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
 | 21 | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
 | 22 | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
-| 23 and above | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
+| 23 | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
+| 24 and above | `00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554` |
 
 On regtest the reference opens under a mock authority in which any proof verifies: its `program` is 32 bytes of `0x0b` and its `setup` 32 bytes of `0x0d`; a contract under it is for tests only. The reference opens no contract on mainnet.

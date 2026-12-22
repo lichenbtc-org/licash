@@ -216,6 +216,10 @@ mod tests {
             // inputs held, and the most of it a statement reads.
             "partial-own",
             "partial-own-worst",
+            // The rule `SIGNED_INPUTS_FROM` turns on: such a lock counts
+            // only if each of its inputs signed the claim.
+            "unsigned-own-worst",
+            "unsigned-own-cited",
         ] {
             let bytes = read(dir.path().join(format!("{name}.bin"))).unwrap();
             let expected = crate::hp::expected(&bytes);

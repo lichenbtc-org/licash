@@ -68,7 +68,8 @@ hub's prover lacking one responds to no contested claim of its contracts
 | signet | `hp`, spends of 64 outputs a branch and transaction locks (graph id 20), in `SIGNET_BEFORE` (`SIGNET_GRAPH_20`) | `008569027fa35b1ef3e1153371b470b35df11ab9d0ec2073b48086c1e6234854` |
 | signet | `hp`, point locks (graph id 21), in `SIGNET_BEFORE` (`SIGNET_GRAPH_21`) | `00a4c02f89eb761676603b3767ac50b7c65cd503b7c9c2077ad2a23f44828324` |
 | signet | `hp`, signature locks (graph id 22), in `SIGNET_BEFORE` (`SIGNET_GRAPH_22`) | `00959fd81f8585437868783b726f684b2751d1703cf773a2facff59a938adad8` |
-| signet | `hp`, partial recovery of a lock of her own notes and minimal CompactSizes (graph id 23 and on), `SIGNET` | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
+| signet | `hp`, partial recovery of a lock of her own notes and minimal CompactSizes (graph id 23), in `SIGNET_BEFORE` (`SIGNET_GRAPH_23`) | `00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30` |
+| signet | `hp`, a lock of her own notes counted only if its inputs signed the claim (graph id 24 and on), `SIGNET` | `00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554` |
 
 Value notes ([value-notes.md](value-notes.md)) are a reset, as the move to SP1
 was: no contract opened before is read or proven by this release, so
@@ -134,6 +135,17 @@ still, `51c88711…` (a build of it from this commit gives `3f80c35e…`, as
 `crates/licash` changed, and is not used). `00a51b69…` was built by
 `sp1/build-guest.sh hp` from commit `abf5befa`, twice, to the same ELF
 (`5dbd58da…`).
+
+Graph 24 (a lock of her own notes counted only if the hold key of each of
+its inputs signed the claim, [`licash::recovery::SIGNED_INPUTS_FROM`]) is the
+next: `00a51b69…` moved to `SIGNET_BEFORE` (`SIGNET_GRAPH_23`), and `SIGNET`
+is `00f6c4be…`. `Trust::program_for` names `00a51b69…` for 23 and `00f6c4be…` from
+24 on (`Trust::before_signed_inputs` holds the one of 23). A holder refuses a
+quote of graph 24 under a program that does not ask it
+(`Trust::signed_inputs`). The chain program is that of
+`sp1/hp-guest/chain.id` still, `51c88711…`. `00f6c4be…` was built by
+`sp1/build-guest.sh hp` from commit `584e1c43`, twice, to the same ELF
+(`2bf97fee…`).
 
 Mutinynet's contracts open under the same programs: the statement reads
 the profile of the checkpoint it is given, the Base's digest binds it, and a
@@ -477,6 +489,15 @@ own notes, 196 signatures here. It is bound by the publication's size (one
 lock of 64 notes, 116.9 M; three of 32, 173.6 M; 48 of one, 147.2 M), and the
 hub's plan holds it at 2.2 times. `00959fd8…` refuses it, and takes
 `partial-own` as owed at least what it owes (0).
+
+Program `00f6c4be…` (graph 24), executed on the exports of
+`a_lock_an_input_did_not_sign_for_is_owed_nothing_in_the_statement`, checks
+98 hold signatures of two locks of 49 notes the hub flags in 138.90 M
+(`unsigned-own-worst`, 75 973 bytes), and with the evidence of
+`partial-own-worst` against them too in 186.96 M (`unsigned-own-cited`,
+116 593 bytes), which the hub does not cite against a lock it flags. That is
+the dearest statement measured, under half of what the hub plans for its
+size. `partial-own-worst` (graph 23) is 175.36 M under it.
 
 The times below were measured before value notes, on the gas of the "before" column; they
 are not measured again, and a CPU proof of
