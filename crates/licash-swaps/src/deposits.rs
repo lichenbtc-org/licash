@@ -28,7 +28,7 @@
 //! it first takes them: a file of an older provider opens as it was.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -38,7 +38,7 @@ use bitcoin::{
     hashes::Hash,
     key::Secp256k1,
     secp256k1::SecretKey,
-    Amount, OutPoint, Transaction, Txid, XOnlyPublicKey,
+    Amount, FeeRate, OutPoint, Transaction, Txid, XOnlyPublicKey,
 };
 use licash::{address::Address, amount::Msat};
 use licash_api::{
@@ -395,6 +395,9 @@ pub(crate) struct Taker {
     terms: DepositTerms,
     /// What the operator was alerted of, once each.
     alerted: Mutex<HashSet<String>>,
+    /// The child last broadcast with each split's sweep, by its deposit:
+    /// none pays less than the one before while the sweep waits.
+    children: Mutex<HashMap<[u8; 32], Transaction>>,
     /// How long a deposit paid on waits for its wallet's claim by the
     /// coin's key path ([`Provider::cosign_deposit`]) before the provider
     /// claims by the script ([`Provider::wait_for_cosigned_sweeps`]).
@@ -435,6 +438,7 @@ impl<T: Transport> Provider<T> {
         self.deposits = Some(Taker {
             terms,
             alerted: Mutex::default(),
+            children: Mutex::default(),
             grace: Duration::ZERO,
         });
         Ok(self)

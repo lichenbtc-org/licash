@@ -498,18 +498,19 @@ impl<T: Transport> Provider<T> {
             }
             if tip.saturating_add(1) >= at.saturating_add(taker.terms.depth) {
                 self.finish_deposit(&d.hash, DepositState::Swept, "PTLC claimed")?;
+                taker
+                    .children
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&d.hash);
             }
             return Ok(());
         }
         let left = d.timeout.saturating_sub(tip);
         let rate = self.deadline_rate(chain, left).await;
-        let sent = if let Some(child) =
-            self.wallet
-                .fallback_child(tx, Amount::from_sat(d.pays), rate)?
-        {
-            chain.broadcast_package(&[tx.clone(), child]).await
-        } else {
-            chain.broadcast(tx).await
+        let sent = match self.sweep_child(taker, d, tx, rate)? {
+            Some(child) => chain.broadcast_package(&[tx.clone(), child]).await,
+            None => chain.broadcast(tx).await,
         };
         if let Err(e) = sent {
             tracing::warn!(%e, "PTLC sweep broadcast failed");
@@ -522,5 +523,32 @@ impl<T: Transport> Provider<T> {
             )?;
         }
         Ok(())
+    }
+
+    /// The child to broadcast with the split's sweep `tx`, whose signature
+    /// fixes its fee: bringing both to `rate`, or as near as the sweep's
+    /// output affords, and the one broadcast before unless this may take
+    /// its place.
+    fn sweep_child(
+        &self,
+        taker: &Taker,
+        d: &Deposit,
+        tx: &Transaction,
+        rate: FeeRate,
+    ) -> Result<Option<Transaction>, Error> {
+        let made = self
+            .wallet
+            .fallback_child_capped(tx, Amount::from_sat(d.pays), rate)?;
+        let mut children = taker
+            .children
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = made {
+            let kept = children.get(&d.hash);
+            if kept.is_none_or(|old| deadline::takes_place(old, &child, tx.output[0].value)) {
+                children.insert(d.hash, child);
+            }
+        }
+        Ok(children.get(&d.hash).cloned())
     }
 }

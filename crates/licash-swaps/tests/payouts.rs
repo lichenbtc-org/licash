@@ -2759,6 +2759,7 @@ async fn locks_made_ahead_are_declined_once_too_close_to_their_expiry() {
 /// on Bitcoin, which gives the provider the scalar that claims the lock.
 mod ptlc_payouts {
     mod confidential;
+    mod sweeps;
 
     use super::*;
     use bitcoin::{

@@ -1616,6 +1616,29 @@ impl<T: Transport> Wallet<T> {
         input_value: Amount,
         rate: FeeRate,
     ) -> Result<Option<Transaction>, Error> {
+        self.sweep_child(parent, input_value, rate, false)
+    }
+
+    /// [`Wallet::fallback_child`] at `rate`, or leaving only dust if the
+    /// fee at `rate` takes more: for a sweep racing a deadline, whose
+    /// provider loses more than the fee if it is late. None if `parent`
+    /// already pays `rate` alone, or pays no more than dust itself.
+    pub fn fallback_child_capped(
+        &self,
+        parent: &Transaction,
+        input_value: Amount,
+        rate: FeeRate,
+    ) -> Result<Option<Transaction>, Error> {
+        self.sweep_child(parent, input_value, rate, true)
+    }
+
+    fn sweep_child(
+        &self,
+        parent: &Transaction,
+        input_value: Amount,
+        rate: FeeRate,
+        capped: bool,
+    ) -> Result<Option<Transaction>, Error> {
         let ([_], [output]) = (parent.input.as_slice(), parent.output.as_slice()) else {
             return Err(Error::Invalid(
                 "a sweep has one input and one output".into(),
@@ -1665,8 +1688,10 @@ impl<T: Transport> Wallet<T> {
             .expect("the parent pays less than its own share of the package")
             .to_sat();
         let dust = output.script_pubkey.minimal_non_dust().to_sat();
-        let Some(value) = held.value.checked_sub(child_fee).filter(|v| *v >= dust) else {
-            return Ok(None);
+        let value = match held.value.checked_sub(child_fee) {
+            Some(value) if value >= dust => value,
+            _ if capped && held.value > dust => dust,
+            _ => return Ok(None),
         };
         let child = sign(&[held], &[secret], back(value))?;
         tracing::info!(parent = %parent.compute_txid(), child = %child.compute_txid(), "fallback sweep child signed");
