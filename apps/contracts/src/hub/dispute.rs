@@ -26,12 +26,12 @@
 //! [`Openings::sign_fold`]). Only both parties sign a key-path spend: the
 //! watcher takes any as the fold, and the contract as ended.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::block::Header;
-use bitcoin::{Amount, Block, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction, TxOut};
+use bitcoin::{Amount, Block, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction, TxOut, Wtxid};
 use licash::amount::Msat;
 use licash::base::Base;
 use licash::claim::UnsignedClaim;
@@ -120,17 +120,29 @@ type Loaded = ([u8; 32], Arc<(Hub, HubOpening)>);
 /// A coin, by the opening it is of.
 type Coin = ([u8; 32], OutPoint);
 
+/// The publications whose notes the hub's ledger retired since the hub
+/// started, by the contract each was made in, and the contracts whose it
+/// could not. A claim decided on meanwhile could be paid for notes one of
+/// the latter names too, which the ledger has nothing to cite of.
+#[derive(Default)]
+struct Retired {
+    done: HashMap<[u8; 32], Wtxid>,
+    failed: BTreeSet<[u8; 32]>,
+}
+
 /// The caches of the responder: each signed opening as loaded, while its
 /// state is unchanged; each coin's first spend once seen, and how far its
 /// blocks were looked through, by the opening it is of, while it is
 /// played; each header by its hash, of chains checked only, up to
-/// [`MAX_HEADERS`]; what was noted once.
+/// [`MAX_HEADERS`]; what was noted once; and whose claimed notes are
+/// retired.
 #[derive(Default)]
 pub(super) struct Watch {
     loaded: Mutex<HashMap<[u8; 32], Loaded>>,
     spends: Mutex<HashMap<Coin, (Through, Spend)>>,
     headers: Mutex<HashMap<BlockHash, Header>>,
     noted: Mutex<HashSet<([u8; 32], &'static str)>>,
+    retired: Mutex<Retired>,
     /// A dishonest hub's, for tests: it asserts proofs of another
     /// statement ([`Openings::assert_false_proofs`]).
     #[cfg(feature = "faults")]
@@ -295,6 +307,7 @@ impl Openings {
         // The cheap check first: her contract stands, and past its close
         // the default ends it.
         if self.unspent(contract, true).await? {
+            self.retired().failed.remove(id);
             let was = self.store().was_unfunded(id)?;
             if was && self.unspent(contract, false).await? {
                 self.store().funded(id)?;
@@ -317,7 +330,9 @@ impl Openings {
             || r.input.first().map(|i| i.previous_output) == Some(contract)
                 && r.output == default.tx.output
         {
-            // Each party's share went to its wallet: nothing left to play.
+            // Each party's share went to its wallet: nothing left to play,
+            // nor to retire of a publication a reorganization took out.
+            self.retired().failed.remove(id);
             self.end_if_deep(id, hub, o, r_at, tip).await?;
             return Ok(Played::Idle);
         }
@@ -806,11 +821,12 @@ impl Openings {
 
     /// The notes her publication names, retired in the hub's ledger once
     /// it is as deep as the hub decides on: before it decides, and
-    /// whatever ends the dispute. Once a run; the ledger keeps them. A
-    /// reclaim, or bytes its statement reads no claim in, name nothing: a
-    /// claim it reads, of items valid or not, names all she signed for.
-    /// Not retired, the dispute goes on, the operator is told, and the
-    /// next poll tries again.
+    /// whatever ends the dispute. Once a run for each publication; the
+    /// ledger keeps them. A reclaim, or bytes its statement reads no claim
+    /// in, name nothing: a claim it reads, of items valid or not, names all
+    /// she signed for. Not retired, the operator is told, the next poll
+    /// tries again, and until then the hub decides on no claim while it has
+    /// time to wait ([`Self::unretired`]), nor ends this contract.
     async fn retire_claimed(
         &self,
         id: &[u8; 32],
@@ -822,57 +838,50 @@ impl Openings {
         let Some(claims) = self.claims.get() else {
             return;
         };
-        if self.seen(id, "retired") {
-            return;
-        }
-        match self.claimed(id, o, r, r_at, tip).await {
-            Ok(None) => {}
-            Ok(Some(Some(named))) => {
-                let unit = o.base.parts().graph.unit_sats;
-                let asked = Msat::sats(u64::from(named.claim().amount()) * unit);
-                if let Err(e) = claims(id, &named, asked) {
-                    if self.once(id, "unretired") {
-                        self.alert(&format!(
-                            "contract {}: her claimed notes are not retired, so the hub may \
-                             accept spends of notes it pays her for on Bitcoin: {e:#}",
-                            crate::hex_id(id)
-                        ));
-                    }
-                    return;
+        let retired = self.retire(claims.as_ref(), id, o, r, r_at, tip).await;
+        let mut kept = self.retired();
+        match retired {
+            Ok(None) => {
+                kept.failed.remove(id);
+            }
+            Ok(Some(publication)) => {
+                kept.failed.remove(id);
+                kept.done.insert(*id, publication);
+            }
+            Err(e) => {
+                kept.failed.insert(*id);
+                drop(kept);
+                tracing::warn!(id = %crate::hex_id(id), "her claimed notes not retired: {e:#}");
+                if self.once(id, "unretired") {
+                    self.alert(&format!(
+                        "contract {}: her claimed notes are not retired, so the hub may \
+                         accept spends of notes it pays her for on Bitcoin, or pay another \
+                         claim of them. It waits to decide on every claim while half the \
+                         blocks to respond in are left: {e:#}",
+                        crate::hex_id(id)
+                    ));
                 }
-                self.once(id, "retired");
             }
-            Ok(Some(None)) => {
-                self.once(id, "retired");
-            }
-            Err(e) => tracing::warn!(id = %crate::hex_id(id), "reading her publication: {e:#}"),
         }
     }
 
-    /// Her publication, once as deep as the hub decides on: none yet, or
-    /// the claim it carries, if any, read as the hub's statement reads it
-    /// ([`recovery::named`]).
-    async fn claimed(
+    /// Retire what her publication names, if it is deep enough: the
+    /// publication retired, or none yet.
+    async fn retire(
         &self,
+        claims: &Claims,
         id: &[u8; 32],
         o: &HubOpening,
         r: &Transaction,
         r_at: u32,
         tip: u32,
-    ) -> Result<Option<Option<Named>>> {
-        let slot = OutPoint {
-            txid: r.compute_txid(),
-            vout: SLOT,
-        };
-        let Some((p_at, p)) = self
-            .spend(id, slot, &r.output[slot.vout as usize], r_at, tip)
-            .await?
-        else {
+    ) -> Result<Option<Wtxid>> {
+        let Some((p_at, p)) = self.published(id, o, r, r_at, tip).await? else {
             return Ok(None);
         };
-        let depth = o.base.parts().chain.funding_depth.max(1);
-        if tip.saturating_add(1) < p_at.saturating_add(depth) {
-            return Ok(None);
+        let publication = p.compute_wtxid();
+        if self.retired().done.get(id) == Some(&publication) {
+            return Ok(Some(publication));
         }
         let request = presign(&o.set, "request")?;
         let block = self.block_at(p_at).await?;
@@ -880,7 +889,45 @@ impl Openings {
         let named = dispute::published(carrier, &request.tx, &block, &p.compute_txid())
             .ok()
             .and_then(|filed| recovery::named(&o.base, &filed).ok());
-        Ok(Some(named))
+        if let Some(named) = named {
+            let unit = o.base.parts().graph.unit_sats;
+            let asked = Msat::sats(u64::from(named.claim().amount()) * unit);
+            claims(id, &named, asked)?;
+        }
+        Ok(Some(publication))
+    }
+
+    /// What spent her publication's slot, and its block, once as deep as
+    /// the hub decides on.
+    async fn published(
+        &self,
+        id: &[u8; 32],
+        o: &HubOpening,
+        r: &Transaction,
+        r_at: u32,
+        tip: u32,
+    ) -> Result<Option<(u32, Transaction)>> {
+        let slot = OutPoint {
+            txid: r.compute_txid(),
+            vout: SLOT,
+        };
+        let spent = self
+            .spend(id, slot, &r.output[slot.vout as usize], r_at, tip)
+            .await?;
+        let depth = o.base.parts().chain.funding_depth.max(1);
+        Ok(spent.filter(|(p_at, _)| tip.saturating_add(1) >= p_at.saturating_add(depth)))
+    }
+
+    fn retired(&self) -> std::sync::MutexGuard<'_, Retired> {
+        self.watch
+            .retired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A contract whose claimed notes the hub's ledger could not retire.
+    fn unretired(&self) -> Option<[u8; 32]> {
+        self.retired().failed.first().copied()
     }
 
     /// Her request stands: what her publication is owed, and the response
@@ -1042,6 +1089,25 @@ impl Openings {
         {
             return Ok(Played::Idle);
         }
+        // What a claim not retired names may be hers too, and the hub has
+        // nothing to cite of it yet. It waits while half the blocks to
+        // respond in are left, then answers on what it has.
+        if let Some(other) = self.unretired().filter(|_| !pinned) {
+            let why = anyhow!(
+                "the notes claimed in contract {} are not retired",
+                crate::hex_id(&other)
+            );
+            if !half_gone(r_at, respond_deadline(o, r_at), tip) {
+                return Err(why);
+            }
+            if self.once(id, "decided unretired") {
+                self.alert(&format!(
+                    "contract {}: {why:#}, and the hub can wait no more: it decides on her \
+                     claim without them, and may pay notes twice.",
+                    crate::hex_id(id)
+                ));
+            }
+        }
         // What its ledger holds against her claim that the hub cannot cite.
         let mut missed = Vec::new();
         let evidence = match pins.evidence(id)? {
@@ -1126,7 +1192,8 @@ impl Openings {
             let deadline = assert_deadline(o, x_at);
             let release = x_at.saturating_add(o.base.parts().chain.work_depth);
             let release = self.proves_from(release, x_at, deadline);
-            (deadline, release, estimated_cycles(o, evidence, release))
+            let cycles = estimated_cycles(o, filed.len(), evidence, release);
+            (deadline, release, cycles)
         };
         if let Some(prover) = prover.filter(|_| !responded) {
             let (deadline, release, cycles) = job(&evidence);
@@ -1890,10 +1957,13 @@ impl Openings {
                 }
                 let pinned = pinned.context("responded on no pinned evidence")?;
                 let release = self.proves_from(x_at.saturating_add(depth), c_at, deadline);
+                // Her filing, by what carries it: its bytes and little more.
+                let filed =
+                    (self.published(id, o, r, r_at, tip).await?).map_or(0, |(_, p)| p.total_size());
                 // Unread, all its bytes as others': it is not proven anyway.
                 let cycles = match pinned_evidence(o, &pinned) {
-                    Ok(evidence) => estimated_cycles(o, &evidence, release),
-                    Err(_) => estimated_bytes_cycles(o, pinned.len(), 0, release),
+                    Ok(evidence) => estimated_cycles(o, filed, &evidence, release),
+                    Err(_) => estimated_bytes_cycles(o, filed + pinned.len(), 0, release),
                 };
                 commit(release, cycles, false, false);
                 if tip < release {
@@ -3650,6 +3720,8 @@ impl Openings {
     /// Opening `id` of `hub` ended at block `at`: not looked at again once
     /// that block is [`ENDED_DEPTH`] deep at `tip`, and its fee coins left
     /// in a block swept to the hub's wallet ([`Self::swept_fee_coins`]).
+    /// Not while the notes claimed in it are not retired: nothing would
+    /// retire them after.
     async fn end_if_deep(
         &self,
         id: &[u8; 32],
@@ -3661,6 +3733,7 @@ impl Openings {
         // A standby's copy of the hub's ledger is the hub's to end.
         if tip.saturating_sub(at) + 1 >= ENDED_DEPTH
             && self.own_ledger()
+            && !self.retired().failed.contains(id)
             && self.swept_fee_coins(id, hub, o).await?
         {
             self.store().end(id, at)?;
@@ -3869,15 +3942,6 @@ impl Openings {
         if self.once(id, what) {
             tracing::info!(id = %crate::hex_id(id), "{message}");
         }
-    }
-
-    /// Whether `what` happened to `id` since the hub started.
-    fn seen(&self, id: &[u8; 32], what: &'static str) -> bool {
-        self.watch
-            .noted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&(*id, what))
     }
 
     /// Whether this is the first time `what` happened to `id` since the
@@ -4367,20 +4431,22 @@ fn assert_deadline(o: &HubOpening, c_at: u32) -> u32 {
         .saturating_sub(g.deadline_margin)
 }
 
-/// The cycles of the proof of `o`'s statement on `evidence`, its input made
-/// at `at`: until its input is, from its headers and its size (the exit's
-/// transactions and proofs about 8 kB), the bodies of the spends it cites
-/// by their signatures at what hashing them costs.
-fn estimated_cycles(o: &HubOpening, evidence: &[Evidence], at: u32) -> u64 {
-    let bytes = recovery::evidence_to_bytes(evidence).len();
+/// The cycles of the proof of `o`'s statement on `evidence` against her
+/// filing of `filed` bytes, its input made at `at`: until its input is,
+/// from its headers and its size (the exit's transactions and proofs about
+/// 8 kB), the bodies of the spends it cites by their signatures at what
+/// hashing them costs. The bytes of her filing count for the signatures and
+/// issuance proofs in it that a flagged item makes the statement check.
+fn estimated_cycles(o: &HubOpening, filed: usize, evidence: &[Evidence], at: u32) -> u64 {
+    let bytes = filed + recovery::evidence_to_bytes(evidence).len();
     estimated_bytes_cycles(o, bytes, prover::body_bytes(evidence), at)
 }
 
-/// [`estimated_cycles`] of `evidence` bytes of evidence, `bodies` of them
-/// spends' bodies.
-fn estimated_bytes_cycles(o: &HubOpening, evidence: usize, bodies: u64, at: u32) -> u64 {
+/// [`estimated_cycles`] of `shown` bytes of filing and evidence, `bodies` of
+/// them spends' bodies.
+fn estimated_bytes_cycles(o: &HubOpening, shown: usize, bodies: u64, at: u32) -> u64 {
     let chain = &o.base.parts().chain;
-    let other = (o.base.to_bytes().len() + evidence + 8_192) as u64;
+    let other = (o.base.to_bytes().len() + shown + 8_192) as u64;
     let per_header = prover::header_cycles(o.base.parts().graph.id);
     if recovery::chained(o.base.parts().graph.id) {
         // not of the contract's age: its tail, openings and receipt

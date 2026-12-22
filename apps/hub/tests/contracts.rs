@@ -2758,6 +2758,79 @@ async fn a_hub_whose_ledger_gives_no_evidence_answers_on_what_it_proves_without(
     Ok(())
 }
 
+/// A hub whose ledger cannot retire the notes a claim names, though it
+/// reads its evidence, decides on no claim while half the blocks to respond
+/// in are left, as another claim of those notes would find nothing against
+/// it, and tells its operator, once. The notes retired, it answers.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_hub_that_cannot_retire_claimed_notes_waits_to_decide() -> Result<()> {
+    unretired_claim([23; 32], true).await
+}
+
+/// As above, the notes never retired: the hub answers all the same once it
+/// can wait no more, and says so.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_hub_that_never_retires_claimed_notes_answers_in_time() -> Result<()> {
+    unretired_claim([24; 32], false).await
+}
+
+/// A stale claim at a hub whose ledger refuses to retire notes: until it
+/// waited a round if `mended`, else for good.
+async fn unretired_claim(seed: [u8; 32], mended: bool) -> Result<()> {
+    use licash_contracts::holder::recovery::{self, Stage};
+
+    let s = stale_claim(seed).await?;
+    let told = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let alerts = told.clone();
+    s.openings.alert_with(Arc::new(move |message: &str| {
+        alerts.lock().unwrap().push(message.to_owned())
+    }));
+    let count = |of: &str| {
+        let told = told.lock().unwrap();
+        told.iter().filter(|m| m.contains(of)).count()
+    };
+    let db = rusqlite::Connection::open(s._dir.path().join("hub").join("hub.sqlite"))?;
+    db.execute_batch(
+        "CREATE TRIGGER refused BEFORE INSERT ON claimed \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )?;
+
+    let (mut waited, mut broken, mut done) = (0, true, None);
+    for _ in 0..800 {
+        s.rt.mine(1)?;
+        let round = s.openings.answer_requests().await?;
+        if broken && count("can wait no more") == 0 {
+            ensure!(round.answered == 0, "{round:?}");
+            waited += round.failed;
+        }
+        if mended && waited > 0 && broken {
+            db.execute_batch("DROP TRIGGER refused")?;
+            broken = false;
+        }
+        let r = recovery::advance(&s.wallet, &s.chain, &s.mine.join("wallet.sqlite"), s.rate)
+            .await?[0]
+            .clone();
+        ensure!(r.stage != Stage::Lost, "{r:?}");
+        if r.stage == Stage::Done {
+            done = Some(r);
+            break;
+        }
+    }
+    let done = done.context("never paid")?;
+    ensure!(waited > 0, "the hub never waited");
+    ensure!(
+        count("are not retired, so the hub") == 1
+            && count("can wait no more") == usize::from(!mended),
+        "{:?}",
+        told.lock().unwrap()
+    );
+    ensure!(done.corrected == Some(98_304), "{done:?}");
+    ensure!(retired(s._dir.path())? == if mended { 4 } else { 0 });
+    Ok(())
+}
+
 /// A hub whose wallet funds no fee coin, as one out of coins or locked,
 /// answers a stale claim all the same: its response goes at its presigned
 /// fee, with no fee child, and its operator is told once. A hub that gave
