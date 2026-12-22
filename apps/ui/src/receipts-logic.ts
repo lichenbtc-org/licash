@@ -137,17 +137,26 @@ const isText = (x: unknown): x is string => typeof x === "string";
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
 let known = 0;
+const toldBy = new Map<string, number>();
 const heightListeners = new Set<() => void>();
 
 /** The highest chain height any receipt answer has said this session; 0 until one has. */
 export const knownHeight = (): number => known;
 
-/** Takes the `height` an answer may carry (missing, null or not a count: ignored, as an older core says none); tells whoever shows time of a new one. */
-export function learnHeight(x: unknown): void {
-  if (!isObject(x) || !isCount(x.height) || x.height <= known) return;
-  known = x.height;
-  heightListeners.forEach((listener) => listener());
+/** Takes the `height` an answer may carry (missing, null or not a count: ignored, as an older core says none), said of the hub at `url`; tells whoever shows time of a new one. */
+export function learnHeight(x: unknown, url: unknown = isObject(x) ? x.url : undefined): void {
+  if (!isObject(x) || !isCount(x.height)) return;
+  const changed = x.height > known || (isText(url) && toldBy.get(url) !== x.height);
+  known = Math.max(known, x.height);
+  if (isText(url)) toldBy.set(url, x.height);
+  if (changed) heightListeners.forEach((listener) => listener());
 }
+
+/** The height an expiry at the hub at `url` is read at: the wallet's `own` where it has one, whatever a hub says, else the last said of that hub alone; 0 while neither is known. */
+export const heightAt = (own: number | undefined, url: string | null): number => own || (url === null ? 0 : (toldBy.get(url) ?? 0));
+
+/** When a payment comes back, `until` its expiry: said to be the hub's word where the wallet has no height of its own to count from. */
+export const refundWords = (until: string, own: number | undefined): string => (own ? until : `${until}, by the hub's count`);
 
 export const onHeight = (listener: () => void): (() => void) => {
   heightListeners.add(listener);
@@ -191,8 +200,8 @@ function handover(x: unknown): ReceiptHandover {
   return { text: x.text, id: x.id, expiry: x.expiry, delivered: x.delivered };
 }
 
-function issued(x: unknown): ReceiptIssued {
-  learnHeight(x);
+function issued(x: unknown, url: string): ReceiptIssued {
+  learnHeight(x, url);
   if (!isObject(x) || !isText(x.text) || x.text === "" || !isCount(x.expiry)) throw UNEXPECTED;
   return { text: x.text, expiry: x.expiry };
 }
@@ -256,7 +265,7 @@ export const receipts = {
   hubs: async (core: Core) => list(await ask(core, { action: "hubs" }), hub),
   inspect: async (core: Core, text: string) => inspection(await ask(core, { action: "inspect", text })),
   invoice: async (core: Core, url: string, amount_msat: number, description: string, oneTime = false) =>
-    issued(await ask(core, { action: "invoice", url, amount_msat, description, ...(oneTime ? { one_time: true as const } : {}) })),
+    issued(await ask(core, { action: "invoice", url, amount_msat, description, ...(oneTime ? { one_time: true as const } : {}) }), url),
   /** The invoices this wallet issued, newest first, as the core holds them: no network. */
   invoices: async (core: Core) => list(await ask(core, { action: "invoices" }), issuedInvoice),
   preview: async (core: Core, text: string) => preview(await ask(core, { action: "preview", text })),

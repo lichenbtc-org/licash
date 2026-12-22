@@ -59,7 +59,7 @@ export function ReceiptReview(props: { header: preact.JSX.Element; text: string;
 function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspected: ReceiptInspection; back: () => void }) {
   const core = useCore();
   const { refresh } = useReceiptLines();
-  const { until } = useExpiry();
+  const { refund } = useExpiry();
   const hubs = useAnswer<Hub[]>("hubs");
   const [paying, setPaying] = useState(false);
   const i = props.inspected;
@@ -85,7 +85,7 @@ function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspec
     return (
       <main class="page" data-testid="receipt-review-done">
         {props.header}
-        <HandoverResult handover={handed} done={props.back} />
+        <HandoverResult handover={handed} url={i.url} done={props.back} />
       </main>
     );
   }
@@ -113,7 +113,7 @@ function InvoiceReview(props: { header: preact.JSX.Element; text: string; inspec
         {preview ? <FeeLine label="Fee" fee={preview.fee_msat} amount={preview.amount_msat} testid="fee" /> : null}
         {preview ? <Line label="Total" value={compared(preview.amount_msat + preview.fee_msat)} testid="receipt-total" /> : null}
         {preview && preview.locked_msat !== preview.amount_msat + preview.fee_msat ? <Line label="Held" value={compared(preview.locked_msat)} testid="locked" /> : null}
-        {preview ? <Line label="Refund if not accepted" value={until(preview.expiry)} testid="confirm-expiry" /> : null}
+        {preview ? <Line label="Refund if not accepted" value={refund(preview.expiry, preview.url)} testid="confirm-expiry" /> : null}
       </Group>
       {!preview && !failure ? <p class="loading">Asking…</p> : null}
       <p class="quiet wrap with-info" data-testid="paid-once">

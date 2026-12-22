@@ -235,7 +235,7 @@ export function Activity() {
   const said = amountsSaid([...incoming, ...shown], mine.map((i) => i.amount_msat));
   const rows = merged.map((r, i) => ({ ...r, said: said[incoming.length + i] }));
   const invoiceRow = (i: IssuedInvoice) => (
-    <InvoiceRow key={`invoice:${i.id}`} invoice={i} said={said[incoming.length + shown.length + mine.indexOf(i)]!} left={left(i.expiry)} open={i.state === "open" ? () => setInvoice(i) : undefined} />
+    <InvoiceRow key={`invoice:${i.id}`} invoice={i} said={said[incoming.length + shown.length + mine.indexOf(i)]!} left={left(i.expiry, i.url)} open={i.state === "open" ? () => setInvoice(i) : undefined} />
   );
   const row = ({ key, activity: a, line, own, said: amount }: (typeof rows)[number]) => (
     <ActivityRow
@@ -246,7 +246,7 @@ export function Activity() {
       now={now}
       receipt={line}
       own={own}
-      refund={line ? until(line.expiry) : undefined}
+      refund={line ? until(line.expiry, line.url) : undefined}
       // A bearer note waiting shows its code, to hand over or take back; a payment with a receipt, its receipt.
       open={line ? () => setReceipt({ line, of: own ? null : a }) : a.kind === "bearer" && a.state === "pending" ? () => setBearer(a.detail) : open(a)}
     />

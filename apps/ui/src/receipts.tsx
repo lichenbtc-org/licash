@@ -119,11 +119,11 @@ export function Proof(props: { proof: ReceiptProof; close: () => void }) {
 }
 
 /** What a payment locked leaves to do: hand its text to the recipient where it did not go by itself. */
-export function HandoverResult(props: { handover: ReceiptHandover; done: () => void }) {
+export function HandoverResult(props: { handover: ReceiptHandover; url: string | null; done: () => void }) {
   const h = props.handover;
   const { until } = useExpiry();
   return (
-    <Outcome mark="done" title="Locked" line={expiresWords(until(h.expiry))} cheer>
+    <Outcome mark="done" title="Locked" line={expiresWords(until(h.expiry, props.url))} cheer>
       <div class="address" data-testid="handover">
         {h.delivered ? (
           <>
@@ -186,7 +186,7 @@ export function AcceptPanel(props: { text: string; inspected: ReceiptInspection;
       <ReceiptHead amount_msat={i.amount_msat} description={i.description} amountTestid="offer-amount" forTestid="offer-description" />
       <Group>
         <Line label="From hub" value={shortHost(i.url)} testid="offer-hub" />
-        <Line label="Expires" value={until(i.expiry)} testid="offer-expiry" />
+        <Line label="Expires" value={until(i.expiry, i.url)} testid="offer-expiry" />
       </Group>
       {can && i.protection ? <p class="quiet wrap" data-testid="receipt-protection">{i.protection}</p> : null}
       {!can ? <p class={i.state === "pending" ? "hint error" : "quiet"} data-testid="receipt-unavailable">{unsaid ? waitingWords(i) : `This payment is ${stateWords(i.state!, true).toLowerCase()}: it can't be accepted.`}</p> : null}
@@ -207,7 +207,7 @@ export function AcceptPanel(props: { text: string; inspected: ReceiptInspection;
 }
 
 /** An invoice made: what it asks, its QR code to copy or share (where the wallet has its text), and when it expires. */
-export function IssuedInvoiceView(props: { text: string | null; amount_msat: number; description: string | null; expiry: number; testid: string }) {
+export function IssuedInvoiceView(props: { text: string | null; amount_msat: number; description: string | null; expiry: number; url: string | null; testid: string }) {
   const { until } = useExpiry();
   return (
     <>
@@ -217,7 +217,7 @@ export function IssuedInvoiceView(props: { text: string | null; amount_msat: num
         <ReceiptHead amount_msat={props.amount_msat} description={props.description} amountTestid="invoice-amount-made" forTestid="invoice-for-made" />
       )}
       {props.text === null ? null : <Qrs text={props.text} testid={props.testid} />}
-      <p class="quiet center" data-testid="invoice-expiry">{expiresWords(until(props.expiry))}</p>
+      <p class="quiet center" data-testid="invoice-expiry">{expiresWords(until(props.expiry, props.url))}</p>
     </>
   );
 }
@@ -240,13 +240,13 @@ export function ReceiptInvoice(props: { done: () => void }) {
   const [amount, setAmount] = useState("");
   const [words, setWords] = useState("");
   const [oneTime, setOneTime] = useState(false);
-  const [made, setMade] = useState<(ReceiptIssued & { amount_msat: number; description: string }) | null>(null);
+  const [made, setMade] = useState<(ReceiptIssued & { url: string; amount_msat: number; description: string }) | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   if (made) {
     return (
       <div data-testid="invoice-made">
         <div class="address">
-          <IssuedInvoiceView text={made.text} amount_msat={made.amount_msat} description={made.description} expiry={made.expiry} testid="invoice-text" />
+          <IssuedInvoiceView text={made.text} amount_msat={made.amount_msat} description={made.description} expiry={made.expiry} url={made.url} testid="invoice-text" />
         </div>
         <Actions>
           <Button label="Done" onClick={props.done} testid="invoice-done" />
@@ -264,7 +264,7 @@ export function ReceiptInvoice(props: { done: () => void }) {
     setFailure(null);
     try {
       const { url, amount_msat, description } = request.value;
-      setMade({ ...(await receipts.invoice(core, url, amount_msat, description, oneTime)), amount_msat, description });
+      setMade({ ...(await receipts.invoice(core, url, amount_msat, description, oneTime)), url, amount_msat, description });
       refresh();
     } catch (e) {
       setFailure(failureOf(e));

@@ -2,7 +2,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { knownHeight, leftWords, onHeight, receipts, syncDue, SYNC_EVERY_MS, untilWords, type IssuedInvoice, type ReceiptLine } from "./receipts-logic";
+import { heightAt, leftWords, onHeight, receipts, refundWords, syncDue, SYNC_EVERY_MS, untilWords, type IssuedInvoice, type ReceiptLine } from "./receipts-logic";
 import type { Failure } from "./types";
 import { blockSeconds } from "./vault-logic";
 
@@ -21,17 +21,22 @@ export const ReceiptContext = createContext<ReceiptLines | null>(null);
 
 export const useReceiptLines = () => useContext(ReceiptContext)!;
 
-/** The chain's height as known now: the scan's, or the highest a receipt answer has said, whichever is more; 0 while neither is known. */
-const heightNow = (scan: number | undefined): number => Math.max(scan ?? 0, knownHeight());
+interface Expiry {
+  until: (expiry: number, url: string | null) => string;
+  left: (expiry: number, url: string | null) => string | null;
+  /** `until` of a payment that comes back then, saying so where only its hub's word tells when. */
+  refund: (expiry: number, url: string) => string;
+}
 
-/** When blocks `expiry` comes, in time and not in blocks, by the chain's height now. */
-export function useExpiry(): { until: (expiry: number) => string; left: (expiry: number) => string | null } {
+/** When block `expiry` comes at the hub at `url`, in time and not in blocks, by the height of the wallet's own scan, else by what that hub says. */
+export function useExpiry(): Expiry {
   const state = useHostState();
   const [, learned] = useState(0);
   useEffect(() => onHeight(() => learned((n) => n + 1)), []);
-  const height = heightNow(state?.scan?.height);
+  const own = state?.scan?.height;
   const secs = blockSeconds(state?.network ?? null);
-  return { until: (expiry) => untilWords(expiry, height, secs), left: (expiry) => leftWords(expiry, height, secs) };
+  const until = (expiry: number, url: string | null) => untilWords(expiry, heightAt(own, url), secs);
+  return { until, left: (expiry, url) => leftWords(expiry, heightAt(own, url), secs), refund: (expiry, url) => refundWords(until(expiry, url), own) };
 }
 
 export function useWalletReceipts(): ReceiptLines {
@@ -60,8 +65,8 @@ export function useWalletReceipts(): ReceiptLines {
       try {
         const found = await receipts.sync(core, true);
         const mine = await invoicesOf();
-        // Time is said by the chain's height: while none is known, the hubs say it.
-        if (heightNow(scanHeight.current) === 0) await receipts.hubs(core).catch(() => []);
+        // Time is said by the chain's height: while the wallet has none of its own, the hubs say it.
+        if (!scanHeight.current) await receipts.hubs(core).catch(() => []);
         if (live) {
           setLines(found);
           if (mine) setInvoices(mine);

@@ -107,7 +107,7 @@ type Step =
   /** A receipt read: an invoice to pay, a payment to accept or a receipt to verify, each reviewed on its own page. */
   | { at: "receipt"; text: string; inspected: ReceiptInspection | ReceiptProof }
   /** A payment locked for a signed receipt: what to hand the recipient, if it did not go by itself. */
-  | { at: "receipt-done"; handover: ReceiptHandover }
+  | { at: "receipt-done"; handover: ReceiptHandover; url: string | null }
   /** A question, or a failure that has its own page: what to do about it, or leave. */
   | { at: "ask"; title: string; why: string; action: string; act: () => void }
   | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
@@ -405,7 +405,7 @@ export function Send() {
   }, [code]);
 
   const required = useRequireReceipt(step.at === "code" && !cashOut && !intent.own && !bearerOnly ? step.quote : null, pasted);
-  const { until } = useExpiry();
+  const { refund } = useExpiry();
 
   const header = <TopBar title={bearerOnly ? "Receive" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
   /** What is under the screen: the stages of the action under way, or the failure of the last. */
@@ -580,7 +580,7 @@ export function Send() {
       const signed = required.on;
       const payReceipt = () =>
         attempt(async () => {
-          setStep({ at: "receipt-done", handover: await required.send() });
+          setStep({ at: "receipt-done", handover: await required.send(), url: required.preview?.url ?? null });
         });
       const high = swap ? highFee(q.swap_fee_msat, q.swapped_msat, usualFeeMsat(q.swapped_msat)) : null;
       const through = async (): Promise<(ReturnType<typeof payoutOffer> & { choose: () => void })[]> => {
@@ -634,7 +634,7 @@ export function Send() {
               {advanced && step.through ? <Line label="Through" value={step.through} testid="through" /> : null}
               {q.memo ? <Line label="For" value={q.memo} testid="memo" /> : null}
               {q.reference ? <Line label="Reference" value={q.reference} testid="reference" /> : null}
-              {signed && required.preview ? <Line label="Refund if not accepted" value={until(required.preview.expiry)} testid="expires" /> : null}
+              {signed && required.preview ? <Line label="Refund if not accepted" value={refund(required.preview.expiry, required.preview.url)} testid="expires" /> : null}
             </>
           }
           foot={signed && required.preview ? <p class="quiet wrap" data-testid="held-says">{HELD_SAYS}</p> : null}
@@ -848,7 +848,7 @@ export function Send() {
       return (
         <main class="page" data-testid="send-receipt-done">
           {header}
-          <HandoverResult handover={step.handover} done={back} />
+          <HandoverResult handover={step.handover} url={step.url} done={back} />
         </main>
       );
     case "trust":

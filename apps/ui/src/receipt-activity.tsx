@@ -130,7 +130,7 @@ export function ReceiptSheet(props: { line: ReceiptLine; close: () => void; chan
             <Line label="For" value={l.description || "No description"} testid="receipt-for" />
             <Line label="State" value={stateWords(l.state, l.incoming)} testid="receipt-state" />
             {l.fee_msat > 0 ? <Line label="Fee" value={msat(l.fee_msat)} testid="receipt-fee" /> : null}
-            <Line label="Expires" value={until(l.expiry)} testid="receipt-expiry" />
+            <Line label="Expires" value={until(l.expiry, l.url)} testid="receipt-expiry" />
             {l.at ? <Line label="When" value={day(l.at, Date.now() / 1000)} testid="receipt-when" /> : null}
           </>
         )}
@@ -166,7 +166,7 @@ export function InvoiceSheet(props: { invoice: IssuedInvoice; close: () => void 
   return (
     <Sheet title="Invoice" close={props.close}>
       <div class="address" data-testid="invoice-sheet">
-        <IssuedInvoiceView text={i.text} amount_msat={i.amount_msat} description={i.description} expiry={i.expiry} testid="invoice-sheet-text" />
+        <IssuedInvoiceView text={i.text} amount_msat={i.amount_msat} description={i.description} expiry={i.expiry} url={i.url} testid="invoice-sheet-text" />
       </div>
       <Actions>
         <Button label="Close" kind="quiet" onClick={props.close} testid="invoice-sheet-close" />

@@ -17,6 +17,7 @@ import {
   canAccept,
   expiresWords,
   fitsQr,
+  heightAt,
   invoiceRequest,
   knownHeight,
   leftWords,
@@ -24,6 +25,7 @@ import {
   ordered,
   pastedText,
   receipts,
+  refundWords,
   receiptsAre,
   sendRequest,
   stateWords,
@@ -283,6 +285,29 @@ describe("the chain's height is learned from what the receipt answers say", () =
     expect(knownHeight()).toBeGreaterThanOrEqual(9_000_040);
     await receipts.preview(core(() => ({ ...terms, height: 5 })), "x");
     expect(knownHeight()).toBeGreaterThanOrEqual(9_000_040);
+  });
+
+  test("a hub ahead of the wallet's own height does not make its expiries nearer, nor another hub's", async () => {
+    const at = (url: string, height: number) => receipts.preview(core(() => ({ ...terms, url, height })), "x");
+    await at("https://honest.example", 100);
+    await at("https://ahead.example", 3_100);
+    expect(heightAt(100, "https://ahead.example")).toBe(100);
+    expect(untilWords(3_117, heightAt(100, "https://ahead.example"), 600)).toBe("in 21 days");
+    expect(heightAt(undefined, "https://honest.example")).toBe(100);
+    expect(untilWords(150, heightAt(undefined, "https://honest.example"), 600)).toBe("in 8 h");
+    expect(heightAt(undefined, "https://ahead.example")).toBe(3_100);
+    await at("https://ahead.example", 101);
+    expect(heightAt(0, "https://ahead.example")).toBe(101);
+    expect(heightAt(undefined, "https://unheard.example")).toBe(0);
+    expect(heightAt(undefined, null)).toBe(0);
+    await receipts.invoice(core(() => ({ text: "inv", expiry: 10, height: 70 })), "https://issuer.example", 1, "d");
+    expect(heightAt(undefined, "https://issuer.example")).toBe(70);
+  });
+
+  test("a refund time counted from the hub's word alone says so", () => {
+    expect(refundWords("in 1 day", 100)).toBe("in 1 day");
+    expect(refundWords("in 1 day", undefined)).toBe("in 1 day, by the hub's count");
+    expect(refundWords("in 1 day", 0)).toBe("in 1 day, by the hub's count");
   });
 
   test("an older core says none: missing, null or not a count is ignored, and the answer still reads", async () => {
