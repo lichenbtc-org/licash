@@ -314,7 +314,8 @@ received at the extra code, the payment on as moved in. A hub keeps a
 payment in its inbox for the time it tells (four years by default), after
 which its payer must hand it over.
 A wallet restored from its seed has no extra codes until made again, in
-the same order.
+the same order. A code made is looked for in its hubs' inboxes from their
+start, so what was paid to it before is found.
 Where the wallet holds
 too little, it swaps what it lacks there first, from each other hub
 holding enough (the most first), through a provider announced on its hubs'

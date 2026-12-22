@@ -388,3 +388,32 @@ async fn a_send_within_a_fee_pays_no_hub_raising_it_past() {
     assert!(paid.is_ok(), "{paid:?}");
     assert_eq!(held(&alice), Msat::sats(77));
 }
+
+/// A wallet of the same seed restored after its file is lost, its own inbox
+/// looked through before the code is made again: what waited at the code is
+/// found.
+#[tokio::test]
+async fn an_extra_code_made_again_after_a_restore_finds_what_it_was_paid_before() {
+    for collected_first in [false, true] {
+        let Pair {
+            net,
+            dir,
+            alice,
+            bob,
+        } = pair().await;
+        let made = bob.add_code("shop").await.unwrap();
+        let to = code(&bob, 1);
+        assert!(alice.pay_code(HUB, &to, Msat::sats(20)).await.unwrap().kept);
+        drop(bob);
+
+        let again = wallet(&net, &dir, "restored", 2);
+        again.add_hub(HUB).await.unwrap();
+        if collected_first {
+            again.collect_inbox().await.unwrap();
+        }
+        assert_eq!(again.add_code("shop").await.unwrap().address, made.address);
+        let found = again.collect_codes().await.unwrap();
+        assert!(found.failed.is_empty(), "{found:?}");
+        assert_eq!(found.received.len(), 1, "collected first {collected_first}");
+    }
+}

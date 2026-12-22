@@ -31,7 +31,7 @@ use licash::{
     crypto::tagged_hash,
     spend::ChainProfile,
 };
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 
 use crate::{
     hub_url, in_lane, now, Error, Invoice, Lane, Paid, PaymentCode, PaymentNote, Received, Sent,
@@ -147,8 +147,10 @@ impl<T: Transport> Wallet<T> {
 
     /// A new extra code, called `label` (its words one space apart, at most
     /// [`MAX_LABEL`] characters): the next number's, its wallet made and
-    /// at this wallet's hubs, their inboxes looked through from where this
-    /// wallet's are, as nothing was paid to it before.
+    /// at this wallet's hubs, their inboxes looked through from the start,
+    /// as a wallet of the same seed may have made this code before and been
+    /// paid at it: where this wallet's inbox was looked through to says
+    /// nothing of that.
     pub async fn add_code(&self, label: &str) -> Result<ExtraCode, Error> {
         let label = code_label(label)?;
         let _alone = self.code_wallets.lock().await;
@@ -170,12 +172,6 @@ impl<T: Transport> Wallet<T> {
         for (url, _) in self.hubs()? {
             if let Err(e) = wallet.add_trusted_hub(&url).await {
                 tracing::warn!(%url, index, "a hub of an extra code not added yet: {e}");
-            }
-        }
-        // Looked through from where this wallet is: nothing paid it before.
-        for (url, _) in wallet.hubs()? {
-            if let Some(after) = self.inbox_after(&url)? {
-                wallet.start_inbox_at(&url, after)?;
             }
         }
         let code = self.codes()?.into_iter().find(|c| c.index == index);
@@ -481,22 +477,6 @@ impl<T: Transport> Wallet<T> {
         // Its address is the code's, handed out as it is.
         wallet.one_time_receives = false;
         Ok(wallet)
-    }
-
-    /// The last entry of the inbox of the hub at `url` the wallet looked
-    /// through, if any.
-    fn inbox_after(&self, url: &str) -> Result<Option<i64>, Error> {
-        let url = hub_url(url)?;
-        self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT h.inbox_after FROM hub_urls u JOIN hubs h ON h.id = u.hub
-                 WHERE u.url = ?1",
-                [url],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten())
-        })
     }
 
     /// Look through the inbox of the hub at `url` after entry `after`, if
