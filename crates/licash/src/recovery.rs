@@ -185,6 +185,21 @@ pub fn minimal_sizes(id: u32) -> bool {
     id >= MINIMAL_SIZES_FROM
 }
 
+/// The first graph id whose statement counts an item of a lock of her own
+/// notes ([`Source::OwnInputs`]) as valid only if the hold key of each of
+/// the lock's inputs signed the claim too, so that the Hub flags one that
+/// did not ([`owed_flagged`]). Every such claim owed anything then leaves
+/// the Hub a signature of each input to cite against any other claim of
+/// them. Before it, the refund was owed in each contract that claimed it
+/// with those signatures false. Otherwise judged as [`PARTIAL_OWN_FROM`]'s.
+pub const SIGNED_INPUTS_FROM: u32 = 24;
+
+/// Whether an item of a lock of her own notes is valid in a contract of
+/// graph `id` only signed for by the lock's inputs ([`SIGNED_INPUTS_FROM`]).
+pub fn signed_inputs(id: u32) -> bool {
+    id >= SIGNED_INPUTS_FROM
+}
+
 /// Of each lock of her own notes another spend shared inputs with: each
 /// such spend's id and the lock's inputs its accepted evidence showed it
 /// took ([`PARTIAL_OWN_FROM`]).
@@ -2573,7 +2588,7 @@ fn judged(
     };
     let claim = filing.publication.claim();
     let invalid = match format.lean() {
-        true => invalid_items(&filing, &parts.keyset, flagged)?,
+        true => invalid_items(&filing, &parts.keyset, parts.graph.id, flagged)?,
         false => 0,
     };
     let max = parts.limits.max_transaction_bytes as usize;
@@ -2597,9 +2612,23 @@ fn judged(
 
 /// The items of a lean filing that are invalid, as a mask: those `flagged`,
 /// each verified to be, or, if none, every one that is.
-fn invalid_items(filing: &Filing, keyset: &Keyset, flagged: Option<u64>) -> Result<u64, Error> {
+fn invalid_items(
+    filing: &Filing,
+    keyset: &Keyset,
+    graph: u32,
+    flagged: Option<u64>,
+) -> Result<u64, Error> {
     let items = filing.publication.claim().parts().items.len();
-    let invalid = |i: usize| item_valid(filing, keyset, i).is_err();
+    let unsigned = match signed_inputs(graph) && flagged != Some(0) {
+        true => unsigned_sources(filing, flagged),
+        false => BTreeSet::new(),
+    };
+    let items_of = &filing.publication.claim().parts().items;
+    let invalid = |i: usize| {
+        let of_unsigned = matches!(&items_of[i],
+            Item::Pending { source, .. } if unsigned.contains(source));
+        of_unsigned || item_valid(filing, keyset, i).is_err()
+    };
     match flagged {
         None => Ok((0..items)
             .filter(|&i| invalid(i))
@@ -2616,6 +2645,30 @@ fn invalid_items(filing: &Filing, keyset: &Keyset, flagged: Option<u64>) -> Resu
             Ok(flags)
         }
     }
+}
+
+/// The locks of her own notes, of those the items `flagged` are of or, if
+/// none, every one, with an input whose hold key did not sign the claim.
+fn unsigned_sources(filing: &Filing, flagged: Option<u64>) -> BTreeSet<ProposalId> {
+    let parts = filing.publication.claim().parts();
+    let asked: BTreeSet<ProposalId> = (parts.items.iter().enumerate())
+        .filter(|(i, _)| {
+            flagged.is_none_or(|flags| flags.checked_shr(*i as u32).unwrap_or(0) & 1 == 1)
+        })
+        .filter_map(|(_, item)| match item {
+            Item::Pending { source, .. } => Some(*source),
+            Item::Settled { .. } | Item::Funded { .. } => None,
+        })
+        .collect();
+    let envelope = filing.publication.envelope();
+    (parts.sources.iter())
+        .filter_map(|source| match source {
+            Source::OwnInputs { id, inputs, .. } if asked.contains(id) => {
+                (inputs.iter().any(|y| envelope.verify_record(y).is_err())).then_some(*id)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether item `i` of a lean filing is valid: its hold key signed the

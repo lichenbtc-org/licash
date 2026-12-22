@@ -6406,3 +6406,212 @@ fn the_most_a_partial_recovery_discloses_fits_the_slots() {
     let over: Vec<_> = most.iter().cloned().chain([one_more]).collect();
     assert!(disclosures(&over).is_err());
 }
+
+/// A lock of three of her notes, of 6, 6 and 4 sats, never served, whose
+/// refund pays `refunds`: refund output `k` claimed in contract `k`, beside
+/// a settled note of 4 sats of its own.
+struct OneLock {
+    contracts: Vec<Opened>,
+    inputs: Vec<Derivation>,
+    notes: Vec<Note>,
+    refunds: Vec<Derivation>,
+    lock: SignedProposal,
+}
+
+impl OneLock {
+    fn new(graph: u32, refunds: &[u64]) -> Self {
+        let contracts: Vec<_> = (0..refunds.len() as u8)
+            .map(|k| {
+                let o = open_at(graph);
+                let mut parts = o.base.parts().clone();
+                parts.deposit[0] = k + 1;
+                parts.nonce[0] = k + 1;
+                Opened {
+                    base: Base::new(parts).unwrap(),
+                    issuer: o.issuer,
+                }
+            })
+            .collect();
+        let keyset = contracts[0].base.parts().keyset.clone();
+        let inputs: Vec<_> = (50..)
+            .zip([6, 6, 4])
+            .map(|(i, sats)| derive(SPEND, &hold(), sats, 23, i))
+            .collect();
+        let notes: Vec<_> = (inputs.iter())
+            .map(|d| mint(&contracts[0].issuer, &keyset, d))
+            .collect();
+        let refunds: Vec<_> = (5..)
+            .zip(refunds)
+            .map(|(i, sats)| derive(SPEND, &hold(), *sats, 67, i))
+            .collect();
+        let outputs = refunds.iter().map(outd).collect();
+        let timed = TimedLock::new(terms(), outputs, Msat::sats(2)).unwrap();
+        let pay = vec![bob(16, 1)];
+        let body = proposal(&keyset, &notes, point(47), pay, Some(timed)).unwrap();
+        let owners: Vec<_> = (50..53).map(|i| owner(SPEND, 23, i)).collect();
+        let lock = sign_with(&keyset, body, &notes, Authorization::Plain, &owners).unwrap();
+        Self {
+            contracts,
+            inputs,
+            notes,
+            refunds,
+            lock,
+        }
+    }
+
+    /// The claim in contract `k`, the hold signatures of the first `forged`
+    /// of the lock's inputs not valid.
+    fn file(&self, k: usize, forged: usize) -> (Request, Vec<u8>) {
+        let o = &self.contracts[k];
+        let id = self.lock.proposal().id();
+        let refund = &self.refunds[k];
+        let settled = derive(SPEND, &hold(), 4, 23, 70 + k as u32);
+        let items = vec![
+            settled_item(&settled),
+            Item::Pending {
+                message: refund.message().clone(),
+                amount: refund.amount(),
+                blinding: refund.blinding(),
+                source: id,
+                branch: Branch::Refund,
+                index: k as u32,
+                preimage: None,
+            },
+        ];
+        let mut inputs = self.lock.proposal().inputs().to_vec();
+        inputs.sort_unstable();
+        let sources = vec![Source::OwnInputs {
+            id,
+            inputs,
+            terms: terms().into(),
+        }];
+        let mut signers = vec![settled.clone(), refund.clone()];
+        signers.extend(self.inputs.iter().cloned());
+        let sats = 4 + (refund.amount().msat() / 1000) as u32;
+        let unsigned = claim(o, items, sources, vec![], &signers, sats);
+        let p = Publication::sign(unsigned, &hold_keys(&signers), LIMIT).unwrap();
+        let witness = Witness {
+            notes: vec![mint(&o.issuer, &o.base.parts().keyset, &settled)],
+            sources: vec![SourceWitness::Signed {
+                signed: self.lock.clone(),
+                notes: self.notes.clone(),
+            }],
+            activations: vec![],
+            funded: vec![],
+        };
+        let request = Request {
+            amount: sats,
+            claim_digest: *p.claim().digest(),
+        };
+        let filing = Filing::new(p.clone(), witness).unwrap();
+        let mut bytes = filing.to_bytes(Format::of(&o.base));
+        for input in &self.inputs[..forged] {
+            let mut records = p.envelope().records().iter();
+            let record = records.find(|r| r.message == *input.message()).unwrap();
+            bytes = flip(&bytes, &record.sig.0);
+        }
+        (request, bytes)
+    }
+
+    /// What contract `k` is owed against the `spends`, the locks shown and
+    /// every valid hold signature of the claims in the contracts `before`:
+    /// each piece its statement takes.
+    fn owed(&self, k: usize, forged: usize, before: &[usize], spends: &[Evidence]) -> u32 {
+        let (chain, _) = activated_chain();
+        let base = &self.contracts[k].base;
+        let (request, bytes) = self.file(k, forged);
+        let mut pieces = spends.to_vec();
+        for j in before {
+            let (_, other) = self.file(*j, forged);
+            let named = recovery::named(&self.contracts[*j].base, &other).unwrap();
+            pieces.extend(named.locks().iter().cloned());
+            let held = named.held();
+            pieces.extend(held.records().iter().map(|r| Evidence::SecondClaim {
+                context: *held.context(),
+                record: r.clone(),
+            }));
+        }
+        let mut kept = vec![];
+        for piece in pieces {
+            kept.push(piece);
+            if recovery::owed(base, &request, &bytes, &kept, &chain).is_err() {
+                kept.pop();
+            }
+        }
+        let decided = recovery::owed(base, &request, &bytes, &kept, &chain).unwrap();
+        assert_eq!(decided.ineligible, None);
+        let flags = decided.invalid;
+        let proven = recovery::owed_flagged(base, &request, &bytes, &kept, &chain, flags).unwrap();
+        assert_eq!(proven.owed, decided.owed);
+        decided.owed
+    }
+
+    /// A payment of the lock's first input.
+    fn taken(&self) -> Evidence {
+        let owners = [owner(SPEND, 23, 50)];
+        let signed = spend(
+            &self.contracts[0],
+            &self.notes[..1],
+            &owners,
+            vec![bob(6, 0)],
+        );
+        Evidence::Spend {
+            signed,
+            unlock: None,
+        }
+    }
+}
+
+/// One lock's refund, in as many contracts as it has outputs, signed for
+/// falsely by the lock's inputs: owed in each before
+/// [`recovery::SIGNED_INPUTS_FROM`], in none from it. Signed for truly, a
+/// part of it is owed as ever, once.
+#[test]
+fn one_locks_refund_is_owed_in_one_contract_only_if_its_inputs_sign() {
+    let graph = recovery::SIGNED_INPUTS_FROM;
+    for (refunds, first) in [(vec![7, 7], 7), (vec![14; 4], 14)] {
+        let n = refunds.len();
+        let others = |k: usize| (0..n).filter(|j| *j != k).collect::<Vec<_>>();
+        let old = OneLock::new(graph - 1, &refunds);
+        let new = OneLock::new(graph, &refunds);
+        for forged in 1..=3 {
+            for k in 0..n {
+                assert_eq!(new.owed(k, forged, &others(k), &[]), 4);
+                assert_eq!(new.owed(k, forged, &[], &[]), 4);
+            }
+        }
+        for k in 0..n {
+            assert_eq!(old.owed(k, 3, &others(k), &[]), 4 + first);
+        }
+        assert_eq!(new.owed(0, 0, &[], &[]), 4 + first);
+        for k in 1..n {
+            assert_eq!(new.owed(k, 0, &[0], &[]), 4);
+        }
+        for k in 0..n {
+            assert_eq!(new.owed(k, 0, &others(k), &[]), 4);
+        }
+    }
+    // An input paid away: what the others are worth, once.
+    let new = OneLock::new(graph, &[7, 7]);
+    let taken = [new.taken()];
+    assert_eq!(new.owed(0, 0, &[], &taken), 4 + 7);
+    assert_eq!(new.owed(1, 0, &[0], &taken), 4);
+    assert_eq!(new.owed(0, 3, &[], &taken), 4);
+}
+
+/// The Hub flags no refund whose inputs all signed, nor in an older graph
+/// one whose inputs did not.
+#[test]
+fn a_refund_its_inputs_signed_for_cannot_be_flagged() {
+    let (chain, _) = activated_chain();
+    let graph = recovery::SIGNED_INPUTS_FROM;
+    for (graph, forged, taken) in [(graph, 0, false), (graph, 1, true), (graph - 1, 1, false)] {
+        let lock = OneLock::new(graph, &[7, 7]);
+        let (request, bytes) = lock.file(0, forged);
+        let base = &lock.contracts[0].base;
+        let flag = |flags| recovery::owed_flagged(base, &request, &bytes, &[], &chain, flags);
+        assert_eq!(flag(0b10).is_ok(), taken);
+        assert!(flag(0b01).is_err() && flag(0b11).is_err() && flag(0b100).is_err());
+        assert_eq!(flag(0).unwrap().owed, 11);
+    }
+}

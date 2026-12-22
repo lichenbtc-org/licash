@@ -2785,7 +2785,12 @@ mod chained {
     /// program `chain` proven through its response, which owes what the
     /// library says: that owed, and the input.
     fn partial_own_input(chain: [u8; 32], shape: &Shape) -> (Owed, HubInput) {
-        let (f, evidence) = partial_own(licash::recovery::PARTIAL_OWN_FROM, shape);
+        let filed = partial_own(licash::recovery::PARTIAL_OWN_FROM, shape);
+        own_locks_input(chain, filed)
+    }
+
+    /// The claim `f` on the hub's `evidence`, as [`partial_own_input`] says.
+    fn own_locks_input(chain: [u8; 32], (f, evidence): (Filed, Vec<Evidence>)) -> (Owed, HubInput) {
         let witness = signed_request(3, &f.e, f.b).1;
         let before = headers_on(&contract(&f.base).checkpoint.hash, 6);
         let leaf = licash_statement::testing::leaf_published;
@@ -2800,6 +2805,46 @@ mod chained {
             Ok(contract(&f.base).journal())
         );
         (owed, input)
+    }
+
+    /// The most hold signatures a flagged claim makes the statement check:
+    /// two locks of 49 notes of her own (the most a publication holds, see
+    /// [`export_partial_own_inputs`]), the last input's signature of each
+    /// not valid, so that every one before it is checked. Owed nothing from
+    /// graph 24 with no evidence. With
+    /// `LICASH_HP_INPUTS` set, written to `unsigned-own-worst.bin`.
+    #[test]
+    fn a_lock_an_input_did_not_sign_for_is_owed_nothing_in_the_statement() {
+        let id = licash::recovery::SIGNED_INPUTS_FROM;
+        for inputs in [4, 49] {
+            let shape = Shape {
+                locks: 2,
+                inputs,
+                shared: 0,
+                foreign: 0,
+                outputs: 0,
+                spends: 0,
+            };
+            let (mut f, evidence) = partial_own(id, &shape);
+            let named = licash::recovery::named(&f.base, &f.bytes).unwrap();
+            let mut forged = vec![];
+            for source in &named.claim().parts().sources {
+                let last = source.inputs().iter().max().unwrap();
+                let held = named.held().records();
+                forged.push(held.iter().find(|r| &r.message == last).unwrap().sig.0);
+            }
+            for sig in forged {
+                let at = f.bytes.windows(64).position(|w| w == sig).unwrap();
+                f.bytes[at + 63] ^= 1;
+            }
+            let (owed, input) = own_locks_input(chain_id(), (f, evidence));
+            assert_eq!((owed.owed, owed.invalid), (0, 0b11));
+            if let (49, Ok(dir)) = (inputs, std::env::var("LICASH_HP_INPUTS")) {
+                let bytes = input.to_bytes();
+                println!("unsigned-own-worst: {} bytes", bytes.len());
+                std::fs::write(format!("{dir}/unsigned-own-worst.bin"), bytes).unwrap();
+            }
+        }
     }
 
     /// With `LICASH_HP_INPUTS` set, the claims of graph [`PARTIAL_OWN_FROM`]
