@@ -129,6 +129,14 @@ pub trait Chain: Blocks + Sync {
         }
     }
 
+    /// The transaction spending `coin` that waits for a block, if the
+    /// chain's source knows of one: as it tells it, its signatures
+    /// unchecked. None proves nothing: others may know of one.
+    fn pending_spend(
+        &self,
+        coin: &OutPoint,
+    ) -> impl Future<Output = Result<Option<Transaction>, String>> + Send;
+
     /// The fee rate a transaction confirms at within `blocks` blocks, as
     /// the chain estimates it, if it does.
     fn fee_rate(&self, blocks: u16)
@@ -1008,6 +1016,38 @@ impl<T: Transport> Provider<T> {
     }
 }
 
+/// The preimage, or the scalar of a point, `spend` reveals by claiming the
+/// coin of the payout `row` at `outpoint`: none if it is no such claim.
+fn revealed(
+    row: &Row,
+    coin: &Coin,
+    spend: &Transaction,
+    outpoint: OutPoint,
+) -> Result<Option<[u8; 32]>, Error> {
+    Ok(match &coin.transcript {
+        Some(t) if coin.htlc.spent_by_key(spend, outpoint) => {
+            let (tx, sig) = t
+                .signed
+                .as_ref()
+                .ok_or_else(|| Error::Setup("missing payout adaptor".into()))?;
+            let claim = licash_onchain::ptlc::Spend {
+                terms: &coin.htlc,
+                tx,
+                funding: outpoint,
+                value: Amount::from_sat(row.amount.sat_floor()),
+                point: t.point,
+            };
+            Some(
+                claim
+                    .reveal(sig, spend)
+                    .ok_or_else(|| Error::Setup("invalid PTLC spend".into()))?,
+            )
+        }
+        Some(_) => None,
+        None => coin.htlc.preimage_in(spend, outpoint),
+    })
+}
+
 /// Payouts taken on.
 impl<T: Transport> Provider<T> {
     /// Take every payout under way on, `chain` the provider's view of
@@ -1041,6 +1081,27 @@ impl<T: Transport> Provider<T> {
             };
             if let Err(e) = self.follow_payout(&id, chain).await {
                 tracing::warn!(id = %hex::encode(id), "payout pending: {e}");
+                pending.push((hex::encode(id), e.to_string()));
+            }
+        }
+        // Paid once a refund of theirs was out: until either is buried.
+        let raced: Vec<[u8; 32]> = self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT s.id FROM provider_swaps s
+                    JOIN provider_payouts p ON p.id = s.id AND p.refund_tx IS NOT NULL
+                    JOIN provider_payout_scans a ON a.id = s.id AND a.hash IS NOT NULL
+                 WHERE s.kind = 'chain' AND s.state IN ('paid', 'done', 'lost')
+                 ORDER BY s.created_at, s.rowid",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?;
+        for id in raced {
+            let Some(_hold) = Hold::take(&self.busy, id) else {
+                continue;
+            };
+            if let Err(e) = self.recheck_paid(&id, chain).await {
+                tracing::warn!(id = %hex::encode(id), "a paid payout's refund not looked for: {e}");
                 pending.push((hex::encode(id), e.to_string()));
             }
         }
@@ -1228,38 +1289,17 @@ impl<T: Transport> Provider<T> {
         let first = first_to_scan(scanned, height);
         let Some((at, spend)) = first_spend(chain, outpoint, &script, first..=tip).await? else {
             self.set_scanned(id, through)?;
+            if self.claimed_unmined(id, row, coin, outpoint, chain).await? {
+                return Ok(());
+            }
             if tip >= coin.htlc.timeout {
-                self.refund(id, row, coin, chain).await?;
+                self.refund(id, row, coin, outpoint, chain).await?;
             }
             return Ok(());
         };
-        let revealed = match &coin.transcript {
-            Some(t) if coin.htlc.spent_by_key(&spend, outpoint) => {
-                let (tx, sig) = t
-                    .signed
-                    .as_ref()
-                    .ok_or_else(|| Error::Setup("missing payout adaptor".into()))?;
-                let claim = licash_onchain::ptlc::Spend {
-                    terms: &coin.htlc,
-                    tx,
-                    funding: outpoint,
-                    value: Amount::from_sat(row.amount.sat_floor()),
-                    point: t.point,
-                };
-                Some(
-                    claim
-                        .reveal(sig, &spend)
-                        .ok_or_else(|| Error::Setup("invalid PTLC spend".into()))?,
-                )
-            }
-            Some(_) => None,
-            None => coin.htlc.preimage_in(&spend, outpoint),
-        };
-        if let Some(preimage) = revealed {
+        if let Some(preimage) = revealed(row, coin, &spend, outpoint)? {
             tracing::info!(id = %hex::encode(id), height = at, "payout's coin claimed");
-            self.advance(id, Stage::Locked, Stage::Paid, Some(&preimage), None)?;
-            let row = self.row(id)?.expect("recorded");
-            return self.claim(id, &row).await;
+            return self.claimed(id, &preimage).await;
         }
         if coin.htlc.spent_by_key(&spend, outpoint) {
             // Signed by the provider only once paid, recorded before: so
@@ -1276,7 +1316,9 @@ impl<T: Transport> Provider<T> {
         if confirmations(tip, at) < need {
             // Looked for again next time, to count its confirmations.
             if let Some(tx) = &coin.refund {
-                self.broadcast_refund(id, tx, chain).await;
+                if let Err(e) = chain.broadcast(tx).await {
+                    tracing::debug!(id = %hex::encode(id), "refund not broadcast: {e}");
+                }
             }
             return Ok(());
         }
@@ -1297,23 +1339,125 @@ impl<T: Transport> Provider<T> {
         Ok(())
     }
 
+    /// The payout `id` paid on `preimage`, its client's lock claimed with it:
+    /// recorded first, so that the provider never takes the coin back after.
+    async fn claimed(&self, id: &[u8; 32], preimage: &[u8; 32]) -> Result<(), Error> {
+        self.advance(id, Stage::Locked, Stage::Paid, Some(preimage), None)?;
+        let row = self.row(id)?.expect("recorded");
+        self.claim(id, &row).await
+    }
+
+    /// Claim the client's lock of the payout `row` if its claim of the coin,
+    /// at `outpoint`, waits for a block: it reveals the preimage there, and
+    /// kept out of the blocks, with a child whose fee no refund outbids, it
+    /// would keep the coin from being taken back until the client's lock
+    /// expired. Whether it did. A source that does not answer is asked
+    /// again next time.
+    async fn claimed_unmined(
+        &self,
+        id: &[u8; 32],
+        row: &Row,
+        coin: &Coin,
+        outpoint: OutPoint,
+        chain: &impl Chain,
+    ) -> Result<bool, Error> {
+        let name = hex::encode(id);
+        let spend = match chain.pending_spend(&outpoint).await {
+            Ok(Some(spend)) => spend,
+            Ok(None) => return Ok(false),
+            Err(e) => {
+                tracing::warn!(id = %name, "claims in no block yet not looked for: {e}");
+                return Ok(false);
+            }
+        };
+        let Ok(Some(preimage)) = revealed(row, coin, &spend, outpoint) else {
+            return Ok(false);
+        };
+        tracing::info!(
+            id = %name, txid = %spend.compute_txid(),
+            "payout's coin claimed, in no block yet"
+        );
+        self.claimed(id, &preimage).await?;
+        Ok(true)
+    }
+
+    /// Look for the spend of the coin of payout `id`, paid once a refund of
+    /// it was made, until one is [`REORG`] deep: its client's claim, or a
+    /// refund broadcast before and mined after all. That one left the
+    /// provider the coin beside the client's lock, and the operator is told
+    /// to pay the client back.
+    async fn recheck_paid(&self, id: &[u8; 32], chain: &impl Chain) -> Result<(), Error> {
+        let (Some(row), Some(coin)) = (self.row(id)?, self.coin(id)?) else {
+            return Ok(());
+        };
+        let (Some(outpoint), Some(height)) = (coin.outpoint(), self.funding_height(&coin)?) else {
+            return Ok(());
+        };
+        let tip = chain.height().await.map_err(licash_wallet::Error::Chain)?;
+        let through = (
+            tip,
+            chain.hash(tip).await.map_err(licash_wallet::Error::Chain)?,
+        );
+        let Some(scanned) = self.looked_through(id, coin.scanned, tip, chain).await? else {
+            return Ok(());
+        };
+        let first = first_to_scan(scanned, height);
+        let script = coin.htlc.script_pubkey();
+        let Some((at, spend)) = first_spend(chain, outpoint, &script, first..=tip).await? else {
+            return self.set_scanned(id, through);
+        };
+        if confirmations(tip, at) < REORG {
+            return Ok(());
+        }
+        let claimed = coin.htlc.spent_by_key(&spend, outpoint)
+            || coin.htlc.preimage_in(&spend, outpoint).is_some();
+        if !claimed {
+            let name = hex::encode(id);
+            let message = format!(
+                "Payout {name}: its client revealed its preimage, and the provider's refund \
+                 {} of its coin was mined all the same. If the provider claimed the client's \
+                 lock at {} too, it holds both: it owes the client {}.",
+                spend.compute_txid(),
+                row.from,
+                crate::sat(row.amount)
+            );
+            tracing::error!("{message}");
+            self.alert(&message)?;
+        }
+        self.unanchor(id)
+    }
+
+    /// The spend of payout `id`'s coin seen buried: no more looked for.
+    fn unanchor(&self, id: &[u8; 32]) -> Result<(), Error> {
+        self.store.write(|t| {
+            t.execute(
+                "UPDATE provider_payout_scans SET hash = NULL WHERE id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Take the coin of the payout `row` back, timed out, to the wallet's
     /// fallback address: before the client's lock expires, after which the
     /// client's claim would pay the provider nothing. At the rate the
     /// blocks left before then call for ([`deadline::rate`]), all of the
     /// coin but dust at most, and made again in place of the one before as
-    /// that rate rises. Recorded once made, broadcast each time.
+    /// that rate rises. Recorded once made, broadcast each time. One the
+    /// chain refuses may have met the client's claim, looked for once more;
+    /// if none is found, or no block took it with none left, the operator
+    /// is told, once a run.
     async fn refund(
         &self,
         id: &[u8; 32],
         row: &Row,
         coin: &Coin,
+        outpoint: OutPoint,
         chain: &impl Chain,
     ) -> Result<(), Error> {
         let Some((funding, vout)) = &coin.funding else {
             return Ok(());
         };
-        let outpoint = OutPoint::new(funding.compute_txid(), *vout);
         let value = funding.output[*vout as usize].value;
         let to = match &coin.refund {
             Some(old) => old.output[0].script_pubkey.clone(),
@@ -1347,14 +1491,33 @@ impl<T: Transport> Provider<T> {
             }
             None => coin.refund.clone().expect("a refund made before"),
         };
-        self.broadcast_refund(id, &tx, chain).await;
-        Ok(())
-    }
-
-    async fn broadcast_refund(&self, id: &[u8; 32], tx: &Transaction, chain: &impl Chain) {
-        if let Err(e) = chain.broadcast(tx).await {
-            tracing::debug!(id = %hex::encode(id), "refund not broadcast: {e}");
+        let why = match chain.broadcast(&tx).await {
+            Err(e) => {
+                tracing::debug!(id = %hex::encode(id), "refund not broadcast: {e}");
+                if self.claimed_unmined(id, row, coin, outpoint, chain).await? {
+                    return Ok(());
+                }
+                format!("is refused: {e}")
+            }
+            Ok(()) if left == 0 => "is in no block yet".to_owned(),
+            Ok(()) => return Ok(()),
+        };
+        let mut told = (self.unrefunded.lock()).unwrap_or_else(PoisonError::into_inner);
+        if told.contains(id) {
+            return Ok(());
         }
+        let message = format!(
+            "Payout {}: the refund {} of its coin, timed out at {}, {why}. If the client \
+             claims the coin after its lock at {} expires at {soonest}, the provider loses it.",
+            hex::encode(id),
+            tx.compute_txid(),
+            coin.htlc.timeout,
+            row.from,
+        );
+        tracing::error!("{message}");
+        self.alert(&message)?;
+        told.insert(*id);
+        Ok(())
     }
 
     /// The coin of payout `id` looked through to block `through`, its
@@ -1452,13 +1615,7 @@ impl<T: Transport> Provider<T> {
             .map_err(licash_wallet::Error::Chain)?;
         if now == hash {
             if tip >= scanned + REORG {
-                self.store.write(|t| {
-                    t.execute(
-                        "UPDATE provider_payout_scans SET hash = NULL WHERE id = ?1",
-                        [id],
-                    )?;
-                    Ok(())
-                })?;
+                self.unanchor(id)?;
             }
             return Ok(());
         }

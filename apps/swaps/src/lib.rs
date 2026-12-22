@@ -91,6 +91,10 @@ impl Chain for ChainView {
         self.0.broadcast(tx).await.map(|_| ()).map_err(text)
     }
 
+    async fn pending_spend(&self, coin: &bitcoin::OutPoint) -> Result<Option<Transaction>, String> {
+        self.0.pending_spend(coin).await.map_err(text)
+    }
+
     async fn fee_rate(&self, blocks: u16) -> Result<Option<bitcoin::FeeRate>, String> {
         self.0.fee_rate(blocks).await.map_err(text)
     }

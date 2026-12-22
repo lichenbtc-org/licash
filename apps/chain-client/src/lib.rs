@@ -660,6 +660,43 @@ impl Source {
         Ok(tx)
     }
 
+    /// The transaction spending `coin` the source knows of though in no
+    /// block yet, its signatures unchecked: `gettxspendingprevout` of a
+    /// node (24 or later), or an Esplora's `tx/{txid}/outspend/{vout}`. None
+    /// if it knows of none; an error if it answers one that does not spend
+    /// the coin.
+    pub async fn pending_spend(&self, coin: &OutPoint) -> anyhow::Result<Option<Transaction>> {
+        let spender = match &self.kind {
+            Kind::Rpc { .. } => {
+                let asked = json!([[{"txid": coin.txid.to_string(), "vout": coin.vout}]]);
+                let spends: Value = self.call("gettxspendingprevout", asked).await?;
+                spends[0]["spendingtxid"].clone()
+            }
+            Kind::Esplora { base } => {
+                let url = format!("{base}/tx/{}/outspend/{}", coin.txid, coin.vout);
+                let spend: Value = json(self.get(&url).await?, MAX_SHORT).await?;
+                match spend["spent"].as_bool() {
+                    Some(true) => spend["txid"].clone(),
+                    Some(false) => Value::Null,
+                    None => bail!("{self}: {url}: no answer of whether it is spent"),
+                }
+            }
+        };
+        if spender.is_null() {
+            return Ok(None);
+        }
+        let txid: Txid = (spender.as_str())
+            .with_context(|| format!("{self}: a spend of no transaction id"))?
+            .parse()
+            .context("a spend's id")?;
+        let tx = self.pending_transaction(&txid).await?;
+        ensure!(
+            tx.input.iter().any(|i| i.previous_output == *coin),
+            "{self}: transaction {txid} does not spend {coin}"
+        );
+        Ok(Some(tx))
+    }
+
     /// Hand `txs` to the network as one package, a child after its
     /// parents: a parent paying less than the source's mempool takes alone
     /// relays with the child paying for both. Where the source takes no

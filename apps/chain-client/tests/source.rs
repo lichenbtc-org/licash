@@ -257,6 +257,16 @@ async fn rpc(
                 None => rpc_error(-5, "No such mempool transaction"),
             }
         }
+        "gettxspendingprevout" => {
+            let coin = &params[0][0];
+            let vout = coin["vout"].as_u64().unwrap_or_default();
+            let txid = coin["txid"].as_str().unwrap_or_default();
+            let mut told = json!({"txid": txid, "vout": vout});
+            if let Some(tx) = spender(&chain, txid, vout) {
+                told["spendingtxid"] = json!(tx);
+            }
+            rpc_reply(json!([told]))
+        }
         "sendrawtransaction" => match send(&chain, params[0].as_str().unwrap_or_default()) {
             Ok(txid) => rpc_reply(json!(txid)),
             Err((code, message)) => rpc_error(code, message),
@@ -303,6 +313,36 @@ fn pending(chain: &Chain, txid: &str) -> Option<Transaction> {
     sent.iter()
         .find(|tx| tx.compute_txid().to_string() == txid)
         .cloned()
+}
+
+/// The transaction of the mempool spending output `vout` of `txid`.
+fn spender(chain: &Chain, txid: &str, vout: u64) -> Option<String> {
+    let sent = chain.sent.lock().unwrap();
+    let spends = |tx: &&Transaction| {
+        tx.input.iter().any(|i| {
+            let coin = i.previous_output;
+            coin.txid.to_string() == txid && u64::from(coin.vout) == vout
+        })
+    };
+    sent.iter()
+        .find(spends)
+        .map(|tx| tx.compute_txid().to_string())
+}
+
+async fn esplora_outspend(
+    State(chain): State<Arc<Chain>>,
+    Path((txid, vout)): Path<(String, u64)>,
+) -> Json<Value> {
+    Json(match spender(&chain, &txid, vout) {
+        Some(tx) => json!({"spent": true, "txid": tx, "vin": 0, "status": {"confirmed": false}}),
+        None => json!({"spent": false}),
+    })
+}
+
+/// A source naming a transaction that waits, spending another coin.
+async fn lying_outspend(State(chain): State<Arc<Chain>>) -> Json<Value> {
+    let tx = chain.sent.lock().unwrap()[0].compute_txid().to_string();
+    Json(json!({"spent": true, "txid": tx}))
 }
 
 /// What a lying source answers for `txid`, by its first digit: another
@@ -716,6 +756,12 @@ async fn serve(
         .route("/api/tx", post(esplora_send))
         .route("/api/tx/{txid}", get(esplora_tx))
         .route("/api/tx/{txid}/raw", get(esplora_raw))
+        .route("/api/tx/{txid}/outspend/{vout}", get(esplora_outspend))
+        .route("/swapping/api/tx/{txid}/raw", get(esplora_raw))
+        .route(
+            "/swapping/api/tx/{txid}/outspend/{vout}",
+            get(lying_outspend),
+        )
         .route("/lying", post(lying_rpc))
         .route("/lying/api/tx/{txid}/raw", get(lying_raw))
         .route("/api/tx/{txid}/status", get(electrs_status))
@@ -1368,6 +1414,33 @@ async fn both_read_a_pending_transaction_and_refuse_what_is_not_it() {
             assert!(error.contains(said), "{error}");
         }
     }
+}
+
+#[tokio::test]
+async fn both_read_the_transaction_waiting_to_spend_a_coin() {
+    let blocks = mine(4);
+    let address = serve(blocks.clone(), PASSWORD, None).await;
+    let [node, esplora] = sources(&address);
+    let coin = OutPoint {
+        txid: coinbase_of(&blocks, 4),
+        vout: 7,
+    };
+    let other = OutPoint { vout: 8, ..coin };
+    for source in [&node, &esplora] {
+        assert_eq!(source.pending_spend(&coin).await.unwrap(), None);
+    }
+    let spend = spending(coin, 45, LockTime::ZERO);
+    node.broadcast(&spend).await.unwrap();
+    for source in [&node, &esplora] {
+        let told = source.pending_spend(&coin).await.unwrap();
+        assert_eq!(told.as_ref(), Some(&spend));
+        assert_eq!(source.pending_spend(&other).await.unwrap(), None);
+    }
+    let swapping: Source = format!("esplora+http://{address}/swapping/api")
+        .parse()
+        .unwrap();
+    let error = swapping.pending_spend(&other).await.unwrap_err();
+    assert!(format!("{error:#}").contains("does not spend"), "{error:#}");
 }
 
 #[tokio::test]

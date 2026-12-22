@@ -226,7 +226,14 @@ provider in its place, and a refund in no block is made again at a higher rate
 as the client's lock's expiry nears, all of the coin at most. A refund is
 followed until six blocks deep: one a reorganization takes out of the chain is
 alerted and taken on again, the coin refunded anew or the client's claim taken
-on the hub. Fund it on chain at
+on the hub. A claim is taken from the chain source's mempool, without waiting
+for a block: the source must be an Esplora, or a node of version 24 or later
+whose login may call `gettxspendingprevout` and `getrawtransaction` (add both
+to its `-rpcwhitelist`, if it has one). With one that answers neither, a
+warning is logged each round and claims are read from the blocks only, which
+a client can use to be paid twice. A refund the source refuses, or in no block
+as the lock's expiry nears, is alerted once a run, and so is one mined after
+the provider was paid the lock: it then owes the client. Fund it on chain at
 the address `licash-swaps --data ./swaps address --chain URL` prints: its
 wallet watches the chain from its tip when first started with `--chain`, or
 from `--chain-from`. `--payout-fee-base`, `--payout-fee-ppm`,

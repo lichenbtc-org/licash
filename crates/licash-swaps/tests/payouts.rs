@@ -84,6 +84,11 @@ struct Pool {
     /// Blocks the chain's height is said to be behind its tip by, as a
     /// lagging chain source says.
     lag: Arc<Mutex<u32>>,
+    /// Whether it refuses a transaction in place of one it holds, as a node
+    /// does whose fee a child of the held one raises beyond.
+    pinned: Arc<AtomicBool>,
+    /// Whether it fails to say what waits, as a source without the lookup.
+    blind: Arc<AtomicBool>,
 }
 
 impl Pool {
@@ -153,10 +158,25 @@ impl Chain for Pool {
                         .any(|o| o.previous_output == i.previous_output)
                 })
             };
+            if self.pinned.load(Ordering::Relaxed) && txs.iter().any(spends) {
+                return std::future::ready(Err("insufficient fee".to_owned()));
+            }
             txs.retain(|t| !spends(t));
             txs.push(tx.clone());
         }
         std::future::ready(Ok(()))
+    }
+
+    fn pending_spend(
+        &self,
+        coin: &OutPoint,
+    ) -> impl std::future::Future<Output = Result<Option<Transaction>, String>> + Send {
+        if self.blind.load(Ordering::Relaxed) {
+            return std::future::ready(Err("no such method".to_owned()));
+        }
+        let txs = self.txs.lock().unwrap();
+        let spends = |t: &&Transaction| t.input.iter().any(|i| i.previous_output == *coin);
+        std::future::ready(Ok(txs.iter().find(spends).cloned()))
     }
 
     fn fee_rate(
@@ -343,6 +363,8 @@ impl Eco {
             txs: Arc::default(),
             estimate: Arc::new(Mutex::new(Some(ONE_SAT))),
             lag: Arc::default(),
+            pinned: Arc::default(),
+            blind: Arc::default(),
         };
         let desk = Arc::new(Desk {
             provider: Mutex::new(Some(Arc::new(provider))),
@@ -1284,6 +1306,92 @@ async fn a_claim_mined_in_place_of_a_refund_still_pays_the_provider() {
     assert!(eco.provider_held() > Msat::sats(1_000));
 }
 
+/// How many alerts say `what`.
+fn alerts(eco: &Eco, what: &str) -> usize {
+    let events = eco.provider().events(0, 50).unwrap();
+    let said = |e: &&licash_swaps::Event| matches!(e.notice(), Some(licash_swaps::Notice::Alert { message }) if message.contains(what));
+    events.iter().filter(said).count()
+}
+
+/// A payout whose client's claim by the script waits for a block, alone.
+async fn claim_waiting(eco: &Eco) -> Vec<Transaction> {
+    eco.cosigning(Cosigning::Off);
+    let payout = eco.pay_out(1_000).await;
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Locked);
+    eco.client_follows(&payout).await;
+    let claim = eco.pool.waiting();
+    assert!(claim.iter().any(is_claim));
+    claim
+}
+
+/// A claim kept out of the blocks until the client's lock expires, by a
+/// child whose fee no refund outbids, has told the preimage already: the
+/// provider is paid the lock at once, and takes nothing back.
+#[tokio::test]
+async fn a_claim_in_no_block_yet_pays_the_provider() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let claim = claim_waiting(&eco).await;
+    eco.pool.pinned.store(true, Ordering::Relaxed);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert!(eco.provider_held() > Msat::sats(1_000));
+    eco.mine_to(timeout(&eco));
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting(), claim);
+}
+
+/// The same found only when the refund is refused, its source not telling
+/// what waits before: the operator is told once, and the provider paid as
+/// soon as it tells.
+#[tokio::test]
+async fn a_refund_refused_is_told_and_its_coins_claim_looked_for() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    claim_waiting(&eco).await;
+    eco.pool.pinned.store(true, Ordering::Relaxed);
+    eco.pool.blind.store(true, Ordering::Relaxed);
+    eco.mine_to(timeout(&eco));
+    for _ in 0..2 {
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Locked);
+        assert_eq!(alerts(&eco, "is refused: insufficient fee"), 1);
+    }
+    eco.pool.blind.store(false, Ordering::Relaxed);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+}
+
+/// A claim seen once a refund was out: the provider is paid the lock, and
+/// if the refund is mined all the same, the operator is told, once, that it
+/// owes the client.
+#[tokio::test]
+async fn a_refund_mined_once_paid_is_told_to_the_operator() {
+    for refund_wins in [true, false] {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let claim = claim_waiting(&eco).await;
+        eco.pool.mine_if(|_| false);
+        eco.mine_to(timeout(&eco));
+        eco.follow().await;
+        let refund = eco.pool.waiting();
+        assert_eq!(refund.len(), 1);
+        assert_ne!(refund, claim);
+        eco.pool.broadcast(&claim[0]).await.unwrap();
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(eco.pool.waiting(), claim, "no refund broadcast again");
+        eco.restart();
+        eco.net.confirm(A, if refund_wins { refund } else { claim });
+        eco.follow().await;
+        assert_eq!(alerts(&eco, "it owes the client"), 0, "not buried yet");
+        eco.mine_to(eco.pool.view.height() + 6);
+        for _ in 0..2 {
+            eco.follow().await;
+            assert_eq!(alerts(&eco, "it owes the client"), usize::from(refund_wins));
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_provider_stopped_mid_payout_takes_it_on() {
     let eco = Eco::new(STOCK, TERMS).await;
@@ -1633,13 +1741,7 @@ async fn a_provider_without_coins_on_chain_pays_nothing_out() {
 
 #[tokio::test]
 async fn the_operator_is_alerted_once_when_its_coins_pay_out_too_little() {
-    let alerts = |eco: &Eco| {
-        let events = eco.provider().events(0, 50).unwrap();
-        events
-            .iter()
-            .filter(|e| matches!(e.notice(), Some(licash_swaps::Notice::Alert { message }) if message.contains("Bitcoin")))
-            .count()
-    };
+    let alerts = |eco: &Eco| alerts(eco, "Bitcoin");
     let eco = Eco::new(STOCK, TERMS).await;
     assert!(!eco.provider().check_payouts().unwrap());
     let eco = Eco::new(0, TERMS).await;
@@ -3098,6 +3200,19 @@ mod ptlc_payouts {
         eco.follow().await;
         assert_eq!(eco.stage(), Stage::Done);
         assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+    }
+
+    #[tokio::test]
+    async fn a_ptlc_claim_in_no_block_yet_pays_the_provider() {
+        let eco = Eco::new(STOCK, TERMS).await;
+        let coin = funded(&eco).await;
+        let adaptor = sign(&eco, &coin, &coin.tx).await;
+        let claim = coin.spend(&coin.tx).complete(&adaptor, &SCALAR).unwrap();
+        eco.pool.broadcast(&claim).await.unwrap();
+        eco.follow().await;
+        assert_eq!(eco.stage(), Stage::Done);
+        assert_eq!(revealed_at_hub(&eco, &coin.id), Some(SCALAR));
+        assert_eq!(eco.pool.waiting(), std::slice::from_ref(&claim));
     }
 
     /// The client's claim by the key path, held past the coin's timeout and

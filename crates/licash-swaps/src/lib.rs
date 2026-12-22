@@ -732,6 +732,8 @@ pub struct Provider<T: Transport> {
     payout_rate: Mutex<Option<bitcoin::FeeRate>>,
     /// The swaps whose hub the operator was told keeps the preimage.
     withheld: Mutex<HashSet<[u8; 32]>>,
+    /// The payouts whose refund the operator was told no block takes.
+    unrefunded: Mutex<HashSet<[u8; 32]>>,
     /// The swaps the operator was told the provider claims late.
     late: Mutex<HashSet<[u8; 32]>>,
     /// The most it may come to hold at each hub, if limited
@@ -868,6 +870,7 @@ impl<T: Transport> Provider<T> {
             payout_limits: None,
             payout_rate: Mutex::default(),
             withheld: Mutex::default(),
+            unrefunded: Mutex::default(),
             late: Mutex::default(),
             intake: Mutex::default(),
             forced: Mutex::default(),

@@ -266,6 +266,15 @@ impl Chain for Pool {
         std::future::ready(Ok(()))
     }
 
+    fn pending_spend(
+        &self,
+        coin: &OutPoint,
+    ) -> impl std::future::Future<Output = Result<Option<Transaction>, String>> + Send {
+        let txs = self.txs.lock().unwrap();
+        let spends = |t: &&Transaction| t.input.iter().any(|i| i.previous_output == *coin);
+        std::future::ready(Ok(txs.iter().find(spends).cloned()))
+    }
+
     fn fee_rate(
         &self,
         blocks: u16,
@@ -725,6 +734,13 @@ impl Chain for Gated {
         tx: &Transaction,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send {
         self.pool.broadcast(tx)
+    }
+
+    fn pending_spend(
+        &self,
+        coin: &OutPoint,
+    ) -> impl std::future::Future<Output = Result<Option<Transaction>, String>> + Send {
+        self.pool.pending_spend(coin)
     }
 
     fn fee_rate(
