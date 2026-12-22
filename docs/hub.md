@@ -101,7 +101,8 @@ with the refund's issuances as `/v1/refund` is. A hub that answers it names
 `refund-released` among the `features` of its info. It refuses a lock of its
 own notes, one that pays the hub (its payment decides it), releases that do
 not give up each pay output once or that its statement does not read as
-voiding the notes they name, and a lock paid; it asks nothing of the lock's
+voiding the notes they name, a lock paid, and a release of a note a claim on
+Bitcoin holds, which may be paid there; it asks nothing of the lock's
 time or activation. A lock refunded on a release is never paid, and its
 fee is the refund branch's. The hub keeps the releases (the tables
 `releases` and `released` of the ledger, version 7: a ledger of version 6

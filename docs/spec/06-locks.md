@@ -711,8 +711,9 @@ The body is `{"lock": hex(32), "releases": [hex]}`, at most 64 releases. The ans
 | 5 | The releases cover the lock's Pay outputs, each verified as above. | `invalid` |
 | 6 | Each release, read as owner-signed spend evidence, voids each identity it names ([10-recovery.md](10-recovery.md)). | `invalid` |
 | 7 | The lock is not paid. If it is refunded, the stored issuances are answered now. | `settled` |
+| 8 | No claim on Bitcoin holds an identity the releases name, by its hold key's signature or as an input of a lock the claim shows ([10-recovery.md](10-recovery.md)). | `spent` |
 
-The hub checks nothing of the lock's timing or its scan here: a lock that is activated or expired and not yet refunded is still refunded on a release. A transaction lock is `unknown_lock` here. On success the hub keeps the releases and issues the Refund branch with no look at its scan, whether or not the lock is activated or expired. A lock refunded on a release is never paid: `POST /v1/settle` answers it `settled`. Asked again once refunded (on a release or by expiry), the hub answers the same issuances and keeps nothing new; checks 1 to 6 run again before it.
+Check 8 and the refund are one transaction of the ledger: the claim may have been answered already, with no release to cite, and the lock paid on Bitcoin. The hub checks nothing of the lock's timing or its scan here: a lock that is activated or expired and not yet refunded is still refunded on a release. A transaction lock is `unknown_lock` here. On success the hub keeps the releases and issues the Refund branch with no look at its scan, whether or not the lock is activated or expired. A lock refunded on a release is never paid: `POST /v1/settle` answers it `settled`. Asked again once refunded (on a release or by expiry), the hub answers the same issuances and keeps nothing new; checks 1 to 6 run again before it.
 
 ### What a release proves later
 

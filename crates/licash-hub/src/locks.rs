@@ -25,6 +25,7 @@ use licash::{
     chain::{activation_secret, activation_signature, Checkpoint},
     claim::Branch,
     crypto::{self, Point, Signature},
+    note::Message,
     recovery::{evidence_from_bytes, evidence_to_bytes, voids_note},
     release::{covers_pay, Release},
     route::Hop,
@@ -40,7 +41,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
 use crate::txlocks;
-use crate::{count_fee, notify, now, retire, sql, Error, Hub, Notice, Refusal};
+use crate::{claims, count_fee, notify, now, retire, sql, Error, Hub, Notice, Refusal};
 
 /// The timing of the locks a hub admits, in blocks unless named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1085,8 +1086,10 @@ impl Hub {
     /// expires: `releases`, with the owners of each of its Pay outputs
     /// giving it up ([`licash::release`]), cover them all. Refused for a
     /// lock of the hub's own notes and one that pays the hub; settled the
-    /// other way, it is [`Refusal::Settled`]. The releases are kept, and cited
-    /// against any claim of the notes they gave up ([`Hub::found`]). Asked
+    /// other way, it is [`Refusal::Settled`]; a note given up that a claim on
+    /// Bitcoin holds is [`Refusal::Spent`], for the lock may be paid there.
+    /// The releases are kept, and cited against any claim filed since of the
+    /// notes they gave up ([`Hub::found`]). Asked
     /// again once refunded, it answers the refund's issuances and commits
     /// nothing.
     pub fn refund_released(
@@ -1604,9 +1607,16 @@ enum Why<'a> {
     Released(&'a [Release]),
 }
 
-/// Keep `releases` of lock `id`, and the identities each gave up.
+/// Keep `releases` of lock `id`, and the identities each gave up. Refused if
+/// a claim on Bitcoin holds one of them: it may have been answered already,
+/// with no release to cite.
 fn keep_releases(tx: &Savepoint<'_>, id: &ProposalId, releases: &[Release]) -> Result<(), Error> {
     for release in releases {
+        let ys: Vec<[u8; 64]> = release.identities().map(Message::to_bytes).collect();
+        if claims::claimed(tx, &ys)? {
+            tracing::warn!(proposal = %hex::encode(id.as_bytes()), "a release of claimed notes refused");
+            return Err(Refusal::Spent.into());
+        }
         let release_id = release.id();
         tx.execute(
             "INSERT INTO releases (id, lock, bytes, created_at) VALUES (?1, ?2, ?3, ?4)

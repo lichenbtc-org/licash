@@ -2022,6 +2022,73 @@ fn a_claim_of_a_released_note_meets_the_release_even_after_an_activation() {
     assert!(!voids_note(&keyset, carols.message(), cited[0]).unwrap());
 }
 
+/// The Pay output `d` of a lock as a note of `who`, whose lock the hub never
+/// issued: all a claim on Bitcoin needs of it.
+fn unissued(files: &Files, d: &Derivation, who: &OwnerKeys) -> Coin {
+    let keys = issuer(files);
+    let ctx = [6; 32];
+    let issued = keys
+        .value()
+        .issue(&ctx, 0, &d.commitment(keys.keyset()))
+        .unwrap();
+    Coin {
+        note: Note::new(keys.keyset(), d.opening(), ctx, 0, issued).unwrap(),
+        derivation: d.clone(),
+        owner: who.clone(),
+    }
+}
+
+#[test]
+fn a_release_of_a_note_a_claim_on_bitcoin_holds_refunds_nothing() {
+    for by_lock_alone in [false, true] {
+        let (files, hub, mut chain) = setup(policy());
+        let keys = issuer(&files);
+        let keyset = keys.keyset().clone();
+        let l = shared(&files, terms(&hub, chain.height() + 20, 1));
+        let other = shared(&files, terms(&hub, chain.height() + 20, 1));
+        hub.lock(&l.signed, &l.witness).unwrap();
+        hub.lock(&other.signed, &other.witness).unwrap();
+        chain.activate(&hub, SECRET);
+
+        // Carol claims her note of the lock alone; Bob claims nothing.
+        let (bob, carol) = (owner(2), owner(3));
+        let claimed = unissued(&files, &l.pay[1], &carol);
+        let (held, shown) = if by_lock_alone {
+            let refund = mint(&keys, &carol, sats(1));
+            let lock = shown_lock(&keyset, std::slice::from_ref(&claimed));
+            (filed([7; 32], &keyset, &[&refund]).held(), vec![lock])
+        } else {
+            (filed([7; 32], &keyset, &[&claimed]).held(), vec![])
+        };
+        hub.retire_claimed(&[1; 32], &held, &shown).unwrap();
+
+        let releases = |l: &Locking| {
+            [
+                released_by(&keyset, l, &bob),
+                released_by(&keyset, l, &carol),
+            ]
+        };
+        assert_eq!(
+            refused(hub.refund_released(&l.id(), &releases(&l))),
+            Refusal::Spent
+        );
+        assert_eq!(hub.locked(&l.id()).unwrap().settled, None);
+        assert_eq!(rows(&files.db, "releases"), 0);
+        assert_eq!(rows(&files.db, "released"), 0);
+
+        // Another lock's release is served, and again after a claim of its
+        // notes: the refund it was already answered with.
+        let refunded = hub.refund_released(&other.id(), &releases(&other)).unwrap();
+        let late = unissued(&files, &other.pay[1], &carol);
+        let held = filed([8; 32], &keyset, &[&late]).held();
+        hub.retire_claimed(&[2; 32], &held, &[]).unwrap();
+        assert_eq!(
+            bytes(&hub.refund_released(&other.id(), &releases(&other)).unwrap()),
+            bytes(&refunded)
+        );
+    }
+}
+
 // Point locks: paid by a scalar of a point, which an activation reveals.
 
 /// The scalar the point locks below are paid by.
