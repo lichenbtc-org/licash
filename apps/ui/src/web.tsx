@@ -149,7 +149,7 @@ function start() {
             // Backups to a folder are the page's (the picker and the handle are not the worker's); each answers the state.
             if (folder && method in folderCalls) return (await folderCalls[method]!(folder)) as T;
             // A vault is kept in storage that is to stay: asked for by the page, as a worker cannot in Chromium.
-            if (method === "open_contract" || method === "open_chosen_contract") await navigator.storage.persist?.().catch(() => false);
+            if (method === "open_contract" || method === "open_chosen_contract" || method === "open_paid_contract") await navigator.storage.persist?.().catch(() => false);
             return send<T>(method, args, progress);
           },
           watch: (listener) => watchers.watch(listener),

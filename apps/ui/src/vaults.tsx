@@ -1001,6 +1001,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
   if (paid) {
     const total = paid.value * 1000 + paid.payout.fee_msat;
     return (
+      <>
       <Sheet title={`Protect at ${name}`} close={props.close}>
         <Line label="Covers up to" value={sat(paid.cap)} testid="paid-cap" />
         <Line label="Onchain coin bought" value={sat(paid.value)} testid="paid-coin" />
@@ -1012,13 +1013,15 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         {trail && <Trail trail={trail} dismiss={dismiss} />}
         <Button label={`Pay ${msat(total)}`} onClick={async () => {
             const opened = await observe(async () => {
-              const result = await act.run(() => core.call("open_paid_contract", { quote: paid }));
+              const result = await act.run(() => openVault(core, askStorage, "open_paid_contract", { quote: paid }));
               if (result === undefined) settle("failed");
               return result;
             });
             if (opened !== undefined) done();
           }} testid="pay-paid" />
       </Sheet>
+      {storageSheet}
+      </>
     );
   }
   const q = quote;

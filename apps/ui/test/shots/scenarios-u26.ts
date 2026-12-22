@@ -29,9 +29,9 @@ const from = (
 const lastAsked = (page: Page) => page.evaluate(() => (globalThis as unknown as { __asked?: { name: string; args: Record<string, unknown> }[] }).__asked?.at(-1) ?? null);
 
 /** The core's refusal while storage is not kept, unless told it may be: as the web core says it. */
-const refusing = (opened: unknown) => (args: Record<string, unknown>) => {
+const refusing = (opened: unknown, name = "open_chosen_contract") => (args: Record<string, unknown>) => {
   const g = globalThis as unknown as { __asked?: { name: string; args: Record<string, unknown> }[] };
-  (g.__asked ??= []).push({ name: "open_chosen_contract", args });
+  (g.__asked ??= []).push({ name, args });
   if (args.storage_risk_accepted === true) return opened;
   throw { kind: "storage_not_kept", message: "storage_not_kept" };
 };
@@ -39,6 +39,10 @@ const OPENED = { id: "c-new", hub: "https://hub.mutinynet.example.org" };
 const toProtect = async (page: Page) => {
   await page.getByTestId("next-step-go").first().click();
   await page.getByTestId("protect").click();
+};
+const toPay = async (page: Page) => {
+  await scenarios["choose-notes-asked"]!.script!(page);
+  await page.getByTestId("pay-paid").click();
 };
 const withVault = () => ({ contracts: scenarios["vaults-page"]!.answers.contracts });
 const bitcoinDown = (detail: string): Partial<HostState> => ({
@@ -115,6 +119,29 @@ export const scenariosU26: Record<string, Scenario> = {
       await page.waitForTimeout(150);
       if ((await page.evaluate(() => (globalThis as unknown as { __asked?: unknown[] }).__asked?.length ?? 0)) !== 1) throw new Error("it was asked again after Not now");
       if (await page.getByTestId("vaults").count()) throw new Error("a vault page after Not now");
+    },
+  }),
+  // Paying for one from the balance asks the same.
+  "storage-paid-open-anyway": from("choose-notes-asked", {
+    storage: "other",
+    answers: () => ({ open_paid_contract: refusing(OPENED, "open_paid_contract") }),
+    script: async (page) => {
+      await toPay(page);
+      await page.getByTestId("storage-open-anyway").click();
+      await page.getByTestId("vaults").waitFor();
+      const last = await lastAsked(page);
+      if (last?.name !== "open_paid_contract" || !last.args.quote || last.args.storage_risk_accepted !== true) throw new Error(`the retry was ${JSON.stringify(last)}`);
+    },
+  }),
+  "storage-paid-not-now": from("choose-notes-asked", {
+    storage: "other",
+    answers: () => ({ open_paid_contract: refusing(OPENED, "open_paid_contract") }),
+    script: async (page) => {
+      await toPay(page);
+      await page.getByTestId("storage-cancel").click();
+      await page.getByTestId("storage-cancel").waitFor({ state: "detached" });
+      await page.getByText("Couldn't pay for it").waitFor();
+      if ((await page.evaluate(() => (globalThis as unknown as { __asked?: unknown[] }).__asked?.length ?? 0)) !== 1) throw new Error("it was asked again after Not now");
     },
   }),
   // A vault in a tab: the sheet before opening one says to keep the tab open, then come back; no date.
