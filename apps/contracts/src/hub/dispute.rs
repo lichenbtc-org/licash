@@ -4116,7 +4116,9 @@ fn child_fee(child: &Transaction, outputs: &[TxOut], coins: &[(OutPoint, TxOut)]
 /// Of these, one the statement refuses or that voids nothing new is the
 /// ledger's to offer and the statement's to decline. One its pins cannot
 /// carry is evidence the hub holds and cannot cite at all, as a spend of
-/// more than a statement reads: said in [`Cited::uncited`].
+/// more than a statement reads: said in [`Cited::uncited`]. So is one whose
+/// secret no disclosure slot is left for, once the slots of evidence the
+/// rest makes needless were freed ([`make_room`]).
 fn cited(
     candidates: Vec<Evidence>,
     none: &recovery::Owed,
@@ -4142,12 +4144,84 @@ fn cited(
                 voided = with.mask;
                 shared = with.shared;
             }
+            Err(e) if out_of_slots(&e) => {
+                let candidate = kept.pop().expect("pushed above");
+                let decide = |evidence: &[Evidence]| owed(&pinned(evidence)?);
+                match make_room(kept, candidate, decide) {
+                    Some(with) => {
+                        voided = with.mask;
+                        shared = with.shared;
+                    }
+                    None => selected.uncited.push(format!("{e:#}")),
+                }
+            }
             _ => {
                 kept.pop();
             }
         }
     }
     selected
+}
+
+/// Whether the statement refused evidence for its secrets alone, more than
+/// a response has slots to disclose ([`recovery::disclosures`]): by then it
+/// verified all of it, and that each voids something.
+fn out_of_slots(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("disclosures exceed their slots")
+}
+
+/// Cite `candidate` with `kept`, whose secrets leave it no slot, in place
+/// of evidence the rest makes needless: what they decide together, or none
+/// if there is no room still, `kept` then deciding what it did.
+///
+/// Evidence is needless that a later one covers: the spend of a refund of a
+/// lock of her own notes, once two other spends void that lock whole. With
+/// none such a claim's items take two slots each at most, which all have,
+/// and `candidate` one more only until the one it makes needless is gone.
+/// The statement refuses no evidence for the want of another.
+fn make_room(
+    kept: &mut Vec<Evidence>,
+    candidate: Evidence,
+    decide: impl Fn(&[Evidence]) -> Result<recovery::Owed>,
+) -> Option<recovery::Owed> {
+    let before = decide(kept).ok()?;
+    let mut i = 0;
+    while i < kept.len() {
+        let dropped = kept.remove(i);
+        if !decide(kept).is_ok_and(|with| covers(&with, &before)) {
+            kept.insert(i, dropped);
+            i += 1;
+        }
+    }
+    kept.push(candidate);
+    if let Ok(with) = decide(kept) {
+        return Some(with);
+    }
+    for i in 0..kept.len() - 1 {
+        let dropped = kept.remove(i);
+        match decide(kept) {
+            Ok(with) if covers(&with, &before) => return Some(with),
+            _ => kept.insert(i, dropped),
+        }
+    }
+    kept.pop();
+    None
+}
+
+/// Whether `with` decides all that `before` did: no more owed, every item
+/// voided still, and of each lock of her own notes the same shared of it,
+/// or two other spends, which void it whole.
+fn covers(with: &recovery::Owed, before: &recovery::Owed) -> bool {
+    with.owed <= before.owed
+        && before.mask & !with.mask == 0
+        && before.shared.iter().all(|(source, spends)| {
+            with.shared.get(source).is_some_and(|now| {
+                now.len() >= 2
+                    || spends
+                        .iter()
+                        .all(|(id, took)| now.get(id).is_some_and(|t| t.is_superset(took)))
+            })
+        })
 }
 
 /// What [`cited`] cites, in order, and why each candidate it could not
@@ -4926,6 +5000,90 @@ mod tests {
         let alone = cited(vec![candidate(4)], &none, owed, pinned);
         assert!(alone.kept.is_empty());
         assert_eq!(alone.uncited.len(), 1);
+    }
+
+    /// The error the hub makes room on is the statement's own.
+    #[test]
+    fn the_statement_s_want_of_slots_is_known_for_it() {
+        let signatures = |n: u8| -> Vec<_> {
+            (0..n)
+                .map(|i| Evidence::PaySignature {
+                    source: licash::spend::ProposalId::from_bytes([i; 32]),
+                    signature: licash::crypto::Signature([i; 64]),
+                })
+                .collect()
+        };
+        assert!(recovery::disclosures(&signatures(64)).is_ok());
+        let e = recovery::disclosures(&signatures(65)).unwrap_err();
+        assert!(out_of_slots(&anyhow!("{e}")));
+        assert!(!out_of_slots(&anyhow!("evidence voids nothing")));
+    }
+
+    /// Of a claim of a refund of her own notes, item 0, and two others: its
+    /// spend (1) and the two that void its lock whole (2 and 3) take three
+    /// slots of four for one item. The evidence against the last item, of
+    /// two slots, is cited all the same, whatever the order, in place of
+    /// what the rest covers, and only what does not fit is said uncited.
+    #[test]
+    fn evidence_past_the_slots_takes_those_of_what_the_rest_covers() {
+        let lock = licash::spend::ProposalId::from_bytes([9; 32]);
+        let owed = |slots: usize| {
+            move |evidence: &[Evidence]| {
+                let (mut mask, mut used) = (0u64, 0);
+                let mut spends = std::collections::BTreeMap::new();
+                for n in names(evidence) {
+                    let before = (mask, spends.len());
+                    match n {
+                        1 => mask |= 0b001,
+                        2 | 3 if spends.len() < 2 => {
+                            let id = licash::spend::ProposalId::from_bytes([n; 32]);
+                            spends.insert(id, Default::default());
+                        }
+                        4 => mask |= 0b010,
+                        5 => mask |= 0b100,
+                        _ => {}
+                    }
+                    if spends.len() == 2 {
+                        mask |= 0b001;
+                    }
+                    ensure!(before != (mask, spends.len()), "evidence voids nothing");
+                    used += if n == 4 || n == 5 { 2 } else { 1 };
+                }
+                ensure!(used <= slots, "disclosures exceed their slots");
+                let live = !mask & 0b111;
+                let shared = match spends.is_empty() {
+                    true => Default::default(),
+                    false => [(lock, spends)].into(),
+                };
+                Ok(recovery::Owed {
+                    shared,
+                    ..decided(10 * live.count_ones(), mask, 0)
+                })
+            }
+        };
+        let pinned = |evidence: &[Evidence]| Ok(evidence.to_vec());
+        let run = |order: &[u8], slots| {
+            let decide = owed(slots);
+            let none = decide(&[]).unwrap();
+            let selected = cited(
+                order.iter().copied().map(candidate).collect(),
+                &none,
+                decide,
+                pinned,
+            );
+            let left = decide(&selected.kept).unwrap().owed;
+            (names(&selected.kept), left, selected.uncited.len())
+        };
+        assert_eq!(run(&[1, 2, 3, 4, 5], 7), (vec![1, 2, 3, 4, 5], 0, 0));
+        // The spend of the refund makes way.
+        assert_eq!(run(&[1, 2, 3, 4, 5], 6), (vec![2, 3, 4, 5], 0, 0));
+        // For the spend that itself makes it needless, too.
+        assert_eq!(run(&[4, 5, 1, 2, 3], 6), (vec![4, 5, 2, 3], 0, 0));
+        for order in [[5, 1, 2, 4, 3], [2, 5, 1, 3, 4], [3, 2, 1, 5, 4]] {
+            assert_eq!(run(&order, 6).1, 0, "{order:?}");
+        }
+        // Nothing to spare: the rest stands, and the hub is told.
+        assert_eq!(run(&[1, 4, 5], 4), (vec![1, 4], 10, 1));
     }
 
     /// Evidence is idle that voids only items not valid: one that voids a
