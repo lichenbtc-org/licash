@@ -2811,19 +2811,25 @@ mod chained {
     /// two locks of 49 notes of her own (the most a publication holds, see
     /// [`export_partial_own_inputs`]), the last input's signature of each
     /// not valid, so that every one before it is checked. Owed nothing from
-    /// graph 24 with no evidence. With
-    /// `LICASH_HP_INPUTS` set, written to `unsigned-own-worst.bin`.
+    /// graph 24 with no evidence, nor with the most of it as well (of
+    /// [`export_partial_own_inputs`]), which the hub never cites against a
+    /// lock it flags. With `LICASH_HP_INPUTS` set, written to
+    /// `unsigned-own-worst.bin` and `unsigned-own-cited.bin`.
     #[test]
     fn a_lock_an_input_did_not_sign_for_is_owed_nothing_in_the_statement() {
         let id = licash::recovery::SIGNED_INPUTS_FROM;
-        for inputs in [4, 49] {
+        for (inputs, spends, name) in [
+            (4, 0, None),
+            (49, 0, Some("unsigned-own-worst")),
+            (49, 2, Some("unsigned-own-cited")),
+        ] {
             let shape = Shape {
                 locks: 2,
                 inputs,
-                shared: 0,
-                foreign: 0,
-                outputs: 0,
-                spends: 0,
+                shared: inputs,
+                foreign: licash::spend::MAX_INPUTS - inputs,
+                outputs: licash::spend::MAX_OUTPUTS,
+                spends,
             };
             let (mut f, evidence) = partial_own(id, &shape);
             let named = licash::recovery::named(&f.base, &f.bytes).unwrap();
@@ -2839,10 +2845,10 @@ mod chained {
             }
             let (owed, input) = own_locks_input(chain_id(), (f, evidence));
             assert_eq!((owed.owed, owed.invalid), (0, 0b11));
-            if let (49, Ok(dir)) = (inputs, std::env::var("LICASH_HP_INPUTS")) {
+            if let (Some(name), Ok(dir)) = (name, std::env::var("LICASH_HP_INPUTS")) {
                 let bytes = input.to_bytes();
-                println!("unsigned-own-worst: {} bytes", bytes.len());
-                std::fs::write(format!("{dir}/unsigned-own-worst.bin"), bytes).unwrap();
+                println!("{name}: {} bytes", bytes.len());
+                std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
             }
         }
     }
