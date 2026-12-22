@@ -18,6 +18,9 @@
 //! each released or refused as that swap's row says: all of them once it
 //! failed with no lock at `to`.
 //!
+//! The payout of a confidential split is not told of: its lock is refused
+//! as one that pays the provider nothing, taken or not.
+//!
 //! The release and every take of the lock hold the lock's [`Hold`], so a
 //! release under way refuses a take with `unavailable` and the other way
 //! around.
@@ -46,7 +49,12 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the swap is under way"));
         };
-        if let Some(row) = self.swap_of_lock(&key).map_err(unavailable)? {
+        let hidden = self
+            .store
+            .read(|c| crate::ptlc::hidden(c, &key))
+            .map_err(unavailable)?;
+        let row = self.swap_of_lock(&key).map_err(unavailable)?;
+        if let Some(row) = row.filter(|_| !hidden) {
             if !self.unusable(&row).map_err(unavailable)? {
                 return Err(declined(
                     "the provider took this lock: it waits for its expiry",

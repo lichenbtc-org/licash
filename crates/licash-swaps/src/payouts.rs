@@ -349,13 +349,18 @@ impl<T: Transport> Provider<T> {
                 .store
                 .read(|c| crate::ptlc::load(c, &key, false))
                 .map_err(unavailable)?;
-            if saved.as_ref().and_then(|t| t.access) != access.map(verifier) {
+            let private = saved.as_ref().and_then(|t| t.access);
+            if private == access.map(verifier) {
+                if saved.is_some() != ptlc {
+                    return Err(declined("another payout type"));
+                }
+                return self.payout_again(&row, request, scan.as_ref());
+            }
+            // Without the capability of a confidential split's payout, as
+            // if there were none: the lock is found to pay nothing below.
+            if private.is_none() {
                 return Err(unknown_payout());
             }
-            if saved.is_some() != ptlc {
-                return Err(declined("another payout type"));
-            }
-            return self.payout_again(&row, request, scan.as_ref());
         }
         let Some(terms) = self.chain_info().map_err(unavailable)? else {
             return Err(declined("no payouts on Bitcoin"));
@@ -379,7 +384,15 @@ impl<T: Transport> Provider<T> {
         };
         let keys = parts::keys(&all)?;
         let beside_hubs = parts::beside_hubs(&request.parts, at, &[from])?;
-        let _holds = self.hold_all(&keys)?;
+        let _holds = if access.is_some() {
+            let Some(hold) = Hold::take(&self.busy, crate::ptlc::hold_key(&key)) else {
+                self.authorized_incoming(from, &key, access).await?;
+                return Err(unavailable("the swap is under way"));
+            };
+            vec![hold]
+        } else {
+            self.hold_all(&keys)?
+        };
         let incoming = if ptlc {
             let incoming = self.authorized_incoming(from, &key, access).await?;
             if incoming.point.is_none() {
@@ -507,12 +520,16 @@ impl<T: Transport> Provider<T> {
         access: Option<[u8; 32]>,
     ) -> Result<swaps::PtlcReply, Problem> {
         let key = id.as_bytes();
-        let _hold = Hold::take(&self.busy, *key).ok_or_else(|| unavailable("payout busy"))?;
-        let coin = self
-            .coin(key)
-            .map_err(unavailable)?
-            .filter(|coin| coin.transcript.as_ref().and_then(|t| t.access) == access)
-            .ok_or_else(|| declined("unknown payout"))?;
+        let find = || {
+            self.coin(key)
+                .map_err(unavailable)?
+                .filter(|coin| coin.transcript.as_ref().and_then(|t| t.access) == access)
+                .ok_or_else(|| declined("unknown payout"))
+        };
+        find()?;
+        let hold = self.hold_key(key).map_err(unavailable)?;
+        let _hold = Hold::take(&self.busy, hold).ok_or_else(|| unavailable("payout busy"))?;
+        let coin = find()?;
         let row = self
             .row(key)
             .map_err(unavailable)?
@@ -614,10 +631,15 @@ impl<T: Transport> Provider<T> {
         let nonce = ask.nonce()?;
         let tx: Transaction = deserialize(&ask.tx.0)
             .map_err(|e| Problem::invalid(format!("not a transaction: {e}")))?;
-        let unknown = || Problem::new(licash_api::Code::UnknownLock, "no such payout");
-        let coin = self.coin(&key).map_err(unavailable)?.ok_or_else(unknown)?;
-        if coin.transcript.is_some() {
-            return Err(declined("use PTLC signing"));
+        let coin = self
+            .coin(&key)
+            .map_err(unavailable)?
+            .ok_or_else(unknown_payout)?;
+        if let Some(transcript) = &coin.transcript {
+            return Err(match transcript.access {
+                Some(_) => unknown_payout(),
+                None => declined("use PTLC signing"),
+            });
         }
         if licash::spend::lock_hash(&preimage) != coin.htlc.hash {
             return Err(Problem::new(
@@ -638,8 +660,14 @@ impl<T: Transport> Provider<T> {
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the payout is busy: ask again"));
         };
-        let row = self.row(&key).map_err(unavailable)?.ok_or_else(unknown)?;
-        let coin = self.coin(&key).map_err(unavailable)?.ok_or_else(unknown)?;
+        let row = self
+            .row(&key)
+            .map_err(unavailable)?
+            .ok_or_else(unknown_payout)?;
+        let coin = self
+            .coin(&key)
+            .map_err(unavailable)?
+            .ok_or_else(unknown_payout)?;
         match row.stage {
             Stage::Paid | Stage::Done | Stage::Lost if row.preimage == Some(preimage) => {}
             Stage::Locked if coin.refund.is_some() || tip >= coin.htlc.timeout => {
@@ -1076,7 +1104,7 @@ impl<T: Transport> Provider<T> {
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
         for id in open {
-            let Some(_hold) = Hold::take(&self.busy, id) else {
+            let Some(_hold) = Hold::take(&self.busy, self.hold_key(&id)?) else {
                 continue;
             };
             if let Err(e) = self.follow_payout(&id, chain).await {
@@ -1097,7 +1125,7 @@ impl<T: Transport> Provider<T> {
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
         for id in raced {
-            let Some(_hold) = Hold::take(&self.busy, id) else {
+            let Some(_hold) = Hold::take(&self.busy, self.hold_key(&id)?) else {
                 continue;
             };
             if let Err(e) = self.recheck_paid(&id, chain).await {
@@ -1117,7 +1145,7 @@ impl<T: Transport> Provider<T> {
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
         for id in refunded {
-            let Some(_hold) = Hold::take(&self.busy, id) else {
+            let Some(_hold) = Hold::take(&self.busy, self.hold_key(&id)?) else {
                 continue;
             };
             if let Err(e) = self.recheck_refund(&id, chain).await {

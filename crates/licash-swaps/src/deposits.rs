@@ -617,9 +617,7 @@ impl<T: Transport> Provider<T> {
             let taken = self
                 .store
                 .write(|tx| {
-                    let other = tx
-                        .prepare("SELECT 1 FROM provider_swaps WHERE hash = ?1")?
-                        .exists([hash])?
+                    let other = crate::ptlc::swapped(tx, &hash)?
                         || tx
                             .prepare("SELECT 1 FROM provider_donations WHERE hash = ?1")?
                             .exists([hash])?

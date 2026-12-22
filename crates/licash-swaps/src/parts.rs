@@ -128,7 +128,8 @@ pub(crate) fn taken(
     for key in beside {
         let swap = c
             .prepare("SELECT 1 FROM provider_swaps WHERE id = ?1")?
-            .exists([key])?;
+            .exists([key])?
+            && !crate::ptlc::hidden(c, key)?;
         if swap || part(key)? {
             return Ok(Some("a lock of this swap is in another swap"));
         }

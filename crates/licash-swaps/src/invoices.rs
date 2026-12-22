@@ -301,12 +301,9 @@ impl<T: Transport> Provider<T> {
             return quoted;
         }
         let hash = *invoice.payment_hash().as_ref();
-        let held = self.store.read(|c| {
-            let swapped = c
-                .prepare("SELECT 1 FROM provider_swaps WHERE hash = ?1")?
-                .exists([hash])?;
-            Ok(swapped || crate::held_beyond_swaps(c, &hash)?)
-        });
+        let held = self
+            .store
+            .read(|c| Ok(crate::ptlc::swapped(c, &hash)? || crate::held_beyond_swaps(c, &hash)?));
         if held.map_err(unavailable)? {
             return Err(declined("a swap under this hash was taken before"));
         }
@@ -355,7 +352,7 @@ impl<T: Transport> Provider<T> {
             .map_err(|e| Problem::invalid(format!("invoice: {e}")))?;
         let text = invoice.to_string();
         let all = request.all_parts()?;
-        if let Some(row) = self.row(&key).map_err(unavailable)? {
+        if let Some(row) = self.shown_row(&key).map_err(unavailable)? {
             return self.invoice_again(&row, request, &text);
         }
         let Some(payer) = &self.lightning else {

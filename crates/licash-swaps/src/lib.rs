@@ -713,7 +713,7 @@ pub struct Provider<T: Transport> {
     wallet: Wallet<T>,
     store: Arc<Store>,
     config: Config,
-    /// Swaps in hand, by the client's lock.
+    /// Swaps in hand, by the client's lock ([`Provider::hold_key`]).
     busy: Mutex<HashSet<[u8; 32]>>,
     signing: Mutex<ptlc::Sessions>,
     /// Held while one request is checked against what the provider holds
@@ -802,9 +802,7 @@ pub fn holds_hash(path: &Path, hash: &[u8; 32]) -> Result<bool, Error> {
     let Some(conn) = read_swaps(path)? else {
         return Ok(false);
     };
-    let swap = conn
-        .prepare("SELECT 1 FROM provider_swaps WHERE hash = ?1")?
-        .exists([hash])?;
+    let swap = ptlc::swapped(&conn, hash)?;
     let donation = conn
         .prepare("SELECT 1 FROM provider_donations WHERE hash = ?1")?
         .exists([hash])?;
@@ -1335,7 +1333,7 @@ impl<T: Transport> Provider<T> {
     pub async fn take(&self, request: &Request) -> Result<swaps::Swap, Problem> {
         let id = request.lock()?;
         let key = *id.as_bytes();
-        if let Some(row) = self.row(&key).map_err(unavailable)? {
+        if let Some(row) = self.shown_row(&key).map_err(unavailable)? {
             return self.again(&row, request);
         }
         let config = &self.config;
@@ -1759,7 +1757,7 @@ impl<T: Transport> Provider<T> {
         })?;
         let mut pending = Vec::new();
         for id in open {
-            let Some(_hold) = Hold::take(&self.busy, id) else {
+            let Some(_hold) = Hold::take(&self.busy, self.hold_key(&id)?) else {
                 continue;
             };
             if let Err(e) = self.step_one(&id).await {
@@ -2165,6 +2163,22 @@ impl<T: Transport> Provider<T> {
             Ok(c.query_row(&format!("{ROWS} WHERE id = ?1"), [id], row_of)
                 .optional()?)
         })
+    }
+
+    /// The swap of the client's lock `id`, for a request that shows no
+    /// capability: none if it is the payout of a confidential split.
+    fn shown_row(&self, id: &[u8; 32]) -> Result<Option<Row>, Error> {
+        if self.store.read(|c| ptlc::hidden(c, id))? {
+            return Ok(None);
+        }
+        self.row(id)
+    }
+
+    /// What the swap of the client's lock `id` is held under while in hand
+    /// ([`Hold`]).
+    fn hold_key(&self, id: &[u8; 32]) -> Result<[u8; 32], Error> {
+        let hidden = self.store.read(|c| ptlc::hidden(c, id))?;
+        Ok(if hidden { ptlc::hold_key(id) } else { *id })
     }
 
     /// The swap of the client's lock `id`, as its client is told: none of

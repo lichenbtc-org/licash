@@ -419,3 +419,174 @@ async fn ingress_refuses_bad_balances_and_misplaced_range_proofs_before_signing(
         .is_err());
     assert!(split.ingress.wallet().locks().unwrap().is_empty());
 }
+
+/// What each route answers about the lock `id` to who shows no capability.
+async fn asked_without_capability(eco: &Eco, id: &ProposalId) -> Vec<(u16, String, String)> {
+    fn answer<A>(asked: Result<A, Problem>) -> (u16, String, String) {
+        let problem = asked.err().expect("refused");
+        (
+            problem.code.status(),
+            format!("{:?}", problem.code),
+            problem.message,
+        )
+    }
+    let provider = eco.provider();
+    let hub = eco.address(A);
+    let key = SecretKey::from_slice(&[9; 32]).unwrap();
+    let tx = made_up(TxOut {
+        value: Amount::from_sat(900),
+        script_pubkey: ScriptBuf::new(),
+    });
+    let cosign = serde_json::from_value(serde_json::json!({
+        "preimage": "11".repeat(32),
+        "tx": hex::encode(serialize(&tx)),
+        "nonce": hex::encode(start(&key).1),
+    }))
+    .unwrap();
+    let payee = eco.client.address();
+    let swap = swaps::Request::new(&hub, id, &eco.address(B), &payee, Msat::sats(10));
+    let coin = request(eco, id, &key);
+    let mut answers = vec![
+        answer(
+            provider
+                .release(&swaps::ReleaseRequest::new(&hub, id))
+                .await,
+        ),
+        answer(provider.cosign_payout(id, &cosign, &eco.pool).await),
+        answer(provider.take(&swap).await),
+        answer(provider.take_payout(&coin, &eco.pool).await),
+        answer(provider.take_ptlc_payout(&coin, &eco.pool).await),
+        answer(provider.sign_ptlc_payout(id, &ask(&tx), &eco.pool).await),
+    ];
+    for shown in [
+        format!("{:?}", provider.swap(id).unwrap()),
+        format!("{:?}", provider.payout(id).unwrap()),
+        format!("{:?}", provider.invoice(id).unwrap()),
+    ] {
+        answers.push((200, String::new(), shown));
+    }
+    answers
+}
+
+/// A pool asking the provider about the lock while it broadcasts, the
+/// payout being taken.
+struct Asking<'a> {
+    eco: &'a Eco,
+    id: ProposalId,
+    answers: Mutex<Vec<(u16, String, String)>>,
+}
+
+impl Blocks for Asking<'_> {
+    async fn height(&self) -> Result<u32, String> {
+        self.eco.pool.height().await
+    }
+
+    async fn hash(&self, height: u32) -> Result<BlockHash, String> {
+        self.eco.pool.hash(height).await
+    }
+
+    async fn filter(&self, hash: &BlockHash) -> Result<Option<Vec<u8>>, String> {
+        self.eco.pool.filter(hash).await
+    }
+
+    async fn block(&self, hash: &BlockHash) -> Result<bitcoin::Block, String> {
+        self.eco.pool.block(hash).await
+    }
+}
+
+impl Chain for Asking<'_> {
+    async fn broadcast(&self, tx: &Transaction) -> Result<(), String> {
+        let answers = asked_without_capability(self.eco, &self.id).await;
+        *self.answers.lock().unwrap() = answers;
+        self.eco.pool.broadcast(tx).await
+    }
+
+    async fn pending_spend(&self, coin: &OutPoint) -> Result<Option<Transaction>, String> {
+        self.eco.pool.pending_spend(coin).await
+    }
+
+    async fn fee_rate(&self, blocks: u16) -> Result<Option<FeeRate>, String> {
+        self.eco.pool.fee_rate(blocks).await
+    }
+}
+
+#[tokio::test]
+async fn without_its_capability_a_confidential_payout_is_answered_as_a_lock_never_seen() {
+    let mut split = Split::new().await;
+    let id = split.lock().await;
+    let eco = &split.providers[0];
+    let outsider = Eco::at(eco.net.clone(), STOCK, TERMS, 0x60).await;
+    // A second hub to swap to, and a coin left once the payout has one.
+    eco.net.start_timed(B, FEE, TIMED);
+    for provider in [eco, &outsider] {
+        let provider = provider.provider();
+        provider.wallet().add_hub(B).await.unwrap();
+        provider
+            .wallet()
+            .receive(&eco.net.pay(B, &provider.wallet().address(), 1_000))
+            .unwrap();
+        let to = provider.wallet().fallback_address().unwrap();
+        let coin = made_up(TxOut {
+            value: Amount::from_sat(STOCK),
+            script_pubkey: to.script_pubkey(),
+        });
+        eco.net.confirm(A, vec![coin]);
+    }
+    eco.net.mine(A, 1, None);
+    protect(eco);
+    protect(&outsider);
+    eco.follow().await;
+    outsider.follow().await;
+    let unseen = asked_without_capability(&outsider, &id).await;
+    for route in [0, 2, 3, 4] {
+        assert_eq!(
+            unseen[route].2, "the lock pays the provider nothing",
+            "{route}"
+        );
+    }
+    assert_eq!(asked_without_capability(eco, &id).await, unseen);
+
+    let key = SecretKey::from_slice(&[3; 32]).unwrap();
+    let address = eco.provider().wallet().address();
+    let take = split
+        .client
+        .authorize(&address, &id, request(eco, &id, &key))
+        .unwrap();
+    let asking = Asking {
+        eco,
+        id,
+        answers: Mutex::default(),
+    };
+    let taken = eco
+        .provider()
+        .take_private_payout(&take, &asking)
+        .await
+        .unwrap();
+    assert_eq!(*asking.answers.lock().unwrap(), unseen, "being taken");
+    assert_eq!(asked_without_capability(eco, &id).await, unseen, "taken");
+    assert_eq!(
+        eco.provider()
+            .take_private_payout(&take, &eco.pool)
+            .await
+            .unwrap(),
+        taken
+    );
+
+    eco.pool.mine();
+    eco.follow().await;
+    let status = split.client.authorize(&address, &id, ()).unwrap();
+    let coin = funded_from(
+        eco.provider().private_payout(&id, &status).unwrap(),
+        id,
+        key,
+    );
+    let adaptor = sign_with(eco, &coin, &coin.tx, Some(&split.client)).await;
+    assert_eq!(asked_without_capability(eco, &id).await, unseen, "signed");
+    let claim = coin.spend(&coin.tx).complete(&adaptor, &SCALAR).unwrap();
+    eco.pool.broadcast(&claim).await.unwrap();
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let settled = asked_without_capability(&outsider, &id).await;
+    assert_eq!(asked_without_capability(eco, &id).await, settled, "settled");
+}

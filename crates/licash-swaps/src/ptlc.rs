@@ -92,6 +92,41 @@ pub(super) fn present(c: &Connection) -> Result<bool, Error> {
     }
 }
 
+/// Whether the payout of the client's lock `id` is of a confidential split:
+/// only who shows its capability is told of it, anyone else is answered as
+/// by a provider that never saw the lock.
+pub(super) fn hidden(c: &Connection, id: &[u8; 32]) -> Result<bool, Error> {
+    Ok(present(c)?
+        && c.prepare(
+            "SELECT 1 FROM provider_ptlcs WHERE id=?1 AND deposit=0 AND length(access)=32",
+        )?
+        .exists([id])?)
+}
+
+/// Whether a swap holds `hash`, as anyone may be told: not the payout of a
+/// confidential split, whose hash follows from its lock's public point and
+/// has no known preimage for another swap to be paid with.
+pub(super) fn swapped(c: &Connection, hash: &[u8; 32]) -> Result<bool, Error> {
+    let id: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT id FROM provider_swaps WHERE hash = ?1",
+            [hash],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match id {
+        Some(id) => !matches!(<[u8; 32]>::try_from(id), Ok(id) if hidden(c, &id)?),
+        None => false,
+    })
+}
+
+/// What the payout of a confidential split is held under while in hand, in
+/// place of its lock's id: a request naming the lock without the capability
+/// never finds it busy.
+pub(super) fn hold_key(id: &[u8; 32]) -> [u8; 32] {
+    licash::crypto::tagged_hash("licash/swaps/private/hold", &[id])
+}
+
 pub(super) struct Transcript {
     pub point: [u8; 33],
     pub access: Option<[u8; 32]>,
