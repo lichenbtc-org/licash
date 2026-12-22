@@ -686,12 +686,12 @@ pub const CHAIN: [u8; 32] =
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
-/// did /// did are played still if of a Base this build reads: the graph 23 ones
-/// ([`SIGNET_GRAPH_23`]), the graph 22 ones
-
-/// ([`SIGNET_GRAPH_22`]), the graph 21 ones ([`SIGNET_GRAPH_21`]), the graph 20 ones ([`SIGNET_GRAPH_20`]) and the
-/// graph 19 ones, of the first value notes ([`SIGNET_GRAPH_19`]). Value notes (Base `\x08`,
-/// notes of a hidden amount) were a reset, and this build reads no Base of a
+/// did are played still if of a Base this build reads: the graph 23 ones
+/// ([`SIGNET_GRAPH_23`]), the graph 22 ones ([`SIGNET_GRAPH_22`]), the
+/// graph 21 ones ([`SIGNET_GRAPH_21`]), the graph 20 ones
+/// ([`SIGNET_GRAPH_20`]) and the graph 19 ones, of the first value notes
+/// ([`SIGNET_GRAPH_19`]). Value notes (Base `\x08`, notes of a hidden
+/// amount) were a reset, and this build reads no Base of a
 /// contract proven with a program before them. Those contracts (of
 /// `002cc80cabd3…` and `006df8db48316…`, kept in `sp1/programs/` up to the
 /// commit that moved, and of the RISC Zero programs before in `r0/programs/`)
