@@ -101,13 +101,16 @@ internal data class ReceiptLine(
 /** What `inspect` found: terms to pay or accept, or a receipt already signed. */
 internal sealed interface ReceiptRead {
     val height: ULong?
+    val url: String
 
     data class Terms(val terms: ReceiptTerms) : ReceiptRead {
         override val height: ULong? get() = terms.height
+        override val url: String get() = terms.url
     }
 
     data class Proof(val proof: ReceiptProof) : ReceiptRead {
         override val height: ULong? get() = proof.height
+        override val url: String get() = proof.url
     }
 }
 
@@ -369,8 +372,16 @@ internal fun compactSpan(blocks: Long, blockSecs: UInt): String? {
     }
 }
 
-/** The chain's height to say receipts' times by: the wallet's own, else the highest a receipt answer said (0 if neither is known). */
-internal fun knownHeight(chain: Int, seen: ULong?): Int = maxOf(chain, seen?.coerceAtMost(Int.MAX_VALUE.toULong())?.toInt() ?: 0)
+/**
+ * The height an expiry at a hub is read at: the wallet's `own` where it has
+ * one, whatever a hub says, else the last `said` of that hub alone (0 while
+ * neither is known).
+ */
+internal fun heightAt(own: Int, said: ULong?): Int =
+    if (own > 0) own else said?.coerceAtMost(Int.MAX_VALUE.toULong())?.toInt() ?: 0
+
+/** When a payment comes back, `until` its expiry: said to be the hub's word where the wallet has no height of its `own` to count from. */
+internal fun refundWords(until: String, own: Int): String = if (own > 0) until else "$until, by the hub's count"
 
 /**
  * When block `expiry` comes, as a clock says it, from the chain's `height` (0

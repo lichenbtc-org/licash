@@ -179,13 +179,28 @@ class ReceiptsTest {
     }
 
     @Test
-    fun the_chain_height_is_the_wallets_own_else_the_highest_a_receipt_answer_said() {
-        assertEquals(0, knownHeight(0, null))
-        assertEquals(500, knownHeight(500, null))
-        assertEquals(700, knownHeight(0, 700uL))
-        assertEquals(700, knownHeight(500, 700uL))
-        assertEquals(500, knownHeight(500, 400uL))
-        assertEquals(Int.MAX_VALUE, knownHeight(0, ULong.MAX_VALUE))
+    fun an_expiry_is_read_at_the_wallets_own_height_else_at_what_its_hub_said() {
+        assertEquals(0, heightAt(0, null))
+        assertEquals(500, heightAt(500, null))
+        assertEquals(700, heightAt(0, 700uL))
+        assertEquals(500, heightAt(500, 700uL))
+        assertEquals(500, heightAt(500, 400uL))
+        assertEquals(Int.MAX_VALUE, heightAt(0, ULong.MAX_VALUE))
+    }
+
+    @Test
+    fun a_hub_ahead_makes_no_expiry_nearer_than_the_wallets_own_height_says_nor_another_hubs() {
+        val said = mapOf("honest" to 100uL, "ahead" to 3_100uL)
+        val own = org.licash.wallet.ui.Expiry(100, said, 600u)
+        assertEquals("in 21 days", own.until(3_117uL, "ahead"))
+        assertEquals("in 21 days", own.refund(3_117uL, "ahead"))
+        assertEquals("21 days left", own.left(3_117uL, "ahead"))
+        val none = org.licash.wallet.ui.Expiry(0, said, 600u)
+        assertEquals("in 8 h", none.until(150uL, "honest"))
+        assertEquals("in 8 h, by the hub's count", none.refund(150uL, "honest"))
+        assertEquals("Expired", none.until(150uL, "ahead"))
+        assertEquals("at block 150", none.until(150uL, "unheard"))
+        assertEquals("at block 150", none.until(150uL, null))
     }
 
     @Test
@@ -217,19 +232,17 @@ class ReceiptsTest {
     }
 
     @Test
-    fun the_feed_keeps_the_highest_height_seen_and_forgets_it_with_the_wallet() {
+    fun the_feed_keeps_the_last_height_said_of_each_hub_and_forgets_it_with_the_wallet() {
         val feed = org.licash.wallet.ui.ReceiptFeed()
-        assertNull(feed.seen)
-        feed.see(null)
-        assertNull(feed.seen)
-        feed.see(700uL)
-        feed.see(650uL)
-        feed.see(null)
-        assertEquals(700uL, feed.seen)
-        feed.see(701uL)
-        assertEquals(701uL, feed.seen)
+        feed.see("a", null)
+        assertTrue(feed.said.isEmpty())
+        feed.see("a", 700uL)
+        feed.see("b", 9_000uL)
+        feed.see("a", 650uL)
+        feed.see("a", null)
+        assertEquals(mapOf("a" to 650uL, "b" to 9_000uL), feed.said)
         feed.clear()
-        assertNull(feed.seen)
+        assertTrue(feed.said.isEmpty())
     }
 
     @Test

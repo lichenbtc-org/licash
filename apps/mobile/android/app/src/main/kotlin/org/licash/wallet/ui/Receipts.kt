@@ -94,12 +94,12 @@ import org.licash.wallet.explain
 import org.licash.wallet.expiresWords
 import org.licash.wallet.fitsQr
 import org.licash.wallet.receiptQr
+import org.licash.wallet.heightAt
 import org.licash.wallet.host
 import org.licash.wallet.inspected
 import org.licash.wallet.invoiceRequest
 import org.licash.wallet.invoicing
 import org.licash.wallet.keepChecked
-import org.licash.wallet.knownHeight
 import org.licash.wallet.leftWords
 import org.licash.wallet.lineStateWords
 import org.licash.wallet.msat
@@ -113,6 +113,7 @@ import org.licash.wallet.proofIdLabel
 import org.licash.wallet.receiptNote
 import org.licash.wallet.receiptTitle
 import org.licash.wallet.receiptsExport
+import org.licash.wallet.refundWords
 import org.licash.wallet.reviewable
 import org.licash.wallet.sendRequest
 import org.licash.wallet.sharePaymentText
@@ -138,10 +139,9 @@ internal class ReceiptFeed {
     var syncing by mutableStateOf(false)
         private set
 
-    /** The highest chain height a receipt answer said this session: where the wallet's own is not known yet. */
-    var seen by mutableStateOf<ULong?>(null)
+    /** The chain height last said of each hub this session, by its URL: where the wallet's own is not known yet. */
+    var said by mutableStateOf<Map<String, ULong>>(emptyMap())
         private set
-    private var askedHeight = false
     private val gate = SyncGate(RECEIPT_ENTRY_GAP_MS)
     private val turn = Mutex()
 
@@ -150,12 +150,11 @@ internal class ReceiptFeed {
         lines = null
         invoices = emptyList()
         failure = null
-        seen = null
-        askedHeight = false
+        said = emptyMap()
     }
 
-    fun see(height: ULong?) {
-        if (height != null && height > (seen ?: 0uL)) seen = height
+    fun see(url: String, height: ULong?) {
+        if (height != null) said = said + (url to height)
     }
 
     suspend fun load(engine: Engine, sync: Boolean, force: Boolean = false) = turn.withLock {
@@ -173,12 +172,11 @@ internal class ReceiptFeed {
         syncing = false
     }
 
-    /** Where the chain stands, asked of the hubs once if neither the wallet nor an answer has said: no time can be said without it. */
+    /** Where the chain stands, as each hub said, while the wallet does not know itself: no time can be said without it. */
     private suspend fun learnHeight(engine: Engine) {
-        if (askedHeight || seen != null || engine.ui.value.chain.height > 0) return
-        askedHeight = true
+        if (engine.ui.value.chain.height > 0) return
         engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
-            .onSuccess { hubs -> see(hubs.mapNotNull { it.height }.maxOrNull()) }
+            .onSuccess { hubs -> hubs.forEach { see(it.url, it.height) } }
     }
 
     /** The invoices as the core holds them: one it cannot list leaves those shown as they are. */
@@ -216,30 +214,37 @@ internal fun rememberReceiptFeed(engine: Engine, sync: Boolean = true, poll: Boo
     return feed
 }
 
-/** What a receipt answer said of the chain's height, kept for the times receipts are said by. */
-internal fun Engine.sees(height: ULong?) = feedOf(this).see(height)
+/** What a receipt answer said of the chain's height at the hub at `url`, kept for the times receipts are said by. */
+internal fun Engine.sees(url: String, height: ULong?) = feedOf(this).see(url, height)
 
 /** Look again at once, after an action that changed a line: the hubs asked whatever the gate says. */
 internal suspend fun refreshReceipts(engine: Engine) = feedOf(engine).load(engine, sync = true, force = true)
 
-/** When a block `expiry` comes, said as time from the chain's height now, never as a block unless that is not known. */
+/**
+ * When a block `expiry` comes at the hub at `url`, said as time from the
+ * wallet's `own` height, else from what that hub `said`, never as a block
+ * unless neither is known.
+ */
 @Stable
-internal class Expiry(private val height: Int, private val blockSecs: UInt) {
-    fun until(expiry: ULong): String = untilWords(expiry, height, blockSecs)
+internal class Expiry(private val own: Int, private val said: Map<String, ULong>, private val blockSecs: UInt) {
+    fun until(expiry: ULong, url: String?): String = untilWords(expiry, heightAt(own, said[url]), blockSecs)
 
-    fun left(expiry: ULong): String? = leftWords(expiry, height, blockSecs)
+    fun left(expiry: ULong, url: String?): String? = leftWords(expiry, heightAt(own, said[url]), blockSecs)
+
+    /** [until] of a payment that comes back then, saying so where only its hub's word tells when. */
+    fun refund(expiry: ULong, url: String): String = refundWords(until(expiry, url), own)
 }
 
 @Composable
 internal fun rememberExpiry(engine: Engine): Expiry {
     val ui by engine.ui.collectAsState()
-    return Expiry(knownHeight(ui.chain.height, feedOf(engine).seen), LocalBlockSeconds.current)
+    return Expiry(ui.chain.height, feedOf(engine).said, LocalBlockSeconds.current)
 }
 
 @Composable
 internal fun hubsOf(engine: Engine) = produceState<Result<List<ReceiptHub>>?>(null, engine) {
     value = engine.receiptAction(ReceiptRequest.hubs(), changes = false).mapCatching(ReceiptAnswer::hubs)
-        .onSuccess { hubs -> engine.sees(hubs.mapNotNull { it.height }.maxOrNull()) }
+        .onSuccess { hubs -> hubs.forEach { engine.sees(it.url, it.height) } }
 }
 
 @Composable
@@ -343,7 +348,7 @@ private fun IssuedInvoiceView(text: String, amountMsat: ULong, description: Stri
     Quiet(expiresWords(expires), "invoice-expiry", center = true)
 }
 
-private class MadeInvoice(val issued: ReceiptIssued, val amountMsat: ULong, val description: String)
+private class MadeInvoice(val issued: ReceiptIssued, val amountMsat: ULong, val description: String, val url: String)
 
 /**
  * Receive > Other > Invoice: an invoice with a signed receipt, for an amount and
@@ -370,7 +375,7 @@ internal fun InvoiceMaker(engine: Engine, done: () -> Unit) {
                     invoice.issued.text,
                     invoice.amountMsat,
                     invoice.description,
-                    expiry.until(invoice.issued.expiry),
+                    expiry.until(invoice.issued.expiry, invoice.url),
                     "invoice-text",
                 )
                 BigButton("Done", Modifier.fillMaxWidth().testTag("invoice-done"), onClick = done)
@@ -415,8 +420,8 @@ internal fun InvoiceMaker(engine: Engine, done: () -> Unit) {
             scope.launch {
                 engine.receiptAction(checked.request).mapCatching(ReceiptAnswer::invoice).fold(
                     {
-                        engine.sees(it.height)
-                        made = MadeInvoice(it, checked.amountMsat, checked.description)
+                        engine.sees(checked.url, it.height)
+                        made = MadeInvoice(it, checked.amountMsat, checked.description, checked.url)
                         refreshReceipts(engine)
                     },
                     { failure = explain(it) },
@@ -429,7 +434,7 @@ internal fun InvoiceMaker(engine: Engine, done: () -> Unit) {
 
 /** What an action done leaves to show. */
 private sealed interface Done {
-    data class Handed(val handover: ReceiptHandover) : Done
+    data class Handed(val handover: ReceiptHandover, val url: String) : Done
     data object Accepted : Done
 }
 
@@ -439,7 +444,7 @@ private fun Finished(done: Done, expiry: Expiry, leave: () -> Unit) {
         when (done) {
             is Done.Handed -> {
                 Text("Locked", style = MaterialTheme.typography.titleLarge)
-                Quiet(expiresWords(expiry.until(done.handover.expiry)), center = true)
+                Quiet(expiresWords(expiry.until(done.handover.expiry, done.url)), center = true)
                 if (done.handover.delivered) {
                     Quiet(DELIVERED_SAYS, "handover-delivered", center = true)
                 } else {
@@ -489,7 +494,7 @@ private fun LockReview(
     val previewed by produceState<Result<ReceiptPreview>?>(null, preview, again) {
         value = null
         value = engine.receiptAction(preview, changes = false).mapCatching(ReceiptAnswer::preview)
-            .onSuccess { engine.sees(it.height) }
+            .onSuccess { engine.sees(it.url, it.height) }
     }
     done?.let { return Finished(it, expiry, finish) }
     Column(Modifier.fillMaxWidth().testTag("receipt-review")) {
@@ -507,7 +512,7 @@ private fun LockReview(
                 Line("Fee", msat(ready.feeMsat), tag = "confirm-fee")
                 Line("Total", msat(totalMsat(ready)), tag = "confirm-total")
                 if (ready.lockedMsat != totalMsat(ready)) Line("Held", msat(ready.lockedMsat), tag = "confirm-locked")
-                Line("Refund if not accepted", expiry.until(ready.expiry), tag = "confirm-expiry")
+                Line("Refund if not accepted", expiry.refund(ready.expiry, ready.url), tag = "confirm-expiry")
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -532,7 +537,7 @@ private fun LockReview(
             scope.launch {
                 engine.receiptAction(pay(limits)).mapCatching { ReceiptAnswer.handover(it) }.fold(
                     {
-                        done = Done.Handed(it)
+                        done = Done.Handed(it, limits.url)
                         refreshReceipts(engine)
                     },
                     {
@@ -621,7 +626,7 @@ private fun OfferReview(engine: Engine, text: String, first: ReceiptTerms, notNo
         ReceiptHead(terms.amountMsat, terms.description, "offer-amount", "offer-description")
         Group("") {
             Line("From hub", host(terms.url), tag = "offer-hub")
-            Line("Expires", expiry.until(terms.expiry), tag = "offer-expiry")
+            Line("Expires", expiry.until(terms.expiry, terms.url), tag = "offer-expiry")
         }
         Spacer(Modifier.height(8.dp))
         if (can) {
@@ -653,7 +658,7 @@ private fun OfferReview(engine: Engine, text: String, first: ReceiptTerms, notNo
                 scope.launch {
                     engine.receiptAction(ReceiptRequest.inspect(text), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
                         { read ->
-                            engine.sees(read.height)
+                            engine.sees(read.url, read.height)
                             (read as? ReceiptRead.Terms)?.let { terms = it.terms }
                         },
                         { failure = explain(it) },
@@ -730,7 +735,7 @@ private fun ProofView(p: ReceiptProof, close: () -> Unit) {
 internal fun ReceiptReview(engine: Engine, text: String, leave: () -> Unit) {
     val read by produceState<Result<ReceiptRead>?>(null, text) {
         value = engine.receiptAction(ReceiptRequest.inspect(text), changes = false).mapCatching(ReceiptAnswer::inspect)
-            .onSuccess { engine.sees(it.height) }
+            .onSuccess { engine.sees(it.url, it.height) }
     }
     val found = read
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
@@ -780,7 +785,7 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
         failure = null
         engine.receiptAction(ReceiptRequest.inspect(line.text), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
             { read ->
-                engine.sees(read.height)
+                engine.sees(read.url, read.height)
                 (read as? ReceiptRead.Terms)?.let {
                     current = inspected(line, it.terms)
                     protection = it.terms.protection
@@ -808,7 +813,7 @@ private fun Inspected(engine: Engine, line: ReceiptLine, content: @Composable (R
 private fun AcceptSheet(engine: Engine, line: ReceiptLine, close: () -> Unit) {
     val read by produceState<Result<ReceiptTerms>?>(null, line.text) {
         value = engine.receiptAction(ReceiptRequest.inspect(line.text), changes = false).mapCatching(ReceiptAnswer::inspect)
-            .onSuccess { engine.sees(it.height) }
+            .onSuccess { engine.sees(it.url, it.height) }
             .mapCatching { (it as? ReceiptRead.Terms)?.terms ?: throw IllegalStateException("This is a receipt, not a payment to accept.") }
     }
     Sheet("Payment offer", dismiss = close) {
@@ -897,7 +902,7 @@ internal fun ReceiptRow(line: ReceiptLine, expiry: Expiry, open: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(receiptTitle(line), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                receiptNote(line, expiry.until(line.expiry)),
+                receiptNote(line, expiry.until(line.expiry, line.url)),
                 modifier = Modifier.testTag(if (under) "pending" else "receipt-row-state"),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (under) colors.tertiary else colors.onSurfaceVariant,
@@ -922,7 +927,7 @@ internal fun ReceiptRow(line: ReceiptLine, expiry: Expiry, open: () -> Unit) {
 internal fun InvoiceRow(invoice: IssuedInvoice, expiry: Expiry, open: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val waiting = invoice.state == "open"
-    val left = expiry.left(invoice.expiry)
+    val left = expiry.left(invoice.expiry, invoice.url)
     Row(
         Modifier.fillMaxWidth().then(if (waiting && open != null) Modifier.clickable(onClick = open) else Modifier)
             .heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp).testTag("activity-invoice"),
@@ -956,7 +961,7 @@ internal fun InvoiceSheet(invoice: IssuedInvoice, expiry: Expiry, close: () -> U
         Column(Modifier.fillMaxWidth().testTag("invoice-sheet"), horizontalAlignment = Alignment.CenterHorizontally) {
             ReceiptHead(invoice.amountMsat, invoice.description.orEmpty(), "invoice-sheet-amount", "invoice-sheet-for")
             invoice.text?.let { Handing(it, "invoice-sheet-text") }
-            Quiet(expiresWords(expiry.until(invoice.expiry)), "invoice-sheet-expiry", center = true)
+            Quiet(expiresWords(expiry.until(invoice.expiry, invoice.url)), "invoice-sheet-expiry", center = true)
             BigButton("Close", Modifier.fillMaxWidth().testTag("invoice-sheet-close"), quiet = true, onClick = close)
         }
     }
@@ -969,7 +974,7 @@ internal fun ReceiptSheet(engine: Engine, line: ReceiptLine, close: () -> Unit) 
     Sheet(if (line.incoming) "Payment offer" else "Signed payment", dismiss = close) {
         Line("Amount", msat(line.amountMsat), tag = "receipt-amount")
         Line("For", line.description.ifEmpty { "No description" }, tag = "receipt-description")
-        Line("Expires", expiry.until(line.expiry), tag = "receipt-expiry")
+        Line("Expires", expiry.until(line.expiry, line.url), tag = "receipt-expiry")
         ReceiptActions(engine, line, close)
         Spacer(Modifier.height(16.dp))
     }
@@ -1018,7 +1023,7 @@ internal fun VerifyReceipt(engine: Engine, close: () -> Unit) {
             scope.launch {
                 engine.receiptAction(ReceiptRequest.inspect(typed), changes = false).mapCatching(ReceiptAnswer::inspect).fold(
                     {
-                        engine.sees(it.height)
+                        engine.sees(it.url, it.height)
                         when (it) {
                             is ReceiptRead.Proof -> proof = it.proof
                             is ReceiptRead.Terms -> failure = "This is a payment, not a receipt. Pay or accept it from Send."

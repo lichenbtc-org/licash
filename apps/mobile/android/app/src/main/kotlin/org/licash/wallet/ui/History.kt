@@ -114,7 +114,7 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
                             now,
                             contact = ui.contacts[activity.key],
                             line = row.line,
-                            refund = row.line?.let { expiry.until(it.expiry) }.orEmpty(),
+                            refund = row.line?.let { expiry.until(it.expiry, it.url) }.orEmpty(),
                         ) {
                             // A bearer note waiting shows its code, to hand over or take back.
                             if (activity.kind == Kind.BEARER && activity.state == State.PENDING) bearer(activity.detail) else open(activity)
