@@ -482,10 +482,12 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             point_locks: SIGNET_POINT_LOCKS,
             signature_locks: SIGNET_SIGNATURE_LOCKS,
             partial_own: SIGNET_PARTIAL_OWN,
+            signed_inputs: SIGNET_SIGNED_INPUTS,
             before: Some(SIGNET_GRAPH_19),
             before_points: Some(SIGNET_GRAPH_20),
             before_signatures: Some(SIGNET_GRAPH_21),
             before_partial: Some(SIGNET_GRAPH_22),
+            before_signed_inputs: None,
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -559,6 +561,15 @@ pub const SIGNET_GRAPH_20: [u8; 32] =
 /// names it ([`Trust::program_for`]). Kept as `sp1/programs/<id>.elf`.
 pub const SIGNET_GRAPH_19: [u8; 32] =
     hex!("00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a");
+
+/// Whether [`SIGNET`] counts a lock of her own notes only if the hold key
+/// of each of its inputs signed the claim, of a contract of graph id
+/// [`licash::recovery::SIGNED_INPUTS_FROM`]
+/// ([`licash::recovery::signed_inputs`]): set in the same change as the
+/// program built with that rule, the one before it moved to
+/// [`SIGNET_BEFORE`]. Hubs quote a graph of that id only when it is, and
+/// holders refuse one that is quoted otherwise.
+pub const SIGNET_SIGNED_INPUTS: bool = false;
 
 /// Whether [`SIGNET`] values a lock of her own notes that one other spend
 /// shared inputs with by the inputs it kept, and reads an exit's

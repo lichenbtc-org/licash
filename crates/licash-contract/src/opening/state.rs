@@ -194,6 +194,7 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
             point_locks: ctx.trust.point_locks,
             signature_locks: ctx.trust.signature_locks,
             partial_own: ctx.trust.partial_own,
+            signed_inputs: ctx.trust.signed_inputs,
             before: if binding { None } else { ctx.trust.before },
             before_points: if binding {
                 None
@@ -209,6 +210,11 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
                 None
             } else {
                 ctx.trust.before_partial
+            },
+            before_signed_inputs: if binding {
+                None
+            } else {
+                ctx.trust.before_signed_inputs
             },
         },
     }
