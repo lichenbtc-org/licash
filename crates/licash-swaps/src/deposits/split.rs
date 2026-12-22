@@ -1,7 +1,10 @@
 //! A split's empty legacy address prevents older code from locking to any
 //! single payee. Its immutable request and offsets precede all wallet writes.
 use super::*;
-use crate::{ptlc, Tweaked};
+use crate::{
+    payouts::{confirmations, REORG},
+    ptlc, Tweaked,
+};
 use licash::crypto::{random_scalar, Point, ScalarBytes};
 use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, Ticket, Tickets};
 
@@ -494,6 +497,15 @@ impl<T: Transport> Provider<T> {
         let script = d.htlc()?.script_pubkey();
         if let Some((at, spend)) = first_spend(chain, funding, &script, height..=tip).await? {
             if spend.compute_txid() != tx.compute_txid() {
+                // Until no reorganization undoes it, the coin may be the
+                // sweep's yet.
+                if confirmations(tip, at) < REORG {
+                    tracing::warn!(
+                        deposit = %hex::encode(d.hash), txid = %spend.compute_txid(), at,
+                        "split deposit refunded after payment, not deep enough to be lost yet"
+                    );
+                    return Ok(());
+                }
                 return self.lost_deposit(taker, &d.hash, "split deposit refunded after payment");
             }
             if tip.saturating_add(1) >= at.saturating_add(taker.terms.depth) {

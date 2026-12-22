@@ -9,6 +9,7 @@ struct Sweep {
     eco: Eco,
     ingress: Provider<Link>,
     id: [u8; 32],
+    refund: SecretKey,
     /// The coin's value.
     value: u64,
     tx: Transaction,
@@ -85,6 +86,7 @@ impl Sweep {
             eco,
             ingress,
             id,
+            refund,
             value,
             tx,
         }
@@ -92,6 +94,32 @@ impl Sweep {
 
     async fn follow(&self) {
         self.ingress.follow_deposits(&self.eco.pool).await.unwrap();
+    }
+
+    /// The coin timed out and its payer's refund of it mined, the sweep in
+    /// no block.
+    async fn refunded(&self) {
+        self.follow().await;
+        let deposit = self.ingress.deposit_record(&self.id).unwrap().unwrap();
+        self.eco.mine_to(deposit.timeout);
+        self.eco.pool.mine_if(|_| false);
+        let to = ScriptBuf::new_p2tr(
+            &Secp256k1::new(),
+            self.refund.x_only_public_key(&Secp256k1::new()).0,
+            None,
+        );
+        let refund = deposit
+            .htlc()
+            .unwrap()
+            .refund_tx(
+                self.tx.input[0].previous_output,
+                Amount::from_sat(self.value),
+                to,
+                ONE_SAT,
+                &self.refund,
+            )
+            .unwrap();
+        self.eco.net.confirm(A, vec![refund]);
     }
 
     fn state(&self) -> DepositState {
@@ -129,4 +157,34 @@ async fn a_sweep_out_of_reach_of_the_rate_keeps_the_largest_child_it_affords() {
     sweep.eco.net.mine(A, 2, None);
     sweep.follow().await;
     assert_eq!(sweep.state(), DepositState::Swept);
+}
+
+#[tokio::test]
+async fn a_split_refunded_by_a_block_then_replaced_is_swept() {
+    let sweep = Sweep::new().await;
+    sweep.refunded().await;
+    let height = sweep.eco.pool.view.height();
+    sweep.follow().await;
+    assert_eq!(sweep.state(), DepositState::Paid);
+    sweep.eco.net.reorg(A, height - 1);
+    sweep.eco.net.mine(A, 2, None);
+    sweep.follow().await;
+    sweep.child();
+    sweep.eco.pool.mine();
+    sweep.eco.net.mine(A, 2, None);
+    sweep.follow().await;
+    assert_eq!(sweep.state(), DepositState::Swept);
+}
+
+#[tokio::test]
+async fn a_split_refunded_is_lost_once_no_reorganization_undoes_it() {
+    let sweep = Sweep::new().await;
+    sweep.refunded().await;
+    for _ in 1..6 {
+        sweep.follow().await;
+        assert_eq!(sweep.state(), DepositState::Paid);
+        sweep.eco.net.mine(A, 1, None);
+    }
+    sweep.follow().await;
+    assert_eq!(sweep.state(), DepositState::Lost);
 }

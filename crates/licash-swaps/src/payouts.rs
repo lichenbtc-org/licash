@@ -1679,7 +1679,8 @@ impl<T: Transport> Provider<T> {
 
 /// How deep a reorganization a payout's coin is looked back through for,
 /// where the block it was looked through to is not known; how deep its
-/// refund is followed once buried; and how long past its expiry what pays the
+/// refund is followed once buried; how deep a split deposit's refund is before
+/// the deposit is lost; and how long past its expiry what pays the
 /// provider is still held to for a lock refused and never voided.
 pub(crate) const REORG: u32 = 6;
 
@@ -1693,7 +1694,7 @@ fn first_to_scan(scanned: Option<u32>, funding: u32) -> u32 {
 /// The confirmations at `tip` of a transaction the wallet found in the
 /// block at `at`: none while the chain asked is behind the wallet, or
 /// replaced the block, whatever the wallet last saw.
-fn confirmations(tip: u32, at: u32) -> u32 {
+pub(crate) fn confirmations(tip: u32, at: u32) -> u32 {
     tip.saturating_add(1).saturating_sub(at)
 }
 
