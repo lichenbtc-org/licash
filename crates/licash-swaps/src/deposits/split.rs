@@ -186,7 +186,13 @@ impl<T: Transport> Provider<T> {
                         rate,
                     )
                     .map_err(unavailable)?;
-                if tx.output[0].value < Amount::from_sat(d.amount) {
+                // Past the fee the deposit was quoted, the provider pays the
+                // rest, while the sweep could still pay for a child as heavy
+                // as itself at this rate.
+                let left = tx.output[0].value;
+                let child = value.checked_sub(left).unwrap_or(value)
+                    + tx.output[0].script_pubkey.minimal_non_dust();
+                if left < Amount::from_sat(d.amount) && left < child {
                     return Err(declined("deposit fees do not cover the sweep"));
                 }
                 Ok(tx)

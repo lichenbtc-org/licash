@@ -2432,3 +2432,92 @@ async fn fee_spike_many_deposits_claimed_concurrently_all_confirm_before_their_t
     let alerts = eco.alerts();
     assert!(alerts.iter().all(|a| !a.contains("lost")), "{alerts:?}");
 }
+
+#[tokio::test]
+async fn a_split_funded_before_a_fee_rise_is_signed_while_its_sweep_affords_a_child() {
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, SplitPayment};
+    use licash_onchain::ptlc::{start, Spend};
+
+    let eco = Eco::new(TERMS).await;
+    eco.net.open_point_locks(A);
+    eco.mine(0).await;
+    let scalar = ScalarBytes([7; 32]).to_scalar().unwrap();
+    let point = Point::from_projective(&generator_mul(&scalar)).0;
+    let plan = SplitDeposit {
+        hub: eco.request(100, 1).hub,
+        refund: Hex(refund_key().to_vec()),
+        point: Hex(point.to_vec()),
+        blocks: 15,
+        payments: [400, 500, 600]
+            .into_iter()
+            .map(|amount| SplitPayment {
+                address: eco.payee.address(),
+                amount,
+            })
+            .collect(),
+    };
+    let id = plan.id().unwrap();
+    let quote = eco
+        .provider
+        .split_deposit(&plan, None, &eco.pool)
+        .await
+        .unwrap();
+    let funding = eco.pay(&id, quote.amount);
+    eco.mine(TERMS.depth - 1).await;
+    eco.provider
+        .deposit_funded(&id, &funding, &eco.pool)
+        .await
+        .unwrap();
+    let ask_at = |vb| {
+        *eco.pool.estimate.lock().unwrap() = Ok(Some(FeeRate::from_sat_per_vb_u32(vb)));
+        eco.provider
+            .sign_ptlc_deposit(&id, &PtlcSign::Start { tx: None }, &eco.pool)
+    };
+    // The sweep would leave its child nothing to pay with.
+    let problem = ask_at(50).await.err().unwrap();
+    assert_eq!(problem.code, Code::Declined, "{problem:?}");
+    assert!(problem.message.contains("do not cover"), "{problem:?}");
+    for vb in [1, 2, 3] {
+        assert!(ask_at(vb).await.is_ok(), "at {vb} sat/vB");
+    }
+    let PtlcReply::Offer { session, tx, nonce } = ask_at(5).await.unwrap() else {
+        panic!("no offer")
+    };
+    let tx: Transaction = bitcoin::consensus::deserialize(&tx.0).unwrap();
+    let deposit = eco.provider.deposit_record(&id).unwrap().unwrap();
+    let value = Amount::from_sat(deposit.pays);
+    let spend = Spend {
+        terms: &deposit.htlc().unwrap(),
+        tx: &tx,
+        funding: deposit.funding.unwrap().0,
+        value,
+        point,
+    };
+    let key = SecretKey::from_slice(&REFUND).unwrap();
+    let (client, public) = start(&key);
+    let partial = client
+        .partial(&spend, &key, nonce.0.as_slice().try_into().unwrap())
+        .unwrap();
+    let finish = PtlcSign::Finish {
+        session,
+        nonce: Hex(public.to_vec()),
+        partial: Hex(partial.to_vec()),
+    };
+    eco.provider
+        .sign_ptlc_deposit(&id, &finish, &eco.pool)
+        .await
+        .unwrap();
+    assert_eq!(eco.state(&id), DepositState::Locked);
+    // Signed for more than the quote's fee, and a child still brings both
+    // to that rate or above.
+    assert!(tx.output[0].value < Amount::from_sat(deposit.amount));
+    let mut signed = tx.clone();
+    signed.input[0].witness = bitcoin::Witness::from_slice(&[[1; 64]]);
+    let wallet = eco.provider.wallet();
+    let rate = FeeRate::from_sat_per_vb_u32(6);
+    assert!(wallet
+        .fallback_child(&signed, value, rate)
+        .unwrap()
+        .is_some());
+}
