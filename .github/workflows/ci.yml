@@ -232,9 +232,9 @@ jobs:
 
   # The macOS jobs hold back only the macOS app (publish-macos): GitHub
   # often has no macOS runner to give, and cancels a job after about 15
-  # minutes without one.
+  # minutes without one. On Intel, as the arm64 runners are the scarcest.
   desktop-macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 90
     defaults:
       run:
@@ -245,7 +245,7 @@ jobs:
   # Start both alongside the desktop checks, leaving cache space for those.
   macos-build:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -276,7 +276,7 @@ jobs:
   macos-dmg:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [macos-build, desktop-macos]
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
