@@ -42,7 +42,7 @@ Its bytes are 132, with no tag:
 | `Xv` | 33 | point |
 | `Xm` | 33 | point |
 
-A reader MUST refuse a value keyset of any other length. Each of the four fields MUST [decode](01-primitives.md#points) to a point other than the identity (the 33 zero bytes). In JSON a value keyset is `hex(132)`.
+A reader MUST refuse a value keyset of any other length. Each of the four fields MUST [decode](01-primitives.md#points) to a point other than the identity (the 33 zero bytes). JSON never carries a value keyset as a field of its own: it is part of the bytes of [the note keyset](#the-note-keyset).
 
 The value keyset id is 32 bytes: $`\mathrm{TH}(\texttt{"licash/value/keyset"}, \texttt{0x01} \mathbin{\Vert} \texttt{0x30}, X_0, X_r, X_v, X_m)`$. The first part is two bytes, the version `0x01` and the range width in bits `0x30` (48), and each point is its 33 bytes. The id is the one that value proofs hash in their transcripts ([03-note-proofs.md](03-note-proofs.md)), that the issuance nonce $`u`$ hashes and that the note keyset id hashes.
 

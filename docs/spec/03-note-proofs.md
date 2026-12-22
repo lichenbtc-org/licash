@@ -366,7 +366,7 @@ $`s_a = \alpha + e \cdot a`$ and $`s_b = \beta + e \cdot b`$.
 | $`s_a`$ | 32 | scalar |
 | $`s_b`$ | 32 | scalar |
 
-**Verification.** A verifier MUST refuse $`K > 64`$ or $`J > 64`$ before anything else. Then $`Y = \sum D_k - \sum C_j - f \cdot X_v`$, $`A = s_a \cdot G + s_b \cdot X_m - e \cdot Y`$, and it accepts exactly when the challenge over the body above equals $`e`$. It MUST refuse a scalar $`\ge n`$ and a point that does not decode. The counts are part of the hash: a list that is shorter, longer or in another order is another statement. The empty branch (no input, no output, no fee) has a valid proof.
+**Verification.** A verifier MUST refuse $`K > 64`$ or $`J > 64`$ before anything else. Then $`Y = \sum D_k - \sum C_j - f \cdot X_v`$, $`A = s_a \cdot G + s_b \cdot X_m - e \cdot Y`$, and it accepts exactly when the challenge over the body above equals $`e`$. It MUST refuse a scalar $`\ge n`$ and a point that does not decode. The counts are part of the hash: a list that is shorter, longer or in another order is another statement. The balance proof itself sets no minimum, so it also verifies for no input, no output and no fee, where the equation holds trivially. No spend has such a branch: a proposal has 1 to 64 inputs and 1 to 64 outputs in each branch ([05-payments.md](05-payments.md#fee-and-limits)).
 
 ### What the witness of a spend runs
 
@@ -376,7 +376,7 @@ The hub checks a spend's witness in this order, and the reference answers the fi
 
 ## Sizes and limits
 
-**Reference:** `crates/licash/src/value.rs` (`RANGE_BITS`, `MAX_INPUTS`, `MAX_OUTPUTS`, `LEGACY_MAX_OUTPUTS`, `RANGE_PROOF_BYTES`, `SHOWN_BYTES`, `ISSUED_PLAIN_BYTES`, `ISSUED_SEALED_BYTES`, `SEALED_BYTES`, `wire_serde`), `crates/licash-api/src/lib.rs` (`Issued`, `Offered`), `crates/licash/tests/value.rs` (`sizes`)
+**Reference:** `crates/licash/src/value.rs` (`RANGE_BITS`, `MAX_INPUTS`, `MAX_OUTPUTS`, `LEGACY_MAX_OUTPUTS`, `RANGE_PROOF_BYTES`, `SHOWN_BYTES`, `ISSUED_PLAIN_BYTES`, `ISSUED_SEALED_BYTES`, `SEALED_BYTES`, `wire_serde`), `crates/licash-api/src/lib.rs` (`Issued`, `Offered`), `crates/licash-api/src/swaps/private.rs` (`Proof`), `crates/licash/tests/value.rs` (`sizes`)
 
 | Item | Bytes | Layout |
 | --- | --- | --- |
@@ -403,8 +403,18 @@ The hub checks a spend's witness in this order, and the reference answers the fi
 | Fee in a balance proof | A `u64` in msat. |
 | Kind byte of an issuance | `0x00` or `0x01` only. |
 
-A reader of any structure of this chapter MUST refuse bytes shorter or longer than its length: there is no length field, and no byte continues past the last. That a point decodes, that a scalar is below $`n`$ and that a proof verifies are checked where the proof is used, as the sections above say. The reference also defines a lower limit of 16 outputs a branch (`LEGACY_MAX_OUTPUTS`) for the contracts of earlier graphs: the balance proof itself accepts 64.
+A reader of any structure of this chapter MUST refuse bytes shorter or longer than its length: there is no length field, and no byte continues past the last. That a point decodes, that a scalar is below $`n`$ and that a proof verifies are checked where the proof is used, as the sections above say. The contracts of earlier graphs read a smaller maximum of 16 outputs a branch (`LEGACY_MAX_OUTPUTS`). The balance proof itself accepts up to 64.
 
 ### JSON forms
 
-The byte layouts above are the wire. In JSON, the range proof (`hex(6289)`) and the value keyset (`hex(132)`, $`X_0 \mathbin{\Vert} X_r \mathbin{\Vert} X_v \mathbin{\Vert} X_m`$) are one lowercase hex string of their bytes. No endpoint of the hub API carries any other structure of this chapter as a JSON object: an issuance answer (`issuances`) is a list of hex strings, each the bytes of an `Issued` with its kind byte (163 or 227 bytes), and the witnesses and grants (`witness`, `grant`) are hex strings of bytes in which the shown credentials, range proofs, balance proofs and 194-byte sealed answers lie as laid out above ([05-payments.md](05-payments.md)). The reference derives serde for `Issued`, `Sealed`, `Shown` and the small proofs as structs (and `Issued` as an enum tagged `Plain` or `Sealed`) of hex points and scalars, but nothing in this specification is carried that way, so an implementation reads and writes the bytes.
+The byte layouts above are the encoding of every structure of this chapter. Where JSON carries one, an implementation MUST write it as `hex(N)` of those bytes ([01-primitives.md](01-primitives.md#bytes-in-json)) and MUST refuse any other form, with one exception, the balance proof of a confidential split below.
+
+| Structure | Where JSON carries it | Form |
+| --- | --- | --- |
+| Plain issuance | Each item of `issuances` in the answers of a lock ([06-locks.md](06-locks.md)) | `hex(163)`, kind byte `0x00` included |
+| Range proof | Each item of `ranges` in the proof of a confidential split ([13-swaps-onchain.md](13-swaps-onchain.md#confidential-splits-private-ptlc-v1)) | `hex(6289)` |
+| Balance proof | `balance` in the same proof | An object of three scalars, `{"e": hex(32), "s_a": hex(32), "s_b": hex(32)}` |
+
+A hub MUST answer `issuances` with plain issuances only. The holder builds an opened seal itself, from the sealed answer and the unlock key $`t`$. The reference wallet also reads an opened seal (`hex(227)`) in `issuances`, and counts the note only if its proof verifies.
+
+In a spend, the shown credentials, range proofs, balance proofs and sealed answers lie inside the bytes of `witness` and `grant` ([05-payments.md](05-payments.md)), and have no JSON form of their own there.
