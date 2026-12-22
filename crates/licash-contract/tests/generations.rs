@@ -35,7 +35,8 @@
 //! under statement program `00bfbfef…`; graph 20 (64 outputs a branch and
 //! transaction locks) under `00856902…`; graph 21 (point locks) under
 //! `00a4c02f…`; graph 22 (signed receipts) under `00959fd8…`; graph 23 (the partial recovery of a lock of
-//! her own notes) under `00a51b69…`. To add a generation, build its
+//! her own notes) under `00a51b69…`; graph 24 (such a lock counted only if
+//! its inputs signed the claim) under `00f6c4be…`. To add a generation, build its
 //! program, then run the three writers with `LICASH_FIXTURES_WRITE=1
 //! LICASH_FIXTURE_GRAPH=<id> LICASH_FIXTURE_PROGRAM=<program id, 64 hex>`:
 //! `write_generation` here, `write_generation_rows` in `src/opening.rs` (lib
@@ -65,7 +66,7 @@ use lichen_btc::bitcoin::{OutPoint, Txid};
 /// program that reads its Base (`SIGNET` of apps/contracts when it was
 /// added, 64 hex digits). Its directory is [`name`]'s. Adding one is adding
 /// a line and a directory.
-const GENERATIONS: [(u32, &str); 5] = [
+const GENERATIONS: [(u32, &str); 6] = [
     (
         19,
         "00bfbfeff03201b7ef6a3af651b73b58de7f138b6e9c3bbf4234e4bf1968bb5a",
@@ -85,6 +86,10 @@ const GENERATIONS: [(u32, &str); 5] = [
     (
         23,
         "00a51b6997b1c83ef38f4183053d494663a65e68ac12bf287ea1c25887ab1a30",
+    ),
+    (
+        24,
+        "00f6c4be28cf82dc4d7ef7c9cd3005d331277046b4a693b142a05f633a5d0554",
     ),
 ];
 
