@@ -38,6 +38,7 @@ use licash::claim::UnsignedClaim;
 use licash::disclosure::Disclosures;
 use licash::recovery::{self, Evidence, Named};
 use licash::request::Request;
+use licash::spend::ProposalId;
 use licash_contract::dispute::{self, presign, CoinTree};
 use licash_contract::graph;
 use licash_contract::graph::{link_args, HubProves};
@@ -318,6 +319,7 @@ impl Openings {
             .spend(id, contract, &funding.output[0], from, tip)
             .await?
         else {
+            self.retired().failed.remove(id);
             return self.unfunded(id, hub, o, contract, tip).await;
         };
         self.store().funded(id)?;
@@ -338,6 +340,7 @@ impl Openings {
         }
         let request = presign(&o.set, "request")?;
         if r.compute_txid() != request.tx.compute_txid() {
+            self.retired().failed.remove(id);
             self.note_once(id, "unknown", "her contract went to an unknown transaction");
             return Ok(Played::Idle);
         }
@@ -1373,7 +1376,8 @@ impl Openings {
                 }
             })
             .collect();
-        let mut selected = cited(candidates, &none, owed, |evidence| {
+        let worthless = worthless(named.claim(), none.invalid);
+        let mut selected = cited(candidates, &none, &worthless, owed, |evidence| {
             pinned_evidence(o, &recovery::evidence_to_bytes(evidence))
         });
         selected.uncited.splice(0..0, unread);
@@ -4175,7 +4179,8 @@ fn child_fee(child: &Transaction, outputs: &[TxOut], coins: &[(OutPoint, TxOut)]
 /// not carry, or the statement refuses, is left out alone, and the rest
 /// stand. So is one that voids only items already invalid, worth nothing
 /// without it: the spend of a note she names and holds no key of is
-/// another's, and is not made public for her naming it.
+/// another's, and is not made public for her naming it. So is one that only
+/// reduces a lock of `worthless`, none of whose items is valid.
 ///
 /// Of these, one the statement refuses or that voids nothing new is the
 /// ledger's to offer and the statement's to decline. One its pins cannot
@@ -4186,13 +4191,13 @@ fn child_fee(child: &Transaction, outputs: &[TxOut], coins: &[(OutPoint, TxOut)]
 fn cited(
     candidates: Vec<Evidence>,
     none: &recovery::Owed,
+    worthless: &BTreeSet<ProposalId>,
     owed: impl Fn(&[Evidence]) -> Result<recovery::Owed>,
     pinned: impl Fn(&[Evidence]) -> Result<Vec<Evidence>>,
 ) -> Cited {
     let mut selected = Cited::default();
     let kept = &mut selected.kept;
-    let mut voided = none.mask;
-    let mut shared = none.shared.clone();
+    let mut last = none.clone();
     for candidate in candidates {
         kept.push(candidate);
         let read = match pinned(kept) {
@@ -4204,18 +4209,12 @@ fn cited(
             }
         };
         match owed(&read) {
-            Ok(with) if !idle(voided, &shared, &with) => {
-                voided = with.mask;
-                shared = with.shared;
-            }
+            Ok(with) if !idle(&last, worthless, &with) => last = with,
             Err(e) if out_of_slots(&e) => {
                 let candidate = kept.pop().expect("pushed above");
                 let decide = |evidence: &[Evidence]| owed(&pinned(evidence)?);
                 match make_room(kept, candidate, decide) {
-                    Some(with) => {
-                        voided = with.mask;
-                        shared = with.shared;
-                    }
+                    Some(with) => last = with,
                     None => selected.uncited.push(format!("{e:#}")),
                 }
             }
@@ -4296,17 +4295,38 @@ struct Cited {
     uncited: Vec<String>,
 }
 
-/// Whether the evidence `with` was decided on voids, beyond the items
-/// `voided` before it, only items invalid anyway, and reduces no lock of
-/// her own notes beyond what was `shared` of it before, of one no two
-/// spends voided.
-fn idle(voided: u64, shared: &recovery::Shared, with: &recovery::Owed) -> bool {
-    let fresh = with.mask & !voided;
-    let reduces = with.shared.iter().any(|(source, spends)| {
-        let before = shared.get(source);
-        before.is_none_or(|before| before.len() < 2) && before != Some(spends)
-    });
-    fresh != 0 && fresh & !with.invalid == 0 && !reduces
+/// Whether the evidence `with` was decided on voids, beyond what `last`
+/// did before it, only items invalid anyway, and reduces no lock of her own
+/// notes further but `worthless` ones, of those no two spends voided. One
+/// that voids no item and changes what is owed is not idle.
+fn idle(last: &recovery::Owed, worthless: &BTreeSet<ProposalId>, with: &recovery::Owed) -> bool {
+    let fresh = with.mask & !last.mask;
+    let mut reduced = (with.shared.iter())
+        .filter(|(source, spends)| {
+            let before = last.shared.get(source);
+            before.is_none_or(|before| before.len() < 2) && before != Some(spends)
+        })
+        .map(|(source, _)| source)
+        .peekable();
+    let progress = fresh != 0 || (reduced.peek().is_some() && with.owed == last.owed);
+    progress && fresh & !with.invalid == 0 && reduced.all(|source| worthless.contains(source))
+}
+
+/// The sources of `claim` all of whose items are among the `invalid`:
+/// whatever else spends their inputs, nothing is owed for them.
+fn worthless(claim: &UnsignedClaim, invalid: u64) -> BTreeSet<ProposalId> {
+    let parts = claim.parts();
+    let valid: BTreeSet<ProposalId> = (parts.items.iter().enumerate())
+        .filter(|(i, _)| invalid & (1u64 << i) == 0)
+        .filter_map(|(_, item)| match item {
+            licash::claim::Item::Pending { source, .. } => Some(*source),
+            _ => None,
+        })
+        .collect();
+    (parts.sources.iter())
+        .map(|source| source.id())
+        .filter(|id| !valid.contains(id))
+        .collect()
 }
 
 /// Whether the hub answers a claim of `b` on the `alone` it proves her
@@ -5040,17 +5060,24 @@ mod tests {
         let none = owed(&[]).unwrap();
         assert_eq!(none.owed, 30);
         let all = || (1..=6).map(candidate).collect::<Vec<_>>();
-        let kept = cited(all(), &none, owed, pinned);
+        let kept = cited(all(), &none, &BTreeSet::new(), owed, pinned);
         assert_eq!(names(&kept.kept), [1, 5]);
         assert_eq!(owed(&kept.kept).unwrap().owed, 10);
         // The one that fails first costs the hub none of the rest.
         let last_first = all().into_iter().rev().collect();
-        assert_eq!(names(&cited(last_first, &none, owed, pinned).kept), [6, 5]);
+        assert_eq!(
+            names(&cited(last_first, &none, &BTreeSet::new(), owed, pinned).kept),
+            [6, 5]
+        );
         // Nothing to cite is no error.
-        assert!(cited(Vec::new(), &none, owed, pinned).kept.is_empty());
-        assert!(cited(vec![candidate(2)], &none, owed, pinned)
+        assert!(cited(Vec::new(), &none, &BTreeSet::new(), owed, pinned)
             .kept
             .is_empty());
+        assert!(
+            cited(vec![candidate(2)], &none, &BTreeSet::new(), owed, pinned)
+                .kept
+                .is_empty()
+        );
         // Of those left out, only the one its pins cannot carry is
         // evidence the hub holds and cannot cite: the statement declining
         // the others is no news.
@@ -5060,10 +5087,12 @@ mod tests {
             "{:?}",
             kept.uncited
         );
-        assert!(cited(vec![candidate(2)], &none, owed, pinned)
-            .uncited
-            .is_empty());
-        let alone = cited(vec![candidate(4)], &none, owed, pinned);
+        assert!(
+            cited(vec![candidate(2)], &none, &BTreeSet::new(), owed, pinned)
+                .uncited
+                .is_empty()
+        );
+        let alone = cited(vec![candidate(4)], &none, &BTreeSet::new(), owed, pinned);
         assert!(alone.kept.is_empty());
         assert_eq!(alone.uncited.len(), 1);
     }
@@ -5134,6 +5163,7 @@ mod tests {
             let selected = cited(
                 order.iter().copied().map(candidate).collect(),
                 &none,
+                &BTreeSet::new(),
                 decide,
                 pinned,
             );
@@ -5157,43 +5187,67 @@ mod tests {
     /// fallback), is not.
     #[test]
     fn evidence_is_idle_that_voids_only_items_not_valid() {
-        let none = recovery::Shared::new();
-        assert!(idle(0, &none, &decided(0, 0b10, 0b10)));
-        assert!(idle(0b01, &none, &decided(0, 0b11, 0b10)));
-        assert!(!idle(0, &none, &decided(0, 0b11, 0b10)));
-        assert!(!idle(0, &none, &decided(0, 0b01, 0)));
-        assert!(!idle(0b01, &none, &decided(0, 0b01, 0b10)));
+        let idle = |voided, with| idle(&decided(0, voided, 0), &BTreeSet::new(), &with);
+        assert!(idle(0, decided(0, 0b10, 0b10)));
+        assert!(idle(0b01, decided(0, 0b11, 0b10)));
+        assert!(!idle(0, decided(0, 0b11, 0b10)));
+        assert!(!idle(0, decided(0, 0b01, 0)));
+        assert!(!idle(0b01, decided(0, 0b01, 0b10)));
         // Where no item is invalid, nothing is.
         for mask in 0..16 {
-            assert!(!idle(0, &none, &decided(0, mask, 0)));
+            assert!(!idle(0, decided(0, mask, 0)));
         }
     }
 
     /// Evidence that reduces a lock of her own notes is not idle, whatever
-    /// it voids, unless two other spends voided that lock already.
+    /// it voids, unless two other spends voided that lock already, or no
+    /// item of the lock is valid and what is owed stays the same.
     #[test]
     fn evidence_that_reduces_a_lock_of_her_own_notes_is_not_idle() {
-        let id = |n: u8| licash::spend::ProposalId::from_bytes([n; 32]);
-        let of = |spends: &[u8]| -> recovery::Shared {
-            [(
-                id(1),
-                spends
-                    .iter()
-                    .map(|n| (id(*n), Default::default()))
-                    .collect(),
-            )]
-            .into()
+        let id = |n: u8| ProposalId::from_bytes([n; 32]);
+        let with = |owed, mask, invalid, spends: &[u8]| recovery::Owed {
+            shared: match spends.is_empty() {
+                true => Default::default(),
+                false => [(
+                    id(1),
+                    (spends.iter())
+                        .map(|n| (id(*n), Default::default()))
+                        .collect(),
+                )]
+                .into(),
+            },
+            ..decided(owed, mask, invalid)
         };
-        let with = |mask, invalid, spends: &[u8]| recovery::Owed {
-            shared: of(spends),
-            ..decided(0, mask, invalid)
-        };
-        let none = recovery::Shared::new();
-        assert!(!idle(0, &none, &with(0b10, 0b10, &[2])));
-        assert!(!idle(0, &of(&[2]), &with(0b10, 0b10, &[2, 3])));
-        assert!(idle(0, &of(&[2]), &with(0b10, 0b10, &[2])));
-        assert!(idle(0, &of(&[2, 3]), &with(0b10, 0b10, &[2, 3, 4])));
-        assert!(!idle(0, &of(&[2, 3]), &with(0b11, 0b10, &[2, 3, 4])));
+        let before = |spends: &[u8]| with(0, 0, 0, spends);
+        let counts = BTreeSet::new();
+        assert!(!idle(&before(&[]), &counts, &with(0, 0b10, 0b10, &[2])));
+        assert!(!idle(&before(&[2]), &counts, &with(0, 0b10, 0b10, &[2, 3])));
+        assert!(idle(&before(&[2]), &counts, &with(0, 0b10, 0b10, &[2])));
+        assert!(idle(
+            &before(&[2, 3]),
+            &counts,
+            &with(0, 0b10, 0b10, &[2, 3, 4])
+        ));
+        assert!(!idle(
+            &before(&[2, 3]),
+            &counts,
+            &with(0, 0b11, 0b10, &[2, 3, 4])
+        ));
+
+        let worthless = BTreeSet::from([id(1)]);
+        assert!(idle(&before(&[]), &worthless, &with(0, 0, 0b10, &[2])));
+        assert!(idle(
+            &before(&[2]),
+            &worthless,
+            &with(0, 0b10, 0b10, &[2, 3])
+        ));
+        assert!(!idle(&before(&[]), &worthless, &with(0, 0b01, 0b10, &[2])));
+        assert!(!idle(&before(&[]), &worthless, &with(5, 0, 0b10, &[2])));
+        assert!(!idle(
+            &before(&[]),
+            &BTreeSet::from([id(7)]),
+            &with(0, 0, 0b10, &[2])
+        ));
     }
 
     /// A hub that cannot read its ledger answers on what it proves alone
