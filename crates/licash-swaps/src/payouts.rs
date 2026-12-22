@@ -1650,9 +1650,10 @@ impl<T: Transport> Provider<T> {
 }
 
 /// How deep a reorganization a payout's coin is looked back through for,
-/// where the block it was looked through to is not known; and how deep its
-/// refund is followed once buried.
-const REORG: u32 = 6;
+/// where the block it was looked through to is not known; how deep its
+/// refund is followed once buried; and how long past its expiry what pays the
+/// provider is still held to for a lock refused and never voided.
+pub(crate) const REORG: u32 = 6;
 
 /// The first block to look in for the spend of a coin mined at `funding`,
 /// blocks up to `scanned` looked in already: the coin's own block first,

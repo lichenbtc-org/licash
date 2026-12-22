@@ -3336,3 +3336,76 @@ async fn a_split_swap_whose_second_lock_its_hub_refuses_has_the_first_released()
     assert_eq!(held(&eco.client, C), before_c - FEE.base);
     assert!(eco.provider().records(10).unwrap().is_empty());
 }
+
+/// A swap whose provider's lock B admitted, answering that it refused it,
+/// then refusing to void it: the provider keeps the client's lock.
+async fn swap_refused_falsely() -> (Eco, licash_wallet::Swap, String) {
+    let eco = Eco::build(200, WINDOW_A, CONFIG, true).await;
+    let swap = eco.pending(20).await;
+    // The client asks to its main address, which `Wallet::claim` claims with.
+    rusqlite::Connection::open(eco.dir.path().join("client.sqlite"))
+        .unwrap()
+        .execute("DELETE FROM request_owners", [])
+        .unwrap();
+    eco.net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    eco.net
+        .fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let _ = eco.client.follow_swap(&swap.hash).await;
+    let provider = eco.provider();
+    let theirs = provider.wallet().locks().unwrap().remove(0);
+    assert!(matches!(theirs.state, licash_wallet::LockState::Refused(_)));
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Accepted);
+    let lock = lock_id(swap.lock.as_ref().unwrap());
+    let request = swaps::ReleaseRequest::new(&eco.address(A), &lock);
+    let refused = provider.release(&request).await.unwrap_err();
+    assert_eq!(refused.code, Code::Declined, "{refused}");
+    drop(provider);
+    (eco, swap, theirs.id)
+}
+
+#[tokio::test]
+async fn a_lock_falsely_refused_and_then_paid_claims_the_clients_lock() {
+    let (eco, _, theirs) = swap_refused_falsely().await;
+    let path = eco.dir.path().join("client.sqlite");
+    let db = rusqlite::Connection::open(path).unwrap();
+    let (secret, tweak): ([u8; 32], [u8; 32]) = db
+        .query_row("SELECT preimage, tweak FROM swaps", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    drop(db);
+    let scalar = |b| ScalarBytes(b).to_scalar().unwrap();
+    let revealed = ScalarBytes::from_scalar(&(scalar(secret) + scalar(tweak))).0;
+    eco.restart();
+    eco.provider().step().await.unwrap();
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Accepted);
+    eco.client.claim(B, &theirs, &revealed).await.unwrap();
+    assert!(eco.provider().step().await.unwrap().is_empty());
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    assert!(held(eco.provider().wallet(), A) >= Msat::sats(20));
+}
+
+#[tokio::test]
+async fn a_lock_falsely_refused_and_never_settled_is_alerted_in_time_then_given_up() {
+    let (eco, swap, _) = swap_refused_falsely().await;
+    let provider = eco.provider();
+    let alerts = |eco: &Eco| eco.kinds().iter().filter(|k| **k == "alert").count();
+    eco.mine(EXPIRY_B);
+    provider.step().await.unwrap();
+    assert_eq!(alerts(&eco), 0, "{:?}", eco.kinds());
+    eco.mine(2);
+    provider.step().await.unwrap();
+    provider.step().await.unwrap();
+    assert_eq!(alerts(&eco), 1, "{:?}", eco.kinds());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Accepted);
+    let expiry = eco.expiry(A, swap.lock.as_ref().unwrap());
+    let hubs = provider.wallet().hubs().unwrap();
+    let (_, info) = hubs.iter().find(|(url, _)| url == A).unwrap();
+    eco.mine(expiry + 6 - info.locks.as_ref().unwrap().height);
+    provider.step().await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Accepted);
+    eco.mine(1);
+    provider.step().await.unwrap();
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
+    assert_eq!(alerts(&eco), 1);
+}

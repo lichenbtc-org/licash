@@ -188,6 +188,141 @@ async fn ptlc_split_resumes_without_duplicate_locks_and_sweeps_on_any_leg() {
     assert_eq!(eco.state(&id), DepositState::Swept);
 }
 
+/// Hub A admits the provider's lock, answers that it refused it, and
+/// refuses to void it: the deposit stays under way.
+async fn deposit_refused_falsely() -> (Eco, [u8; 32]) {
+    let eco = Eco::new(TERMS).await;
+    let request = eco.request(1_000, 5);
+    let terms = eco.provider.deposit(&request, None, &eco.pool).await;
+    let hash = lock_hash(&[5; 32]);
+    let funding = eco.pay(&hash, terms.unwrap().amount);
+    eco.mine(TERMS.depth - 1).await;
+    eco.net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    eco.net
+        .fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let _ = (eco.provider)
+        .deposit_funded(&hash, &funding, &eco.pool)
+        .await;
+    eco.follow().await;
+    let lock = eco.provider.wallet().locks().unwrap().remove(0);
+    assert!(matches!(lock.state, licash_wallet::LockState::Refused(_)));
+    assert_ne!(eco.state(&hash), DepositState::Canceled);
+    (eco, hash)
+}
+
+#[tokio::test]
+async fn a_deposit_whose_lock_was_falsely_refused_and_paid_has_its_coin_claimed() {
+    let (eco, hash) = deposit_refused_falsely().await;
+    let lock = eco.provider.wallet().locks().unwrap().remove(0).id;
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting().len(), 1);
+    eco.pool.mine();
+    eco.mine(TERMS.depth - 1).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Swept);
+}
+
+#[tokio::test]
+async fn a_deposit_whose_lock_was_falsely_refused_is_alerted_before_its_timeout_then_canceled() {
+    let (eco, hash) = deposit_refused_falsely().await;
+    let timeout = eco.provider.deposit_record(&hash).unwrap().unwrap().timeout;
+    eco.mine(timeout - TERMS.sweep - eco.height()).await;
+    eco.follow().await;
+    eco.follow().await;
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains("may keep the preimage"), "{alerts:?}");
+    assert_ne!(eco.state(&hash), DepositState::Canceled);
+    eco.mine(timeout + 7 - eco.height()).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Canceled);
+    assert_eq!(eco.alerts().len(), 1);
+}
+
+/// A leg of a split deposit hub A admitted, answering that it refused it:
+/// the deposit stays under way, and that leg claimed has its coin claimed.
+#[tokio::test]
+async fn a_split_deposit_with_a_leg_falsely_refused_and_paid_has_its_coin_claimed() {
+    use licash::crypto::{generator_mul, Point, ScalarBytes};
+    use licash_api::swaps::{PtlcReply, PtlcSign, SplitDeposit, SplitPayment};
+    use licash_onchain::ptlc::{start, Spend};
+    let eco = Eco::new(TERMS).await;
+    eco.net.open_point_locks(A);
+    eco.mine(0).await;
+    let scalar = ScalarBytes([7; 32]).to_scalar().unwrap();
+    let point = Point::from_projective(&generator_mul(&scalar));
+    let payment = |amount| SplitPayment {
+        address: eco.payee.address(),
+        amount,
+    };
+    let plan = SplitDeposit {
+        hub: eco.request(100, 1).hub,
+        refund: Hex(refund_key().to_vec()),
+        point: Hex(point.0.to_vec()),
+        blocks: 15,
+        payments: vec![payment(400), payment(500)],
+    };
+    let id = plan.id().unwrap();
+    let terms = eco.provider.split_deposit(&plan, None, &eco.pool).await;
+    let terms = terms.unwrap();
+    let funding = eco.pay(&id, terms.amount);
+    eco.mine(TERMS.depth - 1).await;
+    let funded = eco.provider.deposit_funded(&id, &funding, &eco.pool).await;
+    funded.unwrap();
+    let begin = PtlcSign::Start { tx: None };
+    let offer = eco.provider.sign_ptlc_deposit(&id, &begin, &eco.pool).await;
+    let PtlcReply::Offer { session, tx, nonce } = offer.unwrap() else {
+        panic!()
+    };
+    let tx: Transaction = bitcoin::consensus::deserialize(&tx.0).unwrap();
+    let deposit = eco.provider.deposit_record(&id).unwrap().unwrap();
+    let coin = deposit.htlc().unwrap();
+    let spend = Spend {
+        terms: &coin,
+        tx: &tx,
+        funding: deposit.funding.unwrap().0,
+        value: Amount::from_sat(terms.amount),
+        point: point.0,
+    };
+    let key = SecretKey::from_slice(&REFUND).unwrap();
+    let (client, public) = start(&key);
+    let nonce = nonce.0.as_slice().try_into().unwrap();
+    let finish = PtlcSign::Finish {
+        session,
+        nonce: Hex(public.to_vec()),
+        partial: Hex(client.partial(&spend, &key, nonce).unwrap().to_vec()),
+    };
+    eco.net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    eco.net
+        .fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let _ = eco
+        .provider
+        .sign_ptlc_deposit(&id, &finish, &eco.pool)
+        .await;
+    eco.follow().await;
+    let locks = eco.provider.wallet().locks().unwrap();
+    let refused =
+        |l: &&licash_wallet::Lock| matches!(l.state, licash_wallet::LockState::Refused(_));
+    let lock = locks.iter().find(refused).unwrap();
+    assert_ne!(eco.state(&id), DepositState::Canceled);
+
+    let db = rusqlite::Connection::open(eco._dir.path().join("wallet.sqlite")).unwrap();
+    let offset: [u8; 32] = db
+        .query_row(
+            "SELECT offset FROM provider_ptlc_legs WHERE lock = ?1",
+            [hex::decode(&lock.id).unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let offset = ScalarBytes(offset).to_scalar().unwrap();
+    let secret = ScalarBytes::from_scalar(&(scalar + offset));
+    eco.payee.claim(A, &lock.id, &secret.0).await.unwrap();
+    eco.follow().await;
+    assert!(!eco.pool.waiting().is_empty());
+    assert_ne!(eco.state(&id), DepositState::Canceled);
+}
+
 /// Hub A's chain and a mempool: what is broadcast waits there until a test
 /// mines it.
 #[derive(Clone)]

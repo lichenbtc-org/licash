@@ -247,6 +247,12 @@ pub struct Deposit {
 }
 
 impl Deposit {
+    /// Whether its coin timed out [`crate::payouts::REORG`] blocks ago at
+    /// `tip`: its payer took it back, and its preimage buys nothing sure.
+    fn past_claiming(&self, tip: u32) -> bool {
+        tip > self.timeout.saturating_add(crate::payouts::REORG)
+    }
+
     /// The output its coin pays.
     pub fn htlc(&self) -> Result<Htlc, Error> {
         let key = |bytes: &[u8; 32]| {
@@ -971,10 +977,7 @@ impl<T: Transport> Provider<T> {
                     let record = self
                         .wallet
                         .lock_record(&licash::spend::ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason)
-                    | LockState::Refused(reason)
-                    | LockState::Voided(reason) = record.state
-                    {
+                    if let LockState::Abandoned(reason) | LockState::Voided(reason) = record.state {
                         let why = format!("its hub refused the lock: {reason}");
                         return self.finish_deposit(hash, DepositState::Canceled, &why);
                     }
@@ -1008,6 +1011,9 @@ impl<T: Transport> Provider<T> {
                 DepositState::Canceled,
                 "its lock was refunded: never claimed",
             ),
+            LockState::Refused(_) if !deposit.past_claiming(tip) => {
+                self.check_withheld_deposit(taker, &deposit, &lock, tip)
+            }
             LockState::Abandoned(reason)
             | LockState::Refused(reason)
             | LockState::Voided(reason) => {
@@ -1103,13 +1109,20 @@ impl<T: Transport> Provider<T> {
                 tracing::warn!(hash = %hex::encode(hash), %id, reason, "deposit lock pending");
                 self.set_deposit_lock(hash, &crate::lock_id(&id)?)
             }
-            Err(e) => {
-                self.finish_deposit(hash, DepositState::Canceled, &format!("not locked: {e}"))
-            }
+            // Refused, not voided: the hub may pay it all the same.
+            Err(e) => match self.standing(|l| l.hub == deposit.hub && l.hash == *hash)? {
+                Some(lock) => {
+                    tracing::warn!(hash = %hex::encode(hash), lock = %hex::encode(lock), "deposit lock refused, not voided: {e}");
+                    self.set_deposit_lock(hash, &lock)
+                }
+                None => {
+                    self.finish_deposit(hash, DepositState::Canceled, &format!("not locked: {e}"))
+                }
+            },
         }
     }
 
-    /// Alert the operator, once, if the deposit's certified `lock` expired
+    /// Alert the operator, once, if the deposit's `lock` expired
     /// long enough ago for its hub to refund it plainly, neither paid nor
     /// refunded: the hub may keep the preimage the wallet revealed to it.
     fn check_withheld_deposit(

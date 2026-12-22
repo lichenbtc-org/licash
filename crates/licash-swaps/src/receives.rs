@@ -672,12 +672,7 @@ impl<T: Transport> Provider<T> {
                     return self.finish_receipt(hash, ReceiptState::Canceled, "canceled");
                 }
                 match self.lock_state(&receipt).await? {
-                    Some(
-                        LockState::Refunded
-                        | LockState::Abandoned(_)
-                        | LockState::Refused(_)
-                        | LockState::Voided(_),
-                    )
+                    Some(LockState::Refunded | LockState::Abandoned(_) | LockState::Voided(_))
                     | None => self.finish_receipt(hash, ReceiptState::Canceled, "canceled"),
                     Some(LockState::Paid(_)) => {
                         self.lost_receipt(taker, hash, "its invoice was canceled after paying it")
@@ -798,10 +793,7 @@ impl<T: Transport> Provider<T> {
                     let record = self
                         .wallet
                         .lock_record(&licash::spend::ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason)
-                    | LockState::Refused(reason)
-                    | LockState::Voided(reason) = record.state
-                    {
+                    if let LockState::Abandoned(reason) | LockState::Voided(reason) = record.state {
                         let why = format!("its hub refused the lock: {reason}");
                         return self.give_up_receipt(taker, hash, &why, in_notes).await;
                     }
@@ -838,6 +830,12 @@ impl<T: Transport> Provider<T> {
             LockState::Refunded => {
                 let why = "its lock was refunded: never claimed";
                 self.give_up_receipt(taker, hash, why, in_notes).await
+            }
+            // An invoice is failed back by its node before it expires.
+            LockState::Refused(_)
+                if !in_notes || tip <= settle_by.saturating_add(crate::payouts::REORG) =>
+            {
+                self.check_withheld_receipt(taker, receipt, &lock, settle_by, tip, in_notes)
             }
             LockState::Abandoned(reason)
             | LockState::Refused(reason)
@@ -929,6 +927,11 @@ impl<T: Transport> Provider<T> {
                 if in_notes && self.room_to_lock(&receipt.hub, expiry)? {
                     return Err(e.into());
                 }
+                // Refused, not voided: the hub may pay it all the same.
+                if let Some(lock) = self.standing(|l| l.hub == receipt.hub && l.hash == *hash)? {
+                    tracing::warn!(hash = %hex::encode(hash), lock = %hex::encode(lock), "receipt lock refused, not voided: {e}");
+                    return self.set_receipt_lock(hash, &lock);
+                }
                 let why = format!("not locked: {e}");
                 self.give_up_receipt(taker, hash, &why, in_notes).await
             }
@@ -985,7 +988,7 @@ impl<T: Transport> Provider<T> {
         Ok(Some(record.state))
     }
 
-    /// Alert the operator, once, if the receipt's certified `lock` expired
+    /// Alert the operator, once, if the receipt's `lock` expired
     /// long enough ago for its hub to refund it plainly, neither paid nor
     /// refunded: the hub may keep the preimage the wallet revealed to it.
     /// The invoice is never canceled then.

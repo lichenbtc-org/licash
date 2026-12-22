@@ -605,10 +605,7 @@ impl<T: Transport> Provider<T> {
     fn chain_lock(&self, hash: &[u8; 32]) -> Result<Option<Lock>, Error> {
         let rank = |l: &Lock| match l.state {
             LockState::Paid(_) => 2,
-            LockState::Refunded
-            | LockState::Abandoned(_)
-            | LockState::Refused(_)
-            | LockState::Voided(_) => 0,
+            LockState::Refunded | LockState::Abandoned(_) | LockState::Voided(_) => 0,
             _ => 1,
         };
         let locks = self.wallet.locks()?;
@@ -628,7 +625,6 @@ impl<T: Transport> Provider<T> {
             LockState::Paid(_)
             | LockState::Refunded
             | LockState::Abandoned(_)
-            | LockState::Refused(_)
             | LockState::Voided(_) => lock,
             _ => self.wallet.follow_lock(&lock.id).await?,
         };
@@ -648,6 +644,7 @@ impl<T: Transport> Provider<T> {
                 let row = self.row(&chained.id)?.expect("recorded");
                 self.claim(&chained.id, &row).await
             }
+            LockState::Refused(_) if !self.past_claiming(&chained.id, row)? => Ok(()),
             LockState::Refunded
             | LockState::Abandoned(_)
             | LockState::Refused(_)

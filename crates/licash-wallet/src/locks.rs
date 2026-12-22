@@ -1098,7 +1098,23 @@ impl<T: Transport> Wallet<T> {
                 .void_request(&url, id, &request, keyset, &signed)
                 .await?
             {
-                Voiding::Voided | Voiding::Waiting => return Ok(()),
+                Voiding::Voided => return Ok(()),
+                Voiding::Waiting => {
+                    // Settled all the same, as its hub shows whoever asks: it
+                    // had admitted it, whatever it answered.
+                    let view = match self.lock_view(&url, id).await {
+                        Ok((_, _, _, view)) => view,
+                        Err(_) => return Ok(()),
+                    };
+                    if view.settled.is_none()
+                        && view.preimage.is_none()
+                        && view.acceptance.is_none()
+                    {
+                        return Ok(());
+                    }
+                    let certificate = licash_api::Hex(view.certificate.to_bytes().to_vec());
+                    self.keep_certificate(&url, id, keyset, &signed, Locked { certificate })?;
+                }
                 Voiding::Released(reason) => {
                     let id = hex::encode(id.as_bytes());
                     return Err(Error::Abandoned { id, reason });

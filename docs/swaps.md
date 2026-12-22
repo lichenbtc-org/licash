@@ -634,6 +634,16 @@ contract there is live; what it holds stays, and its payouts go on. The
 contracts and the payouts spend the same coins on Bitcoin, which the
 operator's `licash-wallet` should leave alone while the provider runs.
 
+A hub that refuses the provider's lock voids it when asked, and the provider
+then gives the swap, receipt or deposit up. One that refuses it and does not
+void it may have admitted it all the same, and could pay it later without a
+word: the provider keeps what is to pay it (it releases no lock of the
+client's and cancels no invoice), goes on asking the hub, claims once the hub
+shows the lock paid, and alerts as of a lock neither paid nor refunded. It
+gives up 6 blocks after what is to pay it expired, or, of an invoice, once its
+node no longer holds the payment. What an earlier version gave up already
+stays so.
+
 The client reveals its preimage to the destination hub, which issues the
 provider's lock there and could keep the preimage from it. The provider
 would then learn it only from a refund request of its lock on Bitcoin,

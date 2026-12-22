@@ -320,6 +320,10 @@ impl<T: Transport> Provider<T> {
                 Ok(LockState::Locked) => {
                     finished = false;
                 }
+                Ok(LockState::Refused(_)) if !d.past_claiming(tip) => {
+                    ready = false;
+                    finished = false;
+                }
                 Ok(
                     LockState::Refunded
                     | LockState::Refused(_)
@@ -359,16 +363,18 @@ impl<T: Transport> Provider<T> {
         tip: u32,
         state: Option<&LockState>,
     ) -> Result<(), Error> {
-        if matches!(
-            state,
-            Some(
+        let over = match state {
+            Some(LockState::Refused(_)) => d.past_claiming(tip),
+            Some(state) => matches!(
+                state,
                 LockState::Paid(_)
                     | LockState::Refunded
-                    | LockState::Refused(_)
                     | LockState::Abandoned(_)
                     | LockState::Voided(_)
-            )
-        ) {
+            ),
+            None => false,
+        };
+        if over {
             self.store.write(|c| {
                 c.execute(
                     "UPDATE provider_ptlc_legs SET settled=1 WHERE lock=?1 AND settled=0",

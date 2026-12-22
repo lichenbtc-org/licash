@@ -307,6 +307,9 @@ impl<T: Transport> Provider<T> {
                 let signed = spend.complete(signature, &base).map_err(|_| bad())?;
                 self.pay_split(taker, d, chain, tip, base, &signed).await
             }
+            LockState::Refused(_) if !d.past_claiming(tip) => {
+                self.check_withheld_deposit(taker, d, lock.as_bytes(), tip)
+            }
             LockState::Refunded
             | LockState::Refused(_)
             | LockState::Abandoned(_)

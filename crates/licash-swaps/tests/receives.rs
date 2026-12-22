@@ -1750,3 +1750,44 @@ async fn a_receipt_whose_lock_finds_its_notes_in_a_refresh_is_locked_once_it_is_
     assert!(following.await.unwrap().unwrap().is_empty());
     eco.assert_locked();
 }
+
+/// Hub A admits the provider's lock, answers that it refused it, and
+/// refuses to void it: the payment is held on to, and settled once the
+/// wallet claims the lock.
+#[tokio::test]
+async fn a_receipt_whose_lock_was_falsely_refused_is_held_until_it_is_paid() {
+    let mut eco = Eco::new().await;
+    let (_, hash) = eco.receive(100, 5).await;
+    eco.pay(hash, CLTV);
+    eco.net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    eco.net
+        .fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let _ = eco.provider().follow_receives().await;
+    eco.follow().await;
+    let lock = eco.provider().wallet().locks().unwrap().remove(0);
+    assert!(matches!(lock.state, licash_wallet::LockState::Refused(_)));
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Accepted);
+    eco.restart();
+    eco.follow().await;
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Accepted);
+    eco.payee.claim(A, &lock.id, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Settled);
+}
+
+/// The same lock never settled: told to the operator, never failed back.
+#[tokio::test]
+async fn a_receipt_whose_lock_was_falsely_refused_is_alerted_never_canceled() {
+    let eco = Eco::new().await;
+    let (_, hash) = eco.receive(100, 5).await;
+    eco.pay(hash, CLTV);
+    eco.net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
+    eco.net
+        .fail(licash_api::LOCK_VOID, Fault::Refused(Code::Fee));
+    let _ = eco.provider().follow_receives().await;
+    eco.mine(RECEIVE_BLOCKS + 3 + 1 + 2 + 2).await;
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.alerts().len(), 1, "{:?}", eco.alerts());
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Accepted);
+}

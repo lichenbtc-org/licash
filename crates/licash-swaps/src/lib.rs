@@ -550,6 +550,15 @@ impl Tweaked {
 }
 
 impl Row {
+    /// Whether `lock`, of the provider's wallet, is the swap's outgoing leg.
+    fn is_locked_by(&self, lock: &licash_wallet::Lock) -> bool {
+        lock.hub == self.to
+            && match &self.point {
+                Some(point) => lock.point == Some(point.to.0),
+                None => lock.point.is_none() && lock.hash == self.hash,
+            }
+    }
+
     fn record(&self) -> Record {
         Record {
             id: hex::encode(self.id),
@@ -1596,11 +1605,49 @@ impl<T: Transport> Provider<T> {
                 tracing::warn!(id = %hex::encode(id), %lock, reason, "lock pending");
                 self.store.set_lock(id, &lock_id(&lock)?)?;
             }
-            Err(e) => {
-                self.fail(id, &row, &format!("not locked: {e}"))?;
-            }
+            Err(e) => match self.standing(|l| row.is_locked_by(l))? {
+                Some(lock) => {
+                    tracing::warn!(id = %hex::encode(id), lock = %hex::encode(lock), "lock refused, not voided: {e}");
+                    self.store.set_lock(id, &lock)?;
+                }
+                None => self.fail(id, &row, &format!("not locked: {e}"))?,
+            },
         }
         Ok(())
+    }
+
+    /// The provider's lock that `is` tells, if it may pay its payee yet:
+    /// not one refunded, voided or given up. A hub that refused a lock and
+    /// did not void it may have admitted it all the same, and pays it on
+    /// the preimage without a word to the provider.
+    fn standing(
+        &self,
+        is: impl Fn(&licash_wallet::Lock) -> bool,
+    ) -> Result<Option<[u8; 32]>, Error> {
+        let over = |l: &licash_wallet::Lock| {
+            matches!(
+                l.state,
+                LockState::Refunded | LockState::Voided(_) | LockState::Abandoned(_)
+            )
+        };
+        let locks = self.wallet.locks()?;
+        (locks.iter().find(|l| is(l) && !over(l)))
+            .map(|l| lock_id(&l.id))
+            .transpose()
+    }
+
+    /// Whether every lock of the client's paying the swap `row` expired
+    /// [`REORG`] blocks ago, as its own hub says: its preimage then buys the
+    /// provider nothing sure.
+    fn past_claiming(&self, id: &[u8; 32], row: &Row) -> Result<bool, Error> {
+        let hubs = self.wallet.hubs()?;
+        let past = |hub: &str, expiry: u32| {
+            (hubs.iter().find(|(url, _)| url == hub))
+                .and_then(|(_, info)| info.locks.as_ref())
+                .is_some_and(|l| l.height > expiry.saturating_add(payouts::REORG))
+        };
+        Ok(past(&row.from, row.expiry_from)
+            && (self.stored_parts(id)?.iter()).all(|p| past(&p.hub, p.expiry)))
     }
 
     /// Move the swap `id` from stage `from` to `to`, recording `preimage`
@@ -1782,14 +1829,7 @@ impl<T: Transport> Provider<T> {
             // Stopped after the wallet recorded the lock, or before.
             None => {
                 let locks = self.wallet.locks()?;
-                let found = locks.iter().find(|l| {
-                    l.hub == row.to
-                        && match &row.point {
-                            Some(point) => l.point == Some(point.to.0),
-                            None => l.point.is_none() && l.hash == row.hash,
-                        }
-                });
-                let Some(found) = found else {
+                let Some(found) = locks.iter().find(|l| row.is_locked_by(l)) else {
                     return self.fail(id, row, "stopped before locking");
                 };
                 let lock = lock_id(&found.id)?;
@@ -1801,22 +1841,16 @@ impl<T: Transport> Provider<T> {
             Ok(lock) => lock.state,
             Err(licash_wallet::Error::Abandoned { reason, .. }) => LockState::Abandoned(reason),
             Err(e) => {
-                // Refused for good once the wallet recorded the refusal of
-                // the lock (refused, voided or given up), its hub having
-                // refused to take it. Refused at any later
-                // step, by a hub holding it, the lock stands: followed on.
+                // Refused for good once voided or given up. Refused only, or
+                // at any later step by a hub holding it, the lock may stand:
+                // followed on.
                 if let licash_wallet::Error::Refused { .. } = e {
                     let record = self.wallet.lock_record(&ProposalId::from_bytes(lock))?;
-                    if let LockState::Abandoned(reason)
-                    | LockState::Refused(reason)
-                    | LockState::Voided(reason) = record.state
-                    {
+                    if let LockState::Abandoned(reason) | LockState::Voided(reason) = record.state {
                         return self.fail(id, row, &format!("its hub refused the lock: {reason}"));
                     }
                 }
-                if row.stage == Stage::Locked {
-                    self.check_withheld(id, row, &lock)?;
-                }
+                self.check_withheld(id, row, &lock)?;
                 return Err(e.into());
             }
         };
@@ -1841,9 +1875,12 @@ impl<T: Transport> Provider<T> {
                 };
                 self.advance(id, row.stage, Stage::Refunded, None, Some((&notice, "")))?;
             }
-            LockState::Abandoned(reason)
-            | LockState::Refused(reason)
-            | LockState::Voided(reason) => {
+            LockState::Refused(reason) if self.past_claiming(id, row)? => {
+                let why = format!("its hub refused the lock, never voided: {reason}");
+                return self.fail(id, row, &why);
+            }
+            LockState::Refused(_) => self.check_withheld(id, row, &lock)?,
+            LockState::Abandoned(reason) | LockState::Voided(reason) => {
                 return self.fail(id, row, &format!("its hub refused the lock: {reason}"));
             }
             _ => {}
@@ -1912,7 +1949,7 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Alert the operator, once, if hub `to` of the swap `row` has neither
-    /// paid nor refunded the provider's certified `lock` though it expired
+    /// paid nor refunded the provider's `lock`, certified or not, though it expired
     /// long enough ago for the hub to refund it plainly: the hub may keep
     /// the preimage the client revealed to it. Its refund requested on
     /// Bitcoin in time, the hub must publish the preimage or refund, and
