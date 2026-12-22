@@ -1864,3 +1864,48 @@ async fn an_invoice_whose_second_lock_its_hub_refuses_releases_the_first_and_is_
     assert!(provider.records(10).unwrap().is_empty());
     assert!(node.sent().is_empty());
 }
+
+#[tokio::test]
+async fn a_payment_by_a_node_whose_clock_is_behind_claims_the_lock_and_is_alerted() {
+    let eco = Eco::new().await;
+    let preimage = [8; 32];
+    let expiry = eco.height() + 100;
+    let (request, lock) = eco.lock(1_000, preimage, Outcome::Hang, expiry).await;
+    eco.provider()
+        .take_invoice(&eco.request(&lock, &request))
+        .await
+        .unwrap();
+    // The attempt the provider started, as a node an hour behind dates it.
+    eco.node.paid_before(lock_hash(&preimage), preimage, 3_600);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    assert!(eco.provider_held() > Msat::ZERO);
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains("clock"), "{alerts:?}");
+}
+
+#[tokio::test]
+async fn a_payment_taken_before_attempts_were_recorded_is_judged_by_the_clocks_alone() {
+    let eco = Eco::new().await;
+    let preimage = [8; 32];
+    let expiry = eco.height() + 100;
+    let (request, lock) = eco.lock(1_000, preimage, Outcome::Hang, expiry).await;
+    eco.provider()
+        .take_invoice(&eco.request(&lock, &request))
+        .await
+        .unwrap();
+    rusqlite::Connection::open(eco.dir.path().join("wallet.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE provider_attempts;
+             DELETE FROM schema_versions WHERE component = 'provider_attempts';",
+        )
+        .unwrap();
+    eco.node.paid_before(lock_hash(&preimage), preimage, 3_600);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Failed);
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains("clock"), "{alerts:?}");
+}

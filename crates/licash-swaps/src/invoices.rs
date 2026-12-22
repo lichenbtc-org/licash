@@ -17,7 +17,7 @@
 //!
 //! Only the node's own word that a payment succeeded or failed resolves it
 //! ([`judge`]), a success of the hash from before the payment was recorded
-//! failing it: a payment recorded, then stopped before the node was asked,
+//! failing it, unless the node knew of none then (`crate::attempts`): a payment recorded, then stopped before the node was asked,
 //! is asked for again while it can still be paid in time, and given up
 //! once the node showed twice, [`GRACE`] seconds after it was recorded,
 //! that it never started it.
@@ -35,13 +35,15 @@ use licash_api::{
     swaps::{self, LightningRequest, LightningSwap},
     Hex, Problem,
 };
-use licash_lightning::{cltv_limit, expires, judge, unpayable, Judged, Node, NodeInfo};
+use licash_lightning::{
+    cltv_limit, expires, judge, unpayable, Attempt, Judged, Node, NodeInfo, Status,
+};
 use licash_wallet::Transport;
 use lightning_invoice::Bolt11Invoice;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{
-    declined, emit, now,
+    attempts, declined, emit, now,
     own::Own,
     parts::{self, Beside, Pooled},
     unavailable, Error, Hold, Notice, Provider, Row, Stage,
@@ -141,6 +143,8 @@ struct Taken<'a> {
     expiry_from: u32,
     /// The height its routes' timelock ends by at the latest.
     deadline: u32,
+    /// When the node's attempt at the hash known before started, if any.
+    attempt: Option<u64>,
     /// The locks beside the first, each at a hub of its own.
     beside: Vec<Beside>,
 }
@@ -441,6 +445,9 @@ impl<T: Transport> Provider<T> {
                 pooled.expiry, terms.slack
             )));
         };
+        let attempt = (payer.node.payment(hash).await)
+            .map_err(|e| unavailable(format!("its Lightning node: {e}")))?
+            .map(|attempt| attempt.created_ns);
         let taken = Taken {
             from,
             hash,
@@ -452,6 +459,7 @@ impl<T: Transport> Provider<T> {
             paid: incoming.amount,
             expiry_from: incoming.expiry,
             deadline: tip.saturating_add(limit),
+            attempt,
             beside,
         };
         self.record_invoice(&key, &taken).await?;
@@ -548,6 +556,7 @@ impl<T: Transport> Provider<T> {
                     "INSERT INTO provider_invoices (id, request, node) VALUES (?1, ?2, ?3)",
                     params![id, taken.request, node],
                 )?;
+                attempts::record(tx, id, taken.attempt)?;
                 parts::record(tx, id, &taken.beside)?;
                 emit(tx, &notice)?;
             }
@@ -715,14 +724,14 @@ impl<T: Transport> Provider<T> {
             .await
             .map_err(Error::Lightning)?;
         let recorded = u64::try_from(row.created_at).unwrap_or(0);
-        let known = match judge(attempt, recorded) {
+        let known = match judge(attempt.clone(), recorded) {
             Judged::Paid(preimage) => {
                 payer.forget(id);
                 return self.invoice_paid(payer, id, &row, preimage).await;
             }
             Judged::PaidBefore => {
                 payer.forget(id);
-                return self.fail(id, &row, "not paid: the node paid its hash before");
+                return self.paid_early(payer, id, &row, attempt).await;
             }
             Judged::InFlight => return Ok(()),
             Judged::Failed(reason) => {
@@ -752,6 +761,47 @@ impl<T: Transport> Provider<T> {
             return self.fail(id, &row, "not paid: not started in time");
         }
         Ok(())
+    }
+
+    /// The node shows `attempt`, a success started too long before the
+    /// payment `row` was recorded by its clock: the payment's own all the
+    /// same if the node did not know it then, its clock behind, else
+    /// another's, which fails it.
+    async fn paid_early(
+        &self,
+        payer: &Payer,
+        id: &[u8; 32],
+        row: &Row,
+        attempt: Option<Attempt>,
+    ) -> Result<(), Error> {
+        if let Some(Attempt {
+            status: Status::Succeeded(preimage),
+            created_ns,
+        }) = attempt
+        {
+            let since = self.store.read(|c| attempts::since(c, id, created_ns))?;
+            if since != Some(false) {
+                let recorded = u64::try_from(row.created_at).unwrap_or(0);
+                let behind = recorded.saturating_sub(created_ns / 1_000_000_000);
+                let what = match since {
+                    Some(_) => "it is claimed for all the same",
+                    None => {
+                        "what the node knew of its hash before was not recorded, so it is given \
+                         up as another payment's"
+                    }
+                };
+                let message = format!(
+                    "The Lightning node says it started the payment for lock {} {behind} seconds \
+                     before it was asked: {what}. Set the node's clock and the provider's right.",
+                    hex::encode(id)
+                );
+                self.alert_once(payer, "clock".to_owned(), &message)?;
+            }
+            if since == Some(true) {
+                return self.invoice_paid(payer, id, row, preimage).await;
+            }
+        }
+        self.fail(id, row, "not paid: the node paid its hash before")
     }
 
     /// The payment `row` made, buying `preimage`: claim the client's lock

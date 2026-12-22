@@ -56,6 +56,7 @@
 //! client's. A hub that keeps the preimage anyway
 //! keeps what the provider locked there, and no contract recovers it.
 
+mod attempts;
 mod chain;
 mod deposits;
 mod donations;
