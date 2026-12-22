@@ -491,7 +491,7 @@ hub's plan holds it at 2.2 times. `00959fd8…` refuses it, and takes
 `partial-own` as owed at least what it owes (0).
 
 Program `00f6c4be…` (graph 24), executed on the exports of
-`a_lock_an_input_did_not_sign_for_is_owed_nothing_in_the_statement`, checks
+`export_a_lock_an_input_did_not_sign_for_owed_nothing`, checks
 98 hold signatures of two locks of 49 notes the hub flags in 138.90 M
 (`unsigned-own-worst`, 75 973 bytes), and with the evidence of
 `partial-own-worst` against them too in 186.96 M (`unsigned-own-cited`,

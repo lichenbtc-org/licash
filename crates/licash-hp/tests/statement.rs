@@ -2816,7 +2816,7 @@ mod chained {
     /// lock it flags. With `LICASH_HP_INPUTS` set, written to
     /// `unsigned-own-worst.bin` and `unsigned-own-cited.bin`.
     #[test]
-    fn a_lock_an_input_did_not_sign_for_is_owed_nothing_in_the_statement() {
+    fn export_a_lock_an_input_did_not_sign_for_owed_nothing() {
         let id = licash::recovery::SIGNED_INPUTS_FROM;
         for (inputs, spends, name) in [
             (4, 0, None),
